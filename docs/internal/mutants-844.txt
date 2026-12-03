@@ -688,105 +688,105 @@ workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -
 workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -> Vec<&'static str> with vec!["xyzzy"]
 workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -> Vec<&'static str> with vec![]
 workspace	crates/opentide-workspace/src/state.rs:72:9: replace || with && in parse
-workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with * in Sources<'a>::alias_anchor
-workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with - in Sources<'a>::alias_anchor
-workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with * in Sources<'a>::yaml_problem
-workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with - in Sources<'a>::yaml_problem
-workspace	crates/opentide-workspace/src/validate/annotate.rs:306:13: delete match arm Value::Seq(items) in walk
-workspace	crates/opentide-workspace/src/validate/annotate.rs:350:37: replace + with * in annotate
-workspace	crates/opentide-workspace/src/validate/annotate.rs:369:57: replace + with * in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:380:42: replace == with != in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:381:17: replace && with || in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:400:24: replace == with != in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:403:12: delete ! in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with < in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with == in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with >= in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:40:9: delete match arm "missing_uuid" in default_help
-workspace	crates/opentide-workspace/src/validate/annotate.rs:416:24: replace == with != in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:419:20: replace == with != in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:41:9: delete match arm "duplicate_id" in default_help
-workspace	crates/opentide-workspace/src/validate/annotate.rs:453:45: replace && with || in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:453:69: replace && with || in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:466:48: replace && with || in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:49:9: delete match arm "schema_validation" in default_help
-workspace	crates/opentide-workspace/src/validate/annotate.rs:501:24: replace == with != in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:503:12: delete ! in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:523:36: replace != with == in annotate_one
-workspace	crates/opentide-workspace/src/validate/annotate.rs:80:9: delete match arm "detection_model" in reference_listing
+workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with * in Sources<'a>::alias_anchor # equivalent: the span starts at the aliased node's anchor or tag, which takes at least two columns of that line (`&a`), so `end` is always past `start.column() + 1` and the lower bound never applies
+workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with - in Sources<'a>::alias_anchor # equivalent: the span starts at the aliased node's anchor or tag, which takes at least two columns of that line (`&a`), so `end` is always past `start.column() + 1` and the lower bound never applies
+workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with * in Sources<'a>::yaml_problem # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with - in Sources<'a>::yaml_problem # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:306:13: delete match arm Value::Seq(items) in walk # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:350:37: replace + with * in annotate # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:369:57: replace + with * in annotate_one # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:380:42: replace == with != in annotate_one # killed in #1614: now `replace == with != in locate`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:381:17: replace && with || in annotate_one # killed in #1614: now `replace && with || in locate`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:400:24: replace == with != in annotate_one # killed in #1614: now `replace == with != in missing_field_label`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:403:12: delete ! in annotate_one # killed in #1614: now `delete ! in missing_field_label`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with < in annotate_one # killed in #1614: now `replace > with < in missing_field_label`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with == in annotate_one # killed in #1614: now `replace > with == in missing_field_label`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:405:50: replace > with >= in annotate_one # killed in #1614: now `replace > with >= in missing_field_label`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:40:9: delete match arm "missing_uuid" in default_help # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:416:24: replace == with != in annotate_one # killed in #1614: now `replace == with != in restate_message`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:419:20: replace == with != in annotate_one # killed in #1614: now `replace == with != in restate_message`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:41:9: delete match arm "duplicate_id" in default_help # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:453:45: replace && with || in annotate_one # killed in #1614: now `replace && with || in suggestion_help`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:453:69: replace && with || in annotate_one # killed in #1614: now `replace && with || in suggestion_help`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:466:48: replace && with || in annotate_one # killed in #1614: now `replace && with || in suggestion_help`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:49:9: delete match arm "schema_validation" in default_help # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:501:24: replace == with != in annotate_one # killed in #1614: now `replace == with != in code_notes`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:503:12: delete ! in annotate_one # killed in #1614: now `delete ! in code_notes`
+workspace	crates/opentide-workspace/src/validate/annotate.rs:523:36: replace != with == in annotate_one # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:80:9: delete match arm "detection_model" in reference_listing # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:103:57: replace == with != in Check::parse	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:103:9: replace Check::parse -> Option<Self> with None	# killed in #1615
-workspace	crates/opentide-workspace/src/validate/mod.rs:1141:37: replace + with * in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1149:42: replace || with && in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1183:29: replace && with || in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1236:41: replace && with || in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1236:44: delete ! in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1239:42: replace && with || in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1276:31: replace && with || in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1345:16: delete ! in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with < in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with == in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with >= in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:38: replace || with && in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with < in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with == in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with >= in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1380:81: replace == with != in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1421:42: replace * with + in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1421:42: replace * with / in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1421:63: replace / with % in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1421:63: replace / with * in validate
-workspace	crates/opentide-workspace/src/validate/mod.rs:1523:5: replace is_yara_code -> bool with false
-workspace	crates/opentide-workspace/src/validate/mod.rs:1523:5: replace is_yara_code -> bool with true
-workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec![""]
-workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec!["xyzzy"]
-workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec![]
-workspace	crates/opentide-workspace/src/validate/mod.rs:1534:19: replace != with == in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:13: delete ! in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:38: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:60: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:65: replace == with != in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:72: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:77: replace == with != in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:84: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:89: replace == with != in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1550:13: delete ! in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1551:17: replace && with || in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:53: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:75: replace || with && in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:80: replace == with != in model_codes
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![String::new()], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![String::new()], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec!["xyzzy".into()], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec!["xyzzy".into()], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![String::new()], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![String::new()], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![], "xyzzy".into())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![], String::new())
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec!["xyzzy".into()], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec!["xyzzy".into()], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![String::new()], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![String::new()], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec!["xyzzy".into()], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec!["xyzzy".into()], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![String::new()], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![String::new()], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![], "xyzzy".into())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![], String::new())])
-workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::new()
-workspace	crates/opentide-workspace/src/validate/mod.rs:1599:17: replace || with && in without_engine_reported_yara
-workspace	crates/opentide-workspace/src/validate/mod.rs:1599:20: delete ! in without_engine_reported_yara
-workspace	crates/opentide-workspace/src/validate/mod.rs:1601:52: replace && with || in without_engine_reported_yara
-workspace	crates/opentide-workspace/src/validate/mod.rs:1608:19: replace == with != in query_place
-workspace	crates/opentide-workspace/src/validate/mod.rs:1608:24: replace && with || in query_place
-workspace	crates/opentide-workspace/src/validate/mod.rs:1608:35: replace == with != in query_place
-workspace	crates/opentide-workspace/src/validate/mod.rs:372:9: replace <impl std::fmt::Debug for Options<'_>>::fmt -> std::fmt::Result with Ok(Default::default())
+workspace	crates/opentide-workspace/src/validate/mod.rs:1141:37: replace + with * in validate # killed in #1614: now `replace + with * in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1149:42: replace || with && in validate # killed in #1614: now `replace || with && in Run<'a>::parse_issues`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1183:29: replace && with || in validate # killed in #1614: now `replace && with || in Run<'a>::scope_issues`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1236:41: replace && with || in validate # killed in #1614: now `replace && with || in Run<'a>::nested_warnings`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1236:44: delete ! in validate # killed in #1614: now `delete ! in Run<'a>::nested_warnings`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1239:42: replace && with || in validate # killed in #1614: now `replace && with || in Run<'a>::nested_warnings`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1276:31: replace && with || in validate # killed in #1614: now `replace && with || in Run<'a>::enable_platforms`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1345:16: delete ! in validate # killed in #1614: now `delete ! in Run<'a>::object_findings`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with < in validate # killed in #1614: now `replace > with < in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with == in validate # killed in #1614: now `replace > with == in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:34: replace > with >= in validate # killed in #1614: now `replace > with >= in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:38: replace || with && in validate # killed in #1614: now `replace || with && in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with < in validate # killed in #1614: now `replace > with < in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with == in validate # killed in #1614: now `replace > with == in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1357:52: replace > with >= in validate # killed in #1614: now `replace > with >= in prepare`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1380:81: replace == with != in validate # killed in #1614: now `replace == with != in check_queries`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1421:42: replace * with + in validate # killed in #1614: now `replace * with + in milliseconds`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1421:42: replace * with / in validate # killed in #1614: now `replace * with / in milliseconds`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1421:63: replace / with % in validate # killed in #1614: now `replace / with % in milliseconds`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1421:63: replace / with * in validate # killed in #1614: now `replace / with * in milliseconds`
+workspace	crates/opentide-workspace/src/validate/mod.rs:1523:5: replace is_yara_code -> bool with false # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1523:5: replace is_yara_code -> bool with true # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec![""] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec!["xyzzy"] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1534:19: replace != with == in model_codes # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:13: delete ! in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:38: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:60: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:65: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:72: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:77: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:84: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:89: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1550:13: delete ! in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1551:17: replace && with || in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:53: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:75: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:80: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![String::new()], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![String::new()], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec!["xyzzy".into()], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec!["xyzzy".into()], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![String::new()], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![String::new()], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![], "xyzzy".into()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (Some(Default::default()), vec![], String::new()) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec!["xyzzy".into()], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec!["xyzzy".into()], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![String::new()], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![String::new()], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(None, vec![], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec!["xyzzy".into()], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec!["xyzzy".into()], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![String::new()], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![String::new()], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![], "xyzzy".into())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::from_iter([(Some(Default::default()), vec![], String::new())]) # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1566:5: replace model_yara_codes -> BTreeSet<(Option<PathBuf>, Vec<String>, String)> with BTreeSet::new() # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1599:17: replace || with && in without_engine_reported_yara # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1599:20: delete ! in without_engine_reported_yara # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1601:52: replace && with || in without_engine_reported_yara # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1608:19: replace == with != in query_place # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1608:24: replace && with || in query_place # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1608:35: replace == with != in query_place # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:372:9: replace <impl std::fmt::Debug for Options<'_>>::fmt -> std::fmt::Result with Ok(Default::default()) # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:464:9: replace Validation::exit_code -> i32 with 1	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:469:9: replace Validation::checks_json -> serde_json::Value with Default::default()	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:485:14: replace < with <= in workers # killed in #1614
@@ -813,63 +813,63 @@ workspace	crates/opentide-workspace/src/validate/mod.rs:921:5: replace nearest_k
 workspace	crates/opentide-workspace/src/validate/mod.rs:921:5: replace nearest_key_line -> Option<usize> with Some(0)	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:921:5: replace nearest_key_line -> Option<usize> with Some(1)	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:929:52: replace == with != in nearest_key_line	# killed in #1615
-workspace	crates/opentide-workspace/src/validate/mod.rs:950:21: delete - in sort_key
-workspace	crates/opentide-workspace/src/validate/mod.rs:975:5: replace clock_start -> Option<Instant> with None
-workspace	crates/opentide-workspace/src/validate/mod.rs:981:5: replace clock_start -> Option<Instant> with Some(Default::default())
-workspace	crates/opentide-workspace/src/validate/objects.rs:1022:9: delete match arm "rule" in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1028:20: delete ! in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1028:53: replace && with || in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1028:56: delete ! in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1068:9: delete match arm "threat" in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1072:24: delete ! in references
-workspace	crates/opentide-workspace/src/validate/objects.rs:1094:5: replace chain_links -> Vec<(usize, &Node)> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:1112:5: replace chaining -> Vec<Diagnostic> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:140:19: replace == with != in Graph<'a>::has
-workspace	crates/opentide-workspace/src/validate/objects.rs:140:9: replace Graph<'a>::has -> bool with false
-workspace	crates/opentide-workspace/src/validate/objects.rs:152:9: replace Graph<'a>::suggest_ref -> Option<String> with None
-workspace	crates/opentide-workspace/src/validate/objects.rs:155:44: replace == with != in Graph<'a>::suggest_ref
-workspace	crates/opentide-workspace/src/validate/objects.rs:162:47: replace == with != in Graph<'a>::suggest_ref
-workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec!["xyzzy".into()]
-workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec![String::new()]
-workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:200:5: replace object_vocabulary -> Option<Vocabulary> with None
-workspace	crates/opentide-workspace/src/validate/objects.rs:224:5: replace warm_up with ()
-workspace	crates/opentide-workspace/src/validate/objects.rs:255:25: delete match arm ("$defs" | "definitions", _) in vocabulary_fields::walk
-workspace	crates/opentide-workspace/src/validate/objects.rs:260:13: delete match arm Json::Array(list) in vocabulary_fields::walk
-workspace	crates/opentide-workspace/src/validate/objects.rs:422:41: delete ! in check_object
-workspace	crates/opentide-workspace/src/validate/objects.rs:541:27: replace == with != in check_object
-workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec!["xyzzy".into()]
-workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec![String::new()]
-workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:593:66: replace || with && in without_indexes
-workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with None
-workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with Some("")
-workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with Some("xyzzy")
-workspace	crates/opentide-workspace/src/validate/objects.rs:601:22: delete ! in leaf
-workspace	crates/opentide-workspace/src/validate/objects.rs:635:33: replace && with || in schema_issue
-workspace	crates/opentide-workspace/src/validate/objects.rs:635:36: delete ! in schema_issue
-workspace	crates/opentide-workspace/src/validate/objects.rs:64:5: replace object_name -> String with "xyzzy".into()
-workspace	crates/opentide-workspace/src/validate/objects.rs:64:5: replace object_name -> String with String::new()
-workspace	crates/opentide-workspace/src/validate/objects.rs:654:28: replace == with != in schema_issue
-workspace	crates/opentide-workspace/src/validate/objects.rs:685:12: delete ! in branches
-workspace	crates/opentide-workspace/src/validate/objects.rs:802:9: delete match arm Some(Json::Bool(true)) in vocab_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:804:9: delete match arm Some(Json::Array(list)) in vocab_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:814:9: delete match arm Some(Json::String(stage)) in vocab_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:815:9: delete match arm Some(Json::Array(list)) in vocab_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:824:58: delete ! in vocab_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with None
-workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with Some("")
-workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with Some("xyzzy")
-workspace	crates/opentide-workspace/src/validate/objects.rs:856:42: replace != with == in config_keyword
-workspace	crates/opentide-workspace/src/validate/objects.rs:856:64: replace && with || in config_keyword
-workspace	crates/opentide-workspace/src/validate/objects.rs:856:67: delete ! in config_keyword
-workspace	crates/opentide-workspace/src/validate/objects.rs:868:44: delete ! in config_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:868:5: replace config_values -> Vec<Located> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:881:32: delete ! in config_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:904:24: delete ! in config_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:904:63: replace == with != in config_values
-workspace	crates/opentide-workspace/src/validate/objects.rs:930:5: replace platform_status_issues -> Vec<Located> with vec![]
-workspace	crates/opentide-workspace/src/validate/objects.rs:961:57: replace && with || in platform_not_enabled
+workspace	crates/opentide-workspace/src/validate/mod.rs:950:21: delete - in sort_key # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:975:5: replace clock_start -> Option<Instant> with None # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:981:5: replace clock_start -> Option<Instant> with Some(Default::default()) # equivalent: this clock_start is compiled only for wasm32-unknown-unknown, which no test builds, and there `Instant` has no `Default`, so the mutant does not compile
+workspace	crates/opentide-workspace/src/validate/objects.rs:1022:9: delete match arm "rule" in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1028:20: delete ! in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1028:53: replace && with || in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1028:56: delete ! in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1068:9: delete match arm "threat" in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1072:24: delete ! in references # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:1094:5: replace chain_links -> Vec<(usize, &Node)> with vec![] # killed in #1614: now `replace chain_links -> Vec<(usize, Node<'_>)> with vec![]`
+workspace	crates/opentide-workspace/src/validate/objects.rs:1112:5: replace chaining -> Vec<Diagnostic> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:140:19: replace == with != in Graph<'a>::has # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:140:9: replace Graph<'a>::has -> bool with false # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:152:9: replace Graph<'a>::suggest_ref -> Option<String> with None # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:155:44: replace == with != in Graph<'a>::suggest_ref # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:162:47: replace == with != in Graph<'a>::suggest_ref # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec!["xyzzy".into()] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec![String::new()] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:186:5: replace responder_names -> Vec<String> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:200:5: replace object_vocabulary -> Option<Vocabulary> with None # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:224:5: replace warm_up with () # equivalent: warm_up discards what it reads: it only parses ahead the schema and vocabularies the first check parses and keeps anyway, so no result depends on it (vocabulary_fields, which it walks, has its own tests)
+workspace	crates/opentide-workspace/src/validate/objects.rs:255:25: delete match arm ("$defs" | "definitions", _) in vocabulary_fields::walk # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:260:13: delete match arm Json::Array(list) in vocabulary_fields::walk # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:422:41: delete ! in check_object # killed in #1614: now `delete ! in schema_checks`
+workspace	crates/opentide-workspace/src/validate/objects.rs:541:27: replace == with != in check_object # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec!["xyzzy".into()] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec![String::new()] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:592:5: replace without_indexes -> Vec<String> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:593:66: replace || with && in without_indexes # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with None # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with Some("") # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:599:5: replace leaf -> Option<&str> with Some("xyzzy") # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:601:22: delete ! in leaf # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:635:33: replace && with || in schema_issue # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:635:36: delete ! in schema_issue # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:64:5: replace object_name -> String with "xyzzy".into() # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:64:5: replace object_name -> String with String::new() # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:654:28: replace == with != in schema_issue # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:685:12: delete ! in branches # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:802:9: delete match arm Some(Json::Bool(true)) in vocab_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:804:9: delete match arm Some(Json::Array(list)) in vocab_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:814:9: delete match arm Some(Json::String(stage)) in vocab_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:815:9: delete match arm Some(Json::Array(list)) in vocab_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:824:58: delete ! in vocab_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with None # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with Some("") # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:851:5: replace config_keyword -> Option<&'static str> with Some("xyzzy") # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:856:42: replace != with == in config_keyword # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:856:64: replace && with || in config_keyword # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:856:67: delete ! in config_keyword # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:868:44: delete ! in config_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:868:5: replace config_values -> Vec<Located> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:881:32: delete ! in config_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:904:24: delete ! in config_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:904:63: replace == with != in config_values # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:930:5: replace platform_status_issues -> Vec<Located> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/objects.rs:961:57: replace && with || in platform_not_enabled # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:113:9: replace Scope::object_types -> Vec<String> with vec![] # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:196:23: replace || with && in variants # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:52:9: replace Scope::full -> Self with Default::default() # equivalent: `full` is `Self::default()`

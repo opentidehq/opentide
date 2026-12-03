@@ -1840,20 +1840,18 @@ mod validate {
     #[test]
     fn a_chaining_vector_names_a_threat_that_exists() {
         let fs = workspace();
-        let chaining = |vectors: &[&str]| {
-            let links: String = vectors
-                .iter()
-                .map(|vector| format!("    - vector: {vector}\n      relation: leads_to\n"))
-                .collect();
-            format!(
-                "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n{links}"
-            )
-        };
         fs.write(
             "/ws/objects/threats/b.yaml",
             format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: threat::1.0\nthreat: {{}}\n"),
         );
-        fs.write("/ws/objects/threats/a.yaml", chaining(&[U2, U3]));
+        fs.write(
+            "/ws/objects/threats/a.yaml",
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
+                 - vector: {U2}\n      relation: leads_to\n    - vector: {U3}\n      relation: \
+                 leads_to\n"
+            ),
+        );
         let validation = run(&fs, &Options::default());
         let refs: Vec<(&[String], Option<&str>)> = with_code(&validation, "invalid_ref")
             .into_iter()
