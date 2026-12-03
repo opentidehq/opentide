@@ -180,15 +180,12 @@ fn resolved_platforms(roots: &opentide_workspace::root::Roots) -> Option<Vec<(St
         .enabled_platform_ids()
         .into_iter()
         .map(|id| {
-            let tenants = match resolved
+            let tenants = resolved
                 .platforms()
                 .and_then(|platforms| platforms.get(&id))
                 .and_then(|table| table.get("tenants"))
-                .map(|tenants| &tenants.value)
-            {
-                Some(opentide_schema::node::Value::Seq(items)) => items.len(),
-                _ => 0,
-            };
+                .and_then(opentide_schema::tree::Node::items)
+                .map_or(0, |items| items.len());
             (id, tenants)
         })
         .collect();

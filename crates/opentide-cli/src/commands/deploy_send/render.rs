@@ -759,7 +759,7 @@ mod tests {
     fn rule_with_uuid(uuid: &str) -> opentide_compile::Rule {
         let yaml = format!("metadata:\n  uuid: {uuid}\nname: R\n");
         let document = opentide_schema::node::load(&yaml).unwrap();
-        opentide_compile::Rule::new(document.root().unwrap(), None)
+        opentide_compile::Rule::new(document.root_node().unwrap(), None)
     }
 
     /// The platforms that report a failure in the row alone and log a tenant

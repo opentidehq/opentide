@@ -28,9 +28,9 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::ErrorKind;
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, optional_literal, platform_block};
 use crate::pins::Pins;
+use crate::tree::{Builder, Node, NodeRef, Value};
 
 pub use yaral::Finding;
 
@@ -123,7 +123,7 @@ impl RunFrequency {
 }
 
 /// `match.group_by`: a list of at least one item (`min_length=1`).
-fn group_by(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
+fn group_by(node: Node<'_>, cx: &mut Context) -> Option<Vec<String>> {
     let names = Vec::<String>::from_node(node, cx)?;
     match crate::objects::checks::check_at_least_one(names.len()) {
         Ok(()) => Some(names),
@@ -211,7 +211,7 @@ fn garde_block(block: &GoogleSecopsConfig, _pins: &Pins) -> garde::Result {
     let value = serde_json::to_value(block).map_err(|error| {
         garde::Error::new(format!("GoogleSecopsConfig does not serialise: {error}"))
     })?;
-    let findings = block_findings(&crate::objects::platform::json_node(&value));
+    let findings = block_findings(crate::objects::platform::json_node(&value).node());
     if findings.is_empty() {
         return Ok(());
     }
@@ -225,18 +225,18 @@ fn garde_block(block: &GoogleSecopsConfig, _pins: &Pins) -> garde::Result {
 /// The before-validator: a block with a `status` is judged as authored, and
 /// each finding is one error at its own path, typed by its code. With any
 /// finding, the block's fields are not converted.
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
-    if !matches!(node.value, Value::Map(_))
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
+    if !matches!(node.value(), Value::Map(_))
         || node
             .get("status")
-            .is_none_or(|status| matches!(status.value, Value::Null))
+            .is_none_or(|status| matches!(status.value(), Value::Null))
     {
         return true;
     }
     if !crate::objects::platform::within_budget(node) {
         return true;
     }
-    let findings = block_findings(&authored(node));
+    let findings = block_findings(authored(node).node());
     if findings.is_empty() {
         return true;
     }
@@ -287,28 +287,26 @@ const FIELDS: [&str; 20] = [
 /// A block dumped and loaded again (deploy's modifiers, a model dumped with
 /// every field) carries unset fields as `null`: only an authored `null` is a
 /// section with no text, so a block with every field has its nulls dropped.
-fn authored(node: &Node) -> Node {
-    let Value::Map(entries) = &node.value else {
-        return node.clone();
+fn authored(node: Node<'_>) -> NodeRef {
+    let Value::Map(entries) = node.value() else {
+        return node.to_ref();
     };
     let has = |key: &str| {
         node.get(key).is_some() || (key == "schema" && node.get("platform_schema").is_some())
     };
     if !FIELDS.iter().all(|key| has(key)) {
-        return node.clone();
+        return node.to_ref();
     }
-    Node {
-        value: Value::Map(
-            entries
-                .iter()
-                .filter(|entry| !matches!(entry.value.value, Value::Null))
-                .cloned()
-                .collect(),
-        ),
-        start: node.start,
-        end: node.end,
-        text: None,
+    let mut builder = Builder::new();
+    builder.at(node.start()).map();
+    for entry in entries {
+        if !matches!(entry.value.value(), Value::Null) {
+            builder.graft(entry.key).graft(entry.value);
+        }
     }
+    builder.at(node.end()).end();
+    // Keys and values alternate in one mapping, so the builder makes a tree.
+    builder.finish().unwrap_or_else(|_| node.to_ref())
 }
 
 platform_block! {
@@ -391,17 +389,15 @@ pub fn duration_seconds(value: &str) -> Option<u64> {
     yaral::positive_number(value.strip_suffix(unit)?).map(|count| count.saturating_mul(factor))
 }
 
-fn schedule_findings(block: &Node) -> Vec<Finding> {
+fn schedule_findings(block: Node<'_>) -> Vec<Finding> {
     let Some(schedule) = block
         .get("schedule")
-        .filter(|node| !matches!(node.value, Value::Null))
+        .filter(|node| !matches!(node.value(), Value::Null))
     else {
         return Vec::new();
     };
     let mut found = Vec::new();
-    let frequency = block
-        .get("run_frequency")
-        .and_then(|node| node.value.as_str());
+    let frequency = block.get("run_frequency").and_then(|node| node.as_str());
     if !frequency.is_some_and(|frequency| CUSTOMIZABLE.contains(&frequency)) {
         found.push(Finding::new(
             "google_secops_schedule",
@@ -412,12 +408,8 @@ fn schedule_findings(block: &Node) -> Vec<Finding> {
     }
     if let Some(adjustment) = schedule
         .get("late_arriving_data_adjustment")
-        .filter(|node| !matches!(node.value, Value::Null))
-        && adjustment
-            .value
-            .as_str()
-            .and_then(duration_seconds)
-            .is_none()
+        .filter(|node| !matches!(node.value(), Value::Null))
+        && adjustment.as_str().and_then(duration_seconds).is_none()
     {
         found.push(Finding::new(
             "google_secops_schedule",
@@ -432,13 +424,13 @@ fn schedule_findings(block: &Node) -> Vec<Finding> {
     found
 }
 
-fn meta_findings(meta: Option<&Node>) -> Vec<Finding> {
-    let Some(Value::Map(entries)) = meta.map(|node| &node.value) else {
+fn meta_findings(meta: Option<Node<'_>>) -> Vec<Finding> {
+    let Some(Value::Map(entries)) = meta.map(Node::value) else {
         return Vec::new(); // the field type reports it
     };
     let mut found = Vec::new();
     for entry in entries {
-        let key = entry.key.value.as_str();
+        let key = entry.key.as_str();
         let reason = if !key.is_some_and(yaral::is_identifier) {
             if key.is_some_and(yaral::is_keyword) {
                 "a YARA-L keyword".to_owned()
@@ -447,18 +439,18 @@ fn meta_findings(meta: Option<&Node>) -> Vec<Finding> {
             }
         } else if key.is_some_and(|key| DERIVED_META.contains(&key)) {
             "a key deploy writes itself".to_owned()
-        } else if !matches!(entry.value.value, Value::Str(_)) {
+        } else if !matches!(entry.value.value(), Value::Str(_)) {
             format!(
                 "of type {}: a meta value is a string (quote it)",
-                entry.value.value.type_name()
+                entry.value.type_name()
             )
         } else {
             continue;
         };
         found.push(Finding::new(
             "google_secops_meta_key",
-            &["meta", &yaral::key_text(&entry.key)],
-            format!("meta key {} is {reason}", repr::node(&entry.key)),
+            &["meta", &yaral::key_text(entry.key)],
+            format!("meta key {} is {reason}", repr::node(entry.key)),
         ));
     }
     found
@@ -466,9 +458,9 @@ fn meta_findings(meta: Option<&Node>) -> Vec<Finding> {
 
 /// Every constraint and structural YARA-L finding of a block, as authored,
 /// each at its path relative to the block.
-pub fn block_findings(block: &Node) -> Vec<Finding> {
+pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
     let mut found = Vec::new();
-    if let Some(name) = block.get("name").and_then(|node| node.value.as_str())
+    if let Some(name) = block.get("name").and_then(|node| node.as_str())
         && !name.is_empty()
         && !yaral::is_identifier(name)
     {
@@ -485,9 +477,8 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     for key in ["severity", "priority"] {
         if let Some(value) = block
             .get(key)
-            .filter(|node| !matches!(node.value, Value::Null))
+            .filter(|node| !matches!(node.value(), Value::Null))
             && !value
-                .value
                 .as_str()
                 .is_some_and(|text| SEVERITIES.contains(&text))
         {
@@ -503,13 +494,12 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     }
     if let Some(frequency) = block
         .get("run_frequency")
-        .filter(|node| !matches!(node.value, Value::Null))
+        .filter(|node| !matches!(node.value(), Value::Null))
         && !frequency
-            .value
             .as_str()
             .is_some_and(|text| RUN_FREQUENCIES.contains(&text))
     {
-        let legacy = if frequency.value.as_str() == Some("HOURLY") {
+        let legacy = if frequency.as_str() == Some("HOURLY") {
             " (Google's legacy HOURLY is refused)"
         } else {
             ""
@@ -525,7 +515,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
         ));
     }
     found.extend(schedule_findings(block));
-    found.extend(meta_findings(block.get("meta").map(AsRef::as_ref)));
+    found.extend(meta_findings(block.get("meta")));
     if block.get("query").is_some() {
         found.push(Finding::new(
             "unknown_key",
@@ -540,7 +530,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
 
 /// The codes of [`block_findings`] (the named check
 /// `google_secops_rule_shape`).
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     if !crate::objects::platform::within_budget(block) {
         return BTreeSet::new();
     }
@@ -558,7 +548,7 @@ mod tests {
     fn a_meta_value_that_is_not_a_string_names_its_yaml_type() {
         let document = crate::node::load("{owner: x, tier: 3, live: true}\n")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        let meta = document.root().map(AsRef::as_ref);
+        let meta = document.root_node();
         let messages: Vec<String> = meta_findings(meta)
             .into_iter()
             .map(|finding| finding.message)

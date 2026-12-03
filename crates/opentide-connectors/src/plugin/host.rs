@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 use crate::connector::ConfigurationFinding;
 use crate::plugin::{self, PluginError, PluginHost};
 use crate::{ConnectorError, Registry};
-use opentide_schema::node::Node;
+use opentide_schema::tree::Node;
 use opentide_workspace::validate::{PlatformConfigurations, PlatformFinding};
 
 static HOST: OnceLock<Box<dyn PluginHost>> = OnceLock::new();
@@ -135,7 +135,7 @@ fn reason(error: &ConnectorError) -> String {
 
 /// The platforms the workspace enables (`[platform] enabled = true`) that
 /// are not built in, in the configuration's order.
-pub fn enabled_outside_builtin(platforms: Option<&Node>) -> Vec<String> {
+pub fn enabled_outside_builtin(platforms: Option<Node<'_>>) -> Vec<String> {
     opentide_schema::configuration::resolve::enabled_platform_ids(platforms)
         .into_iter()
         .filter(|id| !plugin::is_builtin(id))
@@ -145,7 +145,7 @@ pub fn enabled_outside_builtin(platforms: Option<&Node>) -> Vec<String> {
 /// What a run says about the workspace's plugin platforms, as `warning:`
 /// lines: each enabled platform this command line cannot reach (no host, or
 /// no installed plugin provides it), then each plugin that failed to load.
-pub fn workspace_warnings(platforms: Option<&Node>) -> Vec<String> {
+pub fn workspace_warnings(platforms: Option<Node<'_>>) -> Vec<String> {
     let enabled = enabled_outside_builtin(platforms);
     if enabled.is_empty() {
         return Vec::new();
@@ -179,9 +179,9 @@ pub fn workspace_warnings(platforms: Option<&Node>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn platforms(text: &str) -> Node {
+    fn platforms(text: &str) -> opentide_schema::tree::NodeRef {
         let parsed = opentide_schema::node::load(text).expect("parsed");
-        parsed.root().expect("a root").as_ref().clone()
+        parsed.root_ref().expect("a root")
     }
 
     #[test]
@@ -190,9 +190,9 @@ mod tests {
             "acme:\n  platform:\n    enabled: true\nsentinel:\n  platform:\n    enabled: true\n\
              other:\n  platform:\n    enabled: false\n",
         );
-        assert_eq!(enabled_outside_builtin(Some(&node)), ["acme"]);
+        assert_eq!(enabled_outside_builtin(Some(node.node())), ["acme"]);
         assert!(enabled_outside_builtin(None).is_empty());
-        let lines = workspace_warnings(Some(&node));
+        let lines = workspace_warnings(Some(node.node()));
         assert_eq!(lines, [plugin::unavailable("acme")]);
         assert!(!is_plugin("acme"));
         assert!(plugin_ids().is_empty());

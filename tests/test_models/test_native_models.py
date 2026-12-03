@@ -215,6 +215,19 @@ def test_a_value_no_document_holds_is_a_validation_error_at_its_location():
         ("missing", ("metadata", "uuid")),
         ("is_instance_of", ("metadata", "null")),
     ], error.errors()
+    # A key that is a collection (a tuple, a hashable model) is refused as a
+    # key that is not a string, on a model and in a free-form field alike,
+    # never kept as its text (#1595).
+    KEY = ("invalid_key", "Keys should be strings")
+    for value, loc in (
+        (dict(RULE, platforms={"x": {(1, 2): "v"}}), ("platforms", "x", "[...]")),
+        (dict(RULE, metadata={**RULE["metadata"], (1, 2): 1}), ("metadata", "[...]")),
+        # Inside a free-form value, which takes any key that is a string.
+        (dict(RULE, platforms={"x": {"v": {(1, 2): "q"}}}), ("platforms", "x", "v", "[...]")),
+    ):
+        error = fails(m.DetectionRule_v1_1, value)
+        assert [(e["type"], e["msg"]) for e in error.errors()] == [KEY], error.errors()
+        assert error.errors()[0]["loc"] == loc, error.errors()
     error = fails(m.DetectionRule, object())
     assert [(e["type"], e["loc"], e["msg"]) for e in error.errors()] == [
         ("is_instance_of", (), TYPE + "object")

@@ -26,7 +26,7 @@ use indexmap::IndexMap;
 use opentide_compile::ci::{self, Provider};
 use opentide_core::text::unique;
 use opentide_schema::configuration::resolve::Resolved;
-use opentide_schema::node::Value;
+use opentide_schema::tree::{Node, Value};
 
 use super::{Block, Report, USAGE_INVALID_VALUE};
 use crate::commands::result::{ExitCode, Status};
@@ -171,9 +171,9 @@ pub fn is_valid_branch_name(name: &str) -> bool {
             .ok()
             .and_then(|document| {
                 document
-                    .root()
+                    .root_node()
                     .and_then(|root| root.get("k"))
-                    .and_then(|value| value.value.as_str().map(str::to_owned))
+                    .and_then(|value| value.as_str().map(str::to_owned))
             })
             .is_some_and(|read| read == name)
 }
@@ -632,7 +632,7 @@ fn deployment_statuses(resolved: &Resolved) -> Vec<String> {
     let Some(Value::Seq(entries)) = resolved
         .get("deployment")
         .and_then(|deployment| deployment.get("statuses"))
-        .map(|statuses| &statuses.value)
+        .map(Node::value)
     else {
         return Vec::new();
     };
@@ -641,8 +641,8 @@ fn deployment_statuses(resolved: &Resolved) -> Vec<String> {
         .map(|entry| {
             entry.get("name").map_or_else(
                 || "(no name)".to_owned(),
-                |name| match &name.value {
-                    Value::Str(text) => text.to_string(),
+                |name| match name.value() {
+                    Value::Str(text) => text.to_owned(),
                     _ => opentide_schema::configuration::repr::node(name),
                 },
             )

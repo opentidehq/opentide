@@ -30,10 +30,10 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::{ErrorKind, PathSegment};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::checks::check_at_least_one;
 use crate::objects::platform::{field, items, keys, literal_enum, platform_block, text};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 /// The schema identifier.
 pub const SCHEMA: &str = "platform::datadog::1.0";
@@ -269,8 +269,8 @@ fn max_duration_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     reason = "a FromNode `with` function's signature: the outer Option is the conversion's \
               success, the inner the optional field's own value (as `optional_query_text`)"
 )]
-fn duration_text(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    match node.value {
+fn duration_text(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    match node.value() {
         Value::Null => Some(None),
         Value::Int(0) => Some(Some("0".to_owned())),
         _ => String::from_node(node, cx).map(Some),
@@ -404,7 +404,7 @@ model! {
 }
 
 /// A list with `min_length=1` (`too_few_items`), its items converted first.
-fn at_least_one<T: FromNode>(node: &Node, cx: &mut Context) -> Option<Vec<T>> {
+fn at_least_one<T: FromNode>(node: Node<'_>, cx: &mut Context) -> Option<Vec<T>> {
     let items = Vec::<T>::from_node(node, cx)?;
     match check_at_least_one(items.len()) {
         Ok(()) => Some(items),
@@ -415,7 +415,7 @@ fn at_least_one<T: FromNode>(node: &Node, cx: &mut Context) -> Option<Vec<T>> {
     }
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     if !super::is_map(Some(node))
         || !super::present(super::get(Some(node), "status"))
         || !super::within_budget(node)
@@ -430,7 +430,7 @@ fn raw_block(node: &Node, cx: &mut Context) -> bool {
     findings.is_empty()
 }
 
-fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: &Node) {
+fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: Node<'_>) {
     match path.split_first() {
         None => cx.error(ErrorKind::Constraint(finding.code), &finding.message, input),
         Some((head, rest)) => cx.at(head.clone(), |cx| report_at(cx, rest, finding, input)),
@@ -440,7 +440,7 @@ fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: &
 fn garde_block(block: &DatadogConfig, _pins: &Pins) -> garde::Result {
     let value = serde_json::to_value(block)
         .map_err(|error| garde::Error::new(format!("DatadogConfig does not serialise: {error}")))?;
-    let findings = block_findings(&super::json_node(&value));
+    let findings = block_findings(super::json_node(&value).node());
     match findings.first() {
         None => Ok(()),
         Some(first) => Err(garde::Error::new(format!(
@@ -528,14 +528,14 @@ fn path(parts: &[PathSegment], last: &str) -> Vec<PathSegment> {
 }
 
 /// A table's value at `name`, when `node` is a table.
-fn table_field<'n>(node: Option<&'n Node>, name: &str) -> Option<&'n Node> {
-    node.filter(|node| matches!(node.value, Value::Map(_)))
+fn table_field<'n>(node: Option<Node<'n>>, name: &str) -> Option<Node<'n>> {
+    node.filter(|node| matches!(node.value(), Value::Map(_)))
         .and_then(|node| field(node, name))
 }
 
 /// A window-valued key's text: a string, or the number `0`.
-fn window_text(node: Option<&Node>) -> Option<&str> {
-    match node.map(|node| &node.value) {
+fn window_text(node: Option<Node<'_>>) -> Option<&str> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) => Some(text),
         Some(Value::Int(0)) => Some("0"),
         _ => None,
@@ -543,8 +543,8 @@ fn window_text(node: Option<&Node>) -> Option<&str> {
 }
 
 /// The strings of a list (other items left out).
-fn strings(node: Option<&Node>) -> Vec<&str> {
-    match node.map(|node| &node.value) {
+fn strings(node: Option<Node<'_>>) -> Vec<&str> {
+    match node.map(Node::value) {
         Some(Value::Seq(items)) => items.iter().filter_map(|item| text(Some(item))).collect(),
         _ => Vec::new(),
     }
@@ -590,7 +590,7 @@ pub fn days(value: &str, low: i64) -> Option<i64> {
 
 /// The method a block's `detection` names, as written, defaulting to
 /// `threshold` when it is not set; `None` when it is not a 1.0 method.
-pub fn method_of(block: &Node) -> Option<&str> {
+pub fn method_of(block: Node<'_>) -> Option<&str> {
     let detection = field(block, "detection");
     match table_field(detection, "method") {
         None => Some(DEFAULT_METHOD),
@@ -611,7 +611,7 @@ pub fn default_query_name(index: usize) -> String {
 
 /// Each query's name, as conditions call it: its `name` when it is a
 /// string, else its default ([`default_query_name`]).
-pub fn query_names(block: &Node) -> Vec<String> {
+pub fn query_names(block: Node<'_>) -> Vec<String> {
     items(field(block, "queries"))
         .iter()
         .enumerate()
@@ -657,14 +657,14 @@ pub fn tag_problem(tag: &str) -> Option<String> {
     None
 }
 
-fn query_findings(block: &Node, method: Option<&str>) -> Vec<Finding> {
+fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
     let mut findings = Vec::new();
     let queries = items(field(block, "queries"));
     let names = query_names(block);
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for (index, query) in queries.iter().enumerate() {
         let at = vec![key("queries"), PathSegment::Index(index)];
-        if !matches!(query.value, Value::Map(_)) {
+        if !matches!(query.value(), Value::Map(_)) {
             continue;
         }
         let new_value = field(query, "new_value");
@@ -734,8 +734,7 @@ fn query_findings(block: &Node, method: Option<&str>) -> Vec<Finding> {
             )),
             (_, Some(fields)) => {
                 let count = items(Some(fields)).len();
-                if !matches!(fields.value, Value::Seq(_)) || count == 0 || count > NEW_VALUE_FIELDS
-                {
+                if fields.items().is_none() || count == 0 || count > NEW_VALUE_FIELDS {
                     findings.push(Finding::new(
                         "datadog_measure",
                         path(&at, "new_value"),
@@ -775,7 +774,7 @@ fn window_choices() -> String {
 /// The window-valued key at `name` of `table`: its seconds, a finding when
 /// it is not one, and `None` when it is not set.
 fn window_key(
-    table: &Node,
+    table: Node<'_>,
     at: &[PathSegment],
     name: &str,
     findings: &mut Vec<Finding>,
@@ -795,7 +794,7 @@ fn window_key(
 /// unit its method takes, `forget_after` (required with `new_value`), and
 /// anomaly's `bucket` and `tolerance`.
 fn method_option_findings(
-    detection: &Node,
+    detection: Node<'_>,
     at: &[PathSegment],
     method: &str,
     takes: &[&str],
@@ -866,7 +865,7 @@ fn method_option_findings(
             ));
         }
         if let Some(tolerance) = field(detection, "tolerance")
-            && !matches!(tolerance.value, Value::Int(value) if (TOLERANCE.0..=TOLERANCE.1).contains(&value))
+            && !matches!(tolerance.value(), Value::Int(value) if (TOLERANCE.0..=TOLERANCE.1).contains(&value))
         {
             findings.push(Finding::new(
                 "datadog_detection_option",
@@ -882,11 +881,11 @@ fn method_option_findings(
     }
 }
 
-fn detection_findings(block: &Node, method: Option<&str>) -> (Vec<Finding>, Option<i64>) {
+fn detection_findings(block: Node<'_>, method: Option<&str>) -> (Vec<Finding>, Option<i64>) {
     let at = vec![key("detection")];
     let mut findings = Vec::new();
     let Some(detection) =
-        field(block, "detection").filter(|node| matches!(node.value, Value::Map(_)))
+        field(block, "detection").filter(|node| matches!(node.value(), Value::Map(_)))
     else {
         return (findings, window_seconds(DEFAULT_WINDOW));
     };
@@ -936,10 +935,10 @@ fn detection_findings(block: &Node, method: Option<&str>) -> (Vec<Finding>, Opti
     (findings, window)
 }
 
-fn signal_findings(block: &Node, window: Option<i64>) -> Vec<Finding> {
+fn signal_findings(block: Node<'_>, window: Option<i64>) -> Vec<Finding> {
     let at = vec![key("signal")];
     let mut findings = Vec::new();
-    let signal = field(block, "signal").filter(|node| matches!(node.value, Value::Map(_)));
+    let signal = field(block, "signal").filter(|node| matches!(node.value(), Value::Map(_)));
     let keep_alive = match signal {
         Some(signal) if field(signal, "keep_alive").is_some() => {
             window_key(signal, &at, "keep_alive", &mut findings)
@@ -1009,12 +1008,12 @@ fn signal_findings(block: &Node, window: Option<i64>) -> Vec<Finding> {
     findings
 }
 
-fn case_findings(block: &Node, method: Option<&str>) -> Vec<Finding> {
+fn case_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
     let names = query_names(block);
     let mut findings = Vec::new();
     for (index, case) in items(field(block, "cases")).iter().enumerate() {
         let at = vec![key("cases"), PathSegment::Index(index)];
-        if !matches!(case.value, Value::Map(_)) {
+        if !matches!(case.value(), Value::Map(_)) {
             continue;
         }
         if let Some(severity) = field(case, "severity")
@@ -1101,7 +1100,7 @@ fn case_findings(block: &Node, method: Option<&str>) -> Vec<Finding> {
     findings
 }
 
-fn tag_findings(block: &Node) -> Vec<Finding> {
+fn tag_findings(block: Node<'_>) -> Vec<Finding> {
     items(field(block, "tags"))
         .iter()
         .enumerate()
@@ -1125,8 +1124,8 @@ fn tag_findings(block: &Node) -> Vec<Finding> {
 /// (`block_findings`). A null is the key left out, at the root and inside
 /// every table. A block that is not a mapping has none: its type is the
 /// model's error.
-pub fn block_findings(block: &Node) -> Vec<Finding> {
-    if !matches!(block.value, Value::Map(_)) {
+pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
+    if !matches!(block.value(), Value::Map(_)) {
         return Vec::new();
     }
     let method = method_of(block);
@@ -1139,7 +1138,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
 }
 
 /// Every constraint code a block breaks, sorted (`block_codes`).
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     block_findings(block)
         .into_iter()
         .map(|finding| finding.code)
@@ -1161,14 +1160,14 @@ pub const MESSAGE_TEMPLATE: &str = "datadog_message_template";
 pub const ADVISORY_CODES: [&str; 2] = [CONDITION_MIXED, MESSAGE_TEMPLATE];
 
 /// A rule's `configurations.datadog` block, when it is a table.
-fn rule_block(rule: &Node) -> Option<&Node> {
+fn rule_block(rule: Node<'_>) -> Option<Node<'_>> {
     let block = rule.get("configurations")?.get("datadog")?;
-    matches!(block.value, Value::Map(_)).then_some(block.as_ref())
+    matches!(block.value(), Value::Map(_)).then_some(block)
 }
 
 /// Every advisory a rule's `datadog` block, as authored, earns, each one of
 /// [`ADVISORY_CODES`].
-pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     let Some(block) = rule_block(rule) else {
         return Vec::new();
     };
@@ -1203,7 +1202,7 @@ pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
 /// (`{{evl "..."}}`). A variable is never one: `{{env}}` and `{{service.name}}` are tag
 /// variables whatever they are called, so a misspelt variable cannot be told from a tag. Each
 /// word is reported once.
-fn message_advisories(block: &Node) -> Vec<super::Advisory> {
+fn message_advisories(block: Node<'_>) -> Vec<super::Advisory> {
     use opentide_datadog::template::{TemplateClass, tokens};
     let Some(message) = text(field(block, "message")) else {
         return Vec::new();

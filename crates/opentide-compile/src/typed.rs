@@ -3,10 +3,8 @@
 //! conversion (`FromNode`), so a refusal reads as `validate`'s `schema`
 //! finding does.
 
-use std::sync::Arc;
-
 use opentide_schema::from_node::Context;
-use opentide_schema::node::{Entry, Mark, Node, Value};
+use opentide_schema::tree::{BuildError, Builder, Node, NodeRef, Scalar};
 use opentide_schema::{ErrorKind, FromNode, SchemaError};
 use serde::de::DeserializeOwned;
 
@@ -50,12 +48,15 @@ pub(crate) fn read_block<T>(block: &Json, platform: &str, display: &str) -> Resu
 where
     T: FromNode + DeserializeOwned,
 {
-    let node = json_node(block);
-    let (config, errors) = convert::<T>(&node, platform, Context::new());
+    // A JSON value always makes a tree (its keys are strings); were it not
+    // to, the compile fails with the builder's reason, never a panic.
+    let node =
+        json_node(block).map_err(|error| CompileError::failed(display, &error.to_string()))?;
+    let (config, errors) = convert::<T>(node.node(), platform, Context::new());
     if let (Some(config), true) = (config, errors.is_empty()) {
         return Ok(config);
     }
-    let (_, unchecked) = convert::<T>(&node, platform, Context::without_model_checks());
+    let (_, unchecked) = convert::<T>(node.node(), platform, Context::without_model_checks());
     let mut shape: Vec<&SchemaError> = unchecked
         .iter()
         .filter(|error| !is_field_check(error))
@@ -94,7 +95,7 @@ where
 /// `node`, the block at `configurations.<platform>`, converted by the model
 /// `T` in `cx`, with the errors the conversion found.
 fn convert<T: FromNode>(
-    node: &Node,
+    node: Node<'_>,
     platform: &str,
     mut cx: Context,
 ) -> (Option<T>, Vec<SchemaError>) {
@@ -119,36 +120,57 @@ pub(crate) fn is_field_check(error: &SchemaError) -> bool {
 /// A JSON value as a node without positions, for the model's conversion. A
 /// rule's JSON comes from its YAML, whose loader refuses an integer past
 /// `i64`, so a `UInt` does not occur; it would read as a float.
-pub(crate) fn json_node(value: &Json) -> Node {
-    let value = match value {
-        Json::Null => Value::Null,
-        Json::Bool(flag) => Value::Bool(*flag),
-        Json::Int(integer) => Value::Int(*integer),
+///
+/// # Errors
+///
+/// None in practice: a JSON value's keys are strings, so the builder always
+/// makes a tree.
+pub(crate) fn json_node(value: &Json) -> Result<NodeRef, BuildError> {
+    let mut builder = Builder::new();
+    write_json(&mut builder, value);
+    builder.finish()
+}
+
+/// Writes `value` into `builder` as the next node, without positions.
+pub(crate) fn write_json(builder: &mut Builder, value: &Json) {
+    match value {
+        Json::Null => {
+            builder.scalar(Scalar::Null);
+        }
+        Json::Bool(flag) => {
+            builder.scalar(Scalar::Bool(*flag));
+        }
+        Json::Int(integer) => {
+            builder.scalar(Scalar::Int(*integer));
+        }
         #[expect(
             clippy::cast_precision_loss,
             reason = "a rule read from YAML holds no integer past i64; a node has no wider integer"
         )]
-        Json::UInt(integer) => Value::Float(*integer as f64),
-        Json::Float(float) => Value::Float(*float),
-        Json::Str(text) => Value::Str(text.as_str().into()),
-        Json::Array(items) => {
-            Value::Seq(items.iter().map(|item| Arc::new(json_node(item))).collect())
+        Json::UInt(integer) => {
+            builder.scalar(Scalar::Float(*integer as f64));
         }
-        Json::Object(members) => Value::Map(
-            members
-                .iter()
-                .map(|(key, item)| Entry {
-                    key: Arc::new(json_node(&Json::Str(key.clone()))),
-                    value: Arc::new(json_node(item)),
-                })
-                .collect(),
-        ),
-    };
-    Node {
-        value,
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
+        Json::Float(float) => {
+            builder.scalar(Scalar::Float(*float));
+        }
+        Json::Str(text) => {
+            builder.scalar(Scalar::Str(text));
+        }
+        Json::Array(items) => {
+            builder.seq();
+            for item in items {
+                write_json(builder, item);
+            }
+            builder.end();
+        }
+        Json::Object(members) => {
+            builder.map();
+            for (key, item) in members {
+                builder.scalar(Scalar::Str(key));
+                write_json(builder, item);
+            }
+            builder.end();
+        }
     }
 }
 

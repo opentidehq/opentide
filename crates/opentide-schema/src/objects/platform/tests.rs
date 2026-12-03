@@ -12,7 +12,7 @@ use crate::Pins;
 /// The block's errors, as a `ValidationError` shows them: each error's path
 /// and message.
 fn errors(platform: &str, block: &Json) -> String {
-    match parse_platform_config(platform, &json_node(block)) {
+    match parse_platform_config(platform, json_node(block).node()) {
         Ok(_) => String::new(),
         Err(ParseError::Invalid(errors)) => errors
             .iter()
@@ -30,7 +30,7 @@ fn errors(platform: &str, block: &Json) -> String {
 }
 
 fn valid(platform: &str, block: &Json) -> PlatformConfig {
-    match parse_platform_config(platform, &json_node(block)) {
+    match parse_platform_config(platform, json_node(block).node()) {
         Ok(config) => config,
         Err(error) => panic!("{block}: {error:?}"),
     }
@@ -63,7 +63,7 @@ fn the_registry_is_closed_and_in_the_containers_order() {
     assert_eq!(SysdigConfig::platform(), "sysdig");
     assert_eq!(MicrosoftDefenderConfig::platform(), "microsoft_defender");
     assert_eq!(
-        parse_platform_config("sentinal", &json_node(&json!({}))),
+        parse_platform_config("sentinal", json_node(&json!({})).node()),
         Err(ParseError::UnknownPlatform(
             "Unknown platform \"sentinal\"".to_owned()
         ))
@@ -220,8 +220,8 @@ fn legacy_keys_are_declared_empty_and_the_pre_pass_keeps_the_block() {
     assert_eq!(legacy_keys("SysdigConfig"), &[]);
     assert_eq!(legacy_keys("SentinelConfig"), &[]);
     let block = json_node(&json!({"status": "S", "interval": "5m"}));
-    let filled = fill_legacy_keys("ElasticConfig", &block);
-    assert!(crate::objects::any::same(&filled, &block));
+    let filled = fill_legacy_keys("ElasticConfig", block.node());
+    assert!(filled.node().same_value(block.node()));
 }
 
 #[test]
@@ -308,7 +308,8 @@ fn a_coded_before_validator_carries_its_codes_as_data() {
     let block = json!({"enabled": true, "schema": "platform::elastic::1.0", "status": "STAGING",
         "type": "esql", "language": "kuery", "query": "FROM logs-* | LIMIT 10",
         "index": ["logs-*"], "suppression": {"duration": "1h"}});
-    let Err(ParseError::Invalid(found)) = parse_platform_config("elastic", &json_node(&block))
+    let Err(ParseError::Invalid(found)) =
+        parse_platform_config("elastic", json_node(&block).node())
     else {
         panic!("the block is invalid");
     };
@@ -331,14 +332,15 @@ fn a_coded_before_validator_carries_its_codes_as_data() {
         &elastic_base(),
         &json!({"scheduling": {"lookback": "soon"}}),
     );
-    let Err(ParseError::Invalid(found)) = parse_platform_config("elastic", &json_node(&block))
+    let Err(ParseError::Invalid(found)) =
+        parse_platform_config("elastic", json_node(&block).node())
     else {
         panic!("the block is invalid");
     };
     assert_eq!(found[0].codes, ["duration"]);
     // A field error is not a coded finding.
     let Err(ParseError::Invalid(found)) =
-        parse_platform_config("elastic", &json_node(&json!({"type": "query"})))
+        parse_platform_config("elastic", json_node(&json!({"type": "query"})).node())
     else {
         panic!("the block is invalid");
     };
@@ -489,7 +491,7 @@ fn elastic_constraint_codes() {
         ),
     ] {
         let block = merged(&json!({"status": "STAGING"}), &block);
-        let codes = elastic::block_codes(&json_node(&block));
+        let codes = elastic::block_codes(json_node(&block).node());
         assert!(codes.contains(code), "{code}: {block} gave {codes:?}");
         assert!(errors("elastic", &block).contains(code), "{code}");
     }
@@ -518,7 +520,7 @@ fn elastic_booleans_are_not_integers() {
     ] {
         let block = merged(&json!({"status": "STAGING"}), &overrides);
         assert!(
-            elastic::block_codes(&json_node(&block)).is_empty(),
+            elastic::block_codes(json_node(&block).node()).is_empty(),
             "{block}"
         );
         let found = errors("elastic", &block);
@@ -601,10 +603,13 @@ fn elastic_rejects_with_a_code_not_a_crash() {
 #[test]
 fn elastic_block_codes_read_values_by_type() {
     let codes = |overrides: Json| {
-        elastic::block_codes(&json_node(&merged(
-            &json!({"status": "STAGING", "type": "query", "query": "x"}),
-            &overrides,
-        )))
+        elastic::block_codes(
+            json_node(&merged(
+                &json!({"status": "STAGING", "type": "query", "query": "x"}),
+                &overrides,
+            ))
+            .node(),
+        )
     };
     for (overrides, code) in [
         (json!({"type": "eql", "language": false}), "language"),
@@ -980,7 +985,7 @@ fn sysdig_each_constraint_reports_its_code() {
     let mut cases = sysdig_shape_and_tuning_cases();
     cases.extend(sysdig_exception_and_definition_cases());
     for (code, block) in cases {
-        let codes = sysdig::block_codes(&json_node(&block));
+        let codes = sysdig::block_codes(json_node(&block).node());
         assert!(codes.contains(code), "{code}: {block} gave {codes:?}");
         assert!(errors("sysdig", &block).contains(code), "{code}");
     }
@@ -1270,7 +1275,7 @@ fn lists_that_double_at_each_step_stay_bounded() {
                 "exceptions": [{"name": "e", "fields": ["proc.name"], "comps": ["in"], "values": [["l59"]]}]}),
     );
     let started = std::time::Instant::now();
-    assert!(sysdig::block_codes(&json_node(&block)).is_empty());
+    assert!(sysdig::block_codes(json_node(&block).node()).is_empty());
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
 
@@ -1285,7 +1290,7 @@ fn a_block_larger_than_the_budget_is_left_to_the_conversion() {
          block:\n  status: S\n  priority: LOUD\n  tags: [*a, *a, *a, *a, *a]\n"
     );
     let document = crate::node::load(&text).unwrap();
-    let block = document.root().unwrap().get("block").unwrap();
+    let block = document.root_node().unwrap().get("block").unwrap();
     assert!(!within_budget(block));
     assert!(sysdig::block_codes(block).is_empty());
     // The conversion reports the block's own errors, within its budget.
@@ -1314,11 +1319,11 @@ fn an_optional_literal_keeps_null_out_of_its_enum() {
 fn sysdig_items_are_the_text_the_file_writes() {
     for (written, text) in sysdig::ITEM_TEXT_CASES {
         let document = crate::node::load(&format!("[{written}]")).unwrap();
-        let root = document.root().unwrap();
-        let Value::Seq(items) = &root.value else {
+        let root = document.root_node().unwrap();
+        let Value::Seq(items) = root.value() else {
             panic!("{written}")
         };
-        assert_eq!(sysdig::item_text(&items[0]), *text, "{written}");
+        assert_eq!(sysdig::item_text(items.get(0).unwrap()), *text, "{written}");
     }
 }
 
@@ -1394,7 +1399,7 @@ fn splunk_advanced_is_part_of_the_layout() {
     )
     .unwrap();
     let Ok(PlatformConfig::Splunk(config)) =
-        parse_platform_config("splunk", document.root().unwrap())
+        parse_platform_config("splunk", document.root_node().unwrap())
     else {
         panic!("the block does not read")
     };
@@ -1510,16 +1515,16 @@ fn the_shared_node_readers_read_what_the_checks_expect() {
         "count": 3,
         "list": ["a", 1, "é"],
     }));
-    assert_eq!(text(field(&node, "name")), Some("n"));
-    assert_eq!(text(field(&node, "empty")), Some(""));
-    assert_eq!(text(field(&node, "count")), None);
+    assert_eq!(text(field(node.node(), "name")), Some("n"));
+    assert_eq!(text(field(node.node(), "empty")), Some(""));
+    assert_eq!(text(field(node.node(), "count")), None);
     assert_eq!(text(None), None);
-    assert!(field(&node, "none").is_none());
-    assert!(field(&node, "missing").is_none());
-    assert!(get(Some(&node), "none").is_some());
-    assert_eq!(keys(&node), ["count", "empty", "list", "name"]);
-    assert_eq!(items(field(&node, "list")).len(), 3);
-    assert!(items(field(&node, "name")).is_empty());
+    assert!(field(node.node(), "none").is_none());
+    assert!(field(node.node(), "missing").is_none());
+    assert!(get(Some(node.node()), "none").is_some());
+    assert_eq!(keys(node.node()), ["count", "empty", "list", "name"]);
+    assert_eq!(items(field(node.node(), "list")).len(), 3);
+    assert!(items(field(node.node(), "name")).is_empty());
     assert!(items(None).is_empty());
-    assert!(keys(field(&node, "name").unwrap()).is_empty());
+    assert!(keys(field(node.node(), "name").unwrap()).is_empty());
 }

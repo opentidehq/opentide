@@ -8,7 +8,6 @@
 //! Tide models (lax), which reads the same for every value TOML can hold.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -23,7 +22,7 @@ use super::types::{
 use crate::FromNode;
 use crate::error::{ErrorKind, ExpectedType, PathSegment, ValueRule};
 use crate::from_node::{Context, Fields, Missing, Shape, model_entries};
-use crate::node::{Node, Value};
+use crate::tree::{Node, NodeRef, Value};
 
 fn yes() -> bool {
     true
@@ -182,8 +181,8 @@ pub enum Flavor {
 }
 
 impl FromNode for Flavor {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        if let Value::Str(text) = &node.value {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if let Value::Str(text) = node.value() {
             match text.replace('-', "_").as_str() {
                 "github" => return Some(Self::Github),
                 "gitlab" => return Some(Self::Gitlab),
@@ -616,7 +615,7 @@ pub struct Modifier {
     /// Rule values to set, keyed by dotted platform field path.
     #[serde(skip_serializing)]
     #[schemars(with = "BTreeMap<String, serde_json::Value>")]
-    pub modifications: BTreeMap<String, Arc<Node>>,
+    pub modifications: BTreeMap<String, NodeRef>,
 }
 
 /// A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.
@@ -933,14 +932,14 @@ impl CredentialKeys {
 }
 
 /// Reports a credential's problem on the setup table (`after`).
-fn credential_problem(problem: Option<String>, node: &Node, cx: &mut Context) -> bool {
+fn credential_problem(problem: Option<String>, node: Node<'_>, cx: &mut Context) -> bool {
     let Some(message) = problem else { return true };
     value_error(cx, message, node);
     false
 }
 
 /// `[tenants.setup]` of Sentinel: one credential (after the fields).
-fn sentinel_credential(setup: &SentinelSetup, node: &Node, cx: &mut Context) -> bool {
+fn sentinel_credential(setup: &SentinelSetup, node: Node<'_>, cx: &mut Context) -> bool {
     credential_problem(
         CredentialKeys {
             auth: ("auth", setup.auth),
@@ -1180,7 +1179,7 @@ debug_redacting!(MicrosoftDefenderSetup {
 });
 
 /// `[tenants.setup]` of Microsoft Defender: one credential (after the fields).
-fn defender_credential(setup: &MicrosoftDefenderSetup, node: &Node, cx: &mut Context) -> bool {
+fn defender_credential(setup: &MicrosoftDefenderSetup, node: Node<'_>, cx: &mut Context) -> bool {
     credential_problem(
         CredentialKeys {
             auth: ("auth", setup.auth),
@@ -1269,17 +1268,17 @@ const REMOVED_HARFANGLAB_NAMES: &[&str] = &["type"];
 
 /// Each removed key of a HarfangLab setup fails on its key, with why it went
 /// and what to do; the other keys are still checked.
-fn no_removed_harfanglab_keys(node: &Node, cx: &mut Context) -> bool {
-    if let Value::Map(entries) = &node.value {
+fn no_removed_harfanglab_keys(node: Node<'_>, cx: &mut Context) -> bool {
+    if let Value::Map(entries) = node.value() {
         for entry in entries {
-            let Some(key) = entry.key.value.as_str() else {
+            let Some(key) = entry.key.as_str() else {
                 continue;
             };
             if let Some((_, message)) = REMOVED_HARFANGLAB_KEYS
                 .iter()
                 .find(|(name, _)| *name == key)
             {
-                cx.at_key(key, |cx| value_error(cx, *message, &entry.value));
+                cx.at_key(key, |cx| value_error(cx, *message, entry.value));
             }
         }
     }
@@ -1426,7 +1425,10 @@ pub struct BitdefenderTenantTargets {
 
 /// `targets`: a [`BitdefenderTenantTargets`] that sets exactly one list
 /// (after the fields).
-pub fn tenant_targets(node: &Node, cx: &mut Context) -> Option<Option<BitdefenderTenantTargets>> {
+pub fn tenant_targets(
+    node: Node<'_>,
+    cx: &mut Context,
+) -> Option<Option<BitdefenderTenantTargets>> {
     let targets = Option::<BitdefenderTenantTargets>::from_node(node, cx)?;
     if let Some(set) = &targets
         && set.endpoint_tags.is_none() == set.companies.is_none()
@@ -1862,7 +1864,7 @@ pub struct GenericTenant {
     /// Values rules can select from.
     #[serde(default, skip_serializing)]
     #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
-    pub parameters: Option<BTreeMap<String, Arc<Node>>>,
+    pub parameters: Option<BTreeMap<String, NodeRef>>,
 }
 
 /// Merged `platforms/<id>.toml` of a platform opentide has no model for: open.
@@ -2025,24 +2027,24 @@ pub struct VisibilityLogSource {
     pub columns: Option<Vec<(String, VisibilityColumn)>>,
 }
 
-fn value_error(cx: &mut Context, message: impl Into<String>, node: &Node) {
+fn value_error(cx: &mut Context, message: impl Into<String>, node: Node<'_>) {
     cx.error(ErrorKind::InvalidValue(ValueRule::Invalid), message, node);
 }
 
 /// Every 0.20.0 dataset key fails on its key; `false`
 /// stops the entry there.
-fn no_legacy_keys(node: &Node, cx: &mut Context) -> bool {
-    let Value::Map(entries) = &node.value else {
+fn no_legacy_keys(node: Node<'_>, cx: &mut Context) -> bool {
+    let Value::Map(entries) = node.value() else {
         return true;
     };
     let mut clean = true;
     for entry in entries {
-        let Some(key) = entry.key.value.as_str() else {
+        let Some(key) = entry.key.as_str() else {
             continue;
         };
         if let Some((_, message)) = LEGACY_DATASET_KEYS.iter().find(|(name, _)| *name == key) {
-            let message = legacy_key_message(key, message, &entry.value, node);
-            cx.at_key(key, |cx| value_error(cx, message, &entry.value));
+            let message = legacy_key_message(key, message, entry.value, node);
+            cx.at_key(key, |cx| value_error(cx, message, entry.value));
             clean = false;
         }
     }
@@ -2052,29 +2054,29 @@ fn no_legacy_keys(node: &Node, cx: &mut Context) -> bool {
 /// The refusal of a 0.20.0 dataset list. For `tables`, `sourcetypes` and
 /// `indices` that list names, it spells out the fix with the names the file
 /// lists: one `[[logsources]]` entry per name (at most two shown).
-fn legacy_key_message(key: &str, message: &str, value: &Node, source: &Node) -> String {
+fn legacy_key_message(key: &str, message: &str, value: Node<'_>, source: Node<'_>) -> String {
     let (Value::Seq(items), true) = (
-        &value.value,
+        value.value(),
         matches!(key, "tables" | "sourcetypes" | "indices"),
     ) else {
         return message.to_string();
     };
     let names: Vec<String> = items
         .iter()
-        .filter_map(|item| item.value.as_str().map(str::to_string))
+        .filter_map(|item| item.as_str().map(str::to_string))
         .filter(|name| !name.trim().is_empty())
         .collect();
     if names.is_empty() {
         return message.to_string();
     }
     let field = |name: &str| -> String {
-        let Value::Map(entries) = &source.value else {
+        let Value::Map(entries) = source.value() else {
             return String::new();
         };
         entries
             .iter()
-            .find(|entry| entry.key.value.as_str() == Some(name))
-            .and_then(|entry| entry.value.value.as_str().map(str::to_string))
+            .find(|entry| entry.key.as_str() == Some(name))
+            .and_then(|entry| entry.value.as_str().map(str::to_string))
             .unwrap_or_default()
     };
     let system = match field("system") {
@@ -2131,7 +2133,7 @@ fn toml_string(text: &str) -> String {
     out
 }
 
-fn source_name(node: &Node, cx: &mut Context) -> Option<String> {
+fn source_name(node: Node<'_>, cx: &mut Context) -> Option<String> {
     let name = String::from_node(node, cx)?;
     if name.trim().is_empty() {
         value_error(cx, "`name` cannot be empty", node);
@@ -2141,8 +2143,8 @@ fn source_name(node: &Node, cx: &mut Context) -> Option<String> {
 }
 
 /// `dict[str, VisibilityColumn]`, in the file's order.
-fn columns(node: &Node, cx: &mut Context) -> Option<Vec<(String, VisibilityColumn)>> {
-    let Value::Map(entries) = &node.value else {
+fn columns(node: Node<'_>, cx: &mut Context) -> Option<Vec<(String, VisibilityColumn)>> {
+    let Value::Map(entries) = node.value() else {
         cx.error(
             ErrorKind::InvalidType(ExpectedType::Mapping),
             crate::from_node::messages::DICT_TYPE,
@@ -2153,8 +2155,8 @@ fn columns(node: &Node, cx: &mut Context) -> Option<Vec<(String, VisibilityColum
     let mut out = Vec::with_capacity(entries.len());
     let mut ok = true;
     for entry in entries {
-        let key = entry.key.value.to_string();
-        let column = cx.at_key(&key, |cx| VisibilityColumn::from_node(&entry.value, cx));
+        let key = entry.key.to_string();
+        let column = cx.at_key(&key, |cx| VisibilityColumn::from_node(entry.value, cx));
         match column {
             Some(column) => out.push((key, column)),
             None => ok = false,
@@ -2168,7 +2170,7 @@ fn columns(node: &Node, cx: &mut Context) -> Option<Vec<(String, VisibilityColum
 fn columns_fit_system(
     columns: &[(String, VisibilityColumn)],
     system: &str,
-    node: &Node,
+    node: Node<'_>,
     cx: &mut Context,
 ) -> bool {
     let Some((_, types)) = COLUMN_TYPES.iter().find(|(name, _)| *name == system) else {
@@ -2215,7 +2217,7 @@ fn columns_fit_system(
 }
 
 impl FromNode for VisibilityLogSource {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         if !no_legacy_keys(node, cx) {
             return None;
         }
@@ -2228,7 +2230,7 @@ impl FromNode for VisibilityLogSource {
         let system = fields.field(cx, &["system"], Missing::Required, None, |n, cx| {
             String::from_node(n, cx)
         });
-        let optional_list = |n: &Node, cx: &mut Context| Option::<Vec<String>>::from_node(n, cx);
+        let optional_list = |n: Node<'_>, cx: &mut Context| Option::<Vec<String>>::from_node(n, cx);
         let tenants = fields.field(
             cx,
             &["tenants"],
@@ -2256,8 +2258,8 @@ impl FromNode for VisibilityLogSource {
             &["columns"],
             Missing::Default(|| None),
             None,
-            |n: &Node, cx: &mut Context| {
-                if matches!(n.value, Value::Null) {
+            |n: Node<'_>, cx: &mut Context| {
+                if matches!(n.value(), Value::Null) {
                     return Some(None);
                 }
                 let columns = columns(n, cx)?;
@@ -2319,7 +2321,7 @@ pub struct VisibilityFields {
 pub struct VisibilityConfig(pub VisibilityFields);
 
 impl FromNode for VisibilityConfig {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let fields = VisibilityFields::from_node(node, cx)?;
         let mut seen: Vec<((&str, &str), usize)> = Vec::new();
         let mut ok = true;
@@ -2494,18 +2496,20 @@ pub struct SharingConfiguration {
 }
 
 /// A TOML array of tables (an empty array is one).
-pub fn is_table_array(node: &Node) -> bool {
-    match &node.value {
-        Value::Seq(items) => items.iter().all(|item| matches!(item.value, Value::Map(_))),
+pub fn is_table_array(node: Node<'_>) -> bool {
+    match node.value() {
+        Value::Seq(items) => items
+            .iter()
+            .all(|item| matches!(item.value(), Value::Map(_))),
         _ => false,
     }
 }
 
-fn only_connector_arrays(node: &Node, cx: &mut Context) -> bool {
-    if let Value::Map(entries) = &node.value {
+fn only_connector_arrays(node: Node<'_>, cx: &mut Context) -> bool {
+    if let Value::Map(entries) = node.value() {
         for entry in entries {
-            let key = entry.key.value.to_string();
-            if key != "misp" && !is_table_array(&entry.value) {
+            let key = entry.key.to_string();
+            if key != "misp" && !is_table_array(entry.value) {
                 value_error(
                     cx,
                     format!(

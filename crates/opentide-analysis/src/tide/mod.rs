@@ -35,7 +35,7 @@ mod yaml_path;
 mod yaml_scalar;
 mod yara;
 
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, span_to_range};
 use opentide_highlight::{
     HighlightSpec, HighlightToken, Profile, Setting, TideField, highlight_markdown_line,
@@ -438,30 +438,30 @@ pub struct TideObject {
     pub status: Option<String>,
     pub severity: Option<String>,
     pub detection_model: Option<String>,
-    pub response: Option<Arc<Node>>,
-    pub configurations: Option<Arc<Node>>,
-    pub objective: Option<Arc<Node>>,
-    pub threat: Option<Arc<Node>>,
+    pub response: Option<NodeRef>,
+    pub configurations: Option<NodeRef>,
+    pub objective: Option<NodeRef>,
+    pub threat: Option<NodeRef>,
     pub criticality: Option<String>,
     /// Every other top-level key with a string name, in document order.
-    pub extra: BTreeMap<String, Arc<Node>>,
+    pub extra: BTreeMap<String, NodeRef>,
 }
 
 #[derive(Debug, Clone)]
 pub struct TideMetadata {
     pub uuid: Option<String>,
     pub schema: Option<String>,
-    pub version: Option<Arc<Node>>,
+    pub version: Option<NodeRef>,
     pub created: Option<String>,
     pub modified: Option<String>,
     pub tlp: Option<String>,
     pub author: Option<String>,
-    pub organisation: Option<Arc<Node>>,
+    pub organisation: Option<NodeRef>,
 }
 
 /// A field read as text: `null` is no value, a scalar its text as written
 /// ([`yaml::written_text`]), a collection a shape the object cannot have.
-fn text_field(source: &str, node: Option<&Arc<Node>>) -> Result<Option<String>, ()> {
+fn text_field(source: &str, node: Option<Node<'_>>) -> Result<Option<String>, ()> {
     match node {
         None => Ok(None),
         Some(node) if node.is_null() => Ok(None),
@@ -470,12 +470,12 @@ fn text_field(source: &str, node: Option<&Arc<Node>>) -> Result<Option<String>, 
 }
 
 /// A field of any shape; `null` is no value.
-fn any_field(node: Option<&Arc<Node>>) -> Option<Arc<Node>> {
-    node.filter(|node| !node.is_null()).cloned()
+fn any_field(node: Option<Node<'_>>) -> Option<NodeRef> {
+    node.filter(|node| !node.is_null()).map(Node::to_ref)
 }
 
 impl TideMetadata {
-    fn from_node(source: &str, node: &Node) -> Result<Self, ()> {
+    fn from_node(source: &str, node: Node<'_>) -> Result<Self, ()> {
         if !node.is_mapping() {
             return Err(());
         }
@@ -514,8 +514,8 @@ impl TideObject {
     /// or a field the engine reads as text (`name`, `metadata.uuid`, ...)
     /// is a sequence or a mapping, or `metadata` is not a mapping: then the
     /// engine reports nothing on the object, and `validate` reports its shape.
-    pub fn from_node(source: &str, root: &Node) -> Option<Self> {
-        let Value::Map(entries) = &root.value else {
+    pub fn from_node(source: &str, root: Node<'_>) -> Option<Self> {
+        let Value::Map(entries) = root.value() else {
             return None;
         };
         let text = |key: &str| text_field(source, root.get(key)).ok();
@@ -527,7 +527,7 @@ impl TideObject {
             .iter()
             .filter_map(|entry| {
                 let key = entry.key.as_str()?;
-                (!KNOWN_KEYS.contains(&key)).then(|| (key.to_owned(), Arc::clone(&entry.value)))
+                (!KNOWN_KEYS.contains(&key)).then(|| (key.to_owned(), entry.value.to_ref()))
             })
             .collect();
         Some(Self {
@@ -549,7 +549,7 @@ impl TideObject {
     /// [`TideObject::from_node`] of the document `source` (without a
     /// byte-order mark).
     pub fn parse(source: &str) -> Option<Self> {
-        Self::from_node(source, yaml::parse(source)?.as_ref())
+        Self::from_node(source, yaml::parse(source)?.node())
     }
 }
 
@@ -591,7 +591,7 @@ pub struct IndexEntry {
     pub uuid: String,
     pub name: String,
     /// The object's root node.
-    pub body: Arc<Node>,
+    pub body: NodeRef,
     /// `metadata.schema` as written (`rule::1.1`).
     pub schema: String,
     /// The range of the `name` value (the key's when the value is not on
@@ -610,15 +610,16 @@ impl IndexedObject {
         object_type: impl Into<String>,
         uuid: impl Into<String>,
         name: impl Into<String>,
-        body: Arc<Node>,
+        body: NodeRef,
     ) -> Self {
         let uuid = uuid.into();
-        let refs = object_refs("", &body, &uuid);
+        let refs = object_refs("", body.node(), &uuid);
         Self::new(IndexEntry {
             path: path.into(),
             object_type: object_type.into(),
             name: name.into(),
             schema: body
+                .node()
                 .get("metadata")
                 .and_then(|m| m.get("schema"))
                 .and_then(|s| s.as_str())
@@ -694,14 +695,14 @@ pub fn analyze_parsed(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-fn analyze_lines(input: AnalyzeInput<'_>, root: Option<Arc<Node>>) -> TideAnalyzeResult {
+fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeResult {
     let spec = HighlightSpec::shared().expect("spec");
     let mut diagnostics = Vec::new();
     // A file that is not YAML (`root` is `None`) is `validate`'s
     // `yaml_parse`: no finding here.
     let Some(object) = root
-        .as_deref()
-        .and_then(|root| TideObject::from_node(input.source, root))
+        .as_ref()
+        .and_then(|root| TideObject::from_node(input.source, root.node()))
     else {
         return TideAnalyzeResult {
             diagnostics,
@@ -737,11 +738,15 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<Arc<Node>>) -> TideAnalyz
     tokens.extend(tokens_from_spans(spec, input.source, &field_spans).unwrap_or_default());
     let mut queries = analyze_injections(
         input.source,
-        object.configurations.as_ref(),
+        object.configurations.as_ref().map(NodeRef::node),
         input.elastic_tenants,
         injections,
     );
-    attach_to_queries(input.source, object.configurations.as_ref(), &mut queries);
+    attach_to_queries(
+        input.source,
+        object.configurations.as_ref().map(NodeRef::node),
+        &mut queries,
+    );
     for query in queries {
         diagnostics.extend(query.diagnostics);
         tokens.extend(query.tokens);
@@ -772,7 +777,7 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<Arc<Node>>) -> TideAnalyz
 pub fn block_diagnostics(source: &str, workspace: &[IndexedObject]) -> Vec<Diagnostic> {
     let source = opentide_core::strip_bom(source);
     match yaml::parse(source) {
-        Some(root) => blocks_of(source, &root, workspace),
+        Some(root) => blocks_of(source, root.node(), workspace),
         None => Vec::new(),
     }
 }
@@ -786,18 +791,18 @@ pub fn block_diagnostics_parsed(
     workspace: &[IndexedObject],
 ) -> Vec<Diagnostic> {
     let source = opentide_core::strip_bom(source);
-    blocks_of(source, &yaml::root_of(document), workspace)
+    blocks_of(source, yaml::root_of(document).node(), workspace)
 }
 
 /// [`block_diagnostics`] on the object whose tree is `root`.
-fn blocks_of(source: &str, root: &Arc<Node>, workspace: &[IndexedObject]) -> Vec<Diagnostic> {
+fn blocks_of(source: &str, root: Node<'_>, workspace: &[IndexedObject]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(object) = TideObject::from_node(source, root) else {
         return out;
     };
     let object_type = object_schema_id(&object);
     let object_type = object_type.split("::").next().unwrap_or("");
-    let configurations = object.configurations.as_ref();
+    let configurations = object.configurations.as_ref().map(NodeRef::node);
     if let Some(block) = configurations.and_then(|c| c.get("elastic")) {
         if !carried(source, ELASTIC_QUERY) {
             out.extend(elastic::dataset_declarations(source, block));
@@ -862,11 +867,11 @@ fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec
     let configurations = TideObject::parse(source).and_then(|object| object.configurations);
     let mut out = analyze_injections(
         source,
-        configurations.as_ref(),
+        configurations.as_ref().map(NodeRef::node),
         elastic_tenants,
         extract_injections(source),
     );
-    attach_to_queries(source, configurations.as_ref(), &mut out);
+    attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
     out
 }
 
@@ -878,7 +883,7 @@ fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec
 /// returns, its query's ([`microsoft_defender`]). A
 /// placeholder query carries none: `opentide validate` skips it, and
 /// [`block_diagnostics`] reports them on the block instead.
-fn attach_to_queries(source: &str, configurations: Option<&Arc<Node>>, out: &mut [QueryAnalysis]) {
+fn attach_to_queries(source: &str, configurations: Option<Node<'_>>, out: &mut [QueryAnalysis]) {
     let carrier = |out: &mut [QueryAnalysis], path: [&str; 3]| -> Option<usize> {
         out.iter().position(|q| {
             q.query.field_path == path && !placeholder::is_placeholder_query(source, &q.query)
@@ -925,7 +930,7 @@ fn attach_to_queries(source: &str, configurations: Option<&Arc<Node>>, out: &mut
 /// whose shape the model refuses: `validate` reports that one as the block's
 /// `sysdig_exception_shape`, and Falco's own finding would show the fault
 /// twice (UC-2.6, #821).
-fn exceptions_beyond_the_model(source: &str, block: &Node) -> Vec<Diagnostic> {
+fn exceptions_beyond_the_model(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     use opentide_schema::objects::platform::sysdig::{block_codes, exception_shape_ok};
     let refused: Vec<String> = if block_codes(block).contains("sysdig_exception_shape") {
         block
@@ -934,7 +939,7 @@ fn exceptions_beyond_the_model(source: &str, block: &Node) -> Vec<Diagnostic> {
             .unwrap_or_default()
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !exception_shape_ok(entry))
+            .filter(|(_, entry)| !exception_shape_ok(*entry))
             .map(|(index, _)| index.to_string())
             .collect()
     } else {
@@ -964,7 +969,7 @@ const SYSDIG_CONDITION: [&str; 3] = ["configurations", "sysdig", "condition"];
 
 fn analyze_injections(
     source: &str,
-    configurations: Option<&Arc<Node>>,
+    configurations: Option<Node<'_>>,
     elastic_tenants: &[ElasticTenant],
     injections: Vec<InjectedQuery>,
 ) -> Vec<QueryAnalysis> {
@@ -1035,7 +1040,7 @@ fn analyze_injections(
 /// `extra`.
 fn engine_findings(
     source: &str,
-    configurations: Option<&Arc<Node>>,
+    configurations: Option<Node<'_>>,
     elastic_tenants: &[ElasticTenant],
     secops: Option<&google_secops::Assembled>,
     secops_block: &mut Option<Vec<Diagnostic>>,
@@ -1113,9 +1118,7 @@ fn engine_findings(
         // The block's macros, lists and event source, and its `output`.
         LanguageId::Falco => {
             let ctx = falco::context_for(
-                configurations
-                    .and_then(|c| c.get("sysdig"))
-                    .map(Arc::as_ref),
+                configurations.and_then(|c| c.get("sysdig")),
                 &inj.field_path,
             );
             let r = if inj.field_path.last().map(String::as_str) == Some("output") {
@@ -1590,7 +1593,7 @@ fn object_schema_id(object: &TideObject) -> String {
     object
         .extra
         .get("meta")
-        .and_then(|value| value.get("schema"))
+        .and_then(|value| value.node().get("schema"))
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string()
@@ -1655,13 +1658,14 @@ pub fn index_object(path: &str, source: &str) -> Option<IndexedObject> {
 /// `source` (without a byte-order mark) holds, and the ranges are found in
 /// `source`. The language server indexes the parse `opentide-workspace`
 /// made of each file this way, not a second one.
-pub fn index_value(path: &str, source: &str, value: Arc<Node>) -> Option<IndexedObject> {
-    let meta = value.get("metadata")?;
+pub fn index_value(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
+    let root = value.node();
+    let meta = root.get("metadata")?;
     let uuid = meta.get("uuid")?.as_str()?.to_string();
     let schema = meta.get("schema")?.as_str().unwrap_or("").to_string();
     let object_type = schema.split("::").next()?.to_string();
-    let name = value.get("name")?.as_str().unwrap_or("").to_string();
-    let refs = object_refs(source, &value, &uuid);
+    let name = root.get("name")?.as_str().unwrap_or("").to_string();
+    let refs = object_refs(source, root, &uuid);
     Some(IndexedObject::new(IndexEntry {
         path: path.to_string(),
         object_type,

@@ -23,12 +23,10 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
-use std::sync::Arc;
-
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
 use crate::tide::{InjectedQuery, InjectionPart};
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
@@ -184,13 +182,13 @@ pub(crate) struct Item {
 }
 
 /// The document as deploy's YAML loader reads it, when it is valid YAML.
-pub(crate) fn document(source: &str) -> Option<Arc<Node>> {
+pub(crate) fn document(source: &str) -> Option<NodeRef> {
     crate::tide::yaml::parse(source)
 }
 
 /// The value at `p` in `doc`; a list index is a path component too.
-pub(crate) fn value_at<'a>(doc: &'a Arc<Node>, p: &[&str]) -> Option<&'a Arc<Node>> {
-    p.iter().try_fold(doc, |v, k| match &v.value {
+pub(crate) fn value_at<'a>(doc: Node<'a>, p: &[&str]) -> Option<Node<'a>> {
+    p.iter().try_fold(doc, |v, k| match v.value() {
         Value::Seq(items) => items.get(k.parse::<usize>().ok()?),
         Value::Map(_) => v.get(k),
         _ => None,
@@ -207,7 +205,7 @@ pub(crate) fn value_at<'a>(doc: &'a Arc<Node>, p: &[&str]) -> Option<&'a Arc<Nod
 pub(crate) fn items(
     keys: &[YamlKey],
     source: &str,
-    doc: Option<&Arc<Node>>,
+    doc: Option<Node<'_>>,
     p: &[&str],
 ) -> Vec<Item> {
     let raw = raw_items(keys, source, p);
@@ -242,13 +240,13 @@ pub(crate) fn items(
         .iter()
         .enumerate()
         .filter_map(|(i, v)| {
-            let text = match &v.value {
-                Value::Str(s) | Value::Datetime(s) => s.clone(),
-                Value::Int(_) | Value::Float(_) => (number_text(&v.value)?).into(),
-                Value::Bool(_) => (raw.get(i)?.0.clone()).into(),
+            let text = match v.value() {
+                Value::Str(s) | Value::Datetime(s) => s.to_owned(),
+                value @ (Value::Int(_) | Value::Float(_)) => number_text(value)?,
+                Value::Bool(_) => raw.get(i)?.0.clone(),
                 Value::Null | Value::Seq(_) | Value::Map(_) => return None,
             };
-            Some(item(i, text.into()))
+            Some(item(i, text))
         })
         .collect()
 }
@@ -665,7 +663,7 @@ fn meta_field(name: &str) -> Vec<String> {
 struct Assembly<'a> {
     source: &'a str,
     keys: &'a [YamlKey],
-    doc: Option<Arc<Node>>,
+    doc: Option<NodeRef>,
     /// The `yara` key's byte: where generated text points by default.
     host: usize,
     b: Builder,
@@ -723,7 +721,12 @@ impl Assembly<'_> {
 
     /// The items of the sequence at `p`.
     fn items(&self, p: &[&str]) -> Vec<Item> {
-        items(self.keys, self.source, self.doc.as_ref(), p)
+        items(
+            self.keys,
+            self.source,
+            self.doc.as_ref().map(NodeRef::node),
+            p,
+        )
     }
 
     /// The `import` lines.

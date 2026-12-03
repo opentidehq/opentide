@@ -79,9 +79,9 @@ pub fn validate<W: Wrapper>(class: &Bound<'_, PyType>, value: &Bound<'_, PyAny>)
         return Ok(same.get().clone());
     }
     let mut reader = Reader::default();
-    let node = reader.read(value, 0)?;
+    let node = reader.tree(value)?;
     let mut cx = Context::new();
-    let model = <W::Core as FromNode>::from_node(&node, &mut cx);
+    let model = <W::Core as FromNode>::from_node(node.node(), &mut cx);
     let errors = reader.merge(cx.into_errors());
     match model {
         Some(model) if errors.is_empty() => Ok(W::wrap(model)),

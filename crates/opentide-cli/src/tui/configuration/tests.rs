@@ -1,6 +1,7 @@
 //! The redaction and the view.
 
 use super::*;
+use opentide_schema::tree::{Builder, Scalar};
 
 const SECRET: &str = "S3CRET-trigger-value";
 
@@ -86,21 +87,22 @@ fn no_trigger_shows_its_secret_raw() {
 fn no_trigger_shows_its_secret_read() {
     for (name, text) in triggers() {
         let document = config_toml::parse(&text).unwrap();
-        let resolved = config_toml::parse("[platforms.acme]\n").unwrap();
         // The file's own tree, as the platform's merged document.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".opentide/configurations/platforms");
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("acme.toml"), &text).unwrap();
-        let mut merged = resolved;
-        if let Value::Map(entries) = &mut merged.value
-            && let Some(platforms) = entries.first_mut()
-            && let Value::Map(inner) = &mut std::sync::Arc::make_mut(&mut platforms.value).value
-            && let Some(acme) = inner.first_mut()
-        {
-            acme.value = std::sync::Arc::new(document);
-        }
-        let view = load(Some(dir.path()), &merged, &[], &[], &env(&[]));
+        let mut builder = Builder::new();
+        builder
+            .map()
+            .scalar(Scalar::Str("platforms"))
+            .map()
+            .scalar(Scalar::Str("acme"))
+            .graft(document.node())
+            .end()
+            .end();
+        let merged = builder.finish().unwrap();
+        let view = load(Some(dir.path()), merged.node(), &[], &[], &env(&[]));
         let item = view.file("platforms/acme.toml").unwrap();
         assert!(item.raw.is_some() && item.raw_problem.is_none(), "{name}");
         assert!(!format!("{view:?}").contains(SECRET), "{name}");
@@ -183,11 +185,11 @@ fn a_redaction_that_cannot_be_proven_is_not_shown() {
     ))
     .unwrap();
     assert!(!proven(
-        &document,
+        document.node(),
         &format!("[[tenants]]\n[tenants.setup]\ntoken = \"{SECRET}\"\n")
     ));
     assert!(proven(
-        &document,
+        document.node(),
         &format!("[[tenants]]\n[tenants.setup]\ntoken = \"{HIDDEN}\"\n")
     ));
 }
@@ -220,17 +222,17 @@ fn secret_names_and_comment_descriptions() {
 #[test]
 fn floats_show_as_yaml_writes_them() {
     for (float, shown) in [(1.5, "1.5"), (2.0, "2.0"), (f64::INFINITY, ".inf")] {
-        assert_eq!(scalar_text(&Value::Float(float)), shown);
+        let mut builder = Builder::new();
+        builder.scalar(Scalar::Float(float));
+        assert_eq!(scalar_text(builder.finish().unwrap().node()), shown);
     }
 }
 
-fn yaml(text: &str) -> Node {
+fn yaml(text: &str) -> NodeRef {
     opentide_schema::node::load(text)
         .unwrap()
-        .root()
+        .root_ref()
         .unwrap()
-        .as_ref()
-        .clone()
 }
 
 /// A platform card is enabled only by the boolean `true`, as `deploy` reads
@@ -255,8 +257,8 @@ fn a_platform_is_enabled_only_by_the_boolean_true() {
         "  flat: {enabled: true}\n",
     ));
     let rule = yaml("configurations:\n  on: {status: STAGING}\n");
-    let rules = [("r".to_owned(), &rule)];
-    let cards = platform_cards(&resolved, &rules, &env(&[]));
+    let rules = [("r".to_owned(), rule.node())];
+    let cards = platform_cards(resolved.node(), &rules, &env(&[]));
     let enabled: Vec<(&str, bool)> = cards
         .iter()
         .map(|card| (card.platform.as_str(), card.enabled))

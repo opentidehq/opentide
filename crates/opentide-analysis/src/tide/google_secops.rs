@@ -33,9 +33,7 @@
 //!   block has a `match` key, whose shape the block's checks report when it
 //!   does not render.
 
-use std::sync::Arc;
-
-use opentide_core::node::{Entry, Node, Value};
+use opentide_core::tree::{Builder, Entry, Node, NodeRef, Value};
 use opentide_core::{Diagnostic, Position, Range, codes};
 use opentide_schema::objects::platform::google_secops::assemble::{
     AssembledRule, RuleFacts, assemble_present,
@@ -123,7 +121,7 @@ fn covered(rule: &AssembledRule, range: Range) -> String {
 }
 
 /// The `match.group_by` item that `word` names, if any.
-fn group_by_item(block: &Node, word: &str) -> Option<usize> {
+fn group_by_item(block: Node<'_>, word: &str) -> Option<usize> {
     let word = word.trim();
     if word.is_empty() {
         return None;
@@ -162,15 +160,15 @@ const BLOCK_CODES: [&str; 5] = [
 
 /// Whether `entry`'s value is a YAML alias: an alias resolves to the node its
 /// anchor names, which starts before the entry's own key ends.
-fn is_alias(entry: &Entry) -> bool {
-    entry.value.start.index() < entry.key.end.index()
+fn is_alias(entry: Entry<'_>) -> bool {
+    entry.value.start().index() < entry.key.end().index()
 }
 
 /// The block as the engine reads it: its text sections that are YAML
 /// aliases left out. `None` when it is not a mapping, has no `events` text,
 /// or a section text holds a label, a `rule` header or a lone brace.
-fn checked_block(block: &Node) -> Option<Node> {
-    let Value::Map(entries) = &block.value else {
+fn checked_block(block: Node<'_>) -> Option<NodeRef> {
+    let Value::Map(entries) = block.value() else {
         return None;
     };
     let mut kept = Vec::with_capacity(entries.len());
@@ -188,15 +186,20 @@ fn checked_block(block: &Node) -> Option<Node> {
                 return None;
             }
         }
-        kept.push(entry.clone());
+        kept.push(entry);
     }
-    let block = Node {
-        value: Value::Map(kept),
-        start: block.start,
-        end: block.end,
-        text: None,
-    };
-    let events = block.get("events").and_then(|events| events.as_str());
+    let mut builder = Builder::new();
+    builder.at(block.start()).map();
+    for entry in kept {
+        builder.graft(entry.key).graft(entry.value);
+    }
+    builder.at(block.end()).end();
+    // The keys are the block's own scalars: the builder cannot refuse them.
+    let block = builder.finish().ok()?;
+    let events = block
+        .node()
+        .get("events")
+        .and_then(|events| events.as_str());
     events
         .is_some_and(|text| !text.trim().is_empty())
         .then_some(block)
@@ -207,14 +210,14 @@ fn checked_block(block: &Node) -> Option<Node> {
 pub(crate) fn checked(source: &str) -> bool {
     crate::tide::yaml::parse(source)
         .and_then(|root| {
-            let block = root.get("configurations")?.get(PLATFORM)?.clone();
-            checked_block(&block)
+            let block = root.node().get("configurations")?.get(PLATFORM)?;
+            checked_block(block)
         })
         .is_some()
 }
 
 /// The source range of a node, from its marks.
-fn node_range(node: &Node) -> Range {
+fn node_range(node: Node<'_>) -> Range {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a Mark keeps its line and column in u32s: the cast loses nothing"
@@ -225,15 +228,16 @@ fn node_range(node: &Node) -> Range {
             mark.column().saturating_sub(1) as u32,
         )
     };
-    Range::new(position(node.start), position(node.end))
+    Range::new(position(node.start()), position(node.end()))
 }
 
 /// The findings of `configurations`' Google SecOps block, assembled and
 /// checked as one rule; `None` when there is no block or it is not checked
 /// ([`checked_block`]).
-pub(crate) fn assembled(source: &str, configurations: Option<&Arc<Node>>) -> Option<Assembled> {
+pub(crate) fn assembled(source: &str, configurations: Option<Node<'_>>) -> Option<Assembled> {
     let written = configurations?.get(PLATFORM)?;
-    let block = &checked_block(written)?;
+    let block = checked_block(written)?;
+    let block = block.node();
     let rule = assemble_present(&facts(), block);
     let has_match = block.get("match").is_some();
     let mut out = Assembled::default();
@@ -310,7 +314,7 @@ mod tests {
     fn block(text: &str) -> (String, Assembled) {
         let source = format!("configurations:\n  google_secops:\n{text}");
         let root = crate::tide::yaml::parse(&source).expect("YAML");
-        let found = assembled(&source, root.get("configurations")).expect("assembled");
+        let found = assembled(&source, root.node().get("configurations")).expect("assembled");
         (source, found)
     }
 
@@ -386,13 +390,13 @@ mod tests {
     fn a_block_without_events_or_with_a_header_is_not_checked() {
         let source = "configurations:\n  google_secops:\n    condition: |\n      $e\n";
         let root = crate::tide::yaml::parse(source).unwrap();
-        assert!(assembled(source, root.get("configurations")).is_none());
+        assert!(assembled(source, root.node().get("configurations")).is_none());
         assert!(!checked(source));
         assert!(assembled(source, None).is_none());
         let header = "configurations:\n  google_secops:\n    events: |\n      \
                       $e.metadata.event_type = \"USER_LOGIN\"\n      condition:\n      $e\n";
         let root = crate::tide::yaml::parse(header).unwrap();
-        assert!(assembled(header, root.get("configurations")).is_none());
+        assert!(assembled(header, root.node().get("configurations")).is_none());
         assert!(!checked(header));
     }
 
@@ -445,7 +449,7 @@ mod tests {
         let source = "configurations:\n  google_secops:\n    meta:\n      note: &c \"$nowhere\"\n    \
                       events: |\n      $e.metadata.event_type = \"USER_LOGIN\"\n    condition: *c\n";
         let root = crate::tide::yaml::parse(source).unwrap();
-        let found = assembled(source, root.get("configurations")).unwrap();
+        let found = assembled(source, root.node().get("configurations")).unwrap();
         assert!(found.sections.is_empty(), "{:?}", found.sections);
         assert!(found.block.is_empty(), "{:?}", found.block);
     }

@@ -31,7 +31,7 @@ fn block_of(path: &Path, platform: &str) -> PlatformConfig {
     let text = std::fs::read_to_string(path).unwrap();
     let document = node::load(&text).unwrap();
     let block = document
-        .root()
+        .root_node()
         .and_then(|root| root.get("configurations"))
         .and_then(|configurations| configurations.get(platform))
         .unwrap_or_else(|| panic!("{}: no configurations.{platform}", path.display()));
@@ -81,7 +81,7 @@ fn the_invalid_elastic_fixture_reports_its_codes() {
         .and_then(|line| line.strip_prefix("# expect: "))
         .unwrap();
     let document = node::load(&text).unwrap();
-    let block = document.root().unwrap().get("elastic").unwrap();
+    let block = document.root_node().unwrap().get("elastic").unwrap();
     let Err(ParseError::Invalid(errors)) = platform::parse_platform_config("elastic", block) else {
         panic!("the invalid fixture validated");
     };

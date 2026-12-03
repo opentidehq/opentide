@@ -33,8 +33,8 @@ use opentide_schema::generate::template::Options;
 use opentide_schema::generate::workspace::{
     CORE_OBJECT_TYPES, identifiers_for_families, object_template,
 };
-use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::PlatformId;
+use opentide_schema::tree::{Node, NodeRef, Value};
 use opentide_workspace::info::env_reference;
 use opentide_workspace::root::{self, RootOptions};
 use opentide_workspace::{OsFs, config};
@@ -153,7 +153,7 @@ struct Doctor<'a> {
     /// repository path.
     tide_workspace: Option<PathBuf>,
     /// The merged configuration, when it loads.
-    config: Option<Node>,
+    config: Option<NodeRef>,
     /// The deploy's typed reading of it, when it loads and holds no key of
     /// the wrong type (`opentide validate` names the key otherwise).
     typed: Option<opentide_compile::config::Config>,
@@ -815,8 +815,8 @@ impl Doctor<'_> {
         }
     }
 
-    fn node(&self, path: &[&str]) -> Option<&Node> {
-        let mut current = self.config.as_ref()?;
+    fn node(&self, path: &[&str]) -> Option<Node<'_>> {
+        let mut current = self.config.as_ref()?.node();
         for key in path {
             current = current.get(key)?;
         }
@@ -825,7 +825,7 @@ impl Doctor<'_> {
 
     fn string(&self, path: &[&str]) -> Option<&str> {
         self.node(path)
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .filter(|value| !value.is_empty())
     }
 
@@ -1593,10 +1593,10 @@ impl Doctor<'_> {
 
     /// Object folders, workspace-relative, without a trailing `/`.
     fn object_folders(&self) -> Vec<String> {
-        let families: Vec<String> = match self.node(&["paths", "objects"]).map(|node| &node.value) {
+        let families: Vec<String> = match self.node(&["paths", "objects"]).map(Node::value) {
             Some(Value::Seq(items)) if !items.is_empty() => items
                 .iter()
-                .filter_map(|item| item.value.as_str().map(str::to_owned))
+                .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
             _ => CORE_OBJECT_TYPES
                 .iter()
@@ -1651,10 +1651,10 @@ impl Doctor<'_> {
         let Some(rest) = schema.strip_prefix(&format!("{OPENTIDE_DIR}/schemas/")) else {
             return false;
         };
-        let families: Vec<String> = match self.node(&["paths", "objects"]).map(|node| &node.value) {
+        let families: Vec<String> = match self.node(&["paths", "objects"]).map(Node::value) {
             Some(Value::Seq(items)) if !items.is_empty() => items
                 .iter()
-                .filter_map(|item| item.value.as_str().map(str::to_owned))
+                .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
             _ => CORE_OBJECT_TYPES
                 .iter()
@@ -2301,7 +2301,7 @@ mod tests {
             .unwrap()
             .tree;
             // `systems` merges into `platforms`, the only table the tree holds.
-            assert!(tree.get("systems").is_none(), "{file}");
+            assert!(tree.node().get("systems").is_none(), "{file}");
             let doctor = Doctor {
                 cx: &cx,
                 workspace: dir.path().to_path_buf(),
@@ -2310,7 +2310,7 @@ mod tests {
                 tide_workspace: None,
                 typed: Some(
                     opentide_compile::config::Config::from_tree(
-                        &opentide_compile::Json::from_node(&tree),
+                        &opentide_compile::Json::from_node(tree.node()),
                     )
                     .unwrap(),
                 ),

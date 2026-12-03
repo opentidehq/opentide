@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Document, Node, Value};
+use opentide_schema::node::Document;
+use opentide_schema::tree::{Items, Node, NodeRef, Value};
 
 use crate::discover::{FolderProblem, Scan};
 use crate::load::{Failure, Parsed};
@@ -45,8 +46,8 @@ pub struct Object {
 
 impl Object {
     /// The document's root mapping.
-    pub fn root(&self) -> Option<&Node> {
-        self.document.root().map(AsRef::as_ref)
+    pub fn root(&self) -> Option<Node<'_>> {
+        self.document.root_node()
     }
 
     /// The file's name (the value [`Index::files`] maps its UUID to).
@@ -146,7 +147,7 @@ pub struct Signal {
     /// The objective it is defined in.
     pub owner: String,
     /// The signal's mapping as written.
-    pub node: Arc<Node>,
+    pub node: NodeRef,
 }
 
 /// What a reference names.
@@ -222,8 +223,8 @@ pub struct Index {
 /// Whether `node` holds a name: a UUID, a reference, a relation. A
 /// non-empty string or a number does; null, a boolean, an empty string, a
 /// sequence and a mapping name nothing.
-pub fn holds_name(node: &Node) -> bool {
-    match &node.value {
+pub fn holds_name(node: Node<'_>) -> bool {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => !text.is_empty(),
         Value::Int(_) | Value::Float(_) => true,
         Value::Null | Value::Bool(_) | Value::Seq(_) | Value::Map(_) => false,
@@ -232,43 +233,35 @@ pub fn holds_name(node: &Node) -> bool {
 
 /// A value as a key or reference: a string as itself, another scalar as
 /// YAML writes it, a sequence or mapping bracketed (`[...]`, `{...}`).
-fn text(node: &Node) -> String {
-    node.value.to_string()
+fn text(node: Node<'_>) -> String {
+    node.to_string()
 }
 
 /// The mapping under `key`, or `None` when it is not one.
-fn block<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
+fn block<'n>(node: Node<'n>, key: &str) -> Option<Node<'n>> {
     node.get(key)
-        .map(AsRef::as_ref)
-        .filter(|child| matches!(child.value, Value::Map(_)))
+        .filter(|child| matches!(child.value(), Value::Map(_)))
 }
 
-fn items(node: Option<&Arc<Node>>) -> &[Arc<Node>] {
-    match node.map(|node| &node.value) {
-        Some(Value::Seq(items)) => items,
-        _ => &[],
-    }
+fn items(node: Option<Node<'_>>) -> Items<'_> {
+    node.and_then(Node::items).unwrap_or_default()
 }
 
 /// The identifier of an object body: `uuid` when it is written, else
 /// `metadata.uuid`. A value left blank (null, `false`, an empty string,
 /// sequence or mapping) is not written; any other value is, for [`ingest`]
 /// to refuse when it is not a name.
-fn identifier(root: &Node) -> Option<&Node> {
-    let written = |node: &&Node| match &node.value {
+fn identifier(root: Node<'_>) -> Option<Node<'_>> {
+    let written = |node: &Node<'_>| match node.value() {
         Value::Null | Value::Bool(false) => false,
         Value::Str(text) => !text.is_empty(),
         Value::Seq(items) => !items.is_empty(),
         Value::Map(entries) => !entries.is_empty(),
         _ => true,
     };
-    let top = root.get("uuid").map(AsRef::as_ref).filter(written);
-    top.or_else(|| {
-        block(root, "metadata")
-            .and_then(|metadata| metadata.get("uuid"))
-            .map(AsRef::as_ref)
-    })
-    .filter(written)
+    let top = root.get("uuid").filter(written);
+    top.or_else(|| block(root, "metadata").and_then(|metadata| metadata.get("uuid")))
+        .filter(written)
 }
 
 /// Where the registry's messages show a path: relative to `base` when inside
@@ -368,7 +361,7 @@ fn ingest(
     document: &Arc<Document>,
     display_base: &Path,
 ) {
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return;
     };
     index.sources.push(Source {
@@ -393,7 +386,7 @@ fn ingest(
             path: path.to_path_buf(),
             family: family.to_owned(),
             code: MISSING_UUID,
-            error: format!("object YAML uuid is a {}, not text", id.value.type_name()),
+            error: format!("object YAML uuid is a {}, not text", id.type_name()),
             message: Some(format!("Object YAML has no uuid: {}", file_name(path))),
             failure: None,
         });
@@ -434,20 +427,20 @@ fn ingest(
 }
 
 /// The signal mappings an objective body authors.
-fn objective_signals(root: &Node) -> impl Iterator<Item = &Arc<Node>> {
+fn objective_signals(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let signals = block(root, "objective").and_then(|objective| objective.get("signals"));
     items(signals)
         .iter()
-        .filter(|signal| matches!(signal.value, Value::Map(_)))
+        .filter(|signal| matches!(signal.value(), Value::Map(_)))
 }
 
 /// `index_objective_signals`: a UUID already indexed under another objective,
 /// or repeated in this one, keeps its first definition; a re-ingest of the
 /// same objective replaces its own.
-fn index_signals(index: &mut Index, objective: &str, root: &Node) {
+fn index_signals(index: &mut Index, objective: &str, root: Node<'_>) {
     let mut here: HashSet<String> = HashSet::new();
     for signal in objective_signals(root) {
-        let Some(id) = signal.get("uuid").filter(|id| holds_name(id)) else {
+        let Some(id) = signal.get("uuid").filter(|id| holds_name(*id)) else {
             continue;
         };
         let key = text(id);
@@ -463,7 +456,7 @@ fn index_signals(index: &mut Index, objective: &str, root: &Node) {
             Signal {
                 uuid: key.clone(),
                 owner: objective.to_owned(),
-                node: Arc::clone(signal),
+                node: signal.to_ref(),
             },
         );
         here.insert(key);
@@ -566,7 +559,7 @@ fn object_references(
             }
             let signals = objective.and_then(|o| o.get("signals"));
             for (position, signal) in items(signals).iter().enumerate() {
-                if let Some(id) = signal.get("uuid").filter(|id| holds_name(id)) {
+                if let Some(id) = signal.get("uuid").filter(|id| holds_name(*id)) {
                     found.push(Reference {
                         from: from(),
                         kind: ReferenceKind::Signal,
@@ -587,14 +580,14 @@ fn object_references(
                 chaining.entry(object.uuid.clone()).or_default();
             }
             for (position, link) in links.iter().enumerate() {
-                if !matches!(link.value, Value::Map(_)) {
+                if !matches!(link.value(), Value::Map(_)) {
                     continue;
                 }
                 let relation = link
                     .get("relation")
-                    .filter(|r| holds_name(r))
+                    .filter(|r| holds_name(*r))
                     .map(|r| text(r));
-                let Some(vector) = link.get("vector").filter(|v| holds_name(v)) else {
+                let Some(vector) = link.get("vector").filter(|v| holds_name(*v)) else {
                     continue;
                 };
                 let vector = text(vector);
@@ -689,7 +682,7 @@ impl Index {
             else {
                 continue;
             };
-            if let Some(root) = document.root() {
+            if let Some(root) = document.root_node() {
                 index_signals(self, uuid, root);
             }
         }
@@ -721,7 +714,7 @@ impl Index {
                 let (Parsed::Document(before), Parsed::Document(after)) = (before, after) else {
                     return None;
                 };
-                let id = identifier(after.root()?).filter(|id| holds_name(id))?;
+                let id = identifier(after.root_node()?).filter(|id| holds_name(*id))?;
                 let uuid = text(id);
                 // The index's sources share the parse's document: the one
                 // source of this file is the one that holds it.

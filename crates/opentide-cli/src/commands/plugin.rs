@@ -106,7 +106,7 @@ fn read(
     let mut rules = Vec::new();
     if let Some(objects) = workspace.index().objects.get("rule") {
         for object in objects.values() {
-            let Some(root) = object.document.root() else {
+            let Some(root) = object.document.root_node() else {
                 continue;
             };
             let document = Compiled::from_node(root);

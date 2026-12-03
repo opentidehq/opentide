@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 
 /// The relation stages, in the order the filter cycles through them.
 pub const STAGES: [&str; 3] = ["sequence", "atomicity", "support"];
@@ -115,8 +115,8 @@ fn inverse(stage: &str, name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn str_of(node: Option<&std::sync::Arc<Node>>) -> Option<&str> {
-    node.and_then(|node| node.value.as_str())
+fn str_of(node: Option<Node<'_>>) -> Option<&str> {
+    node.and_then(Node::as_str)
 }
 
 struct Merging {
@@ -129,7 +129,7 @@ struct Merging {
 
 /// Every chaining link of `threats` (each threat's document root, by UUID),
 /// each once, inverses merged, sorted by source, target, stage and relation.
-pub fn chain_edges(threats: &IndexMap<String, &Node>) -> Vec<ChainEdge> {
+pub fn chain_edges(threats: &IndexMap<String, Node<'_>>) -> Vec<ChainEdge> {
     let mut found: BTreeMap<(String, String, String, String), Merging> = BTreeMap::new();
     for (uuid, root) in threats {
         let Some(section) = root.get("threat") else {
@@ -138,7 +138,7 @@ pub fn chain_edges(threats: &IndexMap<String, &Node>) -> Vec<ChainEdge> {
         let Some(chaining) = section.get("chaining") else {
             continue;
         };
-        let Value::Seq(links) = &chaining.value else {
+        let Value::Seq(links) = chaining.value() else {
             continue;
         };
         for link in links {
@@ -397,9 +397,9 @@ mod tests {
     }
 
     fn edges_of(docs: &[(String, opentide_schema::node::Document)]) -> Vec<ChainEdge> {
-        let map: IndexMap<String, &Node> = docs
+        let map: IndexMap<String, Node<'_>> = docs
             .iter()
-            .map(|(uuid, doc)| (uuid.clone(), doc.root().unwrap().as_ref()))
+            .map(|(uuid, doc)| (uuid.clone(), doc.root_node().unwrap()))
             .collect();
         chain_edges(&map)
     }

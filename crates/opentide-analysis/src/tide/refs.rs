@@ -6,7 +6,7 @@
 //! body again.
 
 use crate::tide::yaml_path::{key_span, key_span_in};
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, LineIndex, Range};
 use std::collections::BTreeSet;
 
@@ -58,7 +58,7 @@ fn is_reference(path: &[Step]) -> bool {
 /// each placed in `source`, the text `body` was parsed from. A value that is
 /// not a UUID (a typo, `TODO`) is kept: `invalid_ref` reports it, and it is
 /// a ref no object carries.
-pub fn object_refs(source: &str, body: &Node, own: &str) -> Vec<ObjectRef> {
+pub fn object_refs(source: &str, body: Node<'_>, own: &str) -> Vec<ObjectRef> {
     let mut found: Vec<(Vec<Step>, String)> = Vec::new();
     let mut path = Vec::new();
     collect(body, &mut path, own, &mut found);
@@ -82,8 +82,8 @@ pub fn object_refs(source: &str, body: &Node, own: &str) -> Vec<ObjectRef> {
         .collect()
 }
 
-fn collect(value: &Node, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
-    match &value.value {
+fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
+    match value.value() {
         Value::Str(text) => {
             if text != own && !text.trim().is_empty() && is_reference(path) {
                 let steps = path
@@ -105,18 +105,16 @@ fn collect(value: &Node, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Ste
         }
         Value::Map(entries) => {
             for entry in entries {
-                let key = match &entry.key.value {
-                    Value::Str(k) => k.clone(),
+                let key = match entry.key.value() {
+                    Value::Str(k) => k.to_owned(),
                     number @ (Value::Int(_) | Value::Float(_)) => {
-                        crate::tide::yaml::number_text(number)
-                            .unwrap_or_default()
-                            .into()
+                        crate::tide::yaml::number_text(number).unwrap_or_default()
                     }
-                    Value::Bool(b) => b.to_string().into(),
+                    Value::Bool(b) => b.to_string(),
                     _ => continue,
                 };
-                path.push(Step::Key(key.into()));
-                collect(&entry.value, path, own, out);
+                path.push(Step::Key(key));
+                collect(entry.value, path, own, out);
                 path.pop();
             }
         }
@@ -250,7 +248,7 @@ mod tests {
 
     fn refs(source: &str) -> Vec<ObjectRef> {
         let body = crate::tide::yaml::parse(source).unwrap();
-        object_refs(source, &body, OWN)
+        object_refs(source, body.node(), OWN)
     }
 
     fn text_at(source: &str, range: Range) -> &str {

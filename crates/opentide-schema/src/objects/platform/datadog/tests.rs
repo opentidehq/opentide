@@ -10,6 +10,7 @@ use serde_json::{Value as Json, json};
 use super::*;
 use crate::from_node::FromNode;
 use crate::objects::platform::json_node;
+use crate::tree::NodeRef;
 
 /// A fixture of `tests/fixtures/datadog/`, compiled in (the crate does no I/O).
 fn fixture(name: &str) -> &'static str {
@@ -54,27 +55,27 @@ fn block(keys: &Json) -> Json {
 }
 
 fn findings(keys: &Json) -> Vec<(&'static str, Vec<String>)> {
-    block_findings(&json_node(&block(keys)))
+    block_findings(json_node(&block(keys)).node())
         .into_iter()
         .map(|finding| (finding.code, finding.field_path()))
         .collect()
 }
 
 fn codes(keys: &Json) -> BTreeSet<&'static str> {
-    block_codes(&json_node(&block(keys)))
+    block_codes(json_node(&block(keys)).node())
 }
 
 fn at(path: &[&str]) -> Vec<String> {
     path.iter().map(|part| (*part).to_owned()).collect()
 }
 
-fn yaml_block(name: &str) -> std::sync::Arc<Node> {
+fn yaml_block(name: &str) -> NodeRef {
     let document = crate::node::load(fixture(name)).unwrap();
-    let root = document.root().unwrap().clone();
+    let root = document.root_node().unwrap();
     root.get("configurations")
         .and_then(|configurations| configurations.get("datadog"))
         .unwrap()
-        .clone()
+        .to_ref()
 }
 
 #[test]
@@ -88,9 +89,9 @@ fn the_rfc_s_blocks_validate() {
         "rule-datadog-distinct-1.0.yaml",
     ] {
         let node = yaml_block(name);
-        assert_eq!(block_findings(&node), Vec::new(), "{name}");
+        assert_eq!(block_findings(node.node()), Vec::new(), "{name}");
         let mut cx = Context::new();
-        let value = DatadogConfig::from_node(&node, &mut cx);
+        let value = DatadogConfig::from_node(node.node(), &mut cx);
         assert_eq!(cx.into_errors(), Vec::new(), "{name}");
         assert!(value.is_some(), "{name}");
     }
@@ -109,7 +110,10 @@ fn each_invalid_fixture_fails_with_its_code() {
     ] {
         let node = yaml_block(&format!("invalid/{name}"));
         let mut cx = Context::new();
-        assert!(DatadogConfig::from_node(&node, &mut cx).is_none(), "{name}");
+        assert!(
+            DatadogConfig::from_node(node.node(), &mut cx).is_none(),
+            "{name}"
+        );
         let found: BTreeSet<String> = cx
             .into_errors()
             .iter()
@@ -127,7 +131,7 @@ fn each_finding_is_its_own_error_at_its_path() {
         "cases": [{"condition": "a > 5", "severity": "urgent"}],
     }));
     let mut cx = Context::new();
-    assert!(DatadogConfig::from_node(&json_node(&raw), &mut cx).is_none());
+    assert!(DatadogConfig::from_node(json_node(&raw).node(), &mut cx).is_none());
     let mut errors: Vec<(String, Vec<String>)> = cx
         .into_errors()
         .iter()
@@ -310,9 +314,12 @@ fn query_names() {
         vec![("datadog_query_name", at(&["queries", "0", "name"]))]
     );
     assert_eq!(
-        super::query_names(&json_node(&block(&json!({
-            "queries": [{"query": "x"}, {"name": "second", "query": "y"}, {"query": "z"}]
-        })))),
+        super::query_names(
+            json_node(&block(&json!({
+                "queries": [{"query": "x"}, {"name": "second", "query": "y"}, {"query": "z"}]
+            })))
+            .node()
+        ),
         vec!["a", "second", "c"]
     );
 }
@@ -480,7 +487,7 @@ fn the_mixed_condition_is_a_warning() {
             {"condition": "a > 1 || b > 1"},
         ],
     }))}});
-    let found = advisories(&json_node(&rule));
+    let found = advisories(json_node(&rule).node());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, CONDITION_MIXED);
     assert_eq!(
@@ -494,7 +501,7 @@ fn an_unlisted_conditional_or_helper_in_the_message_is_an_advisory() {
     let message = "Hi {{@usr.id}} {{service.name}} {{env}} {{#is_match \"@a\" \"b\"}}x{{/is_match}} \
                    {{#is_mtach \"a\" \"b\"}}y{{/is_mtach}} {{evl \"1+1\"}} {{evl \"2\"}} {{ item }}";
     let rule = json!({"configurations": {"datadog": block(&json!({"message": message}))}});
-    let found = advisories(&json_node(&rule));
+    let found = advisories(json_node(&rule).node());
     let words: Vec<&str> = found
         .iter()
         .map(|a| a.message.split('`').nth(1).unwrap_or(""))
@@ -509,7 +516,7 @@ fn an_unlisted_conditional_or_helper_in_the_message_is_an_advisory() {
     let clean = json!({"configurations": {"datadog": block(&json!({
         "message": "{{@userIdentity.arn}} {{#is_exact_match \"@evt.name\" \"x\"}}a{{/is_exact_match}} {{TeamName}} {{ var.split(\",\") }}"
     }))}});
-    assert!(advisories(&json_node(&clean)).is_empty());
+    assert!(advisories(json_node(&clean).node()).is_empty());
 }
 
 /// Every conditional and helper the security and the monitors notification pages document, and
@@ -545,7 +552,7 @@ fn nothing_the_notification_pages_document_is_an_advisory() {
         "{{{{raw}}}}{{ .x }}{{{{/raw}}}} {{{{is_match \"a\" \"b\"}}}}{{ .m }}{{{{/is_match}}}}",
     );
     let rule = json!({"configurations": {"datadog": block(&json!({"message": message}))}});
-    let found = advisories(&json_node(&rule));
+    let found = advisories(json_node(&rule).node());
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -561,6 +568,6 @@ fn every_code_has_a_message() {
 fn a_garde_validation_reports_the_first_finding() {
     let node = yaml_block("rule-datadog-threshold-1.0.yaml");
     let mut cx = Context::new();
-    let model = DatadogConfig::from_node(&node, &mut cx).unwrap();
+    let model = DatadogConfig::from_node(node.node(), &mut cx).unwrap();
     assert!(garde::Validate::validate_with(&model, &Pins::default()).is_ok());
 }

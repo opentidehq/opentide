@@ -7,7 +7,7 @@ description: "opentide_core::node stores each document as one arena: a vector of
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted; implemented, slices 1 to 5 ([#1595](https://github.com/opentidehq/opentide/issues/1595)) |
 | Date | 2026-12-02 |
 | Decision | [#1595](https://github.com/opentidehq/opentide/issues/1595) |
 | Issues | [#1595](https://github.com/opentidehq/opentide/issues/1595); takes over item 1 of [#1071](https://github.com/opentidehq/opentide/issues/1071) (release the node trees before the queries check); [#1583](https://github.com/opentidehq/opentide/issues/1583) was the first size step |
@@ -278,3 +278,57 @@ source, `arena.rs` and `main.rs` over a copy of `node.rs`, is attached to
 - The consumers: `crates/opentide-workspace/src/index.rs` (`Signal`), `crates/opentide-schema/src/objects/any.rs`,
   `crates/opentide-schema/src/configuration/{merge,resolve,toml}.rs`, `crates/opentide-schema/src/python.rs`,
   `crates/opentide-compile/src/modifiers.rs`.
+
+## Outcome
+
+The five slices are implemented. As built, `TreeBuilder` is `tree::Builder` and its `copy` is
+`graft` (memoised on the shared flag, as decided); the loader and the builder share one `Writer`.
+Two things the decision did not foresee:
+
+- **A retained handle into a dropped document.** `lint` kept each record's `metadata` as a
+  handle after dropping the record's document; under the arena that handle pinned the whole
+  document (+5 MiB peak on the bench workspace) where an `Arc<Node>` pinned the subtree.
+  `tree::Node::detach` copies a subtree into a tree of its own, and the record keeps that copy. A
+  `NodeRef` is for a node whose document stays alive anyway; a small subtree kept past its
+  document is detached.
+- **Python keys that are collections.** The builder refuses a sequence or a mapping as a key
+  (`BuildError::KeyNotScalar`). The Python reader writes such a key as its placeholder text and
+  refuses it there (`invalid_mapping_key`, Pydantic's `invalid_key`), on a model, a typed mapping
+  and a free-form value alike, where a free-form value used to take it and fail when dumped.
+- **Equality of a node with itself.** As decided, one node of one tree is equal to itself without
+  a walk; the one value that shows it is a `.nan`, which now equals its own aliases.
+- **A builder's memo of shared nodes** is keyed by the source tree's address, so the builder
+  keeps every tree it holds a node of alive: a dropped tree's address, taken by a later one,
+  would otherwise answer for the wrong node.
+
+**Measured**, the bench workspace (seed 20261107, 1,100 YAML files), release builds, a 4-vCPU
+Xeon @ 2.10 GHz, glibc. The differential first: `validate --json` (and with `--queries warn` and
+`--strict`) and `lint --json`, on the bench workspace and on two copies with injected faults
+(schema, UUID, YAML and query errors, 54 to 57 findings, engine-placed and annotated), print the
+same JSON and exit codes as `development` at `fcd706c7f` but for the timing fields;
+`generate docs` writes the same files. The command line's snapshot cases pass unchanged, and the
+workspace's 6,772 tests pass.
+
+The command line, alternating the two binaries, medians (15 runs; lint 11):
+
+| | `development` | arena + item 1 |
+|---|---:|---:|
+| `validate --json`, 1 thread | 524 ms, 62.4 MiB peak | 486 ms, 53.9 MiB |
+| `validate --json`, 4 threads | 176 ms, 64.3 MiB | 163 ms, 58.1 MiB |
+| `lint --json`, 1 thread | 566 ms, 67.8 MiB | 521 ms, 64.0 MiB |
+| `lint --json`, 4 threads | 255 ms, 69.8 MiB | 206 ms, 66.0 MiB |
+| `generate docs`, 1 thread | 1,172 ms, 100.2 MiB | 1,151 ms, 98.5 MiB |
+| `generate docs`, 4 threads | 534 ms, 101.9 MiB | 527 ms, 100.6 MiB |
+
+`cargo xtask bench --engine rust` (5 runs each, the two binaries one after the other, medians):
+every command and language-server scenario uses 2% to 29% less peak memory but
+`rules_unreviewed` (16.2 to 16.6 MiB), and runs 2% to 31% faster but two. `generate_docs`
+measured 12% slower there and is not (the alternating runs above), and
+`lsp_tokens_during_first_pull` (1 ms to 8 ms, samples 0.7 to 12 ms in both builds, a 200 ms
+budget) is the timing of a request racing the first pull. The language server's first
+diagnostics: 76 to 74 ms, 100.7 to 86.2 MiB; typing on 5,000 rules: 21 to 18 ms, 479 to
+439 MiB; the workspace load example: 40 to 28 ms, 24.2 to 17.3 MiB.
+
+Item 1 of #1071 landed without the wall-time regression it had: freeing the trees is now a few
+thousand calls, and `validate`'s own run (`Workspace::validate_releasing`) frees them before the
+queries check at no measurable cost.

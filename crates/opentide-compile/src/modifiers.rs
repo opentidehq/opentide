@@ -3,16 +3,15 @@
 //! before the rule is sent there. `validate query --live` checks the queries
 //! a deploy sends, so it reads the block as modified.
 
-use std::sync::Arc;
-
 use opentide_schema::from_node::Model;
-use opentide_schema::node::{Entry, Node, Value};
+use opentide_schema::node::Mark;
 use opentide_schema::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
     SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
 use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_schema::tree::{Builder, Entries, Node, NodeRef, Scalar};
 
 use crate::deploy;
 use crate::json::{Json, Object};
@@ -257,7 +256,7 @@ pub fn rule_for_tenant(
 /// A key no modifier changed keeps the file's own nodes, text as written; a
 /// value a modifier sets comes from the configuration (TOML), which keeps no
 /// scalar's text, so it is the text of the value it holds.
-fn sync_node(node: &mut Arc<Node>, platform: &str, before: &Json, after: &Json) {
+fn sync_node(node: &mut NodeRef, platform: &str, before: &Json, after: &Json) {
     let (Json::Object(before), Json::Object(after)) = (before, after) else {
         return;
     };
@@ -268,38 +267,86 @@ fn sync_node(node: &mut Arc<Node>, platform: &str, before: &Json, after: &Json) 
     if changed.is_empty() {
         return;
     }
-    fn entry<'n>(value: &'n mut Value, key: &str) -> Option<&'n mut Arc<Node>> {
-        let Value::Map(entries) = value else {
-            return None;
-        };
-        entries
-            .iter_mut()
-            .find(|entry| entry.key.value.as_str() == Some(key))
-            .map(|entry| &mut entry.value)
+    let root = node.node();
+    if root
+        .get("configurations")
+        .and_then(|configurations| configurations.get(platform))
+        .and_then(Node::entries)
+        .is_none()
+    {
+        return;
     }
-    let root = Arc::make_mut(node);
-    let Some(configurations) = entry(&mut root.value, "configurations") else {
-        return;
+    // The tree is rebuilt along `configurations.<platform>`: every other
+    // node is the file's own, shared, and the block's changed keys take the
+    // modifier's values (no position, as the configuration's).
+    let mut fields = |builder: &mut Builder, fields: Entries<'_>| {
+        for field in fields {
+            builder.graft(field.key);
+            match changed
+                .iter()
+                .find(|(key, _)| field.key.as_str() == Some(key.as_str()))
+            {
+                Some((_, value)) => {
+                    builder.at(Mark::default());
+                    typed::write_json(builder, value);
+                }
+                None => {
+                    builder.graft(field.value);
+                }
+            }
+        }
+        for (key, value) in &changed {
+            if fields
+                .iter()
+                .any(|field| field.key.as_str() == Some(key.as_str()))
+            {
+                continue;
+            }
+            builder.at(Mark::default()).scalar(Scalar::Str(key));
+            typed::write_json(builder, value);
+        }
     };
-    let Some(block) = entry(&mut Arc::make_mut(configurations).value, platform) else {
-        return;
-    };
-    let Value::Map(fields) = &mut Arc::make_mut(block).value else {
-        return;
-    };
-    for (key, value) in changed {
-        let child = Arc::new(typed::json_node(value));
-        match fields
-            .iter_mut()
-            .find(|field| field.key.value.as_str() == Some(key.as_str()))
-        {
-            Some(field) => field.value = child,
-            None => fields.push(Entry {
-                key: Arc::new(typed::json_node(&Json::Str(key.clone()))),
-                value: child,
-            }),
+    let mut builder = Builder::new();
+    rebuild_along(
+        &mut builder,
+        root,
+        &["configurations", platform],
+        &mut fields,
+    );
+    // The rebuild writes keys and values in turn, so the builder makes a
+    // tree; were it not to, the rule keeps the file's node.
+    if let Ok(synced) = builder.finish() {
+        *node = synced;
+    }
+}
+
+/// Writes the mapping `node` into `builder` with its positions: past the
+/// end of `path`, its entries through `fields`; before, each entry as it is
+/// but the first whose key is the path's next, rebuilt the same way.
+fn rebuild_along(
+    builder: &mut Builder,
+    node: Node<'_>,
+    path: &[&str],
+    fields: &mut dyn FnMut(&mut Builder, Entries<'_>),
+) {
+    let entries = node.entries().unwrap_or_default();
+    builder.at(node.start()).map();
+    match path.split_first() {
+        None => fields(builder, entries),
+        Some((next, rest)) => {
+            let mut found = false;
+            for entry in entries {
+                builder.graft(entry.key);
+                if !found && entry.key.as_str() == Some(*next) {
+                    found = true;
+                    rebuild_along(builder, entry.value, rest, fields);
+                } else {
+                    builder.graft(entry.value);
+                }
+            }
         }
     }
+    builder.at(node.end()).end();
 }
 
 #[cfg(test)]
@@ -370,6 +417,65 @@ mod tests {
         let plugin = apply(&modifiers, &PlatformKey::new("acme_siem"), &block, "lab");
         assert_eq!(plugin.get("severity").and_then(Json::as_str), Some("high"));
         assert!(plugin.get("dispatch").is_some());
+    }
+
+    /// The rule's node takes the modified keys of its platform block, at no
+    /// position; every other node is the file's own, positions and written
+    /// text included, and a key the block lacked is appended.
+    #[test]
+    fn the_node_takes_the_modified_keys_and_keeps_the_rest() {
+        let text = "name: R\nconfigurations:\n  splunk: {query: x}\n  sysdig:\n    macros: [1.50]\n    lists: [a]\n    status: STAGING\nresponse: {}\n";
+        let document = opentide_schema::node::load(text).unwrap();
+        let original = document.root_ref().unwrap();
+        let mut node = original.clone();
+        let before = json(r#"{"macros": [1.5], "lists": ["a"], "status": "STAGING"}"#);
+        let after = json(r#"{"macros": ["m"], "lists": ["a"], "status": "STAGING", "tags": [1]}"#);
+        sync_node(&mut node, "sysdig", &before, &after);
+        let (old, new) = (original.node(), node.node());
+        assert_eq!((new.start(), new.end()), (old.start(), old.end()));
+        for key in ["name", "response"] {
+            assert_eq!(new.entry(key), old.entry(key), "{key}");
+        }
+        fn configurations(root: Node<'_>) -> Node<'_> {
+            root.get("configurations").unwrap()
+        }
+        assert_eq!(
+            configurations(new).entry("splunk"),
+            configurations(old).entry("splunk")
+        );
+        let (old_block, block) = (
+            configurations(old).get("sysdig").unwrap(),
+            configurations(new).get("sysdig").unwrap(),
+        );
+        assert_eq!(
+            (block.start(), block.end()),
+            (old_block.start(), old_block.end())
+        );
+        let keys: Vec<&str> = block
+            .entries()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.key.as_str())
+            .collect();
+        assert_eq!(keys, ["macros", "lists", "status", "tags"]);
+        for key in ["lists", "status"] {
+            assert_eq!(block.entry(key), old_block.entry(key), "{key}");
+        }
+        assert_eq!(
+            block.entry("macros").unwrap().key,
+            old_block.entry("macros").unwrap().key
+        );
+        let macros = block.get("macros").unwrap();
+        assert_eq!(macros.start(), Mark::default());
+        assert_eq!(Json::from_node(macros).to_compact(), r#"["m"]"#);
+        let tags = block.entry("tags").unwrap();
+        assert_eq!(tags.key.start(), Mark::default());
+        assert_eq!(Json::from_node(tags.value).to_compact(), "[1]");
+        // Nothing changed, or no such block: the node stays as it is.
+        let mut same = original.clone();
+        sync_node(&mut same, "sysdig", &before, &before);
+        sync_node(&mut same, "elastic", &before, &after);
+        assert!(same.node().is_same(original.node()));
     }
 
     #[test]

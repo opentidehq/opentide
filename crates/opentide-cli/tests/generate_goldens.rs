@@ -169,7 +169,7 @@ fn the_explorer_publishes_only_what_this_run_chose() {
 fn object_json(path: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path).unwrap();
     let document = opentide_schema::node::load(&text).unwrap();
-    let json = opentide_compile::json::Json::from_node(document.root().unwrap());
+    let json = opentide_compile::json::Json::from_node(document.root_node().unwrap());
     serde_json::from_str(&json.to_compact()).unwrap()
 }
 
@@ -431,11 +431,11 @@ fn inflight_shards_follow_the_branch() {
         .unwrap();
     let text = std::fs::read_to_string(&rule).unwrap();
     let document = opentide_schema::node::load(&text).unwrap();
-    let root = document.root().unwrap();
+    let root = document.root_node().unwrap();
     let uuid = root
         .get("metadata")
         .and_then(|metadata| metadata.get("uuid"))
-        .and_then(|uuid| uuid.value.as_str())
+        .and_then(|uuid| uuid.as_str())
         .unwrap()
         .to_owned();
     std::fs::write(&rule, format!("{text}\n# changed\n")).unwrap();
@@ -1355,7 +1355,7 @@ fn docs_preview_the_inflight_shards() {
     let yaml = |path: &Path| -> serde_json::Value {
         let text = std::fs::read_to_string(path).unwrap();
         let document = opentide_schema::node::load(&text).unwrap();
-        let json = opentide_compile::json::Json::from_node(document.root().unwrap());
+        let json = opentide_compile::json::Json::from_node(document.root_node().unwrap());
         serde_json::from_str(&json.to_compact()).unwrap()
     };
     let mut threat = yaml(&threat_file);
@@ -1525,7 +1525,7 @@ fn docs_preview_shards_refresh_signals_and_references() {
     let yaml = |path: &Path| -> serde_json::Value {
         let text = std::fs::read_to_string(path).unwrap();
         let document = opentide_schema::node::load(&text).unwrap();
-        let json = opentide_compile::json::Json::from_node(document.root().unwrap());
+        let json = opentide_compile::json::Json::from_node(document.root_node().unwrap());
         serde_json::from_str(&json.to_compact()).unwrap()
     };
     let mut objective = yaml(&ws.join("objects/objectives/objective-0001-credential-access.yaml"));

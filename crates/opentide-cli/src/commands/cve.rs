@@ -9,7 +9,7 @@ use opentide_connectors::Environment;
 use opentide_connectors::vulnerability::{
     DEFAULT_BASE_URL, DEFAULT_TIMEOUT, LookupSettings, VulnerabilityLookup,
 };
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::validate::{CveCheck, CveLookup};
 
 use crate::env::Env;
@@ -37,8 +37,8 @@ impl Default for Settings {
 }
 
 /// The string `[cve] key` holds, none when it is missing.
-fn string<'n>(cve: &'n Node, key: &str) -> Result<Option<&'n str>, String> {
-    match cve.get(key).map(|value| &value.value) {
+fn string<'n>(cve: Node<'n>, key: &str) -> Result<Option<&'n str>, String> {
+    match cve.get(key).map(Node::value) {
         None => Ok(None),
         Some(Value::Str(text)) => Ok(Some(text)),
         Some(_) => Err(format!("documentation.toml: [cve] {key} must be a string")),
@@ -52,11 +52,11 @@ impl Settings {
     ///
     /// `[cve]` is not a table, or one of its settings is of the wrong type
     /// (`base_url = true`), or `timeout` is not a positive number of seconds.
-    pub fn from_documentation(documentation: Option<&Node>) -> Result<Self, String> {
+    pub fn from_documentation(documentation: Option<Node<'_>>) -> Result<Self, String> {
         let Some(cve) = documentation.and_then(|docs| docs.get("cve")) else {
             return Ok(Self::default());
         };
-        if !matches!(cve.value, Value::Map(_)) {
+        if !matches!(cve.value(), Value::Map(_)) {
             return Err("documentation.toml: [cve] must be a table".to_owned());
         }
         let base_url = string(cve, "base_url")?
@@ -65,13 +65,13 @@ impl Settings {
         let default_db_link = string(cve, "default_db_link")?
             .map(str::trim)
             .unwrap_or_default();
-        let timeout = match cve.get("timeout").map(|value| &value.value) {
+        let timeout = match cve.get("timeout").map(Node::value) {
             None => Some(DEFAULT_TIMEOUT),
-            Some(Value::Int(seconds)) => u64::try_from(*seconds)
+            Some(Value::Int(seconds)) => u64::try_from(seconds)
                 .ok()
                 .filter(|seconds| *seconds > 0)
                 .map(Duration::from_secs),
-            Some(Value::Float(seconds)) => Duration::try_from_secs_f64(*seconds)
+            Some(Value::Float(seconds)) => Duration::try_from_secs_f64(seconds)
                 .ok()
                 .filter(|timeout| !timeout.is_zero()),
             Some(_) => None,
@@ -160,7 +160,7 @@ impl CveCheck for OnlineCve {
 mod tests {
     use super::*;
 
-    fn documentation(toml: &str) -> Node {
+    fn documentation(toml: &str) -> opentide_schema::tree::NodeRef {
         opentide_schema::configuration::toml::parse(toml).unwrap()
     }
 
@@ -169,13 +169,13 @@ mod tests {
         assert_eq!(Settings::from_documentation(None), Ok(Settings::default()));
         let docs = documentation("[cve]\n");
         assert_eq!(
-            Settings::from_documentation(Some(&docs)),
+            Settings::from_documentation(Some(docs.node())),
             Ok(Settings::default())
         );
         let docs = documentation(
             "[cve]\nbase_url = \"https://vl.example/\"\ndefault_db_link = \" https://x/?id= \"\ntimeout = 2\n",
         );
-        let settings = Settings::from_documentation(Some(&docs)).unwrap();
+        let settings = Settings::from_documentation(Some(docs.node())).unwrap();
         assert_eq!(settings.base_url, "https://vl.example");
         assert_eq!(settings.default_db_link, "https://x/?id=");
         assert_eq!(settings.timeout, Duration::from_secs(2));
@@ -184,7 +184,7 @@ mod tests {
             "https://x/?id=CVE-2024-1"
         );
         let docs = documentation("[cve]\nbase_url = \"\"\ntimeout = 2.5\n");
-        let settings = Settings::from_documentation(Some(&docs)).unwrap();
+        let settings = Settings::from_documentation(Some(docs.node())).unwrap();
         assert_eq!(settings.base_url, DEFAULT_BASE_URL);
         assert_eq!(settings.timeout, Duration::from_millis(2500));
     }
@@ -193,7 +193,7 @@ mod tests {
     /// text of its value (`base_url = true` is not the URL `true`).
     #[test]
     fn a_wrong_typed_setting_is_refused() {
-        let refused = |toml: &str| Settings::from_documentation(Some(&documentation(toml)));
+        let refused = |toml: &str| Settings::from_documentation(Some(documentation(toml).node()));
         assert_eq!(
             refused("[cve]\nbase_url = true\n"),
             Err("documentation.toml: [cve] base_url must be a string".to_owned())

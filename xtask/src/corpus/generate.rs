@@ -1713,7 +1713,7 @@ mod tests {
             let mut tags = Vec::new();
             let block = super::Yaml::Map(super::datadog(&mut rng, variant, "cmd.exe", &mut tags));
             let document = opentide_schema::node::load(&block.render()).expect("YAML");
-            let root = document.root().expect("a block");
+            let root = document.root_node().expect("a block");
             let findings = block_findings(root);
             assert!(findings.is_empty(), "variant {variant}: {findings:?}");
             assert_eq!(tags.len(), variant);
@@ -1727,7 +1727,7 @@ mod tests {
             let mut tags = Vec::new();
             let block = super::Yaml::Map(super::google_secops(variant, "cmd.exe", &mut tags));
             let document = opentide_schema::node::load(&block.render()).expect("YAML");
-            let root = document.root().expect("a block");
+            let root = document.root_node().expect("a block");
             let findings = block_findings(root);
             assert!(findings.is_empty(), "variant {variant}: {findings:?}");
             assert_eq!(tags.len(), variant);

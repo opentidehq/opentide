@@ -2,7 +2,7 @@ use super::*;
 
 fn tree(text: &str) -> Json {
     let node = opentide_schema::configuration::toml::parse(text).unwrap();
-    Json::from_node(&node)
+    Json::from_node(node.node())
 }
 
 fn load(text: &str) -> Result<Config, ConfigError> {

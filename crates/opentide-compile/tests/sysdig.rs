@@ -168,12 +168,12 @@ fn the_check_and_the_body_agree_on_each_items_text() {
             "{written}"
         );
         let document = opentide_schema::node::load(&format!("[{written}]")).unwrap();
-        let root = document.root().unwrap();
-        let opentide_schema::node::Value::Seq(items) = &root.value else {
+        let root = document.root_node().unwrap();
+        let opentide_schema::tree::Value::Seq(items) = root.value() else {
             panic!("{written}")
         };
         assert_eq!(
-            opentide_schema::objects::platform::sysdig::item_text(&items[0]),
+            opentide_schema::objects::platform::sysdig::item_text(items.first().unwrap()),
             *text,
             "{written}"
         );

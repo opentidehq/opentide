@@ -47,7 +47,7 @@ pub fn index_json(index: &Index, root: &Path) -> Json {
         .signals
         .values()
         .map(|signal| {
-            let mut body = to_json(&signal.node);
+            let mut body = to_json(signal.node.node());
             if let Json::Object(map) = &mut body {
                 map.insert(SIGNAL_OWNER_FIELD.to_owned(), json!(signal.owner));
             }

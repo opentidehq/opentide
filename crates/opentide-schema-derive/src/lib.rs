@@ -18,11 +18,11 @@
 //! | Where | Attribute | Effect |
 //! |-------|-----------|--------|
 //! | struct | `model = "ThreatBody"` | the model's name in `model_type` messages (default: the Rust name) |
-//! | struct | `before = "path"` | `fn(&Node, &mut Context) -> bool`, run first on the raw value; `false` stops; not run under `Context::without_model_checks` |
-//! | struct | `after = "path"` | `fn(&Self, &Node, &mut Context) -> bool`, an after-model validator: run on the built value when the conversion reported no error; `false` drops it |
+//! | struct | `before = "path"` | `fn(Node<'_>, &mut Context) -> bool`, run first on the raw value; `false` stops; not run under `Context::without_model_checks` |
+//! | struct | `after = "path"` | `fn(&Self, Node<'_>, &mut Context) -> bool`, an after-model validator: run on the built value when the conversion reported no error; `false` drops it |
 //! | struct | `tolerate = "PATH"` | a `&[&str]` of keys a closed model does not report (a pre-pass before the model's own checks) |
 //! | field | `before = "path"` | the same, on the field's value |
-//! | field | `with = "path"` | `fn(&Node, &mut Context) -> Option<T>` converts the field instead of `T: FromNode` |
+//! | field | `with = "path"` | `fn(Node<'_>, &mut Context) -> Option<T>` converts the field instead of `T: FromNode` |
 //! | unit enum | `literal` | the error type `literal_error` rather than `enum` |
 //! | enum | `union` | a union of its one-field variants: the first that takes the value, each member's `FromNode::shape` telling which one a value was meant for |
 //!
@@ -409,7 +409,7 @@ fn expand_struct(
                 &[#(#names),*],
                 #missing,
                 #field_before,
-                |__n: &::opentide_schema::node::Node,
+                |__n: ::opentide_schema::tree::Node<'_>,
                  __cx: &mut ::opentide_schema::from_node::Context| #convert,
             );
         });
@@ -427,7 +427,7 @@ fn expand_struct(
         #[automatically_derived]
         impl ::opentide_schema::from_node::FromNode for #name {
             fn from_node(
-                __node: &::opentide_schema::node::Node,
+                __node: ::opentide_schema::tree::Node<'_>,
                 __cx: &mut ::opentide_schema::from_node::Context,
             ) -> ::core::option::Option<Self> {
                 #before_check
@@ -562,7 +562,7 @@ fn expand_unit_enum(
         #[automatically_derived]
         impl ::opentide_schema::from_node::FromNode for #name {
             fn from_node(
-                __node: &::opentide_schema::node::Node,
+                __node: ::opentide_schema::tree::Node<'_>,
                 __cx: &mut ::opentide_schema::from_node::Context,
             ) -> ::core::option::Option<Self> {
                 match ::opentide_schema::from_node::enum_value(__node, __cx, &[#(#values),*], #literal)? {
@@ -618,7 +618,7 @@ fn expand_union(
         members.push(quote! {
             ::opentide_schema::from_node::Member {
                 shape: <#ty as ::opentide_schema::from_node::FromNode>::shape,
-                convert: |__n: &::opentide_schema::node::Node,
+                convert: |__n: ::opentide_schema::tree::Node<'_>,
                           __cx: &mut ::opentide_schema::from_node::Context| {
                     <#ty as ::opentide_schema::from_node::FromNode>::from_node(__n, __cx).map(Self::#ident)
                 },
@@ -632,7 +632,7 @@ fn expand_union(
         #[automatically_derived]
         impl ::opentide_schema::from_node::FromNode for #name {
             fn from_node(
-                __node: &::opentide_schema::node::Node,
+                __node: ::opentide_schema::tree::Node<'_>,
                 __cx: &mut ::opentide_schema::from_node::Context,
             ) -> ::core::option::Option<Self> {
                 ::opentide_schema::from_node::union_value(__node, __cx, &[#(#members),*])

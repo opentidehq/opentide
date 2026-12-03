@@ -459,8 +459,8 @@ fn objects_table(index: &Index, section: &str, uuids: &[String]) -> Table {
                 .and_then(opentide_workspace::Object::root);
             let name = root
                 .and_then(|root| get(root, "name"))
-                .filter(|node| holds_name(node))
-                .map(|node| node.value.to_string())
+                .filter(|node| holds_name(*node))
+                .map(|node| node.to_string())
                 .unwrap_or_default();
             let mut row = vec![uuid.clone(), name];
             if family == "rule" {

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::{Context, FromNode, Shape};
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 /// `expected_string`, then `text_too_short` for an empty string.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -20,7 +20,7 @@ use crate::node::{Node, Value};
 pub struct NonEmptyString(pub String);
 
 impl FromNode for NonEmptyString {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let text = String::from_node(node, cx)?;
         if text.is_empty() {
             cx.error(
@@ -58,7 +58,7 @@ impl JsonSchema for NonEmptyString {
 pub struct NonEmptyList<T>(pub Vec<T>);
 
 impl<T: FromNode> FromNode for NonEmptyList<T> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let items = Vec::<T>::from_node(node, cx)?;
         if items.is_empty() {
             cx.error(
@@ -97,7 +97,7 @@ impl<T: JsonSchema> JsonSchema for NonEmptyList<T> {
 pub struct PositiveFloat(pub f64);
 
 impl FromNode for PositiveFloat {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let number = f64::from_node(node, cx)?;
         if number > 0.0 {
             return Some(Self(number));
@@ -135,7 +135,7 @@ impl JsonSchema for PositiveFloat {
 pub struct NonNegativeInt(pub i64);
 
 impl FromNode for NonNegativeInt {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let number = i64::from_node(node, cx)?;
         if number >= 0 {
             return Some(Self(number));
@@ -197,7 +197,7 @@ impl<P> Matching<P> {
 }
 
 impl<P: Pattern> FromNode for Matching<P> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let text = String::from_node(node, cx)?;
         if P::NON_EMPTY && text.is_empty() {
             cx.error(
@@ -410,7 +410,7 @@ impl StatusStrategy {
 }
 
 /// A value that is not a string is not a member (`expected_instance`).
-fn not_a_strategy(node: &Node, cx: &mut Context) {
+fn not_a_strategy(node: Node<'_>, cx: &mut Context) {
     cx.error_with(
         ErrorKind::InvalidType(ExpectedType::Instance),
         crate::from_node::messages::instance_of("StatusStrategy"),
@@ -425,8 +425,8 @@ fn not_a_strategy(node: &Node, cx: &mut Context) {
 pub struct StatusStrategyName(pub StatusStrategy);
 
 impl FromNode for StatusStrategyName {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        let Value::Str(text) = &node.value else {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        let Value::Str(text) = node.value() else {
             not_a_strategy(node, cx);
             return None;
         };
@@ -465,8 +465,8 @@ impl JsonSchema for StatusStrategyName {
 pub struct RunStrategyName(pub StatusStrategy);
 
 impl FromNode for RunStrategyName {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        let Value::Str(text) = &node.value else {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        let Value::Str(text) = node.value() else {
             not_a_strategy(node, cx);
             return None;
         };
@@ -514,7 +514,7 @@ mod tests {
     fn errors<T: FromNode>(text: &str) -> Vec<(String, &'static str)> {
         let doc = parse(&format!("v = {text}\n")).unwrap();
         let mut cx = Context::new();
-        let _ = T::from_node(doc.get("v").unwrap(), &mut cx);
+        let _ = T::from_node(doc.node().get("v").unwrap(), &mut cx);
         cx.into_errors()
             .into_iter()
             .map(|e| (e.message, e.kind.name().unwrap()))

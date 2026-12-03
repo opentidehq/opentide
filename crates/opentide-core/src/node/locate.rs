@@ -13,9 +13,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use super::{Document, Entry, Mark, Node, Value};
+use super::{Document, Mark};
+use crate::tree::{Entries, Node, Value};
 
 /// A span as the CLI prints it: 1-based `line` and `column` in code points,
 /// `end_column` exclusive on `end_line`.
@@ -39,8 +39,8 @@ pub struct Span {
 /// One step down a field path: the child, and the node its key is (the item
 /// itself, in a sequence).
 struct Step<'a> {
-    child: &'a Arc<Node>,
-    key: &'a Node,
+    child: Node<'a>,
+    key: Node<'a>,
     in_mapping: bool,
 }
 
@@ -48,46 +48,41 @@ struct Step<'a> {
 /// many errors in one large mapping are placed in linear time.
 #[derive(Debug, Default)]
 struct KeyIndex {
-    maps: HashMap<usize, HashMap<String, usize>>,
+    maps: HashMap<u32, HashMap<String, usize>>,
 }
 
 impl KeyIndex {
-    fn position(&mut self, node: &Node, entries: &[Entry], part: &str) -> Option<usize> {
+    fn position(&mut self, node: Node<'_>, entries: Entries<'_>, part: &str) -> Option<usize> {
         if entries.len() < 16 {
-            return entries
-                .iter()
-                .position(|entry| key_text(&entry.key) == part);
+            return entries.iter().position(|entry| key_text(entry.key) == part);
         }
-        let map = self
-            .maps
-            .entry(std::ptr::from_ref(node) as usize)
-            .or_insert_with(|| {
-                entries
-                    .iter()
-                    .enumerate()
-                    .fold(HashMap::new(), |mut map, (index, entry)| {
-                        // The first entry wins, as in the scan of a small
-                        // mapping: `1` and `"1"` both display as `1`.
-                        map.entry(key_text(&entry.key)).or_insert(index);
-                        map
-                    })
-            });
+        let map = self.maps.entry(node.id()).or_insert_with(|| {
+            entries
+                .iter()
+                .enumerate()
+                .fold(HashMap::new(), |mut map, (index, entry)| {
+                    // The first entry wins, as in the scan of a small
+                    // mapping: `1` and `"1"` both display as `1`.
+                    map.entry(key_text(entry.key)).or_insert(index);
+                    map
+                })
+        });
         map.get(part).copied()
     }
 }
 
 /// A key as a field path writes it ([`Value`]'s `Display`).
-fn key_text(key: &Node) -> String {
-    key.value.to_string()
+fn key_text(key: Node<'_>) -> String {
+    key.to_string()
 }
 
-fn step<'a>(index: &mut KeyIndex, node: &'a Node, part: &str) -> Option<Step<'a>> {
-    match &node.value {
+fn step<'a>(index: &mut KeyIndex, node: Node<'a>, part: &str) -> Option<Step<'a>> {
+    match node.value() {
         Value::Map(entries) => {
-            let entry = &entries[index.position(node, entries, part)?];
+            let entry = entries.get(index.position(node, entries, part)?)?;
             Some(Step {
-                child: &entry.value,
-                key: &entry.key,
+                child: entry.value,
+                key: entry.key,
                 in_mapping: true,
             })
         }
@@ -106,8 +101,8 @@ fn step<'a>(index: &mut KeyIndex, node: &'a Node, part: &str) -> Option<Step<'a>
     }
 }
 
-fn is_scalar(node: &Node) -> bool {
-    !matches!(node.value, Value::Seq(_) | Value::Map(_))
+fn is_scalar(node: Node<'_>) -> bool {
+    !matches!(node.value(), Value::Seq(_) | Value::Map(_))
 }
 
 /// Places field paths in a document, many at a time: [`Document::locator`].
@@ -143,16 +138,17 @@ impl Document {
     /// Line `number` (from 1), as characters, made once per line.
     fn line_chars(&self, number: usize) -> Option<&[char]> {
         let index = number.checked_sub(1)?;
-        let &(start, end) = self.lines.get(index)?;
+        let &(start, end) = self.tree.lines.get(index)?;
         // `split_lines` cuts at ASCII line breaks: char boundaries.
-        let line = self.source.get(start..end);
+        let line = self.tree.source.get(start..end);
         debug_assert!(
             line.is_some(),
             "{start}..{end} in {} bytes",
-            self.source.len()
+            self.tree.source.len()
         );
         let line = line?;
         let chars = self
+            .tree
             .line_chars
             .get(index)?
             .get_or_init(|| line.chars().collect());
@@ -200,13 +196,13 @@ impl Document {
     fn key_span(&self, step: &Step<'_>, found: bool) -> Option<Span> {
         let item = step.key;
         if step.in_mapping {
-            return self.one_line(item.start, item.end, true, found);
+            return self.one_line(item.start(), item.end(), true, found);
         }
-        if let Some(span) = self.one_line(item.start, item.end, true, found) {
+        if let Some(span) = self.one_line(item.start(), item.end(), true, found) {
             return Some(span);
         }
-        let mut start = item.start;
-        if item.end.index() <= item.start.index() {
+        let mut start = item.start();
+        if item.end().index() <= item.start().index() {
             // An empty item: the parser marks where its value would be.
             let text = self.line_chars(start.line())?;
             let dash = text[..(start.column() - 1).min(text.len())]
@@ -229,11 +225,11 @@ impl Document {
     }
 
     fn span_with(&self, index: &mut KeyIndex, field_path: &[String], at_key: bool) -> Option<Span> {
-        let root = self.root.as_ref()?;
+        let root = self.root_node()?;
         if field_path.is_empty() {
             return None;
         }
-        let mut node: &Arc<Node> = root;
+        let mut node = root;
         let mut last: Option<Step<'_>> = None;
         let mut found = true;
         for part in field_path {
@@ -250,16 +246,16 @@ impl Document {
         }
         let Some(last) = last else {
             // A top-level field is missing: the mapping's first key.
-            let Value::Map(entries) = &root.value else {
+            let Value::Map(entries) = root.value() else {
                 return None;
             };
             let first = entries.first()?;
-            return self.one_line(first.key.start, first.key.end, true, false);
+            return self.one_line(first.key.start(), first.key.end(), true, false);
         };
         if found
             && !at_key
             && is_scalar(node)
-            && let Some(span) = self.one_line(node.start, node.end, true, true)
+            && let Some(span) = self.one_line(node.start(), node.end(), true, true)
         {
             return Some(span);
         }
@@ -275,16 +271,16 @@ impl Document {
     }
 
     fn yaml_line_with(&self, index: &mut KeyIndex, field_path: &[String]) -> Option<usize> {
-        let mut node: &Arc<Node> = self.root.as_ref()?;
-        let mut key: Option<&Node> = None;
+        let mut node = self.root_node()?;
+        let mut key: Option<Node<'_>> = None;
         for part in field_path {
             let next = step(index, node, part)?;
             key = next.in_mapping.then_some(next.key);
             node = next.child;
         }
         let line = match key {
-            Some(key) if is_scalar(node) => key.start.line(),
-            _ => node.start.line(),
+            Some(key) if is_scalar(node) => key.start().line(),
+            _ => node.start().line(),
         };
         line.checked_sub(1)
     }
@@ -313,7 +309,7 @@ fn closing_quote(text: &[char], quote: char) -> Option<usize> {
 
 /// Byte ranges of the lines of `source`: split on `\r\n`, `\r` and `\n`, as
 /// YAML breaks lines, without a last empty line.
-pub(super) fn split_lines(source: &str) -> Vec<(usize, usize)> {
+pub(crate) fn split_lines(source: &str) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let mut start = 0;
     let bytes = source.as_bytes();
@@ -406,7 +402,7 @@ mod tests {
         // A space YAML does not treat as white space is the scalar's own.
         for text in ["a: x\u{a0}\n", "a: x  \u{3000}\n"] {
             let document = load(text).unwrap();
-            let value = document.root().unwrap().get("a").unwrap().value.clone();
+            let value = document.root_node().unwrap().get("a").unwrap();
             let span = document.span(&path(&["a"]), false).unwrap();
             assert_eq!(Some(span.text.as_str()), value.as_str(), "{text:?}");
         }

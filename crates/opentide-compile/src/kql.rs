@@ -105,7 +105,7 @@ mod tests {
 
     fn exclusions(yaml: &str) -> Json {
         let document = opentide_schema::node::load(yaml).unwrap();
-        Json::from_node(document.root().unwrap())
+        Json::from_node(document.root_node().unwrap())
     }
 
     #[test]

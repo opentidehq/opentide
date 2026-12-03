@@ -13,7 +13,7 @@ const FIXTURE: &str = include_str!("fixtures/sample-1.1.yaml");
 /// derive.
 fn read<T: serde::de::DeserializeOwned>(yaml: &str) -> Result<T, String> {
     let document = node::load(yaml).map_err(|error| error.to_string())?;
-    let root = document.root().ok_or("no document")?;
+    let root = document.root_node().ok_or("no document")?;
     serde_json::from_value(to_json(root)).map_err(|error| error.to_string())
 }
 

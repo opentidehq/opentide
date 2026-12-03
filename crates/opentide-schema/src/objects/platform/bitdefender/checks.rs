@@ -7,11 +7,11 @@
 //! field there a warning ([`unknown_field_paths`], reported by
 //! [`super::advisories`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use crate::error::{ErrorKind, PathSegment};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 use super::criteria::{Criteria, FieldRow, criteria};
 use super::{ACTION_TYPES, NOT_ON_YARA, PROCESS_ACTIONS, get};
@@ -128,7 +128,7 @@ impl Finding {
 
     /// Reports the finding on the block `block` (the context is at the
     /// block): one error of the code's own type, at its path.
-    pub(crate) fn report(&self, block: &Node, cx: &mut Context) {
+    pub(crate) fn report(&self, block: Node<'_>, cx: &mut Context) {
         fn at(cx: &mut Context, path: &[PathSegment], f: &mut dyn FnMut(&mut Context)) {
             match path.split_first() {
                 None => f(cx),
@@ -172,14 +172,14 @@ fn field_path(index: usize) -> Vec<PathSegment> {
 }
 
 /// A string or an integer: a boolean is neither.
-fn scalar(node: &Node) -> bool {
-    matches!(node.value, Value::Str(_) | Value::Int(_))
+fn scalar(node: Node<'_>) -> bool {
+    matches!(node.value(), Value::Str(_) | Value::Int(_))
 }
 
 /// A scalar's text: a string as itself, an integer in decimal; `None` for
 /// any other value.
-fn scalar_text(node: &Node) -> Option<String> {
-    match &node.value {
+fn scalar_text(node: Node<'_>) -> Option<String> {
+    match node.value() {
         Value::Str(text) => Some(text.to_string()),
         Value::Int(integer) => Some(integer.to_string()),
         _ => None,
@@ -187,22 +187,19 @@ fn scalar_text(node: &Node) -> Option<String> {
 }
 
 /// The keys of a mapping, in order; a key that is not a string is `None`.
-fn keys(node: &Node) -> Vec<Option<&str>> {
-    match &node.value {
-        Value::Map(entries) => entries
-            .iter()
-            .map(|entry| entry.key.value.as_str())
-            .collect(),
+fn keys(node: Node<'_>) -> Vec<Option<&str>> {
+    match node.value() {
+        Value::Map(entries) => entries.iter().map(|entry| entry.key.as_str()).collect(),
         _ => Vec::new(),
     }
 }
 
-fn has(node: &Node, name: &str) -> bool {
+fn has(node: Node<'_>, name: &str) -> bool {
     keys(node).contains(&Some(name))
 }
 
 /// The relation a well-shaped criterion uses.
-fn relation(criterion: &Node) -> &'static str {
+fn relation(criterion: Node<'_>) -> &'static str {
     RELATIONS
         .iter()
         .copied()
@@ -212,31 +209,30 @@ fn relation(criterion: &Node) -> &'static str {
 
 /// The values of a well-shaped criterion: its list for `any`,
 /// else its one value.
-fn values(criterion: &Node) -> Vec<&Node> {
+fn values(criterion: Node<'_>) -> Vec<Node<'_>> {
     let relation = relation(criterion);
     match get(criterion, relation) {
-        Some(Node {
-            value: Value::Seq(items),
-            ..
-        }) if relation == "any" => items.iter().map(AsRef::as_ref).collect(),
-        Some(value) => vec![value],
+        Some(value) => match value.value() {
+            Value::Seq(items) if relation == "any" => items.iter().collect(),
+            _ => vec![value],
+        },
         None => Vec::new(),
     }
 }
 
 /// A criterion's `field`, which a well-shaped criterion has.
-fn field_name(criterion: &Node) -> &str {
+fn field_name(criterion: Node<'_>) -> &str {
     get(criterion, "field")
-        .and_then(|field| field.value.as_str())
+        .and_then(|field| field.as_str())
         .unwrap_or_default()
 }
 
 /// `field` and one relation: `is` a string or integer, `contains` a string,
 /// `any` a non-empty list of strings or integers.
-pub fn criterion_shape_ok(criterion: &Node) -> bool {
-    if !matches!(criterion.value, Value::Map(_))
+pub fn criterion_shape_ok(criterion: Node<'_>) -> bool {
+    if !matches!(criterion.value(), Value::Map(_))
         || get(criterion, "field")
-            .and_then(|field| field.value.as_str())
+            .and_then(|field| field.as_str())
             .is_none()
     {
         return false;
@@ -260,25 +256,22 @@ pub fn criterion_shape_ok(criterion: &Node) -> bool {
         return false;
     };
     match *used {
-        "any" => match &value.value {
+        "any" => match value.value() {
             Value::Seq(items) => !items.is_empty() && items.iter().all(|item| scalar(item)),
             _ => false,
         },
-        "contains" => matches!(value.value, Value::Str(_)),
+        "contains" => matches!(value.value(), Value::Str(_)),
         _ => scalar(value),
     }
 }
 
-fn value_ok(row: &FieldRow, value: &Node) -> bool {
+fn value_ok(row: &FieldRow, value: Node<'_>) -> bool {
     match row.kind.as_str() {
-        "enum" => value
-            .value
-            .as_str()
-            .is_some_and(|text| row.value(text).is_some()),
+        "enum" => value.as_str().is_some_and(|text| row.value(text).is_some()),
         "port" => {
             let low = row.minimum.unwrap_or(0);
             let high = row.maximum.unwrap_or(65_535);
-            matches!(value.value, Value::Int(port) if (low..=high).contains(&port))
+            matches!(value.value(), Value::Int(port) if (low..=high).contains(&port))
         }
         _ => true,
     }
@@ -286,7 +279,7 @@ fn value_ok(row: &FieldRow, value: &Node) -> bool {
 
 /// Whether the criterion's field is not one of `target`'s in the catalogue
 /// (`unknown_field`).
-pub fn unknown_field(catalogue: &Criteria, target: &str, criterion: &Node) -> bool {
+pub fn unknown_field(catalogue: &Criteria, target: &str, criterion: Node<'_>) -> bool {
     catalogue
         .field(field_name(criterion))
         .is_none_or(|row| row.target != target)
@@ -295,7 +288,7 @@ pub fn unknown_field(catalogue: &Criteria, target: &str, criterion: &Node) -> bo
 /// `bitdefender_criterion_field`, `_relation` and `_value` for one
 /// criterion. An unknown field is an error on a target
 /// whose field list the spec states, and a warning elsewhere.
-fn criterion_code(catalogue: &Criteria, target: &str, criterion: &Node) -> Option<&'static str> {
+fn criterion_code(catalogue: &Criteria, target: &str, criterion: Node<'_>) -> Option<&'static str> {
     if unknown_field(catalogue, target, criterion) {
         return catalogue
             .is_closed_target(target)
@@ -308,7 +301,7 @@ fn criterion_code(catalogue: &Criteria, target: &str, criterion: &Node) -> Optio
     {
         return Some(CRITERION_RELATION);
     }
-    if !values(criterion).iter().all(|value| value_ok(row, value)) {
+    if !values(criterion).iter().all(|value| value_ok(row, *value)) {
         return Some(CRITERION_VALUE);
     }
     None
@@ -316,14 +309,14 @@ fn criterion_code(catalogue: &Criteria, target: &str, criterion: &Node) -> Optio
 
 /// The sensors the criteria need: a field's, or each enum value's, without
 /// `both`.
-fn sensors<'c>(catalogue: &'c Criteria, criteria: &[&Node]) -> BTreeSet<&'c str> {
+fn sensors<'c>(catalogue: &'c Criteria, criteria: &[Node<'_>]) -> BTreeSet<&'c str> {
     let mut sensors = BTreeSet::new();
     for criterion in criteria {
-        let Some(row) = catalogue.field(field_name(criterion)) else {
+        let Some(row) = catalogue.field(field_name(*criterion)) else {
             continue;
         };
         if row.kind == "enum" {
-            for value in values(criterion) {
+            for value in values(*criterion) {
                 let text = scalar_text(value).unwrap_or_default();
                 sensors.insert(row.value_availability(&text));
             }
@@ -344,10 +337,10 @@ fn clashes(names: &[String], fields: &BTreeSet<&str>) -> bool {
 }
 
 /// The catalogue's pairing rules (`bitdefender_criteria_combination`).
-fn combination_ok(catalogue: &Criteria, target: &str, criteria: &[&Node], alert: bool) -> bool {
+fn combination_ok(catalogue: &Criteria, target: &str, criteria: &[Node<'_>], alert: bool) -> bool {
     let fields: BTreeSet<&str> = criteria
         .iter()
-        .map(|criterion| field_name(criterion))
+        .map(|criterion| field_name(*criterion))
         .collect();
     let mut present = fields.clone();
     if alert {
@@ -358,7 +351,7 @@ fn combination_ok(catalogue: &Criteria, target: &str, criteria: &[&Node], alert:
         return false;
     }
     for criterion in criteria {
-        let Some(row) = catalogue.field(field_name(criterion)) else {
+        let Some(row) = catalogue.field(field_name(*criterion)) else {
             continue;
         };
         if !meets(&row.requires_any, &present)
@@ -367,7 +360,7 @@ fn combination_ok(catalogue: &Criteria, target: &str, criteria: &[&Node], alert:
         {
             return false;
         }
-        for value in values(criterion) {
+        for value in values(*criterion) {
             let text = scalar_text(value).unwrap_or_default();
             if row
                 .value(&text)
@@ -415,29 +408,29 @@ fn combination_ok(catalogue: &Criteria, target: &str, criteria: &[&Node], alert:
 /// fields (`detection_findings`).
 fn detection_findings<'n>(
     catalogue: &Criteria,
-    detection: &'n Node,
+    detection: Node<'n>,
 ) -> (Vec<Finding>, Option<&'n str>, Vec<&'n str>) {
-    if !matches!(detection.value, Value::Map(_)) {
+    if !matches!(detection.value(), Value::Map(_)) {
         return (Vec::new(), None, Vec::new());
     }
     let mut found = Vec::new();
     let target = get(detection, "target")
-        .and_then(|target| target.value.as_str())
+        .and_then(|target| target.as_str())
         .filter(|target| catalogue.is_detection_target(target));
     if target.is_none() {
         found.push(Finding::new(TARGET, vec![key("detection"), key("target")]));
     }
-    let criteria = match get(detection, "criteria").map(|criteria| &criteria.value) {
+    let criteria = match get(detection, "criteria").map(Node::value) {
         Some(Value::Seq(items)) if !items.is_empty() => items,
         _ => {
             found.push(Finding::new(CRITERION_SHAPE, criteria_path()));
             return (found, target, Vec::new());
         }
     };
-    let mut shaped: Vec<&Node> = Vec::new();
+    let mut shaped: Vec<Node<'_>> = Vec::new();
     let mut criterion_found = false;
     for (index, criterion) in criteria.iter().enumerate() {
-        let criterion: &Node = criterion;
+        let criterion: Node<'_> = criterion;
         if !criterion_shape_ok(criterion) {
             found.push(Finding::new(CRITERION_SHAPE, criterion_path(index)));
             criterion_found = true;
@@ -466,7 +459,7 @@ fn detection_findings<'n>(
     }
     let fields: Vec<&str> = shaped
         .iter()
-        .map(|criterion| field_name(criterion))
+        .map(|criterion| field_name(*criterion))
         .collect();
     if let Some(target) = target
         && !shaped.is_empty()
@@ -486,25 +479,24 @@ fn detection_findings<'n>(
 
 /// Criteria whose field a target outside the spec's table does not list:
 /// warnings (`unknown_field_paths`), each the criterion's index.
-pub fn unknown_field_paths(detection: &Node) -> Vec<usize> {
+pub fn unknown_field_paths(detection: Node<'_>) -> Vec<usize> {
     let catalogue = criteria();
-    let Some(target) = get(detection, "target").and_then(|target| target.value.as_str()) else {
+    let Some(target) = get(detection, "target").and_then(|target| target.as_str()) else {
         return Vec::new();
     };
     if !catalogue.is_detection_target(target) || catalogue.is_closed_target(target) {
         return Vec::new();
     }
-    let Some(Value::Seq(criteria)) = get(detection, "criteria").map(|criteria| &criteria.value)
-    else {
+    let Some(Value::Seq(criteria)) = get(detection, "criteria").map(Node::value) else {
         return Vec::new();
     };
     criteria
         .iter()
         .enumerate()
         .filter(|(_, criterion)| {
-            criterion_shape_ok(criterion)
-                && field_name(criterion) != ALERT_FIELD
-                && unknown_field(catalogue, target, criterion)
+            criterion_shape_ok(*criterion)
+                && field_name(*criterion) != ALERT_FIELD
+                && unknown_field(catalogue, target, *criterion)
         })
         .map(|(index, _)| index)
         .collect()
@@ -513,7 +505,7 @@ pub fn unknown_field_paths(detection: &Node) -> Vec<usize> {
 /// `bitdefender_action_scope` at `actions.<key>` for each action the rule
 /// cannot take (`action_scope_findings`).
 fn action_scope_findings(
-    actions: &Node,
+    actions: Node<'_>,
     yara: bool,
     target: Option<&str>,
     fields: &[&str],
@@ -546,8 +538,8 @@ pub fn action_allowed(action: &str, yara: bool, target: Option<&str>, fields: &[
 /// `bitdefender_targets_shape`: exactly one list, non-empty, of non-blank
 /// aliases. A value that is not a table is left to the
 /// field's type.
-pub fn targets_shape_ok(targets: &Node) -> bool {
-    if !matches!(targets.value, Value::Map(_)) {
+pub fn targets_shape_ok(targets: Node<'_>) -> bool {
+    if !matches!(targets.value(), Value::Map(_)) {
         return true;
     }
     let present: Vec<&str> = ["endpoint_tags", "companies"]
@@ -558,15 +550,12 @@ pub fn targets_shape_ok(targets: &Node) -> bool {
     let [name] = present.as_slice() else {
         return false;
     };
-    match get(targets, name).map(|value| &value.value) {
+    match get(targets, name).map(Node::value) {
         Some(Value::Seq(aliases)) => {
             !aliases.is_empty()
-                && aliases.iter().all(|alias| {
-                    alias
-                        .value
-                        .as_str()
-                        .is_some_and(|alias| !alias.trim().is_empty())
-                })
+                && aliases
+                    .iter()
+                    .all(|alias| alias.as_str().is_some_and(|alias| !alias.trim().is_empty()))
         }
         _ => false,
     }
@@ -575,7 +564,7 @@ pub fn targets_shape_ok(targets: &Node) -> bool {
 /// [`targets_shape_ok`] on a JSON value: a tenant's default `targets`, or a
 /// block's, as deploy resolves them (`resolve_targets`).
 pub fn targets_shape_ok_json(targets: &serde_json::Value) -> bool {
-    targets_shape_ok(&crate::objects::platform::json_node(targets))
+    targets_shape_ok(crate::objects::platform::json_node(targets).node())
 }
 
 /// Every bitdefender-1.0 constraint finding of a block, as authored, at its
@@ -588,8 +577,8 @@ pub fn targets_shape_ok_json(targets: &serde_json::Value) -> bool {
 /// `yara_empty_signature`, `yara_duplicate_rule`) are the YARA engine's,
 /// which reads the signature under the Bitdefender profile; a signature with
 /// no text, which it never reads, is `yara_empty_signature` here.
-pub fn block_findings(block: &Node) -> Vec<Finding> {
-    if !matches!(block.value, Value::Map(_)) {
+pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
+    if !matches!(block.value(), Value::Map(_)) {
         return Vec::new();
     }
     let catalogue = criteria();
@@ -601,7 +590,6 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     }
     if let Some(severity) = field(block, "severity")
         && !severity
-            .value
             .as_str()
             .is_some_and(|severity| SEVERITIES.contains(&severity))
     {
@@ -625,7 +613,6 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     // yara-1.0 codes come from the injection (`opentide_analysis::tide::injection`).
     if let Some(signature) = yara.and_then(|yara| field(yara, "signature"))
         && signature
-            .value
             .as_str()
             .is_some_and(|text| text.trim().is_empty())
     {
@@ -647,7 +634,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
 
 /// Every bitdefender-1.0 constraint code a block, as authored, breaks
 /// (`block_codes`): the named check's result.
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     block_findings(block)
         .into_iter()
         .map(|finding| finding.code)
@@ -664,67 +651,34 @@ pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
 /// own check ([`crate::objects::platform::harfanglab::yara::aliased_signature`]),
 /// so it is not one of them; [`crate::objects::platform::aliased_yara_signature`]
 /// answers for either.
-pub fn signature_aliases(rule: &Node) -> Vec<(&str, &Node)> {
+///
+/// An anchor is written before every alias of it, so a node first appears at
+/// another path exactly when a value on the way to it is an alias: a value
+/// that starts (where its anchor is) before its own key.
+pub fn signature_aliases(rule: Node<'_>) -> Vec<(&str, Node<'_>)> {
     let Some(configurations) = get(rule, "configurations") else {
         return Vec::new();
     };
-    let Value::Map(blocks) = &configurations.value else {
+    let Value::Map(blocks) = configurations.value() else {
         return Vec::new();
     };
-    let platforms: Vec<&str> = blocks
+    blocks
         .iter()
         .filter_map(|entry| {
-            let platform = entry.key.value.as_str()?;
-            let yara = get(&entry.value, "yara")?;
+            let platform = entry.key.as_str()?;
+            let yara = get(entry.value, "yara")?;
             (platform != "harfanglab" && yara.get("signature").is_some()).then_some(platform)
         })
-        .collect();
-    if platforms.is_empty() {
-        return Vec::new();
-    }
-    let mut first = HashMap::new();
-    first_paths(rule, &mut Vec::new(), &mut first);
-    platforms
-        .into_iter()
         .filter_map(|platform| {
             let path = ["configurations", platform, "yara", "signature"];
-            let node = path.iter().try_fold(rule, |node, name| get(node, name))?;
-            let seen = first.get(&std::ptr::from_ref(node))?;
-            seen.iter()
-                .map(String::as_str)
-                .ne(path)
-                .then_some((platform, node))
+            let mut node = rule;
+            let mut aliased = false;
+            for name in path {
+                let entry = node.entry(name)?;
+                aliased |= entry.value.start().index() < entry.key.start().index();
+                node = entry.value;
+            }
+            aliased.then_some((platform, node))
         })
         .collect()
-}
-
-/// The path at which each node first appears, in document order, each node
-/// walked once.
-fn first_paths(node: &Node, path: &mut Vec<String>, first: &mut HashMap<*const Node, Vec<String>>) {
-    let at = std::ptr::from_ref(node);
-    if first.contains_key(&at) {
-        return;
-    }
-    first.insert(at, path.clone());
-    match &node.value {
-        Value::Map(entries) => {
-            for entry in entries {
-                let key = match &entry.key.value {
-                    Value::Str(key) => key.clone(),
-                    _ => crate::configuration::repr::node(&entry.key).into(),
-                };
-                path.push(key.into());
-                first_paths(&entry.value, path, first);
-                path.pop();
-            }
-        }
-        Value::Seq(items) => {
-            for (index, item) in items.iter().enumerate() {
-                path.push(index.to_string());
-                first_paths(item, path, first);
-                path.pop();
-            }
-        }
-        _ => {}
-    }
 }

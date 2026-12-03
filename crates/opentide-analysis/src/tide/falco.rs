@@ -6,11 +6,10 @@
 //! tuning's condition (`append_to_rule`) is a fragment that starts with `and`
 //! or `or`; a new rule's and a macro's are whole conditions.
 
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, Value};
 use opentide_core::{Diagnostic, codes};
 use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::{Catalog, Context};
-use std::sync::Arc;
 
 use crate::tide::yaml::YamlNode;
 
@@ -19,16 +18,16 @@ pub fn falco_context(source: &str, field_path: &[String]) -> Context {
     let object = crate::tide::yaml::parse(opentide_core::strip_bom(source));
     let block = object
         .as_ref()
-        .and_then(|o| o.get("configurations"))
+        .and_then(|o| o.node().get("configurations"))
         .and_then(|c| c.get("sysdig"));
-    context_for(block.map(Arc::as_ref), field_path)
+    context_for(block, field_path)
 }
 
-pub(crate) fn context_for(block: Option<&Node>, field_path: &[String]) -> Context {
+pub(crate) fn context_for(block: Option<Node<'_>>, field_path: &[String]) -> Context {
     let Some(block) = block else {
         return Context::default();
     };
-    let text = |v: Option<&Arc<Node>>| v.and_then(|v| v.as_str()).map(str::to_string);
+    let text = |v: Option<Node<'_>>| v.and_then(|v| v.as_str()).map(str::to_string);
     let mut ctx = Context {
         source: text(block.get("source")).filter(|s| !s.trim().is_empty()),
         ..Context::default()
@@ -68,7 +67,7 @@ pub(crate) fn context_for(block: Option<&Node>, field_path: &[String]) -> Contex
 
 /// `falco_unknown_source` on the block's `source` when no Falco plugin the
 /// engine knows defines it: its fields are then not checked.
-pub(crate) fn source_diagnostics(source: &str, block: &Node) -> Vec<Diagnostic> {
+pub(crate) fn source_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let Some(name) = block.get("source").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
@@ -97,7 +96,7 @@ pub(crate) fn source_diagnostics(source: &str, block: &Node) -> Vec<Diagnostic> 
 /// `falco_unknown_rule` on `append_to_rule` when the Falco default rules have
 /// no rule by that name. Falco OSS refuses the append; on a Sysdig tenant it may
 /// tune a rule Sysdig manages, so it is a warning.
-pub(crate) fn tuning_diagnostics(source: &str, block: &Node) -> Vec<Diagnostic> {
+pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let Some(name) = block.get("append_to_rule").and_then(|s| s.as_str()) else {
         return Vec::new();
     };
@@ -121,9 +120,9 @@ pub(crate) fn tuning_diagnostics(source: &str, block: &Node) -> Vec<Diagnostic> 
     vec![d]
 }
 
-fn strs(v: Option<&Arc<Node>>) -> Option<Strs> {
+fn strs(v: Option<Node<'_>>) -> Option<Strs> {
     let v = v?;
-    match &v.value {
+    match v.value() {
         Value::Seq(items) => Some(Strs::Many(
             items.iter().filter_map(|i| i.scalar_text()).collect(),
         )),
@@ -131,9 +130,9 @@ fn strs(v: Option<&Arc<Node>>) -> Option<Strs> {
     }
 }
 
-fn item(v: &Node) -> Item {
-    match &v.value {
-        Value::Seq(items) => Item::List(items.iter().map(|i| item(i)).collect()),
+fn item(v: Node<'_>) -> Item {
+    match v.value() {
+        Value::Seq(items) => Item::List(items.iter().map(item).collect()),
         _ => Item::Scalar(v.scalar_text().unwrap_or_default()),
     }
 }
@@ -141,7 +140,7 @@ fn item(v: &Node) -> Item {
 /// Falco's checks on the block's `exceptions` (opentide_falco::exceptions):
 /// operators, field and value counts, and the values compiled as Falco writes
 /// them into the condition.
-pub(crate) fn exception_diagnostics(source: &str, block: &Node) -> Vec<Diagnostic> {
+pub(crate) fn exception_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let Some(list) = block.get("exceptions").and_then(|e| e.as_sequence()) else {
         return Vec::new();
     };
@@ -157,7 +156,7 @@ pub(crate) fn exception_diagnostics(source: &str, block: &Node) -> Vec<Diagnosti
             values: e
                 .get("values")
                 .and_then(|v| v.as_sequence())
-                .map(|vs| vs.iter().map(|v| item(v)).collect())
+                .map(|vs| vs.iter().map(item).collect())
                 .unwrap_or_default(),
         })
         .collect();

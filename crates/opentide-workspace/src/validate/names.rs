@@ -8,9 +8,9 @@
 //! a fresh run makes while no file's facts change and the index holds the
 //! same objects and sources.
 
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::platform::google_secops::advisories;
 use opentide_schema::objects::platform::{exabeam, graylog};
+use opentide_schema::tree::{Node, Value};
 
 use crate::index::{Index, Source};
 use crate::load::Parsed;
@@ -35,30 +35,30 @@ impl NameGroups {
     /// Graylog and Google SecOps, every rule file with a UUID for Exabeam (a
     /// file a later one displaced included), as each check grouped them.
     pub(crate) fn new(index: &Index) -> Self {
-        let objects: Vec<(&str, &Node)> = index
+        let objects: Vec<(&str, Node<'_>)> = index
             .objects
             .get("rule")
             .into_iter()
             .flatten()
             .filter_map(|(uuid, object)| Some((uuid.as_str(), object.root()?)))
             .collect();
-        let mut sources: Vec<(String, &Node)> = Vec::new();
+        let mut sources: Vec<(String, Node<'_>)> = Vec::new();
         let mut exabeam_sources = Vec::new();
         for (position, source) in index.sources.iter().enumerate() {
             if source.family != "rule" {
                 continue;
             }
-            let Some(root) = source.document.root() else {
+            let Some(root) = source.document.root_node() else {
                 continue;
             };
             let Some(uuid) = source_uuid(root) else {
                 continue;
             };
-            sources.push((uuid.value.to_string(), root));
+            sources.push((uuid.to_string(), root));
             exabeam_sources.push(position);
         }
         super::cross_rule_steps(objects.len() * 2 + sources.len());
-        let pairs: Vec<(&str, &Node)> = sources
+        let pairs: Vec<(&str, Node<'_>)> = sources
             .iter()
             .map(|(uuid, root)| (uuid.as_str(), *root))
             .collect();
@@ -80,19 +80,18 @@ impl NameGroups {
 
 /// The UUID Exabeam's table keys a rule file by: its `metadata.uuid`, when
 /// that holds a name.
-fn source_uuid(root: &Node) -> Option<&Node> {
+fn source_uuid(root: Node<'_>) -> Option<Node<'_>> {
     root.get("metadata")
-        .filter(|metadata| matches!(metadata.value, Value::Map(_)))
+        .filter(|metadata| matches!(metadata.value(), Value::Map(_)))
         .and_then(|metadata| metadata.get("uuid"))
-        .map(AsRef::as_ref)
-        .filter(|uuid| crate::index::holds_name(uuid))
+        .filter(|uuid| crate::index::holds_name(*uuid))
 }
 
 /// The key Exabeam's table holds a rule file under: its `metadata.uuid`, which
 /// is not the UUID the index keys the object by when the file also has a
 /// top-level `uuid`.
 pub(crate) fn exabeam_key(document: &opentide_schema::node::Document) -> Option<String> {
-    source_uuid(document.root()?).map(|uuid| uuid.value.to_string())
+    source_uuid(document.root_node()?).map(|uuid| uuid.to_string())
 }
 
 /// What [`NameGroups`] reads of one file's document: its Exabeam UUID, its
@@ -113,9 +112,9 @@ pub(crate) fn facts(parsed: &Parsed) -> Option<Facts> {
     let Parsed::Document(document) = parsed else {
         return None;
     };
-    let root = document.root()?;
+    let root = document.root_node()?;
     Some(Facts {
-        uuid: source_uuid(root).map(|uuid| uuid.value.to_string()),
+        uuid: source_uuid(root).map(|uuid| uuid.to_string()),
         title: graylog::definition_title(root).map(str::to_owned),
         exabeam: exabeam::rule_exabeam_name(root, true),
         google: advisories::enabled_rule_name(root),

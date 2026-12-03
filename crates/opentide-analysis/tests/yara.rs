@@ -159,7 +159,7 @@ fn decomposed_flow_imports_read_as_deploy_reads_them() {
     assert_eq!(yara(&source), []);
     let block = opentide_core::node::load(&source).unwrap();
     let block = block
-        .root()
+        .root_node()
         .and_then(|root| root.get("configurations"))
         .and_then(|c| c.get("harfanglab"))
         .unwrap();
@@ -199,12 +199,11 @@ fn decomposed_imports_and_headers_and_rule_names() {
     let codes = |source: &str| {
         let document = opentide_core::node::load(source).unwrap();
         let block = document
-            .root()
+            .root_node()
             .and_then(|root| root.get("configurations"))
             .and_then(|c| c.get("harfanglab"))
-            .cloned()
             .unwrap();
-        block_codes(&block)
+        block_codes(block)
     };
     let source = decomposed(
         "        $a = \"cmd.exe\" ascii\n",

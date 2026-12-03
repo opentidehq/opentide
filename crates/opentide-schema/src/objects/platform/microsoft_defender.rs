@@ -22,10 +22,10 @@ use serde::{Deserialize, Serialize};
 use crate::FromNode;
 use crate::error::ErrorKind;
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::any::Any;
 use crate::objects::platform::{literal_enum, optional_literal, platform_block};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 pub use checks::{CONSTRAINT_CODES, Finding, block_codes, block_findings};
 
@@ -1266,11 +1266,11 @@ pub struct DefenderExclusion {
 /// The before-validator: a block with a `status` is judged as authored, and
 /// each finding is one error at its own path, typed by its code. With any
 /// finding, the block's fields are not converted.
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
-    if !matches!(node.value, Value::Map(_))
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
+    if !matches!(node.value(), Value::Map(_))
         || node
             .get("status")
-            .is_none_or(|status| matches!(status.value, Value::Null))
+            .is_none_or(|status| matches!(status.value(), Value::Null))
         || !crate::objects::platform::within_budget(node)
     {
         return true;
@@ -1286,7 +1286,7 @@ fn report_at(
     cx: &mut Context,
     path: &[crate::error::PathSegment],
     finding: &Finding,
-    input: &Node,
+    input: Node<'_>,
 ) {
     match path.split_first() {
         None => cx.error(ErrorKind::Constraint(finding.code), &finding.message, input),
@@ -1301,7 +1301,7 @@ fn garde_block(block: &MicrosoftDefenderConfig, _pins: &Pins) -> garde::Result {
             "MicrosoftDefenderConfig does not serialise: {error}"
         ))
     })?;
-    match block_findings(&super::json_node(&value)).first() {
+    match block_findings(super::json_node(&value).node()).first() {
         None => Ok(()),
         Some(first) => Err(garde::Error::new(format!(
             "{}: {}",
@@ -1357,11 +1357,11 @@ platform_block! {
 /// is not a mapping of its kind's fields no asset advisory: the constraint's
 /// finding says more. Then the limits of Microsoft's custom detection docs
 /// (`limit_advisories`).
-pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     let Some(block) = rule
         .get("configurations")
         .and_then(|configurations| configurations.get(PLATFORM))
-        .filter(|block| matches!(block.value, Value::Map(_)))
+        .filter(|block| matches!(block.value(), Value::Map(_)))
     else {
         return Vec::new();
     };
@@ -1376,14 +1376,13 @@ pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
 /// and sets no identifier of the asset ([`AssetIdentifier`]): neither a
 /// column the custom detection wizard maps to the asset nor a strong
 /// combination of Sentinel's entity reference.
-fn impacted_assets(block: &Node) -> Vec<super::Advisory> {
+fn impacted_assets(block: Node<'_>) -> Vec<super::Advisory> {
     let mut found = Vec::new();
-    let Some(Value::Map(kinds)) = block.get("entities").map(|entities| &entities.value) else {
+    let Some(Value::Map(kinds)) = block.get("entities").map(Node::value) else {
         return found;
     };
     for entry in kinds {
-        let (Some(name), Value::Seq(mappings)) = (entry.key.value.as_str(), &entry.value.value)
-        else {
+        let (Some(name), Value::Seq(mappings)) = (entry.key.as_str(), entry.value.value()) else {
             continue;
         };
         let (Some(kind), Some(rules)) = (entity_kind(name), entity_identifiers(name)) else {
@@ -1393,13 +1392,10 @@ fn impacted_assets(block: &Node) -> Vec<super::Advisory> {
             continue;
         }
         for (index, mapping) in mappings.iter().enumerate() {
-            let Value::Map(fields) = &mapping.value else {
+            let Value::Map(fields) = mapping.value() else {
                 continue;
             };
-            let keys: Vec<Option<&str>> = fields
-                .iter()
-                .map(|field| field.key.value.as_str())
-                .collect();
+            let keys: Vec<Option<&str>> = fields.iter().map(|field| field.key.as_str()).collect();
             let shaped = !keys.is_empty()
                 && keys
                     .iter()
@@ -1457,11 +1453,11 @@ fn asset_noun(kind: &str) -> &'static str {
 }
 
 /// `microsoft_defender_no_entities`, when the block maps no entity.
-fn no_entities(block: &Node) -> Vec<super::Advisory> {
+fn no_entities(block: Node<'_>) -> Vec<super::Advisory> {
     let entities = block.get("entities");
-    let maps_one = match entities.map(|entities| &entities.value) {
+    let maps_one = match entities.map(Node::value) {
         None | Some(Value::Null) => false,
-        Some(Value::Map(kinds)) => kinds.iter().any(|kind| match &kind.value.value {
+        Some(Value::Map(kinds)) => kinds.iter().any(|kind| match kind.value.value() {
             Value::Seq(mappings) => !mappings.is_empty(),
             Value::Null => false,
             // Not a list: `microsoft_defender_entity_mapping` reports it.
@@ -1500,7 +1496,7 @@ fn no_entities(block: &Node) -> Vec<super::Advisory> {
 ///   distinct columns as `{{Column}}`.
 ///
 /// A value of the wrong shape earns none: a constraint reports it.
-fn limit_advisories(block: &Node) -> Vec<super::Advisory> {
+fn limit_advisories(block: Node<'_>) -> Vec<super::Advisory> {
     let mut found = Vec::new();
     let Some(alert) = block.get("alert") else {
         return found;
@@ -1511,10 +1507,10 @@ fn limit_advisories(block: &Node) -> Vec<super::Advisory> {
             .map(str::to_owned)
             .collect()
     };
-    if let Some(Value::Map(details)) = alert.get("custom_details").map(|node| &node.value) {
+    if let Some(Value::Map(details)) = alert.get("custom_details").map(Node::value) {
         let names: usize = details
             .iter()
-            .filter_map(|entry| entry.key.value.as_str())
+            .filter_map(|entry| entry.key.as_str())
             .map(str::len)
             .sum();
         let message = if details.len() > MAX_CUSTOM_DETAILS {
@@ -1540,7 +1536,7 @@ fn limit_advisories(block: &Node) -> Vec<super::Advisory> {
         }
     }
     for field in ["title", "description"] {
-        let Some(text) = alert.get(field).and_then(|node| node.value.as_str()) else {
+        let Some(text) = alert.get(field).and_then(|node| node.as_str()) else {
             continue;
         };
         let columns = placeholder_columns(text);

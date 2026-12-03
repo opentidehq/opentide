@@ -27,11 +27,11 @@ use opentide_core::codes;
 use crate::FromNode;
 use crate::configuration::repr;
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::checks::Violation;
 use crate::objects::platform::durations::duration_seconds;
 use crate::objects::platform::{Finding, field, platform_block};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 pub use condition::{FUNCTIONS, field_name, parse_condition};
 pub use cron::{cron_ok, timezone_ok};
@@ -257,8 +257,8 @@ pub fn check_grace_period(value: &str) -> Result<(), Violation> {
 }
 
 /// `grace_period` in the conversion: a duration, zero allowed, or null.
-pub fn grace_period(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    if matches!(node.value, Value::Null) {
+pub fn grace_period(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
@@ -282,7 +282,7 @@ fn garde_block(block: &GraylogConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("GraylogConfig", block)
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     crate::objects::platform::before("GraylogConfig", node, cx)
 }
 
@@ -366,8 +366,8 @@ platform_block! {
 
 /// A value as text: a string as itself, any other value as YAML writes it
 /// (`true`, `1`, `null`).
-fn py_str(node: &Node) -> String {
-    match &node.value {
+fn py_str(node: Node<'_>) -> String {
+    match node.value() {
         Value::Str(text) => text.to_string(),
         _ => repr::node(node),
     }
@@ -379,14 +379,14 @@ fn non_blank(text: &str) -> bool {
 
 /// `list_ok`: absent, a non-blank string, or a list of distinct non-blank
 /// strings.
-pub fn list_ok(value: Option<&Node>) -> bool {
-    match value.map(|node| &node.value) {
+pub fn list_ok(value: Option<Node<'_>>) -> bool {
+    match value.map(Node::value) {
         None | Some(Value::Null) => true,
         Some(Value::Str(text)) => non_blank(text),
         Some(Value::Seq(items)) => {
             let mut seen: Vec<&str> = Vec::with_capacity(items.len());
             for item in items {
-                match item.value.as_str() {
+                match item.as_str() {
                     Some(text) if non_blank(text) && !seen.contains(&text) => seen.push(text),
                     _ => return false,
                 }
@@ -398,55 +398,48 @@ pub fn list_ok(value: Option<&Node>) -> bool {
 }
 
 /// The strings of a string-or-list node.
-fn list_items(value: Option<&Node>) -> Vec<&str> {
-    match value.map(|node| &node.value) {
-        Some(Value::Str(text)) => vec![text.as_str()],
-        Some(Value::Seq(items)) => items
-            .iter()
-            .filter_map(|item| item.value.as_str())
-            .collect(),
+fn list_items(value: Option<Node<'_>>) -> Vec<&str> {
+    match value.map(Node::value) {
+        Some(Value::Str(text)) => vec![text],
+        Some(Value::Seq(items)) => items.iter().filter_map(|item| item.as_str()).collect(),
         _ => Vec::new(),
     }
 }
 
 /// A duration string greater than zero.
-fn positive_duration(node: &Node) -> bool {
-    node.value
-        .as_str()
+fn positive_duration(node: Node<'_>) -> bool {
+    node.as_str()
         .is_some_and(|text| duration_seconds(text, false).is_ok())
 }
 
 /// `event_field_kind`: `field`, `template` or `lookup` for a valid event
 /// field value.
-pub fn event_field_kind(value: &Node) -> Option<&'static str> {
-    let non_blank_text = |node: Option<&Node>| {
-        node.and_then(|node| node.value.as_str())
-            .is_some_and(non_blank)
+pub fn event_field_kind(value: Node<'_>) -> Option<&'static str> {
+    let non_blank_text =
+        |node: Option<Node<'_>>| node.and_then(|node| node.as_str()).is_some_and(non_blank);
+    let only = |node: Node<'_>, key: &str| {
+        matches!(node.value(), Value::Map(entries)
+            if entries.len() == 1
+                && entries.first().is_some_and(|entry| entry.key.as_str() == Some(key)))
     };
-    let only = |node: &Node, key: &str| {
-        matches!(&node.value, Value::Map(entries)
-            if entries.len() == 1 && entries[0].key.value.as_str() == Some(key))
-    };
-    match &value.value {
+    match value.value() {
         Value::Str(text) if text.contains("${") => Some("template"),
         Value::Str(text) => field_name(text).then_some("field"),
         Value::Map(_) if only(value, "template") => {
-            non_blank_text(value.get("template").map(AsRef::as_ref)).then_some("template")
+            non_blank_text(value.get("template")).then_some("template")
         }
         Value::Map(_) if only(value, "lookup") => {
             let lookup = value.get("lookup")?;
-            let Value::Map(entries) = &lookup.value else {
+            let Value::Map(entries) = lookup.value() else {
                 return None;
             };
-            let keys: BTreeSet<Option<&str>> = entries
-                .iter()
-                .map(|entry| entry.key.value.as_str())
-                .collect();
+            let keys: BTreeSet<Option<&str>> =
+                entries.iter().map(|entry| entry.key.as_str()).collect();
             (entries.len() == 2
                 && keys == BTreeSet::from([Some("table"), Some("key_field")])
                 && entries
                     .iter()
-                    .all(|entry| non_blank_text(Some(&entry.value))))
+                    .all(|entry| non_blank_text(Some(entry.value))))
             .then_some("lookup")
         }
         _ => None,
@@ -461,9 +454,9 @@ fn finding(code: &'static str, path: &[&str], message: Option<String>) -> Findin
     }
 }
 
-fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
+fn schedule_findings(schedule: Node<'_>, found: &mut Vec<Finding>) {
     const S: &str = "schedule";
-    if !matches!(schedule.value, Value::Map(_)) {
+    if !matches!(schedule.value(), Value::Map(_)) {
         found.push(finding(
             "graylog_schedule",
             &[S],
@@ -487,7 +480,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
         // Past `MAX_DURATION_SECONDS` the milliseconds do not fit (#2005).
         let message = if !positive_duration(value) {
             format!("{key} is a duration greater than zero (5m, 1h10m, PT15M)")
-        } else if let Some(text) = value.value.as_str()
+        } else if let Some(text) = value.as_str()
             && duration_too_long(text)
         {
             too_long_detail(key, text)
@@ -497,7 +490,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
         found.push(finding("graylog_schedule", &[S, key], Some(message)));
     }
     if let Some(cron) = cron {
-        if !cron.value.as_str().is_some_and(cron_ok) {
+        if !cron.as_str().is_some_and(cron_ok) {
             found.push(finding(
                 "graylog_schedule",
                 &[S, "cron"],
@@ -517,7 +510,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
         }
     }
     if let Some(timezone) = field(schedule, "timezone")
-        && !timezone.value.as_str().is_some_and(timezone_ok)
+        && !timezone.as_str().is_some_and(timezone_ok)
     {
         found.push(finding(
             "graylog_schedule",
@@ -530,12 +523,10 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
     }
 }
 
-fn aggregation_findings(aggregation: &Node, found: &mut Vec<Finding>) {
+fn aggregation_findings(aggregation: Node<'_>, found: &mut Vec<Finding>) {
     const A: &str = "aggregation";
-    let condition = match aggregation.value {
-        Value::Map(_) => aggregation
-            .get("condition")
-            .and_then(|node| node.value.as_str()),
+    let condition = match aggregation.value() {
+        Value::Map(_) => aggregation.get("condition").and_then(|node| node.as_str()),
         _ => None,
     };
     let Some(condition) = condition else {
@@ -578,17 +569,17 @@ fn aggregation_findings(aggregation: &Node, found: &mut Vec<Finding>) {
     }
 }
 
-fn event_findings(raw: &Node, found: &mut Vec<Finding>) {
+fn event_findings(raw: Node<'_>, found: &mut Vec<Finding>) {
     let mut names: Vec<&str> = Vec::new();
-    match field(raw, "event_fields").map(|node| &node.value) {
+    match field(raw, "event_fields").map(Node::value) {
         None => {}
         Some(Value::Map(entries)) => {
             for entry in entries {
-                let label = py_str(&entry.key);
+                let label = py_str(entry.key);
                 let path = ["event_fields", label.as_str()];
-                match entry.key.value.as_str() {
+                match entry.key.as_str() {
                     Some(name) if field_name(name) => {
-                        if event_field_kind(&entry.value).is_some() {
+                        if event_field_kind(entry.value).is_some() {
                             names.push(name);
                         } else {
                             found.push(finding("graylog_event_field", &path, None));
@@ -599,7 +590,7 @@ fn event_findings(raw: &Node, found: &mut Vec<Finding>) {
                         &path,
                         Some(format!(
                             "{} is not a field name ([A-Za-z0-9_.@-]+)",
-                            repr::node(&entry.key)
+                            repr::node(entry.key)
                         )),
                     )),
                 }
@@ -630,13 +621,13 @@ fn event_findings(raw: &Node, found: &mut Vec<Finding>) {
 /// Every graylog-1.0 constraint finding of a block, as authored, at its path
 /// relative to the block (`block_findings`). At the block's root a null is
 /// the key left out, as for every optional key.
-pub fn block_findings(raw: &Node) -> Vec<Finding> {
+pub fn block_findings(raw: Node<'_>) -> Vec<Finding> {
     let mut found = Vec::new();
-    if !matches!(raw.value, Value::Map(_)) {
+    if !matches!(raw.value(), Value::Map(_)) {
         return found;
     }
     if !field(raw, "query")
-        .and_then(|node| node.value.as_str())
+        .and_then(|node| node.as_str())
         .is_some_and(non_blank)
     {
         found.push(finding("graylog_query_blank", &["query"], None));
@@ -658,14 +649,14 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
     let aggregation = field(raw, "aggregation");
     if let Some(limit) = field(raw, "event_limit") {
         // A boolean is no integer, so not an event limit.
-        let integer = match limit.value {
+        let integer = match limit.value() {
             Value::Int(integer) => Some(integer),
             _ => None,
         };
         if !integer.is_some_and(|limit| (1..=EVENT_LIMIT_MAX).contains(&limit))
             || aggregation.is_some()
         {
-            let is_int = matches!(limit.value, Value::Int(_) | Value::Bool(_));
+            let is_int = matches!(limit.value(), Value::Int(_) | Value::Bool(_));
             let message = (aggregation.is_some() && is_int).then(|| {
                 "event_limit is for filters: an aggregation creates one event per group".to_owned()
             });
@@ -678,7 +669,6 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
     event_findings(raw, &mut found);
     if let Some(priority) = field(raw, "priority")
         && !priority
-            .value
             .as_str()
             .is_some_and(|text| PRIORITIES.contains(&text))
     {
@@ -698,7 +688,7 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
 /// The codes of [`block_findings`], sorted: what the named check
 /// `graylog_constraints` finds on a block with a `status` (a block without
 /// one is left to the field: a missing status is "missing required field").
-pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     findings(raw)
         .into_iter()
         .map(|finding| finding.code)
@@ -707,7 +697,7 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
 
 /// [`block_findings`] on a block with a `status`, within the conversion's
 /// budget; none otherwise.
-pub fn findings(raw: &Node) -> Vec<Finding> {
+pub fn findings(raw: Node<'_>) -> Vec<Finding> {
     if field(raw, "status").is_none() || !super::within_budget(raw) {
         return Vec::new();
     }
@@ -760,8 +750,8 @@ fn block_path(rest: &[&str]) -> Vec<String> {
         .collect()
 }
 
-fn seconds(node: Option<&Node>) -> Option<u128> {
-    node.and_then(|node| node.value.as_str())
+fn seconds(node: Option<Node<'_>>) -> Option<u128> {
+    node.and_then(|node| node.as_str())
         .and_then(|text| duration_seconds(text, false).ok())
 }
 
@@ -772,9 +762,9 @@ fn seconds(node: Option<&Node>) -> Option<u128> {
 ///
 /// [`overlapping_window`] (validate's advisory) and the engine's block check
 /// in `opentide lint` (`opentide_analysis::tide::block_diagnostics`) both read it.
-pub fn overlapping_runs(block: &Node) -> Option<(u128, u128)> {
+pub fn overlapping_runs(block: Node<'_>) -> Option<(u128, u128)> {
     let schedule = field(block, "schedule")?;
-    if field(block, "aggregation").is_some() || !matches!(schedule.value, Value::Map(_)) {
+    if field(block, "aggregation").is_some() || !matches!(schedule.value(), Value::Map(_)) {
         return None;
     }
     if field(schedule, "cron").is_some() {
@@ -790,16 +780,15 @@ pub fn overlapping_runs(block: &Node) -> Option<(u128, u128)> {
 
 /// `schedule.every`, unless it is left out, null or empty: the interval is
 /// then the default.
-fn every_node(schedule: &Node) -> Option<&Node> {
+fn every_node(schedule: Node<'_>) -> Option<Node<'_>> {
     schedule
         .get("every")
-        .map(AsRef::as_ref)
-        .filter(|node| !matches!(&node.value, Value::Null) && node.value.as_str() != Some(""))
+        .filter(|node| !matches!(node.value(), Value::Null) && node.as_str() != Some(""))
 }
 
 /// `graylog_overlapping_window`: a filter that searches a longer window than
 /// its interval alerts once per run on each message the runs share.
-pub fn overlapping_window(block: &Node) -> Option<Advisory> {
+pub fn overlapping_window(block: Node<'_>) -> Option<Advisory> {
     overlapping_runs(block)?;
     let schedule = field(block, "schedule")?;
     let window_node = field(schedule, "window")?;
@@ -817,15 +806,11 @@ pub fn overlapping_window(block: &Node) -> Option<Advisory> {
 
 /// The tenants among `tenants` a block reaches: those its `tenants` names,
 /// else all.
-pub fn targeted<'t, 'a>(block: &Node, tenants: &'t [TenantView<'a>]) -> Vec<&'t TenantView<'a>> {
-    match field(block, "tenants").map(|node| &node.value) {
+pub fn targeted<'t, 'a>(block: Node<'_>, tenants: &'t [TenantView<'a>]) -> Vec<&'t TenantView<'a>> {
+    match field(block, "tenants").map(Node::value) {
         Some(Value::Seq(names)) if !names.is_empty() => tenants
             .iter()
-            .filter(|tenant| {
-                names
-                    .iter()
-                    .any(|name| name.value.as_str() == Some(tenant.name))
-            })
+            .filter(|tenant| names.iter().any(|name| name.as_str() == Some(tenant.name)))
             .collect(),
         _ => tenants.iter().collect(),
     }
@@ -834,7 +819,7 @@ pub fn targeted<'t, 'a>(block: &Node, tenants: &'t [TenantView<'a>]) -> Vec<&'t 
 /// `graylog_all_streams`: a block that names no streams, on a tenant that
 /// names none either, searches every stream the token's user can read.
 /// Without a tenant there is nothing to judge: the tenant may name streams.
-pub fn all_streams(block: &Node, tenants: &[TenantView<'_>]) -> Option<Advisory> {
+pub fn all_streams(block: Node<'_>, tenants: &[TenantView<'_>]) -> Option<Advisory> {
     let streams = field(block, "streams");
     let categories = field(block, "stream_categories");
     if !list_ok(streams) || !list_ok(categories) {
@@ -870,11 +855,11 @@ pub const ADVISORY_CODES: [&str; 2] = [
 
 /// Every advisory a rule's Graylog block, as authored, earns;
 /// `rule` is the rule's root.
-pub fn advisories(rule: &Node, tenants: &[TenantView<'_>]) -> Vec<Advisory> {
+pub fn advisories(rule: Node<'_>, tenants: &[TenantView<'_>]) -> Vec<Advisory> {
     let Some(block) = rule
         .get("configurations")
         .and_then(|configurations| configurations.get("graylog"))
-        .filter(|block| matches!(block.value, Value::Map(_)))
+        .filter(|block| matches!(block.value(), Value::Map(_)))
     else {
         return Vec::new();
     };
@@ -887,7 +872,7 @@ pub fn advisories(rule: &Node, tenants: &[TenantView<'_>]) -> Vec<Advisory> {
 /// Whether every tenant the block reaches sets `allow_leading_wildcard`
 /// (`leading_wildcard_allowed`): `validate` then drops the engine's
 /// `graylog_leading_wildcard`. Offline, with no tenant, it stays.
-pub fn leading_wildcard_allowed(block: &Node, tenants: &[TenantView<'_>]) -> bool {
+pub fn leading_wildcard_allowed(block: Node<'_>, tenants: &[TenantView<'_>]) -> bool {
     let reached = targeted(block, tenants);
     !reached.is_empty() && reached.iter().all(|tenant| tenant.allow_leading_wildcard)
 }
@@ -918,40 +903,31 @@ impl ConfiguredTenant {
 /// The `[[tenants]]` of the resolved `platforms/graylog.toml`, in order
 /// (`configured_tenants`); `platforms` is the resolved configuration's
 /// `platforms` table.
-pub fn configured_tenants(platforms: Option<&Node>) -> Vec<ConfiguredTenant> {
-    tenants_of(
-        platforms
-            .and_then(|platforms| platforms.get("graylog"))
-            .map(AsRef::as_ref),
-    )
+pub fn configured_tenants(platforms: Option<Node<'_>>) -> Vec<ConfiguredTenant> {
+    tenants_of(platforms.and_then(|platforms| platforms.get("graylog")))
 }
 
 /// The `[[tenants]]` of a Graylog configuration (`platforms/graylog.toml`'s
 /// table), in order. A tenant without a name is not one.
-pub fn tenants_of(graylog: Option<&Node>) -> Vec<ConfiguredTenant> {
+pub fn tenants_of(graylog: Option<Node<'_>>) -> Vec<ConfiguredTenant> {
     let Some(Value::Seq(tenants)) = graylog
         .and_then(|graylog| graylog.get("tenants"))
-        .map(|tenants| &tenants.value)
+        .map(Node::value)
     else {
         return Vec::new();
     };
     tenants
         .iter()
         .filter_map(|tenant| {
-            let name = tenant.get("name")?.value.as_str()?.to_owned();
+            let name = tenant.get("name")?.as_str()?.to_owned();
             let setup = tenant.get("setup");
             Some(ConfiguredTenant {
                 name,
-                has_streams: !list_items(
-                    setup
-                        .and_then(|setup| setup.get("streams"))
-                        .map(AsRef::as_ref),
-                )
-                .is_empty(),
+                has_streams: !list_items(setup.and_then(|setup| setup.get("streams"))).is_empty(),
                 allow_leading_wildcard: matches!(
                     setup
                         .and_then(|setup| setup.get("allow_leading_wildcard"))
-                        .map(|flag| &flag.value),
+                        .map(Node::value),
                     Some(Value::Bool(true))
                 ),
             })
@@ -962,24 +938,24 @@ pub fn tenants_of(graylog: Option<&Node>) -> Vec<ConfiguredTenant> {
 /// The event definition title of a rule's enabled Graylog block (the block's
 /// `name`, else the rule's), or `None` when the rule has no enabled block
 /// (`graylog_titles._title`).
-pub fn definition_title(rule: &Node) -> Option<&str> {
+pub fn definition_title(rule: Node<'_>) -> Option<&str> {
     let block = rule
         .get("configurations")
         .and_then(|configurations| configurations.get("graylog"))
-        .filter(|block| matches!(block.value, Value::Map(_)))?;
+        .filter(|block| matches!(block.value(), Value::Map(_)))?;
     if !matches!(
-        block.get("enabled").map(|node| &node.value),
+        block.get("enabled").map(Node::value),
         Some(Value::Bool(true))
     ) {
         return None;
     }
     block
         .get("name")
-        .and_then(|name| name.value.as_str())
+        .and_then(|name| name.as_str())
         .filter(|name| !name.is_empty())
         .or_else(|| {
             rule.get("name")
-                .and_then(|name| name.value.as_str())
+                .and_then(|name| name.as_str())
                 .filter(|name| !name.is_empty())
         })
 }
@@ -991,10 +967,14 @@ pub fn definition_title(rule: &Node) -> Option<&str> {
 ///
 /// Each call scans every rule: a check over many rules builds [`Titles`]
 /// once and asks it instead (#1945).
-pub fn title_duplicates<'r>(uuid: &str, title: &str, rules: &[(&'r str, &Node)]) -> Vec<&'r str> {
+pub fn title_duplicates<'r>(
+    uuid: &str,
+    title: &str,
+    rules: &[(&'r str, Node<'_>)],
+) -> Vec<&'r str> {
     let mut others: Vec<&str> = rules
         .iter()
-        .filter(|(other, rule)| *other != uuid && definition_title(rule) == Some(title))
+        .filter(|(other, rule)| *other != uuid && definition_title(*rule) == Some(title))
         .map(|(other, _)| *other)
         .collect();
     others.sort_unstable();
@@ -1012,10 +992,10 @@ pub struct Titles {
 
 impl Titles {
     /// Groups `rules` (UUID and document) by their title.
-    pub fn new(rules: &[(&str, &Node)]) -> Self {
+    pub fn new(rules: &[(&str, Node<'_>)]) -> Self {
         let mut by_title: HashMap<String, Vec<String>> = HashMap::new();
         for (uuid, rule) in rules {
-            if let Some(title) = definition_title(rule) {
+            if let Some(title) = definition_title(*rule) {
                 by_title
                     .entry(title.to_owned())
                     .or_default()

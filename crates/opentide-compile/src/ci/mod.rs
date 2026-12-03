@@ -291,9 +291,9 @@ fn scalar(text: String, indent: usize) -> String {
         .ok()
         .and_then(|document| {
             document
-                .root()
+                .root_node()
                 .and_then(|root| root.get("k"))
-                .and_then(|value| value.value.as_str().map(str::to_owned))
+                .and_then(|value| value.as_str().map(str::to_owned))
         })
         .is_some_and(|read| read == text);
     if plain && !text.is_empty() {
@@ -653,7 +653,7 @@ fn pipeline_entries(provider: Provider, text: &str) -> (Vec<String>, Vec<Entry>)
     use crate::Json;
     let Some(root) = opentide_schema::node::load(text)
         .ok()
-        .and_then(|document| document.root().map(|root| Json::from_node(root)))
+        .and_then(|document| document.root_node().map(Json::from_node))
     else {
         return (Vec::new(), Vec::new());
     };
@@ -790,7 +790,7 @@ pub fn variable_groups(text: &str) -> Vec<String> {
     use crate::Json;
     opentide_schema::node::load(text)
         .ok()
-        .and_then(|document| document.root().map(|root| Json::from_node(root)))
+        .and_then(|document| document.root_node().map(Json::from_node))
         .and_then(|root| root.get("variables").and_then(Json::as_array).cloned())
         .into_iter()
         .flatten()

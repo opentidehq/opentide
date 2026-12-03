@@ -155,7 +155,7 @@ pub fn unwritable_reason(
         return Some(format!("Kibana rule_id {id:?} is not a UUID"));
     }
     let loaded = opentide_schema::node::load(text).ok()?;
-    let root = loaded.root()?;
+    let root = loaded.root_node()?;
     let mut cx = opentide_schema::from_node::Context::new();
     let _ =
         <opentide_schema::objects::RuleV1_0 as opentide_schema::FromNode>::from_node(root, &mut cx);

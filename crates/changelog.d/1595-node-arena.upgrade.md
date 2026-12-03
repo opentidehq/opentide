@@ -1,0 +1,2 @@
+#### Across crates
+- If you read a YAML tree through `opentide_core::node::{Node, Value, Entry}`, read it through `opentide_core::tree` (or `opentide_schema::tree`): `document.root_node()` for `document.root()`, `node.value()` for `node.value`, `node.get(key)` and `node.as_str()` as before; a `Value::Seq` holds `Items` and a `Value::Map` holds `Entries` (slice-like, `get(i)` for indexing). Keep a `NodeRef` (`node.to_ref()`) where you kept an `Arc<Node>`, and build a tree with `tree::Builder` (`graft` copies a subtree) where you built a `Node` by hand.

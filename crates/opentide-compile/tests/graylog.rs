@@ -49,7 +49,7 @@ fn workspace(rule: &str) -> Workspace {
 fn tenant() -> opentide_compile::config::Tenant {
     let table: Json = {
         let node = opentide_schema::configuration::toml::parse(&fixture("tenant.toml")).unwrap();
-        let tenants = Json::from_node(&node);
+        let tenants = Json::from_node(node.node());
         match tenants.get("tenants") {
             Some(Json::Array(tenants)) => tenants[0].clone(),
             _ => panic!("tenant.toml has a tenant"),
@@ -60,7 +60,7 @@ fn tenant() -> opentide_compile::config::Tenant {
 
 fn uuid_of(rule: &str) -> String {
     let node = opentide_schema::node::load(rule).unwrap();
-    let root = node.root().unwrap();
+    let root = node.root_node().unwrap();
     Rule::new(root, None).uuid
 }
 

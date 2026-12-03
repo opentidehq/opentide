@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
 use crate::from_node::Context;
-use crate::node::Node;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
+use crate::tree::Node;
 
 /// The values `details.trigger` takes, in any case.
 const TRIGGERS: [&str; 2] = ["verbose", "summary"];
@@ -33,7 +33,7 @@ fn check_one_of(value: &str, choices: &[&str]) -> Result<(), Violation> {
     Err(violation)
 }
 
-fn one_of(choices: &[&str], node: &Node, cx: &mut Context) -> Option<String> {
+fn one_of(choices: &[&str], node: Node<'_>, cx: &mut Context) -> Option<String> {
     let value = String::from_node(node, cx)?;
     match check_one_of(&value, choices) {
         Ok(()) => Some(value),
@@ -44,11 +44,11 @@ fn one_of(choices: &[&str], node: &Node, cx: &mut Context) -> Option<String> {
     }
 }
 
-fn trigger(node: &Node, cx: &mut Context) -> Option<String> {
+fn trigger(node: Node<'_>, cx: &mut Context) -> Option<String> {
     one_of(&TRIGGERS, node, cx)
 }
 
-fn outcome(node: &Node, cx: &mut Context) -> Option<String> {
+fn outcome(node: Node<'_>, cx: &mut Context) -> Option<String> {
     one_of(&OUTCOMES, node, cx)
 }
 

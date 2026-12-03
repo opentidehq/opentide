@@ -19,8 +19,9 @@ use serde::Serialize;
 use super::{Kind, Revision, SchemaId, lookup, newest};
 use crate::error::{ErrorKind, ExpectedType, ValueRule, codes};
 use crate::from_node::{self, messages};
-use crate::node::{Document, Node, Value};
+use crate::node::Document;
 use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+use crate::tree::{Node, Value};
 use crate::{PathSegment, SchemaError};
 
 /// One Tide object, as the revision its `metadata.schema` names.
@@ -150,55 +151,53 @@ pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection>
         return Err(Rejection::NoModel { family });
     };
     let metadata = document
-        .root()
+        .root_node()
         .and_then(|root| root.get("metadata"))
-        .filter(|metadata| !matches!(metadata.value, Value::Null));
+        .filter(|metadata| !matches!(metadata.value(), Value::Null));
     let Some(metadata) = metadata else {
         return Err(Rejection::SchemaMissing);
     };
-    if !matches!(metadata.value, Value::Map(_)) {
+    if !matches!(metadata.value(), Value::Map(_)) {
         return Err(Rejection::MetadataNotAMapping(Box::new(metadata_type(
             document, metadata,
         ))));
     }
-    let Some(schema) = metadata.get("schema").filter(|schema| {
-        !matches!(&schema.value, Value::Null) && schema.value.as_str() != Some("")
-    }) else {
+    let Some(schema) = metadata
+        .get("schema")
+        .filter(|schema| !matches!(schema.value(), Value::Null) && schema.as_str() != Some(""))
+    else {
         return Err(Rejection::SchemaMissing);
     };
-    let written = match &schema.value {
-        Value::Str(text) => text.clone(),
-        other => other.to_string().into(),
+    let written = match schema.value() {
+        Value::Str(text) => text.to_owned(),
+        _ => schema.to_string(),
     };
     if let Some(revision) = lookup(&written).filter(|revision| revision.in_object_registry()) {
         return if revision.id().family() == family {
             Ok(Selection::Registered(revision))
         } else {
             Err(Rejection::OtherFamily {
-                identifier: written.into(),
+                identifier: written,
                 family,
             })
         };
     }
     match SchemaId::parse(&written) {
-        Ok(id) if id.family() == family => Ok(Selection::Unknown {
-            written: written.into(),
-            newest,
-        }),
+        Ok(id) if id.family() == family => Ok(Selection::Unknown { written, newest }),
         _ => Err(Rejection::Unknown {
-            identifier: written.into(),
+            identifier: written,
         }),
     }
 }
 
 /// The `expected_mapping` error at `metadata`, placed as the conversion places one.
-fn metadata_type(document: &Document, metadata: &Node) -> SchemaError {
+fn metadata_type(document: &Document, metadata: Node<'_>) -> SchemaError {
     let mut error = SchemaError::new(
         ErrorKind::InvalidType(ExpectedType::Mapping),
         vec![PathSegment::Key("metadata".to_owned())],
         messages::DICT_TYPE,
     );
-    error.input = metadata.value.as_str().map(str::to_owned);
+    error.input = metadata.as_str().map(str::to_owned);
     let locator = document.locator();
     let path = error.field_path();
     error.span = locator.span(&path, false);

@@ -208,7 +208,7 @@ impl Config {
     pub fn from_resolved(
         resolved: &opentide_schema::configuration::resolve::Resolved,
     ) -> Result<Self, ConfigError> {
-        Self::from_tree(&Json::from_node(&resolved.tree))
+        Self::from_tree(&Json::from_node(resolved.tree.node()))
     }
 
     /// The platform's file, when the configuration has one.

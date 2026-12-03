@@ -1,0 +1,4 @@
+#### `opentide-core`
+- **`node::load` writes each document into one arena** ([#1595](https://github.com/opentidehq/opentide/issues/1595), ADR 0019). A tree of the bench workspace (1,100 files) is three allocations instead of about 140: the loaded trees hold 7,704 live allocations instead of 155,750 and 11.6 MB instead of 17.6 MB, load 22% to 26% faster, and free in under a millisecond instead of 21 ms. `tree::Node::detach` copies a subtree into a tree of its own, for a subtree kept after its document is dropped.
+#### `opentide-workspace`
+- **`Workspace::validate_releasing`** runs `validate` for a caller that reads no more of the workspace afterwards, and frees the parsed files before the queries check ([#1071](https://github.com/opentidehq/opentide/issues/1071)). The findings are `validate`'s; the command line uses it.

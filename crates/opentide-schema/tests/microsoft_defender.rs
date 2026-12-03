@@ -19,37 +19,38 @@ use std::path::{Path, PathBuf};
 
 use opentide_schema::FromNode;
 use opentide_schema::from_node::Context;
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
 use opentide_schema::objects::platform::microsoft_defender::{
     ACTIONS, ADVISORY_CODES, CONSTRAINT_CODES, Duration, ENTITY_IDENTIFIERS, ENTITY_KINDS,
     Evidence, IDENTIFIERS_CHECKED, IMPACTED_ASSET_COLUMNS, MicrosoftDefenderConfig, NOT_MODELLED,
     NotModelled, TEMPLATE, advisories, block_codes, block_findings, entity_kind,
     placeholder_columns,
 };
+use opentide_schema::tree::{Node, NodeRef, Value};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/microsoft_defender")
 }
 
-fn load(text: &str) -> Node {
+fn load(text: &str) -> NodeRef {
     let document = node::load(text).unwrap();
-    (**document.root().unwrap()).clone()
+    document.root_ref().unwrap()
 }
 
-fn load_rule(path: &Path) -> (String, Node) {
+fn load_rule(path: &Path) -> (String, NodeRef) {
     let text = std::fs::read_to_string(path).unwrap();
     let root = load(&text);
     (text, root)
 }
 
-fn block(root: &Node) -> &Node {
+fn block(root: Node<'_>) -> Node<'_> {
     root.get("configurations")
         .and_then(|configurations| configurations.get("microsoft_defender"))
         .unwrap()
 }
 
 /// The block's value and its errors, each as `(code, path)`.
-fn convert(block: &Node) -> (Option<MicrosoftDefenderConfig>, Vec<(String, String)>) {
+fn convert(block: Node<'_>) -> (Option<MicrosoftDefenderConfig>, Vec<(String, String)>) {
     let mut cx = Context::new();
     let value = MicrosoftDefenderConfig::from_node(block, &mut cx);
     let errors = cx
@@ -74,11 +75,14 @@ fn the_valid_fixtures_convert_with_no_finding() {
         "microsoft-defender-minimal.yaml",
     ] {
         let (_, root) = load_rule(&fixtures().join(name));
-        assert_eq!(block_findings(block(&root)), Vec::new(), "{name}");
-        let (value, errors) = convert(block(&root));
+        assert_eq!(block_findings(block(root.node())), Vec::new(), "{name}");
+        let (value, errors) = convert(block(root.node()));
         assert!(errors.is_empty(), "{name}: {errors:?}");
         assert!(value.is_some(), "{name}");
-        assert!(advisories(&root).is_empty(), "{name}: it maps entities");
+        assert!(
+            advisories(root.node()).is_empty(),
+            "{name}: it maps entities"
+        );
     }
 }
 
@@ -115,7 +119,7 @@ fn each_invalid_fixture_reports_the_code_its_header_names() {
     for path in files {
         let (text, root) = load_rule(&path);
         let expected = expected_code(&text);
-        let (value, errors) = convert(block(&root));
+        let (value, errors) = convert(block(root.node()));
         assert!(value.is_none(), "{}", path.display());
         let mut codes: BTreeSet<String> = errors.iter().map(|(code, _)| code.clone()).collect();
         // The unknown keys (`scheduling`, `impacted_entities`) stand where
@@ -133,14 +137,14 @@ fn each_invalid_fixture_reports_the_code_its_header_names() {
 }
 
 /// A block from `yaml` under the shared keys a block needs.
-fn block_of(yaml: &str) -> Node {
+fn block_of(yaml: &str) -> NodeRef {
     load(&format!(
         "status: STAGING\nquery: DeviceProcessEvents\nschedule:\n  frequency: 1H\n{yaml}"
     ))
 }
 
 fn codes_at(yaml: &str) -> Vec<(String, String)> {
-    block_findings(&block_of(yaml))
+    block_findings(block_of(yaml).node())
         .into_iter()
         .map(|finding| {
             let path: Vec<String> = finding.path.iter().map(ToString::to_string).collect();
@@ -254,7 +258,7 @@ fn each_constraint_is_reported_by_its_code_at_its_path() {
     let cases = constraint_cases();
     for (yaml, (code, path)) in cases {
         let found = if yaml.starts_with("schedule:") {
-            block_findings(&load(&format!("status: STAGING\nquery: Q\n{yaml}")))
+            block_findings((load(&format!("status: STAGING\nquery: Q\n{yaml}"))).node())
                 .into_iter()
                 .map(|finding| {
                     let path: Vec<String> = finding.path.iter().map(ToString::to_string).collect();
@@ -329,7 +333,7 @@ fn every_graph_enum_value_but_the_sentinels_is_accepted() {
             "status: STAGING\nquery: Q\nschedule:\n  frequency: {frequency}\n{lookback}"
         ));
         assert_eq!(
-            block_codes(&block),
+            block_codes(block.node()),
             BTreeSet::new(),
             "{frequency} {lookback}"
         );
@@ -371,9 +375,12 @@ fn durations_parse_and_print_as_graph_takes_them() {
 fn a_schedule_ending_in_a_multi_byte_character_is_refused_not_a_panic() {
     // #1926: the unit was split off at a byte index inside the last character.
     for frequency in ["1é", "1😀", "é"] {
-        let found: Vec<(String, String)> = block_findings(&load(&format!(
-            "status: STAGING\nquery: Q\nschedule:\n  frequency: {frequency}\n"
-        )))
+        let found: Vec<(String, String)> = block_findings(
+            (load(&format!(
+                "status: STAGING\nquery: Q\nschedule:\n  frequency: {frequency}\n"
+            )))
+            .node(),
+        )
         .into_iter()
         .map(|finding| {
             let path: Vec<String> = finding.path.iter().map(ToString::to_string).collect();
@@ -399,11 +406,11 @@ fn a_block_that_maps_no_entity_earns_the_advisory() {
         ))
     };
     for entities in ["", "    entities: {}\n", "    entities:\n      hosts: []\n"] {
-        let found = advisories(&rule(entities));
+        let found = advisories(rule(entities).node());
         assert_eq!(found.len(), 1, "{entities:?}");
         assert_eq!(found[0].code, "microsoft_defender_no_entities");
     }
-    assert!(advisories(&rule("    entities:\n      hosts: [{device_id: D}]\n")).is_empty());
+    assert!(advisories((rule("    entities:\n      hosts: [{device_id: D}]\n")).node()).is_empty());
 }
 
 /// The identifier table: one row per kind, in the kinds' order, naming only
@@ -537,14 +544,14 @@ fn every_kind_has_a_valid_and_an_invalid_mapping() {
 fn a_registry_value_without_its_key_is_refused_as_graph_refuses_it() {
     let yaml = "entities:\n  accounts:\n    - upn: InitiatingProcessAccountUpn\n  \
                 registry_values:\n    - value_name: RegistryValueName   # no key\n";
-    let found = block_findings(&block_of(yaml));
+    let found = block_findings(block_of(yaml).node());
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, "microsoft_defender_entity_identifier");
     let message = &found[0].message;
     for needle in ["entities.registry_values[0]", "key", "RegKey", "keyColumn"] {
         assert!(message.contains(needle), "{needle}: {message}");
     }
-    let (value, errors) = convert(&block_of(yaml));
+    let (value, errors) = convert(block_of(yaml).node());
     assert!(value.is_none());
     assert_eq!(
         errors,
@@ -558,7 +565,7 @@ fn a_registry_value_without_its_key_is_refused_as_graph_refuses_it() {
         "    - value_name: RegistryValueName   # no key\n",
         "    - key: RegistryKey\n      value_name: RegistryValueName\n",
     );
-    assert_eq!(convert(&block_of(&keyed)).1, []);
+    assert_eq!(convert((block_of(&keyed)).node()).1, []);
     // A key with a blank column is the column's finding, not a missing key.
     assert_eq!(
         entity_codes("registry_values", "{key: '', value_name: V}"),
@@ -594,7 +601,7 @@ fn asset_advisories(entities: &str) -> Vec<(String, String)> {
         "configurations:\n  microsoft_defender:\n    status: STAGING\n    query: Q\n    \
          entities:\n{entities}"
     ));
-    advisories(&rule)
+    advisories(rule.node())
         .into_iter()
         .map(|advisory| (advisory.code.to_owned(), advisory.field_path.join(".")))
         .collect()
@@ -656,7 +663,7 @@ fn an_impacted_asset_without_a_strong_identifier_earns_the_advisory() {
         "configurations:\n  microsoft_defender:\n    status: STAGING\n    query: Q\n    \
          entities:\n      accounts: [{name: AccountName}]\n",
     );
-    let message = &advisories(&rule)[0].message;
+    let message = &advisories(rule.node())[0].message;
     for needle in [
         "entities.accounts[0]",
         "impacted user",
@@ -677,7 +684,7 @@ fn alert_advisories(alert: &str) -> Vec<(String, String)> {
         "configurations:\n  microsoft_defender:\n    status: STAGING\n    query: Q\n    \
          entities:\n      hosts: [{{device_id: DeviceId}}]\n    alert:\n{alert}"
     ));
-    advisories(&rule)
+    advisories(rule.node())
         .into_iter()
         .map(|advisory| (advisory.code.to_owned(), advisory.field_path.join(".")))
         .collect()
@@ -752,18 +759,18 @@ fn more_than_three_columns_in_a_title_or_description_earn_the_advisory() {
 }
 
 /// The keys of a YAML block, as dotted paths, list items read through.
-fn key_paths(node: &Node, prefix: &str, out: &mut BTreeSet<String>) {
-    match &node.value {
+fn key_paths(node: Node<'_>, prefix: &str, out: &mut BTreeSet<String>) {
+    match node.value() {
         Value::Map(entries) => {
             for entry in entries {
-                let key = entry.key.value.as_str().unwrap_or_default();
+                let key = entry.key.as_str().unwrap_or_default();
                 let path = if prefix.is_empty() {
                     key.to_owned()
                 } else {
                     format!("{prefix}.{key}")
                 };
                 out.insert(path.clone());
-                key_paths(&entry.value, &path, out);
+                key_paths(entry.value, &path, out);
             }
         }
         Value::Seq(items) => {
@@ -827,7 +834,7 @@ fn every_key() -> BTreeSet<String> {
 fn the_complete_block_sets_every_key_of_the_field_tables() {
     let (_, root) = load_rule(&fixtures().join("microsoft-defender-complete.yaml"));
     let mut found = BTreeSet::new();
-    key_paths(block(&root), "", &mut found);
+    key_paths(block(root.node()), "", &mut found);
     // `custom_details` and `let` hold names of the author's choosing.
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
@@ -885,12 +892,12 @@ fn the_template_carries_every_key_and_marks_the_beta_ones() {
         .join("\n");
     let root = load(&text);
     let mut found = BTreeSet::new();
-    key_paths(&root, "", &mut found);
+    key_paths(root.node(), "", &mut found);
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
     });
     assert_eq!(found, every_key(), "{text}");
-    let (value, errors) = convert(&root);
+    let (value, errors) = convert(root.node());
     assert!(errors.is_empty(), "{errors:?}\n{text}");
     assert!(value.is_some());
     // The required keys are live; every optional one is commented out.

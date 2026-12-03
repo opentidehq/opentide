@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use serde_json::{Map, Value};
 
 use crate::keys;
-use crate::node::{Node, Value as NodeValue};
+use crate::tree::{Node, Value as NodeValue};
 
 /// The warning's code.
 pub const CODE: &str = "deprecated_field";
@@ -32,7 +32,7 @@ pub struct Deprecated {
 }
 
 /// Every deprecated field `object` sets, by `schema` (a model's JSON Schema).
-pub fn deprecated_fields(object: &Node, schema: &Value) -> Vec<Deprecated> {
+pub fn deprecated_fields(object: Node<'_>, schema: &Value) -> Vec<Deprecated> {
     let mut out = Vec::new();
     walk(object, schema, schema, &mut Vec::new(), &mut out);
     out
@@ -105,7 +105,7 @@ fn object_schema<'a>(schema: &'a Value, root: &'a Value) -> Cow<'a, Value> {
 }
 
 fn walk(
-    object: &Node,
+    object: Node<'_>,
     schema: &Value,
     root: &Value,
     path: &mut Vec<String>,
@@ -114,11 +114,11 @@ fn walk(
     let Some(Value::Object(properties)) = schema.get("properties") else {
         return;
     };
-    let NodeValue::Map(entries) = &object.value else {
+    let NodeValue::Map(entries) = object.value() else {
         return;
     };
     for entry in entries {
-        let Some(name) = entry.key.value.as_str() else {
+        let Some(name) = entry.key.as_str() else {
             continue;
         };
         let Some(field_schema) = properties.get(name).filter(|schema| schema.is_object()) else {
@@ -126,7 +126,7 @@ fn walk(
         };
         let field_schema = object_schema(field_schema, root);
         let value = Some(&entry.value);
-        let set = !matches!(entry.value.value, NodeValue::Null);
+        let set = !matches!(entry.value.value(), NodeValue::Null);
         path.push(name.to_owned());
         if let Some(text) = field_schema
             .get(keys::META_DEPRECATION)
@@ -145,10 +145,10 @@ fn walk(
             });
         }
         if let Some(value) = value
-            && matches!(value.value, NodeValue::Map(_))
+            && matches!(value.value(), NodeValue::Map(_))
             && field_schema.get("properties").is_some()
         {
-            walk(value, &field_schema, root, path, out);
+            walk(*value, &field_schema, root, path, out);
         }
         path.pop();
     }
@@ -174,7 +174,7 @@ mod tests {
             }}},
         });
         let document = node::load("old: x\nblock:\n  legacy: 1\nmaybe:\n  legacy: null\n").unwrap();
-        let found = deprecated_fields(document.root().unwrap(), &schema);
+        let found = deprecated_fields(document.root_node().unwrap(), &schema);
         assert_eq!(
             found,
             [

@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 use crate::vocab::quote;
 
 /// The modules the YARA language knows: YARA-X's default modules, less `vt`
@@ -407,16 +407,16 @@ pub fn deployed_signature(signature: &str) -> String {
 
 /// The value at `key` of a mapping, `None` when the key is absent or the
 /// node is no mapping. A key written with a `null` value is present.
-fn entry<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
-    match &node.value {
-        Value::Map(_) => node.get(key).map(AsRef::as_ref),
+fn entry<'n>(node: Node<'n>, key: &str) -> Option<Node<'n>> {
+    match node.value() {
+        Value::Map(_) => node.get(key),
         _ => None,
     }
 }
 
 /// Whether `key` holds a value that is not `null`.
-fn set(node: &Node, key: &str) -> bool {
-    entry(node, key).is_some_and(|value| !matches!(value.value, Value::Null))
+fn set(node: Node<'_>, key: &str) -> bool {
+    entry(node, key).is_some_and(|value| !matches!(value.value(), Value::Null))
 }
 
 /// The constraint and YARA codes a raw `configurations.harfanglab` mapping
@@ -425,15 +425,16 @@ fn set(node: &Node, key: &str) -> bool {
 /// check ([`rule_name_problem`]); `yara_signature_alias` needs the YAML node
 /// graph and is `opentide validate`'s.
 #[must_use]
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     let mut found = BTreeSet::new();
-    if !matches!(block.value, Value::Map(_)) {
+    if !matches!(block.value(), Value::Map(_)) {
         return found;
     }
     if set(block, "sigma") && set(block, "yara") {
         found.insert(codes::RULE_KIND);
     }
-    let Some(yara) = entry(block, "yara").filter(|yara| matches!(yara.value, Value::Map(_))) else {
+    let Some(yara) = entry(block, "yara").filter(|yara| matches!(yara.value(), Value::Map(_)))
+    else {
         return found;
     };
     // A key written in the block chooses its form, even with an empty value:
@@ -442,20 +443,19 @@ pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
         if DECOMPOSED_KEYS.iter().any(|key| entry(yara, key).is_some()) {
             found.insert(codes::YARA_FORM);
         }
-        found.extend(signature_codes(signature.value.as_str()));
+        found.extend(signature_codes(signature.as_str()));
         return found;
     }
     for key in ["strings", "condition"] {
-        if let Some(body) = entry(yara, key).and_then(|body| body.value.as_str())
+        if let Some(body) = entry(yara, key).and_then(|body| body.as_str())
             && section_header_pattern().is_match(body)
         {
             found.insert(codes::SECTION_HEADER);
         }
     }
-    if let Some(Value::Seq(imports)) = entry(yara, "imports").map(|imports| &imports.value)
+    if let Some(Value::Seq(imports)) = entry(yara, "imports").map(Node::value)
         && imports.iter().any(|module| {
             module
-                .value
                 .as_str()
                 .is_none_or(|module| !YARA_MODULES.contains(&module))
         })
@@ -474,25 +474,25 @@ pub const SIGNATURE_PATH: [&str; 4] = ["configurations", "harfanglab", "yara", "
 /// alias shares its anchor's node, so its value starts where the anchor is,
 /// before the key that holds it.
 #[must_use]
-pub fn signature_is_aliased(root: &Node) -> bool {
+pub fn signature_is_aliased(root: Node<'_>) -> bool {
     aliased_signature(root).is_some()
 }
 
 /// The node a `signature` written as an alias names (its anchor's), when
 /// it is one ([`signature_is_aliased`]): the finding is placed there.
 #[must_use]
-pub fn aliased_signature(root: &Node) -> Option<&Node> {
+pub fn aliased_signature(root: Node<'_>) -> Option<Node<'_>> {
     let [configurations, harfanglab, yara, signature] = SIGNATURE_PATH;
     let block = entry(root, configurations)
         .and_then(|c| entry(c, harfanglab))
         .and_then(|b| entry(b, yara))?;
-    let Value::Map(_) = &block.value else {
+    let Value::Map(_) = block.value() else {
         return None;
     };
     block
         .entry(signature)
-        .filter(|entry| entry.value.start.index() < entry.key.start.index())
-        .map(|entry| entry.value.as_ref())
+        .filter(|entry| entry.value.start().index() < entry.key.start().index())
+        .map(|entry| entry.value)
 }
 
 /// The advisories `opentide lint` reports on a HarfangLab YARA rule
@@ -615,13 +615,13 @@ pub fn advisories(signature: &str) -> Vec<YaraAdvisory> {
 /// (harfanglab-1.0 1.3); deploy writes no `context` for an empty list. A
 /// `context` that is not a list of strings is the schema check's finding.
 #[must_use]
-pub fn decomposed_advisory(contexts: &Node, os: Option<&str>) -> Option<(&'static str, String)> {
-    let Value::Seq(items) = &contexts.value else {
+pub fn decomposed_advisory(contexts: Node<'_>, os: Option<&str>) -> Option<(&'static str, String)> {
+    let Value::Seq(items) = contexts.value() else {
         return None;
     };
     let contexts: Vec<String> = items
         .iter()
-        .map(|item| item.value.as_str().map(str::to_owned))
+        .map(|item| item.as_str().map(str::to_owned))
         .collect::<Option<_>>()?;
     if contexts.is_empty() {
         return Some((
@@ -651,7 +651,7 @@ mod tests {
 
     fn block(yaml: &str) -> BTreeSet<&'static str> {
         let document = crate::node::load(yaml).unwrap();
-        block_codes(document.root().unwrap())
+        block_codes(document.root_node().unwrap())
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Sysdig";
@@ -142,6 +142,7 @@ fn falco_block(rule: &Rule) -> Result<Json, CompileError> {
     let json = block_of(rule)?;
     let node = rule
         .node
+        .node()
         .get("configurations")
         .and_then(|configurations| configurations.get("sysdig"));
     let (Some(node), Json::Object(object)) = (node, json) else {
@@ -157,17 +158,17 @@ fn falco_block(rule: &Rule) -> Result<Json, CompileError> {
 }
 
 /// `node` with every scalar but null as Falco's text.
-fn falco_json(node: &Node) -> Json {
-    match &node.value {
+fn falco_json(node: Node<'_>) -> Json {
+    match node.value() {
         Value::Null => Json::Null,
-        Value::Seq(items) => Json::Array(items.iter().map(|item| falco_json(item)).collect()),
+        Value::Seq(items) => Json::Array(items.iter().map(falco_json).collect()),
         Value::Map(entries) => Json::Object(
             entries
                 .iter()
                 .map(|entry| {
                     (
-                        opentide_schema::objects::platform::sysdig::item_text(&entry.key),
-                        falco_json(&entry.value),
+                        opentide_schema::objects::platform::sysdig::item_text(entry.key),
+                        falco_json(entry.value),
                     )
                 })
                 .collect(),

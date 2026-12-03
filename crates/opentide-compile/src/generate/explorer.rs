@@ -41,7 +41,7 @@ fn models(index: &Index) -> IndexMap<&'static str, Object> {
         let mut bucket = Object::new();
         if family == "signal" {
             for (uuid, signal) in &index.signals {
-                let Json::Object(mut body) = Json::from_node(&signal.node) else {
+                let Json::Object(mut body) = Json::from_node(signal.node.node()) else {
                     continue;
                 };
                 body.insert("owner".into(), Json::Str(signal.owner.clone()));

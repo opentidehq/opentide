@@ -827,10 +827,9 @@ impl RootChecks {
 fn family_of(text: &str) -> Option<String> {
     let schema = match opentide_schema::node::load(text) {
         Ok(document) => document
-            .root()?
+            .root_node()?
             .get("metadata")?
             .get("schema")?
-            .value
             .as_str()?
             .to_owned(),
         Err(_) => opentide_analysis::tide::document_schema_id(opentide_core::strip_bom(text)),

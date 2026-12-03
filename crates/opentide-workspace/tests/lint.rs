@@ -42,7 +42,7 @@ mod lint {
     }
 
     fn config(text: &str) -> LintConfig {
-        parse_lint_config(Some(&toml::parse(text).unwrap())).unwrap()
+        parse_lint_config(Some(toml::parse(text).unwrap().node())).unwrap()
     }
 
     fn options() -> LintOptions<'static> {

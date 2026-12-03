@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::IdShape;
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
 use serde_json::Value as Json;
 
@@ -60,20 +60,20 @@ pub fn is_legacy_external_id_key(key: &str) -> bool {
 
 /// Every `(platform, key)` that still carries a vendor id at a platform
 /// block's root.
-pub fn legacy_external_id_keys(rule: &Node) -> Vec<(String, String)> {
-    let Some(Value::Map(platforms)) = rule.get("configurations").map(|node| &node.value) else {
+pub fn legacy_external_id_keys(rule: Node<'_>) -> Vec<(String, String)> {
+    let Some(Value::Map(platforms)) = rule.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for platform in platforms {
-        let Value::Map(keys) = &platform.value.value else {
+        let Value::Map(keys) = platform.value.value() else {
             continue;
         };
         for key in keys {
-            if let Some(name) = key.key.value.as_str()
+            if let Some(name) = key.key.as_str()
                 && is_legacy_external_id_key(name)
             {
-                found.push((platform.key.value.to_string(), name.to_owned()));
+                found.push((platform.key.to_string(), name.to_owned()));
             }
         }
     }
@@ -569,7 +569,7 @@ mod tests {
             "configurations:\n  sentinel_one:\n    rule_id: 1\n    rule_id::prod: 2\n    status: X\n",
         )
         .unwrap();
-        let found = legacy_external_id_keys(document.root().unwrap());
+        let found = legacy_external_id_keys(document.root_node().unwrap());
         assert_eq!(
             found,
             vec![

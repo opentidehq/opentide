@@ -23,9 +23,9 @@
 //! The command (`opentide-cli`) reads and writes the files.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use crate::node::{self, Node, Value};
+use crate::node;
+use crate::tree::{Node, Value};
 use crate::vocab::{KeyKind, Vocabulary, quote};
 
 /// The separator of a scoped value: `Host::Process`.
@@ -282,7 +282,7 @@ pub struct Scalar {
 /// the end of the path gives its items.
 pub fn scalars(document: &node::Document, path: &[&str]) -> Vec<Scalar> {
     let mut found = Vec::new();
-    if let Some(root) = document.root() {
+    if let Some(root) = document.root_node() {
         let offsets = ByteOffsets::new(document.source());
         walk(root, path, document.source(), &offsets, &mut found);
     }
@@ -311,7 +311,7 @@ impl ByteOffsets {
 }
 
 fn walk(
-    node: &Arc<Node>,
+    node: Node<'_>,
     path: &[&str],
     source: &str,
     offsets: &ByteOffsets,
@@ -321,11 +321,11 @@ fn walk(
         emit(node, source, offsets, found);
         return;
     };
-    match &node.value {
+    match node.value() {
         Value::Map(entries) => {
             for entry in entries {
-                if entry.key.value.as_str() == Some(head) {
-                    walk(&entry.value, tail, source, offsets, found);
+                if entry.key.as_str() == Some(head) {
+                    walk(entry.value, tail, source, offsets, found);
                 }
             }
         }
@@ -338,8 +338,8 @@ fn walk(
     }
 }
 
-fn emit(node: &Arc<Node>, source: &str, offsets: &ByteOffsets, found: &mut Vec<Scalar>) {
-    match &node.value {
+fn emit(node: Node<'_>, source: &str, offsets: &ByteOffsets, found: &mut Vec<Scalar>) {
+    match node.value() {
         Value::Seq(items) => {
             for item in items {
                 emit(item, source, offsets, found);
@@ -347,19 +347,19 @@ fn emit(node: &Arc<Node>, source: &str, offsets: &ByteOffsets, found: &mut Vec<S
         }
         Value::Map(_) => {}
         value => {
-            let start = offsets.byte(node.start.index());
+            let start = offsets.byte(node.start().index());
             // A quoted value ends at its closing quote: the parser's end
             // runs on over a comment after it, which the rewrite would drop.
-            let end = node::scalar_end(source, start, offsets.byte(node.end.index()).max(start));
+            let end = node::scalar_end(source, start, offsets.byte(node.end().index()).max(start));
             let text = source.get(start..end).unwrap_or_default();
             // A string is its value; another scalar (`null`, `12`, an empty
             // value) is the text it is written as.
             let value = match value {
-                Value::Str(text) => text.clone(),
-                _ => text.trim().into(),
+                Value::Str(text) => text,
+                _ => text.trim(),
             };
             found.push(Scalar {
-                value: value.into(),
+                value: value.to_owned(),
                 start,
                 end,
             });
@@ -460,7 +460,7 @@ pub fn verify(original: &node::Document, updated: &str, plan: &Plan<'_>) -> Opti
     let paths: Vec<&[&str]> = plan.iter().map(|(path, _)| *path).collect();
     let blank = |document: &node::Document| {
         document
-            .root()
+            .root_node()
             .map(|root| without(root, &paths))
             .unwrap_or(serde_json::Value::Null)
     };
@@ -474,7 +474,7 @@ fn pairs(counts: &BTreeMap<String, usize>) -> String {
 }
 
 /// The document as JSON with the value at each of `paths` removed.
-fn without(root: &Node, paths: &[&[&str]]) -> serde_json::Value {
+fn without(root: Node<'_>, paths: &[&[&str]]) -> serde_json::Value {
     let mut value = crate::configuration::merge::to_json(root);
     for path in paths {
         strip(&mut value, path);

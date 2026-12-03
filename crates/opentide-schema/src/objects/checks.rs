@@ -20,8 +20,8 @@ use regex::Regex;
 
 use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::{Context, FromNode, messages};
-use crate::node::{Node, Value};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 /// The schema identifiers `metadata.schema` accepts, sorted: the object
 /// registry's revisions ([`crate::revisions::Revision::in_object_registry`],
@@ -69,7 +69,7 @@ impl Violation {
     }
 
     /// Reports it in `cx`, about `node`.
-    pub fn report(&self, node: &Node, cx: &mut Context) {
+    pub fn report(&self, node: Node<'_>, cx: &mut Context) {
         cx.error_coded(
             ErrorKind::InvalidValue(self.kind),
             self.message.clone(),
@@ -294,7 +294,7 @@ fn to_i8(value: i32) -> i8 {
 // ---------------------------------------------------------------------------
 
 /// `metadata.schema`: a string naming a registered revision.
-pub fn schema_identifier(node: &Node, cx: &mut Context) -> Option<String> {
+pub fn schema_identifier(node: Node<'_>, cx: &mut Context) -> Option<String> {
     let value = String::from_node(node, cx)?;
     match check_schema_identifier(&value) {
         Ok(()) => Some(value),
@@ -307,16 +307,16 @@ pub fn schema_identifier(node: &Node, cx: &mut Context) -> Option<String> {
 
 /// `metadata.created`: a string ([`String::from_node`]) that is a date or a
 /// datetime ([`check_instant`]), placed at the value (B1).
-pub fn created(node: &Node, cx: &mut Context) -> Option<String> {
+pub fn created(node: Node<'_>, cx: &mut Context) -> Option<String> {
     instant("metadata.created", node, cx)
 }
 
 /// `metadata.modified`, as [`created`].
-pub fn modified(node: &Node, cx: &mut Context) -> Option<String> {
+pub fn modified(node: Node<'_>, cx: &mut Context) -> Option<String> {
     instant("metadata.modified", node, cx)
 }
 
-fn instant(field: &str, node: &Node, cx: &mut Context) -> Option<String> {
+fn instant(field: &str, node: Node<'_>, cx: &mut Context) -> Option<String> {
     let value = String::from_node(node, cx)?;
     match check_instant(field, &value) {
         Ok(()) => Some(value),
@@ -331,8 +331,8 @@ fn instant(field: &str, node: &Node, cx: &mut Context) -> Option<String> {
 /// one is `None`; what is left must be a date or a datetime. Any other value
 /// (a number, a list, a mapping) is an `invalid_value` with the shape message,
 /// [`REVIEWED_SHAPE`].
-pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    let text = match &node.value {
+pub fn reviewed(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    let text = match node.value() {
         Value::Null => return Some(None),
         Value::Str(text) => text.trim(),
         _ => {
@@ -355,8 +355,8 @@ pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
 /// `ThreatBody.impact` and `.leverage` (after
 /// [`crate::from_node::require_vocab_list`]): a list of strings, each one
 /// vocabulary name, at least one.
-pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
-    let Value::Seq(items) = &node.value else {
+pub fn vocab_names(node: Node<'_>, cx: &mut Context) -> Option<Vec<String>> {
+    let Value::Seq(items) = node.value() else {
         cx.error(
             ErrorKind::InvalidType(ExpectedType::List),
             messages::LIST_TYPE,
@@ -404,8 +404,11 @@ pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
 /// float, never truncated; a boolean; an integer wider than i64), at the
 /// key's `[key]` (`public-reference-keys` in
 /// tests/oracle/objects_cases.toml).
-pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMap<i64, String>>> {
-    let entries = match &node.value {
+pub fn public_references(
+    node: Node<'_>,
+    cx: &mut Context,
+) -> Option<Option<BTreeMap<i64, String>>> {
+    let entries = match node.value() {
         Value::Null => return Some(None),
         Value::Map(entries) => entries,
         _ => {
@@ -423,15 +426,15 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
         if !cx.tick() {
             return None;
         }
-        let key = entry.key.value.to_string();
+        let key = entry.key.to_string();
         cx.at_key(&key, |cx| {
-            let number = cx.at_key("[key]", |cx| match &entry.key.value {
-                Value::Int(number) => Some(*number),
+            let number = cx.at_key("[key]", |cx| match entry.key.value() {
+                Value::Int(number) => Some(number),
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
                         ErrorKind::InvalidType(ExpectedType::IntegerText),
                         messages::INT_TEXT,
-                        &entry.key,
+                        entry.key,
                     );
                     None
                 }),
@@ -439,12 +442,12 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                     cx.error(
                         ErrorKind::InvalidType(ExpectedType::Integer),
                         messages::INT_TYPE,
-                        &entry.key,
+                        entry.key,
                     );
                     None
                 }
             });
-            let url = String::from_node(&entry.value, cx);
+            let url = String::from_node(entry.value, cx);
             match (number, url) {
                 (Some(number), Some(url)) => {
                     references.insert(number, url);

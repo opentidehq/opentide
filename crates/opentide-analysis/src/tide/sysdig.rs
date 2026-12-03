@@ -14,16 +14,16 @@
 //! Sysdig resolves against a tenant list of that name, not this one: the
 //! rule loads, so it is an advisory, reported on the item.
 
-use opentide_core::node::Node;
+use opentide_core::tree::Node;
 use opentide_core::{Diagnostic, codes};
 
 use crate::tide::yaml::YamlNode;
 
 const BLOCK: [&str; 2] = ["configurations", "sysdig"];
 
-fn text_of(v: &Node) -> String {
+fn text_of(v: Node<'_>) -> String {
     if v.is_null() {
-        return v.text.as_deref().unwrap_or("null").to_owned();
+        return v.text().unwrap_or("null").to_owned();
     }
     v.scalar_text().unwrap_or_default()
 }
@@ -32,7 +32,7 @@ fn text_of(v: &Node) -> String {
 /// list's own name. A list naming a *later* list is fine: Falco's
 /// `resolve_list` runs over the condition for every list in order, so the
 /// later list still expands.
-pub(crate) fn list_self_references(source: &str, block: &Node) -> Vec<Diagnostic> {
+pub(crate) fn list_self_references(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(entries) = block.get("lists").and_then(|l| l.as_sequence()) else {
         return out;
@@ -78,7 +78,12 @@ mod tests {
     fn found(block: &str) -> Vec<(String, String)> {
         let source = format!("configurations:\n  sysdig:\n{block}");
         let object = crate::tide::yaml::parse(&source).unwrap();
-        let block = object.get("configurations").unwrap().get("sysdig").unwrap();
+        let block = object
+            .node()
+            .get("configurations")
+            .unwrap()
+            .get("sysdig")
+            .unwrap();
         list_self_references(&source, block)
             .into_iter()
             .map(|d| (d.code, d.field_path.unwrap_or_default().join(".")))

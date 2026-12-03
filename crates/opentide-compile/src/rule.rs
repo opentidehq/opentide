@@ -15,7 +15,7 @@ pub struct Rule {
     /// (Falco reads list items and exception values as text). A rule for a
     /// tenant ([`crate::modifiers::rule_for_tenant`]) holds the platform
     /// block's modified keys here as it does in `data`.
-    pub node: std::sync::Arc<opentide_schema::node::Node>,
+    pub node: opentide_schema::tree::NodeRef,
     /// `metadata.uuid`, in its canonical form ([`canonical_uuid`]).
     pub uuid: String,
     /// `name`; empty when it is unset or not a string.
@@ -26,7 +26,7 @@ pub struct Rule {
 
 impl Rule {
     /// The rule `root` holds.
-    pub fn new(root: &opentide_schema::node::Node, file: Option<String>) -> Self {
+    pub fn new(root: opentide_schema::tree::Node<'_>, file: Option<String>) -> Self {
         let data = Json::from_node(root);
         let uuid = data
             .get("metadata")
@@ -43,7 +43,7 @@ impl Rule {
             .to_owned();
         Self {
             data,
-            node: std::sync::Arc::new(root.clone()),
+            node: root.to_ref(),
             uuid,
             name,
             file,

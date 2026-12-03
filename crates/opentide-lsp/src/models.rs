@@ -14,7 +14,7 @@
 use opentide_analysis::{Catalog, ConfigurationSchemas};
 use opentide_schema::generate::catalog::{dump, fields_catalog};
 use opentide_schema::generate::schema::Sources;
-use opentide_schema::node::Node;
+use opentide_schema::tree::NodeRef;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{Configuration, Workspace};
 use std::sync::{Arc, OnceLock};
@@ -40,24 +40,24 @@ pub(crate) fn configuration_schemas() -> &'static ConfigurationSchemas {
 /// models generate reads them (a test holds it), so the catalogs are
 /// generated without them, as the engine's bundled ones are: an object added
 /// or renamed never generates them again.
-fn sources(config: &Node) -> Sources {
+fn sources(config: &NodeRef) -> Sources {
     let mut vocabularies = Vocabularies::bundled();
     for vocabulary in opentide_workspace::vocabularies::object_vocabularies(
         &opentide_workspace::Index::default(),
-        config,
+        config.node(),
     ) {
         vocabularies.insert(vocabulary);
     }
     Sources {
-        config: Arc::new(config.clone()),
+        config: config.clone(),
         vocabularies: Arc::new(vocabularies),
     }
 }
 
 /// The bundled configuration, resolved: what a workspace with no
 /// configuration of its own resolves to.
-fn bundled_configuration() -> &'static Node {
-    static BUNDLED: OnceLock<Node> = OnceLock::new();
+fn bundled_configuration() -> &'static NodeRef {
+    static BUNDLED: OnceLock<NodeRef> = OnceLock::new();
     BUNDLED.get_or_init(|| {
         use opentide_schema::configuration::resolve::{Instance, resolve};
         resolve(&Instance {
@@ -67,7 +67,7 @@ fn bundled_configuration() -> &'static Node {
         .map(|resolved| resolved.tree)
         // The bundled configuration resolves (its tests say so); without it,
         // the catalogs are generated from no configuration at all.
-        .unwrap_or_else(|_| Node::null_at(opentide_schema::node::Mark::default()))
+        .unwrap_or_else(|_| NodeRef::null_at(opentide_schema::node::Mark::default()))
     })
 }
 
@@ -302,7 +302,7 @@ mod tests {
         .expect("the corpus opens");
         let config = &workspace.configuration().resolved.tree;
         let objects =
-            opentide_workspace::vocabularies::object_vocabularies(workspace.index(), config);
+            opentide_workspace::vocabularies::object_vocabularies(workspace.index(), config.node());
         assert!(objects.iter().all(|v| !v.entries.is_empty()), "{objects:?}");
         let mut with_objects = sources(config);
         let mut vocabularies = (*with_objects.vocabularies).clone();
