@@ -200,13 +200,13 @@ impl Settings {
     }
 }
 
-/// The templates folder (`[paths.paths.opentide] templates`, `.opentide/templates/`
+/// The templates folder (`[paths.opentide] templates`, `.opentide/templates/`
 /// by default), relative to the workspace.
 pub fn templates_dir(config: Node<'_>) -> String {
     Settings::of(config).templates_dir
 }
 
-/// The schemas folder (`[paths.paths.opentide] schemas`, `.opentide/schemas/` by
+/// The schemas folder (`[paths.opentide] schemas`, `.opentide/schemas/` by
 /// default), relative to the workspace.
 pub fn schemas_dir(config: Node<'_>) -> String {
     Settings::of(config).schemas_dir

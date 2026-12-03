@@ -922,6 +922,7 @@ system = "splunk"
 name = "SecurityEvent"
 description = "Windows events"
 system = "sentinel"
+tenants = ["prod"]
 assets = ["dc"]
 "#;
     let offer = logsources(parse(config).unwrap().node()).unwrap();
@@ -931,20 +932,33 @@ assets = ["dc"]
             "Syslog",
             "SecurityEvent",
             "splunk::Syslog",
-            "sentinel::SecurityEvent"
+            "sentinel::SecurityEvent",
+            "sentinel::prod::SecurityEvent",
         ]
     );
+    // A source without tenants or assets: its name, system and description.
     assert_eq!(
         offer.markdown[0],
         "### Syslog\n**System**: splunk\n**Description**: Unix logs\n\n"
     );
+    // Its tenants, and the asset it names (not the other) with its details.
+    let parts: Vec<&str> = offer.markdown[1].split("\n\n").collect();
     assert_eq!(
-        offer.markdown[1],
-        "### SecurityEvent\n**System**: sentinel\n**Description**: Windows events\n\n\
-         ### Associated Assets:\n\n- **dc**\n  - _Criticality_: High\n  - _Description_: \
-         Domain controllers\n  - _Custom Details_:\n    - owner: it\n"
+        parts[..3],
+        [
+            "### SecurityEvent\n**System**: sentinel\n**Description**: Windows events",
+            "**Tenants**: prod",
+            "### Associated Assets:",
+        ]
     );
+    assert_eq!(
+        parts[3],
+        "- **dc**\n  - _Criticality_: High\n  - _Description_: Domain controllers\n  \
+         - _Custom Details_:\n    - owner: it\n"
+    );
+    // Each qualified name is described as its bare one.
     assert_eq!(offer.markdown[3], offer.markdown[1]);
+    assert_eq!(offer.markdown[4], offer.markdown[1]);
     assert!(logsources(parse("").unwrap().node()).is_none());
 }
 
@@ -994,15 +1008,23 @@ fn a_dropdown_shows_each_part_it_has_and_its_stages_by_name() {
     let vocabulary = staged();
     let entry = &vocabulary.entries["W"];
     let stages = ["S1".to_owned(), "S2".to_owned()];
+    let text = dropdown(&vocabulary, entry, &stages);
+    let stage_one = format!("**Stage One**: _{}_", "a".repeat(300));
+    let stage_two = format!("**Stage Two**: _{}..._", "b".repeat(300));
+    let parts: Vec<&str> = text.trim_end().split("\n\n").collect();
     assert_eq!(
-        dropdown(&vocabulary, entry, &stages),
-        format!(
-            "### W\n\n**Identifier**: `W`\n\n_Vocabulary_ : `Objectives`\n\n**Priority**: P1\n\n\
-             **Stage One**: _{}_\n\n**Stage Two**: _{}..._\n\nhttps://example.com/w\n\n---\n\n\
-             Wins. Then more.\n",
-            "a".repeat(300),
-            "b".repeat(300),
-        )
+        parts,
+        [
+            "### W",
+            "**Identifier**: `W`",
+            "_Vocabulary_ : `Objectives`",
+            "**Priority**: P1",
+            &stage_one,
+            &stage_two,
+            "https://example.com/w",
+            "---",
+            "Wins. Then more.",
+        ]
     );
     let unknown = dropdown(&vocabulary, entry, &["S9".to_owned()]);
     assert!(

@@ -570,7 +570,8 @@ fn object_under(levels: usize) -> Value {
 
 #[test]
 fn an_object_is_found_through_eight_levels_of_unions_and_no_more() {
-    // #1614: the search stops below depth 8.
+    // #1614: the search stops below depth 8. The field is at depth 0, so
+    // the object under 8 unions is at depth 8.
     let root = json!({});
     assert!(object_of(&root, &object_under(8)).is_some());
     assert!(object_of(&root, &object_under(9)).is_none());
@@ -589,6 +590,8 @@ fn string_under(levels: usize) -> Value {
 #[test]
 fn unions_are_flattened_eight_levels_deep_and_no_more() {
     // #1614: a union nested deeper than that is kept as one alternative.
+    // The field's own branches are at depth 0, so under 9 unions the string
+    // is reached at depth 8, and under 10 the union there is kept.
     let root = json!({});
     for (levels, flattened) in [(9, true), (10, false)] {
         let node = string_under(levels);

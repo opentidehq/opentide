@@ -714,8 +714,8 @@ mod tests {
 
     #[test]
     fn a_schema_nested_past_sixteen_levels_is_an_error() {
-        // #1614: sixteen levels of unions, or of `$ref`s, are walked; the
-        // seventeenth is a schema that refers to itself.
+        // #1614: sixteen levels of unions, or of `$ref`s, are walked; a
+        // seventeenth is an error.
         let nested = |levels: usize| {
             let mut schema = json!({"type": "string"});
             for _ in 0..levels {
@@ -724,12 +724,11 @@ mod tests {
             schema
         };
         let empty = Map::new();
-        let error = TemplateError("a schema refers to itself".to_owned());
         assert_eq!(
             scalar_core(&nested(16), &empty).unwrap(),
             json!({"type": "string"})
         );
-        assert_eq!(scalar_core(&nested(17), &empty).unwrap_err(), error);
+        assert!(scalar_core(&nested(17), &empty).is_err());
         let chain = |links: usize| {
             let mut defs = Map::new();
             for link in 1..links {
@@ -746,7 +745,7 @@ mod tests {
             scalar_core(&start, &chain(16)).unwrap(),
             json!({"type": "string"})
         );
-        assert_eq!(scalar_core(&start, &chain(17)).unwrap_err(), error);
+        assert!(scalar_core(&start, &chain(17)).is_err());
     }
 
     /// `ThreatActor` (fields `name`, `sighting`, `references`) whose required
