@@ -973,3 +973,152 @@ fn a_signature_that_is_a_yaml_alias_is_found_with_its_anchor() {
     );
     assert!(checks::signature_aliases(harfanglab.node()).is_empty());
 }
+
+#[test]
+fn deploy_reads_each_relation_severity_and_kind() {
+    // #1614: what deploy sends (the connector's payload), held here.
+    let criterion = |value: Json| -> BitdefenderCriterion {
+        let mut row = json!({"field": "Process.Name"});
+        for (key, item) in value.as_object().unwrap() {
+            row[key] = item.clone();
+        }
+        serde_json::from_value(row).unwrap()
+    };
+    assert_eq!(
+        criterion(json!({"is": "x.exe"})).relation(),
+        Some(("is", json!("x.exe")))
+    );
+    assert_eq!(
+        criterion(json!({"is": 4})).relation(),
+        Some(("is", json!(4)))
+    );
+    assert_eq!(
+        criterion(json!({"contains": "*.exe"})).relation(),
+        Some(("contains", json!("*.exe")))
+    );
+    assert_eq!(
+        criterion(json!({"any": ["a", 2]})).relation(),
+        Some(("any", json!(["a", 2])))
+    );
+    assert_eq!(criterion(json!({})).relation(), None);
+    assert_eq!(CriterionValue::Text("a".to_owned()).to_json(), json!("a"));
+    assert_eq!(CriterionValue::Int(7).to_json(), json!(7));
+    assert_eq!(
+        [Severity::Low, Severity::Medium, Severity::High].map(Severity::level),
+        [1, 2, 3]
+    );
+    assert_eq!(Kind::Detection.name(), "detection");
+    assert_eq!(Kind::Yara.name(), "yara");
+    assert_eq!(Kind::Detection.subtype(), 0);
+    assert_eq!(Kind::Yara.subtype(), 1);
+}
+
+#[test]
+fn null_actions_are_unset_and_garde_refuses_what_the_reader_refuses() {
+    // #1614: `null` is an unset action, and an in-memory action of `false`
+    // or an empty criteria list fails garde as the reader fails it.
+    let read = valid(&block(&json!({
+        "detection": detection("file", &json!([{"field": "File.Name", "is": "a"}])),
+        "actions": {"isolate": null, "quarantine": null, "kill_process": null}
+    })));
+    let actions = read.actions.clone().unwrap();
+    assert_eq!(
+        (&actions.isolate, &actions.quarantine, &actions.kill_process),
+        (&None, &None, &None)
+    );
+    let pins = crate::Pins::default();
+    let refused = |actions: &BitdefenderActions| {
+        garde::Validate::validate_with(actions, &pins)
+            .unwrap_err()
+            .to_string()
+    };
+    let mut off = actions.clone();
+    off.isolate = Some(false);
+    assert!(refused(&off).contains("expected true"), "{}", refused(&off));
+    let mut off = actions.clone();
+    off.quarantine = Some(ProcessAction::On(false));
+    assert!(refused(&off).contains("expected true"), "{}", refused(&off));
+    let mut on = actions;
+    on.isolate = Some(true);
+    on.quarantine = Some(ProcessAction::On(true));
+    assert!(garde::Validate::validate_with(&on, &pins).is_ok());
+    let mut empty = read.detection.unwrap();
+    assert!(garde::Validate::validate_with(&empty, &pins).is_ok());
+    empty.criteria.clear();
+    assert!(garde::Validate::validate_with(&empty, &pins).is_err());
+}
+
+#[test]
+fn the_check_helpers_read_their_shapes() {
+    // #1614: a criterion needs a string `field`; targets take one non-empty
+    // list; a finding's path is its keys; the codes are the findings'.
+    let node = |value: &Json| json_node(value);
+    assert!(checks::criterion_shape_ok(
+        node(&json!({"field": "Process.Name", "is": "x"})).node()
+    ));
+    assert!(!checks::criterion_shape_ok(
+        node(&json!({"is": "x"})).node()
+    ));
+    assert!(!checks::criterion_shape_ok(
+        node(&json!({"field": 1, "is": "x"})).node()
+    ));
+    assert!(checks::targets_shape_ok_json(
+        &json!({"endpoint_tags": ["tier0"]})
+    ));
+    assert!(!checks::targets_shape_ok_json(
+        &json!({"endpoint_tags": []})
+    ));
+    let raw = block(&json!({"detection": process(), "severity": "Urgent"}));
+    let found = block_findings(node(&raw).node());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].field_path(), path(&["severity"]));
+    assert_eq!(
+        block_codes(node(&raw).node()),
+        BTreeSet::from([found[0].code])
+    );
+    assert!(block_codes(node(&block(&json!({"detection": process()}))).node()).is_empty());
+}
+
+#[test]
+fn unknown_fields_are_warnings_on_open_detection_targets_only() {
+    // #1614: a closed target's unknown field is an error, not a warning; a
+    // target the catalogue does not list, a malformed criterion and the
+    // alert field are no warning.
+    let paths = |detection: &Json| checks::unknown_field_paths(json_node(detection).node());
+    let unknown = json!([{"field": "Email.Nonexistent", "is": "x"}]);
+    assert_eq!(paths(&detection("email", &unknown)), [0]);
+    assert!(paths(&detection("process", &unknown)).is_empty());
+    assert!(paths(&detection("nonsense", &unknown)).is_empty());
+    let mixed = json!([
+        {"field": "Email.Nonexistent", "is": ["x"]},
+        {"field": "detection", "is": "x"},
+        {"field": "Email.Nonexistent", "is": "x"},
+    ]);
+    assert_eq!(paths(&detection("email", &mixed)), [2]);
+}
+
+#[test]
+fn the_operation_rules_apply_by_sensor_and_requirement() {
+    // #1614: on an EDR target the XDR rule refusing an alert beside an
+    // operation does not apply; on an XDR target that requires neither, a
+    // rule with no alert and no operation passes.
+    let edr = block(&json!({"detection": {
+        "target": "file",
+        "criteria": [{"field": "File.Operation", "is": "rename"}],
+        "alert": "a",
+    }}));
+    assert!(
+        !codes(&edr).contains(checks::CRITERIA_COMBINATION),
+        "{:?}",
+        codes(&edr)
+    );
+    let plain = block(&json!({"detection": detection(
+        "user connection",
+        &json!([{"field": "UserLogin.Name", "is": "admin"}])
+    )}));
+    assert!(
+        !codes(&plain).contains(checks::CRITERIA_COMBINATION),
+        "{:?}",
+        codes(&plain)
+    );
+}

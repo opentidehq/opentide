@@ -290,6 +290,42 @@ mod tests {
     }
 
     #[test]
+    fn each_relation_s_own_values_are_read() {
+        // #1614: a full hive is advised on Registry.Key only; a list under
+        // `is` is not read as values; a criterion with no field is still
+        // read; `contains` alone asks for a wildcard.
+        let hive = "HKEY_LOCAL_MACHINE\\Software";
+        assert!(
+            codes(&rule(
+                &json!([{"field": "Registry.Value", "is": hive}]),
+                None,
+                None
+            ))
+            .is_empty()
+        );
+        assert!(
+            codes(&rule(
+                &json!([{"field": "Registry.Key", "is": [hive]}]),
+                None,
+                None
+            ))
+            .is_empty()
+        );
+        assert_eq!(
+            codes(&rule(&json!([{"contains": "Run"}]), None, None)),
+            [CONTAINS_NO_WILDCARD]
+        );
+        assert!(
+            codes(&rule(
+                &json!([{"field": "Registry.Value", "is": "Run"}]),
+                None,
+                None
+            ))
+            .is_empty()
+        );
+    }
+
+    #[test]
     fn a_collapsed_severity_is_an_advisory_on_the_block() {
         for (alert_severity, severity, expected) in [
             ("Critical", None, vec![SEVERITY_COLLAPSED]),

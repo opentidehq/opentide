@@ -179,6 +179,9 @@ mod tests {
             "0 * * 1-x * ?",
             "0 * * ? * FOO",
             "0 * * 1L * ?",
+            // #1614: `L-n` takes one or two digits.
+            "0 15 10 L-123 * ?",
+            "0 15 10 L-x * ?",
         ] {
             assert!(!cron_ok(bad), "{bad}");
         }
@@ -189,7 +192,9 @@ mod tests {
         for good in ["UTC", "Europe/Paris", "America/Argentina/Buenos_Aires"] {
             assert!(timezone_ok(good), "{good}");
         }
-        for bad in ["", " ", "Mars/Olympus", "europe/paris", " UTC"] {
+        // #1614: the list's comment lines are no zone names.
+        let comment = "# IANA time zone names (zones and links), one per line.";
+        for bad in ["", " ", "Mars/Olympus", "europe/paris", " UTC", comment] {
             assert!(!timezone_ok(bad), "{bad}");
         }
     }

@@ -1017,3 +1017,79 @@ fn name_findings_look_at_each_rule_a_bounded_number_of_times() {
         "{small} steps for 500 rules, {large} for 2,000"
     );
 }
+
+#[test]
+fn a_value_list_takes_numbers() {
+    // #1614: `in` and `not_in` take strings and numbers, not booleans.
+    for value in [json!([1, 2.5, "a"]), json!([443])] {
+        let keys = json!({"sequences": threshold(&json!({
+            "function": "value", "field": "dest_port", "operator": "in", "value": value
+        }))});
+        assert!(codes(&keys).is_empty(), "{value}");
+    }
+    let keys = json!({"sequences": threshold(&json!({
+        "function": "value", "field": "dest_port", "operator": "in", "value": [true]
+    }))});
+    assert_eq!(codes(&keys), BTreeSet::from(["exabeam_threshold_value"]));
+}
+
+#[test]
+fn context_table_edges() {
+    // #1614: a quote with nothing, one character or a blank before it, a
+    // word that ends in `in`, and a string left open.
+    for (query, found) in [
+        ("\"x\"", false),
+        ("  \"x\"", false),
+        ("n \"x\"", false),
+        ("in", false),
+        ("field ix \"T\"", false),
+        ("field an \"T\"", false),
+        ("xIN \"T\"", false),
+        ("_in \"T\"", false),
+        ("-IN \"T\"", false),
+        (" IN\t\"T\"", true),
+        ("(IN \"T\")", true),
+        ("user IN \"open", true),
+        ("message:\"open", false),
+    ] {
+        assert_eq!(uses_context_table(query), found, "{query}");
+    }
+}
+
+#[test]
+fn ordered_sequences_add_their_steps_and_day_windows() {
+    // #1614: three any-match sequences need 1 + 1 + 1 minutes and 2 between;
+    // a correlation window in days is minutes times 1440.
+    let rule = |within: &str| {
+        rule_node(&rule_with(
+            "r",
+            &json!({
+                "sequences": [{"query": "a"}, {"query": "b"}, {"query": "c"}],
+                "correlation": {"within": within},
+            }),
+        ))
+    };
+    let found = advisories(rule("5m").node());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains("the 5 minutes"),
+        "{}",
+        found[0].message
+    );
+    assert!(advisories(rule("6m").node()).is_empty());
+    assert!(advisories(rule("1d").node()).is_empty());
+    let long = rule_node(&rule_with(
+        "r",
+        &json!({
+            "sequences": [{"query": "a"}, {"query": "b", "threshold": {"within": "1d"}}],
+            "correlation": {"within": "1d"},
+        }),
+    ));
+    let found = advisories(long.node());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].message.contains("the 1442 minutes"),
+        "{}",
+        found[0].message
+    );
+}

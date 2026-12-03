@@ -757,6 +757,92 @@ mod tests {
     }
 
     #[test]
+    fn blank_spaces_comments_strings_and_regexps_as_libyara_reads_them() {
+        // #1614: each form, its escapes and where it ends, byte for byte.
+        for (text, blanked) in [
+            ("a \"b\\\"c\" d", "a \"    \" d"),
+            ("x /a\\/b/ y", "x /    / y"),
+            ("ab // c\nd", "ab     \nd"),
+            ("a /* x\ny */ b", "a     \n     b"),
+            ("a /* x", "a     "),
+            ("\"ab\ncd\"", "\"  \ncd\""),
+            ("x /ab\nc", "x /  \nc"),
+            ("a /", "a /"),
+            ("\"a\\", "\"  "),
+            ("s \"é\" t", "s \"  \" t"),
+            ("/* a */\"b\"//c", "       \" \"   "),
+            ("rule a { condition: true }", "rule a { condition: true }"),
+        ] {
+            assert_eq!(blank(text), blanked, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn keywords_start_only_after_a_non_word_character() {
+        // #1614: `rule` inside `$rule`, `my_rule`, `#rule`, `@rule` and
+        // `!rule` is no rule; after a space, a brace or nothing it is.
+        for text in [
+            "$rule", "my_rule", "#rule", "@rule", "!rule", "xrule", "1rule",
+        ] {
+            assert!(!starts_word(text, text.len() - 4), "{text}");
+        }
+        for text in ["rule", " rule", "{rule", "\nrule"] {
+            assert!(starts_word(text, text.len() - 4), "{text}");
+        }
+        assert!(!starts_word("é", 1));
+    }
+
+    #[test]
+    fn the_context_value_runs_to_its_closing_quote() {
+        // #1614: an escaped quote is in the value; an unclosed one ends at
+        // the line.
+        let escaped = advisories("rule a { meta: context = \"di\\\"sk\" condition: true }");
+        assert_eq!(escaped.len(), 1, "{escaped:?}");
+        assert!(
+            escaped[0]
+                .message
+                .starts_with("YARA rule \"a\" sets meta context \"di"),
+            "{}",
+            escaped[0].message
+        );
+        assert!(
+            escaped[0].message.contains("sk\";"),
+            "{}",
+            escaped[0].message
+        );
+        let unclosed = advisories("rule b { meta: context = \"disk\n condition: true }");
+        assert_eq!(unclosed.len(), 1, "{unclosed:?}");
+        assert!(
+            unclosed[0].message.contains("context \"disk\";"),
+            "{}",
+            unclosed[0].message
+        );
+        assert!(advisories("rule c { meta: context = \"file.pe\" condition: true }").is_empty());
+    }
+
+    #[test]
+    fn the_decomposed_context_is_read_as_deploy_writes_it() {
+        // #1614: an empty list, a list deploy turns into an accepted value,
+        // one it turns into a refused one, and values it does not read.
+        let advisory = |yaml: &str, os: Option<&str>| {
+            let document = crate::node::load(yaml).unwrap();
+            decomposed_advisory(document.root_node().unwrap(), os)
+        };
+        let (code, message) = advisory("[]", None).unwrap();
+        assert_eq!(code, "yara_meta_missing");
+        assert!(message.starts_with("meta.context is empty"), "{message}");
+        assert_eq!(advisory("[file, memory]", Some("Windows")), None);
+        let (code, message) = advisory("[disk]", Some("Windows")).unwrap();
+        assert_eq!(code, "harfanglab_yara_context");
+        assert!(
+            message.starts_with("meta.context deploys as context \"disk\"; HarfangLab expects "),
+            "{message}"
+        );
+        assert_eq!(advisory("file", None), None);
+        assert_eq!(advisory("[file, 1]", None), None);
+    }
+
+    #[test]
     fn multi_byte_text_around_the_context_is_read_whole() {
         // #1946: comments, strings and values with multi-byte characters
         // never put an offset inside a character.

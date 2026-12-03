@@ -263,6 +263,8 @@ mod tests {
             ["m3"]
         );
         assert_eq!(check_position_names("fd.name exists and m4"), ["m4"]);
+        // #1614: after a field, only an operator word starts a value.
+        assert_eq!(check_position_names("evt.is_open_read and m10"), ["m10"]);
         assert_eq!(
             check_position_names("proc.name startswith oneof (a) or m5"),
             ["m5"]

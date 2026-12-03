@@ -571,3 +571,19 @@ fn a_garde_validation_reports_the_first_finding() {
     let model = DatadogConfig::from_node(node.node(), &mut cx).unwrap();
     assert!(garde::Validate::validate_with(&model, &Pins::default()).is_ok());
 }
+
+/// #1614: the rule's block advisories gather each platform's, Datadog's here.
+#[test]
+fn block_advisories_carry_each_platform_s_own() {
+    let rule = json!({"configurations": {"datadog": block(&json!({
+        "queries": [{"query": "a"}, {"query": "b"}, {"query": "c"}],
+        "cases": [{"condition": "a > 1 || b > 1 && c > 1"}],
+    }))}});
+    let found = crate::objects::platform::block_advisories(json_node(&rule).node(), &[]);
+    let codes: Vec<&str> = found.iter().map(|advisory| advisory.code).collect();
+    assert_eq!(codes, [CONDITION_MIXED]);
+    assert_eq!(
+        found[0].field_path,
+        at(&["configurations", "datadog", "cases", "0", "condition"])
+    );
+}
