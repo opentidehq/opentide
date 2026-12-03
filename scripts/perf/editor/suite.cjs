@@ -70,7 +70,8 @@ exports.run = async function run() {
   const original = fs.readFileSync(file, 'utf8');
   try {
     const t0 = performance.now();
-    const ext = vscode.extensions.getExtension('opentidehq.opentide');
+    // The Marketplace package's id, or the Open VSX package's (and the source tree's).
+    const ext = vscode.extensions.getExtension('opentide.opentide-vscode') ?? vscode.extensions.getExtension('opentidehq.opentide');
     await ext.activate();
     result.activate_ms = performance.now() - t0;
 
