@@ -46,6 +46,10 @@ use super::doctor_network as network;
 use super::generate::phase_outputs;
 use super::interrupt::watched;
 use super::result::{ExitCode, Status};
+use super::setup::files::{
+    EXTENSION_IDS, EXTENSION_NAMES, MARKETPLACE_EXTENSION_ID, OPEN_VSX_EXTENSION_ID,
+    is_extension_id,
+};
 use super::{Block, Report, placement};
 use crate::env::Env;
 use crate::envelope::Failure;
@@ -70,10 +74,71 @@ const MCP_OUTPUT_PATHS: [(&str, &str); 4] = [
 /// What `vscode_settings` suggests when the repository does not recommend the
 /// extension: install it (the recommended path), or have the repository
 /// recommend it to the team with `setup vscode`.
-const INSTALL_EXTENSION_FIX: &str = "code --install-extension opentidehq.opentide (or opentide setup vscode, to recommend it to the team)";
+const INSTALL_EXTENSION_FIX: &str = "code --install-extension opentide.opentide-vscode (or opentide setup vscode, to recommend it to the team)";
 
-/// The opentide VS Code extension.
-const EXTENSION_ID: &str = "opentidehq.opentide";
+/// What `vscode_settings` reports on a readable `.vscode/extensions.json`:
+/// whether it recommends the extension under both its ids, the Marketplace's
+/// for VS Code and Open VSX's for the other editors.
+fn extension_recommendation(recommended: &JsonValue) -> Check {
+    // The ids of the extension `key` lists.
+    let listed = |key: &str| -> Vec<&str> {
+        let items = recommended.get(key).and_then(JsonValue::as_array);
+        EXTENSION_IDS
+            .into_iter()
+            .filter(|id| items.is_some_and(|items| items.iter().any(|item| item == *id)))
+            .collect()
+    };
+    let recommends = listed("recommendations");
+    let unwanted = listed("unwantedRecommendations");
+    if recommends.len() == EXTENSION_IDS.len() {
+        Check::new(
+            "vscode_settings",
+            "pass",
+            format!(
+                ".vscode/extensions.json recommends the opentide extension ({})",
+                EXTENSION_IDS.join(", ")
+            ),
+        )
+    } else if let Some(id) = unwanted.first() {
+        Check::new(
+            "vscode_settings",
+            "skip",
+            format!(".vscode/extensions.json lists {id} under unwantedRecommendations"),
+        )
+    } else if recommends == [OPEN_VSX_EXTENSION_ID] {
+        // What earlier releases wrote: the Marketplace, VS Code's gallery,
+        // has no such id, so VS Code suggests nothing (#2567).
+        Check::new(
+            "vscode_settings",
+            "warn",
+            format!(
+                ".vscode/extensions.json recommends only {OPEN_VSX_EXTENSION_ID}, the Open VSX \
+                 id: VS Code does not suggest {MARKETPLACE_EXTENSION_ID}"
+            ),
+        )
+        .fix("opentide setup vscode")
+    } else if recommends == [MARKETPLACE_EXTENSION_ID] {
+        Check::new(
+            "vscode_settings",
+            "warn",
+            format!(
+                ".vscode/extensions.json recommends only {MARKETPLACE_EXTENSION_ID}, the \
+                 Marketplace id: VSCodium, Cursor and other Open VSX editors do not suggest \
+                 {OPEN_VSX_EXTENSION_ID}"
+            ),
+        )
+        .fix("opentide setup vscode")
+    } else {
+        Check::new(
+            "vscode_settings",
+            "warn",
+            format!(
+                ".vscode/extensions.json does not recommend the opentide extension ({EXTENSION_NAMES})"
+            ),
+        )
+        .fix(INSTALL_EXTENSION_FIX)
+    }
+}
 
 const OPENTIDE_DIR: &str = ".opentide";
 
@@ -1710,13 +1775,6 @@ impl Doctor<'_> {
         } else {
             None
         };
-        let listed = |key: &str| {
-            recommended
-                .as_ref()
-                .and_then(|value| value.get(key))
-                .and_then(JsonValue::as_array)
-                .is_some_and(|items| items.iter().any(|item| item == EXTENSION_ID))
-        };
         if data.is_none() {
             Check::new(
                 "vscode_settings",
@@ -1739,37 +1797,18 @@ impl Doctor<'_> {
             Check::new(
                 "vscode_settings",
                 "skip",
-                format!("No .vscode/extensions.json: VS Code does not suggest {EXTENSION_ID}"),
+                format!("No .vscode/extensions.json: VS Code does not suggest {MARKETPLACE_EXTENSION_ID}"),
             )
             .fix(INSTALL_EXTENSION_FIX)
-        } else if recommended.is_none() {
+        } else if let Some(recommended) = recommended {
+            extension_recommendation(&recommended)
+        } else {
             Check::new(
                 "vscode_settings",
                 "warn",
                 ".vscode/extensions.json is not valid JSON",
             )
             .fix("fix the file, then opentide setup vscode")
-        } else if listed("recommendations") {
-            Check::new(
-                "vscode_settings",
-                "pass",
-                format!(".vscode/extensions.json recommends {EXTENSION_ID}"),
-            )
-        } else if listed("unwantedRecommendations") {
-            Check::new(
-                "vscode_settings",
-                "skip",
-                format!(
-                    ".vscode/extensions.json lists {EXTENSION_ID} under unwantedRecommendations"
-                ),
-            )
-        } else {
-            Check::new(
-                "vscode_settings",
-                "warn",
-                format!(".vscode/extensions.json does not recommend {EXTENSION_ID}"),
-            )
-            .fix(INSTALL_EXTENSION_FIX)
         }
     }
 
@@ -1795,7 +1834,7 @@ impl Doctor<'_> {
                 .as_ref()
                 .and_then(|value| value.get("recommendations"))
                 .and_then(JsonValue::as_array)
-                .is_some_and(|items| items.iter().any(|item| item == EXTENSION_ID))
+                .is_some_and(|items| items.iter().any(is_extension_id))
     }
 
     /// The server of Claude Desktop's configuration that runs `opentide mcp
@@ -1866,7 +1905,7 @@ impl Doctor<'_> {
                 "mcp_config",
                 "pass",
                 format!(
-                    "VS Code: the opentide extension ({EXTENSION_ID}), which \
+                    "VS Code: the opentide extension ({EXTENSION_NAMES}), which \
                      .vscode/extensions.json recommends, provides the opentide MCP server"
                 ),
             );
@@ -1896,7 +1935,7 @@ impl Doctor<'_> {
         }
         if extension {
             configured.push_str(&format!(
-                "; the opentide extension ({EXTENSION_ID}) also provides the server to VS Code"
+                "; the opentide extension ({EXTENSION_NAMES}) also provides the server to VS Code"
             ));
         }
         let path = self.cx.env.search_path().unwrap_or_default().to_owned();
@@ -3077,7 +3116,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
         std::fs::write(
             dir.path().join(".vscode/extensions.json"),
-            "{\n  // ours\n  \"recommendations\": [\"opentidehq.opentide\",],\n}\n",
+            "{\n  // ours\n  \"recommendations\": [\"opentide.opentide-vscode\", \"opentidehq.opentide\",],\n}\n",
         )
         .unwrap();
         std::fs::write(
@@ -3095,6 +3134,46 @@ mod tests {
         assert!(mcp.2.contains("no-such-opentide is not on PATH"), "{mcp:?}");
         let git = found.iter().find(|(c, ..)| c == "git").unwrap();
         assert_eq!(git.1, "warn");
+    }
+
+    #[test]
+    fn extensions_json_needs_both_ids_of_the_extension() {
+        let check = |text: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
+            std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+            std::fs::write(dir.path().join(".vscode/extensions.json"), text).unwrap();
+            let env = Env::from_pairs(Vec::<(String, String)>::new());
+            let found = checks(&run(DoctorMode::Offline, &context(&env, dir.path())));
+            found
+                .into_iter()
+                .find(|(c, ..)| c == "vscode_settings")
+                .unwrap()
+        };
+        // The Open VSX id alone: VS Code's Marketplace has no such extension
+        // and suggests nothing (#2567).
+        let open_vsx = check(r#"{"recommendations": ["opentidehq.opentide"]}"#);
+        assert_eq!(open_vsx.1, "warn", "{open_vsx:?}");
+        assert!(
+            open_vsx
+                .2
+                .contains("VS Code does not suggest opentide.opentide-vscode"),
+            "{open_vsx:?}"
+        );
+        let marketplace = check(r#"{"recommendations": ["opentide.opentide-vscode"]}"#);
+        assert_eq!(marketplace.1, "warn", "{marketplace:?}");
+        assert!(
+            marketplace.2.contains("do not suggest opentidehq.opentide"),
+            "{marketplace:?}"
+        );
+        let both =
+            check(r#"{"recommendations": ["opentidehq.opentide", "opentide.opentide-vscode"]}"#);
+        assert_eq!(both.1, "pass", "{both:?}");
+        let unwanted = check(r#"{"unwantedRecommendations": ["opentide.opentide-vscode"]}"#);
+        assert_eq!(unwanted.1, "skip", "{unwanted:?}");
+        let neither = check(r#"{"recommendations": ["a.b"]}"#);
+        assert_eq!(neither.1, "warn", "{neither:?}");
+        assert!(neither.2.contains(EXTENSION_NAMES), "{neither:?}");
     }
 
     #[test]

@@ -21,7 +21,7 @@ use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Workspace;
 
 use super::Context;
-use super::files::{self, EXTENSION_ID, EXTENSION_MCP_NOTE, StepResult, strings};
+use super::files::{self, EXTENSION_IDS, EXTENSION_MCP_NOTE, StepResult, strings};
 use super::jsonc::{self, MergeError};
 use super::stage::Stage;
 use crate::json::{Json, Object};
@@ -30,8 +30,8 @@ use crate::mode::Mode;
 /// What every run says first: the extension is the recommended path, and
 /// this command an alternative to it. The command is not deprecated.
 pub const RECOMMENDATION: &str = "The recommended way to use opentide in VS Code is the opentide \
-     extension (opentidehq.opentide, also on Open VSX), which bundles opentide: \
-     code --install-extension opentidehq.opentide";
+     extension, which bundles opentide: code --install-extension opentide.opentide-vscode \
+     (opentidehq.opentide on Open VSX, for VSCodium, Cursor and other editors)";
 
 /// `.opentide/` in a workspace.
 const OPENTIDE_DIR: &str = files::OPENTIDE_DIR;
@@ -333,8 +333,12 @@ fn with_member(mut members: Object, key: &str, value: Json) -> Json {
     Json::Object(members)
 }
 
-/// Writes or merges `.vscode/extensions.json` recommending the extension;
-/// its path when written.
+/// Writes or merges `.vscode/extensions.json` recommending the extension by
+/// both its ids, the Marketplace's for VS Code and Open VSX's for the other
+/// editors; its path when written. An id already recommended stays where it
+/// is, and the other is added after the file's recommendations; nothing is
+/// added when either id is under `unwantedRecommendations`, the team's no to
+/// the extension.
 fn write_extensions(
     stage: &mut Stage,
     root: &Path,
@@ -344,12 +348,12 @@ fn write_extensions(
     let dir = root.join(".vscode");
     stage.mkdir(&dir);
     let path = dir.join("extensions.json");
-    let advice =
-        format!("Add {EXTENSION_ID} to its recommendations by hand, or re-run with --no-merge.");
-    let fresh = Json::object([(
-        "recommendations",
-        Json::Array(vec![Json::str(EXTENSION_ID)]),
-    )]);
+    let advice = format!(
+        "Add {} to its recommendations by hand, or re-run with --no-merge.",
+        EXTENSION_IDS.join(" and ")
+    );
+    let ids: Vec<Json> = EXTENSION_IDS.iter().map(|id| Json::str(*id)).collect();
+    let fresh = Json::object([("recommendations", Json::Array(ids.clone()))]);
     let exists = stage.is_file(&path);
     if !(merge && exists) {
         let newline = if exists {
@@ -381,11 +385,14 @@ fn write_extensions(
         Some(Json::Array(items)) => items.clone(),
         _ => Vec::new(),
     };
-    let id = Json::str(EXTENSION_ID);
-    let missing: Vec<Json> = (!recommendations.contains(&id) && !unwanted.contains(&id))
-        .then(|| id.clone())
-        .into_iter()
-        .collect();
+    let declined = ids.iter().any(|id| unwanted.contains(id));
+    let missing: Vec<Json> = if declined {
+        Vec::new()
+    } else {
+        ids.into_iter()
+            .filter(|id| !recommendations.contains(id))
+            .collect()
+    };
     if listed && missing.is_empty() {
         return None;
     }
@@ -753,7 +760,9 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(
             after.as_deref(),
-            Some("{\n  \"recommendations\": [\n    \"opentidehq.opentide\"\n  ]\n}\n")
+            Some(
+                "{\n  \"recommendations\": [\n    \"opentide.opentide-vscode\",\n    \"opentidehq.opentide\"\n  ]\n}\n"
+            )
         );
     }
 
@@ -772,12 +781,47 @@ mod tests {
         let value = jsonc::parse(&after).unwrap();
         assert_eq!(
             value["recommendations"],
-            serde_json::json!(["a.b", EXTENSION_ID])
+            serde_json::json!(["a.b", EXTENSION_IDS[0], EXTENSION_IDS[1]])
         );
         // Already recommended: nothing to write.
         let (written, _, again) = extensions(Some(&after), true);
         assert_eq!(written, None);
         assert_eq!(again.as_deref(), Some(after.as_str()));
+    }
+
+    #[test]
+    fn a_file_recommending_one_id_gets_the_other() {
+        // Earlier releases recommended only Open VSX's id, which VS Code's
+        // Marketplace does not have: VS Code suggested nothing (#2567).
+        let before = "{\n  \"recommendations\": [\n    \"opentidehq.opentide\"\n  ]\n}\n";
+        let (written, warnings, after) = extensions(Some(before), true);
+        assert_eq!(written.as_deref(), Some(EXTENSIONS));
+        assert!(warnings.is_empty());
+        let value = jsonc::parse(&after.unwrap()).unwrap();
+        assert_eq!(
+            value["recommendations"],
+            serde_json::json!(["opentidehq.opentide", "opentide.opentide-vscode"])
+        );
+        let before = "{\"recommendations\": [\"opentide.opentide-vscode\"]}";
+        let (_, _, after) = extensions(Some(before), true);
+        let value = jsonc::parse(&after.unwrap()).unwrap();
+        assert_eq!(
+            value["recommendations"],
+            serde_json::json!(["opentide.opentide-vscode", "opentidehq.opentide"])
+        );
+    }
+
+    #[test]
+    fn either_id_unwanted_declines_the_extension() {
+        for unwanted in ["opentide.opentide-vscode", "opentidehq.opentide"] {
+            let before = format!(
+                "{{\"unwantedRecommendations\": [\"{unwanted}\"], \"recommendations\": [\"a.b\"]}}"
+            );
+            let (written, warnings, after) = extensions(Some(&before), true);
+            assert_eq!(written, None, "{unwanted}");
+            assert!(warnings.is_empty());
+            assert_eq!(after.as_deref(), Some(before.as_str()));
+        }
     }
 
     #[test]
@@ -793,9 +837,9 @@ mod tests {
         assert_eq!(written, None);
         assert_eq!(
             warnings,
-            [format!(
-                "Could not read .vscode/extensions.json; left it unchanged. Add {EXTENSION_ID} to its recommendations by hand, or re-run with --no-merge."
-            )]
+            [
+                "Could not read .vscode/extensions.json; left it unchanged. Add opentide.opentide-vscode and opentidehq.opentide to its recommendations by hand, or re-run with --no-merge."
+            ]
         );
         assert_eq!(after.as_deref(), Some(broken));
         // --no-merge replaces it, in its line endings.
@@ -803,7 +847,9 @@ mod tests {
         assert_eq!(written.as_deref(), Some(EXTENSIONS));
         assert_eq!(
             after.as_deref(),
-            Some("{\r\n  \"recommendations\": [\r\n    \"opentidehq.opentide\"\r\n  ]\r\n}\r\n")
+            Some(
+                "{\r\n  \"recommendations\": [\r\n    \"opentide.opentide-vscode\",\r\n    \"opentidehq.opentide\"\r\n  ]\r\n}\r\n"
+            )
         );
     }
 
@@ -816,7 +862,7 @@ mod tests {
         assert_eq!(
             after.as_deref(),
             Some(
-                "{\n  \"recommendations\": [\n    \"opentidehq.opentide\"\n  ],\n  \"\u{e9}\": 1\n}\n"
+                "{\n  \"recommendations\": [\n    \"opentide.opentide-vscode\",\n    \"opentidehq.opentide\"\n  ],\n  \"\u{e9}\": 1\n}\n"
             )
         );
         let commented = "{\"recommendations\": \"x\" // mine\n}";

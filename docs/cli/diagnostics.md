@@ -500,7 +500,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`usage_unknown_option`](#usage_unknown_option) | The command line passes an option the command does not take. |
 | [`usage_watch_needs_tty`](#usage_watch_needs_tty) | `validate --watch` ran where nobody can watch it. |
 | [`vocab_unknown`](#vocab_unknown) | A value is not in the vocabulary its field uses. |
-| [`vscode_settings`](#vscode_settings) | The workspace recommends the opentide VS Code extension (`opentidehq.opentide`) in `.vscode/extensions.json`, and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`. |
+| [`vscode_settings`](#vscode_settings) | The workspace recommends the opentide VS Code extension in `.vscode/extensions.json` under both its ids (`opentide.opentide-vscode` on the VS Code Marketplace, `opentidehq.opentide` on Open VSX), and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`. |
 | [`vscode_snippets`](#vscode_snippets) | The editor snippet file `opentide generate snippets` writes exists. |
 | [`workspace`](#workspace) | Where the workspace is, and how it was found. |
 | [`workspace_not_found`](#workspace_not_found) | `opentide new`, `opentide generate` or `opentide migrate vocab-scope` ran outside a workspace: neither `.opentide/` nor `objects/` is there. Or the MCP server has no workspace to serve: it was started in an Agent Plugin's directory, or in any folder that is not in a workspace, and nothing named one, or `OPENTIDE_REPO_ROOT` names a folder that does not exist. |
@@ -7040,7 +7040,7 @@ Use a value of the TLP vocabulary: `clear`, `green`, `amber`, `amber+strict` or 
 
 An MCP configuration from `opentide setup mcp` runs `opentide mcp start`. Claude Desktop's configuration counts when its server's `OPENTIDE_REPO_ROOT` is this workspace.
 
-Reported by `opentide doctor`. Warns when no configuration has such a server, or its command is not on `PATH`; skipped when there is no configuration. Passes without one when `.vscode/extensions.json` recommends the opentide VS Code extension (`opentidehq.opentide`), which provides the opentide MCP server to VS Code; with both, the message says so, since `.vscode/mcp.json` then serves teammates without the extension.
+Reported by `opentide doctor`. Warns when no configuration has such a server, or its command is not on `PATH`; skipped when there is no configuration. Passes without one when `.vscode/extensions.json` recommends the opentide VS Code extension (`opentide.opentide-vscode`, or `opentidehq.opentide` from Open VSX), which provides the opentide MCP server to VS Code; with both, the message says so, since `.vscode/mcp.json` then serves teammates without the extension.
 
 ### Example
 
@@ -8336,7 +8336,7 @@ severity: 3          # must be one of the severity names
 
 ### How to fix
 
-The message is the schema's own (a missing required field, a wrong type, an unknown key). The location points at the field, or at the mapping it belongs in when the field is missing. Compare the object with the template under `.opentide/templates/`, or let the opentide VS Code extension check it as you type (install it with `code --install-extension opentidehq.opentide`; `opentide setup vscode` recommends it to the team). A `metadata.schema` that names no registered revision, or another object type, is reported with this code as well.
+The message is the schema's own (a missing required field, a wrong type, an unknown key). The location points at the field, or at the mapping it belongs in when the field is missing. Compare the object with the template under `.opentide/templates/`, or let the opentide VS Code extension check it as you type (install it with `code --install-extension opentide.opentide-vscode`; `opentide setup vscode` recommends it to the team). A `metadata.schema` that names no registered revision, or another object type, is reported with this code as well.
 
 ## schemas_fresh
 
@@ -9171,15 +9171,15 @@ metadata:
 
 ### How to fix
 
-Use a value from the vocabulary the label names. When a close value exists, `help` names it and `fix` carries the edit; the edit is marked `safe` only when the two spell the same word (they differ in case, spaces, `-` or `_`) and hold no digit, so an ATT&CK id is never replaced unreviewed. The opentide VS Code extension completes vocabulary values (install it with `code --install-extension opentidehq.opentide`; `opentide setup vscode` recommends it to the team).
+Use a value from the vocabulary the label names. When a close value exists, `help` names it and `fix` carries the edit; the edit is marked `safe` only when the two spell the same word (they differ in case, spaces, `-` or `_`) and hold no digit, so an ATT&CK id is never replaced unreviewed. The opentide VS Code extension completes vocabulary values (install it with `code --install-extension opentide.opentide-vscode`; `opentide setup vscode` recommends it to the team).
 
 ## vscode_settings
 
-The workspace recommends the opentide VS Code extension (`opentidehq.opentide`) in `.vscode/extensions.json`, and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`.
+The workspace recommends the opentide VS Code extension in `.vscode/extensions.json` under both its ids (`opentide.opentide-vscode` on the VS Code Marketplace, `opentidehq.opentide` on Open VSX), and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`.
 
 The extension's language server checks object files. A `yaml.schemas` mapping to `.opentide/schemas/opentide.schema.json`, which earlier releases wrote, makes a YAML extension report the same problems a second time.
 
-Reported by `opentide doctor`. Warns when `settings.json` maps objects to opentide's schemas (the globs written as a string or as a list, as the YAML extension accepts both), when `extensions.json` does not recommend the extension, or when either file is not valid JSON; skipped when there is no `.vscode/extensions.json`.
+Reported by `opentide doctor`. Warns when `settings.json` maps objects to opentide's schemas (the globs written as a string or as a list, as the YAML extension accepts both), when `extensions.json` does not recommend the extension or names only one of its ids, or when either file is not valid JSON; skipped when there is no `.vscode/extensions.json`.
 
 ### Example
 
@@ -9190,7 +9190,7 @@ Reported by `opentide doctor`. Warns when `settings.json` maps objects to openti
 
 ### How to fix
 
-Install the extension, the recommended way to use opentide in VS Code: `code --install-extension opentidehq.opentide` (it bundles opentide). To have `.vscode/extensions.json` recommend it to the team, and remove opentide's `yaml.schemas` entries earlier releases wrote, run `opentide setup vscode`; your other settings are kept.
+Install the extension, the recommended way to use opentide in VS Code: `code --install-extension opentide.opentide-vscode` (it bundles opentide). To have `.vscode/extensions.json` recommend it to the team, and remove opentide's `yaml.schemas` entries earlier releases wrote, run `opentide setup vscode`; your other settings are kept.
 
 ## vscode_snippets
 

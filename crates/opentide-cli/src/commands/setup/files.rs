@@ -828,13 +828,34 @@ pub const MCP_HOSTS: [(&str, &str, opentide_dataset::TextFn); 4] = [
     }),
 ];
 
-/// The opentide VS Code extension.
-pub const EXTENSION_ID: &str = "opentidehq.opentide";
+/// The opentide VS Code extension on the Visual Studio Marketplace, the
+/// gallery of VS Code itself. The Marketplace has never listed
+/// [`OPEN_VSX_EXTENSION_ID`].
+pub const MARKETPLACE_EXTENSION_ID: &str = "opentide.opentide-vscode";
+
+/// The same extension on Open VSX, the gallery of VSCodium, Cursor and the
+/// other editors built on VS Code's open source.
+pub const OPEN_VSX_EXTENSION_ID: &str = "opentidehq.opentide";
+
+/// Both of the extension's ids, the Marketplace's first. `.vscode/extensions.json`
+/// recommends both: each editor finds the one its gallery has and ignores the
+/// other.
+pub const EXTENSION_IDS: [&str; 2] = [MARKETPLACE_EXTENSION_ID, OPEN_VSX_EXTENSION_ID];
+
+/// The extension, as the messages name it.
+pub const EXTENSION_NAMES: &str = "opentide.opentide-vscode, opentidehq.opentide on Open VSX";
 
 /// What `setup mcp --vscode` says when the workspace recommends the extension.
-pub const EXTENSION_MCP_NOTE: &str = "The opentide VS Code extension (opentidehq.opentide), which .vscode/extensions.json recommends, provides the opentide MCP server to VS Code; .vscode/mcp.json is for teammates without it";
+pub const EXTENSION_MCP_NOTE: &str = "The opentide VS Code extension (opentide.opentide-vscode, opentidehq.opentide on Open VSX), which .vscode/extensions.json recommends, provides the opentide MCP server to VS Code; .vscode/mcp.json is for teammates without it";
 
-/// Whether `.vscode/extensions.json` recommends the opentide extension.
+/// Whether `item`, a member of a recommendations list, is one of the
+/// extension's ids.
+pub fn is_extension_id(item: &serde_json::Value) -> bool {
+    item.as_str().is_some_and(|id| EXTENSION_IDS.contains(&id))
+}
+
+/// Whether `.vscode/extensions.json` recommends the opentide extension, by
+/// either id.
 pub fn recommends_extension(stage: &Stage, target: &Path) -> bool {
     let path = target.join(".vscode/extensions.json");
     let Ok(Some(text)) = read_text(stage, &path) else {
@@ -844,7 +865,7 @@ pub fn recommends_extension(stage: &Stage, target: &Path) -> bool {
         value
             .get("recommendations")
             .and_then(serde_json::Value::as_array)
-            .is_some_and(|items| items.iter().any(|item| item == EXTENSION_ID))
+            .is_some_and(|items| items.iter().any(is_extension_id))
     })
 }
 
@@ -1554,6 +1575,34 @@ mod tests {
         let vscode = mcp(&mut Stage::new(), root, &["vscode".into()], None);
         assert_eq!(vscode.get("extension_mcp"), Some(&Json::Bool(true)));
         assert_eq!(vscode.text("detail"), Some(EXTENSION_MCP_NOTE));
+    }
+
+    #[test]
+    fn either_id_of_the_extension_recommends_it() {
+        // The Marketplace's id is what VS Code installs; Open VSX's what
+        // VSCodium and Cursor install (#2567).
+        for ids in [
+            r#"["opentide.opentide-vscode"]"#,
+            r#"["opentidehq.opentide"]"#,
+            r#"["a.b", "opentide.opentide-vscode", "opentidehq.opentide"]"#,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+            std::fs::write(
+                dir.path().join(".vscode/extensions.json"),
+                format!(r#"{{"recommendations": {ids}}}"#),
+            )
+            .unwrap();
+            assert!(recommends_extension(&Stage::new(), dir.path()), "{ids}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+        std::fs::write(
+            dir.path().join(".vscode/extensions.json"),
+            r#"{"recommendations": ["opentide.opentide"], "unwantedRecommendations": ["opentide.opentide-vscode"]}"#,
+        )
+        .unwrap();
+        assert!(!recommends_extension(&Stage::new(), dir.path()));
     }
 
     #[test]

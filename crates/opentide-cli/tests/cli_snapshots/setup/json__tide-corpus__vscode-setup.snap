@@ -4564,6 +4564,7 @@ threat:
 ━━━ ws/.vscode/extensions.json · created 0644
 {
   "recommendations": [
+    "opentide.opentide-vscode",
     "opentidehq.opentide"
   ]
 }
