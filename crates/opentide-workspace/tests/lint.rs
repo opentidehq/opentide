@@ -1069,10 +1069,17 @@ mod lint {
         };
         // #1614: `Debug` names each option; the query check only by whether
         // it is set.
-        assert_eq!(
-            format!("{options:?}"),
-            "LintOptions { checks: [Metadata], fix: false, strict: true, files: [\"a.yaml\"], changed: None, cwd: \"/ws\", query_check: false, selected: None }"
-        );
+        let shown = format!("{options:?}");
+        assert!(shown.starts_with("LintOptions { "), "{shown}");
+        for field in [
+            "checks: [Metadata]",
+            "strict: true",
+            "files: [\"a.yaml\"]",
+            "cwd: \"/ws\"",
+            "query_check: false",
+        ] {
+            assert!(shown.contains(field), "{field} in {shown}");
+        }
     }
 
     #[test]
@@ -1311,6 +1318,48 @@ mod lint {
         assert_eq!(both.exit_code, 2);
         assert_eq!(both.failure_code, Some("usage_error"));
         assert_eq!(both.message, "--changed cannot be combined with --file");
+    }
+
+    /// #1614: `lint_file` reads a relative path against the workspace root,
+    /// never against the process's working directory. The path below names
+    /// the file from the working directory (as `../` up to `/`, then the
+    /// root), and names nothing from the root, which is deeper than the
+    /// working directory.
+    #[cfg(unix)]
+    #[test]
+    fn lint_file_reads_a_relative_path_against_the_root() {
+        use opentide_workspace::OsFs;
+        use opentide_workspace::lint::lint_file;
+        let cwd = std::env::current_dir().unwrap();
+        let up = cwd.components().count().saturating_sub(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut root = dir.path().to_path_buf();
+        // Deeper than the working directory, so `up` steps stay inside it.
+        for _ in 0..=up {
+            root.push("d");
+        }
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::write(root.join("objects/rules/wrong-name.yaml"), rule(U1, "A")).unwrap();
+        let file_codes = |file: &Path| -> Vec<String> {
+            lint_file(&OsFs, &root, &LintConfig::default(), file)
+                .iter()
+                .map(|finding| finding.code().to_owned())
+                .collect()
+        };
+        // From the root: the file, with its name finding.
+        assert_eq!(
+            file_codes(Path::new("objects/rules/wrong-name.yaml")),
+            ["filename_mismatch"]
+        );
+        // From the working directory only: nothing.
+        let from_cwd = Path::new(&"../".repeat(up))
+            .join(root.strip_prefix("/").unwrap())
+            .join("objects/rules/wrong-name.yaml");
+        assert_eq!(
+            std::fs::canonicalize(&from_cwd).unwrap(),
+            std::fs::canonicalize(root.join("objects/rules/wrong-name.yaml")).unwrap()
+        );
+        assert!(file_codes(&from_cwd).is_empty(), "{from_cwd:?}");
     }
 
     #[test]

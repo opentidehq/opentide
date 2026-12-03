@@ -984,13 +984,18 @@ mod tests {
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         std::fs::write(&a, "x").unwrap();
         std::fs::write(&b, "x").unwrap();
-        // #1614: a file is itself, by another spelling or a hard link, and
-        // not another file of the same bytes, nor a missing one.
+        // #1614: a file is itself, by another spelling (and on unix by a hard
+        // link: one inode), and not another file of the same bytes, nor a
+        // missing one. Windows compares canonical paths, and a hard link
+        // canonicalizes to its own name there.
         assert!(OsFs.same_file(&a, &a));
         assert!(OsFs.same_file(&a, &dir.path().join(".").join("a")));
-        let link = dir.path().join("link");
-        std::fs::hard_link(&a, &link).unwrap();
-        assert!(OsFs.same_file(&a, &link));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::fs::hard_link(&a, &link).unwrap();
+            assert!(OsFs.same_file(&a, &link));
+        }
         assert!(!OsFs.same_file(&a, &b));
         assert!(!OsFs.same_file(&a, &dir.path().join("missing")));
         assert!(!OsFs.same_file(&dir.path().join("missing"), &a));
@@ -1030,6 +1035,51 @@ mod tests {
         write_atomically(&path, b"newer").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"newer");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// #1614: a target whose resolved path is longer than the system allows
+    /// (here reached through a short chain of links) cannot be resolved, so
+    /// it is refused, whether the file exists or not, rather than written
+    /// somewhere its folder cannot be named.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_atomic_write_refuses_a_path_too_long_to_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "d".repeat(250);
+        // `s<k>` links to `s<k-1>/<long>`: its resolved path holds k long names.
+        std::fs::create_dir(dir.path().join(&long)).unwrap();
+        std::os::unix::fs::symlink(&long, dir.path().join("s1")).unwrap();
+        for k in 2..=20 {
+            std::fs::create_dir(dir.path().join(format!("s{}", k - 1)).join(&long)).unwrap();
+            std::os::unix::fs::symlink(
+                format!("s{}/{long}", k - 1),
+                dir.path().join(format!("s{k}")),
+            )
+            .unwrap();
+        }
+        let folder = dir.path().join("s20");
+        assert!(folder.is_dir(), "the chain resolves for the kernel");
+        let existing = folder.join("r.yaml");
+        std::fs::write(&existing, "old").unwrap();
+        for path in [&existing, &folder.join("new.yaml")] {
+            let error = write_atomically(path, b"x").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidFilename, "{path:?}");
+        }
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+        assert!(!folder.join("new.yaml").exists());
+    }
+
+    /// #1614: a new file's "not found" is an answer, not something to wait
+    /// out: the write is at once.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_file_is_written_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.yaml");
+        let started = std::time::Instant::now();
+        write_atomically(&path, b"x").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
     }
 
     #[test]

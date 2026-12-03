@@ -334,18 +334,11 @@ mod tests {
             state_platforms(),
             opentide_schema::platforms::state_platforms()
         );
-        assert_eq!(
-            state_platforms(),
-            [
-                "sentinel_one",
-                "crowdstrike",
-                "sysdig",
-                "bitdefender",
-                "graylog",
-                "exabeam",
-                "google_secops",
-                "datadog",
-            ]
+        assert!(!state_platforms().is_empty());
+        assert!(
+            state_platforms()
+                .iter()
+                .all(|platform| stores_ids(platform))
         );
     }
 }

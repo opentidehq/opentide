@@ -1046,6 +1046,16 @@ mod tests {
         ] {
             assert_eq!(text_fields(&text).get("uuid"), None, "{text:?}");
         }
+        // #1614: a line at column 0 that is not a key ends `metadata`: nothing
+        // after it is read from there.
+        let fields = text_fields(&format!(
+            "name: A\nmetadata:\n  author: me\n[not a key\n  uuid: {uuid}\n"
+        ));
+        assert_eq!(
+            fields,
+            HashMap::from([("name", "A".to_owned())]),
+            "{fields:?}"
+        );
         // #1614: a value that is not a uuid is passed over for the next source.
         for root in ["uuid: not-one", "uuid: ''"] {
             let fields = text_fields(&format!("{root}\nmetadata:\n  uuid: {uuid}\n"));

@@ -374,15 +374,16 @@ mod catalogue {
                 _ => None,
             })
             .collect();
-        // #1614: both rows show the one file the UUID names, and the line of
-        // `name` in that file, though one family's document is the other file.
+        // #1614: each row's line is the line of `name` in the file the row
+        // shows, though one family's document is the other file.
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0], rows[1], "{rows:?}");
-        let line = match rows[0].0 {
-            Some("objects/threats/t.yaml") => 4,
-            Some("objects/rules/r.yaml") => 3,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(rows[0].1, line);
+        for (path, line) in &rows {
+            let expected = match path {
+                Some("objects/threats/t.yaml") => 4,
+                Some("objects/rules/r.yaml") => 3,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(*line, expected, "{rows:?}");
+        }
     }
 }
