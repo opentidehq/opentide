@@ -1047,6 +1047,29 @@ mod tests {
         assert_eq!(old, "old");
     }
 
+    /// #1614: a read-only target stays denied: the write fails, and at once,
+    /// not after the retries a replace under way gets.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_target_is_refused_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.yaml");
+        std::fs::write(&path, "x").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+        let started = std::time::Instant::now();
+        assert!(write_atomically(&path, b"y").is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "the temporary folder is removed after"
+        )]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+
     /// #1614: only the three errors another writer's replace answers are
     /// waited out, and never against a read-only target, which stays denied.
     #[cfg(windows)]
