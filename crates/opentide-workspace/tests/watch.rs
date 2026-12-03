@@ -483,7 +483,7 @@ mod watch {
             &[],
         );
         // #1614: the folders it was given.
-        assert_eq!(watcher.roots(), [rules.clone()]);
+        assert_eq!(watcher.roots(), std::slice::from_ref(&rules));
         let shown = Cell::new(0);
         let stops = Cell::new(0);
         watcher

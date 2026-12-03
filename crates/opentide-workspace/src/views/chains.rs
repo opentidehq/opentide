@@ -539,7 +539,10 @@ mod tests {
             sequence("z", "a"),
             sequence("a", "a"),
         ] {
-            assert!(flow_layers(&names, &[edge.clone()]).is_empty(), "{edge:?}");
+            assert!(
+                flow_layers(&names, std::slice::from_ref(&edge)).is_empty(),
+                "{edge:?}"
+            );
         }
     }
 

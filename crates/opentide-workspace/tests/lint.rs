@@ -96,6 +96,8 @@ mod lint {
         assert_eq!(report.exit_code, 0);
         assert_eq!(report.summary.unwrap().files, 1);
         assert_eq!(report.outcome.as_deref(), Some("1 file clean"));
+        // #1614: `outcome_ok` marks a run left with notes only, not a clean one.
+        assert!(!report.outcome_ok);
         assert_eq!(
             report.checks,
             [
@@ -277,6 +279,22 @@ mod lint {
         );
         assert!(entry(bad)["line"].is_u64() && entry(bad)["column"].is_u64());
         assert_eq!(entry(bad)["end_line"], entry(bad)["line"]);
+        // #1614: the frame takes the parser's place and its notes.
+        assert_eq!(
+            (
+                bad.diagnostic.line,
+                bad.diagnostic.column,
+                bad.diagnostic.end_column
+            ),
+            (Some(3), Some(1), Some(2))
+        );
+        assert_eq!(
+            bad.diagnostic.notes,
+            [(
+                "note".to_owned(),
+                "the `[` opened at line 2, column 7 is not closed".to_owned()
+            )]
+        );
         let empty = &report.findings[1];
         assert_eq!(
             entry(empty)["message"],
@@ -1201,6 +1219,9 @@ mod lint {
         assert_eq!(report.scope, Some("changed"));
         assert!(report.findings.is_empty());
         assert_eq!(report.summary.unwrap().files, 1);
+        // #1614: a narrowed run that linted a file says so, not that there
+        // was nothing to lint.
+        assert_eq!(report.outcome.as_deref(), Some("1 file clean"));
         let nothing = run(
             &fs,
             &LintConfig::default(),
@@ -1217,6 +1238,12 @@ mod lint {
             Some("No changed object file to lint")
         );
         assert_eq!(nothing.warnings, ["no commit yet"]);
+        // #1614: nothing to lint in a workspace is not a missing workspace.
+        assert!(
+            nothing.next_actions.is_empty(),
+            "{:?}",
+            nothing.next_actions
+        );
         let failed = run(
             &fs,
             &LintConfig::default(),

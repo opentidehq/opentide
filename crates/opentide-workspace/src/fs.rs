@@ -1028,6 +1028,44 @@ mod tests {
         assert_eq!(old, "old");
     }
 
+    /// #1614: only the three errors another writer's replace answers are
+    /// waited out, and never against a read-only target, which stays denied.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_replace_under_way_is_waited_out() {
+        for (code, clears) in [(5, true), (32, true), (33, true), (2, false), (183, false)] {
+            assert_eq!(
+                clears_by_itself(&io::Error::from_raw_os_error(code)),
+                clears,
+                "{code}"
+            );
+        }
+        assert!(!clears_by_itself(&io::Error::other("no code")));
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("r.yaml");
+        std::fs::write(&target, "x").unwrap();
+        let denied = io::Error::from_raw_os_error(5);
+        assert!(replace_may_succeed_later(&denied, &target));
+        assert!(replace_may_succeed_later(
+            &denied,
+            &dir.path().join("missing")
+        ));
+        assert!(!replace_may_succeed_later(
+            &io::Error::from_raw_os_error(2),
+            &target
+        ));
+        let mut permissions = std::fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&target, permissions.clone()).unwrap();
+        assert!(!replace_may_succeed_later(&denied, &target));
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "the temporary folder is removed after"
+        )]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&target, permissions).unwrap();
+    }
+
     #[test]
     fn os_fs_replaces_through_a_temporary_file_keeping_the_mode_and_links() {
         let dir = tempfile::tempdir().unwrap();

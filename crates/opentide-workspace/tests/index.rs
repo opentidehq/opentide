@@ -390,6 +390,10 @@ mod index {
         assert_eq!(index_json(workspace.index(), workspace.root()), full(&fs));
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test helper: every workspace it opens resolves"
+    )]
     fn open(fs: &Arc<MemoryFs>) -> Workspace {
         Workspace::open(Arc::clone(fs) as Arc<dyn FileSystem>, options()).unwrap()
     }
