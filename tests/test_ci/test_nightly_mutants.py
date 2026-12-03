@@ -103,10 +103,23 @@ def test_a_key_holds_across_line_moves_and_tells_twins_apart() -> None:
     ]
     found = nm.keys(twins)
     assert len(set(found.values())) == 2
-    # The first in the file keeps the key it had alone.
-    assert found[twins[1].name] == next(iter(nm.keys(before).values()))
     other = [nm.Mutant.from_json(entry("src/b.rs", 10, "replace == with != in f"))]
     assert set(nm.keys(other).values()).isdisjoint(found.values())
+
+
+def test_a_twins_key_does_not_depend_on_which_lines_the_night_changed(tmp_path: Path) -> None:
+    """The keys count over every mutant of the file, not the night's: the twin on line 20
+    keeps its key whether or not the night's diff also holds the one on line 10."""
+    first = entry("src/a.rs", 10, "replace == with != in f")
+    second = entry("src/a.rs", 20, "replace == with != in f")
+
+    def cargo(*argv: str, cwd: Path | None = None) -> str:
+        assert argv[:4] == ("cargo", "mutants", "--list", "--json") and "-f" in argv
+        return json.dumps([first, second, entry("src/a.rs", 30, "replace f -> u8 with 0")])
+
+    alone = nm.file_keys([nm.Mutant.from_json(second)], tmp_path, cargo)
+    both = nm.file_keys([nm.Mutant.from_json(e) for e in (first, second)], tmp_path, cargo)
+    assert alone[second["name"]] == both[second["name"]] != both[first["name"]]
 
 
 def test_a_mutant_name_without_a_location_is_refused() -> None:
@@ -127,8 +140,12 @@ def test_a_mutant_name_without_a_location_is_refused() -> None:
         ('target_os = "macos"', set(), False),
         ('all(unix, not(target_os = "macos"))', set(), True),
         ('any(windows, target_family = "wasm")', set(), False),
-        ("test", set(), False),
-        ("all(test, unix)", set(), False),
+        # cargo-mutants runs the unit tests: code only they compile is tested.
+        ("test", set(), True),
+        ("all(test, unix)", set(), True),
+        ('any(target_os = "wasi", test)', set(), True),
+        ("not(test)", set(), False),
+        ('target_vendor = "unknown"', set(), True),
         ('feature = "stubs"', set(), False),
         ('feature = "stubs"', {"stubs"}, True),
         ('not(feature = "stubs")', set(), True),
@@ -195,9 +212,22 @@ def test_the_lines_a_false_cfg_leaves_out() -> None:
 
 
 def test_a_file_under_a_false_cfg_is_left_out_whole() -> None:
-    source = "#![cfg(windows)]\n//! Windows only.\n\nfn f() {}\n"
+    source = "//! Windows only.\n#![cfg(windows)]\n\nfn f() {}\n"
     assert nm.gated_lines(source, set()) == [(1, 4)]
     assert nm.gated_lines(source.replace("windows", "unix"), set()) == []
+
+
+def test_an_inner_cfg_of_an_inline_module_does_not_gate_the_file() -> None:
+    source = "fn kept() -> u8 {\n    1\n}\n\nmod win {\n    #![cfg(windows)]\n    fn w() {}\n}\n"
+    assert nm.gated_lines(source, set()) == []
+
+
+def test_a_statement_under_a_cfg_ends_at_its_semicolon() -> None:
+    source = (
+        "fn f(c: bool) -> u8 {\n    #[cfg(windows)]\n    let a = if c {\n        1\n"
+        "    } else {\n        2\n    };\n    3\n}\n"
+    )
+    assert nm.gated_lines(source, set()) == [(2, 7)]
 
 
 def test_a_module_declared_under_a_false_cfg_is_left_out(tmp_path: Path) -> None:
@@ -262,31 +292,63 @@ def test_shards_hold_about_a_hundred_and_fifty_mutants_up_to_the_cap() -> None:
 
 
 class FakeGh:
-    """gh, answering `api <path>` from a table; records what it was asked."""
+    """gh, answering `api <path>` from a table; records what it was asked and filed."""
 
-    def __init__(self, answers: dict[str, str] | None = None) -> None:
+    def __init__(self, answers: dict[str, str] | None = None, issues: list[str] = ()) -> None:
         self.answers = answers or {}
+        #: The bodies of the issues already labelled `mutants`, served 100 a page.
+        self.existing = list(issues)
         self.calls: list[tuple[str, ...]] = []
-        self.issues: list[dict[str, str]] = []
-        self.state_dir: Path | None = None
+        self.issues: list[dict[str, Any]] = []
+        self.labels_missing = True
 
-    def __call__(self, *argv: str) -> str:
+    def __call__(self, *argv: str, stdin: str | None = None) -> str:
         self.calls.append(argv)
-        if argv[:2] == ("api", "-X") and argv[3].endswith("/issues"):
-            fields = dict(a.split("=", 1) for a in argv[4:] if "=" in a and not a.startswith("."))
-            self.issues.append(fields)
+        if argv[:2] == ("api", "-X"):
+            payload = json.loads(stdin or "{}")
+            if argv[3].endswith("/labels"):
+                self.labels_missing = False
+                return ""
+            self.issues.append(payload)
             return f"https://github.com/o/r/issues/{len(self.issues)}\n"
         if argv[0] == "run" and argv[1] == "download":
             target = Path(argv[argv.index("--dir") + 1])
             target.mkdir(parents=True, exist_ok=True)
             (target / nm.STATE_FILE).write_text(self.answers["state"], encoding="utf-8")
             return ""
+        if "/labels/" in argv[1]:
+            if self.labels_missing:
+                raise subprocess.CalledProcessError(1, argv, stderr="gh: Not Found (HTTP 404)")
+            return "mutants\n"
+        if "/issues?labels=" in argv[1]:
+            page = int(argv[1].rsplit("page=", 1)[1])
+            bodies = self.existing[(page - 1) * 100 : page * 100]
+            return "".join(json.dumps(body) + "\n" for body in bodies)
         for prefix, answer in self.answers.items():
-            if len(argv) > 1 and argv[1].startswith(prefix):
+            if argv[1].startswith(prefix):
                 return answer
-        if len(argv) > 1 and "/labels/" in argv[1]:
-            raise subprocess.CalledProcessError(1, argv)
         return ""
+
+
+def artifact_listing(created: str = "2026-12-02") -> str:
+    return (
+        json.dumps(
+            {"id": 1, "expired": False, "run": 7, "branch": "development", "created": created}
+        )
+        + "\n"
+    )
+
+
+def plan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    outputs, summary = tmp_path / "outputs", tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    return outputs, summary
+
+
+def read_outputs(outputs: Path) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in outputs.read_text().splitlines())
 
 
 def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
@@ -294,13 +356,10 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
 ) -> None:
     base = commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
     head = commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n", "x.md": "x"}, "head", 1_790_000_100)
-    artifacts = json.dumps(
-        {"id": 1, "expired": False, "run": 7, "branch": "development", "created": "2026-12-02"}
-    )
     gh = FakeGh(
         {
-            "repos/o/r/actions/artifacts": artifacts + "\n",
-            "state": json.dumps({"schema": 1, "sha": base}),
+            "repos/o/r/actions/artifacts": artifact_listing(),
+            "state": json.dumps({"schema": 2, "sha": base, "pending": {}}),
         }
     )
     listed: list[str] = []
@@ -309,14 +368,10 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
         listed.append(Path(argv[-1]).read_text(encoding="utf-8"))
         return json.dumps([entry("src/a.rs", 1, "replace a -> u8 with 0")] * 151)
 
-    outputs = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    outputs, _ = plan_env(tmp_path, monkeypatch)
     args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
     assert nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo) == 0
-    values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-    assert values == {
+    assert read_outputs(outputs) == {
         "base": base,
         "head": head,
         "count": "151",
@@ -325,6 +380,38 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
     }
     # The Rust files only.
     assert "src/a.rs" in listed[0] and "x.md" not in listed[0]
+
+
+def test_a_carried_file_is_diffed_from_its_own_base_until_it_is_too_old(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time box did not reach some of b.rs's mutants two nights ago: tonight's diff
+    holds b.rs from that night's base, the other files from last night's."""
+    old = commit(repo, {"src/a.rs": "fn a() {}\n", "src/b.rs": "fn b() {}\n"}, "old", 1_790_000_000)
+    commit(repo, {"src/b.rs": "fn b() -> u8 { 1 }\n"}, "b", 1_790_000_000 + 60)
+    last = commit(repo, {"src/c.rs": "fn c() {}\n"}, "last", 1_790_000_000 + DAY)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 2 }\n"}, "a", 1_790_000_000 + 2 * DAY)
+    state = {"schema": 2, "sha": last, "pending": {"src/b.rs": old, "src/gone.rs": old}}
+    gh = FakeGh({"repos/o/r/actions/artifacts": artifact_listing(), "state": json.dumps(state)})
+    diffs: list[str] = []
+
+    def cargo(*argv: str) -> str:
+        diffs.append(Path(argv[-1]).read_text(encoding="utf-8"))
+        return "[]"
+
+    _, summary = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo)
+    assert "+fn a() -> u8 { 2 }" in diffs[0] and "+fn b() -> u8 { 1 }" in diffs[0]
+    assert "src/c.rs" not in diffs[0]
+    bases = json.loads((tmp_path / "plan" / "bases.json").read_text(encoding="utf-8"))
+    assert bases == {"src/b.rs": old}
+    assert "Dropped, after 7 days or gone: `src/gone.rs`" in summary.read_text(encoding="utf-8")
+    # Eight days on, b.rs is dropped too.
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 3 }\n"}, "later", 1_790_000_000 + 8 * DAY)
+    nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo)
+    assert "+fn b() -> u8 { 1 }" not in diffs[1]
+    assert json.loads((tmp_path / "plan" / "bases.json").read_text(encoding="utf-8")) == {}
 
 
 def test_a_night_without_rust_changes_plans_no_shard(
@@ -336,12 +423,51 @@ def test_a_night_without_rust_changes_plans_no_shard(
     def cargo(*argv: str) -> str:
         raise AssertionError("no mutants to list")
 
-    outputs = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    outputs, _ = plan_env(tmp_path, monkeypatch)
     args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
     nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=cargo)
-    values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+    values = read_outputs(outputs)
     assert (values["count"], values["shard-count"], values["shards"]) == ("0", "0", "[]")
+
+
+def test_no_state_yet_starts_a_day_back(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo, {"a.md": "a"}, "old", 1_790_000_000)
+    yesterday = commit(repo, {"a.md": "b"}, "yesterday", 1_790_000_000 + DAY)
+    commit(repo, {"a.md": "c"}, "today", 1_790_000_000 + 2 * DAY + 60)
+    outputs, _ = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=lambda *a: "[]")
+    assert read_outputs(outputs)["base"] == yesterday
+
+
+@pytest.mark.parametrize(
+    "state",
+    [None, json.dumps({"schema": 1, "sha": "a" * 40}), json.dumps({"schema": 2, "sha": "x"})],
+    ids=["download fails", "old schema", "not a commit"],
+)
+def test_a_state_that_cannot_be_read_fails_the_plan(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str | None
+) -> None:
+    """Not a fallback to a day: that would skip the nights since the state."""
+    commit(repo, {"a.md": "a"}, "head", 1_790_000_000)
+    gh = FakeGh({"repos/o/r/actions/artifacts": artifact_listing()})
+    if state is None:
+
+        def failing(*argv: str, stdin: str | None = None) -> str:
+            if argv[0] == "run":
+                raise subprocess.CalledProcessError(1, argv)
+            return gh(*argv, stdin=stdin)
+
+        run_gh: Callable[..., str] = failing
+    else:
+        gh.answers["state"] = state
+        run_gh = gh
+    plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    with pytest.raises((subprocess.CalledProcessError, ValueError)):
+        nm.plan(args, run_gh=run_gh, git=git_in(repo), cargo=lambda *a: "[]")
 
 
 # --- Report ---------------------------------------------------------------------
@@ -365,10 +491,13 @@ WIN = "#[cfg(windows)]\nfn w(x: u8) -> bool {\n    x == 3\n}\n"
 
 @pytest.fixture
 def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Two pull requests' code, one survivor each, a survivor in Windows code and one known."""
+    """Two pull requests' code, one survivor each, a survivor in Windows code, one already
+    reported, and one mutant of shard 1 the time box did not reach."""
     base = commit(repo, {"README.md": "r"}, "start", 1_790_000_000)
     commit(repo, {"src/lib.rs": LIB.split("\n\n")[0] + "\n"}, "feat: a (#11)", 1_790_000_100)
-    head = commit(repo, {"src/lib.rs": LIB, "src/win.rs": WIN}, "fix: b (#12)", 1_790_000_200)
+    head = commit(
+        repo, {"src/lib.rs": LIB, "src/win.rs": WIN}, "fix: b @org/team (#12)", 1_790_000_200
+    )
     metadata = tmp_path / "metadata.json"
     metadata.write_text(json.dumps({"packages": [{"name": "p", "features": {}}]}), "utf-8")
     a = entry("src/lib.rs", 2, "replace == with != in a", fn="a")
@@ -376,26 +505,39 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     known = entry("src/lib.rs", 6, "replace > with < in b", fn="b")
     windows = entry("src/win.rs", 3, "replace == with != in w", fn="w")
     caught = entry("src/lib.rs", 2, "replace a -> bool with true", fn="a")
-    listed = [a, b, known, windows, caught]
-    known_key = nm.keys([nm.Mutant.from_json(e) for e in listed])[known["name"]]
+    unreached = entry("src/lib.rs", 6, "replace b -> bool with false", fn="b")
+    every = [a, b, known, windows, caught, unreached]
+    known_key = nm.keys([nm.Mutant.from_json(e) for e in every])[known["name"]]
     shards = tmp_path / "shards"
-    missed = [a["name"], b["name"], known["name"], windows["name"]]
-    write_shard(shards / "mutants-shard-0", listed[:3], {"missed": missed[:3]}, 2)
+    write_shard(
+        shards / "mutants-shard-0",
+        [a, b, known],
+        {"missed": [a["name"], b["name"], known["name"]]},
+        2,
+    )
     write_shard(
         shards / "mutants-shard-1",
-        [windows, caught, entry("src/lib.rs", 6, "replace b -> bool with false", fn="b")],
-        {"missed": missed[3:], "caught": [caught["name"]]},
+        [windows, caught, unreached],
+        {"missed": [windows["name"]], "caught": [caught["name"]]},
         124,
     )
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "bases.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "99")
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    known_bodies = [f"x <!-- mutants-key: {known_key} -->"]
-    gh = FakeGh({"repos/o/r/issues?labels=mutants": json.dumps(known_bodies[0]) + "\n"})
+    known_bodies = [f"x <!-- mutants-keys: {known_key} -->"]
+
+    def cargo(*argv: str, cwd: Path | None = None) -> str:
+        files = {argv[i + 1] for i, a in enumerate(argv) if a == "-f"}
+        return json.dumps([e for e in every if e["file"] in files])
+
     args = argparse.Namespace(
         shards=shards,
         shard_count=2,
+        plan=plan,
         base=base,
         head=head,
         root=repo,
@@ -407,19 +549,26 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     )
     return {
         "args": args,
-        "gh": gh,
+        "gh": FakeGh(issues=known_bodies),
         "git": git_in(repo),
+        "cargo": cargo,
         "summary": summary,
+        "base": base,
         "head": head,
         "known": known_bodies,
     }
 
 
+def report(night: dict[str, Any], gh: FakeGh | None = None) -> FakeGh:
+    used = gh or night["gh"]
+    nm.report(night["args"], run_gh=used, git=night["git"], cargo=night["cargo"])
+    return used
+
+
 def test_the_report_files_one_issue_per_pull_request_for_new_survivors_only(
     night: dict[str, Any],
 ) -> None:
-    gh: FakeGh = night["gh"]
-    assert nm.report(night["args"], run_gh=gh, git=night["git"]) == 0
+    gh = report(night)
     titles = sorted(issue["title"] for issue in gh.issues)
     assert titles == [
         "Mutation testing: 1 survivor in #11's code",
@@ -428,34 +577,47 @@ def test_the_report_files_one_issue_per_pull_request_for_new_survivors_only(
     bodies = {issue["title"]: issue["body"] for issue in gh.issues}
     eleven = bodies["Mutation testing: 1 survivor in #11's code"]
     assert "replace == with != in a" in eleven and "replace > with" not in eleven
-    assert eleven.count("<!-- mutants-key: ") == 1
-    assert all(issue["labels[]"] == "mutants" for issue in gh.issues)
-    # The label is created when missing.
+    assert len(nm.KEY_MARKER.findall(eleven)[0].split()) == 1
+    assert all(issue["labels"] == ["mutants"] for issue in gh.issues)
+    # The pull request's title is a code span: `@org/team` mentions nobody.
+    assert "(`fix: b @org/team`)" in bodies["Mutation testing: 1 survivor in #12's code"]
+    # The label is created when GitHub says it is missing.
     assert any(call[:4] == ("api", "-X", "POST", "repos/o/r/labels") for call in gh.calls)
     summary = night["summary"].read_text(encoding="utf-8")
     assert "1 in code the Linux test build leaves out" in summary
     assert "1 already reported, 2 new" in summary
-    assert "1 not reached in the time box" in summary
+    assert "1 not reached in the time box (their 1 file(s) are carried" in summary
     state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
-    assert state["sha"] == night["head"] and state["schema"] == 1
+    assert state["sha"] == night["head"] and state["schema"] == 2
+    assert state["pending"] == {"src/lib.rs": night["base"]}
+
+
+def test_a_carried_file_keeps_its_own_base(night: dict[str, Any]) -> None:
+    (night["args"].plan / "bases.json").write_text('{"src/lib.rs": "' + "c" * 40 + '"}', "utf-8")
+    report(night)
+    state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["pending"] == {"src/lib.rs": "c" * 40}
 
 
 def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) -> None:
-    gh: FakeGh = night["gh"]
-    nm.report(night["args"], run_gh=gh, git=night["git"])
-    bodies = [*(issue["body"] for issue in gh.issues), *night["known"]]
-    markers = "".join(json.dumps(body) + "\n" for body in bodies)
-    second = FakeGh({"repos/o/r/issues?labels=mutants": markers})
-    nm.report(night["args"], run_gh=second, git=night["git"])
+    gh = report(night)
+    second = report(night, FakeGh(issues=[*night["known"], *(i["body"] for i in gh.issues)]))
     assert second.issues == []
+
+
+def test_the_known_keys_are_read_from_every_page(night: dict[str, Any]) -> None:
+    filler = [f"<!-- mutants-keys: {i:016x} -->" for i in range(250)]
+    gh = report(night, FakeGh(issues=[*filler, *night["known"]]))
+    assert len(gh.issues) == 2  # the known one, on page 3, is still known
+    pages = [call[1] for call in gh.calls if "/issues?labels=" in call[1]]
+    assert [page.rsplit("=", 1)[1] for page in pages] == ["1", "2", "3"]
 
 
 def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_path: Path) -> None:
     args = night["args"]
     args.file_issues = False
     args.dry_run_dir = tmp_path / "issues"
-    gh: FakeGh = night["gh"]
-    nm.report(args, run_gh=gh, git=night["git"])
+    gh = report(night)
     assert gh.issues == [] and gh.calls == []
     assert sorted(p.name for p in args.dry_run_dir.iterdir()) == ["11.md", "12.md"]
 
@@ -463,19 +625,38 @@ def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_pat
 def test_a_shard_that_did_not_report_keeps_the_base(night: dict[str, Any]) -> None:
     args = night["args"]
     (args.shards / "mutants-shard-1" / "status").write_text("101\n", encoding="utf-8")
-    nm.report(args, run_gh=night["gh"], git=night["git"])
+    report(night)
     assert not (args.state_dir / "state.json").exists()
     assert "Shard(s) 1 did not report" in night["summary"].read_text(encoding="utf-8")
+
+
+def test_a_shard_that_reached_nothing_carries_its_files(night: dict[str, Any]) -> None:
+    """The build and baseline took the whole box: its files come back the next night."""
+    args = night["args"]
+    folder = args.shards / "mutants-shard-1" / "mutants.out"
+    for outcome in ("missed", "caught"):
+        (folder / f"{outcome}.txt").write_text("", encoding="utf-8")
+    report(night)
+    assert "Shard(s) 1 reached no mutant" in night["summary"].read_text(encoding="utf-8")
+    state = json.loads((args.state_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["pending"] == {"src/lib.rs": night["base"], "src/win.rs": night["base"]}
+
+
+def test_a_label_lookup_that_fails_otherwise_is_an_error() -> None:
+    def gh(*argv: str, stdin: str | None = None) -> str:
+        raise subprocess.CalledProcessError(1, argv, stderr="gh: Server Error (HTTP 502)")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        nm.ensure_label(gh, "o/r")
 
 
 def test_too_many_new_survivors_make_one_issue(
     night: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(nm, "MAX_NEW", 1)
-    nm.report(night["args"], run_gh=night["gh"], git=night["git"])
-    [issue] = night["gh"].issues
+    [issue] = report(night).issues
     assert issue["title"].startswith("Mutation testing: 2 survivors in ")
-    assert issue["body"].count("<!-- mutants-key: ") == 2
+    assert len(nm.KEY_MARKER.findall(issue["body"])[0].split()) == 2
 
 
 def test_groups_past_the_cap_fold_into_one() -> None:
@@ -485,46 +666,37 @@ def test_groups_past_the_cap_fold_into_one() -> None:
     assert merged[-1].reference == "3 more changes" and "#9, #10, #11" in merged[-1].title
 
 
-def test_a_long_issue_keeps_every_key() -> None:
+CONTEXT = {"run_url": "u", "window": "a..b", "repo": "o/r", "head": "h", "server": "s"}
+
+
+def test_a_long_issue_stays_within_the_limit_and_keeps_every_key() -> None:
     mutants = [
         nm.Mutant.from_json(entry("src/a.rs", line, f"replace x with {line} in f"))
         for line in range(1, 400)
     ]
-    found = nm.keys(mutants)
     group = nm.Group(title="t", reference="#1", mutants=mutants)
-    context = {"run_url": "u", "window": "a..b", "repo": "o/r", "head": "h", "server": "s"}
-    title, body = nm.render_issue(group, found, context, limit=20_000)
+    title, body = nm.render_issue(group, nm.keys(mutants), CONTEXT, limit=20_000)
     assert len(body) <= 20_000 and "cut short" in body
-    assert body.count("<!-- mutants-key: ") == len(mutants)
+    assert len(nm.KEY_MARKER.findall(body)[0].split()) == len(mutants)
     assert title == "Mutation testing: 399 survivors in #1's code"
 
 
-def test_an_unreadable_state_falls_back_to_a_day(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commit(repo, {"a.md": "a"}, "old", 1_790_000_000)
-    yesterday = commit(repo, {"a.md": "b"}, "yesterday", 1_790_000_000 + DAY)
-    commit(repo, {"a.md": "c"}, "today", 1_790_000_000 + 2 * DAY + 60)
-
-    def failing_gh(*argv: str) -> str:
-        raise subprocess.CalledProcessError(1, argv)
-
-    outputs = tmp_path / "outputs"
-    summary = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
-    nm.plan(args, run_gh=failing_gh, git=git_in(repo), cargo=lambda *a: "[]")
-    values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-    assert values["base"] == yesterday
-    assert "could not be read (CalledProcessError)" in summary.read_text(encoding="utf-8")
+def test_an_issue_with_more_keys_than_fit_keeps_what_fits() -> None:
+    """The broken-run case: thousands of survivors still make one issue GitHub accepts."""
+    mutants = [
+        nm.Mutant.from_json(entry(f"src/m{line % 50}.rs", line, f"replace x with {line} in f"))
+        for line in range(1, 5001)
+    ]
+    group = nm.Group(title="", reference="a..b", mutants=mutants)
+    _, body = nm.render_issue(group, nm.keys(mutants), CONTEXT)
+    assert len(body) <= 60_000
+    kept = nm.KEY_MARKER.findall(body)[0].split()
+    assert 1_000 < len(kept) < len(mutants) and "of the keys did not fit" in body
 
 
-def test_a_shard_that_reached_nothing_is_named(night: dict[str, Any]) -> None:
-    args = night["args"]
-    folder = args.shards / "mutants-shard-1" / "mutants.out"
-    for outcome in ("missed", "caught"):
-        (folder / f"{outcome}.txt").write_text("", encoding="utf-8")
-    nm.report(args, run_gh=night["gh"], git=night["git"])
-    assert "Shard(s) 1 reached no mutant" in night["summary"].read_text(encoding="utf-8")
+def test_a_diff_with_backticks_cannot_close_its_fence() -> None:
+    mutant = nm.Mutant.from_json({**entry("src/a.rs", 3, "replace f -> u8 with 0"),
+                                  "diff": "-```\n+````x"})  # fmt: skip
+    _, body = nm.render_issue(nm.Group(title="", reference="#1", mutants=[mutant]),
+                              nm.keys([mutant]), CONTEXT)  # fmt: skip
+    assert "`````diff\n-```\n+````x\n`````" in body

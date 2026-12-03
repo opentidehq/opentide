@@ -6,16 +6,20 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
 
     plan    The base (the commit the last night tested, from its `mutants-state`
             artifact; without one, the last commit a day before the head), the
-            diff base..head of the `.rs` files, its mutants (`cargo mutants
-            --list`) and the shards to split them into. Writes the diff to
-            --out and its outputs to GITHUB_OUTPUT.
+            diff base..head of the `.rs` files (a file whose mutants an earlier
+            night's time box did not reach, from that night's base, for up to
+            CARRY_DAYS), its mutants (`cargo mutants --list`) and the shards to
+            split them into. Writes the diff and `bases.json` to --out and its
+            outputs to GITHUB_OUTPUT. A state it cannot read fails it.
     report  Reads the shards' `mutants.out` folders, drops the survivors whose
             code the Linux test build does not compile (behind a `cfg` for
-            another platform or a feature off by default) and those an issue
-            already holds (a hidden key per survivor, line numbers left out),
+            another platform or a feature off by default, or in a module
+            declared under one) and those an issue already holds (a hidden key
+            per survivor: its file, function and description, not its line),
             groups the rest by the pull request that wrote their line (git
             blame) and files one issue per group (`--file-issues`). Writes
-            `state.json`, the next night's base, when every shard reported.
+            `state.json`, the next night's base and the files to carry, when
+            every shard reported.
 
 Survivors never fail the nightly: only an error of this script or of a shard
 does, and the nightly's report then files it as any other failure.
@@ -42,10 +46,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-#: The artifact the report leaves for the next night: the commit it tested.
+#: The artifact the report leaves for the next night: the commit it tested, and
+#: the files whose mutants the time box did not reach, with the base they were
+#: diffed from (they are diffed from it again).
 STATE_ARTIFACT = "mutants-state"
 STATE_FILE = "state.json"
-STATE_SCHEMA = 1
+STATE_SCHEMA = 2
+#: The plan's record of the base each carried file was diffed from.
+BASES_FILE = "bases.json"
+#: How long a file's unreached mutants are carried over before they are dropped.
+CARRY_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
 #: How many mutants a shard is planned for: about 100 minutes at 30 to 40 s each.
@@ -60,13 +70,14 @@ MAX_ISSUES = 10
 #: suite that stopped running, a build without tests): one issue says so.
 MAX_NEW = 300
 #: The exit statuses of a shard that reported: cargo-mutants' success (0),
-#: missed mutants (2), timeouts (3), the time box's interruption (124) and its
-#: kill ten minutes later (137): each leaves the outcomes it reached.
+#: missed mutants (2), timeouts (3), the time box's interruption (124) and a
+#: kill (137: ten minutes after the interruption, or the kernel's): each leaves
+#: the outcomes it reached, and the rest are carried to the next night.
 REPORTED = {0, 2, 3, 124, 137}
 #: The outcome files of `mutants.out`, one mutant name a line.
 OUTCOMES = ("caught", "missed", "timeout", "unviable")
-#: The marker each issue carries per survivor.
-KEY_MARKER = re.compile(r"<!-- mutants-key: ([0-9a-f]{16}) -->")
+#: The marker each issue carries: its survivors' keys, separated by spaces.
+KEY_MARKER = re.compile(r"<!-- mutants-keys: ([0-9a-f ]+) -->")
 #: A mutant's name: `<file>:<line>:<column>: <description>`.
 NAME = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?P<description>.+)$")
 #: A squash merge's subject ends with its pull request's number.
@@ -75,9 +86,11 @@ SQUASH = re.compile(r"\(#(\d+)\)\s*$")
 Run = Callable[..., str]
 
 
-def run(*argv: str, cwd: Path | None = None) -> str:
+def run(*argv: str, cwd: Path | None = None, stdin: str | None = None) -> str:
     """Run a command and return its standard output."""
-    return subprocess.run(list(argv), check=True, capture_output=True, text=True, cwd=cwd).stdout
+    return subprocess.run(
+        list(argv), check=True, capture_output=True, text=True, cwd=cwd, input=stdin
+    ).stdout
 
 
 # --- Mutants -------------------------------------------------------------------
@@ -116,7 +129,9 @@ def keys(mutants: Iterable[Mutant]) -> dict[str, str]:
     """Each mutant's key, by name: its file, function and description, not its line.
 
     Two mutants alike but for their place (one `==` twice in a function) are
-    told apart by their order in the file, which survives edits elsewhere.
+    told apart by their order among the file's mutants, which survives edits
+    elsewhere: give it every mutant of the file (`cargo mutants --list -f`), not
+    only those of a diff, or the order depends on which lines the night changed.
     """
     seen: dict[tuple[str, str, str], int] = {}
     found: dict[str, str] = {}
@@ -170,11 +185,15 @@ def read_shard(folder: Path, index: int) -> Shard:
 
 # --- Code the Linux test build does not compile --------------------------------
 
-#: The `cfg` names and values true on the nightly's runner (x86_64 Linux, glibc,
-#: the dev profile). Anything else, `test` included, is false.
+#: The `cfg` names and values true in the nightly's test build (x86_64 Linux,
+#: glibc, the dev profile, `cfg(test)`: cargo-mutants runs the unit tests, so code
+#: under `cfg(any(target_os = "wasi", test))` is tested). Anything else is false;
+#: code under `cfg(not(test))` no test compiles.
 LINUX: dict[str, set[str] | None] = {
     "unix": None,
+    "test": None,
     "debug_assertions": None,
+    "target_vendor": {"unknown"},
     "target_os": {"linux"},
     "target_family": {"unix"},
     "target_arch": {"x86_64"},
@@ -313,6 +332,8 @@ def _item_end(text: str, start: int) -> int:
         else:
             break
     commas_end = _ITEMS.match(text, i) is None
+    # `let a = if c { .. } else { .. };`: a statement ends at its `;` only.
+    statement = re.match(r"\s*let\b", text[i : i + 8]) is not None
     depth = 0
     while i < len(text):
         after = _skip_literal(text, i)
@@ -326,7 +347,7 @@ def _item_end(text: str, start: int) -> int:
             depth -= 1
             if depth < 0:
                 return i
-            if depth == 0 and char == "}":
+            if depth == 0 and char == "}" and not statement:
                 return i + 1
         elif depth == 0 and (char == ";" or (char == "," and commas_end)):
             return i + 1
@@ -337,8 +358,23 @@ def _item_end(text: str, start: int) -> int:
 _CFG = re.compile(r"#(!?)\[\s*cfg\s*\(")
 
 
+def _code_before(text: str, end: int) -> bool:
+    """Whether anything but comments, whitespace and attributes precedes `end`."""
+    i = 0
+    while i < end:
+        if text[i].isspace():
+            i += 1
+        elif text.startswith("//", i) or text.startswith("/*", i):
+            i = _skip_literal(text, i)
+        elif text.startswith("#![", i) or text.startswith("#[", i):
+            i = _closing(text, text.index("[", i))
+        else:
+            return True
+    return False
+
+
 def gated_lines(source: str, features: set[str]) -> list[tuple[int, int]]:
-    """The line ranges (1-based, inclusive) under a `cfg` that is false on the runner."""
+    """The line ranges (1-based, inclusive) under a `cfg` the runner's test build drops."""
     ranges: list[tuple[int, int]] = []
     for match in _CFG.finditer(source):
         # Only an attribute at the start of its line: not one in a comment or a string.
@@ -353,7 +389,11 @@ def gated_lines(source: str, features: set[str]) -> list[tuple[int, int]]:
             continue
         if holds:
             continue
-        if match.group(1):  # #![cfg(...)]: the whole file
+        if match.group(1):
+            # #![cfg(...)] before any item gates the file; inside `mod x { }`, that
+            # module, which this does not delimit: left in.
+            if _code_before(source, match.start()):
+                continue
             return [(1, max(len(source.splitlines()), 1))]
         end = _item_end(source, _closing(source, source.index("[", match.start())))
         first = source.count("\n", 0, match.start()) + 1
@@ -443,8 +483,12 @@ def is_gated(
 # --- Plan ------------------------------------------------------------------------
 
 
-def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> str | None:
-    """The commit the base branch's last reported night tested, from its artifact."""
+def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> dict[str, Any] | None:
+    """The base branch's last reported night (its `state.json`), or None when it left none.
+
+    An artifact that is listed but cannot be read is an error, not a missing
+    state: falling back to a day then would skip the nights since that state.
+    """
     listed = run_gh(
         "api",
         f"repos/{repo}/actions/artifacts?name={STATE_ARTIFACT}&per_page=30",
@@ -454,16 +498,20 @@ def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> str | 
     )
     artifacts = [json.loads(line) for line in listed.splitlines() if line.strip()]
     artifacts = [a for a in artifacts if a["branch"] == branch and not a["expired"]]
-    for artifact in sorted(artifacts, key=lambda a: a["created"], reverse=True):
-        target = destination / str(artifact["run"])
-        run_gh(
-            "run", "download", str(artifact["run"]), "--repo", repo,
-            "--name", STATE_ARTIFACT, "--dir", str(target),
-        )  # fmt: skip
-        state = json.loads((target / STATE_FILE).read_text(encoding="utf-8"))
-        if state.get("schema") == STATE_SCHEMA and re.fullmatch(r"[0-9a-f]{40}", state["sha"]):
-            return str(state["sha"])
-    return None
+    if not artifacts:
+        return None
+    newest = max(artifacts, key=lambda a: a["created"])
+    target = destination / str(newest["run"])
+    run_gh(
+        "run", "download", str(newest["run"]), "--repo", repo,
+        "--name", STATE_ARTIFACT, "--dir", str(target),
+    )  # fmt: skip
+    state = json.loads((target / STATE_FILE).read_text(encoding="utf-8"))
+    if state.get("schema") != STATE_SCHEMA or not re.fullmatch(r"[0-9a-f]{40}", state["sha"]):
+        raise ValueError(
+            f"{STATE_ARTIFACT} of run {newest['run']}: not a schema {STATE_SCHEMA} state"
+        )
+    return state
 
 
 def choose_base(
@@ -480,6 +528,44 @@ def choose_base(
     before = git("git", "rev-list", "-1", f"--before={stamp - hours * 3600}", head).strip()
     reason = "no earlier night's state" if state is None else f"{state[:12]} is not behind the head"
     return (before or None), f"{reason}: the last commit {hours} h before the head"
+
+
+def carried_files(
+    pending: Mapping[str, str], head: str, git: Run, days: int = CARRY_DAYS
+) -> tuple[dict[str, str], list[str]]:
+    """The carried files still due, each with its base, and those dropped.
+
+    A file is dropped when its base is no longer behind the head, is more than
+    `days` older than the head, or the file is gone.
+    """
+    stamp = int(git("git", "show", "-s", "--format=%ct", head).strip())
+    due: dict[str, str] = {}
+    dropped: list[str] = []
+    for file, base in sorted(pending.items()):
+        try:
+            git("git", "merge-base", "--is-ancestor", base, head)
+            git("git", "cat-file", "-e", f"{head}:{file}")
+            when = int(git("git", "show", "-s", "--format=%ct", base).strip())
+        except subprocess.CalledProcessError:
+            dropped.append(file)
+            continue
+        if stamp - when > days * 86400:
+            dropped.append(file)
+        else:
+            due[file] = base
+    return due, dropped
+
+
+def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> str:
+    """The `.rs` changes base..head, each carried file from its own base instead."""
+
+    def diff(since: str, *paths: str) -> str:
+        # -M: a moved file's unchanged lines are not new code.
+        return git("git", "diff", "--no-ext-diff", "--no-color", "-M", since, head, "--", *paths)
+
+    parts = [diff(base, "*.rs", *(f":(exclude){file}" for file in carried))]
+    parts += [diff(since, file) for file, since in carried.items()]
+    return "".join(part for part in parts if part.strip())
 
 
 def shard_count(mutants: int) -> int:
@@ -510,23 +596,22 @@ def plan(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     head = git("git", "rev-parse", "HEAD").strip()
-    state, note = None, ""
+    state = None
     if not args.no_state:
-        try:
-            state = last_state(
-                run_gh,
-                os.environ["GITHUB_REPOSITORY"],
-                os.environ.get("BASE_BRANCH", "development"),
-                out / "state",
-            )
-        except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
-            # A night without its base still tests the last day: better than none.
-            note = f" The last night's state could not be read ({type(error).__name__})."
-    base, reason = choose_base(state, head, git)
+        state = last_state(
+            run_gh,
+            os.environ["GITHUB_REPOSITORY"],
+            os.environ.get("BASE_BRANCH", "development"),
+            out / "state",
+        )
+    base, reason = choose_base(state["sha"] if state else None, head, git)
+    carried, dropped = carried_files((state or {}).get("pending", {}), head, git)
+    if base is None:
+        carried = {}
     count, shards = 0, 0
+    (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
-        # -M: a moved file's unchanged lines are not new code.
-        diff = git("git", "diff", "--no-ext-diff", "--no-color", "-M", base, head, "--", "*.rs")
+        diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         if diff.strip():
             listed = cargo(
@@ -547,12 +632,20 @@ def plan(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run
     each = math.ceil(count / shards) if shards else 0
     over = (
         f" More than the {MAX_SHARDS} shards' time boxes reach (about {PER_SHARD} each): "
-        "each tests a random sample of its share."
+        "each tests a random sample of its share, and the files of the rest are carried "
+        "to the next night."
         if each > PER_SHARD
         else ""
     )
+    carry = f" {len(carried)} file(s) carried from earlier nights." if carried else ""
+    if dropped:
+        carry += (
+            f" Dropped, after {CARRY_DAYS} days or gone: "
+            + ", ".join(f"`{file}`" for file in dropped)
+            + "."
+        )
     summarise(
-        f"## Mutants plan\n\nBase {window} ({reason}).{note} {count} mutants in the changed "
+        f"## Mutants plan\n\nBase {window} ({reason}).{carry} {count} mutants in the changed "
         f"Rust lines, {shards} shard(s) of about {each}.{over}\n"
     )
     return 0
@@ -583,10 +676,24 @@ def known_keys(run_gh: Run, repo: str) -> set[str]:
         )
         bodies = [json.loads(line) for line in text.splitlines() if line.strip()]
         for body in bodies:
-            found.update(KEY_MARKER.findall(body))
+            for marker in KEY_MARKER.findall(body):
+                found.update(marker.split())
         if len(bodies) < 100:
             return found
         page += 1
+
+
+def file_keys(survivors: Sequence[Mutant], root: Path, cargo: Run) -> dict[str, str]:
+    """The survivors' keys, counted over every mutant of their files at the head."""
+    files = sorted({m.file for m in survivors})
+    arguments = [argument for file in files for argument in ("-f", file)]
+    listed = cargo("cargo", "mutants", "--list", "--json", *arguments, cwd=root)
+    every = [Mutant.from_json(e) for e in json.loads(listed or "[]")]
+    found = keys(m for m in every if m.file in files)
+    missing = [m for m in survivors if m.name not in found]
+    if missing:
+        raise ValueError(f"not in the files' list of mutants: {missing[0].name}")
+    return found
 
 
 def group_by_origin(
@@ -628,18 +735,35 @@ def _row(mutant: Mutant, repo: str, head: str, server: str) -> str:
     return f"| `{description}` | [{mutant.file}:{mutant.line}]({link}) | `{mutant.package}` |"
 
 
+def _fenced(text: str, language: str) -> str:
+    """A code block no backtick run inside `text` can close."""
+    runs = [len(run) for run in re.findall(r"`+", text)]
+    fence = "`" * max(3, max(runs, default=0) + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
+
+
+def _code_span(text: str) -> str:
+    """Text as an inline code span: no mention, link or Markdown in it is live."""
+    return "`" + text.replace("`", "'").replace("\n", " ") + "`"
+
+
 def render_issue(
     group: Group, new_keys: Mapping[str, str], context: Mapping[str, str], limit: int = 60000
 ) -> tuple[str, str]:
-    """The title and body of the issue for one group's survivors."""
+    """The title and body of the issue for one group's survivors.
+
+    The body holds every survivor's key in one marker; past about half the
+    limit (some 1,700 keys) the rest are left out, and said to be.
+    """
     count = len(group.mutants)
     plural = "s" if count != 1 else ""
     if group.reference.startswith("#"):
         title = f"Mutation testing: {count} survivor{plural} in {group.reference}'s code"
-        origin = f"{group.reference} ({group.title})"
     else:
         title = f"Mutation testing: {count} survivor{plural} in {group.reference}"
-        origin = f"{group.reference} ({group.title})" if group.title else group.reference
+    origin = group.reference
+    if group.title:
+        origin += f" ({_code_span(group.title)})"
     lines = [
         f"The nightly's mutation testing ([run]({context['run_url']}), "
         f"{context['window']}) found {count} mutant{plural} of the code that {origin} "
@@ -658,42 +782,51 @@ def render_issue(
     files = sorted({m.file for m in group.mutants})
     packages = sorted({m.package for m in group.mutants})
     reproduce = " ".join(f"-p {p}" for p in packages) + " " + " ".join(f"-f {f}" for f in files)
-    lines += [
-        "",
-        "Run them again:",
-        "",
-        "```sh",
-        f"cargo mutants --in-place {reproduce}",
-        "```",
-    ]
-    diffs = [f"```diff\n{m.diff.strip()}\n```" for m in group.mutants if m.diff.strip()]
-    markers = [f"<!-- mutants-key: {new_keys[m.name]} -->" for m in group.mutants]
+    lines += ["", "Run them again:", "", _fenced(f"cargo mutants --in-place {reproduce}", "sh")]
+    survivor_keys = list(dict.fromkeys(new_keys[m.name] for m in group.mutants))
+    room = (limit // 2) // 17
+    kept = survivor_keys[:room]
+    tail = f"\n\n<!-- mutants-keys: {' '.join(kept)} -->\n"
+    if len(kept) < len(survivor_keys):
+        tail = (
+            f"\n\n({len(survivor_keys) - len(kept)} of the keys did not fit: those survivors "
+            "can be filed again if their lines change.)" + tail
+        )
     body = "\n".join(lines)
-    tail = "\n\n" + "\n".join(markers) + "\n"
+    diffs = [_fenced(m.diff.strip(), "diff") for m in group.mutants if m.diff.strip()]
     if diffs:
         details = "\n\n<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
         details += "\n\n</details>"
         if len(body) + len(details) + len(tail) <= limit:
             body += details
     if len(body) + len(tail) > limit:
-        body = body[: limit - len(tail) - 200].rsplit("\n", 1)[0]
-        body += "\n\n(The list is cut short: the run's summary and artifacts hold all of them.)"
+        note = "\n\n(The list is cut short: the run's summary and artifacts hold all of them.)"
+        body = body[: limit - len(tail) - len(note)].rsplit("\n", 1)[0] + note
     return title, body + tail
 
 
 def ensure_label(run_gh: Run, repo: str) -> None:
+    """The `mutants` label, created when GitHub says it does not exist (404)."""
     try:
         run_gh("api", f"repos/{repo}/labels/{LABEL}", "--jq", ".name")
-    except subprocess.CalledProcessError:
-        run_gh("api", "-X", "POST", f"repos/{repo}/labels", "-f", f"name={LABEL}",
-               "-f", "color=5319E7", "-f",
-               "description=Surviving mutants the nightly's mutation testing found")  # fmt: skip
+    except subprocess.CalledProcessError as error:
+        if "404" not in str(error.stderr or ""):
+            raise
+        payload = {
+            "name": LABEL,
+            "color": "5319E7",
+            "description": "Surviving mutants the nightly's mutation testing found",
+        }
+        run_gh("api", "-X", "POST", f"repos/{repo}/labels", "--input", "-",
+               stdin=json.dumps(payload))  # fmt: skip
 
 
 def file_issue(run_gh: Run, repo: str, title: str, body: str) -> str:
+    """File the issue; the request goes on standard input (a body is too long for argv)."""
+    payload = json.dumps({"title": title, "body": body, "labels": [LABEL]})
     return run_gh(
-        "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}",
-        "-f", f"body={body}", "-f", f"labels[]={LABEL}", "--jq", ".html_url",
+        "api", "-X", "POST", f"repos/{repo}/issues", "--input", "-", "--jq", ".html_url",
+        stdin=payload,
     ).strip()  # fmt: skip
 
 
@@ -710,7 +843,14 @@ def merge_groups(groups: list[Group], limit: int) -> list[Group]:
     return [*kept, other]
 
 
-def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
+def next_pending(
+    unreached: Sequence[Mutant], base: str, bases: Mapping[str, str]
+) -> dict[str, str]:
+    """The files whose mutants the time box did not reach, each with the base it used."""
+    return {m.file: bases.get(m.file, base) for m in sorted(unreached, key=lambda m: m.file)}
+
+
+def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run = run) -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
@@ -718,21 +858,25 @@ def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
     base, head = args.base, args.head
     shards = [read_shard(args.shards / f"mutants-shard-{i}", i) for i in range(args.shard_count)]
     missing = [s.index for s in shards if not s.reported]
-    complete = not missing
-    if complete:
-        (args.state_dir).mkdir(parents=True, exist_ok=True)
-        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "run": run_url}
-        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
     counts = {o: sum(1 for v in outcomes.values() if v == o) for o in OUTCOMES}
     unreached = [m for s in shards for m in s.unreached]
+    bases_path = args.plan / BASES_FILE
+    bases = json.loads(bases_path.read_text(encoding="utf-8")) if bases_path.is_file() else {}
+    pending = next_pending(unreached, base, bases)
+    if not missing:
+        args.state_dir.mkdir(parents=True, exist_ok=True)
+        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
+                 "run": run_url}  # fmt: skip
+        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     window = f"{base[:12]}..{head[:12]}"
     lines = [
         f"## Mutants {window}\n",
         f"{len(listed)} mutants listed in {args.shard_count} shard(s): "
         + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
-        + f", {len(unreached)} not reached in the time box.",
+        + f", {len(unreached)} not reached in the time box"
+        + (f" (their {len(pending)} file(s) are carried to the next night)." if pending else "."),
     ]
     empty = [s.index for s in shards if s.reported and s.listed and not s.outcomes]
     if empty:
@@ -756,7 +900,7 @@ def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
         cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
         gated = [m for m in survivors if is_gated(m, root, features, cache)]
         survivors = [m for m in survivors if m not in gated]
-        all_keys = keys(listed)
+        all_keys = file_keys(survivors, root, cargo) if survivors else {}
         known = known_keys(run_gh, repo) if args.file_issues or args.known else set()
         new = [m for m in survivors if all_keys[m.name] not in known]
         lines.append(
@@ -767,8 +911,7 @@ def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
         if new:
             groups = group_by_origin(new, base, head, repo, git, run_gh)
             if len(new) > MAX_NEW:
-                groups = [Group(title="more than the night can review", reference=window,
-                                mutants=new)]  # fmt: skip
+                groups = [Group(title="", reference=window, mutants=new)]
                 lines.append(
                     f"\nMore than {MAX_NEW} new survivors: one issue, as a broken run "
                     "(a suite that stopped running) is likelier than that many gaps."
@@ -807,6 +950,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     reporting = commands.add_parser("report", help="merge the shards and file new survivors")
     reporting.add_argument("--shards", type=Path, required=True, help="the shards' artifacts")
     reporting.add_argument("--shard-count", type=int, required=True)
+    reporting.add_argument("--plan", type=Path, default=Path("mutants-plan"),
+                           help="the plan's folder (its bases.json)")  # fmt: skip
     reporting.add_argument("--base", required=True)
     reporting.add_argument("--head", required=True)
     reporting.add_argument("--root", type=Path, default=Path())

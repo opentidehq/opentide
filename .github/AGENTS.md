@@ -161,7 +161,8 @@ oracles, with the Carbon Black Cloud tenant: `secrets: inherit` on both calls) a
 fuzz pass), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
 `mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
 [`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
-on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards;
+on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
+the files of the mutants the box did not reach carried to the next night;
 an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
 fail the nightly; `mutants-report` is nightly.yml's one job that writes, `issues`, which the
 `nightly` job grants). ci.yml keeps the two nightly jobs that need this run's `release`: `cli-windows-smoke`

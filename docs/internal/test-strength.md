@@ -304,32 +304,39 @@ Rust lines that changed since the commit the last night tested, never on the who
 never on a pull request or a push: mutation testing costs runner-hours (about 30 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
-- **The window.** The report leaves the commit it tested as the `mutants-state` artifact (30 days);
-  the next night's plan diffs from it (`git diff <base> <head> -- '*.rs'`, then `cargo mutants
-  --list --in-diff`). A night whose run failed leaves no gap: the base stays where it was, and the
-  next window covers both nights. Without a state (the first night, or 30 days without one), the
-  base is the last commit a day before the head.
+- **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
+  90 days); the next night's plan diffs from it (`git diff -M <base> <head> -- '*.rs'`, then
+  `cargo mutants --list --in-diff`). A night whose run failed leaves no gap: the base stays where
+  it was, and the next window covers both nights. A state that exists but cannot be read fails the
+  plan rather than falling back. Without any state (the first night, or 90 days without a run),
+  the base is the last commit a day before the head.
 - **Sharded, time-boxed, in parallel.** About 150 mutants a shard, at most 16 shards, 12 at once
   (runners stay free for the rest of the nightly). Each shard runs `cargo mutants --in-place
   --in-diff ... --shard k/n --shuffle` under `timeout --signal=INT` for 100 minutes, which keeps
-  what it tested; `--shuffle` makes the mutants it did not reach a random sample, not the end of
-  the list. The report counts them; they are not carried over. Generated code (each grammar's
-  `src/generated/`, the binding's models) is excluded in `.cargo/mutants.toml`.
+  what it tested; `--shuffle` makes that a random sample, not the start of the list. Generated
+  code (each grammar's `src/generated/`, the binding's models) is excluded in `.cargo/mutants.toml`.
+- **What the box did not reach is carried.** The state lists each file with a mutant the time
+  box did not reach (a shard the build and baseline filled reaches none), with the base it was
+  diffed from; the next night diffs that file from that base again, so its mutants come back. A
+  file is dropped, and the plan's summary says so, after 7 days or when it is gone: on a day of
+  big merges (thousands of mutants) the nights sample, they do not keep up.
 - **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
-  `cfg` for another platform, a feature off by default, or a module declared under one) is listed
-  in the run's summary, not filed: no Linux test can catch it. Every other survivor has a key (its
-  file, function and description, not its line, so a later edit above it does not make it new),
-  and each issue labelled `mutants` carries its survivors' keys as hidden markers. A survivor
-  whose key an issue holds, open or closed, is never filed again; closing an issue as equivalent
-  keeps it closed. The new ones are grouped by the pull request that wrote their line (`git
-  blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten a night; more
-  than 300 new survivors in a night become one issue, as a broken run is likelier than that many
-  gaps.
+  `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
+  one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
+  summary, not filed: no Linux test can catch it. Every other survivor has a key: its file,
+  function and description, not its line, so a later edit above it does not make it new, and
+  twins (one `==` twice in a function) told apart by their order among all of the file's
+  mutants, not the night's. Each issue labelled `mutants` carries its survivors' keys in a hidden
+  marker. A survivor whose key an issue holds, open or closed, is never filed again; closing an
+  issue as equivalent keeps it closed. The new ones are grouped by the pull request that wrote
+  their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
+  a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
+  than that many gaps. One report runs at a time.
 - **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
-  the time box's (124) are a shard's success; only another exit (a build or baseline failure)
-  fails it, and the nightly's report files that as any failure.
-- **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on another branch
-  tests and summarises, and files nothing.
+  the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
+  baseline failure) fails it, and the nightly's report files that as any failure.
+- **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on
+  another branch tests and summarises, and files nothing.
 
 An issue's mutant is closed by a test that fails on it, or as equivalent with the reason
 (`#[mutants::skip]` or an `exclude_re` in `.cargo/mutants.toml` keeps a recurring one out).
