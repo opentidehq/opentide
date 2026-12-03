@@ -947,3 +947,26 @@ assets = ["dc"]
     assert_eq!(offer.markdown[3], offer.markdown[1]);
     assert!(logsources(parse("").unwrap().node()).is_none());
 }
+
+#[test]
+fn a_model_vocabulary_with_hints_turned_off_offers_its_values_only() {
+    // #1614: `vocab.search_hints = false` drops the hints, and only them.
+    let keys = vec![Json::object([
+        ("id", Json::from("00000000-0000-4000-8000-000000000001")),
+        ("name", Json::from("Credential access")),
+    ])];
+    let table = Object::from([
+        ("name".to_owned(), Json::from("Detection Objectives")),
+        ("field".to_owned(), Json::from("objective")),
+        ("key".to_owned(), Json::from("id")),
+        ("vocab.search_hints".to_owned(), Json::Bool(false)),
+        ("keys".to_owned(), Json::Array(keys)),
+    ]);
+    let vocabulary = Vocabulary::from_object(table, "objective").unwrap();
+    assert!(!vocabulary.search_hints());
+    let schema = rule("rule::1.1", &sources("", &[vocabulary]));
+    assert_eq!(
+        strings(&schema["properties"]["detection_model"]["enum"]),
+        ["00000000-0000-4000-8000-000000000001", "<null>"]
+    );
+}
