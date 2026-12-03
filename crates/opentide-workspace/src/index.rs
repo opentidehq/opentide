@@ -9,7 +9,7 @@
 //! same parses ([`crate::Workspace::invalidate`]).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix, PrefixComponent};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -272,7 +272,8 @@ pub fn shown_path(path: &Path, base: &Path) -> String {
 }
 
 /// A path with `/` between its parts: `a/b` for a relative path, `/ws/a`
-/// for an absolute one (`C:/ws/a` on Windows).
+/// for an absolute one (`C:/ws/a` on Windows, `//server/share/ws` on a
+/// network share).
 pub fn posix(path: &Path) -> String {
     let mut out = String::new();
     // Whether a part was written that the next one is joined to: the root
@@ -280,7 +281,7 @@ pub fn posix(path: &Path) -> String {
     let mut joined = false;
     for component in path.components() {
         match component {
-            Component::Prefix(prefix) => out.push_str(&prefix.as_os_str().to_string_lossy()),
+            Component::Prefix(prefix) => out.push_str(&prefix_text(prefix)),
             Component::RootDir => out.push('/'),
             part => {
                 if joined {
@@ -292,6 +293,22 @@ pub fn posix(path: &Path) -> String {
         }
     }
     out
+}
+
+/// A Windows path prefix with `/` for its separators: `C:` for a drive,
+/// `//server/share` for a network share, verbatim (`\\?\`) or not.
+fn prefix_text(prefix: PrefixComponent<'_>) -> String {
+    match prefix.kind() {
+        // A drive keeps the letter as written (std reads it in upper case).
+        Prefix::Disk(_) => prefix.as_os_str().to_string_lossy().into_owned(),
+        Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            format!("//{}/{}", server.to_string_lossy(), share.to_string_lossy())
+        }
+        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => {
+            prefix.as_os_str().to_string_lossy().replace('\\', "/")
+        }
+    }
 }
 
 /// One family's scan, or why it was not scanned.
@@ -886,6 +903,26 @@ mod posix_tests {
             ("./objects", "./objects"),
             ("a", "a"),
             ("", ""),
+        ] {
+            assert_eq!(posix(Path::new(path)), shown, "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_has_one_slash_between_its_parts() {
+        // The root is `\` here: a drive or a share takes one `/` after it,
+        // and a share's own `\` are written as `/` too.
+        for (path, shown) in [
+            (r"C:\ws\a", "C:/ws/a"),
+            (r"C:\", "C:/"),
+            (r"c:\ws", "c:/ws"),
+            (r"C:foo", "C:foo"),
+            (r"\ws\a", "/ws/a"),
+            (r"\\server\share\ws\a", "//server/share/ws/a"),
+            (r"\\?\C:\ws\a", "C:/ws/a"),
+            (r"\\?\UNC\server\share\ws", "//server/share/ws"),
+            (r"objects\rules", "objects/rules"),
         ] {
             assert_eq!(posix(Path::new(path)), shown, "{path}");
         }
