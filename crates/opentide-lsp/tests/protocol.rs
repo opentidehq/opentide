@@ -5056,7 +5056,28 @@ fn pull_kinds(report: &Value) -> Vec<(String, String)> {
 #[test]
 fn an_unchanged_workspace_pull_visits_no_file() {
     let scratch = workspace("workspace-pull-visits", true);
-    let root = &scratch.0;
+    unchanged_pull_visits_no_file(&scratch.0);
+}
+
+/// The same with the root named through a symbolic link, as macOS's
+/// temporary folder (`/var` is `/private/var`) and Windows' (`RUNNER~1` for
+/// the long name) name it: the workspace reports the files that changed under
+/// the resolved folder, the editor opens them under the link (#2565).
+#[cfg(unix)]
+#[test]
+fn an_unchanged_workspace_pull_through_a_symbolic_link_visits_no_file() {
+    let scratch = workspace("workspace-pull-visits-real", true);
+    let link = scratch.0.parent().unwrap().join(format!(
+        "opentide-e2e-link-{}",
+        scratch.0.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&scratch.0, &link).unwrap();
+    unchanged_pull_visits_no_file(&link);
+    let _ = std::fs::remove_file(&link);
+}
+
+fn unchanged_pull_visits_no_file(root: &std::path::Path) {
     let (mut lsp, _) =
         start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) }));
     let objective = file_uri(&root.join("objects/objectives/objective-1.0.yaml"));

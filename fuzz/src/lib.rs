@@ -482,7 +482,7 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
     }
     // The values the dry run copies out of a rule (#1927).
     if let Ok(document) = opentide_schema::node::load_bytes(data)
-        && let Some(root) = document.root()
+        && let Some(root) = document.root_node()
     {
         let _ = opentide_core::json::Json::from_node(root).to_compact();
     }
@@ -492,10 +492,13 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
         compile_check: Some(&Compilers),
         ..ValidateOptions::default()
     });
+    // The template's configuration is fixed, not fuzzed: a failure to read it
+    // is the harness's bug, so it panics rather than skip every input.
     let owned = opentide_compile::Owned::new(
         VOCABULARIES.get_or_init(Vocabularies::bundled),
         &workspace.configuration().resolved,
-    );
+    )
+    .expect("the template workspace's configuration reads");
     let request = Request {
         strategies: vec!["PREVIEW".to_owned(), "RELEASE".to_owned()],
         all: true,

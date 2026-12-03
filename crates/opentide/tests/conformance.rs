@@ -243,8 +243,7 @@ fn call(ws: &Workspace, operation: &Value) -> Result<Json, opentide::Error> {
         "threats" => tree(&ws.threats()),
         "coverage" => tree(&ws.coverage(operation["technique"].as_str().unwrap())),
         "tenants" => Json::Array(
-            ws.tenants(operation["platform"].as_str().unwrap())
-                .unwrap()
+            ws.tenants(operation["platform"].as_str().unwrap())?
                 .iter()
                 .map(|tenant| {
                     object(vec![

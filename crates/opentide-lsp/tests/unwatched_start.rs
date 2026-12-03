@@ -122,3 +122,50 @@ fn a_change_made_after_the_load_and_before_the_first_pull_is_seen_with_no_watche
         Client::start(root).workspace_codes()
     );
 }
+
+/// A file below a family's folder (`nested_object_file`) made after the load
+/// listed the folders, with no watcher to say so: the first pull reports it,
+/// as a server that starts on the disk as it is does (#2565).
+#[test]
+fn a_nested_file_made_after_the_load_is_seen_with_no_watcher() {
+    let scratch = Scratch::new("unwatched-start-nested");
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join("objects/rules/team")).unwrap();
+    std::fs::write(root.join("objects/rules/a.yaml"), rule()).unwrap();
+    let mut kept = Client::start(root);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::write(root.join("objects/rules/team/d.yaml"), rule()).unwrap();
+    let codes = kept.workspace_codes();
+    assert_eq!(codes, Client::start(root).workspace_codes());
+    assert!(
+        codes
+            .get("d.yaml")
+            .is_some_and(|codes| codes.iter().any(|code| code == "nested_object_file")),
+        "{codes:?}"
+    );
+}
+
+/// An object file that became a symbolic link to another after the load read
+/// it, its text the same: the first pull reports what a server that starts
+/// on the disk as it is does (#2565).
+#[cfg(unix)]
+#[test]
+fn a_file_that_became_a_link_after_the_load_is_seen_with_no_watcher() {
+    let scratch = Scratch::new("unwatched-start-link");
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+    let (a, b) = (
+        root.join("objects/rules/a.yaml"),
+        root.join("objects/rules/b.yaml"),
+    );
+    std::fs::write(&a, rule()).unwrap();
+    std::fs::write(&b, rule()).unwrap();
+    let mut kept = Client::start(root);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::remove_file(&b).unwrap();
+    std::os::unix::fs::symlink(&a, &b).unwrap();
+    assert_eq!(
+        kept.workspace_codes(),
+        Client::start(root).workspace_codes()
+    );
+}

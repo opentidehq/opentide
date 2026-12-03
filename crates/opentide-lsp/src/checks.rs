@@ -671,13 +671,16 @@ impl RootChecks {
     /// batches that follow compare the disk only with what the editor's index
     /// read, so a change made while the load ran would stay unseen. Each
     /// object file whose text is not the one the workspace parsed, each one
-    /// it did not parse, and the configuration, which is read again with
-    /// each batch of such a client. Reads only; the files that changed are
-    /// the ones parsed again.
+    /// it did not parse, each file below a family's folder that came or went
+    /// (`nested_object_file`), each one that became a symbolic link, stopped
+    /// being one or points elsewhere (its text may be the same: #2565), and
+    /// the configuration, which is read again with each batch of such a
+    /// client. Reads only; the files that changed are the ones parsed again.
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn changed_since_read(&self, workspace: &Workspace, root: &Path) -> Vec<Change> {
+        use std::collections::{BTreeSet, HashMap, HashSet};
         let sources = &workspace.index().sources;
-        let mut changes: Vec<Change> = sources
+        let mut paths: BTreeSet<PathBuf> = sources
             .iter()
             .filter(|source| {
                 let now = self.fs.read(&source.path).ok();
@@ -686,22 +689,54 @@ impl RootChecks {
                     .and_then(|bytes| std::str::from_utf8(bytes).ok());
                 now.map(opentide_core::strip_bom) != Some(source.document.source())
             })
-            .map(|source| Change::changed(&source.path))
+            .map(|source| source.path.clone())
             .collect();
-        let known: std::collections::HashSet<&PathBuf> =
-            sources.iter().map(|source| &source.path).collect();
-        let folders: Vec<PathBuf> = workspace
+        let known: HashSet<&PathBuf> = sources.iter().map(|source| &source.path).collect();
+        let scans: Vec<opentide_workspace::discover::Scan> = workspace
             .configuration()
             .object_folders
             .iter()
-            .filter_map(|folder| folder.path.clone())
+            .filter_map(|folder| folder.path.as_deref())
+            .filter_map(|folder| opentide_workspace::discover::scan(self.fs.as_ref(), folder).ok())
             .collect();
-        changes.extend(
-            opentide_workspace::watch::object_files(self.fs.as_ref(), &folders)
-                .into_iter()
+        paths.extend(
+            scans
+                .iter()
+                .flat_map(|scan| &scan.files)
                 .filter(|path| !known.contains(path))
-                .map(Change::changed),
+                .cloned(),
         );
+        let nested_then: BTreeSet<&PathBuf> = workspace
+            .index()
+            .nested
+            .iter()
+            .map(|nested| &nested.path)
+            .collect();
+        let nested_now: BTreeSet<&PathBuf> = scans.iter().flat_map(|scan| &scan.nested).collect();
+        paths.extend(
+            nested_then
+                .symmetric_difference(&nested_now)
+                .map(|path| (*path).clone()),
+        );
+        let links_then = workspace.links();
+        let links_now: HashMap<PathBuf, PathBuf> = scans
+            .iter()
+            .flat_map(|scan| &scan.links)
+            .map(|link| (link.clone(), self.fs.resolve(link)))
+            .collect();
+        paths.extend(
+            links_then
+                .iter()
+                .filter(|(link, target)| links_now.get(*link) != Some(*target))
+                .map(|(link, _)| link.clone()),
+        );
+        paths.extend(
+            links_now
+                .iter()
+                .filter(|(link, target)| links_then.get(*link) != Some(*target))
+                .map(|(link, _)| link.clone()),
+        );
+        let mut changes: Vec<Change> = paths.iter().map(Change::changed).collect();
         // A configuration change lists and indexes every object again, and
         // holds the old index beside the new one while it does (#2458): named
         // only when the files merge to something else than the workspace read.

@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **No-watcher clients see links and nested files made while the workspace loads** ([opentide#2565](https://github.com/opentidehq/opentide/issues/2565)). The catch-up on first use compared only the text of each object file and the list of direct children: a file that became, stopped being or retargeted a symbolic link with the same text, or a file that came or went below a family's folder (`nested_object_file`), stayed unseen. It now compares the folders' links and nested files too.
