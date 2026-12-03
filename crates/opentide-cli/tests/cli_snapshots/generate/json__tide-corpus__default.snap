@@ -4994,7 +4994,7 @@ threat:
 {
     "Threat Vectors Template": {
         "prefix": "tide-threat",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Threat Vectors: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
@@ -5050,7 +5050,7 @@ threat:
     },
     "Detection Objectives Template": {
         "prefix": "tide-objective",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Detection Objectives: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
@@ -5122,7 +5122,7 @@ threat:
     },
     "Detection Rules Template": {
         "prefix": "tide-rule",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Detection Rules: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
@@ -5967,7 +5967,7 @@ threat:
     },
     "Platform configuration : Carbon Black Cloud Enterprise EDR Template": {
         "prefix": "tide-carbon_black_cloud",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Carbon Black Cloud Enterprise EDR: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -5994,7 +5994,7 @@ threat:
     },
     "Platform configuration : Crowdstrike Falcon Correlation Rules Template": {
         "prefix": "tide-crowdstrike",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Crowdstrike Falcon Correlation Rules: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6029,7 +6029,7 @@ threat:
     },
     "Platform configuration : Elastic Security Template": {
         "prefix": "tide-elastic",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Elastic Security: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6154,7 +6154,7 @@ threat:
     },
     "Platform configuration : HarfangLab Template": {
         "prefix": "tide-harfanglab",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "HarfangLab: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6206,7 +6206,7 @@ threat:
     },
     "Platform configuration : Microsoft Defender Template": {
         "prefix": "tide-microsoft_defender",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Microsoft Defender: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6356,7 +6356,7 @@ threat:
     },
     "Platform configuration : Microsoft Sentinel Template": {
         "prefix": "tide-sentinel",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Microsoft Sentinel: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6429,7 +6429,7 @@ threat:
     },
     "Platform configuration : Sentinel One Template": {
         "prefix": "tide-sentinel_one",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Sentinel One: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6470,7 +6470,7 @@ threat:
     },
     "Platform configuration : Splunk Enterprise Template": {
         "prefix": "tide-splunk",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Splunk Enterprise: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
@@ -6550,7 +6550,7 @@ threat:
     },
     "Platform configuration : Sysdig Secure Template": {
         "prefix": "tide-sysdig",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Sysdig Secure: the platform block for a detection rule's configurations, from the generated template.",
         "body": [
             "",
