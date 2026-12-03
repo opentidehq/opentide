@@ -299,9 +299,9 @@ pub fn posix(path: &Path) -> String {
 /// `//server/share` for a network share, verbatim (`\\?\`) or not.
 fn prefix_text(prefix: PrefixComponent<'_>) -> String {
     match prefix.kind() {
-        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-            format!("{}:", char::from(letter))
-        }
+        // A drive keeps the letter as written (std reads it in upper case).
+        Prefix::Disk(_) => prefix.as_os_str().to_string_lossy().into_owned(),
+        Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
             format!("//{}/{}", server.to_string_lossy(), share.to_string_lossy())
         }
@@ -916,6 +916,7 @@ mod posix_tests {
         for (path, shown) in [
             (r"C:\ws\a", "C:/ws/a"),
             (r"C:\", "C:/"),
+            (r"c:\ws", "c:/ws"),
             (r"C:foo", "C:foo"),
             (r"\ws\a", "/ws/a"),
             (r"\\server\share\ws\a", "//server/share/ws/a"),
