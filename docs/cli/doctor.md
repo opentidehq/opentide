@@ -44,7 +44,7 @@ Every check has a code that keeps its meaning. A check that repeats per platform
 | `connectivity` | With `--live`, each tenant whose credential variables are all set can be reached with them ([Connectivity](#connectivity)) | A tenant with its credentials set refuses them or does not answer | | A tenant without its credentials, a platform with no read-only request, or no `--live` |
 | `proxy` | The proxy opentide's requests go through accepts a connection: the one an `https://` request uses, chosen as every command chooses it ([proxy precedence](../usage/configuration.md#proxy)), else the `http://` one | It does not | | No proxy is set, or `--offline` |
 | `gitlab_resource_group` | Only when the workspace's `.gitlab-ci.yml` is the one `setup ci gitlab` writes (it has `resource_group: opentide-production`): the production resource group's process mode, read from GitLab ([GitLab resource group](#gitlab-resource-group)) | | `process_mode` is not `oldest_first`; the token is refused; GitLab does not answer | `--offline`, no `OPENTIDE_GITLAB_TOKEN`, no project to read, or the group does not exist yet |
-| `vscode_settings` | `.vscode/extensions.json` recommends the opentide VS Code extension (`opentidehq.opentide`), and `.vscode/settings.json` maps no object files to opentide's schemas in `yaml.schemas` | | `settings.json` maps objects to opentide's schemas (a YAML extension would report them a second time), `extensions.json` does not recommend the extension, or either is not valid JSON | No `.vscode/extensions.json`, or it lists the extension under `unwantedRecommendations` |
+| `vscode_settings` | `.vscode/extensions.json` recommends the opentide VS Code extension under both its ids (`opentide.opentide-vscode`, `opentidehq.opentide`), and `.vscode/settings.json` maps no object files to opentide's schemas in `yaml.schemas` | | `settings.json` maps objects to opentide's schemas (a YAML extension would report them a second time), `extensions.json` does not recommend the extension or names only one of its ids, or either is not valid JSON | No `.vscode/extensions.json`, or it lists either id under `unwantedRecommendations` |
 | `vscode_snippets` | The snippet file `opentide generate snippets` writes exists | | | It does not |
 | `mcp_config` | An MCP configuration from `opentide setup mcp` runs `opentide mcp start`, with the command on `PATH` (Claude Desktop's counts when its `OPENTIDE_REPO_ROOT` is this workspace); or `.vscode/extensions.json` recommends the opentide extension, which provides the server to VS Code (with both, the message says so) | | No file has such a server, or the command is not on `PATH` | No configuration, and the extension is not recommended |
 
@@ -166,8 +166,8 @@ One line per check, its fix under it, then the outcome line. `✓` is a pass, `!
 ○ sentinel: no tenant configured · credentials
   → add a [[tenants]] entry in .opentide/configurations/platforms/sentinel.toml
 ○ No proxy set (--proxy, OPENTIDE_PROXY, https_proxy, http_proxy, all_proxy) · proxy
-○ No .vscode/extensions.json: VS Code does not suggest opentidehq.opentide · vscode_settings
-  → code --install-extension opentidehq.opentide (or opentide setup vscode, to recommend it to the team)
+○ No .vscode/extensions.json: VS Code does not suggest opentide.opentide-vscode · vscode_settings
+  → code --install-extension opentide.opentide-vscode (or opentide setup vscode, to recommend it to the team)
 ○ No snippets at .vscode/model-templates.code-snippets · vscode_snippets
   → opentide generate snippets
 ○ No MCP configuration: agents in editors cannot call opentide tools · mcp_config

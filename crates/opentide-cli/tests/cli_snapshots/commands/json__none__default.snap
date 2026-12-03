@@ -7048,7 +7048,7 @@ exit: 0
             }
           ],
           "default": null,
-          "description": "true when .vscode/extensions.json recommends the opentide VS Code extension (opentidehq.opentide), which provides the opentide MCP server to VS Code",
+          "description": "true when .vscode/extensions.json recommends the opentide VS Code extension by its Marketplace id (opentide.opentide-vscode), which provides the opentide MCP server to VS Code",
           "title": "Extension Mcp"
         },
         "failure": {
@@ -8574,7 +8574,7 @@ exit: 0
             }
           ],
           "default": null,
-          "description": "With --mcp: true when .vscode/extensions.json recommends the opentide VS Code extension (opentidehq.opentide), which provides the opentide MCP server to VS Code",
+          "description": "With --mcp: true when .vscode/extensions.json recommends the opentide VS Code extension by its Marketplace id (opentide.opentide-vscode), which provides the opentide MCP server to VS Code",
           "title": "Extension Mcp"
         },
         "failure": {
@@ -15112,7 +15112,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide setup vscode --settings",
       "group": false,
-      "help": "Recommend the opentide extension and write snippets. Default: both.\n\nThe recommended way to use opentide in VS Code is the opentide extension (opentidehq.opentide, on the VS Code Marketplace and Open VSX). It bundles opentide, so nothing else is installed. This command is an alternative for setups without it.",
+      "help": "Recommend the opentide extension and write snippets. Default: both.\n\nThe recommended way to use opentide in VS Code is the opentide extension (opentide.opentide-vscode on the VS Code Marketplace, opentidehq.opentide on Open VSX). It bundles opentide, so nothing else is installed. This command is an alternative for setups without it.",
       "name": "vscode",
       "options": [
         {

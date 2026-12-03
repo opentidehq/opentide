@@ -33,7 +33,7 @@ fn the_human_output_recommends_the_extension_without_deprecating_the_command() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("code --install-extension opentidehq.opentide"),
+        stderr.contains("code --install-extension opentide.opentide-vscode"),
         "{stderr}"
     );
     assert!(stderr.contains("note:"), "{stderr}");

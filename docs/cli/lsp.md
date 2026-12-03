@@ -178,7 +178,7 @@ command = "opentide"
 args = ["lsp", "start"]
 ```
 
-Then add `opentide` to the `language-servers` of the languages you edit. Zed takes the same command; this repository has [samples for Helix, Neovim and Zed](https://github.com/opentidehq/opentide/tree/development/editors), which run `opentide-lsp`. In VS Code, install the opentide extension (`opentidehq.opentide`), which brings the language server.
+Then add `opentide` to the `language-servers` of the languages you edit. Zed takes the same command; this repository has [samples for Helix, Neovim and Zed](https://github.com/opentidehq/opentide/tree/development/editors), which run `opentide-lsp`. In VS Code, install the opentide extension (`opentide.opentide-vscode`), which brings the language server.
 
 ## Supported languages and platforms
 

@@ -2035,8 +2035,8 @@ pub enum SetupCommand {
     #[command(
         name = "vscode",
         about = "Write VS Code snippets and recommend the opentide extension",
-        long_about = "Recommend the opentide extension and write snippets. Default: both.\n\nThe recommended way to use opentide in VS Code is the opentide extension (opentidehq.opentide, on the VS Code Marketplace and Open VSX). It bundles opentide, so nothing else is installed. This command is an alternative for setups without it.",
-        after_help = "Install the extension (recommended):\n  $ code --install-extension opentidehq.opentide\n\nExamples:\n  $ opentide setup vscode --settings"
+        long_about = "Recommend the opentide extension and write snippets. Default: both.\n\nThe recommended way to use opentide in VS Code is the opentide extension (opentide.opentide-vscode on the VS Code Marketplace, opentidehq.opentide on Open VSX). It bundles opentide, so nothing else is installed. This command is an alternative for setups without it.",
+        after_help = "Install the extension (recommended):\n  $ code --install-extension opentide.opentide-vscode\n\nExamples:\n  $ opentide setup vscode --settings"
     )]
     Vscode(SetupVscodeArgs),
     #[command(
