@@ -1609,8 +1609,7 @@ mod tests {
         }
     }
 
-    /// The one value `value` (YAML) at key `v`, and the graph of an empty
-    /// workspace with the bundled vocabularies and `statuses`.
+    /// A document holding `value` (YAML) at key `v`.
     fn value_node(value: &str) -> opentide_schema::node::Document {
         opentide_schema::node::load(&format!("v: {value}\n")).unwrap()
     }

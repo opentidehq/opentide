@@ -688,8 +688,8 @@ workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -
 workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -> Vec<&'static str> with vec!["xyzzy"]
 workspace	crates/opentide-workspace/src/state.rs:20:5: replace state_platforms -> Vec<&'static str> with vec![]
 workspace	crates/opentide-workspace/src/state.rs:72:9: replace || with && in parse
-workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with * in Sources<'a>::alias_anchor # equivalent: the span starts at the aliased node's anchor or tag, which takes at least two columns of that line (`&a`), so `end` is always past `start.column() + 1` and the lower bound never applies
-workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with - in Sources<'a>::alias_anchor # equivalent: the span starts at the aliased node's anchor or tag, which takes at least two columns of that line (`&a`), so `end` is always past `start.column() + 1` and the lower bound never applies
+workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with * in Sources<'a>::alias_anchor # killed in #1614
+workspace	crates/opentide-workspace/src/validate/annotate.rs:250:48: replace + with - in Sources<'a>::alias_anchor # killed in #1614
 workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with * in Sources<'a>::yaml_problem # killed in #1614
 workspace	crates/opentide-workspace/src/validate/annotate.rs:273:51: replace + with - in Sources<'a>::yaml_problem # killed in #1614
 workspace	crates/opentide-workspace/src/validate/annotate.rs:306:13: delete match arm Value::Seq(items) in walk # killed in #1614
@@ -742,19 +742,19 @@ workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_co
 workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec!["xyzzy"] # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:1531:5: replace model_codes -> Vec<&str> with vec![] # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:1534:19: replace != with == in model_codes # killed in #1614
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:13: delete ! in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:38: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:60: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:65: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:72: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:77: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:84: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1542:89: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1550:13: delete ! in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1551:17: replace && with || in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:53: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:75: replace || with && in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
-workspace	crates/opentide-workspace/src/validate/mod.rs:1553:80: replace == with != in model_codes # gone: the code changed since #844 and cargo-mutants no longer makes this mutant
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:13: delete ! in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:38: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:60: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:65: replace == with != in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:72: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:77: replace == with != in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:84: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1542:89: replace == with != in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1550:13: delete ! in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1551:17: replace && with || in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:53: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:75: replace || with && in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1553:80: replace == with != in model_codes # gone: #2471 (#1950) deleted model_codes' scan of the message text; the codes are data now (SchemaError::codes)
 workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], "xyzzy".into()) # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec!["xyzzy".into()], String::new()) # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:1560:5: replace yara_place -> (Option<PathBuf>, Vec<String>, String) with (None, vec![String::new()], "xyzzy".into()) # killed in #1614
@@ -815,7 +815,7 @@ workspace	crates/opentide-workspace/src/validate/mod.rs:921:5: replace nearest_k
 workspace	crates/opentide-workspace/src/validate/mod.rs:929:52: replace == with != in nearest_key_line	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:950:21: delete - in sort_key # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:975:5: replace clock_start -> Option<Instant> with None # killed in #1614
-workspace	crates/opentide-workspace/src/validate/mod.rs:981:5: replace clock_start -> Option<Instant> with Some(Default::default()) # equivalent: this clock_start is compiled only for wasm32-unknown-unknown, which no test builds, and there `Instant` has no `Default`, so the mutant does not compile
+workspace	crates/opentide-workspace/src/validate/mod.rs:981:5: replace clock_start -> Option<Instant> with Some(Default::default()) # platform-only (wasm): compiled only for target_family = "wasm"; no native run builds it (and the mutant does not compile there: Instant has no Default)
 workspace	crates/opentide-workspace/src/validate/objects.rs:1022:9: delete match arm "rule" in references # killed in #1614
 workspace	crates/opentide-workspace/src/validate/objects.rs:1028:20: delete ! in references # killed in #1614
 workspace	crates/opentide-workspace/src/validate/objects.rs:1028:53: replace && with || in references # killed in #1614

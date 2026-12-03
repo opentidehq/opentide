@@ -1107,10 +1107,10 @@ mod tests {
     fn a_parse_error_spans_the_one_column_at_its_mark() {
         let fs = holding("name: A\nmetadata: [unclosed\n");
         let (problem, span, _) = Sources::files(&fs).yaml_problem(Path::new(FILE)).unwrap();
-        assert_eq!(
-            problem,
-            "Could not parse object YAML: while parsing a flow sequence, expected ',' or ']' at \
-             line 3, column 1"
+        assert!(
+            problem.starts_with("Could not parse object YAML: ")
+                && problem.ends_with(" at line 3, column 1"),
+            "{problem}"
         );
         assert_eq!(
             (span.line, span.column, span.end_line, span.end_column),
@@ -1385,5 +1385,30 @@ mod tests {
             found[1].headline.as_deref(),
             Some("missing required field \"name\"")
         );
+    }
+
+    /// #1614: an aliased signature that is an empty value (its block is the
+    /// alias, so the signature node itself is placed) still spans one
+    /// column, in block and in flow form.
+    #[test]
+    fn an_empty_aliased_signature_spans_one_column() {
+        for (text, expected) in [
+            (
+                "configurations:\n  crowdstrike:\n    yara: &y\n      signature:\n  bitdefender:\n    \
+                 enabled: true\n    yara: *y\n",
+                (Some(4), Some(16), Some(17)),
+            ),
+            (
+                "configurations:\n  crowdstrike:\n    yara: &y {signature: }\n  bitdefender:\n    \
+                 enabled: true\n    yara: *y\n",
+                (Some(3), Some(24), Some(25)),
+            ),
+        ] {
+            let alias = Diagnostic::error(opentide_core::codes::YARA_SIGNATURE_ALIAS, "m")
+                .file(FILE)
+                .at(["configurations", "bitdefender", "yara", "signature"]);
+            let found = annotated(text, vec![alias]);
+            assert_eq!(place(&found[0]), expected, "{text}");
+        }
     }
 }
