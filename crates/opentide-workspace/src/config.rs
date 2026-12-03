@@ -333,3 +333,56 @@ pub fn load(fs: &dyn FileSystem, roots: &Roots) -> Result<Configuration, ConfigE
         files_read,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MemoryFs;
+
+    fn roots(tide_workspace: bool) -> Roots {
+        Roots {
+            repo: PathBuf::from("/top/ws"),
+            workspace: PathBuf::from("/top/ws"),
+            tide_workspace,
+            ceilings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_named_from_its_folder() {
+        let fs = MemoryFs::new();
+        fs.write(
+            "/top/ws/.opentide/configurations/deployment.toml",
+            "x = [\n",
+        );
+        let error = resolve_only(&fs, &roots(false)).unwrap_err();
+        // #1614: the message is the file's path, from the folder read, and
+        // the parser's message.
+        let text = error.to_string();
+        assert!(
+            text.starts_with("/top/ws/.opentide/configurations/deployment.toml: "),
+            "{text}"
+        );
+        assert!(text.len() > "/top/ws/.opentide/configurations/deployment.toml: ".len());
+    }
+
+    #[test]
+    fn a_tide_workspace_never_reads_its_parents_configuration() {
+        let fs = MemoryFs::new();
+        fs.write(
+            "/top/ws/.opentide/configurations/deployment.toml",
+            "x = 1\n",
+        );
+        // A parent file that would stop the run, were it read.
+        fs.write("/top/.opentide/configurations/deployment.toml", "x = [\n");
+        // #1614: placed by `OPENTIDE_TIDE_WORKSPACE`, the parent is not read
+        // at all: neither its error nor its files count.
+        let merged = read(&fs, &roots(true)).unwrap();
+        assert_eq!(merged.files_read, 1);
+        assert_eq!(
+            merged.folders,
+            [PathBuf::from("/top/ws/.opentide/configurations")]
+        );
+        assert!(read(&fs, &roots(false)).is_err());
+    }
+}

@@ -202,3 +202,63 @@ fn a_fix_is_not_written_when_the_file_changed_after_it_was_read() {
         b"severity: high # mine\n"
     );
 }
+
+/// #1614: `validate --fix` counts the planned fixes of the files it could
+/// not write. The writer is another filesystem, where `b.yaml` no longer
+/// holds the text the workspace read, so only `a.yaml` is written.
+#[test]
+fn validate_fix_counts_the_fixes_it_could_not_write() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use opentide_workspace::{RootOptions, Workspace};
+
+    let rule = |name: &str, uuid: &str, tlp: &str| {
+        format!("name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.1\n  tlp: {tlp}\n")
+    };
+    let a = rule("A", "11111111-1111-4111-8111-111111111111", "AMBER");
+    let b = rule("B", "22222222-2222-4222-8222-222222222222", "AMBER");
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations");
+    fs.write("/ws/objects/rules/a.yaml", a.clone());
+    fs.write("/ws/objects/rules/b.yaml", b.clone());
+    let open = || {
+        Workspace::open(
+            Arc::clone(&fs) as Arc<dyn opentide_workspace::FileSystem>,
+            opentide_workspace::Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    };
+    let options = opentide_workspace::validate::Options::default();
+
+    // A dry run writes nothing and shows the diff of both files.
+    let dry = open().validate_fix(fs.as_ref(), &options, true).unwrap();
+    assert_eq!(
+        (dry.changes.len(), dry.files, dry.unwritten_fixes),
+        (2, 2, 0)
+    );
+    let diff = dry.diff.unwrap();
+    assert!(diff.contains("+++ b/objects/rules/a.yaml\n"), "{diff}");
+    assert!(diff.contains("+++ b/objects/rules/b.yaml\n"), "{diff}");
+    assert_eq!(diff.matches("+  tlp: amber\n").count(), 2, "{diff}");
+
+    let writer = MemoryFs::new();
+    writer.write("/ws/objects/rules/a.yaml", a);
+    writer.write("/ws/objects/rules/b.yaml", b.replace("AMBER", "RED"));
+    let run = open().validate_fix(&writer, &options, false).unwrap();
+    assert_eq!(run.changes.len(), 1);
+    assert_eq!(run.files, 1);
+    assert_eq!(run.unwritten.len(), 1, "{:?}", run.unwritten);
+    assert_eq!(run.unwritten_fixes, 1);
+    assert_eq!(run.diff, None);
+    assert_eq!(
+        writer.read(Path::new("/ws/objects/rules/a.yaml")).unwrap(),
+        rule("A", "11111111-1111-4111-8111-111111111111", "amber").as_bytes()
+    );
+}

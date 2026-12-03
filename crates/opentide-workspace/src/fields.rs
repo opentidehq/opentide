@@ -203,5 +203,42 @@ mod tests {
         assert_eq!(string(get(node, "a")), None);
         assert_eq!(as_list(get(node, "e")).len(), 1);
         assert!(as_list(get(node, "d")).is_empty());
+        // #1614: a blank string is no string.
+        let blank = root("f: '  '\n");
+        assert_eq!(string(get(blank.root_node().unwrap(), "f")), None);
+    }
+
+    #[test]
+    fn the_schema_id_is_metadata_schema_trimmed() {
+        // #1614: each shape of `metadata.schema`.
+        for (text, expected) in [
+            ("metadata: {schema: ' threat::1.0 '}\n", Some("threat::1.0")),
+            ("metadata: {schema: rule::1.1}\n", Some("rule::1.1")),
+            ("metadata: {schema: '  '}\n", None),
+            ("metadata: {schema: ''}\n", None),
+            ("metadata: {schema: 1}\n", None),
+            ("metadata: {}\n", None),
+            ("metadata: threat::1.0\n", None),
+            ("schema: threat::1.0\n", None),
+        ] {
+            let document = root(text);
+            assert_eq!(
+                schema_id(document.root_node().unwrap()).as_deref(),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_runs_through_the_mappings_of_a_list() {
+        // #1614: each mapping of a list is followed; other items, a missing
+        // key and a null value give nothing.
+        let document = root("a:\n  - {b: 1}\n  - 2\n  - {b: ~}\n  - {c: 4}\n  - {b: 5}\n");
+        let path = ["a".to_owned(), "b".to_owned()];
+        let mut out = Vec::new();
+        resolve(document.root_node().unwrap(), &path, &mut out);
+        let found: Vec<String> = out.iter().map(ToString::to_string).collect();
+        assert_eq!(found, ["1", "5"]);
     }
 }

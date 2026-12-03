@@ -389,4 +389,114 @@ mod index {
         assert!(workspace.index().get("rule", "u-2").is_some());
         assert_eq!(index_json(workspace.index(), workspace.root()), full(&fs));
     }
+
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test helper: every workspace it opens resolves"
+    )]
+    fn open(fs: &Arc<MemoryFs>) -> Workspace {
+        Workspace::open(Arc::clone(fs) as Arc<dyn FileSystem>, options()).unwrap()
+    }
+
+    #[test]
+    fn a_blank_uuid_is_not_written_and_metadata_names_the_object() {
+        let fs = Arc::new(MemoryFs::new());
+        // #1614: a blank top-level `uuid` (empty text, sequence or mapping)
+        // gives way to `metadata.uuid`; one that holds something is written,
+        // and refused when it is not a name.
+        for (file, top) in [
+            ("a", "''"),
+            ("b", "[]"),
+            ("c", "{}"),
+            ("d", "[x]"),
+            ("e", "{x: 1}"),
+        ] {
+            fs.write(
+                format!("/ws/objects/rules/{file}.yaml"),
+                format!("uuid: {top}\nmetadata:\n  uuid: m-{file}\nname: R\n"),
+            );
+        }
+        fs.write("/ws/objects/rules/f.yaml", "uuid: top-f\nname: R\n");
+        let workspace = open(&fs);
+        let index = workspace.index();
+        let rules: Vec<&str> = index.objects["rule"].keys().map(String::as_str).collect();
+        assert_eq!(rules, ["m-a", "m-b", "m-c", "top-f"]);
+        let refused: Vec<String> = index
+            .load_errors
+            .iter()
+            .map(|error| {
+                error
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(refused, ["d.yaml", "e.yaml"]);
+        // #1614: the index keeps the configuration's families, in order.
+        assert_eq!(index.families, workspace.configuration().families);
+        assert!(index.families.iter().any(|family| family == "rule"));
+    }
+
+    #[test]
+    fn an_overlay_replaces_an_object_then_its_signals_and_references() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/ws/objects/objectives/o1.yaml",
+            "metadata: {uuid: o-1}\nobjective:\n  threats: [t-1]\n  signals:\n    - {uuid: s-1}\n",
+        );
+        fs.write(
+            "/ws/objects/objectives/o2.yaml",
+            "metadata: {uuid: o-2}\nobjective:\n  signals:\n    - {uuid: s-3}\n",
+        );
+        let workspace = open(&fs);
+        let mut index = opentide_workspace::index::Index::clone(workspace.index());
+        let document = Arc::new(
+            opentide_schema::node::load(
+                "metadata: {uuid: o-1}\nobjective:\n  threats: [t-9]\n  signals:\n    - {uuid: s-2}\n",
+            )
+            .unwrap(),
+        );
+        // #1614: no such family: nothing changes.
+        let before = index.objects.clone();
+        assert!(!index.overlay(
+            "nothing",
+            "o-1",
+            PathBuf::from("/ws/x.yaml"),
+            Arc::clone(&document)
+        ));
+        assert_eq!(
+            index.objects.keys().collect::<Vec<_>>(),
+            before.keys().collect::<Vec<_>>()
+        );
+        assert!(index.overlay("objective", "o-1", PathBuf::from("/ws/new.yaml"), document));
+        assert_eq!(index.file_paths["o-1"], PathBuf::from("/ws/new.yaml"));
+        assert_eq!(
+            index.objects["objective"]["o-1"].path,
+            PathBuf::from("/ws/new.yaml")
+        );
+        // #1614: the overlaid objective's signals are indexed again; the
+        // other objective's are kept.
+        index.reindex_signals(&["o-1".to_owned()]);
+        let mut signals: Vec<(&str, &str)> = index
+            .signals
+            .values()
+            .map(|signal| (signal.uuid.as_str(), signal.owner.as_str()))
+            .collect();
+        signals.sort_unstable();
+        assert_eq!(signals, [("s-2", "o-1"), ("s-3", "o-2")]);
+        // #1614: the references are read again from the new document.
+        let targets = |index: &opentide_workspace::index::Index| -> Vec<String> {
+            index
+                .references
+                .iter()
+                .filter(|reference| reference.from == "o-1")
+                .map(|reference| reference.target.clone())
+                .collect()
+        };
+        assert_eq!(targets(&index), ["t-1", "s-1"]);
+        index.refresh_references();
+        assert_eq!(targets(&index), ["t-9", "s-2"]);
+    }
 }
