@@ -813,9 +813,16 @@ mod tests {
 
     #[test]
     fn either_id_unwanted_declines_the_extension() {
-        for unwanted in ["opentide.opentide-vscode", "opentidehq.opentide"] {
+        // One id unwanted, with the other recommended or not: the team
+        // declined the extension, so the file is not touched.
+        for (unwanted, recommended) in [
+            ("opentide.opentide-vscode", "a.b"),
+            ("opentidehq.opentide", "a.b"),
+            ("opentide.opentide-vscode", "opentidehq.opentide"),
+            ("opentidehq.opentide", "opentide.opentide-vscode"),
+        ] {
             let before = format!(
-                "{{\"unwantedRecommendations\": [\"{unwanted}\"], \"recommendations\": [\"a.b\"]}}"
+                "{{\"unwantedRecommendations\": [\"{unwanted}\"], \"recommendations\": [\"{recommended}\"]}}"
             );
             let (written, warnings, after) = extensions(Some(&before), true);
             assert_eq!(written, None, "{unwanted}");

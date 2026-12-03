@@ -48,7 +48,7 @@ use super::interrupt::watched;
 use super::result::{ExitCode, Status};
 use super::setup::files::{
     EXTENSION_IDS, EXTENSION_NAMES, MARKETPLACE_EXTENSION_ID, OPEN_VSX_EXTENSION_ID,
-    is_extension_id,
+    recommends_to_vscode,
 };
 use super::{Block, Report, placement};
 use crate::env::Env;
@@ -1829,12 +1829,7 @@ impl Doctor<'_> {
 
     fn recommends_extension(&self) -> bool {
         let path = self.workspace.join(".vscode").join("extensions.json");
-        path.is_file()
-            && read_jsonc(&path)
-                .as_ref()
-                .and_then(|value| value.get("recommendations"))
-                .and_then(JsonValue::as_array)
-                .is_some_and(|items| items.iter().any(is_extension_id))
+        path.is_file() && read_jsonc(&path).as_ref().is_some_and(recommends_to_vscode)
     }
 
     /// The server of Claude Desktop's configuration that runs `opentide mcp
@@ -1905,7 +1900,7 @@ impl Doctor<'_> {
                 "mcp_config",
                 "pass",
                 format!(
-                    "VS Code: the opentide extension ({EXTENSION_NAMES}), which \
+                    "VS Code: the opentide extension ({MARKETPLACE_EXTENSION_ID}), which \
                      .vscode/extensions.json recommends, provides the opentide MCP server"
                 ),
             );
@@ -1935,7 +1930,7 @@ impl Doctor<'_> {
         }
         if extension {
             configured.push_str(&format!(
-                "; the opentide extension ({EXTENSION_NAMES}) also provides the server to VS Code"
+                "; the opentide extension ({MARKETPLACE_EXTENSION_ID}) also provides the server to VS Code"
             ));
         }
         let path = self.cx.env.search_path().unwrap_or_default().to_owned();
@@ -3171,9 +3166,41 @@ mod tests {
         assert_eq!(both.1, "pass", "{both:?}");
         let unwanted = check(r#"{"unwantedRecommendations": ["opentide.opentide-vscode"]}"#);
         assert_eq!(unwanted.1, "skip", "{unwanted:?}");
+        // One id recommended, the other unwanted: setup leaves such a file
+        // alone, so doctor does not ask for the missing id.
+        let mixed = check(
+            r#"{"recommendations": ["opentidehq.opentide"], "unwantedRecommendations": ["opentide.opentide-vscode"]}"#,
+        );
+        assert_eq!(mixed.1, "skip", "{mixed:?}");
         let neither = check(r#"{"recommendations": ["a.b"]}"#);
         assert_eq!(neither.1, "warn", "{neither:?}");
         assert!(neither.2.contains(EXTENSION_NAMES), "{neither:?}");
+    }
+
+    #[test]
+    fn the_open_vsx_id_alone_provides_no_mcp_server_to_vs_code() {
+        let mcp = |ids: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
+            std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+            std::fs::write(
+                dir.path().join(".vscode/extensions.json"),
+                format!(r#"{{"recommendations": {ids}}}"#),
+            )
+            .unwrap();
+            let env = Env::from_pairs(Vec::<(String, String)>::new());
+            let found = checks(&run(DoctorMode::Offline, &context(&env, dir.path())));
+            found.into_iter().find(|(c, ..)| c == "mcp_config").unwrap()
+        };
+        // What earlier releases wrote: VS Code suggests nothing (#2567).
+        let open_vsx = mcp(r#"["opentidehq.opentide"]"#);
+        assert_eq!(open_vsx.1, "skip", "{open_vsx:?}");
+        let marketplace = mcp(r#"["opentide.opentide-vscode", "opentidehq.opentide"]"#);
+        assert_eq!(marketplace.1, "pass", "{marketplace:?}");
+        assert!(
+            marketplace.2.contains("opentide.opentide-vscode"),
+            "{marketplace:?}"
+        );
     }
 
     #[test]
