@@ -320,9 +320,10 @@ fn durations_are_seconds_in_each_unit() {
     }
 }
 
-/// #1614: a null key is the key left out; a set one is checked.
+/// #1614: a null key, or an empty `name`, is the key left out; a set one is
+/// checked.
 #[test]
-fn null_keys_are_left_out_and_set_ones_checked() {
+fn null_and_empty_keys_are_left_out_and_set_ones_checked() {
     assert!(
         findings("name: ''\nseverity: null\npriority: null\nrun_frequency: null\nschedule: null\n")
             .is_empty()

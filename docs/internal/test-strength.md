@@ -187,31 +187,42 @@ The second section of [#1614](https://github.com/opentidehq/opentide/issues/1614
 holds (11 more are `JsonSchema` implementations, which `cargo xtask codegen --check` holds). The
 re-run matched each one to today's code by file and description, since the line numbers moved, and ran every
 mutant with a matching description: 219 mutants (cargo-mutants 27.1.0, `--in-place --cap-lints false --timeout 120`,
-4 cores, about 60 s a mutant), with the tests this change adds. The first 188 ran with the
-crate's unit tests and its `graylog` and `google_secops` integration tests. The last 28, and every
-survivor, ran with all of its tests:
+4 cores, about 60 s a mutant), with the tests the change adds. The first 188 ran with the
+crate's unit tests and its `graylog` and `google_secops` integration tests; the other 28, every
+survivor, and three mutants found under a new function name ran with all of its tests. Two independent
+reviews after the merge found that matching by description is not enough: it missed mutants whose code
+had only moved to another function since #844, and it took a different operator left in the old
+function for the one that moved. Every line was then traced through its source text at the #844 run's
+commit (`8d8e77f`) to the mutant at the same place today; the 13 mutants that had not run there ran
+under their new names (the record's 12 moved lines, and the other operator of `14 * 1440`), and the
+next changes killed them:
 
 | Run | Mutants tested | Caught | Timeout | Missed | Unviable | Score |
 |---|---:|---:|---:|---:|---:|---:|
-| The functions of the 181 survivors, with this change's tests | 219 | 203 | 3 | 12 | 1 | 94.5% |
+| The functions of the 181 survivors, with #2571's tests | 219 | 203 | 3 | 12 | 1 | 94.5% |
 | After the three tests the run asked for | 219 | 206 | 3 | 9 | 1 | 95.9% |
+| The moved mutants at today's place, after the reviews' tests | 13 | 13 | 0 | 0 | 0 | 100% |
 
-Of the 181 lines, **161 are killed**, **9 are equivalent** and **11 are gone**:
+Of the 181 lines, **169 are killed**, **9 are equivalent** and **3 are gone**:
 
 - Killed: tests in each platform's own module (`bitdefender`, `harfanglab/yara.rs`, `graylog/`,
   `google_secops/`, `sysdig`, `exabeam`, `sentinel`, `sentinel_one`, `elastic`, `datadog`, `deprecation`,
   `falco_text`) and in `tests/graylog.rs` and `tests/google_secops.rs`. YARA's
   `blank` is held by an exact table of comments, strings and regular expressions; the Bitdefender
   checks and the YARA-L meta by tables of each relation, severity and value; Graylog's condition by its
-  depth limit on both sides of the cap; `sentinel_one`'s and `enabled_rule_name`'s guards, renamed
-  since #844, by the same tests in their new place.
+  depth limit on both sides of the cap. Twelve lines moved to another function since #844 and are held
+  there (the line says where): the YARA-L window bounds, empty `group_by` and sliding direction
+  (`match_window_findings`, `match_group_by`, `match_pivot`), Elastic's `new_terms` and
+  `machine_learning` keys (`type_block_codes`), the Exabeam name length (`NameTable::findings`),
+  Graylog's error range (`scan`) and `TreatAsThreat`'s `"Suspicious"` (now an arm of `from_node`).
 - Equivalent, each with its reason in [`mutants-844.txt`](mutants-844.txt): the five `legacy_keys` and
-  `fill_legacy_keys` mutants (every `LEGACY_KEYS` list is empty), Bitdefender's `scalar_text` Int arm,
+  `fill_legacy_keys` mutants (every `LEGACY_KEYS` list is empty, so they are unreachable until a platform
+  declares a legacy key), Bitdefender's `scalar_text` Int arm,
   `values`' `any` guard and `action_scope_findings`' filter (each reads only what the
   checks before it let through), and YARA-L's `scalar_text` Bool arm (`repr::node` writes a boolean the same way).
-- Gone: 11 mutants of code rewritten since #844 that cargo-mutants no longer makes: `first_paths`,
-  `name_findings`' `>`, Graylog's `tokenize`, `required`'s per-platform arms (now a table) and
-  `match_findings`' window arithmetic (now `window_minutes`, whose own test holds it).
+- Gone: three mutants whose code no longer exists in any function: `first_paths` (replaced by a
+  comparison of positions), `tokenize`'s loop bound (now a `while let`) and `required`'s `"splunk"` arm
+  (now an exhaustive match on `PlatformId`, where deleting an arm does not compile).
 
 ### Running it again
 

@@ -9,7 +9,7 @@
 //! same parses ([`crate::Workspace::invalidate`]).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -271,12 +271,27 @@ pub fn shown_path(path: &Path, base: &Path) -> String {
         .map_or_else(|_| path.to_string_lossy().into_owned(), posix)
 }
 
-/// A relative path with `/` between its parts.
+/// A path with `/` between its parts: `a/b` for a relative path, `/ws/a`
+/// for an absolute one (`C:/ws/a` on Windows).
 pub fn posix(path: &Path) -> String {
-    path.components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    let mut out = String::new();
+    // Whether a part was written that the next one is joined to: the root
+    // (`/`) and a drive prefix (`C:`) take no `/` after them.
+    let mut joined = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => out.push_str(&prefix.as_os_str().to_string_lossy()),
+            Component::RootDir => out.push('/'),
+            part => {
+                if joined {
+                    out.push('/');
+                }
+                out.push_str(&part.as_os_str().to_string_lossy());
+                joined = true;
+            }
+        }
+    }
+    out
 }
 
 /// One family's scan, or why it was not scanned.
@@ -850,5 +865,29 @@ impl Index {
         self.references
             .iter()
             .filter(move |reference| reference.target == uuid)
+    }
+}
+
+#[cfg(test)]
+mod posix_tests {
+    use std::path::Path;
+
+    use super::posix;
+
+    #[test]
+    fn a_path_has_one_slash_between_its_parts() {
+        // #1614: the root is `/` itself, not a part joined with `/` (which
+        // wrote `//ws` for an absolute path).
+        for (path, shown) in [
+            ("/ws", "/ws"),
+            ("/ws/objects/rules", "/ws/objects/rules"),
+            ("/", "/"),
+            ("objects/rules/a.yaml", "objects/rules/a.yaml"),
+            ("./objects", "./objects"),
+            ("a", "a"),
+            ("", ""),
+        ] {
+            assert_eq!(posix(Path::new(path)), shown, "{path}");
+        }
     }
 }

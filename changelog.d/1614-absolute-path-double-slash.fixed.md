@@ -1,0 +1,1 @@
+- **Messages show an absolute path with one leading `/`** ([#1614](https://github.com/opentidehq/opentide/issues/1614)). A path outside the workspace, or the workspace's own folder seen from a directory neither above nor below it, was written with two (`found no object files under //home/me/ws`); it is now `/home/me/ws`, and `C:/ws` on Windows.

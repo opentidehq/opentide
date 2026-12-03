@@ -845,6 +845,28 @@ mod lint {
                 ),
             ]
         );
+        // #1614: a compact sequence, its items at their key's own indent,
+        // is labelled after that key too, at the top level and nested.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  tags:\n  - a\n  - b  # opentide:placeholder\nsurface:\n- x\n- Y  # opentide:placeholder\n"
+            ),
+        );
+        let compact = run(&fs, &LintConfig::default(), &options());
+        let messages: Vec<String> = compact
+            .findings
+            .iter()
+            .filter(|f| f.code() == "placeholder")
+            .map(|f| entry(f)["message"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "tags[1] holds a placeholder value written by opentide new",
+                "surface[1] holds a placeholder value written by opentide new",
+            ]
+        );
         // Every field a finding has, and none of a file name finding's.
         assert_eq!(
             keys(&report.findings[0]),

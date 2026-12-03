@@ -1641,6 +1641,17 @@ fn sentinel_one_treat_as_threat_deserializes_its_three_values() {
     for refused in [json!(true), json!("malicious"), json!("Benign"), json!(1)] {
         assert!(read(refused.clone()).is_err(), "{refused}");
     }
+    // #1614: the tree reader (YAML) takes the same three values.
+    let tree = |yaml: &str| {
+        let document = crate::node::load(yaml).unwrap_or_else(|error| panic!("{error:?}"));
+        crate::from_node::from_document::<TreatAsThreat>(&document)
+    };
+    assert_eq!(tree("false").unwrap(), TreatAsThreat::No);
+    assert_eq!(tree("Malicious").unwrap(), TreatAsThreat::Malicious);
+    assert_eq!(tree("Suspicious").unwrap(), TreatAsThreat::Suspicious);
+    for refused in ["true", "malicious", "Benign", "1"] {
+        assert!(tree(refused).is_err(), "{refused}");
+    }
 }
 
 /// #1614: `elastic_rule_shape` runs on a mapping with a `status` only.
@@ -1651,6 +1662,38 @@ fn elastic_block_codes_wait_for_a_status() {
     assert!(codes(&json!({"type": "nonsense"})).is_empty());
     assert!(codes(&json!({"status": null, "type": "nonsense"})).is_empty());
     assert!(codes(&json!(["status"])).is_empty());
+}
+
+/// #1614: a `new_terms` or `machine_learning` block needs each of its two
+/// keys; either one alone is a `type_block`.
+#[test]
+fn elastic_typed_blocks_need_both_of_their_keys() {
+    let type_block = |rule_type: &str, body: Json| {
+        let mut block = json!({"status": "STAGING", "type": rule_type, "query": "x"});
+        block[rule_type] = body;
+        elastic::block_codes(json_node(&block).node()).contains("type_block")
+    };
+    assert!(!type_block(
+        "new_terms",
+        json!({"fields": ["user.name"], "history_window_start": "now-7d"})
+    ));
+    assert!(type_block(
+        "new_terms",
+        json!({"history_window_start": "now-7d"})
+    ));
+    assert!(type_block("new_terms", json!({"fields": ["user.name"]})));
+    assert!(!type_block(
+        "machine_learning",
+        json!({"job_id": ["auth_rare_user"], "anomaly_threshold": 75})
+    ));
+    assert!(type_block(
+        "machine_learning",
+        json!({"anomaly_threshold": 75})
+    ));
+    assert!(type_block(
+        "machine_learning",
+        json!({"job_id": ["auth_rare_user"]})
+    ));
 }
 
 /// #1614: an exception's `fields` list is not empty, and none of its names
