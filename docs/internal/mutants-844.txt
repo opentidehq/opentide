@@ -1,17 +1,21 @@
 # The mutants that survived the #844 mutation-testing experiment: cargo-mutants 27.1.0 on
 # opentide-schema and opentide-workspace, each with its own tests only, in GitHub Actions run
-# 44336903971 (2026-11-18). One mutant a line: the crate, then cargo-mutants' description.
-# docs/internal/test-strength.md ("Mutation testing") has the scores and the triage.
-# A line ending in "# killed in #1615" or "# killed in #1614" is held by a test since; "# equivalent: ..."
-# says why no test can tell the mutant from the code. The #1614 re-run (cargo-mutants 27.1.0 on
-# development at fcd706c, 2026-12-02) covered opentide-workspace validate/scope.rs, states.rs and names.rs
-# whole, and the #844-surviving functions of validate/mod.rs, objects.rs and annotate.rs in part; the lines
-# of every other file are not re-run, and their line numbers are those of 2026-11-18. The platform models'
-# re-run (2026-12-03) covered every opentide-schema src/objects/platform/ line but the JsonSchema ones; a
-# line there ends in "# killed in #1614" (caught with that change's tests; "...: now in <where>" when the
-# code moved or was reworded since, and the mutant run is the one at that place today), "# equivalent: ..."
-# or "# gone: ..." (the code no longer exists in any function, and why). Each line was traced through its
-# source text at the #844 run's commit (8d8e77f) to today's code, not through its description alone.
+# 44336903971 (2026-11-18, at 8d8e77f). One mutant a line: the crate, then cargo-mutants' description,
+# with the line:col of that commit. docs/internal/test-strength.md ("Mutation testing") has the scores,
+# the triage and #1614's runs.
+# #1614 (2026-12-02 to 2026-12-03) answered every line except the JsonSchema implementations (held by
+# `cargo xtask codegen --check`) and the IntoPyObject ones (held by the Python suite), which carry no
+# note. Each line was traced through its source text at 8d8e77f to the mutant at the same place today,
+# not through its description alone, and ends in one of:
+#   "# killed in #1615" or "# killed in #1614": a test fails with the mutant; "...: now in <where>"
+#     when the code moved or was reworded since, and the mutant run is the one at that place today;
+#   "# held already: ...": the re-run caught it with the tests there were;
+#   "# equivalent: <why>": no test can tell the mutant from the code;
+#   "# platform-only (windows|wasm): ...": the code is compiled only for that target, so no Linux
+#     run builds it; the note names the test that holds it on the Windows nightly (not verified by a
+#     mutation run), or why no test can;
+#   "# gone: <why>": the code no longer exists in any function, or ("unviable") the mutant no longer
+#     compiles.
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: delete ! in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with false in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with true in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
