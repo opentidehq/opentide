@@ -401,6 +401,72 @@ mod validate {
         assert!(with_code(&narrow, "nested_object_file").is_empty());
     }
 
+    /// #1614: a nested file is warned about in a run narrowed to its type,
+    /// or to it by `--file`; not in one narrowed to another file.
+    #[test]
+    fn a_nested_file_is_warned_about_in_a_run_that_selects_it() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/team/b.yaml", rule(U2, "B"));
+        let nested = |selection: &Selection| {
+            paths_of(&narrowed(&fs, None, selection), "nested_object_file").len()
+        };
+        assert_eq!(nested(&types(&["rule"])), 1);
+        assert_eq!(nested(&types(&["threat"])), 0);
+        assert_eq!(nested(&files(&["objects/rules/team/b.yaml"])), 1);
+        assert_eq!(nested(&files(&["objects/rules/a.yaml"])), 0);
+    }
+
+    /// #1614: a file that does not load is the `schema` check's finding,
+    /// and the `queries` check's; the checks that read no file (`uuid-format`,
+    /// `id-uniqueness`) do not report it.
+    #[test]
+    fn a_file_that_does_not_load_is_reported_by_the_checks_that_read_files() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/broken.yaml", "name: [\n");
+        let check = stub();
+        let parse_errors = |check_asked: Check| {
+            let validation = run(
+                &fs,
+                &Options {
+                    check: Some(check_asked),
+                    queries: QueriesMode::Error,
+                    query_check: Some(&check),
+                    ..Options::default()
+                },
+            );
+            paths_of(&validation, "yaml_parse").len()
+        };
+        assert_eq!(parse_errors(Check::Schema), 1);
+        assert_eq!(parse_errors(Check::Queries), 1);
+        assert_eq!(parse_errors(Check::UuidFormat), 0);
+        assert_eq!(parse_errors(Check::IdUniqueness), 0);
+    }
+
+    /// #1614: a `--file` that matches no object is reported only by a check
+    /// that reads objects: `id-uniqueness` reads the UUIDs of every file.
+    #[test]
+    fn a_file_that_matches_no_object_is_reported_only_by_an_object_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/README.md", "# not an object\n");
+        let selection = files(&["objects/rules/a.yaml", "README.md"]);
+        let unmatched = |check: Check| {
+            let validation = narrowed(&fs, Some(check), &selection);
+            with_code(&validation, "scope_no_match")
+                .iter()
+                .chain(&with_code(&validation, "file_not_found"))
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            unmatched(Check::Schema),
+            ["--file \"README.md\" matched no object, so it was not validated"]
+        );
+        assert!(unmatched(Check::IdUniqueness).is_empty());
+    }
+
     #[test]
     fn a_disabled_platforms_block_warns_without_failing_strict() {
         let fs = workspace();
@@ -1890,6 +1956,72 @@ mod validate {
         assert_eq!(off.report.stats.queries_checked, None);
     }
 
+    /// A queries check that takes `pause` before it answers.
+    struct Slow {
+        pause: std::time::Duration,
+    }
+
+    impl QueryCheck for Slow {
+        fn check(&self, _ws: &Workspace, objects: &[QueryObject<'_>], _: bool) -> QueryFindings {
+            std::thread::sleep(self.pause);
+            QueryFindings {
+                queries: objects.len(),
+                ..QueryFindings::default()
+            }
+        }
+    }
+
+    /// #1614: `wall_ms` is the run's own clock, from before the checks to
+    /// after the queries check: at least the time the queries check took,
+    /// at most the time the caller waited.
+    #[test]
+    fn the_wall_time_spans_the_run() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let pause = std::time::Duration::from_millis(30);
+        let started = std::time::Instant::now();
+        let validation = run(
+            &fs,
+            &Options {
+                queries: QueriesMode::Error,
+                query_check: Some(&Slow { pause }),
+                ..Options::default()
+            },
+        );
+        let waited = started.elapsed().as_secs_f64() * 1_000.0;
+        let wall = validation.report.stats.wall_ms;
+        assert!(
+            (30.0..=waited + 0.01).contains(&wall),
+            "{wall} ms, waited {waited} ms"
+        );
+    }
+
+    /// #1614: only a schema finding on the query itself stands for the
+    /// engine's: one on another key of the same block leaves the engine's
+    /// finding on the query reported.
+    #[test]
+    fn a_schema_finding_beside_the_query_keeps_the_engines() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            format!(
+                "{}configurations:\n  splunk:\n    enabled: true\n    query: index=main\n    \
+                 status: 5\n",
+                rule(U2, "B")
+            ),
+        );
+        let validation = with_queries(&fs, QueriesMode::Error, &stub());
+        let status = with_code(&validation, "schema_validation")
+            .into_iter()
+            .filter(|d| d.field_path == ["configurations", "splunk", "status"])
+            .count();
+        assert_eq!(status, 1);
+        assert_eq!(
+            engine_findings(&validation),
+            (vec![Path::new("/ws/objects/rules/b.yaml")], vec![])
+        );
+    }
+
     /// Records what the queries check saw: whether the workspace still held
     /// its index, and each object's text.
     struct Watching {
@@ -2809,6 +2941,35 @@ configurations:
             Some(line_of(&text, "    query: index=main | head 1"))
         );
         assert!(validation.failed);
+    }
+
+    /// #1614: the compilers run only after the `schema` check: a run of
+    /// `uuid-format` alone compiles nothing, as it reads no platform.
+    #[test]
+    fn a_run_without_the_schema_check_compiles_nothing() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/splunk.toml",
+            "[platform]\nenabled = true\n",
+        );
+        fs.write("/ws/objects/rules/a.yaml", splunk_rule(U1));
+        let compiled = |check: Option<Check>| {
+            let validation = run(
+                &fs,
+                &Options {
+                    check,
+                    compile_check: Some(&Refuses),
+                    ..Options::default()
+                },
+            );
+            all(&validation)
+                .iter()
+                .filter(|d| d.code.starts_with("compile_"))
+                .count()
+        };
+        assert_eq!(compiled(None), 3);
+        assert_eq!(compiled(Some(Check::Schema)), 3);
+        assert_eq!(compiled(Some(Check::UuidFormat)), 0);
     }
 
     /// A run that stops at every Nth ask and is resumed to the end reports

@@ -1512,5 +1512,100 @@ mod tests {
             named.into_iter().collect::<Vec<_>>(),
             ["sectors", "stakeholders", "tlp"]
         );
+        // #1614: a definition under a property is not that property's
+        // value, so its `true` names nothing; a list (`anyOf`) under a
+        // property is, so its `true` names the property.
+        let nested = vocabulary_fields(&serde_json::json!({
+            "properties": {
+                "tlp": { "$defs": { "Loose": { "tide.vocab": true } } },
+                "sectors": { "definitions": { "Loose": { "tide.vocab": true } } },
+                "pap": { "anyOf": [{ "type": "null" }, { "tide.vocab": true }] },
+            },
+        }));
+        assert_eq!(nested.into_iter().collect::<Vec<_>>(), ["pap"]);
+    }
+
+    fn parts(path: &[&str]) -> Vec<String> {
+        path.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    /// #1614: a path without its list indexes keeps every name, and an
+    /// empty part, which is no index.
+    #[test]
+    fn a_path_without_indexes_keeps_names_and_empty_parts() {
+        for (path, expected) in [
+            (&["a", "0", "b", "12"][..], &["a", "b"][..]),
+            (&["a", "", "0"][..], &["a", ""][..]),
+            (&["x1", "1x"][..], &["x1", "1x"][..]),
+            (&["0"][..], &[][..]),
+            (&[][..], &[][..]),
+        ] {
+            assert_eq!(without_indexes(&parts(path)), parts(expected), "{path:?}");
+        }
+    }
+
+    /// #1614: a path's leaf is its last part that is not a list index.
+    #[test]
+    fn a_path_s_leaf_is_its_last_name() {
+        for (path, expected) in [
+            (&["threats", "0"][..], Some("threats")),
+            (&["chaining", "1", "vector"][..], Some("vector")),
+            (&["a", "b2"][..], Some("b2")),
+            (&["0", "1"][..], None),
+            (&[][..], None),
+        ] {
+            assert_eq!(leaf(&parts(path)), expected, "{path:?}");
+        }
+    }
+
+    /// #1614: a node's branches are its `anyOf` (or `oneOf`) objects, each
+    /// with its `$ref` followed, or the node itself when it has none.
+    #[test]
+    fn a_node_s_branches_are_its_alternatives_or_itself() {
+        let root = serde_json::json!({
+            "$defs": { "Name": { "type": "string" } },
+        });
+        let union = serde_json::json!({
+            "anyOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }],
+        });
+        assert_eq!(
+            branches(&union, &root),
+            [&root["$defs"]["Name"], &union["anyOf"][1]]
+        );
+        let one_of = serde_json::json!({ "oneOf": [{ "type": "integer" }] });
+        assert_eq!(branches(&one_of, &root), [&one_of["oneOf"][0]]);
+        // Alternatives that are not objects leave the node itself.
+        let loose = serde_json::json!({ "anyOf": [true, 1] });
+        assert_eq!(branches(&loose, &root), [&loose]);
+        let plain = serde_json::json!({ "$ref": "#/$defs/Name" });
+        assert_eq!(branches(&plain, &root), [&root["$defs"]["Name"]]);
+    }
+
+    /// #1614: a field takes configured values when its keyword is set to
+    /// anything but `false` or `null`.
+    #[test]
+    fn a_configured_value_keyword_is_one_set_to_neither_false_nor_null() {
+        for (schema, expected) in [
+            (
+                serde_json::json!({ "tide.config.responders": true }),
+                Some("tide.config.responders"),
+            ),
+            (
+                serde_json::json!({ "tide.config.statuses": "deployment" }),
+                Some("tide.config.statuses"),
+            ),
+            (serde_json::json!({ "tide.config.statuses": false }), None),
+            (serde_json::json!({ "tide.config.statuses": null }), None),
+            (
+                serde_json::json!({
+                    "tide.config.responders": false,
+                    "tide.config.statuses": true,
+                }),
+                Some("tide.config.statuses"),
+            ),
+            (serde_json::json!({ "type": "string" }), None),
+        ] {
+            assert_eq!(config_keyword(&schema), expected, "{schema}");
+        }
     }
 }

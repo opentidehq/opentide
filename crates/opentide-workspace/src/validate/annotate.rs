@@ -1041,4 +1041,349 @@ mod tests {
         assert_eq!(first_content_span("# c\n---\n  - a # x\n"), Some((3, 3, 6)));
         assert_eq!(first_content_span("\n# only\n"), None);
     }
+
+    use crate::fs::MemoryFs;
+    use opentide_schema::ErrorKind;
+
+    const FILE: &str = "/ws/objects/rules/a.yaml";
+
+    /// A workspace in memory holding `text` at [`FILE`].
+    fn holding(text: &str) -> MemoryFs {
+        let fs = MemoryFs::new();
+        fs.write(FILE, text);
+        fs
+    }
+
+    /// `diagnostics` annotated against `text` at [`FILE`].
+    fn annotated(text: &str, mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        let fs = holding(text);
+        annotate(&mut diagnostics, &mut Sources::files(&fs), Path::new("/ws"));
+        diagnostics
+    }
+
+    fn place(diagnostic: &Diagnostic) -> (Option<usize>, Option<usize>, Option<usize>) {
+        (diagnostic.line, diagnostic.column, diagnostic.end_column)
+    }
+
+    /// #1614: each code without a suggestion has its own step; a code with
+    /// none takes no default.
+    #[test]
+    fn a_code_without_a_suggestion_has_its_own_default_step() {
+        assert_eq!(
+            default_help("missing_uuid"),
+            Some("add metadata.uuid with a fresh UUID v4")
+        );
+        assert_eq!(
+            default_help("duplicate_id"),
+            Some(
+                "give one of them a fresh UUID v4; keep the UUID on the object that is deployed \
+                 or referenced"
+            )
+        );
+        assert_eq!(
+            default_help("schema_validation"),
+            Some("the template in .opentide/templates/ shows the field and its values")
+        );
+        assert!(default_help("invalid_uuid").is_some_and(|help| help.contains("uuidgen")));
+        assert!(default_help("yaml_parse").is_some_and(|help| help.contains("indentation")));
+        assert_eq!(default_help("invalid_ref"), None);
+    }
+
+    /// #1614: each reference field names the listing of what it may point at.
+    #[test]
+    fn a_reference_field_names_its_listing() {
+        for (field, listing) in [
+            ("detection_model", Some("opentide info objectives")),
+            ("threats", Some("opentide info threats")),
+            ("vector", Some("opentide info threats")),
+            ("name", None),
+        ] {
+            assert_eq!(reference_listing(field), listing, "{field}");
+        }
+    }
+
+    /// #1614: a parse error is a one-column span at the parser's mark.
+    #[test]
+    fn a_parse_error_spans_the_one_column_at_its_mark() {
+        let fs = holding("name: A\nmetadata: [unclosed\n");
+        let (problem, span, _) = Sources::files(&fs).yaml_problem(Path::new(FILE)).unwrap();
+        assert_eq!(
+            problem,
+            "Could not parse object YAML: while parsing a flow sequence, expected ',' or ']' at \
+             line 3, column 1"
+        );
+        assert_eq!(
+            (span.line, span.column, span.end_line, span.end_column),
+            (3, 1, 3, 2)
+        );
+    }
+
+    /// #1614: a value repeated in a list under another list's item is
+    /// found where each occurrence is written: the path walks through the
+    /// outer list's index.
+    #[test]
+    fn a_value_in_a_list_under_a_list_item_is_found_by_its_occurrence() {
+        let fs = holding("items:\n  - tags: [a, b, a]\n");
+        let mut sources = Sources::files(&fs);
+        let path = ["items".to_owned(), "0".to_owned(), "tags".to_owned()];
+        let at = |sources: &mut Sources<'_>, occurrence: usize| {
+            let span = sources
+                .span(Path::new(FILE), &path, Some("a"), occurrence, false)
+                .unwrap();
+            (span.line, span.column, span.end_column, span.text)
+        };
+        assert_eq!(at(&mut sources, 0), (2, 12, 13, "a".to_owned()));
+        assert_eq!(at(&mut sources, 1), (2, 18, 19, "a".to_owned()));
+        // Past the last occurrence, the last one.
+        assert_eq!(at(&mut sources, 5), (2, 18, 19, "a".to_owned()));
+    }
+
+    /// #1614: two findings about one value written twice are placed on
+    /// each occurrence, in order.
+    #[test]
+    fn a_value_written_twice_is_found_each_time() {
+        let finding = || {
+            Diagnostic::error("vocab_unknown", "unknown")
+                .file(FILE)
+                .at(["tags"])
+                .with("value", "x")
+        };
+        let found = annotated("tags: [x, y, x]\n", vec![finding(), finding()]);
+        assert_eq!(
+            found.iter().map(place).collect::<Vec<_>>(),
+            [(Some(1), Some(8), Some(9)), (Some(1), Some(14), Some(15))]
+        );
+    }
+
+    /// #1614: a finding the file does not place is put on the line after its
+    /// `yaml_line` (which counts from 0).
+    #[test]
+    fn a_finding_without_a_place_is_on_its_yaml_line_from_one() {
+        let mut finding = Diagnostic::error("compile_error", "m");
+        finding.yaml_line = Some(4);
+        let [found] = <[Diagnostic; 1]>::try_from(annotated("", vec![finding])).unwrap();
+        assert_eq!(
+            (found.line, found.end_line, found.column),
+            (Some(5), Some(5), None)
+        );
+    }
+
+    /// #1614: a key the model does not take is the fault, so the finding
+    /// spans the key; any other schema finding spans the value.
+    #[test]
+    fn an_unknown_key_spans_the_key_and_a_wrong_value_the_value() {
+        let text = "name: A\nextra: hello\n";
+        let schema = |kind: ErrorKind| {
+            let mut finding = Diagnostic::error("schema_validation", "m")
+                .object("u", "rule")
+                .file(FILE)
+                .at(["extra"]);
+            finding.kind = Some(kind);
+            finding
+        };
+        let found = annotated(
+            text,
+            vec![
+                schema(ErrorKind::UnknownKey),
+                schema(ErrorKind::InvalidType(
+                    opentide_schema::ExpectedType::Integer,
+                )),
+                // Another code with the unknown key's kind spans the value.
+                {
+                    let mut other = Diagnostic::error("invalid_ref", "m")
+                        .file(FILE)
+                        .at(["extra"]);
+                    other.kind = Some(ErrorKind::UnknownKey);
+                    other
+                },
+            ],
+        );
+        assert_eq!(
+            found.iter().map(place).collect::<Vec<_>>(),
+            [
+                (Some(2), Some(1), Some(6)),
+                (Some(2), Some(8), Some(13)),
+                (Some(2), Some(8), Some(13)),
+            ]
+        );
+    }
+
+    /// #1614: a required field the file lacks is added at the top level or
+    /// under the deepest key that exists; a field that is there, or another
+    /// code, has no such label.
+    #[test]
+    fn a_missing_field_is_labelled_where_to_add_it() {
+        let text = "name: A\nmetadata:\n  schema: rule::1.1\n";
+        let missing = |code: &str, path: &[&str]| {
+            let mut finding = Diagnostic::error(code, "Field required")
+                .object("u", "rule")
+                .file(FILE)
+                .at(path.iter().copied());
+            finding.kind = Some(ErrorKind::Missing);
+            finding
+        };
+        let found = annotated(
+            text,
+            vec![
+                missing("schema_validation", &["description"]),
+                missing("schema_validation", &["metadata", "uuid"]),
+                missing("schema_validation", &["name"]),
+                missing("compile_error", &["description"]),
+            ],
+        );
+        let labels: Vec<Option<&str>> = found.iter().map(|d| d.label.as_deref()).collect();
+        assert_eq!(
+            labels,
+            [
+                Some("add \"description\" at the top level"),
+                Some("add \"uuid\" under this key"),
+                None,
+                None,
+            ]
+        );
+    }
+
+    /// #1614: a schema finding's headline says the field is missing, or
+    /// prefixes the model's sentence with the field's path.
+    #[test]
+    fn a_schema_finding_is_restated_from_its_kind() {
+        let schema = |kind: ErrorKind, path: &[&str]| {
+            let mut finding = Diagnostic::error("schema_validation", "Input should be a string")
+                .at(path.iter().copied());
+            finding.kind = Some(kind);
+            finding
+        };
+        let headline = |diagnostic: &Diagnostic| {
+            let mut message = diagnostic.message.clone();
+            restate_message(diagnostic, None, &mut message);
+            message
+        };
+        assert_eq!(
+            headline(&schema(ErrorKind::Missing, &["name"])),
+            "missing required field \"name\""
+        );
+        assert_eq!(
+            headline(&schema(ErrorKind::Missing, &["metadata", "uuid"])),
+            "missing required field \"uuid\" in metadata"
+        );
+        assert_eq!(
+            headline(&schema(ErrorKind::UnknownKey, &["metadata", "x"])),
+            "metadata.x: Input should be a string"
+        );
+        // Another code keeps its sentence.
+        let mut other = Diagnostic::error("compile_error", "kept").at(["name"]);
+        other.kind = Some(ErrorKind::Missing);
+        assert_eq!(headline(&other), "kept");
+    }
+
+    fn span_of(text: &str, found: bool) -> Span {
+        Span {
+            line: 3,
+            column: 7,
+            end_line: 3,
+            end_column: 7 + text.chars().count(),
+            text: text.to_owned(),
+            found,
+        }
+    }
+
+    /// #1614: a suggestion is a fix only where the span holds the value as
+    /// written and the suggestion differs from it.
+    #[test]
+    fn a_suggestion_is_a_fix_only_on_the_written_value() {
+        let finding = Diagnostic::error("vocab_unknown", "m")
+            .with("value", "ambr")
+            .suggest(Some("AMBER".to_owned()));
+        let value = "ambr".to_owned();
+        let fix = |span: Span| {
+            let mut help = finding.suggestion.clone();
+            let fix = suggestion_help(&finding, Some(&value), Some(&span), &mut help);
+            assert_eq!(help.as_deref(), Some("did you mean \"AMBER\"?"));
+            fix
+        };
+        let edit = fix(span_of("ambr", true)).unwrap();
+        assert!(!edit.safe, "not the same word");
+        assert_eq!(
+            edit.edits,
+            [TextEdit {
+                line: 3,
+                column: 7,
+                end_line: 3,
+                end_column: 11,
+                replacement: "AMBER".to_owned(),
+            }]
+        );
+        // A span that holds something else, or stopped short of the value.
+        assert_eq!(fix(span_of("other", true)), None);
+        assert_eq!(fix(span_of("ambr", false)), None);
+        assert_eq!(fix(span_of("other", false)), None);
+        // A suggestion that is the value is no fix.
+        let same = Diagnostic::error("vocab_unknown", "m").suggest(Some("ambr".to_owned()));
+        let mut help = None;
+        assert_eq!(
+            suggestion_help(&same, Some(&value), Some(&span_of("ambr", true)), &mut help),
+            None
+        );
+    }
+
+    /// #1614: only an unknown reference without a suggestion is helped to
+    /// the listing of what its field may point at.
+    #[test]
+    fn only_an_unknown_reference_is_helped_to_its_listing() {
+        let help_of = |code: &str| {
+            let finding = Diagnostic::error(code, "m").at(["detection_model"]);
+            let mut help = None;
+            assert_eq!(suggestion_help(&finding, None, None, &mut help), None);
+            help
+        };
+        assert_eq!(
+            help_of("invalid_ref").as_deref(),
+            Some("opentide info objectives lists the ones that exist")
+        );
+        assert_eq!(help_of("schema_validation"), None);
+        assert_eq!(help_of("vocab_unknown"), None);
+    }
+
+    /// #1614: a configured value outside its list names the list; an empty
+    /// list, or another code, adds no note.
+    #[test]
+    fn a_configured_value_outside_its_list_names_the_list() {
+        let notes_of = |code: &str, allowed: Vec<String>| {
+            let finding = Diagnostic::error(code, "m").with("allowed", allowed);
+            let fs = MemoryFs::new();
+            let mut message = finding.message.clone();
+            let mut notes = Vec::new();
+            code_notes(
+                &finding,
+                None,
+                &mut Sources::files(&fs),
+                Path::new("/ws"),
+                &mut message,
+                &mut notes,
+            );
+            notes
+        };
+        let both = vec!["LIVE".to_owned(), "STAGING".to_owned()];
+        assert_eq!(
+            notes_of("config_enum_unknown", both.clone()),
+            [("expected".to_owned(), "one of LIVE, STAGING".to_owned())]
+        );
+        assert!(notes_of("config_enum_unknown", Vec::new()).is_empty());
+        assert!(notes_of("vocab_unknown", both).is_empty());
+    }
+
+    /// #1614: a finding whose sentence annotation keeps has no headline;
+    /// one it restates has the new sentence as its headline.
+    #[test]
+    fn a_headline_is_set_only_when_the_sentence_changed() {
+        let kept = Diagnostic::error("compile_error", "as the engine said");
+        let mut missing = Diagnostic::error("schema_validation", "Field required").at(["name"]);
+        missing.kind = Some(ErrorKind::Missing);
+        let found = annotated("", vec![kept, missing]);
+        assert_eq!(found[0].headline, None);
+        assert_eq!(
+            found[1].headline.as_deref(),
+            Some("missing required field \"name\"")
+        );
+    }
 }

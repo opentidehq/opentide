@@ -1260,6 +1260,11 @@ fn nested_message(path: &str, folder: &str) -> String {
     )
 }
 
+/// `elapsed` in milliseconds, to the hundredth: a run's `wall_ms`.
+fn milliseconds(elapsed: std::time::Duration) -> f64 {
+    (elapsed.as_secs_f64() * 100_000.0).round() / 100.0
+}
+
 /// When the run started, where the target has a clock.
 ///
 /// The browser build (wasm32-unknown-unknown, which the language server's
@@ -1665,9 +1670,7 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
     };
     annotate::annotate(&mut issues, &mut sources, root);
     annotate::annotate(&mut warnings, &mut sources, root);
-    stats.wall_ms = started.map_or(0.0, |started| {
-        (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0
-    });
+    stats.wall_ms = started.map_or(0.0, |started| milliseconds(started.elapsed()));
     validation(
         options,
         &checks,
@@ -3645,5 +3648,107 @@ mod tests {
         ] {
             assert!(shown.contains(field), "{field} in {shown}");
         }
+    }
+
+    /// #1614: a run's `wall_ms` is its duration in milliseconds, rounded to
+    /// the hundredth.
+    #[test]
+    fn wall_time_is_milliseconds_to_the_hundredth() {
+        use std::time::Duration;
+        for (elapsed, expected) in [
+            (Duration::ZERO, 0.0),
+            (Duration::from_micros(4), 0.0),
+            (Duration::from_micros(1_234), 1.23),
+            (Duration::from_micros(1_236), 1.24),
+            (Duration::from_millis(250), 250.0),
+            (Duration::from_secs(2), 2_000.0),
+        ] {
+            assert!(
+                (milliseconds(elapsed) - expected).abs() < 1e-9,
+                "{elapsed:?}: {} for {expected}",
+                milliseconds(elapsed)
+            );
+        }
+    }
+
+    /// A workspace in memory with `rules` rule files and `broken` files that
+    /// do not load, opened at `/ws`.
+    fn rules_workspace(rules: usize, broken: usize) -> Workspace {
+        use crate::fs::MemoryFs;
+        use crate::root::RootOptions;
+        use crate::workspace::Options as WorkspaceOptions;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.create_dir("/ws/objects/rules");
+        fs.create_dir("/ws/objects/objectives");
+        for i in 0..rules {
+            fs.write(
+                format!("/ws/objects/rules/r{i}.yaml"),
+                format!(
+                    "name: Rule {i}\nmetadata:\n  uuid: 00000000-0000-4000-8000-{i:012}\n  \
+                     schema: rule::1.1\n"
+                ),
+            );
+        }
+        for i in 0..broken {
+            fs.write(format!("/ws/objects/rules/broken{i}.yaml"), "name: [\n");
+        }
+        Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            WorkspaceOptions {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    /// #1614: the object phase runs on the threads its objects take, the
+    /// UUID phase on those its files (loaded or not) take, and the run is
+    /// parallel when either phase is. Each case holds whatever the cores:
+    /// on one core every phase runs on one thread.
+    #[test]
+    fn the_phases_threads_follow_their_objects_and_files() {
+        let stats = |ws: &Workspace, check: Option<Check>, selection: Option<&Selection>| {
+            let stats = validate(
+                ws,
+                &Options {
+                    check,
+                    selection,
+                    ..Options::default()
+                },
+            )
+            .report
+            .stats;
+            (stats.object_workers, stats.id_workers, stats.parallel)
+        };
+        let three = rules_workspace(3, 0);
+        // Both phases over three rules.
+        assert_eq!(
+            stats(&three, None, None),
+            (workers(3), workers(3), workers(3) > 0)
+        );
+        // The UUID phase counts the files that did not load too.
+        let four = rules_workspace(3, 1);
+        assert_eq!(stats(&four, None, None).1, workers(4));
+        // Only the object phase.
+        assert_eq!(
+            stats(&three, Some(Check::UuidFormat), None),
+            (workers(3), 0, workers(3) > 0)
+        );
+        // Only the UUID phase: the scope selects no object.
+        let objectives = Selection {
+            types: vec!["objective".to_owned()],
+            ..Selection::default()
+        };
+        assert_eq!(
+            stats(&three, None, Some(&objectives)),
+            (0, workers(3), workers(3) > 0)
+        );
+        // Neither: one rule runs on one thread.
+        assert_eq!(stats(&rules_workspace(1, 0), None, None), (0, 0, false));
     }
 }
