@@ -734,6 +734,12 @@ def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
         + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
         + f", {len(unreached)} not reached in the time box.",
     ]
+    empty = [s.index for s in shards if s.reported and s.listed and not s.outcomes]
+    if empty:
+        lines.append(
+            f"\nShard(s) {', '.join(map(str, empty))} reached no mutant: the build and the "
+            "baseline took the whole time box."
+        )
     if missing:
         lines.append(
             f"\nShard(s) {', '.join(map(str, missing))} did not report: the next night "

@@ -519,3 +519,12 @@ def test_an_unreadable_state_falls_back_to_a_day(
     values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
     assert values["base"] == yesterday
     assert "could not be read (CalledProcessError)" in summary.read_text(encoding="utf-8")
+
+
+def test_a_shard_that_reached_nothing_is_named(night: dict[str, Any]) -> None:
+    args = night["args"]
+    folder = args.shards / "mutants-shard-1" / "mutants.out"
+    for outcome in ("missed", "caught"):
+        (folder / f"{outcome}.txt").write_text("", encoding="utf-8")
+    nm.report(args, run_gh=night["gh"], git=night["git"])
+    assert "Shard(s) 1 reached no mutant" in night["summary"].read_text(encoding="utf-8")
