@@ -48,7 +48,7 @@ When run without a subcommand, phases execute in this order:
 
 `generate` writes only into a workspace: when neither `.opentide/` nor `objects/` is in the directory `--repo` names, or the one discovery finds, `opentide generate` and its subcommands (but `extract`) exit `1` with `workspace_not_found`, write nothing, and suggest `opentide setup`, as [`opentide new`](./new.md) does.
 
-A freshly scaffolded repository (no objects yet) is a valid generate target. Docs and exports write empty artifacts. Snippet conversion requires the YAML templates from the templates phase and fails if a core or enabled-platform template is missing. Snippet prefixes are `tide-threat`, `tide-objective`, `tide-rule`, and `tide-<platform>` for enabled platforms, with `scope: "yaml,opentide-yaml"` (plain YAML files and the opentide VS Code extension's object files) and tabstops on empty values.
+A freshly scaffolded repository (no objects yet) is a valid generate target. Docs and exports write empty artifacts. Snippet conversion requires the YAML templates from the templates phase and fails if a core or enabled-platform template is missing. Snippet prefixes are `tide-threat`, `tide-objective`, `tide-rule`, and `tide-<platform>` for enabled platforms, with `scope: "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule"` (plain YAML files, and the languages the opentide VS Code extension gives object files) and tabstops on empty values.
 
 ## When a phase fails
 

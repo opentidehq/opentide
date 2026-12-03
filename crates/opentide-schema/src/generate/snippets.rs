@@ -8,9 +8,15 @@ use regex::Regex;
 
 use super::json::{Json, Object};
 
-/// The languages a snippet completes in: plain YAML, and `opentide-yaml`,
-/// the language the opentide VS Code extension gives object files.
-pub const SNIPPET_SCOPE: &str = "yaml,opentide-yaml";
+/// The languages a snippet completes in: plain `yaml`, which object files are
+/// in VS Code without the opentide extension, and every language the extension
+/// gives them: `opentide-threat`, `opentide-objective` and `opentide-rule` for
+/// `objects/threats/`, `objects/objectives/` and `objects/rules/` (extension
+/// 1.1.1 and later), and `opentide-yaml` for the other object files (and every
+/// object file before 1.1.1). VS Code then serves the snippets itself in each,
+/// with or without the extension.
+pub const SNIPPET_SCOPE: &str =
+    "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule";
 
 struct Patterns {
     empty_scalar: Regex,
@@ -158,6 +164,30 @@ mod tests {
         );
         assert_eq!(entry.get("description"), Some(&Json::from("tide-x")));
         assert_eq!(entry.get("scope"), Some(&Json::from(SNIPPET_SCOPE)));
+    }
+
+    #[test]
+    fn the_scope_names_plain_yaml_and_every_language_of_the_vs_code_extension() {
+        // A language left out falls back to the extension's own completion
+        // provider, or to nothing in an editor without it.
+        let scope: Vec<&str> = SNIPPET_SCOPE.split(',').collect();
+        for language in [
+            "yaml",
+            "opentide-yaml",
+            "opentide-threat",
+            "opentide-objective",
+            "opentide-rule",
+        ] {
+            assert!(
+                scope.contains(&language),
+                "{language} is not in {SNIPPET_SCOPE}"
+            );
+        }
+        assert!(
+            scope
+                .iter()
+                .all(|language| !language.trim().is_empty() && *language == language.trim())
+        );
     }
 
     #[test]

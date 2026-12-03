@@ -3535,7 +3535,7 @@ threat:
 {
     "Threat Vectors Template": {
         "prefix": "tide-threat",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Threat Vectors: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
@@ -3591,7 +3591,7 @@ threat:
     },
     "Detection Objectives Template": {
         "prefix": "tide-objective",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Detection Objectives: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
@@ -3663,7 +3663,7 @@ threat:
     },
     "Detection Rules Template": {
         "prefix": "tide-rule",
-        "scope": "yaml,opentide-yaml",
+        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
         "description": "Detection Rules: a new object from the generated template, with a tabstop on every field to fill.",
         "body": [
             "name: ${1:name}",
