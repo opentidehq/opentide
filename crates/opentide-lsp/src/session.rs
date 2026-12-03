@@ -2429,9 +2429,19 @@ impl Session {
         }
         let checks = r.checks.try_borrow().ok()?;
         let changed = checks.changed_since(memo.revision)?;
+        // The workspace names a file under the root's resolved folder
+        // (`/private/var/…` for the editor's `/var/…` on macOS, `\\?\C:\…` on
+        // Windows), the editor under the root's own: compared under the
+        // editor's, as `open` is.
+        let resolved = checks.resolve(&r.path);
         changed
             .iter()
-            .all(|file| open.contains(&path_key(&file.to_string_lossy())))
+            .all(|file| {
+                let named = file
+                    .strip_prefix(&resolved)
+                    .map_or_else(|_| file.to_path_buf(), |relative| r.path.join(relative));
+                open.contains(&path_key(&named.to_string_lossy()))
+            })
             .then(|| memo.entries.clone())
     }
 
