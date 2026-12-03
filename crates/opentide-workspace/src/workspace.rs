@@ -520,7 +520,7 @@ impl Workspace {
     }
 
     /// Each object file that is a symbolic link, and what it resolves to.
-    pub(crate) fn links(&self) -> &HashMap<PathBuf, PathBuf> {
+    pub fn links(&self) -> &HashMap<PathBuf, PathBuf> {
         &self.links
     }
 
