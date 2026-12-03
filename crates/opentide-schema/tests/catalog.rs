@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use opentide_schema::configuration::resolve::{Instance, resolve};
-use opentide_schema::generate::catalog::{FIELDS_FILE, catalog_texts};
+use opentide_schema::generate::catalog::{
+    DEPRECATIONS_FILE, FIELDS_FILE, catalog_texts, deprecations_catalog, dump, fields_catalog,
+};
 use opentide_schema::generate::schema::Sources;
 use opentide_schema::vocab::Vocabularies;
 use serde_json::Value;
@@ -67,6 +69,17 @@ fn the_bundled_catalog_is_checked_out_with_lf() {
         !bytes.contains(&b'\r'),
         "{FIELDS_FILE} was checked out with CRLF: .gitattributes pins data/catalogs/tide/generated/*.json to LF"
     );
+}
+
+#[test]
+fn the_catalog_texts_are_both_documents_by_file_name() {
+    // #1614: the fields catalog, then the deprecations, each as written.
+    let sources = bundled_sources();
+    let texts = catalog_texts("9.9.9", &sources);
+    let names: Vec<&str> = texts.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, [FIELDS_FILE, DEPRECATIONS_FILE]);
+    assert_eq!(texts[0].1, dump(&fields_catalog("9.9.9", &sources)));
+    assert_eq!(texts[1].1, dump(&deprecations_catalog("9.9.9")));
 }
 
 #[test]

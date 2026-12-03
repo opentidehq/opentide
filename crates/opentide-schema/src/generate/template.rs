@@ -668,6 +668,183 @@ pub fn uncomment_optional_blocks(text: &str) -> String {
 mod tests {
     use super::*;
 
+    use serde_json::json;
+
+    /// The schema `core` settles on, which must be a scalar's.
+    fn scalar_core(schema: &Value, defs: &Map<String, Value>) -> Result<Value, TemplateError> {
+        let walker = Walker {
+            defs,
+            required_metadata: &[],
+        };
+        match walker.core(schema, 0)? {
+            Core::Scalar(found, _) => Ok(found.clone()),
+            _ => panic!("not a scalar: {schema}"),
+        }
+    }
+
+    #[test]
+    fn a_union_settles_on_its_first_member_that_is_neither_null_nor_any() {
+        // #1614: `null` members are dropped, and `{}` or `true` (Any) yield
+        // to a member that says what it is, wherever it stands.
+        let string = json!({"type": "string"});
+        let empty = Map::new();
+        for members in [
+            json!([{"type": "null"}, {"type": "string"}]),
+            json!([{"type": "string"}, {"type": "null"}]),
+            json!([{}, {"type": "string"}]),
+            json!([true, {"type": "string"}]),
+            json!([{"type": "string"}, true]),
+            json!([{"type": "string"}, {}]),
+        ] {
+            let schema = json!({"anyOf": members});
+            assert_eq!(scalar_core(&schema, &empty).unwrap(), string, "{schema}");
+        }
+        assert!(is_null(&json!({"type": "null"})));
+        assert!(!is_null(&json!({"type": ["string", "null"]})));
+        for (schema, any) in [
+            (json!({}), true),
+            (json!(true), true),
+            (json!(false), false),
+            (json!({"type": "string"}), false),
+            (json!("text"), false),
+        ] {
+            assert_eq!(is_any(&schema), any, "{schema}");
+        }
+    }
+
+    #[test]
+    fn a_schema_nested_past_sixteen_levels_is_an_error() {
+        // #1614: sixteen levels of unions, or of `$ref`s, are walked; a
+        // seventeenth is an error.
+        let nested = |levels: usize| {
+            let mut schema = json!({"type": "string"});
+            for _ in 0..levels {
+                schema = json!({"anyOf": [schema, {"type": "null"}]});
+            }
+            schema
+        };
+        let empty = Map::new();
+        assert_eq!(
+            scalar_core(&nested(16), &empty).unwrap(),
+            json!({"type": "string"})
+        );
+        assert!(scalar_core(&nested(17), &empty).is_err());
+        let chain = |links: usize| {
+            let mut defs = Map::new();
+            for link in 1..links {
+                defs.insert(
+                    format!("A{link}"),
+                    json!({"$ref": format!("#/$defs/A{}", link + 1)}),
+                );
+            }
+            defs.insert(format!("A{links}"), json!({"type": "string"}));
+            defs
+        };
+        let start = json!({"$ref": "#/$defs/A1"});
+        assert_eq!(
+            scalar_core(&start, &chain(16)).unwrap(),
+            json!({"type": "string"})
+        );
+        assert!(scalar_core(&start, &chain(17)).is_err());
+    }
+
+    /// `ThreatActor` (fields `name`, `sighting`, `references`) whose required
+    /// `name` holds `field`, rendered.
+    fn actor_holding(field: &Value) -> Vec<String> {
+        let actor = json!({"properties": {"name": field}, "required": ["name"]});
+        let root = json!({
+            "$defs": {"ThreatActor": actor},
+            "properties": {"name": field},
+            "required": ["name"],
+        });
+        let options = Options {
+            required_metadata: Vec::new(),
+            indent: 0,
+        };
+        render_schema(&root, "ThreatActor", &options)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn a_model_that_holds_itself_stops_at_the_depth_limit() {
+        // #1614: a model nests two spaces deeper each level, and the walk
+        // stops after MAX_DEPTH levels (25 models, the root's included).
+        let lines = actor_holding(&json!({"$ref": "#/$defs/ThreatActor"}));
+        assert_eq!(lines.len(), MAX_DEPTH + 1);
+        for (level, line) in lines.iter().enumerate() {
+            assert_eq!(*line, format!("{}name:", " ".repeat(2 * level)));
+        }
+    }
+
+    #[test]
+    fn a_list_of_a_model_that_holds_itself_stops_at_the_depth_limit() {
+        // #1614: each item is a dash two spaces in, its keys two further.
+        let lines =
+            actor_holding(&json!({"type": "array", "items": {"$ref": "#/$defs/ThreatActor"}}));
+        // The list past the limit keeps an empty item.
+        assert_eq!(lines.len(), MAX_DEPTH + 2);
+        assert_eq!(lines[0], "name:");
+        for (level, line) in lines.iter().enumerate().take(MAX_DEPTH + 1).skip(1) {
+            assert_eq!(*line, format!("{}- name:", " ".repeat(4 * level - 2)));
+        }
+        assert_eq!(
+            lines[MAX_DEPTH + 1],
+            format!("{}- ", " ".repeat(4 * MAX_DEPTH + 2))
+        );
+    }
+
+    #[test]
+    fn a_map_of_a_model_that_holds_itself_stops_at_the_depth_limit() {
+        // #1614: a sample key two spaces in, the model's keys two further.
+        let lines = actor_holding(
+            &json!({"type": "object", "additionalProperties": {"$ref": "#/$defs/ThreatActor"}}),
+        );
+        assert_eq!(lines.len(), 2 * (MAX_DEPTH + 1));
+        for level in 0..=MAX_DEPTH {
+            assert_eq!(lines[2 * level], format!("{}name:", " ".repeat(4 * level)));
+            assert_eq!(
+                lines[2 * level + 1],
+                format!("{}key:", " ".repeat(4 * level + 2))
+            );
+        }
+    }
+
+    #[test]
+    fn collections_nest_two_spaces_in() {
+        // #1614: a list's items, a map's sample key and a list of maps'
+        // sample value under a field of an indented model.
+        let options = Options {
+            required_metadata: Vec::new(),
+            indent: 3,
+        };
+        let render = |field: Value| {
+            let root = json!({
+                "$defs": {},
+                "properties": {"name": field},
+                "required": ["name"],
+            });
+            render_schema(&root, "ThreatActor", &options).unwrap()
+        };
+        assert_eq!(
+            render(json!({"type": "array", "items": {"type": "boolean"}})),
+            "   name:\n     - false\n"
+        );
+        assert_eq!(
+            render(json!({"type": "object", "additionalProperties": {"type": "array"}})),
+            "   name:\n     key:\n       - \n"
+        );
+        assert_eq!(
+            render(json!({
+                "type": "array",
+                "items": {"type": "object", "additionalProperties": {"type": "boolean"}},
+            })),
+            "   name:\n     - key: false\n"
+        );
+    }
+
     #[test]
     fn strings_are_quoted_only_where_yaml_would_read_them_otherwise() {
         assert_eq!(format_string(""), "");

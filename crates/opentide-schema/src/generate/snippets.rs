@@ -191,6 +191,22 @@ mod tests {
     }
 
     #[test]
+    fn the_tabstop_after_an_ellipsis_takes_the_next_number() {
+        // #1614: an ellipsis counts its tabstop as an empty value does.
+        let entry = snippet("query: |\n  ...\nname: \nnotes: |\n  ...\n", "p", 0, None);
+        assert_eq!(
+            body(&entry),
+            vec![
+                "query: |",
+                "  ${1:...}",
+                "name: ${2:name}",
+                "notes: |",
+                "  ${3:...}"
+            ]
+        );
+    }
+
+    #[test]
     fn a_parent_before_commented_children_is_not_a_tabstop() {
         let entry = snippet("configurations:\n  #sentinel:\n", "p", 1, None);
         assert_eq!(body(&entry), vec!["", "configurations:", "  #sentinel:"]);

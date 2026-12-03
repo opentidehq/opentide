@@ -688,6 +688,159 @@ enabled = true
     }
 
     #[test]
+    fn the_configured_folders_win_and_an_empty_one_is_the_default() {
+        // #1614: each folder is the configured one, and an empty value is
+        // the default, never the empty folder.
+        let tree = config(
+            "[paths.paths.opentide]\ntemplates = \"tpl/\"\nschemas = \"sch/\"\n\
+             [paths.paths.objects]\nsnippet_file = \"snip.code-snippets\"\n",
+        );
+        assert_eq!(templates_dir(tree.node()), "tpl/");
+        assert_eq!(schemas_dir(tree.node()), "sch/");
+        assert_eq!(
+            snippets(tree.node(), &[]).unwrap().path,
+            "snip.code-snippets"
+        );
+        let tree = config(
+            "[paths.paths.opentide]\ntemplates = \"\"\nschemas = \"\"\n\
+             [paths.paths.objects]\nsnippet_file = \"\"\n",
+        );
+        assert_eq!(templates_dir(tree.node()), ".opentide/templates/");
+        assert_eq!(schemas_dir(tree.node()), ".opentide/schemas/");
+        assert_eq!(
+            snippets(tree.node(), &[]).unwrap().path,
+            ".vscode/model-templates.code-snippets"
+        );
+        assert_eq!(join_path("tpl/", "a.yaml"), "tpl/a.yaml");
+        assert_eq!(join_path(".", "a.yaml"), "a.yaml");
+    }
+
+    #[test]
+    fn template_filenames_need_two_numbers_of_digits() {
+        // #1614: a sign is not a digit, though `u64::from_str` reads it, and
+        // a name of two parts has no minor number.
+        for name in [
+            "rule.+1.0.template.yaml",
+            "rule.1.+0.template.yaml",
+            "rule..0.template.yaml",
+            "rule.1..template.yaml",
+            "rule.1.template.yaml",
+        ] {
+            assert_eq!(schema_id_from_template_filename(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_snippet_reads_its_own_template_and_full_name() {
+        // #1614: the snippet reads the template at its path, and the name
+        // configured for its own family.
+        let tree = config(
+            "[paths.metaschemas]\nrule = \"rule\"\n\
+             [paths.artifacts.templates]\nrule = \"rule.template.yaml\"\n\
+             [documentation.object_names]\nthreat = \"Threat Vector\"\nrule = \"Detection Rule\"\n",
+        );
+        let template = Artifact {
+            path: "./.opentide//templates/rule.template.yaml".to_owned(),
+            text: "name: \n".to_owned(),
+        };
+        let snippet = snippets(tree.node(), std::slice::from_ref(&template)).unwrap();
+        assert!(
+            snippet.text.contains("\"Detection Rule Template\""),
+            "{}",
+            snippet.text
+        );
+        assert!(!snippet.text.contains("Threat Vector"), "{}", snippet.text);
+    }
+
+    const SCHEMA_NAMES: &str = "[paths.paths.opentide]\nschemas = \"sch\"\n\
+        [paths.artifacts.schemas]\nthreat = \"t.json\"\nrouter = \"r.json\"\n\
+        visibility = \"v.json\"\n\"rule::1.0\" = \"r10.json\"\n\"threat::1.0\" = \"t10.json\"\n";
+
+    #[test]
+    fn schema_files_have_their_configured_names_or_their_revisions() {
+        // #1614: each file is found by its own key, and a revision with none
+        // is named for itself.
+        let named = |paths: Vec<(SchemaId, String)>| -> Vec<(String, String)> {
+            paths
+                .into_iter()
+                .map(|(id, path)| (id.to_string(), path))
+                .collect()
+        };
+        let pairs = |items: [(&str, &str); 4]| -> Vec<(String, String)> {
+            items
+                .iter()
+                .map(|(id, path)| ((*id).to_owned(), (*path).to_owned()))
+                .collect()
+        };
+        let tree = config(SCHEMA_NAMES);
+        assert_eq!(
+            named(schema_paths(tree.node())),
+            pairs([
+                ("objective::1.0", "sch/objective.1.0.schema.json"),
+                ("rule::1.0", "sch/r10.json"),
+                ("rule::1.1", "sch/rule.1.1.schema.json"),
+                ("threat::1.0", "sch/t10.json"),
+            ])
+        );
+        assert_eq!(router_artifact(tree.node()).path, "sch/r.json");
+        assert_eq!(visibility_schema_path(tree.node()), "sch/v.json");
+
+        let tree = config("");
+        assert_eq!(
+            named(schema_paths(tree.node())),
+            pairs([
+                (
+                    "objective::1.0",
+                    ".opentide/schemas/objective.1.0.schema.json"
+                ),
+                ("rule::1.0", ".opentide/schemas/rule.1.0.schema.json"),
+                ("rule::1.1", ".opentide/schemas/rule.1.1.schema.json"),
+                ("threat::1.0", ".opentide/schemas/threat.1.0.schema.json"),
+            ])
+        );
+        let written = router_artifact(tree.node());
+        assert_eq!(written.path, ".opentide/schemas/opentide.schema.json");
+        assert_eq!(
+            written.text,
+            super::super::json::to_text(&router(&identifiers_for_families(&CORE_OBJECT_TYPES)))
+        );
+        assert_eq!(
+            visibility_schema_path(tree.node()),
+            ".opentide/schemas/visibility.1.0.schema.json"
+        );
+    }
+
+    #[test]
+    fn the_schema_phase_writes_each_revision_and_the_visibility_schema() {
+        // #1614: one file per revision at its path, then visibility.toml's.
+        let sources = super::super::schema::Sources {
+            config: config(SCHEMA_NAMES),
+            vocabularies: std::sync::Arc::new(crate::vocab::Vocabularies::bundled()),
+        };
+        let artifacts = schema_artifacts(&sources);
+        assert_eq!(
+            paths(&artifacts),
+            [
+                "sch/objective.1.0.schema.json",
+                "sch/r10.json",
+                "sch/rule.1.1.schema.json",
+                "sch/t10.json",
+                "sch/v.json",
+            ]
+        );
+        assert_eq!(
+            artifacts[4].text,
+            super::super::schema::editor_text(&super::super::schema::visibility_schema())
+        );
+        assert_eq!(
+            artifacts[1].text,
+            super::super::schema::editor_text(
+                &super::super::schema::revision_schema("rule::1.0", &sources).unwrap()
+            )
+        );
+    }
+
+    #[test]
     fn paths_join_and_compare_without_dot_segments() {
         assert_eq!(
             join(".opentide/templates/", "a.yaml"),

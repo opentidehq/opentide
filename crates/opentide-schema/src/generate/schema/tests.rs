@@ -700,3 +700,365 @@ fn a_vocabulary_of_the_workspace_is_worked_out_not_read() {
         vocabulary_offer(&Vocabularies::bundled(), "att&ck::1.2", options)
     );
 }
+
+#[test]
+fn closing_objects_leaves_the_data_keywords_alone() {
+    // #1614: an object inside `enum`, `const`, `default` or `examples` is a
+    // value, not a schema.
+    let data = json!({"type": "object"});
+    let mut node = json!({
+        "type": "object",
+        "properties": {"inner": {"type": "object"}},
+        "enum": [data],
+        "const": data,
+        "default": data,
+        "examples": [data],
+    });
+    close(&mut node);
+    assert_eq!(node["additionalProperties"], false);
+    assert_eq!(node["properties"]["inner"]["additionalProperties"], false);
+    assert_eq!(node["enum"], json!([data]));
+    assert_eq!(node["const"], data);
+    assert_eq!(node["default"], data);
+    assert_eq!(node["examples"], json!([data]));
+}
+
+#[test]
+fn framework_keywords_are_stripped_inside_lists() {
+    // #1614: a union's branches lose theirs too.
+    let mut node = json!({
+        "tide.vocab": true,
+        "anyOf": [{"type": "string", "tide.vocab": "tlp"}, {"type": "null"}],
+    });
+    strip(&mut node);
+    assert_eq!(
+        node,
+        json!({"anyOf": [{"type": "string"}, {"type": "null"}]})
+    );
+}
+
+#[test]
+fn the_objective_family_requires_its_keys_first() {
+    // #1614: the objective's own title and required keys.
+    let schema = rule("objective::1.0", &sources("", &[]));
+    assert_eq!(schema["title"], "Detection Objective Schema");
+    assert_eq!(
+        &strings(&schema["required"])[..3],
+        ["name", "metadata", "objective"]
+    );
+}
+
+#[test]
+fn a_platform_block_requires_the_models_keys_once_each() {
+    // #1614: the block's required keys are the extras', then each of the
+    // model's not already listed.
+    let schema = rule("rule::1.1", &sources(CONFIG, &[]));
+    let required =
+        strings(&schema["properties"]["configurations"]["properties"]["sentinel"]["required"]);
+    let model = strings(&schema["$defs"]["SentinelConfig"]["required"]);
+    assert!(!model.is_empty());
+    for key in &model {
+        assert_eq!(
+            required.iter().filter(|listed| *listed == key).count(),
+            1,
+            "{key}: {required:?}"
+        );
+    }
+    let mut unique = required.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), required.len(), "{required:?}");
+}
+
+#[test]
+fn only_a_bare_reference_to_a_union_is_written_in_place() {
+    // #1614: a branch with keywords beside its `$ref` stays as it is, a
+    // vocabulary field inside a list is reached, and the data keywords are
+    // not walked.
+    let defs = json!({
+        "Union": {"anyOf": [{"type": "string"}, {"type": "array"}]},
+    });
+    let defs = defs.as_object().unwrap();
+    let field = json!({
+        "tide.vocab": true,
+        "anyOf": [{"$ref": "#/$defs/Union"}, {"type": "null"}],
+    });
+    let inlined = json!({
+        "tide.vocab": true,
+        "anyOf": [{"type": "string"}, {"type": "array"}, {"type": "null"}],
+    });
+    let mut node = json!({
+        "allOf": [field],
+        "enum": [field],
+        "const": field,
+        "default": field,
+    });
+    inline_unions_in(&mut node, defs);
+    assert_eq!(
+        node,
+        json!({"allOf": [inlined], "enum": [field], "const": field, "default": field})
+    );
+    let described = json!({
+        "tide.vocab": true,
+        "anyOf": [{"$ref": "#/$defs/Union", "description": "Its own."}],
+    });
+    let mut node = described.clone();
+    inline_unions_in(&mut node, defs);
+    assert_eq!(node, described);
+}
+
+#[test]
+fn vocabulary_fields_are_resolved_in_lists_and_property_maps_only() {
+    // #1614: a field named by its property (`tide.vocab: true`), by a list of
+    // references, or inside a union's branches takes the enum; the data
+    // keywords are not walked.
+    let sources = sources("", &[]);
+    let tlp = ["clear", "green", "amber", "amber+strict", "red"];
+    let field = json!({"type": "string", "tide.vocab": "tlp::1.0"});
+    let mut node = json!({
+        "anyOf": [field],
+        "properties": {
+            "tlp": {"type": "string", "tide.vocab": true},
+            "listed": {"type": "string", "tide.vocab": ["tlp::1.0"]},
+        },
+        "enum": [field],
+        "const": field,
+        "default": field,
+    });
+    resolve_node(&mut node, None, &sources);
+    assert_eq!(strings(&node["anyOf"][0]["enum"]), tlp);
+    assert_eq!(strings(&node["properties"]["tlp"]["enum"]), tlp);
+    assert_eq!(strings(&node["properties"]["listed"]["enum"]), tlp);
+    for data in [&node["enum"][0], &node["const"], &node["default"]] {
+        assert_eq!(*data, field);
+    }
+}
+
+#[test]
+fn plain_descriptions_are_written_when_asked_for_and_one_per_value() {
+    // #1614: `enumDescriptions` only with `plain`, and only when they pair.
+    let offer = Offer {
+        values: vec!["a".to_owned()],
+        markdown: vec!["**A**".to_owned()],
+        plain: vec!["A".to_owned()],
+        ..Offer::default()
+    };
+    assert_eq!(
+        Value::Object(offer.keywords(true)),
+        json!({"enum": ["a"], "markdownEnumDescriptions": ["**A**"], "enumDescriptions": ["A"]})
+    );
+    assert_eq!(
+        Value::Object(offer.keywords(false)),
+        json!({"enum": ["a"], "markdownEnumDescriptions": ["**A**"]})
+    );
+    let unpaired = Offer {
+        plain: Vec::new(),
+        ..offer
+    };
+    assert!(!unpaired.keywords(true).contains_key("enumDescriptions"));
+}
+
+#[test]
+fn an_enum_lands_on_strings_and_lists_of_them_only() {
+    // #1614: items are objects by type, properties or reference; another
+    // scalar type takes no enum.
+    for (items, objects) in [
+        (json!({"type": "object"}), true),
+        (json!({"properties": {}}), true),
+        (json!({"$ref": "#/$defs/A"}), true),
+        (json!({"type": "string"}), false),
+        (json!({}), false),
+    ] {
+        let array = json!({"type": "array", "items": items});
+        assert_eq!(
+            items_are_objects(array.as_object().unwrap()),
+            objects,
+            "{items}"
+        );
+    }
+    assert!(!items_are_objects(
+        json!({"type": "array"}).as_object().unwrap()
+    ));
+    let keywords = json!({"enum": ["a"]});
+    let keywords = keywords.as_object().unwrap();
+    for kind in ["integer", "boolean", "object"] {
+        let mut field = json!({"type": kind}).as_object().cloned().unwrap();
+        apply_enum(&mut field, keywords);
+        assert_eq!(Value::Object(field), json!({"type": kind}));
+    }
+    let mut field = json!({"type": "array", "items": {"type": "object"}})
+        .as_object()
+        .cloned()
+        .unwrap();
+    apply_enum(&mut field, keywords);
+    assert_eq!(
+        Value::Object(field),
+        json!({"type": "array", "items": {"type": "object"}})
+    );
+}
+
+#[test]
+fn a_log_source_describes_its_own_assets_tenants_and_qualified_names() {
+    // #1614: each asset is found by its name, with its custom details; a
+    // source without tenants or assets says nothing of them.
+    let config = r#"
+[[visibility.assets]]
+name = "web"
+description = "Web servers"
+criticality = "Low"
+
+[[visibility.assets]]
+name = "dc"
+description = "Domain controllers"
+criticality = "High"
+custom_details = { owner = "it" }
+
+[[visibility.logsources]]
+name = "Syslog"
+description = "Unix logs"
+system = "splunk"
+
+[[visibility.logsources]]
+name = "SecurityEvent"
+description = "Windows events"
+system = "sentinel"
+tenants = ["prod"]
+assets = ["dc"]
+"#;
+    let offer = logsources(parse(config).unwrap().node()).unwrap();
+    assert_eq!(
+        offer.values,
+        [
+            "Syslog",
+            "SecurityEvent",
+            "splunk::Syslog",
+            "sentinel::SecurityEvent",
+            "sentinel::prod::SecurityEvent",
+        ]
+    );
+    // A source without tenants or assets: its name, system and description.
+    assert_eq!(
+        offer.markdown[0],
+        "### Syslog\n**System**: splunk\n**Description**: Unix logs\n\n"
+    );
+    // Its tenants, and the asset it names (not the other) with its details.
+    let parts: Vec<&str> = offer.markdown[1].split("\n\n").collect();
+    assert_eq!(
+        parts[..3],
+        [
+            "### SecurityEvent\n**System**: sentinel\n**Description**: Windows events",
+            "**Tenants**: prod",
+            "### Associated Assets:",
+        ]
+    );
+    assert_eq!(
+        parts[3],
+        "- **dc**\n  - _Criticality_: High\n  - _Description_: Domain controllers\n  \
+         - _Custom Details_:\n    - owner: it\n"
+    );
+    // Each qualified name is described as its bare one.
+    assert_eq!(offer.markdown[3], offer.markdown[1]);
+    assert_eq!(offer.markdown[4], offer.markdown[1]);
+    assert!(logsources(parse("").unwrap().node()).is_none());
+}
+
+#[test]
+fn a_model_vocabulary_with_hints_turned_off_offers_its_values_only() {
+    // #1614: `vocab.search_hints = false` drops the hints, and only them.
+    let keys = vec![Json::object([
+        ("id", Json::from("00000000-0000-4000-8000-000000000001")),
+        ("name", Json::from("Credential access")),
+    ])];
+    let table = Object::from([
+        ("name".to_owned(), Json::from("Detection Objectives")),
+        ("field".to_owned(), Json::from("objective")),
+        ("key".to_owned(), Json::from("id")),
+        ("vocab.search_hints".to_owned(), Json::Bool(false)),
+        ("keys".to_owned(), Json::Array(keys)),
+    ]);
+    let vocabulary = Vocabulary::from_object(table, "objective").unwrap();
+    assert!(!vocabulary.search_hints());
+    let schema = rule("rule::1.1", &sources("", &[vocabulary]));
+    assert_eq!(
+        strings(&schema["properties"]["detection_model"]["enum"]),
+        ["00000000-0000-4000-8000-000000000001", "<null>"]
+    );
+}
+
+/// An object vocabulary with two stages whose descriptions sit either side
+/// of the 300-character cut, and one entry `W` named `W`.
+fn staged() -> Vocabulary {
+    let text = format!(
+        "name = \"Objectives\"\nfield = \"objective\"\nkey = \"id\"\n\
+         [[stages]]\nid = \"S1\"\nname = \"Stage One\"\ndescription = \"{}\"\n\
+         [[stages]]\nid = \"S2\"\nname = \"Stage Two\"\ndescription = \"{}\"\n\
+         [[keys]]\nid = \"W\"\nname = \"W\"\ndescription = \"Wins. Then more.\"\n\
+         criticality = \"\"\npriority = \"P1\"\nlink = \"https://example.com/w\"\n",
+        "a".repeat(300),
+        "b".repeat(301),
+    );
+    Vocabulary::from_file("objective.vocab.toml", &text).unwrap()
+}
+
+#[test]
+fn a_dropdown_shows_each_part_it_has_and_its_stages_by_name() {
+    // #1614: an empty level is passed over for the next, each stage is the
+    // one its id names, a description past 300 characters is cut, and an
+    // unknown stage is written as it is.
+    let vocabulary = staged();
+    let entry = &vocabulary.entries["W"];
+    let stages = ["S1".to_owned(), "S2".to_owned()];
+    let text = dropdown(&vocabulary, entry, &stages);
+    let stage_one = format!("**Stage One**: _{}_", "a".repeat(300));
+    let stage_two = format!("**Stage Two**: _{}..._", "b".repeat(300));
+    let parts: Vec<&str> = text.trim_end().split("\n\n").collect();
+    assert_eq!(
+        parts,
+        [
+            "### W",
+            "**Identifier**: `W`",
+            "_Vocabulary_ : `Objectives`",
+            "**Priority**: P1",
+            &stage_one,
+            &stage_two,
+            "https://example.com/w",
+            "---",
+            "Wins. Then more.",
+        ]
+    );
+    let unknown = dropdown(&vocabulary, entry, &["S9".to_owned()]);
+    assert!(
+        unknown.contains("**Priority**: P1\n\n`S9`\n\nhttps://"),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn a_dropdown_leaves_out_the_parts_an_entry_lacks() {
+    // #1614: no level, no stage, no link and no description write nothing.
+    let vocabulary = Vocabulary::from_file(
+        "t.vocab.toml",
+        "name = \"T\"\nfield = \"t\"\n[[keys]]\nname = \"a\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        dropdown(&vocabulary, &vocabulary.entries["a"], &[]),
+        "### A\n\n**Identifier**: `a`\n\n_Vocabulary_ : `T`\n\n---\n"
+    );
+}
+
+#[test]
+fn a_plain_description_leaves_out_a_name_the_value_ends_with() {
+    // #1614: `W` offered as `W` is described by its first sentence alone.
+    let vocabulary = staged();
+    let offer = offer_of(
+        &vocabulary,
+        &"objective".parse().unwrap(),
+        VocabOptions {
+            scoped: false,
+            no_wrap: false,
+        },
+    );
+    assert_eq!(offer.values[0], "W");
+    assert_eq!(offer.plain[0], "Wins.");
+}
