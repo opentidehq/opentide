@@ -96,6 +96,8 @@ mod lint {
         assert_eq!(report.exit_code, 0);
         assert_eq!(report.summary.unwrap().files, 1);
         assert_eq!(report.outcome.as_deref(), Some("1 file clean"));
+        // #1614: `outcome_ok` marks a run left with notes only, not a clean one.
+        assert!(!report.outcome_ok);
         assert_eq!(
             report.checks,
             [
@@ -277,6 +279,22 @@ mod lint {
         );
         assert!(entry(bad)["line"].is_u64() && entry(bad)["column"].is_u64());
         assert_eq!(entry(bad)["end_line"], entry(bad)["line"]);
+        // #1614: the frame takes the parser's place and its notes.
+        assert_eq!(
+            (
+                bad.diagnostic.line,
+                bad.diagnostic.column,
+                bad.diagnostic.end_column
+            ),
+            (Some(3), Some(1), Some(2))
+        );
+        assert_eq!(
+            bad.diagnostic.notes,
+            [(
+                "note".to_owned(),
+                "the `[` opened at line 2, column 7 is not closed".to_owned()
+            )]
+        );
         let empty = &report.findings[1];
         assert_eq!(
             entry(empty)["message"],
@@ -800,6 +818,37 @@ mod lint {
     }
 
     #[test]
+    fn an_organisation_is_text_or_a_mapping_with_a_name() {
+        let fs = workspace();
+        // #1614: a mapping counts only with a `name`; either spelling.
+        for (file, uuid, organisation) in [
+            ("named", U1, "organisation: {name: us}"),
+            ("unnamed", U2, "organisation: {id: 7}"),
+            (
+                "spelled",
+                "33333333-3333-4333-8333-333333333333",
+                "organization: us",
+            ),
+        ] {
+            fs.write(
+                format!("/ws/objects/rules/{file}.yaml"),
+                format!(
+                    "name: {file}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.1\n  author: me\n  {organisation}\nconfigurations: {{}}\nresponse: {{}}\n"
+                ),
+            );
+        }
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&report),
+            [("metadata_recommended", "objects/rules/unnamed.yaml")]
+        );
+        assert_eq!(
+            report.findings[0].entry.message,
+            "Recommended metadata missing: organisation"
+        );
+    }
+
+    #[test]
     fn a_placeholder_points_at_its_value() {
         let fs = workspace();
         fs.write(
@@ -947,6 +996,142 @@ mod lint {
     }
 
     #[test]
+    fn a_file_is_also_read_from_the_working_directory() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/b.yaml", rule(U2, "A"));
+        // Another `b.yaml`, which a bare name would also match.
+        fs.write(
+            "/ws/objects/threats/b.yaml",
+            "name: T\nmetadata:\n  uuid: 33333333-3333-4333-8333-333333333333\n  schema: threat::1.0\n  author: me\n  organisation: us\n",
+        );
+        // #1614: run from `objects/rules`, `--file ./b.yaml` is a path (not a
+        // bare name, which any folder's `b.yaml` would match): it names the
+        // file there, from the working directory, not from the workspace.
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                files: vec!["./b.yaml".to_owned()],
+                cwd: PathBuf::from("/ws/objects/rules"),
+                ..options()
+            },
+        );
+        assert_eq!(report.scope, Some("selected"), "{:?}", report.message);
+        assert!(report.unmatched.is_empty(), "{:?}", report.unmatched);
+        assert_eq!(
+            codes(&report),
+            [("filename_mismatch", "objects/rules/b.yaml")]
+        );
+        assert_eq!(report.summary.unwrap().files, 1);
+    }
+
+    #[test]
+    fn a_narrowed_run_outside_a_workspace_offers_no_setup() {
+        // #1614: no `objects/` and no `.opentide/`: a full run offers
+        // `opentide setup`, a `--changed` run with nothing changed does not.
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/notes");
+        let full = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            full.next_actions
+                .iter()
+                .map(|action| action.command.as_str())
+                .collect::<Vec<_>>(),
+            ["opentide setup"]
+        );
+        let changed = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                changed: Some(Changed::Files {
+                    files: Vec::new(),
+                    warning: None,
+                }),
+                ..options()
+            },
+        );
+        assert_eq!(changed.scope, Some("changed"));
+        assert!(
+            changed.next_actions.is_empty(),
+            "{:?}",
+            changed.next_actions
+        );
+    }
+
+    #[test]
+    fn the_options_show_every_field_but_the_query_check_itself() {
+        let options = LintOptions {
+            checks: vec![LintCheck::Metadata],
+            strict: true,
+            files: vec!["a.yaml".to_owned()],
+            ..options()
+        };
+        // #1614: `Debug` names each option; the query check only by whether
+        // it is set.
+        let shown = format!("{options:?}");
+        assert!(shown.starts_with("LintOptions { "), "{shown}");
+        for field in [
+            "checks: [Metadata]",
+            "strict: true",
+            "files: [\"a.yaml\"]",
+            "cwd: \"/ws\"",
+            "query_check: false",
+        ] {
+            assert!(shown.contains(field), "{field} in {shown}");
+        }
+    }
+
+    #[test]
+    fn the_outcome_counts_each_severity_when_there_are_several() {
+        let fs = workspace();
+        // A file name that is not the slug (a warning) and no
+        // `configurations` (a note).
+        fs.write(
+            "/ws/objects/rules/x.yaml",
+            format!("name: A\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\n  author: me\n  organisation: us\nresponse: {{}}\n"),
+        );
+        let report = run(&fs, &LintConfig::default(), &options());
+        // #1614: two kinds are each counted; nothing fixed is not shown.
+        assert_eq!(
+            report.outcome.as_deref(),
+            Some("2 findings in 1 file · 1 warning, 1 note")
+        );
+        assert!(!report.outcome_ok);
+    }
+
+    #[test]
+    fn names_taken_by_the_uuid_prefix_take_a_counter() {
+        let fs = workspace();
+        // #1614: four objects of one name whose UUIDs share their first
+        // eight characters.
+        for (file, uuid) in [
+            ("w", "11111111-1111-4111-8111-111111111111"),
+            ("x", "11111111-2222-4222-8222-222222222222"),
+            ("y", "11111111-3333-4333-8333-333333333333"),
+            ("z", "11111111-4444-4444-8444-444444444444"),
+        ] {
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(uuid, "A"));
+        }
+        let report = run(&fs, &LintConfig::default(), &options());
+        let mut expected: Vec<String> = report
+            .findings
+            .iter()
+            .map(|finding| entry(finding)["expected"].as_str().unwrap().to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(
+            expected,
+            [
+                "objects/rules/a-11111111-1.yaml",
+                "objects/rules/a-11111111-2.yaml",
+                "objects/rules/a-11111111.yaml",
+                "objects/rules/a.yaml",
+            ]
+        );
+    }
+
+    #[test]
     fn file_narrows_every_check_but_stems_still_collide() {
         let fs = workspace();
         fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
@@ -1081,6 +1266,9 @@ mod lint {
         assert_eq!(report.scope, Some("changed"));
         assert!(report.findings.is_empty());
         assert_eq!(report.summary.unwrap().files, 1);
+        // #1614: a narrowed run that linted a file says so, not that there
+        // was nothing to lint.
+        assert_eq!(report.outcome.as_deref(), Some("1 file clean"));
         let nothing = run(
             &fs,
             &LintConfig::default(),
@@ -1097,6 +1285,12 @@ mod lint {
             Some("No changed object file to lint")
         );
         assert_eq!(nothing.warnings, ["no commit yet"]);
+        // #1614: nothing to lint in a workspace is not a missing workspace.
+        assert!(
+            nothing.next_actions.is_empty(),
+            "{:?}",
+            nothing.next_actions
+        );
         let failed = run(
             &fs,
             &LintConfig::default(),
@@ -1124,6 +1318,48 @@ mod lint {
         assert_eq!(both.exit_code, 2);
         assert_eq!(both.failure_code, Some("usage_error"));
         assert_eq!(both.message, "--changed cannot be combined with --file");
+    }
+
+    /// #1614: `lint_file` reads a relative path against the workspace root,
+    /// never against the process's working directory. The path below names
+    /// the file from the working directory (as `../` up to `/`, then the
+    /// root), and names nothing from the root, which is deeper than the
+    /// working directory.
+    #[cfg(unix)]
+    #[test]
+    fn lint_file_reads_a_relative_path_against_the_root() {
+        use opentide_workspace::OsFs;
+        use opentide_workspace::lint::lint_file;
+        let cwd = std::env::current_dir().unwrap();
+        let up = cwd.components().count().saturating_sub(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut root = dir.path().to_path_buf();
+        // Deeper than the working directory, so `up` steps stay inside it.
+        for _ in 0..=up {
+            root.push("d");
+        }
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::write(root.join("objects/rules/wrong-name.yaml"), rule(U1, "A")).unwrap();
+        let file_codes = |file: &Path| -> Vec<String> {
+            lint_file(&OsFs, &root, &LintConfig::default(), file)
+                .iter()
+                .map(|finding| finding.code().to_owned())
+                .collect()
+        };
+        // From the root: the file, with its name finding.
+        assert_eq!(
+            file_codes(Path::new("objects/rules/wrong-name.yaml")),
+            ["filename_mismatch"]
+        );
+        // From the working directory only: nothing.
+        let from_cwd = Path::new(&"../".repeat(up))
+            .join(root.strip_prefix("/").unwrap())
+            .join("objects/rules/wrong-name.yaml");
+        assert_eq!(
+            std::fs::canonicalize(&from_cwd).unwrap(),
+            std::fs::canonicalize(root.join("objects/rules/wrong-name.yaml")).unwrap()
+        );
+        assert!(file_codes(&from_cwd).is_empty(), "{from_cwd:?}");
     }
 
     #[test]

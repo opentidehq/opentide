@@ -910,6 +910,254 @@ mod tests {
         ));
     }
 
+    /// A case-insensitive filesystem, as macOS's and Windows' are: every name
+    /// is looked up lowercased.
+    struct Folding(MemoryFs);
+
+    fn folded(path: &Path) -> PathBuf {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+
+    impl FileSystem for Folding {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.0.read(&folded(path))
+        }
+        fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+            self.0.kind(&folded(path))
+        }
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+            self.0.read_dir(&folded(path))
+        }
+        fn resolve(&self, path: &Path) -> PathBuf {
+            self.0.resolve(&folded(path))
+        }
+    }
+
+    impl WriteFs for Folding {
+        fn replace(&self, path: &Path, before: &[u8], after: &[u8]) -> Result<(), WriteError> {
+            self.0.replace(&folded(path), before, after)
+        }
+        fn write_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            self.0.write_durable(&folded(path), bytes)
+        }
+        fn remove_durable(&self, path: &Path) -> io::Result<()> {
+            self.0.remove_durable(&folded(path))
+        }
+        fn rename_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.0.rename_file(&folded(from), &folded(to))
+        }
+        fn same_file(&self, a: &Path, b: &Path) -> bool {
+            self.0.same_file(&folded(a), &folded(b))
+        }
+    }
+
+    #[test]
+    fn a_rename_is_case_only_when_both_names_are_one_file() {
+        let folding = Folding(MemoryFs::new());
+        folding.0.write("/w/rule.yaml", "x");
+        let sensitive = MemoryFs::new();
+        sensitive.write("/w/Rule.yaml", "x");
+        sensitive.write("/w/rule.yaml", "y");
+        let case_only = |fs: &dyn WriteFs, from: &str, to: &str| {
+            case_only_rename(fs, Path::new(from), Path::new(to))
+        };
+        // #1614: names that differ only in case, of one file, with no staged
+        // name in the way.
+        assert!(case_only(&folding, "/w/Rule.yaml", "/w/rule.yaml"));
+        assert!(case_only(&folding, "/w/rule.yaml", "/w/RULE.yaml"));
+        // The same name, other names, or a destination that is not there.
+        assert!(!case_only(&folding, "/w/rule.yaml", "/w/rule.yaml"));
+        assert!(!case_only(&folding, "/w/rule.yaml", "/w/other.yaml"));
+        assert!(!case_only(&folding, "/w/Gone.yaml", "/w/gone.yaml"));
+        // Two files whose names differ only in case are not one file.
+        assert!(!case_only(&sensitive, "/w/Rule.yaml", "/w/rule.yaml"));
+        // A staged name left by an earlier rename is in the way.
+        folding
+            .0
+            .write(format!("/w/rule.yaml{CASE_RENAME_SUFFIX}"), "z");
+        assert!(!case_only(&folding, "/w/Rule.yaml", "/w/rule.yaml"));
+    }
+
+    #[test]
+    fn os_fs_same_file_is_one_inode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "x").unwrap();
+        // #1614: a file is itself, by another spelling (and on unix by a hard
+        // link: one inode), and not another file of the same bytes, nor a
+        // missing one. Windows compares canonical paths, and a hard link
+        // canonicalizes to its own name there.
+        assert!(OsFs.same_file(&a, &a));
+        assert!(OsFs.same_file(&a, &dir.path().join(".").join("a")));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::fs::hard_link(&a, &link).unwrap();
+            assert!(OsFs.same_file(&a, &link));
+        }
+        assert!(!OsFs.same_file(&a, &b));
+        assert!(!OsFs.same_file(&a, &dir.path().join("missing")));
+        assert!(!OsFs.same_file(&dir.path().join("missing"), &a));
+    }
+
+    #[test]
+    fn os_fs_a_rename_that_fails_leaves_the_file_where_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("rule.yaml");
+        std::fs::write(&from, "x").unwrap();
+        // #1614: not a case-only rename, so one rename, which fails whole.
+        assert!(
+            OsFs.rename_file(&from, &dir.path().join("missing").join("rule.yaml"))
+                .is_err()
+        );
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["rule.yaml"]);
+    }
+
+    /// #1614: the temporary file is made in the target's folder, so the
+    /// rename that replaces the target never crosses filesystems: a target
+    /// on `/dev/shm` (tmpfs), away from the working directory's disk, is
+    /// written. (Where there is no `/dev/shm` there is nothing to show.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_atomic_write_stays_in_the_targets_folder() {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir_in(shm).unwrap();
+        let path = dir.path().join("r.yaml");
+        write_atomically(&path, b"new").unwrap();
+        write_atomically(&path, b"newer").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// #1614: a target whose resolved path is longer than the system allows
+    /// (here reached through a short chain of links) cannot be resolved, so
+    /// it is refused, whether the file exists or not, rather than written
+    /// somewhere its folder cannot be named.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_atomic_write_refuses_a_path_too_long_to_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "d".repeat(250);
+        // `s<k>` links to `s<k-1>/<long>`: its resolved path holds k long names.
+        std::fs::create_dir(dir.path().join(&long)).unwrap();
+        std::os::unix::fs::symlink(&long, dir.path().join("s1")).unwrap();
+        for k in 2..=20 {
+            std::fs::create_dir(dir.path().join(format!("s{}", k - 1)).join(&long)).unwrap();
+            std::os::unix::fs::symlink(
+                format!("s{}/{long}", k - 1),
+                dir.path().join(format!("s{k}")),
+            )
+            .unwrap();
+        }
+        let folder = dir.path().join("s20");
+        assert!(folder.is_dir(), "the chain resolves for the kernel");
+        let existing = folder.join("r.yaml");
+        std::fs::write(&existing, "old").unwrap();
+        for path in [&existing, &folder.join("new.yaml")] {
+            let error = write_atomically(path, b"x").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidFilename, "{path:?}");
+        }
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+        assert!(!folder.join("new.yaml").exists());
+    }
+
+    /// #1614: a new file's "not found" is an answer, not something to wait
+    /// out: the write is at once.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_file_is_written_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.yaml");
+        let started = std::time::Instant::now();
+        write_atomically(&path, b"x").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+    }
+
+    #[test]
+    fn an_atomic_write_replaces_the_file_with_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.yaml");
+        std::fs::write(&path, "old").unwrap();
+        let held = std::fs::File::open(&path).unwrap();
+        // #1614: a regular file is replaced, not written in place: what a
+        // reader holds open is the old file, whole.
+        write_atomically(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let mut old = String::new();
+        std::io::Read::read_to_string(&mut &held, &mut old).unwrap();
+        assert_eq!(old, "old");
+    }
+
+    /// #1614: a read-only target stays denied: the write fails, and at once,
+    /// not after the retries a replace under way gets.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_target_is_refused_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.yaml");
+        std::fs::write(&path, "x").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+        let started = std::time::Instant::now();
+        assert!(write_atomically(&path, b"y").is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "the temporary folder is removed after"
+        )]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+
+    /// #1614: only the three errors another writer's replace answers are
+    /// waited out, and never against a read-only target, which stays denied.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_replace_under_way_is_waited_out() {
+        for (code, clears) in [(5, true), (32, true), (33, true), (2, false), (183, false)] {
+            assert_eq!(
+                clears_by_itself(&io::Error::from_raw_os_error(code)),
+                clears,
+                "{code}"
+            );
+        }
+        assert!(!clears_by_itself(&io::Error::other("no code")));
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("r.yaml");
+        std::fs::write(&target, "x").unwrap();
+        let denied = io::Error::from_raw_os_error(5);
+        assert!(replace_may_succeed_later(&denied, &target));
+        assert!(replace_may_succeed_later(
+            &denied,
+            &dir.path().join("missing")
+        ));
+        assert!(!replace_may_succeed_later(
+            &io::Error::from_raw_os_error(2),
+            &target
+        ));
+        let mut permissions = std::fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&target, permissions.clone()).unwrap();
+        assert!(!replace_may_succeed_later(&denied, &target));
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "the temporary folder is removed after"
+        )]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&target, permissions).unwrap();
+    }
+
     #[test]
     fn os_fs_replaces_through_a_temporary_file_keeping_the_mode_and_links() {
         let dir = tempfile::tempdir().unwrap();

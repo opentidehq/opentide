@@ -457,6 +457,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_inverse_form_and_each_description_once() {
+        let docs = threats(&[
+            // #1614: `enabling` is read from its source, as `enabled`.
+            ("a", &link("support::enabling", "b", "same")),
+            ("b", &link("support::enabled", "a", "same")),
+            ("c", &link("sequence::preceeds", "d", "'  '")),
+        ]);
+        let edges = edges_of(&docs);
+        let read: Vec<(&str, &str, &str, bool, &[String])> = edges
+            .iter()
+            .map(|e| {
+                (
+                    e.source.as_str(),
+                    e.target.as_str(),
+                    e.label,
+                    e.merged,
+                    e.descriptions.as_slice(),
+                )
+            })
+            .collect();
+        // #1614: one description written at both ends is kept once, a blank
+        // one not at all; a link written at one end only is not merged.
+        assert_eq!(
+            read,
+            [
+                ("b", "a", "enables", true, &["same".to_owned()][..]),
+                ("c", "d", "then", false, &[][..]),
+            ]
+        );
+    }
+
     fn sequence(source: &str, target: &str) -> ChainEdge {
         ChainEdge {
             source: source.into(),
@@ -488,6 +520,30 @@ mod tests {
             flow_layers(&names, &cycle),
             [vec!["a".to_owned()], vec!["b".to_owned()]]
         );
+        // #1614: a link against the names' order still places its source
+        // first.
+        assert_eq!(
+            flow_layers(&names, &[sequence("b", "a")]),
+            [vec!["b".to_owned()], vec!["a".to_owned()]]
+        );
+        // #1614: only directed sequence links between two distinct named
+        // threats count.
+        let mut implements = sequence("a", "b");
+        implements.stage = "atomicity".into();
+        let mut undirected = sequence("a", "b");
+        undirected.directed = false;
+        for edge in [
+            implements,
+            undirected,
+            sequence("a", "z"),
+            sequence("z", "a"),
+            sequence("a", "a"),
+        ] {
+            assert!(
+                flow_layers(&names, std::slice::from_ref(&edge)).is_empty(),
+                "{edge:?}"
+            );
+        }
     }
 
     #[test]

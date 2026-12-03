@@ -7691,7 +7691,7 @@
             }
           ],
           "default": null,
-          "description": "true when .vscode/extensions.json recommends the opentide VS Code extension (opentidehq.opentide), which provides the opentide MCP server to VS Code",
+          "description": "true when .vscode/extensions.json recommends the opentide VS Code extension by its Marketplace id (opentide.opentide-vscode), which provides the opentide MCP server to VS Code",
           "title": "Extension Mcp"
         },
         "detail": {
@@ -9219,7 +9219,7 @@
             }
           ],
           "default": null,
-          "description": "With --mcp: true when .vscode/extensions.json recommends the opentide VS Code extension (opentidehq.opentide), which provides the opentide MCP server to VS Code",
+          "description": "With --mcp: true when .vscode/extensions.json recommends the opentide VS Code extension by its Marketplace id (opentide.opentide-vscode), which provides the opentide MCP server to VS Code",
           "title": "Extension Mcp"
         },
         "detail": {
