@@ -731,6 +731,13 @@ mod tests {
         assert_eq!(view.tlp_meaning, "Eyes only");
         let titles: Vec<&str> = view.sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Overview", "Metadata", "Platforms"]);
+        // #1614: the header's keys are not shown again in the metadata section.
+        let metadata: Vec<&str> = view.sections[1]
+            .rows
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect();
+        assert_eq!(metadata, ["metadata.author"]);
         let overview = &view.sections[0].rows;
         assert_eq!(overview[0].title, "Severity");
         assert!(overview[0].severity);
@@ -802,5 +809,89 @@ mod tests {
         );
         assert!(rows[3].severity);
         assert_eq!(rows[3].schema_path, "objective.signals.severity");
+    }
+
+    #[test]
+    fn nested_rows_go_one_level_deeper_each() {
+        let text = "name: R\nmetadata:\n  schema: rule::1.0\nconfigurations:\n  sentinel:\n    query: q\nextra:\n  - [a, b]\n  - c\nresponse:\n  - playbook: p\n";
+        let document = opentide_schema::node::load(text).unwrap();
+        let view = build_object_view(
+            document.root_node().unwrap(),
+            "rule",
+            &BTreeMap::new(),
+            &nodes(),
+        );
+        let rows: Vec<(&str, usize)> = view
+            .sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .map(|row| (row.path.as_str(), row.depth))
+            .collect();
+        // #1614: a mapping's fields one deeper (the section is the
+        // `configurations` mapping), a list's items one deeper and what an
+        // item holds two deeper.
+        for expected in [
+            ("configurations.sentinel", 0),
+            ("configurations.sentinel.query", 1),
+            ("extra", 0),
+            ("extra.0", 1),
+            ("extra.1", 1),
+            ("response.0.playbook", 2),
+        ] {
+            assert!(rows.contains(&expected), "{expected:?} in {rows:?}");
+        }
+        let list_in_list: Vec<&(&str, usize)> =
+            rows.iter().filter(|(path, _)| *path == "extra.0").collect();
+        // The item's own row, then its values', two deeper.
+        assert_eq!(list_in_list, [&("extra.0", 1), &("extra.0", 2)]);
+        // #1614: a field set inside a list's items is set.
+        let unset: Vec<&str> = view.unset.iter().map(|field| field.path.as_str()).collect();
+        assert_eq!(unset, ["detection_model", "references", "severity"]);
+    }
+
+    #[test]
+    fn links_name_each_object_and_each_signal_opens_its_objective() {
+        let mut index = Index::default();
+        let objective = crate::index::Object {
+            uuid: "o-1".into(),
+            family: "objective".into(),
+            path: "o.yaml".into(),
+            document: std::sync::Arc::new(
+                opentide_schema::node::load(
+                    "objective:\n  signals:\n    - {uuid: s-1, name: First}\n    - {uuid: s-2}\n    - {name: none}\n",
+                )
+                .unwrap(),
+            ),
+        };
+        index.objects.insert(
+            "objective".into(),
+            indexmap::IndexMap::from([("o-1".to_owned(), objective)]),
+        );
+        let names = BTreeMap::from([(
+            "o-1".to_owned(),
+            ("Objective".to_owned(), "objective".to_owned()),
+        )]);
+        let links = catalogue_links(&index, &names);
+        // #1614: the object, and each signal with a UUID, named by its name
+        // or else its UUID.
+        let read: Vec<(&str, &str, &str, &str)> = links
+            .values()
+            .map(|link| {
+                (
+                    link.uuid.as_str(),
+                    link.name.as_str(),
+                    link.kind.as_str(),
+                    link.opens.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("o-1", "Objective", "objective", "o-1"),
+                ("s-1", "First", "signal", "o-1"),
+                ("s-2", "s-2", "signal", "o-1"),
+            ]
+        );
     }
 }

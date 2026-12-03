@@ -909,4 +909,62 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn spans_that_only_touch_do_not_overlap() {
+        // #1614: spans are half open, each way round.
+        for (a, b, expected) in [
+            (edit(1, 5, 9, ""), edit(1, 9, 12, ""), false),
+            (edit(1, 5, 9, ""), edit(1, 8, 12, ""), true),
+            (edit(1, 5, 9, ""), edit(1, 5, 9, ""), true),
+            (edit(1, 5, 9, ""), edit(1, 6, 7, ""), true),
+            (edit(1, 5, 9, ""), edit(2, 1, 3, ""), false),
+        ] {
+            assert_eq!(overlaps(&a, &b), expected, "{a:?} {b:?}");
+            assert_eq!(overlaps(&b, &a), expected, "{b:?} {a:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_scalar_over_lines_folds_into_spaces() {
+        // #1614: each line trimmed, joined by one space.
+        assert_eq!(folded("a\n  b \nc"), "a b c");
+        assert_eq!(folded("one"), "one");
+    }
+
+    #[test]
+    fn only_the_strings_named_may_change() {
+        let old = ["high".to_owned(), "high".to_owned()];
+        let new = ["High".to_owned(), "High".to_owned()];
+        let changed = |before: &str, after: &str| {
+            let (before, after) = (node::load(before).unwrap(), node::load(after).unwrap());
+            changed_scalars(before.root_node(), after.root_node(), &old, &new)
+        };
+        // #1614: nothing on either side is no change; anything but a named
+        // string's change is none of the kind.
+        assert_eq!(changed_scalars(None, None, &old, &new), Some(0));
+        assert_eq!(changed("a: high\n", "a: High\n"), Some(1));
+        assert_eq!(changed("a: [high, high]\n", "a: [High, High]\n"), Some(2));
+        assert_eq!(changed("a: high\n", "b: high\n"), None);
+        assert_eq!(changed("a: high\n", "a: low\n"), None);
+        assert_eq!(changed("a: low\n", "a: High\n"), None);
+        assert_eq!(changed("a: high\n", "a: high\nb: 1\n"), None);
+    }
+
+    #[test]
+    fn a_plan_with_changes_is_not_empty_and_has_a_diff() {
+        let fs = MemoryFs::new();
+        fs.write("/w/r.yaml", "severity: high\n");
+        let plan = plan(
+            &fs,
+            &[finding("/w/r.yaml", true, vec![edit(1, 11, 15, "High")])],
+        );
+        // #1614: one change, and the diff of its file.
+        assert!(!plan.is_empty());
+        assert_eq!(
+            plan.diff(),
+            unified_diff("r.yaml", "severity: high\n", "severity: High\n")
+        );
+        assert!(plan.diff().contains("+severity: High\n"));
+    }
 }

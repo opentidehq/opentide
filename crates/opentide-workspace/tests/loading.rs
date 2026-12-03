@@ -590,6 +590,49 @@ mod loading {
     }
 
     #[test]
+    fn the_counts_add_up_across_invalidations() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "default_responders = \"soc\"\n",
+        );
+        for name in ["a", "b", "c"] {
+            fs.write(format!("/ws/objects/rules/{name}.yaml"), object(name));
+        }
+        let mut workspace = open(&fs);
+        let counts = |workspace: &Workspace| {
+            let stats = workspace.stats();
+            (
+                stats.file_reads,
+                stats.parses,
+                stats.config_resolutions,
+                stats.config_files_read,
+            )
+        };
+        assert_eq!(counts(&workspace), (3, 3, 1, 1));
+        // #1614: a configuration change resolves it once more and reads its
+        // file once more.
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "default_responders = \"cert\"\n",
+        );
+        let done = workspace
+            .invalidate(&[Change::changed(
+                "/ws/.opentide/configurations/deployment.toml",
+            )])
+            .unwrap();
+        assert!(done.configuration && !done.full);
+        assert_eq!(counts(&workspace), (3, 3, 2, 2));
+        // #1614: a full load adds the fresh load's counts to these.
+        let done = workspace
+            .invalidate(&[Change::changed("/other/file.toml")])
+            .unwrap();
+        assert!(done.full);
+        assert_eq!(counts(&workspace), (6, 6, 3, 3));
+    }
+
+    #[test]
     fn invalidation_rereads_only_what_changed() {
         let fs = sample();
         let mut workspace = open(&fs);

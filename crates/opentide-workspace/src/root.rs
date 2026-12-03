@@ -392,4 +392,15 @@ mod tests {
         opts.repo = Some(PathBuf::from("ws"));
         assert_eq!(resolve(&fs, &opts).workspace, PathBuf::from("/here/ws"));
     }
+
+    #[test]
+    fn a_variable_names_a_path_when_it_is_set() {
+        // #1614: the test runner sets `CARGO_MANIFEST_DIR`; nothing sets the
+        // second. (No test sets a variable: `set_var` needs `unsafe`.)
+        assert_eq!(
+            env_path("CARGO_MANIFEST_DIR"),
+            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+        );
+        assert_eq!(env_path("OPENTIDE_TEST_1614_NEVER_SET"), None);
+    }
 }
