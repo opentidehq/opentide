@@ -867,6 +867,19 @@ mod tests {
         ] {
             assert_eq!(window(text), findings, "{text}");
         }
+        // A sliding window anchors before or after its pivot; nothing else.
+        let sliding = |direction: &str| {
+            let block = yaml(&format!(
+                "group_by: [$u]\nwindow: 1h\ntype: sliding\npivot: $e\ndirection: {direction}\n"
+            ));
+            codes(&match_findings(block.node()))
+        };
+        assert_eq!(sliding("before"), []);
+        assert_eq!(sliding("after"), []);
+        assert_eq!(
+            sliding("sideways"),
+            [("yaral_match_shape", "match".to_owned())]
+        );
         // An empty group_by groups by nothing.
         let empty = yaml("group_by: []\nwindow: 1h\n");
         assert_eq!(

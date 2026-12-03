@@ -1653,6 +1653,38 @@ fn elastic_block_codes_wait_for_a_status() {
     assert!(codes(&json!(["status"])).is_empty());
 }
 
+/// #1614: a `new_terms` or `machine_learning` block needs each of its two
+/// keys; either one alone is a `type_block`.
+#[test]
+fn elastic_typed_blocks_need_both_of_their_keys() {
+    let type_block = |rule_type: &str, body: Json| {
+        let mut block = json!({"status": "STAGING", "type": rule_type, "query": "x"});
+        block[rule_type] = body;
+        elastic::block_codes(json_node(&block).node()).contains("type_block")
+    };
+    assert!(!type_block(
+        "new_terms",
+        json!({"fields": ["user.name"], "history_window_start": "now-7d"})
+    ));
+    assert!(type_block(
+        "new_terms",
+        json!({"history_window_start": "now-7d"})
+    ));
+    assert!(type_block("new_terms", json!({"fields": ["user.name"]})));
+    assert!(!type_block(
+        "machine_learning",
+        json!({"job_id": ["auth_rare_user"], "anomaly_threshold": 75})
+    ));
+    assert!(type_block(
+        "machine_learning",
+        json!({"anomaly_threshold": 75})
+    ));
+    assert!(type_block(
+        "machine_learning",
+        json!({"job_id": ["auth_rare_user"]})
+    ));
+}
+
 /// #1614: an exception's `fields` list is not empty, and none of its names
 /// is blank.
 #[test]
