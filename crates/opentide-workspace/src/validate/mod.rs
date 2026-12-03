@@ -2301,7 +2301,8 @@ impl Workspace {
     /// the run's memory peaks (#1071). The findings are the same as
     /// [`Workspace::validate`]'s; afterwards the workspace holds no objects
     /// (its configuration and file system stay), so it is reloaded before
-    /// it is read again.
+    /// it is read again. It runs to the end: [`Options::memo`] and
+    /// [`Options::stop`] are not used.
     pub fn validate_releasing(&mut self, options: &Options<'_>) -> Validation {
         let never = Options {
             memo: None,

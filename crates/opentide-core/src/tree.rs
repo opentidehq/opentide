@@ -372,8 +372,8 @@ impl Writer {
         loop {
             let rec = *tree.rec(current);
             let shared = rec.meta & SHARED != 0;
-            let mut finished = match memo.get(&key(current)) {
-                Some(&copied) if shared => Some(copied),
+            let mut finished = match shared.then(|| memo.get(&key(current))).flatten() {
+                Some(&copied) => Some(copied),
                 _ if matches!(rec.meta & KIND_MASK, SEQ | MAP) => {
                     open.push(Open {
                         id: current,
@@ -685,7 +685,8 @@ impl<'a> Node<'a> {
 
     /// Equal in type and value, without the positions or the written text: what two models
     /// holding the same data compare by. The tree is at most [`crate::node::MAX_DEPTH`] deep, so
-    /// the recursion is bounded; one node of one tree is equal to itself without a walk.
+    /// the recursion is bounded; one node of one tree is equal to itself without a walk, a
+    /// `.nan` and its aliases included (two `.nan`s written apart are not equal, as `f64`s).
     #[must_use]
     pub fn same_value(self, other: Node<'_>) -> bool {
         if self.is_same(other) {
@@ -767,7 +768,8 @@ impl fmt::Debug for DebugValue<'_> {
 }
 
 /// Equal when the same type and value, positions and written text included. One node of one tree
-/// is equal to itself without a walk, so comparing a tree of aliases costs its written nodes.
+/// is equal to itself without a walk, so comparing a tree of aliases costs its written nodes: a
+/// `.nan` equals its own aliases, never another `.nan`.
 impl PartialEq for Node<'_> {
     fn eq(&self, other: &Self) -> bool {
         if self.is_same(*other) {
@@ -1112,8 +1114,11 @@ pub struct Builder {
     root: Option<NodeId>,
     error: Option<BuildError>,
     mark: Mark,
-    /// The shared nodes grafted so far, by their tree and id, so a DAG stays a DAG.
+    /// The shared nodes grafted so far, by their tree's address and id, so a DAG stays a DAG.
     copies: HashMap<(usize, NodeId), NodeId>,
+    /// Every tree `copies` holds a node of: kept alive so that no other tree takes its address
+    /// while the builder lives, which would make `copies` answer for the wrong node.
+    sources: Vec<Arc<Tree>>,
 }
 
 impl Builder {
@@ -1155,7 +1160,16 @@ impl Builder {
     /// included. A node an alias shares is copied once however often it is grafted, so a tree
     /// of aliases stays as small as it was written.
     pub fn graft(&mut self, node: Node<'_>) -> &mut Self {
+        let memoised = self.copies.len();
         let made = self.writer.copy(node, &mut self.copies);
+        if self.copies.len() > memoised
+            && !self
+                .sources
+                .iter()
+                .any(|source| Arc::ptr_eq(source, node.tree))
+        {
+            self.sources.push(Arc::clone(node.tree));
+        }
         self.made(made)
     }
 
@@ -1418,6 +1432,24 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_eq!(shape(items.get(1).unwrap()), shape(a));
         // No alias shares it, so each graft is its own copy.
         assert!(!items.get(0).unwrap().is_same(items.get(1).unwrap()));
+    }
+
+    /// A builder that grafts the anchors of trees dropped one after another grafts each one's
+    /// own nodes: a dropped tree's address, taken by the next, never answers for its nodes.
+    #[test]
+    fn a_graft_from_a_dropped_tree_is_not_mistaken_for_the_next() {
+        let mut b = Builder::new();
+        b.seq();
+        for i in 0..50 {
+            let document = load(&format!("a: &x v{i}\nb: *x\n")).unwrap();
+            b.graft(document.root_node().unwrap().get("a").unwrap());
+        }
+        b.end();
+        let built = b.finish().unwrap();
+        let items = built.node().items().unwrap();
+        let values: Vec<&str> = items.iter().filter_map(|item| item.as_str()).collect();
+        let expected: Vec<String> = (0..50).map(|i| format!("v{i}")).collect();
+        assert_eq!(values, expected);
     }
 
     /// A detached subtree is the same node, positions and written text included, in a tree

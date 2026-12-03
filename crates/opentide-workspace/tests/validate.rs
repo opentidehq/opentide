@@ -1967,6 +1967,17 @@ mod validate {
             assert!(released[0].0, "the index is released before the queries");
             assert_eq!(released[0].1, kept[0].1, "the same texts");
             assert!(ws.index().is_empty());
+            // Nothing worked out from the released objects is read again: a
+            // run on the released workspace sees no object.
+            let again = ws.validate(&Options::default());
+            assert_eq!(again.summary.objects, 0, "{:?}", again.report.issues);
+            assert!(
+                again
+                    .report
+                    .issues
+                    .iter()
+                    .all(|issue| issue.code != "duplicate_id")
+            );
         }
     }
     mod cve {

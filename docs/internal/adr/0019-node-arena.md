@@ -292,9 +292,14 @@ Two things the decision did not foresee:
   `NodeRef` is for a node whose document stays alive anyway; a small subtree kept past its
   document is detached.
 - **Python keys that are collections.** The builder refuses a sequence or a mapping as a key
-  (`BuildError::KeyNotScalar`); the Python reader, which took one before, writes such a key as
-  its placeholder text with no string value, so validation reports `invalid_mapping_key` at the
-  same path as before.
+  (`BuildError::KeyNotScalar`). The Python reader writes such a key as its placeholder text and
+  refuses it there (`invalid_mapping_key`, Pydantic's `invalid_key`), on a model, a typed mapping
+  and a free-form value alike, where a free-form value used to take it and fail when dumped.
+- **Equality of a node with itself.** As decided, one node of one tree is equal to itself without
+  a walk; the one value that shows it is a `.nan`, which now equals its own aliases.
+- **A builder's memo of shared nodes** is keyed by the source tree's address, so the builder
+  keeps every tree it holds a node of alive: a dropped tree's address, taken by a later one,
+  would otherwise answer for the wrong node.
 
 **Measured**, the bench workspace (seed 20261107, 1,100 YAML files), release builds, a 4-vCPU
 Xeon @ 2.10 GHz, glibc. The differential first: `validate --json` (and with `--queries warn` and

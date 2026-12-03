@@ -466,6 +466,13 @@ impl Workspace {
     pub(crate) fn release_documents(&mut self) {
         self.parsed = HashMap::new();
         self.index = Arc::new(Index::default());
+        // What was worked out from the index goes with it: a later read
+        // works it out again from the (empty) index, never from the objects
+        // released.
+        self.validate_vocabularies = Arc::default();
+        self.duplicate_ids = Arc::default();
+        self.name_groups = Arc::default();
+        self.lint_records = Arc::default();
     }
 
     /// The objects loaded from the object folders, and the files that did
@@ -1126,6 +1133,41 @@ mod tests {
     };
     use crate::fs::{FileSystem, MemoryFs};
     use crate::root::RootOptions;
+
+    /// #1595: releasing the documents drops what was worked out from the
+    /// index with it, so a later read works it out again from the empty
+    /// index, never from the objects released.
+    #[test]
+    fn releasing_the_documents_forgets_what_the_index_gave() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        for name in ["a", "b"] {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                format!("name: {name}\nmetadata:\n  uuid: {uuid}\n"),
+            );
+        }
+        let mut ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        assert!(ws.has_duplicate_ids());
+        let _ = ws.validate_vocabularies();
+        let _ = ws.name_groups();
+        ws.release_documents();
+        assert!(ws.duplicate_ids.get().is_none());
+        assert!(ws.validate_vocabularies.get().is_none());
+        assert!(ws.name_groups.get().is_none());
+        assert!(!ws.has_duplicate_ids());
+    }
 
     /// #2122: an edit of a file the workspace holds compares no cached path
     /// with it, and every change names the files comparing each cached path

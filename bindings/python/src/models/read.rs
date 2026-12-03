@@ -141,8 +141,18 @@ impl Reader {
                 for error in &mut self.unreadable[refused..] {
                     error.path.insert(self.path.len(), segment.clone());
                 }
+                let collection = matches!(key.node().value(), Value::Seq(_) | Value::Map(_));
                 place_key(key.node(), out);
                 self.path.push(segment);
+                if collection {
+                    // Refused here, as the conversion refuses it on a model,
+                    // so that a free-form field (`Any`) refuses it too
+                    // rather than keep its text as a string key.
+                    self.refuse((
+                        ErrorKind::InvalidType(ExpectedType::MappingKey),
+                        opentide_schema::from_node::messages::INVALID_KEY.to_owned(),
+                    ));
+                }
                 let item = self.read(&item, depth + 1, out);
                 self.path.pop();
                 item?;
@@ -188,11 +198,17 @@ impl Reader {
         if self.unreadable.is_empty() {
             return errors;
         }
+        // A key refused as a collection stands for the conversion's error on
+        // the key itself (`[key]`, a typed mapping's): one error per key.
+        let key_segment = PathSegment::Key("[key]".to_owned());
         errors.retain(|error| {
-            !self
-                .unreadable
-                .iter()
-                .any(|refused| refused.path == error.path)
+            !self.unreadable.iter().any(|refused| {
+                refused.path == error.path
+                    || (refused.kind == ErrorKind::InvalidType(ExpectedType::MappingKey)
+                        && error.path.len() == refused.path.len() + 1
+                        && error.path.starts_with(&refused.path)
+                        && error.path.last() == Some(&key_segment))
+            })
         });
         errors.extend(self.unreadable);
         errors
@@ -206,10 +222,11 @@ fn segment(key: Node<'_>) -> String {
 }
 
 /// `key` as the next mapping key of `out`. A tree's keys are scalars, and a
-/// Python key can be a `tuple` (or a hashable model): such a key is the
-/// scalar that reads as it does, no string, written as YAML writes a
-/// collection (`[...]`, `{...}`), so the conversion refuses it as a key that
-/// is not a string, at the same location.
+/// Python key can be a `tuple` (or a hashable model): such a key stands as
+/// the scalar that reads as it does, no string, written as YAML writes a
+/// collection (`[...]`, `{...}`), at the location the conversion names; the
+/// reader refuses it there (`invalid_mapping_key`), so it never reaches a
+/// value as a string key.
 fn place_key(key: Node<'_>, out: &mut Builder) {
     match key.value() {
         Value::Seq(_) | Value::Map(_) => {
