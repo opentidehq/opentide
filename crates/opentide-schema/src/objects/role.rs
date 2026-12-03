@@ -114,7 +114,7 @@ fn walk(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -135,7 +135,7 @@ mod tests {
     /// A schema whose `leaf` sits `wraps` levels down, each level a `kind`:
     /// a `$ref` to a definition, an `anyOf` or `oneOf` option, `items`, or a
     /// property `p`.
-    fn nested(kind: &str, wraps: usize, leaf: Value) -> Value {
+    pub(crate) fn nested(kind: &str, wraps: usize, leaf: Value) -> Value {
         let mut defs = serde_json::Map::new();
         let mut schema = leaf;
         for level in (0..wraps).rev() {

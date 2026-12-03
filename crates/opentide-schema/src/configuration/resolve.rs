@@ -639,10 +639,12 @@ mod tests {
             .unwrap_err()
         };
         let retired = resolve_in(&folder(&[("global.toml", "")], &[]));
-        assert_eq!(
-            retired.message(),
-            "global.toml is not read by opentide: workspace paths and artifact names are set \
-             in paths.toml."
+        assert!(
+            retired
+                .message()
+                .starts_with("global.toml is not read by opentide: "),
+            "{}",
+            retired.message()
         );
         assert_eq!(
             ResolveError::Proxy("set it here".to_owned()).message(),

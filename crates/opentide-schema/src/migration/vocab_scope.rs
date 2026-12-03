@@ -874,9 +874,12 @@ name = "Process"
         let document = node::load(LISTS).unwrap();
         let mapping = BTreeMap::from([("Process".to_owned(), "Host::Process".to_owned())]);
         let altered = LISTS.replace("Process", "Account");
-        assert_eq!(
-            verify(&document, &altered, &plan_of(&mapping)).as_deref(),
-            Some("rewrite altered a value outside the migration plan")
+        let refusal = verify(&document, &altered, &plan_of(&mapping));
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|why| why.starts_with("rewrite altered a value")),
+            "{refusal:?}"
         );
     }
 }

@@ -279,8 +279,10 @@ mod tests {
 
     #[test]
     fn nesting_past_the_parsers_limit_is_refused() {
-        // toml_edit refuses more than 80 nested keys or values itself, far
-        // below MAX_DEPTH, which stays the bound of this module's walk.
+        // toml_edit refuses more than 80 segments in one dotted key, and more
+        // than 80 nested inline tables or arrays, itself; nesting the one in
+        // the other goes deeper, to MAX_DEPTH, this module's own bound
+        // (`depth_past_max_depth_is_too_deep`).
         let header = vec!["a"; 100].join(".");
         let error = parse(&format!("[{header}]\nx = 1\n")).unwrap_err();
         assert!(!error.too_deep, "{error:?}");
@@ -374,5 +376,54 @@ mod tests {
                 "t": [{"u": [{"v": [[3]]}]}],
             })
         );
+    }
+
+    /// `[[t]]`, then a dotted key of `segments` parts (70 to a key, the rest
+    /// in inline tables keyed by more dotted keys), holding `arrays` nested
+    /// arrays around `1`: the `1` sits at depth 2 + `segments` + `arrays` of
+    /// the walk, past toml_edit's own limits of 80 a key and 80 a value.
+    fn deep(segments: usize, arrays: usize) -> String {
+        let mut keys: Vec<String> = Vec::new();
+        let mut left = segments;
+        while left > 0 {
+            let count = left.min(70);
+            keys.push(vec!["k"; count].join("."));
+            left -= count;
+        }
+        let mut value = format!("{}1{}", "[".repeat(arrays), "]".repeat(arrays));
+        for key in keys[1..].iter().rev() {
+            value = format!("{{ {key} = {value} }}");
+        }
+        format!("[[t]]\n{} = {value}\n", keys[0])
+    }
+
+    #[test]
+    fn depth_past_max_depth_is_too_deep() {
+        // #1614: a value at depth 512 (MAX_DEPTH) reads, one at 513 is too
+        // deep, through an array of tables, dotted keys, inline tables and
+        // arrays, each level counted once.
+        assert_eq!(MAX_DEPTH, 512);
+        let tree = parse(&deep(500, 10)).unwrap();
+        let mut node = tree.node().get("t").unwrap();
+        let Value::Seq(tables) = node.value() else {
+            panic!("an array of tables");
+        };
+        node = tables.iter().next().unwrap();
+        for _ in 0..500 {
+            node = node.get("k").unwrap();
+        }
+        for _ in 0..10 {
+            let Value::Seq(items) = node.value() else {
+                panic!("an array");
+            };
+            node = items.iter().next().unwrap();
+        }
+        assert_eq!(node.value(), Value::Int(1));
+        for (segments, arrays) in [(501, 10), (500, 11), (490, 21)] {
+            let error = parse(&deep(segments, arrays)).unwrap_err();
+            assert!(error.too_deep, "{segments} {arrays}: {error:?}");
+            assert_eq!(error.message, "The document is nested too deeply.");
+        }
+        assert!(parse(&deep(490, 20)).is_ok());
     }
 }

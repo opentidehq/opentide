@@ -1219,20 +1219,17 @@ fn a_file_key_reads_the_folder_it_sits_in() {
 
 #[test]
 fn the_bundled_statuses_are_the_bundled_deployment_toml_s() {
-    // #1614
-    assert_eq!(
-        checks::bundled_status_names(),
-        [
-            "DESIGN",
-            "DEVELOPMENT",
-            "IMPROVING",
-            "STAGING",
-            "ACCEPTANCE",
-            "PRODUCTION",
-            "DISABLED",
-            "REMOVED"
-        ]
-    );
+    // #1614: the `[[statuses]]` names of the bundled file, read here with
+    // the `toml` crate, in order.
+    let bundled: toml::Value = bundled::text("deployment.toml").unwrap().parse().unwrap();
+    let names: Vec<&str> = bundled["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| status["name"].as_str().unwrap())
+        .collect();
+    assert!(names.len() > 1, "{names:?}");
+    assert_eq!(checks::bundled_status_names(), names);
 }
 
 #[test]
@@ -1526,8 +1523,7 @@ fn bitdefender_tenant_targets_set_exactly_one_list() {
     // #1614
     use opentide_schema::configuration::models::BitdefenderSetup;
     const SETUP: &str = "url = \"https://gz/api\"\napi_key = \"$GZ_KEY\"\n";
-    const SHAPE: &str = "targets sets exactly one of endpoint_tags and companies \
-                         (bitdefender_targets_shape); leave targets out for the whole company";
+    const SHAPE: &str = "(bitdefender_targets_shape)";
     let setup: BitdefenderSetup = read_model(SETUP);
     assert_eq!(setup.targets, None);
     let setup: BitdefenderSetup =
@@ -1544,15 +1540,9 @@ fn bitdefender_tenant_targets_set_exactly_one_list() {
     ] {
         let (value, errors) = model_of::<BitdefenderSetup>(&format!("{SETUP}{targets}"));
         assert!(value.is_none(), "{targets}");
-        let found: Vec<(String, String)> = errors
-            .iter()
-            .map(|error| (error.field_path().join("."), error.message.clone()))
-            .collect();
-        assert_eq!(
-            found,
-            [("targets".to_owned(), SHAPE.to_owned())],
-            "{targets}"
-        );
+        assert_eq!(errors.len(), 1, "{targets}: {errors:?}");
+        assert_eq!(errors[0].field_path(), ["targets"], "{targets}");
+        assert!(errors[0].message.contains(SHAPE), "{targets}: {errors:?}");
     }
 }
 

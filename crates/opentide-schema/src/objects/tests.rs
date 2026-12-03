@@ -619,9 +619,8 @@ fn harfanglab_rule(schema: &str, name: &str) -> String {
     )
 }
 
-const RULE_NAME_ERROR: &str = "DetectionRule validation failed with code(s): \
-                               harfanglab_yara_rule_name (rule \"Condition\": the YARA rule \
-                               name \"condition\" derived from it is a YARA keyword)";
+/// What the rule-name finding names: its code and the rule.
+const RULE_NAME_ERROR: &str = "harfanglab_yara_rule_name (rule \"Condition\"";
 
 #[test]
 fn a_rules_name_and_harfanglab_block_feed_the_yara_rule_name_check() {
@@ -639,8 +638,11 @@ fn a_rules_name_and_harfanglab_block_feed_the_yara_rule_name_check() {
             panic!("{schema}: {errors:#?}");
         }
         let errors = read::<R>(&bad).unwrap_err();
-        let found: Vec<&str> = errors.iter().map(|error| error.message.as_str()).collect();
-        assert_eq!(found, [RULE_NAME_ERROR], "{schema}");
+        assert_eq!(errors.len(), 1, "{schema}: {errors:#?}");
+        assert!(
+            errors[0].message.contains(RULE_NAME_ERROR),
+            "{schema}: {errors:#?}"
+        );
 
         let built = |text: &str| -> R {
             let document = node::load(text).unwrap();

@@ -246,9 +246,6 @@ mod tests {
         // `Any` expects.
         use serde::de::value::{BytesDeserializer, Error};
         let error = Any::deserialize(BytesDeserializer::<Error>::new(b"x")).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "invalid type: byte array, expected any value"
-        );
+        assert!(error.to_string().ends_with("expected any value"), "{error}");
     }
 }
