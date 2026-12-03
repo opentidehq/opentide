@@ -1589,7 +1589,8 @@ fn list_item_label(lines: &[&str], number: usize, indent: usize) -> String {
             index += 1;
             continue;
         }
-        if current < indent {
+        // A compact sequence's items sit at their key's own indent.
+        if current <= indent {
             if let Some(key) = patterns().marked_key.captures(text) {
                 return format!("{}[{index}]", &key["key"]);
             }

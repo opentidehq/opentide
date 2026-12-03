@@ -646,7 +646,7 @@ workspace	crates/opentide-workspace/src/info.rs:327:5: replace scoped -> Option<
 workspace	crates/opentide-workspace/src/info.rs:366:62: replace == with != in detail
 workspace	crates/opentide-workspace/src/lint/mod.rs:1050:32: replace || with && in list_item_label
 workspace	crates/opentide-workspace/src/lint/mod.rs:1054:30: replace && with || in list_item_label
-workspace	crates/opentide-workspace/src/lint/mod.rs:1058:20: replace < with <= in list_item_label
+workspace	crates/opentide-workspace/src/lint/mod.rs:1058:20: replace < with <= in list_item_label # killed in #1614: the mutant was the fix of a real bug (a compact sequence's placeholder labelled after the wrong key), now made; a_placeholder_points_at_its_value fails without it
 workspace	crates/opentide-workspace/src/lint/mod.rs:1109:23: replace - with + in placeholder_lines
 workspace	crates/opentide-workspace/src/lint/mod.rs:1109:23: replace - with / in placeholder_lines
 workspace	crates/opentide-workspace/src/lint/mod.rs:1118:39: replace + with * in placeholder_lines
