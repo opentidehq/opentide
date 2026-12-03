@@ -818,6 +818,14 @@ mod tests {
             unclosed[0].message
         );
         assert!(advisories("rule c { meta: context = \"file.pe\" condition: true }").is_empty());
+        // A value left open at the end of the text ends there.
+        let at_end = advisories("rule d { meta: context = \"disk");
+        assert_eq!(at_end.len(), 1, "{at_end:?}");
+        assert!(
+            at_end[0].message.contains("context \"disk\";"),
+            "{}",
+            at_end[0].message
+        );
     }
 
     #[test]
