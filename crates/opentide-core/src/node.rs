@@ -311,7 +311,7 @@ pub fn load(text: &str) -> Result<Document, LoadError> {
 /// key keeps every entry, in the order written, where [`load`] refuses it.
 ///
 /// For a tool that edits values over their spans and must see each one as
-/// written (`migrate vocab-scope`). [`Node::get`] finds the first entry; a
+/// written (`migrate vocab-scope`). [`tree::Node::get`](crate::tree::Node::get) finds the first entry; a
 /// reader of values takes the last, as `merge::to_json` does.
 pub fn load_bytes_keeping_repeated_keys(bytes: &[u8]) -> Result<Document, LoadError> {
     let text = utf8(bytes)?;
