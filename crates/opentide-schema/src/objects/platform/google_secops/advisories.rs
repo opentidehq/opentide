@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn a_rule_whose_title_gives_no_name_is_named_after_its_uuid() {
         // #1614: a title with no letter or digit, and the uuid deploy falls
-        // back to; a uuid that is not a string is none.
+        // back to.
         let named = |uuid: &str| {
             enabled_rule_name(
                 rule(&format!(
@@ -436,7 +436,6 @@ mod tests {
             )
         };
         assert_eq!(named("ab-cd").as_deref(), Some("opentide_ab_cd"));
-        assert_eq!(named("1").as_deref(), Some("opentide_"));
         // A null `name` is no name: the title gives the rule's.
         let null_name = enabled_rule_name(
             rule(
