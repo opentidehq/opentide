@@ -353,6 +353,12 @@ mod tests {
     use crate::objects::platform::sentinel as sentinel_block;
 
     #[test]
+    fn the_stop_says_why_it_stopped() {
+        // #1614: the error a capture ends with names itself.
+        assert_eq!(Stop.to_string(), "field order captured");
+    }
+
+    #[test]
     fn field_order_is_none_for_a_type_that_is_not_a_struct() {
         assert_eq!(field_order::<String>(), None);
         assert_eq!(field_order::<threat::Killchain>(), None);

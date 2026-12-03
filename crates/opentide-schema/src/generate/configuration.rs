@@ -227,6 +227,15 @@ mod tests {
     }
 
     #[test]
+    fn a_document_is_written_with_two_spaces_and_a_final_newline() {
+        // #1614: the text written, exactly.
+        assert_eq!(
+            render(&serde_json::json!({"b": [1], "a": {"c": true}})),
+            "{\n  \"a\": {\n    \"c\": true\n  },\n  \"b\": [\n    1\n  ]\n}\n"
+        );
+    }
+
+    #[test]
     fn closed_models_are_closed_and_constraints_are_kept() {
         let deployment = configuration_schema("deployment.toml").unwrap();
         assert_eq!(deployment["additionalProperties"], false);

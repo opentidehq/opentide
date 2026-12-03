@@ -1,0 +1,1 @@
+- **Windows paths print with `/` alone** ([#1614](https://github.com/opentidehq/opentide/issues/1614)). A path outside the workspace showed its root as `\` between two `/` (`C:/\/ws/x.yaml` in `opentide generate`'s summary, `\\server\share/\/ws` for a network share); it is now `C:/ws/x.yaml` and `//server/share/ws`, in every message that names a path.

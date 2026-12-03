@@ -11,7 +11,7 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// How much a finding matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -205,7 +205,7 @@ pub fn relative_path(path: &Path, base: Option<&Path>) -> String {
             if let (Some(candidate), Some(root)) = (candidate, root)
                 && let Ok(rest) = candidate.strip_prefix(&root)
             {
-                let joined = posix(rest);
+                let joined = opentide_workspace::index::posix(rest);
                 return if joined.is_empty() {
                     ".".to_owned()
                 } else {
@@ -214,24 +214,7 @@ pub fn relative_path(path: &Path, base: Option<&Path>) -> String {
             }
         }
     }
-    posix(path)
-}
-
-/// A path with `/` separators.
-fn posix(path: &Path) -> String {
-    let mut out = String::new();
-    for (index, component) in path.components().enumerate() {
-        match component {
-            Component::RootDir => out.push('/'),
-            other => {
-                if index > 0 && !out.ends_with('/') {
-                    out.push('/');
-                }
-                out.push_str(&other.as_os_str().to_string_lossy());
-            }
-        }
-    }
-    out
+    opentide_workspace::index::posix(path)
 }
 
 /// Where a frame reads its source lines: the files on disk, or (in tests) texts in memory.

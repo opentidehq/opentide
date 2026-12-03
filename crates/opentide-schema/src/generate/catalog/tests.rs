@@ -446,3 +446,264 @@ fn a_vocabulary_field_names_its_vocabulary_and_offers_no_search_hint() {
     );
     assert!(!row.node.contains_key("vocab"));
 }
+
+#[test]
+fn closed_and_flags_read_only_their_own_true() {
+    // #1614: `additionalProperties: false` closes an object, and a template
+    // flag is set only by `true`.
+    assert!(closed(&json!({"additionalProperties": false})));
+    for open in [
+        json!({}),
+        json!({"additionalProperties": true}),
+        json!({"additionalProperties": {"type": "string"}}),
+    ] {
+        assert!(!closed(&open), "{open}");
+    }
+    assert!(flag(&json!(true)));
+    for unset in [json!(false), json!("true"), json!(1), Value::Null] {
+        assert!(!flag(&unset), "{unset}");
+    }
+    let model = json!({"properties": {
+        "shown": {"type": "string", "tide.template.hide": false, "tide.template.multiline": false},
+        "hidden": {"type": "string", "tide.template.hide": true, "tide.template.multiline": true},
+    }});
+    let facts = Facts::of(&model);
+    assert_eq!(
+        facts.hidden,
+        std::collections::HashSet::from(["hidden".to_owned()])
+    );
+    assert_eq!(
+        facts.multiline,
+        std::collections::HashSet::from(["hidden".to_owned()])
+    );
+}
+
+#[test]
+fn an_open_nested_object_is_not_marked_closed() {
+    // #1614: only a nested object that forbids other keys is `closed`.
+    let root = json!({"properties": {
+        "open": {"type": "object", "properties": {"a": {"type": "string"}}},
+        "shut": {
+            "type": "object",
+            "properties": {"b": {"type": "string"}},
+            "additionalProperties": false,
+        },
+    }});
+    let rows = flatten(&root, "rule::1.0", &Facts::default());
+    let closed_of = |path: &str| {
+        let row = rows.iter().find(|row| row.path == path).unwrap();
+        row.node.get("closed").cloned()
+    };
+    assert_eq!(closed_of("open"), None);
+    assert_eq!(closed_of("shut"), Some(Json::Bool(true)));
+}
+
+#[test]
+fn a_single_model_is_one_reference_beside_null() {
+    // #1614: two models, or an inline object, are no single model.
+    let root = json!({"$defs": {
+        "A": {"properties": {"a": {"type": "string"}}},
+        "B": {"properties": {"b": {"type": "string"}}},
+    }});
+    let a = &root["$defs"]["A"];
+    for (node, model) in [
+        (json!({"$ref": "#/$defs/A"}), Some(a)),
+        (
+            json!({"anyOf": [{"$ref": "#/$defs/A"}, {"type": "null"}]}),
+            Some(a),
+        ),
+        (
+            json!({"anyOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]}),
+            None,
+        ),
+        (
+            json!({"anyOf": [{"properties": {"c": {}}}, {"type": "null"}]}),
+            None,
+        ),
+        (json!({"anyOf": [{"type": "null"}]}), None),
+    ] {
+        assert_eq!(single_model(&root, &node), model, "{node}");
+    }
+}
+
+#[test]
+fn a_recursive_model_is_walked_once_along_a_path() {
+    // #1614: the definition a field names stops the walk the second time.
+    let root = json!({
+        "properties": {"child": {"$ref": "#/$defs/Node"}},
+        "$defs": {"Node": {"properties": {
+            "child": {"$ref": "#/$defs/Node", "tide.template.hide": true},
+            "name": {"type": "string"},
+        }}},
+    });
+    assert_eq!(
+        definition_name(&root, &json!({"$ref": "#/$defs/Node"})).as_deref(),
+        Some("Node")
+    );
+    assert_eq!(
+        definition_name(
+            &root,
+            &json!({"anyOf": [{"type": "null"}, {"$ref": "#/$defs/Node"}]})
+        )
+        .as_deref(),
+        Some("Node")
+    );
+    assert_eq!(definition_name(&root, &json!({"type": "string"})), None);
+    let rows = flatten(&root, "rule::1.0", &Facts::default());
+    let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, ["child", "child.child", "child.name"]);
+    let facts = Facts::of(&root);
+    assert_eq!(
+        facts.hidden,
+        std::collections::HashSet::from(["child.child".to_owned()])
+    );
+}
+
+/// `levels` unions, one inside the other, around an object with properties.
+fn object_under(levels: usize) -> Value {
+    let mut node = json!({"properties": {"a": {"type": "string"}}});
+    for _ in 0..levels {
+        node = json!({"anyOf": [node]});
+    }
+    node
+}
+
+#[test]
+fn an_object_is_found_through_eight_levels_of_unions_and_no_more() {
+    // #1614: the search stops below depth 8. The field is at depth 0, so
+    // the object under 8 unions is at depth 8.
+    let root = json!({});
+    assert!(object_of(&root, &object_under(8)).is_some());
+    assert!(object_of(&root, &object_under(9)).is_none());
+    assert!(object_of(&root, &json!(true)).is_none());
+}
+
+/// `levels` unions, one inside the other, around a string.
+fn string_under(levels: usize) -> Value {
+    let mut node = json!({"type": "string"});
+    for _ in 0..levels {
+        node = json!({"anyOf": [node]});
+    }
+    node
+}
+
+#[test]
+fn unions_are_flattened_eight_levels_deep_and_no_more() {
+    // #1614: a union nested deeper than that is kept as one alternative.
+    // The field's own branches are at depth 0, so under 9 unions the string
+    // is reached at depth 8, and under 10 the union there is kept.
+    let root = json!({});
+    for (levels, flattened) in [(9, true), (10, false)] {
+        let node = string_under(levels);
+        let found = alternatives(&root, &Spec::of(&root, &node));
+        assert_eq!(found.len(), 1, "{levels}");
+        assert_eq!(found[0].contains_key("anyOf"), !flattened, "{levels}");
+        assert_eq!(types(&found[0]) == ["string"], flattened, "{levels}");
+    }
+}
+
+#[test]
+fn only_a_bare_union_is_flattened() {
+    // #1614: a branch with a type, or without `anyOf`, is an alternative of
+    // its own.
+    let root = json!({});
+    for branch in [
+        json!({"const": "x"}),
+        json!({"type": "string"}),
+        json!({"type": "object", "anyOf": [{"type": "null"}]}),
+        json!({"properties": {"a": {}}, "anyOf": [{"type": "null"}]}),
+    ] {
+        let node = json!({"anyOf": [branch.clone(), {"type": "null"}]});
+        let found = alternatives(&root, &Spec::of(&root, &node));
+        assert_eq!(found.len(), 1, "{branch}");
+        assert_eq!(found[0].own, branch.as_object(), "{branch}");
+        assert!(!is_union(&Spec::of(&root, &branch)), "{branch}");
+    }
+    assert!(is_union(&Spec::of(&root, &json!({"anyOf": []}))));
+}
+
+#[test]
+fn an_enum_of_the_doc_limit_keeps_its_docs() {
+    // #1614: forty values keep their docs in the row; more keep none.
+    for (size, documented) in [(ENUM_DOC_MAX, true), (ENUM_DOC_MAX + 1, false)] {
+        let spec = json!({
+            "type": "string",
+            "enum": (0..size).map(|i| format!("v{i}")).collect::<Vec<_>>(),
+            "markdownEnumDescriptions":
+                (0..size).map(|i| format!("doc {i}")).collect::<Vec<_>>(),
+        });
+        let row = row_of(&json!({}), "field", &spec, &Facts::default());
+        let Some(Json::Array(docs)) = row.node.get("enum_docs") else {
+            panic!("no docs");
+        };
+        assert_eq!(docs.len(), if documented { size } else { 0 }, "{size}");
+        if documented {
+            assert_eq!(docs[7], Json::from("doc 7"));
+        }
+    }
+}
+
+#[test]
+fn an_alternative_holds_a_string_or_a_list_of_strings() {
+    // #1614: a list of untyped or string items holds strings; a list of
+    // objects, or another scalar, does not.
+    let root = json!({});
+    for (alt, holds) in [
+        (json!({"type": "string"}), true),
+        (json!({"type": ["string", "null"]}), true),
+        (json!({"type": "integer"}), false),
+        (json!({}), false),
+        (json!({"type": "array"}), true),
+        (json!({"type": "array", "items": {}}), true),
+        (json!({"type": "array", "items": {"type": "string"}}), true),
+        (
+            json!({"type": "array", "items": {"type": "integer"}}),
+            false,
+        ),
+        (
+            json!({"type": "array", "items": {"properties": {"a": {}}}}),
+            false,
+        ),
+        (
+            json!({"type": "array", "items": {"type": "string", "properties": {"a": {}}}}),
+            false,
+        ),
+    ] {
+        assert_eq!(holds_string(&root, &Spec::of(&root, &alt)), holds, "{alt}");
+    }
+}
+
+#[test]
+fn a_field_is_an_array_or_an_object_when_an_alternative_is() {
+    // #1614: an enum that applies to a string beside a list of strings
+    // names an array; a branch with properties an object.
+    let root = json!({});
+    for (spec, kind) in [
+        (
+            json!({
+                "enum": ["a", "b"],
+                "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+            }),
+            "array",
+        ),
+        (
+            json!({"anyOf": [{"properties": {"a": {"type": "string"}}}, {"type": "null"}]}),
+            "object",
+        ),
+        // A branch that declares its properties, none of them, names no
+        // object to walk into, and is an object all the same.
+        (
+            json!({"anyOf": [{"properties": {}}, {"type": "null"}]}),
+            "object",
+        ),
+        (
+            json!({"anyOf": [{"type": "integer"}, {"type": "null"}]}),
+            "integer",
+        ),
+        (json!({"format": "date"}), "string"),
+        (json!({}), "any"),
+    ] {
+        let row = row_of(&root, "field", &spec, &Facts::default());
+        assert_eq!(row.node.get("type"), Some(&Json::from(kind)), "{spec}");
+    }
+}

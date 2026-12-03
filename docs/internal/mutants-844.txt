@@ -121,107 +121,107 @@ schema	crates/opentide-schema/src/configuration/types.rs:80:9: replace <impl Jso
 schema	crates/opentide-schema/src/configuration/types.rs:84:9: replace <impl JsonSchema for NonEmptyList<T>>::inline_schema -> bool with false
 schema	crates/opentide-schema/src/from_node.rs:187:9: replace Context::error_count -> usize with 0	# killed in #1615
 schema	crates/opentide-schema/src/from_node.rs:580:29: delete ! in union_value # killed in #1614
-schema	crates/opentide-schema/src/generate/annotate.rs:307:9: delete match arm Json::Array(items) in walk
-schema	crates/opentide-schema/src/generate/annotate.rs:334:43: replace match guard !title.is_empty() with true in annotate_editor_schema
-schema	crates/opentide-schema/src/generate/catalog.rs:250:5: replace closed -> bool with true
-schema	crates/opentide-schema/src/generate/catalog.rs:255:5: replace flag -> bool with true
-schema	crates/opentide-schema/src/generate/catalog.rs:341:36: replace || with && in single_model
-schema	crates/opentide-schema/src/generate/catalog.rs:394:5: replace definition_name -> Option<String> with None
-schema	crates/opentide-schema/src/generate/catalog.rs:432:26: replace || with && in object_in
-schema	crates/opentide-schema/src/generate/catalog.rs:432:35: replace > with == in object_in
-schema	crates/opentide-schema/src/generate/catalog.rs:432:35: replace > with >= in object_in
-schema	crates/opentide-schema/src/generate/catalog.rs:448:52: replace + with * in object_in
-schema	crates/opentide-schema/src/generate/catalog.rs:495:18: replace < with <= in collect_alternatives
-schema	crates/opentide-schema/src/generate/catalog.rs:496:59: replace + with * in collect_alternatives
-schema	crates/opentide-schema/src/generate/catalog.rs:505:32: replace && with || in is_union
-schema	crates/opentide-schema/src/generate/catalog.rs:61:5: replace catalog_texts -> Vec<(&'static str, String)> with vec![]
-schema	crates/opentide-schema/src/generate/catalog.rs:621:49: replace > with >= in field_row
-schema	crates/opentide-schema/src/generate/catalog.rs:821:31: replace || with && in holds_string
-schema	crates/opentide-schema/src/generate/catalog.rs:821:61: replace && with || in holds_string
-schema	crates/opentide-schema/src/generate/catalog.rs:821:64: delete ! in holds_string
-schema	crates/opentide-schema/src/generate/catalog.rs:875:19: replace += with *= in short_doc
-schema	crates/opentide-schema/src/generate/catalog.rs:875:19: replace += with -= in short_doc
-schema	crates/opentide-schema/src/generate/catalog.rs:906:17: replace || with && in type_name
-schema	crates/opentide-schema/src/generate/catalog.rs:911:9: replace || with && in type_name
-schema	crates/opentide-schema/src/generate/configuration.rs:180:5: replace render -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/configuration.rs:180:5: replace render -> String with String::new()
-schema	crates/opentide-schema/src/generate/models.rs:32:9: replace <impl fmt::Display for Stop>::fmt -> fmt::Result with Ok(Default::default())
-schema	crates/opentide-schema/src/generate/schema.rs:1010:37: delete ! in dropdown
-schema	crates/opentide-schema/src/generate/schema.rs:1023:8: delete ! in dropdown
-schema	crates/opentide-schema/src/generate/schema.rs:1026:8: delete ! in dropdown
-schema	crates/opentide-schema/src/generate/schema.rs:1034:8: delete ! in dropdown
-schema	crates/opentide-schema/src/generate/schema.rs:1048:5: replace stage_doc -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/schema.rs:1048:5: replace stage_doc -> String with String::new()
-schema	crates/opentide-schema/src/generate/schema.rs:1051:67: replace == with != in stage_doc
-schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with < in stage_doc
-schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with == in stage_doc
-schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with >= in stage_doc
-schema	crates/opentide-schema/src/generate/schema.rs:1151:47: replace == with != in format_asset
-schema	crates/opentide-schema/src/generate/schema.rs:1164:12: delete ! in format_asset
-schema	crates/opentide-schema/src/generate/schema.rs:1204:12: delete ! in logsources
-schema	crates/opentide-schema/src/generate/schema.rs:1268:26: replace || with && in close
-schema	crates/opentide-schema/src/generate/schema.rs:1268:44: replace || with && in close
-schema	crates/opentide-schema/src/generate/schema.rs:1268:64: replace || with && in close
-schema	crates/opentide-schema/src/generate/schema.rs:214:9: delete match arm Value::Array(items) in strip
-schema	crates/opentide-schema/src/generate/schema.rs:242:13: delete match arm "objective" in <impl Transform for RootExtras<'_>>::transform
-schema	crates/opentide-schema/src/generate/schema.rs:479:12: delete ! in platform_property
-schema	crates/opentide-schema/src/generate/schema.rs:549:40: replace match guard branch.as_object().is_some_and(|map| map.len() == 1) with true in inline_unions_in
-schema	crates/opentide-schema/src/generate/schema.rs:558:35: replace && with || in inline_unions_in
-schema	crates/opentide-schema/src/generate/schema.rs:558:54: replace && with || in inline_unions_in
-schema	crates/opentide-schema/src/generate/schema.rs:563:9: delete match arm Value::Array(items) in inline_unions_in
-schema	crates/opentide-schema/src/generate/schema.rs:591:32: replace != with == in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:591:42: replace && with || in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:591:50: replace != with == in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:591:61: replace && with || in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:591:69: replace != with == in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:596:9: delete match arm Value::Array(items) in resolve_node
-schema	crates/opentide-schema/src/generate/schema.rs:626:18: replace && with || in Offer::keywords
-schema	crates/opentide-schema/src/generate/schema.rs:673:9: delete match arm Value::Bool(true) in resolve_field
-schema	crates/opentide-schema/src/generate/schema.rs:675:9: delete match arm Value::Array(references) in resolve_field
-schema	crates/opentide-schema/src/generate/schema.rs:722:9: replace || with && in items_are_objects
-schema	crates/opentide-schema/src/generate/schema.rs:766:23: replace match guard has_type(kind, "array") with true in apply_enum
-schema	crates/opentide-schema/src/generate/schema.rs:825:23: replace && with || in vocabulary_offer
-schema	crates/opentide-schema/src/generate/schema.rs:849:63: replace && with || in vocabulary_offer
-schema	crates/opentide-schema/src/generate/schema.rs:925:28: replace && with || in plain
-schema	crates/opentide-schema/src/generate/schema.rs:955:32: replace << with >>
-schema	crates/opentide-schema/src/generate/snippets.rs:79:19: replace += with *= in with_tabstops
-schema	crates/opentide-schema/src/generate/snippets.rs:79:19: replace += with -= in with_tabstops
-schema	crates/opentide-schema/src/generate/template.rs:120:5: replace is_null -> bool with false
-schema	crates/opentide-schema/src/generate/template.rs:124:51: replace || with && in is_any
-schema	crates/opentide-schema/src/generate/template.rs:124:5: replace is_any -> bool with false
-schema	crates/opentide-schema/src/generate/template.rs:124:5: replace is_any -> bool with true
-schema	crates/opentide-schema/src/generate/template.rs:124:71: replace == with != in is_any
-schema	crates/opentide-schema/src/generate/template.rs:150:18: replace > with == in Walker<'s>::core
-schema	crates/opentide-schema/src/generate/template.rs:150:18: replace > with >= in Walker<'s>::core
-schema	crates/opentide-schema/src/generate/template.rs:160:53: replace + with * in Walker<'s>::core
-schema	crates/opentide-schema/src/generate/template.rs:173:52: replace + with * in Walker<'s>::core
-schema	crates/opentide-schema/src/generate/template.rs:187:67: delete ! in Walker<'s>::core
-schema	crates/opentide-schema/src/generate/template.rs:215:18: replace > with == in Walker<'s>::model
-schema	crates/opentide-schema/src/generate/template.rs:215:18: replace > with >= in Walker<'s>::model
-schema	crates/opentide-schema/src/generate/template.rs:330:80: replace + with * in Walker<'s>::value
-schema	crates/opentide-schema/src/generate/template.rs:383:84: replace + with * in Walker<'s>::list
-schema	crates/opentide-schema/src/generate/template.rs:391:21: delete match arm Some(Core::Scalar(schema, literal)) in Walker<'s>::list
-schema	crates/opentide-schema/src/generate/template.rs:446:86: replace + with * in Walker<'s>::dict
-schema	crates/opentide-schema/src/generate/workspace.rs:171:33: delete ! in Settings::of
-schema	crates/opentide-schema/src/generate/workspace.rs:175:33: delete ! in Settings::of
-schema	crates/opentide-schema/src/generate/workspace.rs:179:33: delete ! in Settings::of
-schema	crates/opentide-schema/src/generate/workspace.rs:203:5: replace templates_dir -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/workspace.rs:203:5: replace templates_dir -> String with String::new()
-schema	crates/opentide-schema/src/generate/workspace.rs:209:5: replace schemas_dir -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/workspace.rs:209:5: replace schemas_dir -> String with String::new()
-schema	crates/opentide-schema/src/generate/workspace.rs:215:5: replace join_path -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/workspace.rs:215:5: replace join_path -> String with String::new()
-schema	crates/opentide-schema/src/generate/workspace.rs:321:48: replace && with || in schema_id_from_template_filename
-schema	crates/opentide-schema/src/generate/workspace.rs:322:45: replace || with && in schema_id_from_template_filename
-schema	crates/opentide-schema/src/generate/workspace.rs:339:53: replace == with != in snippets
-schema	crates/opentide-schema/src/generate/workspace.rs:350:34: replace == with != in snippets
-schema	crates/opentide-schema/src/generate/workspace.rs:379:30: replace == with != in router_artifact
-schema	crates/opentide-schema/src/generate/workspace.rs:392:5: replace schema_paths -> Vec<(SchemaId, String)> with vec![]
-schema	crates/opentide-schema/src/generate/workspace.rs:399:39: replace == with != in schema_paths
-schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibility_schema_path -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibility_schema_path -> String with String::new()
-schema	crates/opentide-schema/src/generate/workspace.rs:416:30: replace == with != in visibility_schema_path
-schema	crates/opentide-schema/src/generate/workspace.rs:427:5: replace schema_artifacts -> Vec<Artifact> with vec![]
+schema	crates/opentide-schema/src/generate/annotate.rs:307:9: delete match arm Json::Array(items) in walk # killed in #1614
+schema	crates/opentide-schema/src/generate/annotate.rs:334:43: replace match guard !title.is_empty() with true in annotate_editor_schema # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:250:5: replace closed -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:255:5: replace flag -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:341:36: replace || with && in single_model # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:394:5: replace definition_name -> Option<String> with None # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:432:26: replace || with && in object_in # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:432:35: replace > with == in object_in # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:432:35: replace > with >= in object_in # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:448:52: replace + with * in object_in # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:495:18: replace < with <= in collect_alternatives # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:496:59: replace + with * in collect_alternatives # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:505:32: replace && with || in is_union # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:61:5: replace catalog_texts -> Vec<(&'static str, String)> with vec![] # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:621:49: replace > with >= in field_row # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:821:31: replace || with && in holds_string # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:821:61: replace && with || in holds_string # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:821:64: delete ! in holds_string # killed in #1614
+schema	crates/opentide-schema/src/generate/catalog.rs:875:19: replace += with *= in short_doc # equivalent: the counter only decides when short_doc stops joining words; counting each space as less than one only stops it later, and cap_doc keeps the same first DOC_CAP - 1 characters of the longer line
+schema	crates/opentide-schema/src/generate/catalog.rs:875:19: replace += with -= in short_doc # equivalent: the counter only decides when short_doc stops joining words; counting each space as less than one only stops it later, and cap_doc keeps the same first DOC_CAP - 1 characters of the longer line
+schema	crates/opentide-schema/src/generate/catalog.rs:906:17: replace || with && in type_name # equivalent: enum_of sets is_array only when the field or one of its alternatives is an array, which the other two operands already say
+schema	crates/opentide-schema/src/generate/catalog.rs:911:9: replace || with && in type_name # killed in #1614
+schema	crates/opentide-schema/src/generate/configuration.rs:180:5: replace render -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/generate/configuration.rs:180:5: replace render -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/generate/models.rs:32:9: replace <impl fmt::Display for Stop>::fmt -> fmt::Result with Ok(Default::default()) # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1010:37: delete ! in dropdown # killed in #1614: now vocab/offer.rs:310:37: delete ! in dropdown
+schema	crates/opentide-schema/src/generate/schema.rs:1023:8: delete ! in dropdown # killed in #1614: now vocab/offer.rs:323:8: delete ! in dropdown
+schema	crates/opentide-schema/src/generate/schema.rs:1026:8: delete ! in dropdown # killed in #1614: now vocab/offer.rs:326:8: delete ! in dropdown
+schema	crates/opentide-schema/src/generate/schema.rs:1034:8: delete ! in dropdown # killed in #1614: now vocab/offer.rs:334:8: delete ! in dropdown
+schema	crates/opentide-schema/src/generate/schema.rs:1048:5: replace stage_doc -> String with "xyzzy".into() # killed in #1614: now vocab/offer.rs:348:5: replace stage_doc -> String with "xyzzy".into()
+schema	crates/opentide-schema/src/generate/schema.rs:1048:5: replace stage_doc -> String with String::new() # killed in #1614: now vocab/offer.rs:348:5: replace stage_doc -> String with String::new()
+schema	crates/opentide-schema/src/generate/schema.rs:1051:67: replace == with != in stage_doc # killed in #1614: now vocab/offer.rs:351:67: replace == with != in stage_doc
+schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with < in stage_doc # killed in #1614: now vocab/offer.rs:362:40: replace > with < in stage_doc
+schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with == in stage_doc # killed in #1614: now vocab/offer.rs:362:40: replace > with == in stage_doc
+schema	crates/opentide-schema/src/generate/schema.rs:1062:40: replace > with >= in stage_doc # killed in #1614: now vocab/offer.rs:362:40: replace > with >= in stage_doc
+schema	crates/opentide-schema/src/generate/schema.rs:1151:47: replace == with != in format_asset # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1164:12: delete ! in format_asset # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1204:12: delete ! in logsources # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1268:26: replace || with && in close # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1268:44: replace || with && in close # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:1268:64: replace || with && in close # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:214:9: delete match arm Value::Array(items) in strip # killed in #1614: now generate/schema.rs:227:9: delete match arm Value::Array(items) in strip_except
+schema	crates/opentide-schema/src/generate/schema.rs:242:13: delete match arm "objective" in <impl Transform for RootExtras<'_>>::transform # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:479:12: delete ! in platform_property # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:549:40: replace match guard branch.as_object().is_some_and(|map| map.len() == 1) with true in inline_unions_in # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:558:35: replace && with || in inline_unions_in # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:558:54: replace && with || in inline_unions_in # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:563:9: delete match arm Value::Array(items) in inline_unions_in # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:591:32: replace != with == in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:591:42: replace && with || in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:591:50: replace != with == in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:591:61: replace && with || in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:591:69: replace != with == in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:596:9: delete match arm Value::Array(items) in resolve_node # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:626:18: replace && with || in Offer::keywords # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:673:9: delete match arm Value::Bool(true) in resolve_field # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:675:9: delete match arm Value::Array(references) in resolve_field # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:722:9: replace || with && in items_are_objects # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:766:23: replace match guard has_type(kind, "array") with true in apply_enum # killed in #1614
+schema	crates/opentide-schema/src/generate/schema.rs:825:23: replace && with || in vocabulary_offer # killed in #1614: now vocab/offer.rs:94:23: replace && with || in offer_of
+schema	crates/opentide-schema/src/generate/schema.rs:849:63: replace && with || in vocabulary_offer # killed in #1614: now vocab/offer.rs:120:63: replace && with || in offer_of
+schema	crates/opentide-schema/src/generate/schema.rs:925:28: replace && with || in plain # killed in #1614: now vocab/offer.rs:221:28: replace && with || in plain
+schema	crates/opentide-schema/src/generate/schema.rs:955:32: replace << with >> # equivalent: now vocab/offer.rs SUMMARY_LIMIT; the bound only decides when summary's cache of a pure function starts over, and a miss is worked out to the same text
+schema	crates/opentide-schema/src/generate/snippets.rs:79:19: replace += with *= in with_tabstops # killed in #1614
+schema	crates/opentide-schema/src/generate/snippets.rs:79:19: replace += with -= in with_tabstops # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:120:5: replace is_null -> bool with false # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:124:51: replace || with && in is_any # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:124:5: replace is_any -> bool with false # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:124:5: replace is_any -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:124:71: replace == with != in is_any # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:150:18: replace > with == in Walker<'s>::core # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:150:18: replace > with >= in Walker<'s>::core # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:160:53: replace + with * in Walker<'s>::core # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:173:52: replace + with * in Walker<'s>::core # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:187:67: delete ! in Walker<'s>::core # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:215:18: replace > with == in Walker<'s>::model # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:215:18: replace > with >= in Walker<'s>::model # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:330:80: replace + with * in Walker<'s>::value # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:383:84: replace + with * in Walker<'s>::list # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:391:21: delete match arm Some(Core::Scalar(schema, literal)) in Walker<'s>::list # killed in #1614
+schema	crates/opentide-schema/src/generate/template.rs:446:86: replace + with * in Walker<'s>::dict # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:171:33: delete ! in Settings::of # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:175:33: delete ! in Settings::of # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:179:33: delete ! in Settings::of # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:203:5: replace templates_dir -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:203:5: replace templates_dir -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:209:5: replace schemas_dir -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:209:5: replace schemas_dir -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:215:5: replace join_path -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:215:5: replace join_path -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:321:48: replace && with || in schema_id_from_template_filename # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:322:45: replace || with && in schema_id_from_template_filename # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:339:53: replace == with != in snippets # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:350:34: replace == with != in snippets # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:379:30: replace == with != in router_artifact # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:392:5: replace schema_paths -> Vec<(SchemaId, String)> with vec![] # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:399:39: replace == with != in schema_paths # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibility_schema_path -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibility_schema_path -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:416:30: replace == with != in visibility_schema_path # killed in #1614
+schema	crates/opentide-schema/src/generate/workspace.rs:427:5: replace schema_artifacts -> Vec<Artifact> with vec![] # killed in #1614
 schema	crates/opentide-schema/src/migration/vocab_scope.rs:121:9: replace Outcome::is_resolved -> bool with true # killed in #1614
 schema	crates/opentide-schema/src/migration/vocab_scope.rs:124:11: replace && with || in Outcome::is_resolved # killed in #1614
 schema	crates/opentide-schema/src/migration/vocab_scope.rs:212:9: replace ScopeIndex::is_staged -> bool with true # killed in #1614
@@ -486,51 +486,51 @@ schema	crates/opentide-schema/src/python.rs:1099:9: replace <impl IntoPyObject<'
 schema	crates/opentide-schema/src/python.rs:1099:9: replace <impl IntoPyObject<'py> for &GraylogEventField>::into_pyobject -> PyResult<Self::Output> with PyResult::from_iter([Default::default()])
 schema	crates/opentide-schema/src/python.rs:1099:9: replace <impl IntoPyObject<'py> for &GraylogEventField>::into_pyobject -> PyResult<Self::Output> with PyResult::new()
 schema	crates/opentide-schema/src/python.rs:1099:9: replace <impl IntoPyObject<'py> for &GraylogEventField>::into_pyobject -> PyResult<Self::Output> with PyResult::new(Default::default())
-schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::from(())
-schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::from_iter([()])
-schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::new(())
-schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:578:12: delete ! in copy
-schema	crates/opentide-schema/src/python.rs:578:62: replace == with != in copy
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::from(Default::default()))
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::from_iter([Default::default()]))
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::new())
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::new(Default::default()))
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::from(Default::default())])
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::from_iter([Default::default()])])
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::new()])
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::new(Default::default())])
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::from(Default::default()))
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::from_iter([Default::default()]))
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::new())
-schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::new(Default::default()))
-schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::from(())
-schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::from_iter([()])
-schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::new(())
-schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::from(())
-schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::from_iter([()])
-schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::new(())
-schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:614:8: delete ! in json_schema_options
-schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::from(())
-schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::from_iter([()])
-schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::new(())
-schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::from(Default::default()))
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::from_iter([Default::default()]))
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::new())
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::new(Default::default()))
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::from(Default::default())])
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::from_iter([Default::default()])])
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::new()])
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::new(Default::default())])
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new()
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::from(Default::default()))
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::from_iter([Default::default()]))
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new())
-schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new(Default::default()))
+schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::from(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::from_iter([()]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::new(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:1241:5: replace register -> PyResult<()> with PyResult::new() # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:578:12: delete ! in copy # killed in #1614: now in bindings/python/src/models/methods.rs; tests/test_models/test_native_models.py::test_a_copy_updates_attributes_only fails with it
+schema	crates/opentide-schema/src/python.rs:578:62: replace == with != in copy # killed in #1614: now in bindings/python/src/models/methods.rs; tests/test_models/test_native_models.py::test_a_copy_updates_attributes_only fails with it
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::from(Default::default())) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::from_iter([Default::default()])) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::new()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from(Bound::new(Default::default())) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::from(Default::default())]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::from_iter([Default::default()])]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::new()]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::from_iter([Bound::new(Default::default())]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new() # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::from(Default::default())) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::from_iter([Default::default()])) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::new()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:592:5: replace json_schema -> PyResult<Bound<'_, PyDict>> with PyResult::new(Bound::new(Default::default())) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::from(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::from_iter([()]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::new(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:601:5: replace dump_mode -> PyResult<()> with PyResult::new() # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::from(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::from_iter([()]) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::new(()) # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:614:5: replace json_schema_options -> PyResult<()> with PyResult::new() # gone: unviable: PyResult is an alias cargo-mutants does not recognise as Result, so this mutant does not compile (#844 built opentide-schema without the python feature, so python.rs was never compiled)
+schema	crates/opentide-schema/src/python.rs:614:8: delete ! in json_schema_options # killed in #1614: now in bindings/python/src/models/methods.rs; tests/test_models/test_native_models.py::test_dumps_take_pydantic_modes_and_keep_non_ascii_text fails with it
+schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::from(()) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::from_iter([()]) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::new(()) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:631:5: replace deprecated -> PyResult<()> with PyResult::new() # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::from(Default::default())) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::from_iter([Default::default()])) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::new()) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from(Bound::new(Default::default())) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::from(Default::default())]) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::from_iter([Default::default()])]) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::new()]) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::from_iter([Bound::new(Default::default())]) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new() # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::from(Default::default())) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::from_iter([Default::default()])) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new()) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
+schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new(Default::default())) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
 schema	crates/opentide-schema/src/vocab/document.rs:229:33: replace match guard number.fract() == 0.0 && number.is_finite() with true in text_of # killed in #1614
 schema	crates/opentide-schema/src/vocab/document.rs:229:55: replace && with || in text_of # killed in #1614
 schema	crates/opentide-schema/src/vocab/document.rs:254:5: replace take_text -> Result<String, ()> with Ok("xyzzy".into()) # killed in #1614
