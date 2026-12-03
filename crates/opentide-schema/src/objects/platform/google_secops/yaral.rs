@@ -836,6 +836,11 @@ mod tests {
             "{}",
             findings[1].message
         );
+        assert!(
+            findings[1].message.starts_with("setup has no text; "),
+            "{}",
+            findings[1].message
+        );
         assert_eq!(
             findings[3].message,
             "outcome is YARA-L text, not a YAML sequence: write it as a block scalar (|)"
