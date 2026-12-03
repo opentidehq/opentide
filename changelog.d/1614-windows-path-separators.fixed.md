@@ -1,0 +1,1 @@
+- **Windows paths print with `/` alone** ([#1614](https://github.com/opentidehq/opentide/issues/1614)). `opentide generate`'s summary showed a file outside the workspace as `C:/\/ws/x.yaml`, and a workspace on a network share showed as `\\server\share/ws`. They are now `C:/ws/x.yaml` and `//server/share/ws`.

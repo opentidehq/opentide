@@ -377,14 +377,14 @@ pub fn shown(path: &Path, cwd: &Path, workspace: &Path) -> String {
         cwd.join(path)
     };
     let resolved = dunce::canonicalize(&absolute).unwrap_or_else(|_| absolute.clone());
-    let mut text = posix(&absolute);
+    let mut text = opentide_workspace::index::posix(&absolute);
     for base in [cwd, workspace] {
         let base = dunce::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
         if let Ok(relative) = resolved.strip_prefix(&base) {
             text = if relative.as_os_str().is_empty() {
                 ".".to_owned()
             } else {
-                posix(relative)
+                opentide_workspace::index::posix(relative)
             };
             break;
         }
@@ -393,14 +393,6 @@ pub fn shown(path: &Path, cwd: &Path, workspace: &Path) -> String {
         text.push('/');
     }
     text
-}
-
-fn posix(path: &Path) -> String {
-    path.components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
-        .replacen("//", "/", 1)
 }
 
 #[cfg(test)]

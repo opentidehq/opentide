@@ -482,14 +482,6 @@ fn resolve(path: &Path) -> PathBuf {
     out
 }
 
-fn posix(path: &Path) -> String {
-    path.components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
-        .replacen("//", "/", 1)
-}
-
 impl Doctor<'_> {
     /// `path` as every path opentide prints it: relative to the current
     /// directory (`./` for it, `../..` above it), else relative to `base`
@@ -500,7 +492,7 @@ impl Doctor<'_> {
             return "./".to_owned();
         }
         if let Ok(inside) = resolved.strip_prefix(&self.cwd) {
-            return posix(inside);
+            return opentide_workspace::index::posix(inside);
         }
         if let Ok(below) = self.cwd.strip_prefix(&resolved) {
             return vec![".."; below.components().count()].join("/");
@@ -508,7 +500,7 @@ impl Doctor<'_> {
         if let Some(base) = base
             && let Ok(inside) = resolved.strip_prefix(resolve(base))
         {
-            return posix(inside);
+            return opentide_workspace::index::posix(inside);
         }
         resolved.to_string_lossy().into_owned()
     }
@@ -1586,7 +1578,7 @@ impl Doctor<'_> {
             .unwrap_or(".vscode/model-templates.code-snippets");
         let path = resolve(&self.workspace.join(configured));
         match path.strip_prefix(&self.workspace) {
-            Ok(inside) => posix(inside),
+            Ok(inside) => opentide_workspace::index::posix(inside),
             Err(_) => path.to_string_lossy().into_owned(),
         }
     }
