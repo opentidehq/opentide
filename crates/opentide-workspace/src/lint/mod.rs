@@ -2639,12 +2639,12 @@ mod shown_tests {
 
     #[test]
     fn the_root_is_shown_from_the_working_directory() {
-        // #1614: the same folder, one below and two above. (Elsewhere, an
-        // absolute root, is left out: `posix` writes `/ws` as `//ws`.)
+        // #1614: the same folder, one below, two above, and elsewhere.
         for (root, cwd, expected) in [
             ("/ws", "/ws", "./"),
             ("/ws/sub", "/ws", "./sub"),
             ("/ws", "/ws/a/b", "../../"),
+            ("/ws", "/other", "/ws"),
         ] {
             assert_eq!(
                 shown(Path::new(root), Path::new(cwd)),
