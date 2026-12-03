@@ -788,11 +788,8 @@ mod tests {
         // The list past the limit keeps an empty item.
         assert_eq!(lines.len(), MAX_DEPTH + 2);
         assert_eq!(lines[0], "name:");
-        for level in 1..=MAX_DEPTH {
-            assert_eq!(
-                lines[level],
-                format!("{}- name:", " ".repeat(4 * level - 2))
-            );
+        for (level, line) in lines.iter().enumerate().take(MAX_DEPTH + 1).skip(1) {
+            assert_eq!(*line, format!("{}- name:", " ".repeat(4 * level - 2)));
         }
         assert_eq!(
             lines[MAX_DEPTH + 1],
