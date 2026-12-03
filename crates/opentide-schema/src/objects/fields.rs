@@ -149,6 +149,7 @@ fn find_property<'s>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::objects::role::tests::nested;
 
     fn joined(paths: &[Vec<String>]) -> Vec<String> {
         paths.iter().map(|path| path.join(".")).collect()
@@ -199,5 +200,24 @@ mod tests {
             "the newest rule revision"
         );
         assert!(newest_model_schema("lunch").is_none());
+    }
+
+    #[test]
+    fn find_property_follows_16_levels_of_ref_any_of_one_of_and_items() {
+        // #1614: each way down is one level, and the 16th is the last read.
+        let leaf = || serde_json::json!({"properties": {"x": {"const": 1}}});
+        for kind in ["$ref", "anyOf", "oneOf", "items"] {
+            let found = nested(kind, 16, leaf());
+            assert_eq!(
+                find_property(&found, &found, "x", 0),
+                Some(&serde_json::json!({"const": 1})),
+                "{kind}"
+            );
+            let deep = nested(kind, 17, leaf());
+            assert_eq!(find_property(&deep, &deep, "x", 0), None, "{kind}");
+        }
+        // A `$ref` to itself ends at the bound.
+        let cycle = serde_json::json!({"$ref": "#/$defs/d", "$defs": {"d": {"$ref": "#/$defs/d"}}});
+        assert_eq!(find_property(&cycle, &cycle, "x", 0), None);
     }
 }

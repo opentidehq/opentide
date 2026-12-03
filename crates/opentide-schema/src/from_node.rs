@@ -977,6 +977,31 @@ mod tests {
             .filter(|error| error.kind == ErrorKind::Limit)
             .count();
         assert_eq!(limits, 1, "{errors:#?}");
+        // #1614: the member that ran out keeps its errors, and the caller's
+        // `Limit` comes after them.
+        let kinds: Vec<ErrorKind> = errors.iter().map(|error| error.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ErrorKind::InvalidType(ExpectedType::String),
+                ErrorKind::InvalidType(ExpectedType::String),
+                ErrorKind::Limit
+            ],
+            "{errors:#?}"
+        );
+    }
+
+    #[test]
+    fn error_count_is_the_errors_reported_so_far() {
+        // #1614
+        let document = load("x\n").unwrap();
+        let root = document.root_node().unwrap();
+        let mut cx = Context::new();
+        assert_eq!(cx.error_count(), 0);
+        cx.error(ErrorKind::Missing, "one", root);
+        cx.error(ErrorKind::Missing, "two", root);
+        assert_eq!(cx.error_count(), 2);
+        assert_eq!(cx.into_errors().len(), 2);
     }
 
     fn lists() -> [Member<Either>; 2] {

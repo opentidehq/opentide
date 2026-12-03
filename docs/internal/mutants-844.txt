@@ -12,79 +12,79 @@
 # code moved or was reworded since, and the mutant run is the one at that place today), "# equivalent: ..."
 # or "# gone: ..." (the code no longer exists in any function, and why). Each line was traced through its
 # source text at the #844 run's commit (8d8e77f) to today's code, not through its description alone.
-schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: delete ! in tlp_names
-schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with false in tlp_names
-schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with true in tlp_names
-schema	crates/opentide-schema/src/configuration/bundled.rs:190:25: delete match arm crate::node::Value::Int(number) in tlp_names
-schema	crates/opentide-schema/src/configuration/checks.rs:104:22: replace - with / in file_key
-schema	crates/opentide-schema/src/configuration/checks.rs:111:34: replace - with / in file_key
-schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec!["xyzzy".into()]
-schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec![String::new()]
-schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec![]
-schema	crates/opentide-schema/src/configuration/checks.rs:319:9: delete match arm "platforms/bitdefender.toml" in validate
-schema	crates/opentide-schema/src/configuration/checks.rs:320:9: delete match arm "platforms/exabeam.toml" in validate
-schema	crates/opentide-schema/src/configuration/checks.rs:321:9: delete match arm "platforms/google_secops.toml" in validate
-schema	crates/opentide-schema/src/configuration/checks.rs:322:9: delete match arm "platforms/graylog.toml" in validate
-schema	crates/opentide-schema/src/configuration/checks.rs:549:37: replace == with != in configurations_directory
-schema	crates/opentide-schema/src/configuration/checks.rs:550:9: replace || with && in configurations_directory
-schema	crates/opentide-schema/src/configuration/checks.rs:561:36: replace - with + in configurations_directory
-schema	crates/opentide-schema/src/configuration/checks.rs:561:36: replace - with / in configurations_directory
-schema	crates/opentide-schema/src/configuration/checks.rs:642:21: replace == with != in workspace_issues
-schema	crates/opentide-schema/src/configuration/checks.rs:665:9: delete field file_path from struct Finding expression in named
-schema	crates/opentide-schema/src/configuration/checks.rs:80:45: replace && with || in parts
-schema	crates/opentide-schema/src/configuration/errors.rs:37:14: replace match guard message.is_empty() with false in describe_error
-schema	crates/opentide-schema/src/configuration/merge.rs:38:20: replace match guard matches!(existing.value.value, Value::Map(_)) && matches!(entry.value.value, Value::Map(_)) with true in deep_merge
-schema	crates/opentide-schema/src/configuration/merge.rs:39:21: replace && with || in deep_merge
-schema	crates/opentide-schema/src/configuration/merge.rs:63:5: replace get -> Option<&'n Node> with None
-schema	crates/opentide-schema/src/configuration/merge.rs:79:38: replace > with >= in to_json
-schema	crates/opentide-schema/src/configuration/models.rs:1096:5: replace tenant_targets -> Option<Option<BitdefenderTenantTargets>> with None
-schema	crates/opentide-schema/src/configuration/models.rs:1096:5: replace tenant_targets -> Option<Option<BitdefenderTenantTargets>> with Some(None)
-schema	crates/opentide-schema/src/configuration/models.rs:1098:40: replace == with != in tenant_targets
-schema	crates/opentide-schema/src/configuration/models.rs:1246:9: replace ExabeamRegion::as_str -> &'static str with ""
-schema	crates/opentide-schema/src/configuration/models.rs:1246:9: replace ExabeamRegion::as_str -> &'static str with "xyzzy"
-schema	crates/opentide-schema/src/configuration/models.rs:1262:61: replace == with != in ExabeamRegion::parse
-schema	crates/opentide-schema/src/configuration/models.rs:1262:9: replace ExabeamRegion::parse -> Option<Self> with None
-schema	crates/opentide-schema/src/configuration/models.rs:1269:32: delete ! in exabeam_base_url
-schema	crates/opentide-schema/src/configuration/models.rs:1269:5: replace exabeam_base_url -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/configuration/models.rs:1269:5: replace exabeam_base_url -> String with String::new()
-schema	crates/opentide-schema/src/configuration/models.rs:1278:9: replace ExabeamSetup::url -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/configuration/models.rs:1278:9: replace ExabeamSetup::url -> String with String::new()
-schema	crates/opentide-schema/src/configuration/models.rs:168:17: delete match arm "github" in <impl FromNode for Flavor>::from_node
-schema	crates/opentide-schema/src/configuration/models.rs:169:17: delete match arm "gitlab" in <impl FromNode for Flavor>::from_node
-schema	crates/opentide-schema/src/configuration/models.rs:1768:24: delete ! in <impl FromNode for VisibilityLogSource>::from_node
-schema	crates/opentide-schema/src/configuration/models.rs:1942:5: replace production_statuses -> Vec<NonEmptyString> with vec![]
-schema	crates/opentide-schema/src/configuration/models.rs:1996:5: replace only_connector_arrays -> bool with false
-schema	crates/opentide-schema/src/configuration/models.rs:1996:5: replace only_connector_arrays -> bool with true
-schema	crates/opentide-schema/src/configuration/models.rs:1999:20: replace != with == in only_connector_arrays
-schema	crates/opentide-schema/src/configuration/models.rs:1999:30: replace && with || in only_connector_arrays
-schema	crates/opentide-schema/src/configuration/models.rs:1999:33: delete ! in only_connector_arrays
-schema	crates/opentide-schema/src/configuration/models.rs:268:5: replace circl -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/configuration/models.rs:268:5: replace circl -> String with String::new()
-schema	crates/opentide-schema/src/configuration/models.rs:29:5: replace yes -> bool with false
-schema	crates/opentide-schema/src/configuration/models.rs:312:5: replace all_families -> Vec<ObjectFamily> with vec![]
-schema	crates/opentide-schema/src/configuration/models.rs:746:5: replace random -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/configuration/models.rs:746:5: replace random -> String with String::new()
-schema	crates/opentide-schema/src/configuration/models.rs:991:5: replace default_space -> String with "xyzzy".into()
-schema	crates/opentide-schema/src/configuration/models.rs:991:5: replace default_space -> String with String::new()
-schema	crates/opentide-schema/src/configuration/resolve.rs:118:9: replace ResolveError::message -> &str with ""
-schema	crates/opentide-schema/src/configuration/resolve.rs:118:9: replace ResolveError::message -> &str with "xyzzy"
-schema	crates/opentide-schema/src/configuration/resolve.rs:238:38: replace && with || in fetch
-schema	crates/opentide-schema/src/configuration/resolve.rs:42:52: replace == with != in Folder::bundled
-schema	crates/opentide-schema/src/configuration/sharing.rs:247:62: replace == with != in merge_sharing
-schema	crates/opentide-schema/src/configuration/sharing.rs:250:16: delete ! in merge_sharing
-schema	crates/opentide-schema/src/configuration/sharing.rs:255:49: replace == with != in merge_sharing
-schema	crates/opentide-schema/src/configuration/sharing.rs:296:17: delete field occurrences from struct SharingIssue expression in reject_duplicate_names
-schema	crates/opentide-schema/src/configuration/toml.rs:142:65: replace + with * in table_entries
-schema	crates/opentide-schema/src/configuration/toml.rs:162:14: replace > with == in item_node
-schema	crates/opentide-schema/src/configuration/toml.rs:162:14: replace > with >= in item_node
-schema	crates/opentide-schema/src/configuration/toml.rs:175:90: replace + with * in item_node
-schema	crates/opentide-schema/src/configuration/toml.rs:175:90: replace + with - in item_node
-schema	crates/opentide-schema/src/configuration/toml.rs:198:14: replace > with == in value_node
-schema	crates/opentide-schema/src/configuration/toml.rs:198:14: replace > with >= in value_node
-schema	crates/opentide-schema/src/configuration/toml.rs:211:78: replace + with * in value_node
-schema	crates/opentide-schema/src/configuration/toml.rs:211:78: replace + with - in value_node
-schema	crates/opentide-schema/src/configuration/toml.rs:227:82: replace + with * in value_node
-schema	crates/opentide-schema/src/configuration/toml.rs:227:82: replace + with - in value_node
+schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: delete ! in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
+schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with false in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
+schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with true in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list
+schema	crates/opentide-schema/src/configuration/bundled.rs:190:25: delete match arm crate::node::Value::Int(number) in tlp_names # equivalent: tlp_names reads only the bundled tlp vocabulary, whose five names are non-empty strings equal to TLP_ORDER, its fallback; keeping or dropping every name, or an integer name, gives the same list (now crate::tree::Value::Int)
+schema	crates/opentide-schema/src/configuration/checks.rs:104:22: replace - with / in file_key # equivalent: with parts[..count] the extra part is the file name, which ends in .toml and so is never ".opentide": the any() is the same
+schema	crates/opentide-schema/src/configuration/checks.rs:111:34: replace - with / in file_key # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec!["xyzzy".into()] # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec![String::new()] # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:190:5: replace bundled_status_names -> Vec<String> with vec![] # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:319:9: delete match arm "platforms/bitdefender.toml" in validate # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:320:9: delete match arm "platforms/exabeam.toml" in validate # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:321:9: delete match arm "platforms/google_secops.toml" in validate # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:322:9: delete match arm "platforms/graylog.toml" in validate # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:549:37: replace == with != in configurations_directory # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:550:9: replace || with && in configurations_directory # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:561:36: replace - with + in configurations_directory # gone: the code changed since #844 and cargo-mutants no longer makes this mutant: the slice `normal[..at + marker.len() - 1]` became `rsplit_once(marker)` and `marker.trim_end_matches('/')` (#1946)
+schema	crates/opentide-schema/src/configuration/checks.rs:561:36: replace - with / in configurations_directory # gone: the code changed since #844 and cargo-mutants no longer makes this mutant: the slice `normal[..at + marker.len() - 1]` became `rsplit_once(marker)` and `marker.trim_end_matches('/')` (#1946)
+schema	crates/opentide-schema/src/configuration/checks.rs:642:21: replace == with != in workspace_issues # killed in #1614
+schema	crates/opentide-schema/src/configuration/checks.rs:665:9: delete field file_path from struct Finding expression in named # equivalent: every finding validate returns is made with no file (Finding::new(..., None)), so keeping the issue's file_path keeps None
+schema	crates/opentide-schema/src/configuration/checks.rs:80:45: replace && with || in parts # killed in #1614
+schema	crates/opentide-schema/src/configuration/errors.rs:37:14: replace match guard message.is_empty() with false in describe_error # killed in #1614
+schema	crates/opentide-schema/src/configuration/merge.rs:38:20: replace match guard matches!(existing.value.value, Value::Map(_)) && matches!(entry.value.value, Value::Map(_)) with true in deep_merge # killed in #1614: now in run_of_tables / is_table
+schema	crates/opentide-schema/src/configuration/merge.rs:39:21: replace && with || in deep_merge # killed in #1614: now in run_of_tables / is_table
+schema	crates/opentide-schema/src/configuration/merge.rs:63:5: replace get -> Option<&'n Node> with None # killed in #1614: now replace get -> Option<Node<'n>> with None
+schema	crates/opentide-schema/src/configuration/merge.rs:79:38: replace > with >= in to_json # equivalent: only a float serde_json cannot hold reaches the test, and of those NaN is handled first, so it sees +inf or -inf, neither of which is 0.0
+schema	crates/opentide-schema/src/configuration/models.rs:1096:5: replace tenant_targets -> Option<Option<BitdefenderTenantTargets>> with None # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1096:5: replace tenant_targets -> Option<Option<BitdefenderTenantTargets>> with Some(None) # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1098:40: replace == with != in tenant_targets # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1246:9: replace ExabeamRegion::as_str -> &'static str with "" # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1246:9: replace ExabeamRegion::as_str -> &'static str with "xyzzy" # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1262:61: replace == with != in ExabeamRegion::parse # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1262:9: replace ExabeamRegion::parse -> Option<Self> with None # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1269:32: delete ! in exabeam_base_url # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1269:5: replace exabeam_base_url -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1269:5: replace exabeam_base_url -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1278:9: replace ExabeamSetup::url -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1278:9: replace ExabeamSetup::url -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:168:17: delete match arm "github" in <impl FromNode for Flavor>::from_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:169:17: delete match arm "gitlab" in <impl FromNode for Flavor>::from_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1768:24: delete ! in <impl FromNode for VisibilityLogSource>::from_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1942:5: replace production_statuses -> Vec<NonEmptyString> with vec![] # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1996:5: replace only_connector_arrays -> bool with false # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1996:5: replace only_connector_arrays -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1999:20: replace != with == in only_connector_arrays # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1999:30: replace && with || in only_connector_arrays # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:1999:33: delete ! in only_connector_arrays # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:268:5: replace circl -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:268:5: replace circl -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:29:5: replace yes -> bool with false # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:312:5: replace all_families -> Vec<ObjectFamily> with vec![] # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:746:5: replace random -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:746:5: replace random -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:991:5: replace default_space -> String with "xyzzy".into() # killed in #1614
+schema	crates/opentide-schema/src/configuration/models.rs:991:5: replace default_space -> String with String::new() # killed in #1614
+schema	crates/opentide-schema/src/configuration/resolve.rs:118:9: replace ResolveError::message -> &str with "" # killed in #1614
+schema	crates/opentide-schema/src/configuration/resolve.rs:118:9: replace ResolveError::message -> &str with "xyzzy" # killed in #1614
+schema	crates/opentide-schema/src/configuration/resolve.rs:238:38: replace && with || in fetch # killed in #1614
+schema	crates/opentide-schema/src/configuration/resolve.rs:42:52: replace == with != in Folder::bundled # killed in #1614
+schema	crates/opentide-schema/src/configuration/sharing.rs:247:62: replace == with != in merge_sharing # killed in #1614
+schema	crates/opentide-schema/src/configuration/sharing.rs:250:16: delete ! in merge_sharing # killed in #1614
+schema	crates/opentide-schema/src/configuration/sharing.rs:255:49: replace == with != in merge_sharing # killed in #1614
+schema	crates/opentide-schema/src/configuration/sharing.rs:296:17: delete field occurrences from struct SharingIssue expression in reject_duplicate_names # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:142:65: replace + with * in table_entries # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:162:14: replace > with == in item_node # equivalent: item tables nest only through [[...]] and [...] header paths and dotted keys outside inline tables, each at most 79 segments to a key (toml_edit's own limit), plus 2 a [[...]] level, so item_node's depth stays near 240, below MAX_DEPTH (512); only values (inline tables, arrays) reach the bound
+schema	crates/opentide-schema/src/configuration/toml.rs:162:14: replace > with >= in item_node # equivalent: item tables nest only through [[...]] and [...] header paths and dotted keys outside inline tables, each at most 79 segments to a key (toml_edit's own limit), plus 2 a [[...]] level, so item_node's depth stays near 240, below MAX_DEPTH (512); only values (inline tables, arrays) reach the bound
+schema	crates/opentide-schema/src/configuration/toml.rs:175:90: replace + with * in item_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:175:90: replace + with - in item_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:198:14: replace > with == in value_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:198:14: replace > with >= in value_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:211:78: replace + with * in value_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:211:78: replace + with - in value_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:227:82: replace + with * in value_node # killed in #1614
+schema	crates/opentide-schema/src/configuration/toml.rs:227:82: replace + with - in value_node # killed in #1614
 schema	crates/opentide-schema/src/configuration/types.rs:119:9: replace <impl JsonSchema for PositiveFloat>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
 schema	crates/opentide-schema/src/configuration/types.rs:119:9: replace <impl JsonSchema for PositiveFloat>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
 schema	crates/opentide-schema/src/configuration/types.rs:119:9: replace <impl JsonSchema for PositiveFloat>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
@@ -120,7 +120,7 @@ schema	crates/opentide-schema/src/configuration/types.rs:80:9: replace <impl Jso
 schema	crates/opentide-schema/src/configuration/types.rs:80:9: replace <impl JsonSchema for NonEmptyList<T>>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
 schema	crates/opentide-schema/src/configuration/types.rs:84:9: replace <impl JsonSchema for NonEmptyList<T>>::inline_schema -> bool with false
 schema	crates/opentide-schema/src/from_node.rs:187:9: replace Context::error_count -> usize with 0	# killed in #1615
-schema	crates/opentide-schema/src/from_node.rs:580:29: delete ! in union_value
+schema	crates/opentide-schema/src/from_node.rs:580:29: delete ! in union_value # killed in #1614
 schema	crates/opentide-schema/src/generate/annotate.rs:307:9: delete match arm Json::Array(items) in walk # killed in #1614
 schema	crates/opentide-schema/src/generate/annotate.rs:334:43: replace match guard !title.is_empty() with true in annotate_editor_schema # killed in #1614
 schema	crates/opentide-schema/src/generate/catalog.rs:250:5: replace closed -> bool with true # killed in #1614
@@ -222,46 +222,46 @@ schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibilit
 schema	crates/opentide-schema/src/generate/workspace.rs:412:5: replace visibility_schema_path -> String with String::new() # killed in #1614
 schema	crates/opentide-schema/src/generate/workspace.rs:416:30: replace == with != in visibility_schema_path # killed in #1614
 schema	crates/opentide-schema/src/generate/workspace.rs:427:5: replace schema_artifacts -> Vec<Artifact> with vec![] # killed in #1614
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:121:9: replace Outcome::is_resolved -> bool with true
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:124:11: replace && with || in Outcome::is_resolved
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:212:9: replace ScopeIndex::is_staged -> bool with true
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:332:30: replace match guard *head == ANY with true in walk
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:32: replace match guard original.len() > 1 && original.ends_with(quote) with true in rewrite
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:47: replace > with >= in rewrite
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:51: replace && with || in rewrite
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:491:44: replace match guard *head == ANY with true in strip
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:85:9: replace Status::as_str -> &'static str with ""
-schema	crates/opentide-schema/src/migration/vocab_scope.rs:85:9: replace Status::as_str -> &'static str with "xyzzy"
-schema	crates/opentide-schema/src/node/dump.rs:29:13: delete match arm '\0' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:30:13: delete match arm '\u{7}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:31:13: delete match arm '\u{8}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:32:13: delete match arm '\t' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:34:13: delete match arm '\u{b}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:35:13: delete match arm '\u{c}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:36:13: delete match arm '\r' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:37:13: delete match arm '\u{1b}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:38:13: delete match arm '\u{85}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:39:13: delete match arm '\u{2028}' in double_quoted
-schema	crates/opentide-schema/src/node/dump.rs:40:13: delete match arm '\u{2029}' in double_quoted
-schema	crates/opentide-schema/src/objects/any.rs:124:9: replace <impl Visitor<'de> for AnyVisitor>::expecting -> fmt::Result with Ok(Default::default())
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:121:9: replace Outcome::is_resolved -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:124:11: replace && with || in Outcome::is_resolved # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:212:9: replace ScopeIndex::is_staged -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:332:30: replace match guard *head == ANY with true in walk # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:32: replace match guard original.len() > 1 && original.ends_with(quote) with true in rewrite # equivalent: a span that starts with a quote is a quoted scalar, which the loader only accepts closed, and node::scalar_end ends the span at its closing quote, so it is at least two characters and ends with its quote: the guard is always true
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:47: replace > with >= in rewrite # equivalent: a span that starts with a quote is a quoted scalar, which the loader only accepts closed, and node::scalar_end ends the span at its closing quote, so it is at least two characters and ends with its quote: the guard is always true
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:406:51: replace && with || in rewrite # equivalent: a span that starts with a quote is a quoted scalar, which the loader only accepts closed, and node::scalar_end ends the span at its closing quote, so it is at least two characters and ends with its quote: the guard is always true
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:491:44: replace match guard *head == ANY with true in strip # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:85:9: replace Status::as_str -> &'static str with "" # killed in #1614
+schema	crates/opentide-schema/src/migration/vocab_scope.rs:85:9: replace Status::as_str -> &'static str with "xyzzy" # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:29:13: delete match arm '\0' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:30:13: delete match arm '\u{7}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:31:13: delete match arm '\u{8}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:32:13: delete match arm '\t' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:34:13: delete match arm '\u{b}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:35:13: delete match arm '\u{c}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:36:13: delete match arm '\r' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:37:13: delete match arm '\u{1b}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:38:13: delete match arm '\u{85}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:39:13: delete match arm '\u{2028}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/node/dump.rs:40:13: delete match arm '\u{2029}' in double_quoted # killed in #1614
+schema	crates/opentide-schema/src/objects/any.rs:124:9: replace <impl Visitor<'de> for AnyVisitor>::expecting -> fmt::Result with Ok(Default::default()) # killed in #1614: now replace <impl Visitor<'de> for Seed<'_>>::expecting -> fmt::Result with Ok(Default::default())
 schema	crates/opentide-schema/src/objects/any.rs:60:9: replace <impl JsonSchema for Any>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
 schema	crates/opentide-schema/src/objects/any.rs:60:9: replace <impl JsonSchema for Any>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
 schema	crates/opentide-schema/src/objects/any.rs:60:9: replace <impl JsonSchema for Any>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
 schema	crates/opentide-schema/src/objects/any.rs:60:9: replace <impl JsonSchema for Any>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
 schema	crates/opentide-schema/src/objects/any.rs:64:9: replace <impl JsonSchema for Any>::inline_schema -> bool with false
 schema	crates/opentide-schema/src/objects/any.rs:68:9: replace <impl JsonSchema for Any>::json_schema -> Schema with Default::default()
-schema	crates/opentide-schema/src/objects/checks.rs:183:27: replace < with > in check_reviewed
-schema	crates/opentide-schema/src/objects/checks.rs:215:69: replace * with + in check_reviewed
-schema	crates/opentide-schema/src/objects/checks.rs:215:69: replace * with / in check_reviewed
-schema	crates/opentide-schema/src/objects/checks.rs:215:86: replace * with + in check_reviewed
-schema	crates/opentide-schema/src/objects/fields.rs:121:14: replace > with == in find_property
-schema	crates/opentide-schema/src/objects/fields.rs:121:14: replace > with >= in find_property
-schema	crates/opentide-schema/src/objects/fields.rs:134:60: replace + with * in find_property
-schema	crates/opentide-schema/src/objects/fields.rs:139:78: replace + with * in find_property
-schema	crates/opentide-schema/src/objects/fields.rs:139:78: replace + with - in find_property
-schema	crates/opentide-schema/src/objects/fields.rs:147:66: replace + with * in find_property
-schema	crates/opentide-schema/src/objects/metadata.rs:159:9: replace RuleMetadata::schema -> &str with ""
-schema	crates/opentide-schema/src/objects/metadata.rs:159:9: replace RuleMetadata::schema -> &str with "xyzzy"
+schema	crates/opentide-schema/src/objects/checks.rs:183:27: replace < with > in check_reviewed # equivalent: (now in check_instant) a fraction of fewer than nine digits left unpadded is fewer nanoseconds, but every bound the check tests (jiff's clock, the UTC years 0001 to 9999) falls on a whole second, which the fraction never crosses
+schema	crates/opentide-schema/src/objects/checks.rs:215:69: replace * with + in check_reviewed # killed in #1614: now replace * with + in check_instant
+schema	crates/opentide-schema/src/objects/checks.rs:215:69: replace * with / in check_reviewed # killed in #1614: now replace * with / in check_instant
+schema	crates/opentide-schema/src/objects/checks.rs:215:86: replace * with + in check_reviewed # killed in #1614: now replace * with + in check_instant
+schema	crates/opentide-schema/src/objects/fields.rs:121:14: replace > with == in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/fields.rs:121:14: replace > with >= in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/fields.rs:134:60: replace + with * in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/fields.rs:139:78: replace + with * in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/fields.rs:139:78: replace + with - in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/fields.rs:147:66: replace + with * in find_property # killed in #1614
+schema	crates/opentide-schema/src/objects/metadata.rs:159:9: replace RuleMetadata::schema -> &str with "" # killed in #1614
+schema	crates/opentide-schema/src/objects/metadata.rs:159:9: replace RuleMetadata::schema -> &str with "xyzzy" # killed in #1614
 schema	crates/opentide-schema/src/objects/platform/bitdefender/advisories.rs:105:30: replace match guard relation == "any" with true in strings # killed in #1614
 schema	crates/opentide-schema/src/objects/platform/bitdefender/advisories.rs:128:55: replace == with != in criteria_advisories # killed in #1614
 schema	crates/opentide-schema/src/objects/platform/bitdefender/checks.rs:126:9: replace Finding::field_path -> Vec<String> with vec!["xyzzy".into()] # killed in #1614
@@ -454,30 +454,30 @@ schema	crates/opentide-schema/src/objects/platform/sysdig.rs:552:31: replace > w
 schema	crates/opentide-schema/src/objects/platform/sysdig.rs:552:31: replace > with >= in Expander::macro_order_ok # killed in #1614
 schema	crates/opentide-schema/src/objects/platform/sysdig.rs:552:49: replace * with + in Expander::macro_order_ok # killed in #1614
 schema	crates/opentide-schema/src/objects/platform/sysdig.rs:552:49: replace * with / in Expander::macro_order_ok # killed in #1614
-schema	crates/opentide-schema/src/objects/role.rs:102:46: replace + with * in walk
-schema	crates/opentide-schema/src/objects/role.rs:102:46: replace + with - in walk
-schema	crates/opentide-schema/src/objects/role.rs:110:53: replace + with * in walk
-schema	crates/opentide-schema/src/objects/role.rs:39:9: replace <impl fmt::Display for FieldRole>::fmt -> fmt::Result with Ok(Default::default())
-schema	crates/opentide-schema/src/objects/role.rs:83:14: replace > with == in walk
-schema	crates/opentide-schema/src/objects/role.rs:83:14: replace > with >= in walk
-schema	crates/opentide-schema/src/objects/role.rs:90:55: replace + with * in walk
-schema	crates/opentide-schema/src/objects/role.rs:90:55: replace + with - in walk
-schema	crates/opentide-schema/src/objects/role.rs:97:55: replace + with * in walk
-schema	crates/opentide-schema/src/objects/role.rs:97:55: replace + with - in walk
-schema	crates/opentide-schema/src/objects/rule.rs:247:9: replace <impl NamedRule for RuleV1_0>::name -> &str with ""
-schema	crates/opentide-schema/src/objects/rule.rs:247:9: replace <impl NamedRule for RuleV1_0>::name -> &str with "xyzzy"
-schema	crates/opentide-schema/src/objects/rule.rs:250:9: replace <impl NamedRule for RuleV1_0>::harfanglab -> Option<&HarfangLabConfig> with None
-schema	crates/opentide-schema/src/objects/rule.rs:256:9: replace <impl NamedRule for RuleV1_1>::name -> &str with ""
-schema	crates/opentide-schema/src/objects/rule.rs:256:9: replace <impl NamedRule for RuleV1_1>::name -> &str with "xyzzy"
-schema	crates/opentide-schema/src/objects/rule.rs:259:9: replace <impl NamedRule for RuleV1_1>::harfanglab -> Option<&HarfangLabConfig> with None
-schema	crates/opentide-schema/src/objects/rule.rs:271:5: replace harfanglab_yara_rule_name -> bool with true
-schema	crates/opentide-schema/src/objects/rule.rs:282:5: replace garde_harfanglab_yara_rule_name -> garde::Result with Ok(Default::default())
-schema	crates/opentide-schema/src/platforms.rs:377:10: delete ! in Platform::offline
-schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with None
-schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(Vec::new()))
-schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(vec![""]))
-schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(vec!["xyzzy"]))
-schema	crates/opentide-schema/src/platforms.rs:493:17: replace < with > in same
+schema	crates/opentide-schema/src/objects/role.rs:102:46: replace + with * in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:102:46: replace + with - in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:110:53: replace + with * in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:39:9: replace <impl fmt::Display for FieldRole>::fmt -> fmt::Result with Ok(Default::default()) # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:83:14: replace > with == in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:83:14: replace > with >= in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:90:55: replace + with * in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:90:55: replace + with - in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:97:55: replace + with * in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/role.rs:97:55: replace + with - in walk # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:247:9: replace <impl NamedRule for RuleV1_0>::name -> &str with "" # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:247:9: replace <impl NamedRule for RuleV1_0>::name -> &str with "xyzzy" # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:250:9: replace <impl NamedRule for RuleV1_0>::harfanglab -> Option<&HarfangLabConfig> with None # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:256:9: replace <impl NamedRule for RuleV1_1>::name -> &str with "" # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:256:9: replace <impl NamedRule for RuleV1_1>::name -> &str with "xyzzy" # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:259:9: replace <impl NamedRule for RuleV1_1>::harfanglab -> Option<&HarfangLabConfig> with None # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:271:5: replace harfanglab_yara_rule_name -> bool with true # killed in #1614
+schema	crates/opentide-schema/src/objects/rule.rs:282:5: replace garde_harfanglab_yara_rule_name -> garde::Result with Ok(Default::default()) # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:377:10: delete ! in Platform::offline # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with None # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(Vec::new())) # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(vec![""])) # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:377:9: replace Platform::offline -> Option<&'static[&'static str]> with Some(Vec::leak(vec!["xyzzy"])) # killed in #1614
+schema	crates/opentide-schema/src/platforms.rs:493:17: replace < with > in same # equivalent: same is a const fn run only by the const _ assertion at build time; the mutant compares any two ids of one length equal, and the registry's rows pass either way, so no test can run it
 schema	crates/opentide-schema/src/python.rs:1077:9: replace <impl IntoPyObject<'py> for &ProcessAction>::into_pyobject -> PyResult<Self::Output> with PyResult::from(Default::default())
 schema	crates/opentide-schema/src/python.rs:1077:9: replace <impl IntoPyObject<'py> for &ProcessAction>::into_pyobject -> PyResult<Self::Output> with PyResult::from_iter([Default::default()])
 schema	crates/opentide-schema/src/python.rs:1077:9: replace <impl IntoPyObject<'py> for &ProcessAction>::into_pyobject -> PyResult<Self::Output> with PyResult::new()
@@ -531,11 +531,11 @@ schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields
 schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::from_iter([Default::default()])) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
 schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new()) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
 schema	crates/opentide-schema/src/python.rs:667:9: replace DeprecatedModelFields::__get__ -> PyResult<Bound<'py, PyDict>> with PyResult::new(Bound::new(Default::default())) # gone: the code changed since #844 and cargo-mutants no longer makes this mutant (#2511 removed the expired deprecation shims)
-schema	crates/opentide-schema/src/vocab/document.rs:229:33: replace match guard number.fract() == 0.0 && number.is_finite() with true in text_of
-schema	crates/opentide-schema/src/vocab/document.rs:229:55: replace && with || in text_of
-schema	crates/opentide-schema/src/vocab/document.rs:254:5: replace take_text -> Result<String, ()> with Ok("xyzzy".into())
-schema	crates/opentide-schema/src/vocab/document.rs:254:5: replace take_text -> Result<String, ()> with Ok(String::new())
-schema	crates/opentide-schema/src/vocab/version.rs:34:32: replace || with && in <impl FromStr for Version>::from_str
+schema	crates/opentide-schema/src/vocab/document.rs:229:33: replace match guard number.fract() == 0.0 && number.is_finite() with true in text_of # killed in #1614
+schema	crates/opentide-schema/src/vocab/document.rs:229:55: replace && with || in text_of # killed in #1614
+schema	crates/opentide-schema/src/vocab/document.rs:254:5: replace take_text -> Result<String, ()> with Ok("xyzzy".into()) # killed in #1614
+schema	crates/opentide-schema/src/vocab/document.rs:254:5: replace take_text -> Result<String, ()> with Ok(String::new()) # killed in #1614
+schema	crates/opentide-schema/src/vocab/version.rs:34:32: replace || with && in <impl FromStr for Version>::from_str # killed in #1614
 workspace	crates/opentide-workspace/src/catalogue.rs:189:9: replace Row::techniques -> &Techniques with Box::leak(Box::new(Default::default())) # killed in #1614
 workspace	crates/opentide-workspace/src/catalogue.rs:296:21: replace < with <= in scalar # killed in #1614
 workspace	crates/opentide-workspace/src/catalogue.rs:300:23: replace += with *= in scalar # killed in #1614

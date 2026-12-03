@@ -607,3 +607,65 @@ fn a_model_round_trips_through_yaml() {
     let again: Objective = read(&node::to_yaml(&objective).unwrap()).unwrap();
     assert_eq!(again, objective);
 }
+
+/// `RULE` (`rule::1.1`), or its `rule::1.0` form, named `name`, with a
+/// HarfangLab block in YARA's decomposed form.
+fn harfanglab_rule(schema: &str, name: &str) -> String {
+    format!(
+        "{}configurations:\n  harfanglab:\n    enabled: true\n    status: STAGING\n    \
+         yara:\n      meta: {{context: [file], os: Windows}}\n      strings: '$a = \"x\"'\n      condition: $a\n",
+        RULE.replace("name: Reviewed rule", &format!("name: {name}"))
+            .replace("rule::1.1", schema)
+    )
+}
+
+/// What the rule-name finding names: its code and the rule.
+const RULE_NAME_ERROR: &str = "harfanglab_yara_rule_name (rule \"Condition\"";
+
+#[test]
+fn a_rules_name_and_harfanglab_block_feed_the_yara_rule_name_check() {
+    // #1614: the check reads each revision's own name and HarfangLab block,
+    // in the conversion and in garde: a name YARA takes passes, a keyword
+    // is refused with its message.
+    fn check<
+        R: crate::FromNode + Validate<Context = Pins> + serde::de::DeserializeOwned + std::fmt::Debug,
+    >(
+        schema: &str,
+    ) {
+        let good = harfanglab_rule(schema, "Loader");
+        let bad = harfanglab_rule(schema, "Condition");
+        if let Err(errors) = read::<R>(&good) {
+            panic!("{schema}: {errors:#?}");
+        }
+        let errors = read::<R>(&bad).unwrap_err();
+        assert_eq!(errors.len(), 1, "{schema}: {errors:#?}");
+        assert!(
+            errors[0].message.contains(RULE_NAME_ERROR),
+            "{schema}: {errors:#?}"
+        );
+
+        let built = |text: &str| -> R {
+            let document = node::load(text).unwrap();
+            let value = crate::configuration::merge::to_json(document.root_node().unwrap());
+            serde_json::from_value(value).unwrap()
+        };
+        assert!(
+            built(&good).validate_with(&Pins::default()).is_ok(),
+            "{schema}"
+        );
+        let report = built(&bad).validate_with(&Pins::default()).unwrap_err();
+        assert!(
+            report.to_string().contains(RULE_NAME_ERROR),
+            "{schema}: {report}"
+        );
+    }
+    check::<RuleV1_0>("rule::1.0");
+    check::<RuleV1_1>("rule::1.1");
+}
+
+#[test]
+fn a_rule_1_1_s_metadata_names_its_schema() {
+    // #1614
+    let rule: RuleV1_1 = read(RULE).unwrap();
+    assert_eq!(rule.metadata.schema(), "rule::1.1");
+}

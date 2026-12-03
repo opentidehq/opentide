@@ -1058,4 +1058,25 @@ mod tests {
             assert!(text.contains(&name), "{}: {name}", platform.id);
         }
     }
+
+    /// #1614: `offline` is the row's languages, and `None` for the one
+    /// platform the engine parses nothing of.
+    #[test]
+    fn offline_is_the_rows_languages_or_none() {
+        let offline = |id: &str| super::get(id).unwrap().offline();
+        assert_eq!(offline("sentinel_one"), None);
+        assert_eq!(offline("sentinel"), Some(&["kql"][..]));
+        assert_eq!(
+            offline("elastic"),
+            Some(&["esql", "eql", "kuery", "lucene"][..])
+        );
+        for platform in super::PLATFORMS {
+            assert_eq!(
+                platform.offline().is_none(),
+                platform.offline_languages.is_empty(),
+                "{}",
+                platform.id
+            );
+        }
+    }
 }

@@ -1075,5 +1075,26 @@ seen = 2023-01-02T03:04:05Z
         assert_eq!(text_of(&Json::Int(7)).as_deref(), Some("7"));
         assert_eq!(text_of(&Json::Bool(true)).as_deref(), Some("true"));
         assert_eq!(text_of(&Json::Array(Vec::new())), None);
+        // #1614: a float with a fraction keeps every digit; only a whole
+        // one is written with `.0`.
+        assert_eq!(text_of(&Json::Float(1.25)).as_deref(), Some("1.25"));
+        assert_eq!(text_of(&Json::Float(-0.125)).as_deref(), Some("-0.125"));
+        assert_eq!(text_of(&Json::Float(f64::INFINITY)).as_deref(), Some("inf"));
+    }
+
+    #[test]
+    fn description_and_icon_are_the_documents_text_or_empty() {
+        // #1614
+        let text = "name = \"N\"\nfield = \"f\"\nkey = \"name\"\n";
+        let set = Vocabulary::from_file(
+            "f.vocab.toml",
+            &format!("{text}description = \"About f\"\nicon = \"flag\"\n"),
+        )
+        .unwrap();
+        assert_eq!(set.metadata.description, "About f");
+        assert_eq!(set.metadata.icon, "flag");
+        let unset = Vocabulary::from_file("f.vocab.toml", text).unwrap();
+        assert_eq!(unset.metadata.description, "");
+        assert_eq!(unset.metadata.icon, "");
     }
 }
