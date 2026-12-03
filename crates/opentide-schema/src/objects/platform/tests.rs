@@ -1641,6 +1641,17 @@ fn sentinel_one_treat_as_threat_deserializes_its_three_values() {
     for refused in [json!(true), json!("malicious"), json!("Benign"), json!(1)] {
         assert!(read(refused.clone()).is_err(), "{refused}");
     }
+    // #1614: the tree reader (YAML) takes the same three values.
+    let tree = |yaml: &str| {
+        let document = crate::node::load(yaml).unwrap_or_else(|error| panic!("{error:?}"));
+        crate::from_node::from_document::<TreatAsThreat>(&document)
+    };
+    assert_eq!(tree("false").unwrap(), TreatAsThreat::No);
+    assert_eq!(tree("Malicious").unwrap(), TreatAsThreat::Malicious);
+    assert_eq!(tree("Suspicious").unwrap(), TreatAsThreat::Suspicious);
+    for refused in ["true", "malicious", "Benign", "1"] {
+        assert!(tree(refused).is_err(), "{refused}");
+    }
 }
 
 /// #1614: `elastic_rule_shape` runs on a mapping with a `status` only.
