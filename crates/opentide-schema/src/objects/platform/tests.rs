@@ -1528,3 +1528,144 @@ fn the_shared_node_readers_read_what_the_checks_expect() {
     assert!(items(None).is_empty());
     assert!(keys(field(node.node(), "name").unwrap()).is_empty());
 }
+
+/// #1614: a key is filled when it holds a value: not null, not an empty
+/// string, list or mapping; `false` and `0` are values.
+#[test]
+fn filled_tells_a_value_from_an_empty_one() {
+    let read = |value: Json| filled(Some(json_node(&value).node()));
+    assert!(!filled(None));
+    assert!(!read(Json::Null));
+    assert!(!read(json!("")));
+    assert!(!read(json!([])));
+    assert!(!read(json!({})));
+    assert!(read(json!("a")));
+    assert!(read(json!([1])));
+    assert!(read(json!({"a": 1})));
+    assert!(read(json!(false)));
+    assert!(read(json!(0)));
+}
+
+/// #1614: a float's schema is a plain number, the same wherever a model
+/// takes one (Splunk's `advanced` values, Sysdig's exception values).
+#[test]
+fn a_float_is_a_number_in_the_schema() {
+    let schema = schemars::schema_for!(splunk::SplunkConfig).to_value();
+    let value = &schema["$defs"]["SavedSearchValue"]["anyOf"];
+    assert_eq!(value[2], json!({"type": "number"}), "{value}");
+}
+
+/// #1614: `minimum_engine_version` is null or at least 0, read and built in
+/// memory; a block without `append_to_rule` tunes nothing.
+#[test]
+fn sysdig_engine_version_and_tuning() {
+    let PlatformConfig::Sysdig(read) = valid(
+        "sysdig",
+        &merged(&rule(), &json!({"minimum_engine_version": null})),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(read.minimum_engine_version, None);
+    assert!(!read.is_tuning());
+    let mut built = read;
+    for (version, ok) in [(Some(0), true), (Some(-1), false), (None, true)] {
+        built.minimum_engine_version = version;
+        assert_eq!(
+            built.validate_with(&Pins::default()).is_ok(),
+            ok,
+            "{version:?}"
+        );
+    }
+}
+
+/// #1614: a macro that uses a later macro through a block list is out of
+/// order; the lists are resolved up to the expansion cap (16 times the
+/// engine's limit), the cap's length itself included.
+#[test]
+fn sysdig_definition_order_resolves_lists_up_to_the_cap() {
+    let order = |condition: &str| {
+        let block = merged(
+            &rule(),
+            &json!({
+                "lists": [{"name": "later", "items": ["m2"]}],
+                "macros": [{"name": "m1", "condition": condition},
+                           {"name": "m2", "condition": "x.y = 1"}],
+            }),
+        );
+        sysdig::block_codes(json_node(&block).node()).contains("sysdig_definition_order")
+    };
+    assert!(order("later"));
+    let cap = opentide_core::falco::EXPANSION_LIMIT * 16;
+    let head = "later and ";
+    let tail = "x.y = 1";
+    let long = format!("{head}{}{tail}", " ".repeat(cap - head.len() - tail.len()));
+    assert_eq!(long.len(), cap);
+    assert!(order(&long));
+}
+
+/// #1614: garde checks a suppression duration built in memory; `false` and
+/// a duration pass.
+#[test]
+fn sentinel_garde_checks_an_in_memory_suppression() {
+    let PlatformConfig::Sentinel(mut sentinel) =
+        valid("sentinel", &sentinel_with(&json!({}), &json!({})))
+    else {
+        unreachable!()
+    };
+    for (suppression, ok) in [
+        (sentinel::Suppression::Flag(false), true),
+        (sentinel::Suppression::Duration("5h".to_owned()), true),
+        (sentinel::Suppression::Duration("soon".to_owned()), false),
+    ] {
+        sentinel.alert.suppression = suppression.clone();
+        assert_eq!(
+            sentinel.validate_with(&Pins::default()).is_ok(),
+            ok,
+            "{suppression:?}"
+        );
+    }
+}
+
+/// #1614: `treat_as_threat` read back from JSON (a dump, the SDK) takes the
+/// same three values as from YAML.
+#[test]
+fn sentinel_one_treat_as_threat_deserializes_its_three_values() {
+    use sentinel_one::TreatAsThreat;
+    let read = |value: Json| serde_json::from_value::<TreatAsThreat>(value);
+    assert_eq!(read(json!(false)).unwrap(), TreatAsThreat::No);
+    assert_eq!(read(json!("Malicious")).unwrap(), TreatAsThreat::Malicious);
+    assert_eq!(
+        read(json!("Suspicious")).unwrap(),
+        TreatAsThreat::Suspicious
+    );
+    for refused in [json!(true), json!("malicious"), json!("Benign"), json!(1)] {
+        assert!(read(refused.clone()).is_err(), "{refused}");
+    }
+}
+
+/// #1614: `elastic_rule_shape` runs on a mapping with a `status` only.
+#[test]
+fn elastic_block_codes_wait_for_a_status() {
+    let codes = |block: &Json| elastic::block_codes(json_node(block).node());
+    assert!(!codes(&json!({"status": "STAGING", "type": "nonsense"})).is_empty());
+    assert!(codes(&json!({"type": "nonsense"})).is_empty());
+    assert!(codes(&json!({"status": null, "type": "nonsense"})).is_empty());
+    assert!(codes(&json!(["status"])).is_empty());
+}
+
+/// #1614: an exception's `fields` list is not empty, and none of its names
+/// is blank.
+#[test]
+fn sysdig_exception_fields_are_non_empty_and_non_blank() {
+    for fields in [json!([]), json!(["proc.name", " "])] {
+        let block = merged(
+            &rule(),
+            &json!({"exceptions": [{"name": "e", "fields": fields}]}),
+        );
+        let codes = sysdig::block_codes(json_node(&block).node());
+        assert!(
+            codes.contains("sysdig_exception_shape"),
+            "{block}: {codes:?}"
+        );
+    }
+}

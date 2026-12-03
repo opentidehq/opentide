@@ -284,3 +284,161 @@ fn constraints_are_reported_by_their_own_code() {
         ]
     );
 }
+
+/// `(code, path)` of each finding of a block: the shared keys and a minimal
+/// rule, then `extra` (YAML lines at the block's level).
+fn findings(extra: &str) -> Vec<(String, String)> {
+    let document = node::load(&format!(
+        "status: S\nevents: |\n  $e\ncondition: |\n  $e\n{extra}"
+    ))
+    .unwrap();
+    opentide_schema::objects::platform::google_secops::block_findings(document.root_node().unwrap())
+        .into_iter()
+        .map(|finding| (finding.code.to_owned(), finding.path.join(".")))
+        .collect()
+}
+
+fn pair(code: &str, path: &str) -> (String, String) {
+    (code.to_owned(), path.to_owned())
+}
+
+/// #1614: each unit of a duration, and what is none.
+#[test]
+fn durations_are_seconds_in_each_unit() {
+    use opentide_schema::objects::platform::google_secops::duration_seconds;
+    for (text, seconds) in [
+        ("30s", Some(30)),
+        ("30m", Some(1800)),
+        ("2h", Some(7200)),
+        ("1d", Some(86_400)),
+        ("2w", None),
+        ("0m", None),
+        ("", None),
+        ("h", None),
+    ] {
+        assert_eq!(duration_seconds(text), seconds, "{text}");
+    }
+}
+
+/// #1614: a null key is the key left out; a set one is checked.
+#[test]
+fn null_keys_are_left_out_and_set_ones_checked() {
+    assert!(
+        findings("name: ''\nseverity: null\npriority: null\nrun_frequency: null\nschedule: null\n")
+            .is_empty()
+    );
+    assert_eq!(
+        findings("severity: High\npriority: Low\nrun_frequency: DAILY\nname: spray_rule\n"),
+        []
+    );
+    assert_eq!(
+        findings("severity: Urgent\npriority: 3\n"),
+        [
+            pair("google_secops_severity", "severity"),
+            pair("google_secops_severity", "priority")
+        ]
+    );
+    assert_eq!(
+        findings("name: 2fast\n"),
+        [pair("google_secops_rule_name", "name")]
+    );
+    assert_eq!(
+        findings("run_frequency: WEEKLY\n"),
+        [pair("google_secops_run_frequency", "run_frequency")]
+    );
+}
+
+/// #1614: a schedule needs a customizable run frequency; its adjustment is
+/// a positive duration, and a null one is left out. Only `HOURLY` earns the
+/// legacy note.
+#[test]
+fn schedule_needs_a_customizable_frequency_and_a_duration() {
+    assert!(
+        findings(
+            "run_frequency: LIVE_CUSTOMIZABLE\nschedule: {late_arriving_data_adjustment: 30m}\n"
+        )
+        .is_empty()
+    );
+    assert!(
+        findings(
+            "run_frequency: HOURLY_CUSTOMIZABLE\nschedule: {late_arriving_data_adjustment: null}\n"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        findings("run_frequency: LIVE\nschedule: {}\n"),
+        [pair("google_secops_schedule", "schedule")]
+    );
+    assert_eq!(
+        findings(
+            "run_frequency: LIVE_CUSTOMIZABLE\nschedule: {late_arriving_data_adjustment: soon}\n"
+        ),
+        [pair(
+            "google_secops_schedule",
+            "schedule.late_arriving_data_adjustment"
+        )]
+    );
+    let legacy = |frequency: &str| {
+        let document = node::load(&format!(
+            "status: S\nevents: |\n  $e\ncondition: |\n  $e\nrun_frequency: {frequency}\n"
+        ))
+        .unwrap();
+        opentide_schema::objects::platform::google_secops::block_findings(
+            document.root_node().unwrap(),
+        )[0]
+        .message
+        .contains("legacy HOURLY")
+    };
+    assert!(legacy("HOURLY"));
+    assert!(!legacy("WEEKLY"));
+}
+
+/// #1614: the meta section deploy writes: each authored severity, the
+/// authors without blanks or repeats, a blank priority as the severity, and
+/// `technique` only with techniques.
+#[test]
+fn the_meta_entries_follow_the_rule_facts() {
+    use opentide_schema::objects::platform::google_secops::assemble::{
+        alert_severity, meta_entries,
+    };
+    for (authored, meta) in [
+        ("informational", Some("Info")),
+        ("low", Some("Low")),
+        ("medium", Some("Medium")),
+        ("high", Some("High")),
+        ("critical", Some("Critical")),
+        ("severe", None),
+    ] {
+        assert_eq!(alert_severity(authored), meta, "{authored}");
+    }
+    let facts = |author: &str, techniques: &[&str]| RuleFacts {
+        title: "T".to_owned(),
+        uuid: "u".to_owned(),
+        version: None,
+        author: Some(author.to_owned()),
+        description: String::new(),
+        alert_severity: Some("High".to_owned()),
+        techniques: techniques
+            .iter()
+            .map(|technique| (*technique).to_owned())
+            .collect(),
+    };
+    let entry = |entries: &[(String, String)], key: &str| {
+        entries
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    };
+    let document = node::load("contributors: ['', A, B, A]\npriority: ''\n").unwrap();
+    let block = document.root_node().unwrap();
+    let entries = meta_entries(&facts("A", &[]), block);
+    assert_eq!(entry(&entries, "author").as_deref(), Some("A, B"));
+    assert_eq!(entry(&entries, "priority").as_deref(), Some("High"));
+    assert_eq!(entry(&entries, "technique"), None);
+    let entries = meta_entries(&facts("", &["T1059"]), block);
+    assert_eq!(entry(&entries, "author").as_deref(), Some("A, B"));
+    assert_eq!(entry(&entries, "technique").as_deref(), Some("T1059"));
+    let document = node::load("priority: Low\n").unwrap();
+    let entries = meta_entries(&facts("A", &[]), document.root_node().unwrap());
+    assert_eq!(entry(&entries, "priority").as_deref(), Some("Low"));
+}

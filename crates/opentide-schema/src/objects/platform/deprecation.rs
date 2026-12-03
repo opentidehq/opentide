@@ -193,6 +193,19 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_s_own_deprecation_lies_over_its_definition() {
+        // #1614: the keywords beside a `$ref` are the field's, `$ref` aside.
+        let schema = json!({
+            "properties": {"moved": {"$ref": "#/$defs/Block", "tide.meta.deprecation": "use `new`"}},
+            "$defs": {"Block": {"type": "object"}},
+        });
+        let document = node::load("moved: {}\n").unwrap();
+        let found = deprecated_fields(document.root_node().unwrap(), &schema);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].deprecation, "use `new`");
+    }
+
+    #[test]
     fn no_field_of_the_rule_models_is_deprecated() {
         for schema in [
             schemars::schema_for!(crate::objects::RuleV1_0).to_value(),

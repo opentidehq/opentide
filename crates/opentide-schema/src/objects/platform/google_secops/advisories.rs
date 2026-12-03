@@ -395,6 +395,72 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_id_needs_the_field_and_a_literal_and_live_needs_two_events() {
+        // #1614: the field compared with a variable, a literal elsewhere, and
+        // two events on a frequency that is not LIVE advise nothing.
+        let found = advisories(
+            (rule(
+                "configurations:\n  google_secops:\n    run_frequency: DAILY\n    outcome: \
+             \"$risk_score = 1\"\n    events: |\n      $a.metadata.event_type = \"X\"\n      \
+             $b.metadata.description = \"ru_0123abcd-0000\"\n    condition: |\n      $d and \
+             $d.detection.detection.rule_id = $a.principal.hostname\n",
+            ))
+            .node(),
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_section_with_no_value_or_in_flow_style_is_no_alias() {
+        // #1614: a value starts after its key's `:`, never at its end.
+        for yaml in [
+            "configurations:\n  google_secops:\n    events:\n    condition: x\n",
+            "configurations: {google_secops: {events: , condition: x}}\n",
+            "configurations: {google_secops: {\"events\":x}}\n",
+        ] {
+            assert!(aliased_sections(rule(yaml).node()).is_empty(), "{yaml}");
+        }
+    }
+
+    #[test]
+    fn a_rule_whose_title_gives_no_name_is_named_after_its_uuid() {
+        // #1614: a title with no letter or digit, and the uuid deploy falls
+        // back to; a uuid that is not a string is none.
+        let named = |uuid: &str| {
+            enabled_rule_name(
+                rule(&format!(
+                    "name: '!!!'\nmetadata:\n  uuid: {uuid}\nconfigurations:\n  \
+                     google_secops:\n    enabled: true\n"
+                ))
+                .node(),
+            )
+        };
+        assert_eq!(named("ab-cd").as_deref(), Some("opentide_ab_cd"));
+        assert_eq!(named("1").as_deref(), Some("opentide_"));
+        // A null `name` is no name: the title gives the rule's.
+        let null_name = enabled_rule_name(
+            rule(
+                "name: Odd Logon\nmetadata:\n  uuid: ab-cd\nconfigurations:\n  \
+                 google_secops:\n    enabled: true\n    name:\n",
+            )
+            .node(),
+        );
+        let titled = enabled_rule_name(
+            rule(
+                "name: Odd Logon\nmetadata:\n  uuid: ab-cd\nconfigurations:\n  \
+                 google_secops:\n    enabled: true\n",
+            )
+            .node(),
+        );
+        assert!(titled.is_some());
+        assert_eq!(null_name, titled);
+        assert_eq!(
+            NameDuplicate::field_path(),
+            ["configurations", "google_secops"]
+        );
+    }
+
+    #[test]
     fn a_section_written_as_an_alias_is_reported() {
         let found = aliased_sections(
             (rule(

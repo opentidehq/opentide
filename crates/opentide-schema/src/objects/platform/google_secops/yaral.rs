@@ -734,6 +734,45 @@ mod tests {
     }
 
     #[test]
+    fn code_lines_at_their_edges() {
+        // #1614: a word that only ends in a keyword is an operand, a lone
+        // `/` or `*` opens nothing, an escape at the end of a line keeps the
+        // line, and a block comment closes on its own `*/`.
+        assert_eq!(code_lines("$a_and / 2 / 3", true)[0], "$a_and / 2 / 3");
+        assert_eq!(code_lines("$a / $b * $c", true)[0], "$a / $b * $c");
+        assert_eq!(code_lines("/ a", true)[0], "/  ");
+        assert_eq!(code_lines("\"ab\\", true)[0], "\"   ");
+        assert_eq!(code_lines("\"ab\\", false)[0], "\"ab\\");
+        assert_eq!(code_lines("\"a\\\"b\" c", false)[0], "\"a\\\"b\" c");
+        assert_eq!(code_lines("x /* a */ y * z", true)[0], "x         y * z");
+        assert_eq!(code_lines("*/ x", true)[0], "*/ x");
+    }
+
+    #[test]
+    fn group_by_and_pivot_are_placeholders() {
+        // #1614: each name in `group_by`, and a sliding window's pivot, is a
+        // `$` placeholder.
+        let found = |text: &str| codes(&match_findings(yaml(text).node()));
+        assert!(found("group_by: [$user, $host]\nwindow: 1h\n").is_empty());
+        assert_eq!(
+            found("group_by: [user]\nwindow: 1h\n"),
+            [("yaral_match_shape", "match.group_by".to_owned())]
+        );
+        assert_eq!(
+            found("group_by: [$a, $a]\nwindow: 1h\n"),
+            [("yaral_match_shape", "match.group_by".to_owned())]
+        );
+        assert!(
+            found("group_by: [$u]\nwindow: 1h\ntype: sliding\npivot: $e\ndirection: after\n")
+                .is_empty()
+        );
+        assert_eq!(
+            found("group_by: [$u]\nwindow: 1h\ntype: sliding\npivot: e\ndirection: after\n"),
+            [("yaral_match_shape", "match".to_owned())]
+        );
+    }
+
+    #[test]
     fn section_lines_drop_leading_and_trailing_blank_lines_only() {
         let (lines, dropped) = section_lines("\r\n  \n$e.a = 1\r\n\n  $e.b = 2  \n\n");
         assert_eq!(lines, ["$e.a = 1", "", "  $e.b = 2  "]);
@@ -794,6 +833,11 @@ mod tests {
         let findings = section_findings(block.node());
         assert!(
             findings[1].message.ends_with("(|)"),
+            "{}",
+            findings[1].message
+        );
+        assert!(
+            findings[1].message.starts_with("setup has no text; "),
             "{}",
             findings[1].message
         );

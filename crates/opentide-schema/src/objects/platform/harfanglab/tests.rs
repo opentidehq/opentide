@@ -109,3 +109,48 @@ fn valid_sigma_blocks_are_not_flagged() {
         assert!(built.is_some(), "{condition}");
     }
 }
+
+/// A block with `yara`, built in memory.
+fn yara_config(yara: &serde_json::Value) -> super::HarfangLabConfig {
+    serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "schema": "platform::harfanglab::1.0",
+        "status": "STAGING",
+        "maturity": "stable",
+        "confidence": "high",
+        "action": "alert",
+        "yara": yara,
+    }))
+    .unwrap()
+}
+
+/// #1614: garde runs the named check on a block built in memory, and the
+/// decomposed form's rule-name finding names the code and the rule.
+#[test]
+fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
+    let both = yara_config(&serde_json::json!({
+        "signature": "rule a { condition: true }",
+        "strings": "$a = \"x\"",
+    }));
+    let report = both.validate_with(&Pins::default()).unwrap_err();
+    assert!(
+        report.to_string().contains(super::yara::codes::YARA_FORM),
+        "{report}"
+    );
+    let decomposed = yara_config(&serde_json::json!({
+        "strings": "$a = \"x\"",
+        "condition": "$a",
+    }));
+    assert!(decomposed.validate_with(&Pins::default()).is_ok());
+    let found = super::rule_name("Condition", Some(&decomposed)).unwrap();
+    assert!(
+        found.starts_with(
+            "DetectionRule validation failed with code(s): harfanglab_yara_rule_name (rule \
+             \"Condition\": "
+        ),
+        "{found}"
+    );
+    assert_eq!(super::rule_name("Loader", Some(&decomposed)), None);
+    assert_eq!(super::rule_name("Condition", Some(&both)), None);
+    assert_eq!(super::rule_name("Condition", None), None);
+}

@@ -177,8 +177,41 @@ mutants: 60 caught, 3 missed) found nothing else to kill: its three survivors ar
 The old list reproduced: every #844 survivor of these functions that the re-run reached survived again,
 with one exception (`scan`'s `>` to `<`, since held by another test), so the list's per-file counts in
 [#1614](https://github.com/opentidehq/opentide/issues/1614) still stand for the files **not** re-run:
-`validate/mod.rs`, `objects.rs` and `annotate.rs` beyond the part above, and the platform models,
-the rest of `opentide-workspace`, and `opentide-schema`.
+`validate/mod.rs`, `objects.rs` and `annotate.rs` beyond the part above, the rest of
+`opentide-workspace`, and `opentide-schema` outside the platform models (re-run below).
+
+### The platform models (#1614, 2026-12-03)
+
+The second section of [#1614](https://github.com/opentidehq/opentide/issues/1614),
+`opentide-schema`'s platform models (`src/objects/platform/`), had 181 #844 survivors that no other suite
+holds (11 more are `JsonSchema` implementations, which `cargo xtask codegen --check` holds). The
+re-run matched each one to today's code by file and description, since the line numbers moved, and ran every
+mutant with a matching description: 219 mutants (cargo-mutants 27.1.0, `--in-place --cap-lints false --timeout 120`,
+4 cores, about 60 s a mutant), with the tests this change adds. The first 188 ran with the
+crate's unit tests and its `graylog` and `google_secops` integration tests. The last 28, and every
+survivor, ran with all of its tests:
+
+| Run | Mutants tested | Caught | Timeout | Missed | Unviable | Score |
+|---|---:|---:|---:|---:|---:|---:|
+| The functions of the 181 survivors, with this change's tests | 219 | 203 | 3 | 12 | 1 | 94.5% |
+| After the three tests the run asked for | 219 | 206 | 3 | 9 | 1 | 95.9% |
+
+Of the 181 lines, **161 are killed**, **9 are equivalent** and **11 are gone**:
+
+- Killed: tests in each platform's own module (`bitdefender`, `harfanglab/yara.rs`, `graylog/`,
+  `google_secops/`, `sysdig`, `exabeam`, `sentinel`, `sentinel_one`, `elastic`, `datadog`, `deprecation`,
+  `falco_text`) and in `tests/graylog.rs` and `tests/google_secops.rs`. YARA's
+  `blank` is held by an exact table of comments, strings and regular expressions; the Bitdefender
+  checks and the YARA-L meta by tables of each relation, severity and value; Graylog's condition by its
+  depth limit on both sides of the cap; `sentinel_one`'s and `enabled_rule_name`'s guards, renamed
+  since #844, by the same tests in their new place.
+- Equivalent, each with its reason in [`mutants-844.txt`](mutants-844.txt): the five `legacy_keys` and
+  `fill_legacy_keys` mutants (every `LEGACY_KEYS` list is empty), Bitdefender's `scalar_text` Int arm,
+  `values`' `any` guard and `action_scope_findings`' filter (each reads only what the
+  checks before it let through), and YARA-L's `scalar_text` Bool arm (`repr::node` writes a boolean the same way).
+- Gone: 11 mutants of code rewritten since #844 that cargo-mutants no longer makes: `first_paths`,
+  `name_findings`' `>`, Graylog's `tokenize`, `required`'s per-platform arms (now a table) and
+  `match_findings`' window arithmetic (now `window_minutes`, whose own test holds it).
 
 ### Running it again
 

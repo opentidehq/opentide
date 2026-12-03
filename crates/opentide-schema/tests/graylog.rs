@@ -511,6 +511,8 @@ fn event_field_value_forms() {
         ("{template: ''}", None),
         ("{lookup: {table: owners, key_field: ''}}", None),
         ("{template: a, lookup: {}}", None),
+        // #1614: a lookup beside another key is no lookup.
+        ("{lookup: {table: owners, key_field: source}, x: 1}", None),
         ("3", None),
     ] {
         assert_eq!(event_field_kind(yaml(text).node()), kind, "{text}");
@@ -841,4 +843,60 @@ fn one_definition_title_per_enabled_block() {
         suggestion,
         "Set a distinct configurations.graylog.name on one of the rules"
     );
+}
+
+/// #1614: what the block-level checks hold that the per-code cases do not.
+#[test]
+fn a_malformed_event_key_and_a_filter_s_event_limit_are_one_finding_each() {
+    // A blank `event_key` is its list shape, not names missing from
+    // `event_fields`.
+    assert_eq!(codes("event_key: ' '"), set(&["graylog_list_shape"]));
+    // On a filter, an event limit out of range takes the code's message.
+    let found = block_findings(block("event_limit: 0").node());
+    let limit: Vec<&str> = found
+        .iter()
+        .filter(|finding| finding.code == "graylog_event_limit")
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert_eq!(limit.len(), 1, "{found:?}");
+    assert!(!limit[0].contains("aggregation"), "{}", limit[0]);
+    assert_eq!(
+        graylog::block_codes(block("query: ' '").node()),
+        set(&["graylog_query_blank"])
+    );
+    assert!(graylog::block_codes(block("").node()).is_empty());
+}
+
+#[test]
+fn garde_checks_the_grace_period_of_a_block_built_in_memory() {
+    let mut built = convert(block("grace_period: 0s").node()).0.unwrap();
+    let pins = opentide_schema::Pins::default();
+    garde::Validate::validate_with(&built, &pins).unwrap();
+    built.grace_period = Some("soon".into());
+    let error = garde::Validate::validate_with(&built, &pins).unwrap_err();
+    assert!(error.to_string().contains("soon"), "{error}");
+}
+
+#[test]
+fn an_empty_every_or_tenants_list_and_a_malformed_stream_list_are_defaults() {
+    let bare = [tenant("prod", false, false)];
+    let prod = [tenant("prod", true, false)];
+    // An empty or null `every` is the default interval (5m).
+    for every in ["''", "null"] {
+        let extra = format!("schedule: {{every: {every}, window: 10m}}");
+        assert_eq!(
+            advisory_codes(&extra, &prod),
+            ["graylog_overlapping_window"],
+            "{extra}"
+        );
+    }
+    // An empty `tenants` list reaches every tenant.
+    assert_eq!(
+        advisory_codes("tenants: []", &bare),
+        ["graylog_all_streams"]
+    );
+    // A malformed list is graylog_list_shape's finding, not an empty one.
+    for extra in ["streams: [1]", "stream_categories: [1]"] {
+        assert!(advisory_codes(extra, &bare).is_empty(), "{extra}");
+    }
 }

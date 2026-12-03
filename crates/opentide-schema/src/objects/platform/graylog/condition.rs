@@ -769,6 +769,35 @@ mod tests {
     }
 
     #[test]
+    fn each_closed_level_is_left_and_the_deepest_one_named() {
+        // #1614: a `(` or `NOT` closed gives its level back, so 33 groups
+        // side by side nest one deep; the error is at the 33rd opener.
+        let groups = vec!["(count() > 1)"; 33].join(" AND ");
+        assert!(parse_condition(&groups).is_ok(), "{groups}");
+        let nots = vec!["NOT count() > 1"; 33].join(" OR ");
+        assert!(parse_condition(&nots).is_ok(), "{nots}");
+        let deep = format!("{}count() > 1{}", "(".repeat(34), ")".repeat(34));
+        let failed = parse_condition(&deep).unwrap_err();
+        assert_eq!((failed.start, failed.end), (32, 33));
+        assert_eq!(failed.to_string(), failed.message);
+    }
+
+    #[test]
+    fn count_takes_one_field_and_a_percentile_is_above_zero() {
+        // #1614: the boundaries of the argument checks.
+        assert!(parse_condition("count(a) > 1").is_ok());
+        assert!(parse_condition("percentile(a, 100) > 1").is_ok());
+        assert_eq!(
+            error("percentile(a, 0) > 1"),
+            "percentile is greater than 0 and at most 100"
+        );
+        assert_eq!(
+            error("count(a, b) > 1"),
+            "count takes no field or one field"
+        );
+    }
+
+    #[test]
     fn errors_carry_their_range() {
         let error = parse_condition("count() >= x").unwrap_err();
         assert_eq!((error.start, error.end), (11, 12));
