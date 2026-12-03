@@ -281,4 +281,71 @@ mod tests {
         assert_eq!(shard(r#"{"crowdstrike": {"t": "x-1"}}"#).unwrap().len(), 1);
         assert!(parse(UUID, "{}").is_none());
     }
+
+    #[test]
+    fn a_shard_is_refused_for_each_part_alone() {
+        let shard = |schema: &str, uuid: &str, tenant: &str, id: &str| {
+            parse(
+                UUID,
+                &format!(
+                    r#"{{"schema": "{schema}", "object_uuid": "{uuid}", "platforms": {{"crowdstrike": {{"{tenant}": "{id}"}}}}}}"#
+                ),
+            )
+        };
+        assert_eq!(shard(SCHEMA_ID, UUID, "t", "x").unwrap().len(), 1);
+        // #1614: each refusal on its own, every other part being right.
+        for (schema, uuid, tenant, id) in [
+            ("deployment.state::2.0", UUID, "t", "x"),
+            (SCHEMA_ID, "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b", "t", "x"),
+            (SCHEMA_ID, UUID, "", "x"),
+            (SCHEMA_ID, UUID, " ", "x"),
+            (SCHEMA_ID, UUID, " t", "x"),
+            (SCHEMA_ID, UUID, "t ", "x"),
+            (SCHEMA_ID, UUID, "t", ""),
+            (SCHEMA_ID, UUID, "t", " "),
+        ] {
+            assert!(
+                shard(schema, uuid, tenant, id).is_none(),
+                "{schema} {uuid} {tenant:?} {id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_file_named_by_a_canonical_uuid_is_a_shard() {
+        let fs = MemoryFs::new();
+        let dir = Path::new("/ws/.opentide/states/deployment");
+        // #1614: a shard whose `object_uuid` matches its stem, but the stem
+        // is not a canonical UUID: skipped.
+        let upper = UUID.to_uppercase();
+        fs.write(
+            dir.join(format!("{upper}.json")),
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{upper}", "platforms": {{"crowdstrike": {{"t": "x"}}}}}}"#
+            ),
+        );
+        assert!(bindings(&fs, Path::new("/ws")).is_empty());
+    }
+
+    #[test]
+    fn the_platforms_that_keep_state() {
+        // #1614: the registry's platforms whose deployer keeps a vendor id.
+        assert_eq!(
+            state_platforms(),
+            opentide_schema::platforms::state_platforms()
+        );
+        assert_eq!(
+            state_platforms(),
+            [
+                "sentinel_one",
+                "crowdstrike",
+                "sysdig",
+                "bitdefender",
+                "graylog",
+                "exabeam",
+                "google_secops",
+                "datadog",
+            ]
+        );
+    }
 }

@@ -496,4 +496,98 @@ mod tests {
         assert_eq!(names.len(), 33);
         assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
     }
+
+    /// #1614: a `tlp` vocabulary with entries brought in and removed at
+    /// several revisions, and stages of each form.
+    const TLP: &str = r#"
+name = "Traffic Light Protocol"
+field = "tlp"
+key = "name"
+[[stages]]
+id = "S1"
+name = "First"
+[[stages]]
+id = ""
+name = "Second"
+[[stages]]
+name = "Third"
+[[stages]]
+id = ""
+[[keys]]
+name = "clear"
+version = "1.0"
+[[keys]]
+name = "green"
+version = "1.0"
+removed = "2.0"
+[[keys]]
+name = "amber"
+version = "1.0"
+removed = "2.0"
+[[keys]]
+name = "red"
+version = "1.1"
+[[keys]]
+name = "white"
+version = "2.0"
+"#;
+
+    #[test]
+    fn revisions_count_what_each_brings_in_removes_and_admits() {
+        let tlp = Vocabulary::from_file("tlp.vocab.toml", TLP).unwrap();
+        let counted: Vec<(String, usize, usize, usize)> = revisions(&tlp)
+            .into_iter()
+            .map(|r| (r.revision, r.introduced, r.removed, r.admitted))
+            .collect();
+        assert_eq!(
+            counted,
+            [
+                ("1.0".to_owned(), 3, 0, 3),
+                ("1.1".to_owned(), 1, 0, 4),
+                ("2.0".to_owned(), 1, 2, 3),
+            ]
+        );
+        let summary = overview(&tlp);
+        assert_eq!(summary.entries, 5);
+        assert_eq!(summary.removed, 2);
+        assert_eq!(summary.latest_revision.as_deref(), Some("2.0"));
+        assert!(summary.staged);
+        // #1614: a stage by its id, else its name, else empty.
+        assert_eq!(stages(&tlp), ["S1", "Second", "Third", ""]);
+        let unstaged = Vocabulary::from_file(
+            "tlp.vocab.toml",
+            "name = \"T\"\nfield = \"tlp\"\nkey = \"name\"\n",
+        )
+        .unwrap();
+        assert!(!overview(&unstaged).staged);
+        assert!(stages(&unstaged).is_empty());
+    }
+
+    #[test]
+    fn pins_say_whether_their_revision_is_defined_and_scoped() {
+        let tlp = Vocabulary::from_file("tlp.vocab.toml", TLP).unwrap();
+        let pins = detail(&tlp).pins;
+        assert!(!pins.is_empty());
+        for pin in &pins {
+            // #1614: defined exactly when a revision of the vocabulary is
+            // the pinned one, and `tlp` is not a scoped field.
+            let defined = ["1.0", "1.1", "2.0"].contains(&pin.revision.as_str());
+            assert_eq!(pin.defined, defined, "{pin:?}");
+            assert_eq!(pin.scoped, Some(false), "{pin:?}");
+        }
+        // #1614: every bundled pin of `tlp` is 1.0, which a vocabulary
+        // starting at 1.1 does not define.
+        let later = Vocabulary::from_file(
+            "tlp.vocab.toml",
+            "name = \"T\"\nfield = \"tlp\"\nkey = \"name\"\n[[keys]]\nname = \"red\"\nversion = \"1.1\"\n",
+        )
+        .unwrap();
+        let pins = detail(&later).pins;
+        assert!(!pins.is_empty());
+        for pin in &pins {
+            assert_eq!(pin.revision, "1.0");
+            assert!(!pin.defined, "{pin:?}");
+            assert_eq!(pin.admitted, 0, "{pin:?}");
+        }
+    }
 }

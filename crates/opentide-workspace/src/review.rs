@@ -316,6 +316,31 @@ mod tests {
     }
 
     #[test]
+    fn window_shapes_lengths_and_text() {
+        // #1614: a sign is not a digit, though `u64` parses `+5`.
+        assert_eq!(Window::parse("+5d"), Err(WINDOW_SHAPE));
+        assert_eq!(Window::parse("+5"), Err(WINDOW_SHAPE));
+        assert_eq!(Window::parse(""), Err(WINDOW_SHAPE));
+        // #1614: each unit's length, and its text in the singular and plural.
+        for (text, seconds, words) in [
+            ("1d", 86_400, "1 day"),
+            ("2d", 2 * 86_400, "2 days"),
+            ("1h", 3600, "1 hour"),
+            ("12h", 12 * 3600, "12 hours"),
+            ("1m", 60, "1 minute"),
+            ("30m", 30 * 60, "30 minutes"),
+        ] {
+            let window = Window::parse(text).unwrap();
+            assert_eq!(
+                window.duration(),
+                Some(SignedDuration::from_secs(seconds)),
+                "{text}"
+            );
+            assert_eq!(window.text(), words, "{text}");
+        }
+    }
+
+    #[test]
     fn instants() {
         let at = |text: &str| review_instant(text).map(|t| t.to_string());
         assert_eq!(at("2026-01-02").unwrap(), "2026-01-02T00:00:00Z");
@@ -373,6 +398,16 @@ mod tests {
         fs.write(rules.join("g.yaml"), "- a list\n");
         fs.write(rules.join("h.yaml"), "a: [\n");
         fs.write(rules.join("nested/i.yaml"), rule("rule::1.0", ""));
+        // #1614: only a file with an object suffix is a rule file: not a
+        // folder named like one, nor a file with another suffix.
+        fs.write(rules.join("folder.yaml/j.yaml"), rule("rule::1.0", ""));
+        fs.write(rules.join("notes.txt"), rule("rule::1.0", ""));
+        // #1614: a null `reviewed` is absent, as an empty one is.
+        fs.write(rules.join("b2.yaml"), rule("rule::1.1", "  reviewed:\n"));
+        fs.write(
+            rules.join("b3.yaml"),
+            rule("rule::1.1", "  reviewed: null\n"),
+        );
         let now: Timestamp = "2026-03-31T00:00:00Z".parse().unwrap();
         // 30 days before now is 2026-03-01T00:00:00Z: equal is fresh.
         let found = unreviewed(
@@ -392,11 +427,14 @@ mod tests {
             [
                 ("objects/rules/a.yaml", "schema"),
                 ("objects/rules/b.yml", "absent"),
+                ("objects/rules/b2.yaml", "absent"),
+                ("objects/rules/b3.yaml", "absent"),
                 ("objects/rules/c.yaml", "stale"),
                 ("objects/rules/e.debug.yaml", "absent"),
             ]
         );
-        assert_eq!(found.rules[2].reviewed.as_deref(), Some("2026-01-01"));
+        assert_eq!(found.rules[4].reviewed.as_deref(), Some("2026-01-01"));
+        assert_eq!(found.rules[2].reviewed, None);
         assert_eq!(found.unreadable.len(), 1);
         assert_eq!(found.unreadable[0].0, "objects/rules/h.yaml");
         assert!(found.any_rule_files);

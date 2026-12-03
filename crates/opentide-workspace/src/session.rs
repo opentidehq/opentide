@@ -308,6 +308,7 @@ pub fn stats() -> SessionStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// Nested guards stack: dropping the inner one leaves the session
     /// active for the outer one. (The only test in this binary that
@@ -356,5 +357,39 @@ mod tests {
             ]
         );
         assert!(differences(&after, &after).is_empty());
+    }
+
+    #[test]
+    fn a_fingerprint_takes_in_every_folder_below() {
+        // #1614: a folder under a folder is entered, and its files stamped.
+        let fs = crate::MemoryFs::new();
+        fs.write("/ws/objects/rules/a.yaml", "a");
+        fs.write("/ws/objects/rules/team/b.yaml", "bb");
+        let print = take_fingerprint(&fs, &[PathBuf::from("/ws/objects")]);
+        let paths: Vec<&Path> = print.keys().map(PathBuf::as_path).collect();
+        assert_eq!(
+            paths,
+            [
+                Path::new("/ws/objects"),
+                Path::new("/ws/objects/rules"),
+                Path::new("/ws/objects/rules/a.yaml"),
+                Path::new("/ws/objects/rules/team"),
+                Path::new("/ws/objects/rules/team/b.yaml"),
+            ]
+        );
+        assert_eq!(
+            print[Path::new("/ws/objects/rules/team/b.yaml")].map(|s| s.len),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_session_shows_its_counts() {
+        // #1614: `Debug` names the session and its stats.
+        let shown = format!("{:?}", Session::new());
+        assert_eq!(
+            shown,
+            format!("Session {{ stats: {:?}, .. }}", Session::new().stats())
+        );
     }
 }

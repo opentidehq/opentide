@@ -486,5 +486,22 @@ mod tests {
         assert_eq!(Severity::parse("note"), None);
         let back: Severity = serde_json::from_str("\"info\"").unwrap();
         assert_eq!(back, Severity::Info);
+        // #1614: a severity prints as its JSON value.
+        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+            assert_eq!(severity.to_string(), severity.as_str());
+        }
+    }
+
+    #[test]
+    fn the_frame_message_and_whether_it_is_an_error() {
+        // #1614: the headline when there is one, else the message.
+        let mut finding = Diagnostic::warning("c", "the message");
+        assert_eq!(finding.frame_message(), "the message");
+        finding.headline = Some("the headline".to_owned());
+        assert_eq!(finding.frame_message(), "the headline");
+        // #1614: only an error is one.
+        assert!(Diagnostic::error("c", "m").is_error());
+        assert!(!Diagnostic::warning("c", "m").is_error());
+        assert!(!Diagnostic::new("c", Severity::Info, "m").is_error());
     }
 }

@@ -291,5 +291,84 @@ mod catalogue {
             ),
             (6, 1, 2, 2, 2, 10, 1)
         );
+        // #1614: a row's techniques, loaded or not.
+        let rule = catalogue
+            .objects
+            .iter()
+            .find(|row| matches!(row, Row::Object(object) if object.uuid == RULE))
+            .unwrap();
+        assert_eq!(rule.techniques().own, ["T1105"]);
+        assert_eq!(rule.techniques().inherited, ["T1059"]);
+        assert!(
+            catalogue
+                .objects
+                .last()
+                .unwrap()
+                .techniques()
+                .own
+                .is_empty()
+        );
+        // #1614: the load error's family, and the line its parse stopped on.
+        assert_eq!(broken.family.as_deref(), Some("rule"));
+        assert_eq!(broken.load_error.code, "yaml_parse");
+        assert_eq!(broken.load_error.line, Some(5));
+    }
+
+    #[test]
+    fn a_threat_lists_its_own_actors() {
+        // #1614: a threat is its own parent threat.
+        let catalogue = catalogue();
+        assert_eq!(object(&catalogue, "t-1").actors, ["APT1"]);
+    }
+
+    #[test]
+    fn the_line_of_a_loaded_object_is_read_from_the_index() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            "metadata:\n  uuid: r-1\nname: Rule\n",
+        );
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        fs.reset_reads();
+        let catalogue = build(&workspace);
+        // #1614: the file is not read again: its document is in the index.
+        assert_eq!(object(&catalogue, "r-1").line, 3);
+        assert_eq!(
+            fs.reads().get(&PathBuf::from("/ws/objects/rules/r.yaml")),
+            None
+        );
+    }
+
+    #[test]
+    fn two_families_sharing_a_uuid_take_the_line_of_the_file_it_names() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/ws/objects/threats/t.yaml",
+            "metadata:\n  uuid: same\nthreat: {}\nname: Threat\n",
+        );
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            "metadata:\n  uuid: same\nname: Rule\n",
+        );
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let catalogue = build(&workspace);
+        let rows: Vec<(Option<&str>, usize)> = catalogue
+            .objects
+            .iter()
+            .filter_map(|row| match row {
+                Row::Object(row) if row.uuid == "same" => Some((row.path.as_deref(), row.line)),
+                _ => None,
+            })
+            .collect();
+        // #1614: both rows show the one file the UUID names, and the line of
+        // `name` in that file, though one family's document is the other file.
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0], rows[1], "{rows:?}");
+        let line = match rows[0].0 {
+            Some("objects/threats/t.yaml") => 4,
+            Some("objects/rules/r.yaml") => 3,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(rows[0].1, line);
     }
 }

@@ -997,6 +997,63 @@ mod tests {
     }
 
     #[test]
+    fn quoted_scalars_to_the_end_of_the_text() {
+        // #1614: each quoted form as `scalar` reads it, the ends of the text included.
+        for (raw, expected) in [
+            // An unterminated quote keeps what it holds.
+            ("'abc", Some("abc")),
+            ("\"abc", Some("abc")),
+            // A doubled single quote is one quote, first and before the end.
+            ("''''", Some("'")),
+            ("'a''b'", Some("a'b")),
+            ("'ab' tail", Some("ab")),
+            // A backslash escapes the next character in double quotes only.
+            (r#""a\"b""#, Some("a\"b")),
+            (r"'a\'", Some(r"a\")),
+            // A backslash that ends the text is kept.
+            (r#""ab\"#, Some(r"ab\")),
+            (r#""\""#, Some("\"")),
+            ("'  '", None),
+        ] {
+            assert_eq!(scalar(Some(raw)).as_deref(), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn fields_come_from_metadata_only() {
+        let uuid = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        // #1614: a blank line, a comment or a list item inside `metadata`
+        // does not end it, nor set the indent of its keys.
+        for text in [
+            format!("metadata:\n\n  uuid: {uuid}\n"),
+            format!("metadata:\r\n  uuid: {uuid}\r\n"),
+            format!("metadata:\n# note\n  uuid: {uuid}\n"),
+            format!("metadata:\n    - item\n  uuid: {uuid}\n"),
+        ] {
+            assert_eq!(
+                text_fields(&text).get("uuid").map(String::as_str),
+                Some(uuid),
+                "{text:?}"
+            );
+        }
+        // #1614: another root mapping's keys, a deeper key and those under a
+        // `metadata` with a value of its own are not metadata.
+        for text in [
+            format!("signals:\n  uuid: {uuid}\n"),
+            format!("metadata: x\n  uuid: {uuid}\n"),
+            format!("metadata:\n  tlp: clear\n    uuid: {uuid}\n"),
+            format!("name\n  uuid: {uuid}\n"),
+        ] {
+            assert_eq!(text_fields(&text).get("uuid"), None, "{text:?}");
+        }
+        // #1614: a value that is not a uuid is passed over for the next source.
+        for root in ["uuid: not-one", "uuid: ''"] {
+            let fields = text_fields(&format!("{root}\nmetadata:\n  uuid: {uuid}\n"));
+            assert_eq!(fields["uuid"], uuid, "{root}");
+        }
+    }
+
+    #[test]
     fn fields_across_yaml_line_breaks() {
         // CRLF and a lone CR end lines; a Unicode line separator does not.
         let fields = text_fields("name: a\r\nmetadata:\r  schema: rule::1.1\n");

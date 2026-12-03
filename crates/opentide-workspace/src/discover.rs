@@ -188,4 +188,52 @@ mod tests {
             Err(FolderProblem::NotADirectory)
         );
     }
+
+    /// A folder whose kind cannot be read: permission denied.
+    struct Denied;
+
+    impl FileSystem for Denied {
+        fn read(&self, _: &Path) -> io::Result<Vec<u8>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        fn kind(&self, _: &Path) -> io::Result<EntryKind> {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+        }
+        fn read_dir(&self, _: &Path) -> io::Result<Vec<crate::fs::DirEntry>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        fn resolve(&self, path: &Path) -> PathBuf {
+            path.to_path_buf()
+        }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_looked_at_is_unreadable_not_missing() {
+        // #1614: only "not found" is missing.
+        assert_eq!(
+            scan(&Denied, Path::new("/w/rules")),
+            Err(FolderProblem::Unreadable("denied".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_walk_stops_at_the_depth_bound() {
+        // #1614: a folder `MAX_DEPTH` deep is read; one deeper is not.
+        let fs = MemoryFs::new();
+        let mut folder = PathBuf::from("/w/rules");
+        for level in 1..=MAX_DEPTH + 1 {
+            folder.push(format!("d{level}"));
+            fs.write(folder.join(format!("at{level}.yaml")), "");
+        }
+        let found = scan(&fs, Path::new("/w/rules")).unwrap();
+        assert_eq!(found.nested.len(), MAX_DEPTH);
+        assert!(
+            found
+                .nested
+                .iter()
+                .any(|path| path.ends_with(format!("at{MAX_DEPTH}.yaml")))
+        );
+        let deeper = format!("at{}.yaml", MAX_DEPTH + 1);
+        assert!(!found.nested.iter().any(|path| path.ends_with(&deeper)));
+    }
 }
