@@ -1130,6 +1130,67 @@ mod validate {
     /// The `malapi` vocabulary is removed (#1753). No model field took its
     /// values, so a rule that names Windows APIs it listed validates as before:
     /// no error, no warning, and no finding that names the vocabulary.
+    /// #1614: an unknown reference that is a near miss of a threat's name
+    /// suggests that threat, by its UUID, and names it: the threats are
+    /// told apart by name, and only threats are candidates.
+    #[test]
+    fn a_reference_that_misspells_a_threats_name_suggests_that_threat() {
+        let fs = workspace();
+        let threat = |uuid: &str, name: &str| {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: threat::1.0\nthreat: {{}}\n"
+            )
+        };
+        fs.write("/ws/objects/threats/a.yaml", threat(U1, "Phishing Mail"));
+        fs.write("/ws/objects/threats/b.yaml", threat(U2, "Ransomware Note"));
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: Phishing Mails\nmetadata:\n  uuid: {U3}\n  schema: objective::1.0\n\
+                 objective:\n  threats:\n    - Phishing Mai\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let refs = with_code(&validation, "invalid_ref");
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        assert_eq!(
+            refs[0].message,
+            format!(
+                "Unknown threat reference \"Phishing Mai\" — did you mean \"Phishing Mail\" ({U1})?"
+            )
+        );
+        assert_eq!(refs[0].suggestion.as_deref(), Some(U1));
+    }
+
+    /// #1614: a rule's `response.responders` takes the `[[responders]]`
+    /// names of `deployment.toml`, and a near miss suggests one.
+    #[test]
+    fn a_responder_is_one_the_deployment_configuration_names() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[responders]]\nname = \"SOC Tier 1\"\n\n[[responders]]\nname = \"CERT\"\n",
+        );
+        let with_responder =
+            |responder: &str| format!("{}response:\n  responders: {responder}\n", rule(U1, "A"));
+        fs.write("/ws/objects/rules/a.yaml", with_responder("SOC Tier 2"));
+        let validation = run(&fs, &Options::default());
+        let unknown = with_code(&validation, "config_enum_unknown");
+        assert_eq!(unknown.len(), 1, "{:#?}", all(&validation));
+        assert_eq!(unknown[0].field_path, ["response", "responders"]);
+        assert_eq!(unknown[0].suggestion.as_deref(), Some("SOC Tier 1"));
+        assert_eq!(
+            unknown[0].context.get("allowed"),
+            Some(&ContextValue::from(vec![
+                "SOC Tier 1".to_owned(),
+                "CERT".to_owned()
+            ]))
+        );
+        fs.write("/ws/objects/rules/a.yaml", with_responder("CERT"));
+        let named = run(&fs, &Options::default());
+        assert!(with_code(&named, "config_enum_unknown").is_empty());
+    }
+
     #[test]
     fn a_rule_that_names_former_malapi_apis_still_validates() {
         let fs = workspace();
@@ -1731,6 +1792,112 @@ mod validate {
             with_code(&validation, "vocab_unknown").is_empty(),
             "{:?}",
             with_code(&validation, "vocab_unknown")
+        );
+    }
+
+    /// #1614: a packed value near one vocabulary name stays the model's
+    /// shape finding: it is not turned into a typo of that name.
+    #[test]
+    fn a_packed_value_near_a_vocabulary_name_is_a_shape_finding() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/threats/t.yaml",
+            format!(
+                "name: T\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  leverage: \
+                 ['Spoofin; x']\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let on_value: Vec<(&str, Option<&str>)> = all(&validation)
+            .into_iter()
+            .filter(|d| d.field_path == ["threat", "leverage", "0"])
+            .map(|d| (d.code.as_str(), d.suggestion.as_deref()))
+            .collect();
+        assert_eq!(on_value, [("schema_validation", None)]);
+    }
+
+    /// #1614: a reference field the model rejects is an unknown reference
+    /// to the value written, which the finding carries.
+    #[test]
+    fn a_reference_field_the_model_rejects_carries_its_value() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: O\nmetadata:\n  uuid: {U1}\n  schema: objective::1.0\nobjective:\n  \
+                 threats: x, y\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let refs = with_code(&validation, "invalid_ref");
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        assert_eq!(refs[0].field_path, ["objective", "threats"]);
+        assert_eq!(refs[0].value(), Some("x, y"));
+    }
+
+    /// #1614: a chaining link's `vector` names a threat that exists, or it
+    /// is an unknown reference at that link.
+    #[test]
+    fn a_chaining_vector_names_a_threat_that_exists() {
+        let fs = workspace();
+        let chaining = |vectors: &[&str]| {
+            let links: String = vectors
+                .iter()
+                .map(|vector| format!("    - vector: {vector}\n      relation: leads_to\n"))
+                .collect();
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n{links}"
+            )
+        };
+        fs.write(
+            "/ws/objects/threats/b.yaml",
+            format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: threat::1.0\nthreat: {{}}\n"),
+        );
+        fs.write("/ws/objects/threats/a.yaml", chaining(&[U2, U3]));
+        let validation = run(&fs, &Options::default());
+        let refs: Vec<(&[String], Option<&str>)> = with_code(&validation, "invalid_ref")
+            .into_iter()
+            .map(|d| (d.field_path.as_slice(), d.value()))
+            .collect();
+        assert_eq!(
+            refs,
+            [(
+                &["threat", "chaining", "1", "vector"].map(str::to_owned)[..],
+                Some(U3)
+            )]
+        );
+    }
+
+    /// #1614: a platform block's `status` outside `[[statuses]]` is one
+    /// finding on that block.
+    #[test]
+    fn a_platform_status_outside_the_configured_ones_is_one_finding() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[statuses]]\nname = \"LIVE\"\nstrategy = \"release\"\n\n[[statuses]]\nname = \
+             \"STAGING\"\nstrategy = \"release\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  splunk:\n    status: STAGIN\n  sentinel:\n    status: LIVE\n",
+                rule(U1, "A")
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let unknown: Vec<(&[String], Option<&str>, Option<&str>)> =
+            with_code(&validation, "config_enum_unknown")
+                .into_iter()
+                .map(|d| (d.field_path.as_slice(), d.value(), d.suggestion.as_deref()))
+                .collect();
+        assert_eq!(
+            unknown,
+            [(
+                &["configurations", "splunk", "status"].map(str::to_owned)[..],
+                Some("STAGIN"),
+                Some("STAGING")
+            )]
         );
     }
 
