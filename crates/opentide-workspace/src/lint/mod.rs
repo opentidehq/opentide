@@ -2610,6 +2610,49 @@ mod multi_byte_tests {
             ]
         );
     }
+
+    #[test]
+    fn a_list_item_is_counted_among_its_own_lists_items_only() {
+        let text = "surface:\n  - a\n  - - b\n    - c\n\n  # note\n  - d  # opentide:placeholder\ndescription: |\n  some text  # opentide:placeholder\n  # opentide:placeholder\n";
+        let marked: Vec<(usize, String, usize, usize)> = placeholder_lines(text)
+            .into_iter()
+            .map(|m| (m.line, m.label, m.column, m.end_column))
+            .collect();
+        // #1614: a blank line and a comment are passed over, and a nested
+        // list's items are not the outer list's; a line of text is marked
+        // from its first character, and a marker alone on its line marks one
+        // column.
+        assert_eq!(
+            marked,
+            [
+                (6, "surface[2]".to_owned(), 5, 6),
+                (8, "value".to_owned(), 3, 12),
+                (9, "value".to_owned(), 1, 2),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn the_root_is_shown_from_the_working_directory() {
+        // #1614: the same folder, one below and two above. (Elsewhere, an
+        // absolute root, is left out: `posix` writes `/ws` as `//ws`.)
+        for (root, cwd, expected) in [
+            ("/ws", "/ws", "./"),
+            ("/ws/sub", "/ws", "./sub"),
+            ("/ws", "/ws/a/b", "../../"),
+        ] {
+            assert_eq!(
+                shown(Path::new(root), Path::new(cwd)),
+                expected,
+                "{root} {cwd}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

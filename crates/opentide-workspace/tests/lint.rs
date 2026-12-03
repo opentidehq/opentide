@@ -800,6 +800,37 @@ mod lint {
     }
 
     #[test]
+    fn an_organisation_is_text_or_a_mapping_with_a_name() {
+        let fs = workspace();
+        // #1614: a mapping counts only with a `name`; either spelling.
+        for (file, uuid, organisation) in [
+            ("named", U1, "organisation: {name: us}"),
+            ("unnamed", U2, "organisation: {id: 7}"),
+            (
+                "spelled",
+                "33333333-3333-4333-8333-333333333333",
+                "organization: us",
+            ),
+        ] {
+            fs.write(
+                format!("/ws/objects/rules/{file}.yaml"),
+                format!(
+                    "name: {file}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.1\n  author: me\n  {organisation}\nconfigurations: {{}}\nresponse: {{}}\n"
+                ),
+            );
+        }
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&report),
+            [("metadata_recommended", "objects/rules/unnamed.yaml")]
+        );
+        assert_eq!(
+            report.findings[0].entry.message,
+            "Recommended metadata missing: organisation"
+        );
+    }
+
+    #[test]
     fn a_placeholder_points_at_its_value() {
         let fs = workspace();
         fs.write(
@@ -944,6 +975,95 @@ mod lint {
         );
         assert_eq!(named.checks, [LintCheck::Metadata]);
         assert!(named.findings.is_empty());
+    }
+
+    #[test]
+    fn a_file_is_also_read_from_the_working_directory() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/b.yaml", rule(U2, "A"));
+        // #1614: run from `objects/rules`, `--file b.yaml` names the file
+        // there, as well as under the workspace.
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                files: vec!["b.yaml".to_owned()],
+                cwd: PathBuf::from("/ws/objects/rules"),
+                ..options()
+            },
+        );
+        assert_eq!(report.scope, Some("selected"), "{:?}", report.message);
+        assert!(report.unmatched.is_empty(), "{:?}", report.unmatched);
+        assert_eq!(
+            codes(&report),
+            [("filename_mismatch", "objects/rules/b.yaml")]
+        );
+    }
+
+    #[test]
+    fn the_options_show_every_field_but_the_query_check_itself() {
+        let options = LintOptions {
+            checks: vec![LintCheck::Metadata],
+            strict: true,
+            files: vec!["a.yaml".to_owned()],
+            ..options()
+        };
+        // #1614: `Debug` names each option; the query check only by whether
+        // it is set.
+        assert_eq!(
+            format!("{options:?}"),
+            "LintOptions { checks: [Metadata], fix: false, strict: true, files: [\"a.yaml\"], changed: None, cwd: \"/ws\", query_check: false, selected: None }"
+        );
+    }
+
+    #[test]
+    fn the_outcome_counts_each_severity_when_there_are_several() {
+        let fs = workspace();
+        // A file name that is not the slug (a warning) and no
+        // `configurations` (a note).
+        fs.write(
+            "/ws/objects/rules/x.yaml",
+            format!("name: A\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\n  author: me\n  organisation: us\nresponse: {{}}\n"),
+        );
+        let report = run(&fs, &LintConfig::default(), &options());
+        // #1614: two kinds are each counted; nothing fixed is not shown.
+        assert_eq!(
+            report.outcome.as_deref(),
+            Some("2 findings in 1 file · 1 warning, 1 note")
+        );
+        assert!(!report.outcome_ok);
+    }
+
+    #[test]
+    fn names_taken_by_the_uuid_prefix_take_a_counter() {
+        let fs = workspace();
+        // #1614: four objects of one name whose UUIDs share their first
+        // eight characters.
+        for (file, uuid) in [
+            ("w", "11111111-1111-4111-8111-111111111111"),
+            ("x", "11111111-2222-4222-8222-222222222222"),
+            ("y", "11111111-3333-4333-8333-333333333333"),
+            ("z", "11111111-4444-4444-8444-444444444444"),
+        ] {
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(uuid, "A"));
+        }
+        let report = run(&fs, &LintConfig::default(), &options());
+        let mut expected: Vec<String> = report
+            .findings
+            .iter()
+            .map(|finding| entry(finding)["expected"].as_str().unwrap().to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(
+            expected,
+            [
+                "objects/rules/a-11111111-1.yaml",
+                "objects/rules/a-11111111-2.yaml",
+                "objects/rules/a-11111111.yaml",
+                "objects/rules/a.yaml",
+            ]
+        );
     }
 
     #[test]
