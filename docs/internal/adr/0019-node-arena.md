@@ -7,7 +7,7 @@ description: "opentide_core::node stores each document as one arena: a vector of
 
 | | |
 |---|---|
-| Status | Proposed; implemented, slices 1 to 5 ([#1595](https://github.com/opentidehq/opentide/issues/1595)), awaiting a maintainer's acceptance |
+| Status | Accepted; implemented, slices 1 to 5 ([#1595](https://github.com/opentidehq/opentide/issues/1595)) |
 | Date | 2026-12-02 |
 | Decision | [#1595](https://github.com/opentidehq/opentide/issues/1595) |
 | Issues | [#1595](https://github.com/opentidehq/opentide/issues/1595); takes over item 1 of [#1071](https://github.com/opentidehq/opentide/issues/1071) (release the node trees before the queries check); [#1583](https://github.com/opentidehq/opentide/issues/1583) was the first size step |
