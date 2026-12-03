@@ -400,6 +400,12 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
     assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
     assert shards["permissions"] == {"contents": "read"}
+    # Every job checks out the run's own commit, never a job output (CodeQL's cache poisoning).
+    for job in (plan, shards, report):
+        checkout = next(
+            s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        )
+        assert "ref" not in checkout["with"]
     # The report runs whatever the shards did, files issues only on development's nights,
     # and moves the base only from them.
     assert report["if"] == "always() && needs.mutants-plan.result == 'success'"
