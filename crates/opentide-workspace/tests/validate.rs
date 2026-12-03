@@ -401,6 +401,72 @@ mod validate {
         assert!(with_code(&narrow, "nested_object_file").is_empty());
     }
 
+    /// #1614: a nested file is warned about in a run narrowed to its type,
+    /// or to it by `--file`; not in one narrowed to another file.
+    #[test]
+    fn a_nested_file_is_warned_about_in_a_run_that_selects_it() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/team/b.yaml", rule(U2, "B"));
+        let nested = |selection: &Selection| {
+            paths_of(&narrowed(&fs, None, selection), "nested_object_file").len()
+        };
+        assert_eq!(nested(&types(&["rule"])), 1);
+        assert_eq!(nested(&types(&["threat"])), 0);
+        assert_eq!(nested(&files(&["objects/rules/team/b.yaml"])), 1);
+        assert_eq!(nested(&files(&["objects/rules/a.yaml"])), 0);
+    }
+
+    /// #1614: a file that does not load is the `schema` check's finding,
+    /// and the `queries` check's; the checks that read no file (`uuid-format`,
+    /// `id-uniqueness`) do not report it.
+    #[test]
+    fn a_file_that_does_not_load_is_reported_by_the_checks_that_read_files() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/objects/rules/broken.yaml", "name: [\n");
+        let check = stub();
+        let parse_errors = |check_asked: Check| {
+            let validation = run(
+                &fs,
+                &Options {
+                    check: Some(check_asked),
+                    queries: QueriesMode::Error,
+                    query_check: Some(&check),
+                    ..Options::default()
+                },
+            );
+            paths_of(&validation, "yaml_parse").len()
+        };
+        assert_eq!(parse_errors(Check::Schema), 1);
+        assert_eq!(parse_errors(Check::Queries), 1);
+        assert_eq!(parse_errors(Check::UuidFormat), 0);
+        assert_eq!(parse_errors(Check::IdUniqueness), 0);
+    }
+
+    /// #1614: a `--file` that matches no object is reported only by a check
+    /// that reads objects: `id-uniqueness` reads the UUIDs of every file.
+    #[test]
+    fn a_file_that_matches_no_object_is_reported_only_by_an_object_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/README.md", "# not an object\n");
+        let selection = files(&["objects/rules/a.yaml", "README.md"]);
+        let unmatched = |check: Check| {
+            let validation = narrowed(&fs, Some(check), &selection);
+            with_code(&validation, "scope_no_match")
+                .iter()
+                .chain(&with_code(&validation, "file_not_found"))
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            unmatched(Check::Schema),
+            ["--file \"README.md\" matched no object, so it was not validated"]
+        );
+        assert!(unmatched(Check::IdUniqueness).is_empty());
+    }
+
     #[test]
     fn a_disabled_platforms_block_warns_without_failing_strict() {
         let fs = workspace();
@@ -1064,6 +1130,67 @@ mod validate {
     /// The `malapi` vocabulary is removed (#1753). No model field took its
     /// values, so a rule that names Windows APIs it listed validates as before:
     /// no error, no warning, and no finding that names the vocabulary.
+    /// #1614: an unknown reference that is a near miss of a threat's name
+    /// suggests that threat, by its UUID, and names it: the threats are
+    /// told apart by name, and only threats are candidates.
+    #[test]
+    fn a_reference_that_misspells_a_threats_name_suggests_that_threat() {
+        let fs = workspace();
+        let threat = |uuid: &str, name: &str| {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: threat::1.0\nthreat: {{}}\n"
+            )
+        };
+        fs.write("/ws/objects/threats/a.yaml", threat(U1, "Phishing Mail"));
+        fs.write("/ws/objects/threats/b.yaml", threat(U2, "Ransomware Note"));
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: Phishing Mails\nmetadata:\n  uuid: {U3}\n  schema: objective::1.0\n\
+                 objective:\n  threats:\n    - Phishing Mai\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let refs = with_code(&validation, "invalid_ref");
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        assert_eq!(
+            refs[0].message,
+            format!(
+                "Unknown threat reference \"Phishing Mai\" — did you mean \"Phishing Mail\" ({U1})?"
+            )
+        );
+        assert_eq!(refs[0].suggestion.as_deref(), Some(U1));
+    }
+
+    /// #1614: a rule's `response.responders` takes the `[[responders]]`
+    /// names of `deployment.toml`, and a near miss suggests one.
+    #[test]
+    fn a_responder_is_one_the_deployment_configuration_names() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[responders]]\nname = \"SOC Tier 1\"\n\n[[responders]]\nname = \"CERT\"\n",
+        );
+        let with_responder =
+            |responder: &str| format!("{}response:\n  responders: {responder}\n", rule(U1, "A"));
+        fs.write("/ws/objects/rules/a.yaml", with_responder("SOC Tier 2"));
+        let validation = run(&fs, &Options::default());
+        let unknown = with_code(&validation, "config_enum_unknown");
+        assert_eq!(unknown.len(), 1, "{:#?}", all(&validation));
+        assert_eq!(unknown[0].field_path, ["response", "responders"]);
+        assert_eq!(unknown[0].suggestion.as_deref(), Some("SOC Tier 1"));
+        assert_eq!(
+            unknown[0].context.get("allowed"),
+            Some(&ContextValue::from(vec![
+                "SOC Tier 1".to_owned(),
+                "CERT".to_owned()
+            ]))
+        );
+        fs.write("/ws/objects/rules/a.yaml", with_responder("CERT"));
+        let named = run(&fs, &Options::default());
+        assert!(with_code(&named, "config_enum_unknown").is_empty());
+    }
+
     #[test]
     fn a_rule_that_names_former_malapi_apis_still_validates() {
         let fs = workspace();
@@ -1668,6 +1795,110 @@ mod validate {
         );
     }
 
+    /// #1614: a packed value near one vocabulary name stays the model's
+    /// shape finding: it is not turned into a typo of that name.
+    #[test]
+    fn a_packed_value_near_a_vocabulary_name_is_a_shape_finding() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/threats/t.yaml",
+            format!(
+                "name: T\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  leverage: \
+                 ['Spoofin; x']\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let on_value: Vec<(&str, Option<&str>)> = all(&validation)
+            .into_iter()
+            .filter(|d| d.field_path == ["threat", "leverage", "0"])
+            .map(|d| (d.code.as_str(), d.suggestion.as_deref()))
+            .collect();
+        assert_eq!(on_value, [("schema_validation", None)]);
+    }
+
+    /// #1614: a reference field the model rejects is an unknown reference
+    /// to the value written, which the finding carries.
+    #[test]
+    fn a_reference_field_the_model_rejects_carries_its_value() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: O\nmetadata:\n  uuid: {U1}\n  schema: objective::1.0\nobjective:\n  \
+                 threats: x, y\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let refs = with_code(&validation, "invalid_ref");
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        assert_eq!(refs[0].field_path, ["objective", "threats"]);
+        assert_eq!(refs[0].value(), Some("x, y"));
+    }
+
+    /// #1614: a chaining link's `vector` names a threat that exists, or it
+    /// is an unknown reference at that link.
+    #[test]
+    fn a_chaining_vector_names_a_threat_that_exists() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/threats/b.yaml",
+            format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: threat::1.0\nthreat: {{}}\n"),
+        );
+        fs.write(
+            "/ws/objects/threats/a.yaml",
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
+                 - vector: {U2}\n      relation: leads_to\n    - vector: {U3}\n      relation: \
+                 leads_to\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let refs: Vec<(&[String], Option<&str>)> = with_code(&validation, "invalid_ref")
+            .into_iter()
+            .map(|d| (d.field_path.as_slice(), d.value()))
+            .collect();
+        assert_eq!(
+            refs,
+            [(
+                &["threat", "chaining", "1", "vector"].map(str::to_owned)[..],
+                Some(U3)
+            )]
+        );
+    }
+
+    /// #1614: a platform block's `status` outside `[[statuses]]` is one
+    /// finding on that block.
+    #[test]
+    fn a_platform_status_outside_the_configured_ones_is_one_finding() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/deployment.toml",
+            "[[statuses]]\nname = \"LIVE\"\nstrategy = \"release\"\n\n[[statuses]]\nname = \
+             \"STAGING\"\nstrategy = \"release\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  splunk:\n    status: STAGIN\n  sentinel:\n    status: LIVE\n",
+                rule(U1, "A")
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let unknown: Vec<(&[String], Option<&str>, Option<&str>)> =
+            with_code(&validation, "config_enum_unknown")
+                .into_iter()
+                .map(|d| (d.field_path.as_slice(), d.value(), d.suggestion.as_deref()))
+                .collect();
+        assert_eq!(
+            unknown,
+            [(
+                &["configurations", "splunk", "status"].map(str::to_owned)[..],
+                Some("STAGIN"),
+                Some("STAGING")
+            )]
+        );
+    }
+
     #[test]
     fn a_broken_shard_is_reported_once_and_only_for_the_rule_selected() {
         let fs = workspace();
@@ -1888,6 +2119,72 @@ mod validate {
         assert!(check.calls.lock().unwrap().is_empty());
         assert!(off.checks.iter().all(|(c, _)| *c != Check::Queries));
         assert_eq!(off.report.stats.queries_checked, None);
+    }
+
+    /// A queries check that takes `pause` before it answers.
+    struct Slow {
+        pause: std::time::Duration,
+    }
+
+    impl QueryCheck for Slow {
+        fn check(&self, _ws: &Workspace, objects: &[QueryObject<'_>], _: bool) -> QueryFindings {
+            std::thread::sleep(self.pause);
+            QueryFindings {
+                queries: objects.len(),
+                ..QueryFindings::default()
+            }
+        }
+    }
+
+    /// #1614: `wall_ms` is the run's own clock, from before the checks to
+    /// after the queries check: at least the time the queries check took,
+    /// at most the time the caller waited.
+    #[test]
+    fn the_wall_time_spans_the_run() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let pause = std::time::Duration::from_millis(30);
+        let started = std::time::Instant::now();
+        let validation = run(
+            &fs,
+            &Options {
+                queries: QueriesMode::Error,
+                query_check: Some(&Slow { pause }),
+                ..Options::default()
+            },
+        );
+        let waited = started.elapsed().as_secs_f64() * 1_000.0;
+        let wall = validation.report.stats.wall_ms;
+        assert!(
+            (30.0..=waited + 0.01).contains(&wall),
+            "{wall} ms, waited {waited} ms"
+        );
+    }
+
+    /// #1614: only a schema finding on the query itself stands for the
+    /// engine's: one on another key of the same block leaves the engine's
+    /// finding on the query reported.
+    #[test]
+    fn a_schema_finding_beside_the_query_keeps_the_engines() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            format!(
+                "{}configurations:\n  splunk:\n    enabled: true\n    query: index=main\n    \
+                 status: 5\n",
+                rule(U2, "B")
+            ),
+        );
+        let validation = with_queries(&fs, QueriesMode::Error, &stub());
+        let status = with_code(&validation, "schema_validation")
+            .into_iter()
+            .filter(|d| d.field_path == ["configurations", "splunk", "status"])
+            .count();
+        assert_eq!(status, 1);
+        assert_eq!(
+            engine_findings(&validation),
+            (vec![Path::new("/ws/objects/rules/b.yaml")], vec![])
+        );
     }
 
     /// Records what the queries check saw: whether the workspace still held
@@ -2809,6 +3106,35 @@ configurations:
             Some(line_of(&text, "    query: index=main | head 1"))
         );
         assert!(validation.failed);
+    }
+
+    /// #1614: the compilers run only after the `schema` check: a run of
+    /// `uuid-format` alone compiles nothing, as it reads no platform.
+    #[test]
+    fn a_run_without_the_schema_check_compiles_nothing() {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/splunk.toml",
+            "[platform]\nenabled = true\n",
+        );
+        fs.write("/ws/objects/rules/a.yaml", splunk_rule(U1));
+        let compiled = |check: Option<Check>| {
+            let validation = run(
+                &fs,
+                &Options {
+                    check,
+                    compile_check: Some(&Refuses),
+                    ..Options::default()
+                },
+            );
+            all(&validation)
+                .iter()
+                .filter(|d| d.code.starts_with("compile_"))
+                .count()
+        };
+        assert_eq!(compiled(None), 3);
+        assert_eq!(compiled(Some(Check::Schema)), 3);
+        assert_eq!(compiled(Some(Check::UuidFormat)), 0);
     }
 
     /// A run that stops at every Nth ask and is resumed to the end reports
