@@ -1027,6 +1027,39 @@ mod lint {
     }
 
     #[test]
+    fn a_narrowed_run_outside_a_workspace_offers_no_setup() {
+        // #1614: no `objects/` and no `.opentide/`: a full run offers
+        // `opentide setup`, a `--changed` run with nothing changed does not.
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/notes");
+        let full = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            full.next_actions
+                .iter()
+                .map(|action| action.command.as_str())
+                .collect::<Vec<_>>(),
+            ["opentide setup"]
+        );
+        let changed = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                changed: Some(Changed::Files {
+                    files: Vec::new(),
+                    warning: None,
+                }),
+                ..options()
+            },
+        );
+        assert_eq!(changed.scope, Some("changed"));
+        assert!(
+            changed.next_actions.is_empty(),
+            "{:?}",
+            changed.next_actions
+        );
+    }
+
+    #[test]
     fn the_options_show_every_field_but_the_query_check_itself() {
         let options = LintOptions {
             checks: vec![LintCheck::Metadata],

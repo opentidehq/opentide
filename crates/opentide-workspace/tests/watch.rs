@@ -422,6 +422,54 @@ mod watch {
         assert!(watcher.validator().reload_error.is_none());
     }
 
+    #[test]
+    fn the_workspace_validator_reloads_a_new_file_and_scopes_a_saved_one() {
+        let fs = workspace();
+        // A finding in another file: a pass that validated it too would not
+        // stand as a scoped one.
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: rule::1.1\n  tlp: purple\n"),
+        );
+        let workspace = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            opentide_workspace::Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let validate = WorkspaceValidate::new(workspace, Selection::default());
+        let roots = validate.roots();
+        let mut watcher = Watcher::new(fs.as_ref(), roots, validate, false, true, &[]);
+        assert_eq!(watcher.start().objects, 2);
+        // #1614: a saved file is validated alone, so the scoped pass stands.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!("name: A\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\n  tlp: amber\n"),
+        );
+        let saved = watcher.poll().unwrap();
+        assert!(saved.scoped, "{saved:?}");
+        assert!(
+            saved
+                .diagnostics
+                .iter()
+                .any(|d| d.field_path == ["metadata", "tlp"]),
+            "the other file's finding is kept"
+        );
+        // #1614: a new file is loaded into the workspace before the full pass.
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            format!("name: C\nmetadata:\n  uuid: {U3}\n  schema: rule::1.1\n"),
+        );
+        let added = watcher.poll().unwrap();
+        assert!(!added.scoped, "{added:?}");
+        assert_eq!(added.objects, 3);
+    }
+
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn notify_wakes_the_loop_when_a_file_is_saved() {
