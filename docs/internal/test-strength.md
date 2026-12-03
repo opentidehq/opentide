@@ -63,10 +63,11 @@ and `opentide-lsp` measured 66.8% instead of 91.8%.
 
 ## Mutation testing
 
-Mutation testing is not a recurring job here. It ran once, as a time-boxed experiment (#844,
-November 2026), to measure how strong the tests of `opentide-schema` and `opentide-workspace` are
-and to find the gaps worth a test. This section is that experiment's record; the full list of
-surviving mutants is [`mutants-844.txt`](mutants-844.txt).
+Mutation testing ran once over two whole crates, as a time-boxed experiment (#844, November
+2026), to measure how strong the tests of `opentide-schema` and `opentide-workspace` are and to
+find the gaps worth a test. This section is that experiment's record; the full list of surviving
+mutants is [`mutants-844.txt`](mutants-844.txt). Since December 2026 the nightly runs it on each
+night's new code only ([Every night](#every-night), below).
 
 [cargo-mutants](https://mutants.rs) replaces a function body or an operator, one mutant at a time,
 and runs the mutated crate's tests. A mutant is **caught** (a test failed), **missed** (every test
@@ -294,6 +295,44 @@ cargo mutants -p opentide-workspace --in-place --cap-lints false --in-diff /tmp/
 file) and builds in `CARGO_TARGET_DIR`; `--cap-lints false` keeps the build's own flags. Together they
 reuse a warm build; without them, cargo-mutants copies the tree and builds the workspace from
 scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F <regex>` narrow it.
+
+### Every night
+
+The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
+[`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
+Rust lines that changed since the commit the last night tested, never on the whole workspace, and
+never on a pull request or a push: mutation testing costs runner-hours (about 30 s a mutant), and a
+day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
+
+- **The window.** The report leaves the commit it tested as the `mutants-state` artifact (30 days);
+  the next night's plan diffs from it (`git diff <base> <head> -- '*.rs'`, then `cargo mutants
+  --list --in-diff`). A night whose run failed leaves no gap: the base stays where it was, and the
+  next window covers both nights. Without a state (the first night, or 30 days without one), the
+  base is the last commit a day before the head.
+- **Sharded, time-boxed, in parallel.** About 150 mutants a shard, at most 16 shards, 12 at once
+  (runners stay free for the rest of the nightly). Each shard runs `cargo mutants --in-place
+  --in-diff ... --shard k/n --shuffle` under `timeout --signal=INT` for 100 minutes, which keeps
+  what it tested; `--shuffle` makes the mutants it did not reach a random sample, not the end of
+  the list. The report counts them; they are not carried over. Generated code (each grammar's
+  `src/generated/`, the binding's models) is excluded in `.cargo/mutants.toml`.
+- **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
+  `cfg` for another platform, a feature off by default, or a module declared under one) is listed
+  in the run's summary, not filed: no Linux test can catch it. Every other survivor has a key (its
+  file, function and description, not its line, so a later edit above it does not make it new),
+  and each issue labelled `mutants` carries its survivors' keys as hidden markers. A survivor
+  whose key an issue holds, open or closed, is never filed again; closing an issue as equivalent
+  keeps it closed. The new ones are grouped by the pull request that wrote their line (`git
+  blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten a night; more
+  than 300 new survivors in a night become one issue, as a broken run is likelier than that many
+  gaps.
+- **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
+  the time box's (124) are a shard's success; only another exit (a build or baseline failure)
+  fails it, and the nightly's report files that as any failure.
+- **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on another branch
+  tests and summarises, and files nothing.
+
+An issue's mutant is closed by a test that fails on it, or as equivalent with the reason
+(`#[mutants::skip]` or an `exclude_re` in `.cargo/mutants.toml` keeps a recurring one out).
 
 ## Parity dashboard (retired)
 

@@ -1,0 +1,819 @@
+"""Mutation testing of each night's new code (nightly.yml's `mutants` jobs).
+
+The nightly runs cargo-mutants on the Rust lines that changed since the last
+night it tested, never on the whole workspace, and files an issue for each
+survivor nobody has reported yet. Nothing here runs on a pull request.
+
+    plan    The base (the commit the last night tested, from its `mutants-state`
+            artifact; without one, the last commit a day before the head), the
+            diff base..head of the `.rs` files, its mutants (`cargo mutants
+            --list`) and the shards to split them into. Writes the diff to
+            --out and its outputs to GITHUB_OUTPUT.
+    report  Reads the shards' `mutants.out` folders, drops the survivors whose
+            code the Linux test build does not compile (behind a `cfg` for
+            another platform or a feature off by default) and those an issue
+            already holds (a hidden key per survivor, line numbers left out),
+            groups the rest by the pull request that wrote their line (git
+            blame) and files one issue per group (`--file-issues`). Writes
+            `state.json`, the next night's base, when every shard reported.
+
+Survivors never fail the nightly: only an error of this script or of a shard
+does, and the nightly's report then files it as any other failure.
+
+Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
+``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
+``GITHUB_RUN_ID``, ``GITHUB_OUTPUT`` and ``GITHUB_STEP_SUMMARY``.
+
+The standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: The artifact the report leaves for the next night: the commit it tested.
+STATE_ARTIFACT = "mutants-state"
+STATE_FILE = "state.json"
+STATE_SCHEMA = 1
+#: The label of every issue this files; its hidden keys are the ones already reported.
+LABEL = "mutants"
+#: How many mutants a shard is planned for: about 100 minutes at 30 to 40 s each.
+PER_SHARD = 150
+#: The most shards a night runs (nightly.yml's matrix runs 12 at once).
+MAX_SHARDS = 16
+#: How far back the base goes without a state: one night.
+FALLBACK_HOURS = 24
+#: The most issues a night files; the other groups go into one more issue.
+MAX_ISSUES = 10
+#: More new survivors than this in one night is a sign of a broken run (a test
+#: suite that stopped running, a build without tests): one issue says so.
+MAX_NEW = 300
+#: The exit statuses of a shard that reported: cargo-mutants' success (0),
+#: missed mutants (2), timeouts (3), the time box's interruption (124) and its
+#: kill ten minutes later (137): each leaves the outcomes it reached.
+REPORTED = {0, 2, 3, 124, 137}
+#: The outcome files of `mutants.out`, one mutant name a line.
+OUTCOMES = ("caught", "missed", "timeout", "unviable")
+#: The marker each issue carries per survivor.
+KEY_MARKER = re.compile(r"<!-- mutants-key: ([0-9a-f]{16}) -->")
+#: A mutant's name: `<file>:<line>:<column>: <description>`.
+NAME = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?P<description>.+)$")
+#: A squash merge's subject ends with its pull request's number.
+SQUASH = re.compile(r"\(#(\d+)\)\s*$")
+
+Run = Callable[..., str]
+
+
+def run(*argv: str, cwd: Path | None = None) -> str:
+    """Run a command and return its standard output."""
+    return subprocess.run(list(argv), check=True, capture_output=True, text=True, cwd=cwd).stdout
+
+
+# --- Mutants -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Mutant:
+    """One mutant of cargo-mutants' `mutants.json` (or `--list --json`)."""
+
+    name: str
+    package: str
+    file: str
+    line: int
+    function: str
+    description: str
+    diff: str = ""
+
+    @classmethod
+    def from_json(cls, entry: Mapping[str, Any]) -> Mutant:
+        match = NAME.match(str(entry["name"]))
+        if match is None:
+            raise ValueError(f"not a mutant name: {entry['name']!r}")
+        function = entry.get("function") or {}
+        return cls(
+            name=str(entry["name"]),
+            package=str(entry.get("package", "")),
+            file=str(entry.get("file") or match["file"]),
+            line=int(entry.get("span", {}).get("start", {}).get("line") or match["line"]),
+            function=str(function.get("function_name", "")),
+            description=match["description"],
+            diff=str(entry.get("diff", "")),
+        )
+
+
+def keys(mutants: Iterable[Mutant]) -> dict[str, str]:
+    """Each mutant's key, by name: its file, function and description, not its line.
+
+    Two mutants alike but for their place (one `==` twice in a function) are
+    told apart by their order in the file, which survives edits elsewhere.
+    """
+    seen: dict[tuple[str, str, str], int] = {}
+    found: dict[str, str] = {}
+    for mutant in sorted(mutants, key=lambda m: (m.file, m.line, m.name)):
+        identity = (mutant.file, mutant.function, mutant.description)
+        occurrence = seen.get(identity, 0)
+        seen[identity] = occurrence + 1
+        text = "\n".join((*identity, str(occurrence)))
+        found[mutant.name] = hashlib.sha256(text.encode()).hexdigest()[:16]
+    return found
+
+
+@dataclass
+class Shard:
+    """What one shard left: its mutants, their outcomes and its exit status."""
+
+    index: int
+    listed: list[Mutant]
+    outcomes: dict[str, str]
+    status: int | None
+
+    @property
+    def reported(self) -> bool:
+        return self.status in REPORTED
+
+    @property
+    def unreached(self) -> list[Mutant]:
+        return [m for m in self.listed if m.name not in self.outcomes]
+
+
+def read_shard(folder: Path, index: int) -> Shard:
+    """A shard's artifact: `status` (its exit status) and `mutants.out/`."""
+    out = folder / "mutants.out"
+    listed_path = out / "mutants.json"
+    listed = (
+        [Mutant.from_json(e) for e in json.loads(listed_path.read_text(encoding="utf-8"))]
+        if listed_path.is_file()
+        else []
+    )
+    outcomes: dict[str, str] = {}
+    for outcome in OUTCOMES:
+        path = out / f"{outcome}.txt"
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    outcomes[line.strip()] = outcome
+    status_path = folder / "status"
+    text = status_path.read_text(encoding="utf-8").strip() if status_path.is_file() else ""
+    return Shard(index, listed, outcomes, int(text) if text.isdigit() else None)
+
+
+# --- Code the Linux test build does not compile --------------------------------
+
+#: The `cfg` names and values true on the nightly's runner (x86_64 Linux, glibc,
+#: the dev profile). Anything else, `test` included, is false.
+LINUX: dict[str, set[str] | None] = {
+    "unix": None,
+    "debug_assertions": None,
+    "target_os": {"linux"},
+    "target_family": {"unix"},
+    "target_arch": {"x86_64"},
+    "target_env": {"gnu"},
+    "target_pointer_width": {"64"},
+    "target_endian": {"little"},
+    "target_has_atomic": {"8", "16", "32", "64", "ptr"},
+    "panic": {"unwind"},
+}
+
+_TOKEN = re.compile(
+    r'\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<string>"[^"]*")|(?P<punct>[(),=]))'
+)
+
+
+def evaluate_cfg(predicate: str, features: set[str]) -> bool:
+    """Whether a `cfg(...)` predicate holds on the runner with `features` on."""
+    tokens: list[str] = []
+    position = 0
+    text = predicate.strip()
+    while position < len(text):
+        match = _TOKEN.match(text, position)
+        if match is None or match.end() == position:
+            raise ValueError(f"cannot read cfg({predicate})")
+        tokens.append(match.group(match.lastgroup or "word"))
+        position = match.end()
+    index = 0
+
+    def expression() -> bool:
+        nonlocal index
+        word = tokens[index]
+        index += 1
+        if word in {"all", "any", "not"} and index < len(tokens) and tokens[index] == "(":
+            index += 1
+            values: list[bool] = []
+            while tokens[index] != ")":
+                values.append(expression())
+                if tokens[index] == ",":
+                    index += 1
+            index += 1
+            if word == "all":
+                return all(values)
+            if word == "any":
+                return any(values)
+            return not values[0]
+        if index < len(tokens) and tokens[index] == "=":
+            value = tokens[index + 1].strip('"')
+            index += 2
+            if word == "feature":
+                return value in features
+            known = LINUX.get(word)
+            return known is not None and value in known
+        return word in LINUX and LINUX[word] is None
+
+    result = expression()
+    if index != len(tokens):
+        raise ValueError(f"cannot read cfg({predicate})")
+    return result
+
+
+def _skip_literal(text: str, i: int) -> int:
+    """The offset after the string, char literal or comment at `i` (or `i`, if none)."""
+    if text.startswith("//", i):
+        end = text.find("\n", i)
+        return len(text) if end < 0 else end
+    if text.startswith("/*", i):
+        depth, j = 0, i
+        while j < len(text):
+            if text.startswith("/*", j):
+                depth, j = depth + 1, j + 2
+            elif text.startswith("*/", j):
+                depth, j = depth - 1, j + 2
+                if depth == 0:
+                    return j
+            else:
+                j += 1
+        return len(text)
+    raw = re.match(r'b?r(#*)"', text[i : i + 260])
+    if raw is not None and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+        closing = '"' + raw.group(1)
+        end = text.find(closing, i + raw.end())
+        return len(text) if end < 0 else end + len(closing)
+    if text[i] == '"':
+        j = i + 1
+        while j < len(text) and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        return j + 1
+    if text[i] == "'":
+        # A char literal ('{', '\n', '\u{7b}'), not a lifetime ('a).
+        literal = re.match(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'])'", text[i : i + 12])
+        if literal is not None:
+            return i + literal.end()
+    return i
+
+
+def _closing(text: str, start: int) -> int:
+    """The offset after the bracket that closes the one at `start`."""
+    depth, i = 0, start
+    while i < len(text):
+        after = _skip_literal(text, i)
+        if after != i:
+            i = after
+            continue
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+#: The words an item starts with whose commas at depth 0 do not end it (`fn f<A, B>`).
+_ITEMS = re.compile(
+    r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:fn|impl|mod|struct|enum|trait|union|const|static|"
+    r"type|unsafe|async|extern|use|let|macro_rules|default)\b"
+)
+
+
+def _item_end(text: str, start: int) -> int:
+    """The end of the item or statement at `start`, its attributes and comments first.
+
+    An item ends at its first `;` or at the `}` closing its first `{`; a field, a
+    variant or a match arm also at a `,`; anything at the `}` of the block around it.
+    """
+    i = start
+    while True:  # Attributes and comments before the item itself.
+        while i < len(text) and text[i].isspace():
+            i += 1
+        after = _skip_literal(text, i)
+        if after != i:
+            i = after
+        elif text.startswith("#[", i) or text.startswith("#![", i):
+            i = _closing(text, text.index("[", i))
+        else:
+            break
+    commas_end = _ITEMS.match(text, i) is None
+    depth = 0
+    while i < len(text):
+        after = _skip_literal(text, i)
+        if after != i:
+            i = after
+            continue
+        char = text[i]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth < 0:
+                return i
+            if depth == 0 and char == "}":
+                return i + 1
+        elif depth == 0 and (char == ";" or (char == "," and commas_end)):
+            return i + 1
+        i += 1
+    return len(text)
+
+
+_CFG = re.compile(r"#(!?)\[\s*cfg\s*\(")
+
+
+def gated_lines(source: str, features: set[str]) -> list[tuple[int, int]]:
+    """The line ranges (1-based, inclusive) under a `cfg` that is false on the runner."""
+    ranges: list[tuple[int, int]] = []
+    for match in _CFG.finditer(source):
+        # Only an attribute at the start of its line: not one in a comment or a string.
+        line_start = source.rfind("\n", 0, match.start()) + 1
+        if source[line_start : match.start()].strip():
+            continue
+        open_paren = match.end() - 1
+        close = _closing(source, open_paren)
+        try:
+            holds = evaluate_cfg(source[open_paren + 1 : close - 1], features)
+        except (ValueError, IndexError):
+            continue
+        if holds:
+            continue
+        if match.group(1):  # #![cfg(...)]: the whole file
+            return [(1, max(len(source.splitlines()), 1))]
+        end = _item_end(source, _closing(source, source.index("[", match.start())))
+        first = source.count("\n", 0, match.start()) + 1
+        ranges.append((first, source.count("\n", 0, max(end - 1, match.start())) + 1))
+    return ranges
+
+
+def default_features(metadata: Mapping[str, Any]) -> dict[str, set[str]]:
+    """Each workspace package's features on by default (`cargo metadata --no-deps`)."""
+    found: dict[str, set[str]] = {}
+    for package in metadata.get("packages", []):
+        table: Mapping[str, list[str]] = package.get("features", {})
+        on: set[str] = set()
+        pending = list(table.get("default", []))
+        while pending:
+            name = pending.pop()
+            if name in on or "/" in name or name.startswith("dep:"):
+                continue
+            on.add(name)
+            pending.extend(table.get(name, []))
+        found[str(package["name"])] = on
+    return found
+
+
+def _gated_in(
+    path: Path, features: set[str], cache: dict[Path, tuple[str, list[tuple[int, int]]]]
+) -> tuple[str, list[tuple[int, int]]]:
+    """A file's text and its gated line ranges, read once."""
+    if path not in cache:
+        source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        cache[path] = (source, gated_lines(source, features))
+    return cache[path]
+
+
+def _module_gated(
+    path: Path, features: set[str], cache: dict[Path, tuple[str, list[tuple[int, int]]]]
+) -> bool:
+    """Whether a `mod` declaration of the file, or of a module around it, is gated.
+
+    cargo-mutants follows every `mod name;` whatever its `cfg`, so the file of a
+    module declared under `#[cfg(windows)]` is mutated, and nothing tests it.
+    """
+    current = path
+    for _ in range(len(path.parts)):
+        if current.name in {"lib.rs", "main.rs"}:
+            return False
+        nested = current.name == "mod.rs"
+        name = current.parent.name if nested else current.stem
+        folder = current.parent.parent if nested else current.parent
+        declaration = re.compile(rf"\bmod\s+(?:r#)?{re.escape(name)}\s*;")
+        candidates = [folder / "mod.rs", folder.with_suffix(".rs"), folder / "lib.rs",
+                      folder / "main.rs"]  # fmt: skip
+        parent = None
+        for candidate in candidates:
+            source, ranges = _gated_in(candidate, features, cache)
+            match = declaration.search(source)
+            if match is None:
+                continue
+            line = source.count("\n", 0, match.start()) + 1
+            if any(start <= line <= end for start, end in ranges):
+                return True
+            parent = candidate
+            break
+        if parent is None:
+            return False
+        current = parent
+    return False
+
+
+def is_gated(
+    mutant: Mutant,
+    root: Path,
+    features: Mapping[str, set[str]],
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]] | None = None,
+) -> bool:
+    """Whether the mutant's line is code the runner's build of its package leaves out:
+    under a false `cfg` in its file, or in a module declared under one."""
+    cache = {} if cache is None else cache
+    on = features.get(mutant.package, set())
+    path = root / mutant.file
+    _, ranges = _gated_in(path, on, cache)
+    if any(start <= mutant.line <= end for start, end in ranges):
+        return True
+    return _module_gated(path, on, cache)
+
+
+# --- Plan ------------------------------------------------------------------------
+
+
+def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> str | None:
+    """The commit the base branch's last reported night tested, from its artifact."""
+    listed = run_gh(
+        "api",
+        f"repos/{repo}/actions/artifacts?name={STATE_ARTIFACT}&per_page=30",
+        "--jq",
+        ".artifacts | map({id, expired, run: .workflow_run.id, "
+        "branch: .workflow_run.head_branch, created: .created_at}) | .[] | @json",
+    )
+    artifacts = [json.loads(line) for line in listed.splitlines() if line.strip()]
+    artifacts = [a for a in artifacts if a["branch"] == branch and not a["expired"]]
+    for artifact in sorted(artifacts, key=lambda a: a["created"], reverse=True):
+        target = destination / str(artifact["run"])
+        run_gh(
+            "run", "download", str(artifact["run"]), "--repo", repo,
+            "--name", STATE_ARTIFACT, "--dir", str(target),
+        )  # fmt: skip
+        state = json.loads((target / STATE_FILE).read_text(encoding="utf-8"))
+        if state.get("schema") == STATE_SCHEMA and re.fullmatch(r"[0-9a-f]{40}", state["sha"]):
+            return str(state["sha"])
+    return None
+
+
+def choose_base(
+    state: str | None, head: str, git: Run, hours: int = FALLBACK_HOURS
+) -> tuple[str | None, str]:
+    """The base commit and why: the last night's, if it is behind `head`; else a day back."""
+    if state is not None:
+        try:
+            git("git", "merge-base", "--is-ancestor", state, head)
+            return state, "the last night's tested commit"
+        except subprocess.CalledProcessError:
+            pass
+    stamp = int(git("git", "show", "-s", "--format=%ct", head).strip())
+    before = git("git", "rev-list", "-1", f"--before={stamp - hours * 3600}", head).strip()
+    reason = "no earlier night's state" if state is None else f"{state[:12]} is not behind the head"
+    return (before or None), f"{reason}: the last commit {hours} h before the head"
+
+
+def shard_count(mutants: int) -> int:
+    if mutants <= 0:
+        return 0
+    return min(MAX_SHARDS, math.ceil(mutants / PER_SHARD))
+
+
+def write_outputs(values: Mapping[str, str]) -> None:
+    target = os.environ.get("GITHUB_OUTPUT")
+    lines = "".join(f"{key}={value}\n" for key, value in values.items())
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(lines)
+    else:
+        sys.stdout.write(lines)
+
+
+def summarise(text: str) -> None:
+    sys.stdout.write(text)
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def plan(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run = run) -> int:
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    head = git("git", "rev-parse", "HEAD").strip()
+    state, note = None, ""
+    if not args.no_state:
+        try:
+            state = last_state(
+                run_gh,
+                os.environ["GITHUB_REPOSITORY"],
+                os.environ.get("BASE_BRANCH", "development"),
+                out / "state",
+            )
+        except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
+            # A night without its base still tests the last day: better than none.
+            note = f" The last night's state could not be read ({type(error).__name__})."
+    base, reason = choose_base(state, head, git)
+    count, shards = 0, 0
+    if base is not None:
+        # -M: a moved file's unchanged lines are not new code.
+        diff = git("git", "diff", "--no-ext-diff", "--no-color", "-M", base, head, "--", "*.rs")
+        (out / "mutants.diff").write_text(diff, encoding="utf-8")
+        if diff.strip():
+            listed = cargo(
+                "cargo", "mutants", "--list", "--json", "--in-diff", str(out / "mutants.diff")
+            )
+            count = len(json.loads(listed or "[]"))
+        shards = shard_count(count)
+    write_outputs(
+        {
+            "base": base or "",
+            "head": head,
+            "count": str(count),
+            "shard-count": str(shards),
+            "shards": json.dumps(list(range(shards))),
+        }
+    )
+    window = f"{base[:12]}..{head[:12]}" if base else f"none..{head[:12]}"
+    each = math.ceil(count / shards) if shards else 0
+    over = (
+        f" More than the {MAX_SHARDS} shards' time boxes reach (about {PER_SHARD} each): "
+        "each tests a random sample of its share."
+        if each > PER_SHARD
+        else ""
+    )
+    summarise(
+        f"## Mutants plan\n\nBase {window} ({reason}).{note} {count} mutants in the changed "
+        f"Rust lines, {shards} shard(s) of about {each}.{over}\n"
+    )
+    return 0
+
+
+# --- Report ----------------------------------------------------------------------
+
+
+@dataclass
+class Group:
+    """The new survivors one pull request (or commit) brought."""
+
+    title: str
+    reference: str
+    mutants: list[Mutant] = field(default_factory=list)
+
+
+def known_keys(run_gh: Run, repo: str) -> set[str]:
+    """The keys every issue labelled `mutants` holds, open or closed."""
+    found: set[str] = set()
+    page = 1
+    while True:
+        text = run_gh(
+            "api",
+            f"repos/{repo}/issues?labels={LABEL}&state=all&per_page=100&page={page}",
+            "--jq",
+            '.[] | .body // "" | @json',
+        )
+        bodies = [json.loads(line) for line in text.splitlines() if line.strip()]
+        for body in bodies:
+            found.update(KEY_MARKER.findall(body))
+        if len(bodies) < 100:
+            return found
+        page += 1
+
+
+def group_by_origin(
+    mutants: Sequence[Mutant], base: str, head: str, repo: str, git: Run, run_gh: Run
+) -> list[Group]:
+    """The survivors grouped by the pull request that last wrote their line."""
+    window = set(git("git", "rev-list", f"{base}..{head}").split())
+    groups: dict[str, Group] = {}
+    pulls: dict[str, tuple[str, str]] = {}
+    for mutant in mutants:
+        blame = git("git", "blame", "--porcelain", "-L", f"{mutant.line},{mutant.line}", head,
+                    "--", mutant.file)  # fmt: skip
+        commit = blame.split(maxsplit=1)[0] if blame else ""
+        if commit not in window:
+            key, origin = "window", ("the night's changes", f"{base[:12]}..{head[:12]}")
+        elif commit in pulls:
+            key, origin = pulls[commit][0], pulls[commit]
+        else:
+            subject = git("git", "show", "-s", "--format=%s", commit).strip()
+            number = SQUASH.search(subject)
+            if number is None:
+                found = run_gh("api", f"repos/{repo}/commits/{commit}/pulls",
+                               "--jq", ".[0].number // empty").strip()  # fmt: skip
+                number_text = found or None
+            else:
+                number_text = number.group(1)
+            title = SQUASH.sub("", subject).strip()
+            origin = (f"#{number_text}", title) if number_text else (commit[:12], title)
+            pulls[commit] = origin
+            key = origin[0]
+        group = groups.setdefault(key, Group(title=origin[1], reference=origin[0]))
+        group.mutants.append(mutant)
+    return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
+
+
+def _row(mutant: Mutant, repo: str, head: str, server: str) -> str:
+    link = f"{server}/{repo}/blob/{head}/{mutant.file}#L{mutant.line}"
+    description = mutant.description.replace("|", "\\|").replace("`", "'")
+    return f"| `{description}` | [{mutant.file}:{mutant.line}]({link}) | `{mutant.package}` |"
+
+
+def render_issue(
+    group: Group, new_keys: Mapping[str, str], context: Mapping[str, str], limit: int = 60000
+) -> tuple[str, str]:
+    """The title and body of the issue for one group's survivors."""
+    count = len(group.mutants)
+    plural = "s" if count != 1 else ""
+    if group.reference.startswith("#"):
+        title = f"Mutation testing: {count} survivor{plural} in {group.reference}'s code"
+        origin = f"{group.reference} ({group.title})"
+    else:
+        title = f"Mutation testing: {count} survivor{plural} in {group.reference}"
+        origin = f"{group.reference} ({group.title})" if group.title else group.reference
+    lines = [
+        f"The nightly's mutation testing ([run]({context['run_url']}), "
+        f"{context['window']}) found {count} mutant{plural} of the code that {origin} "
+        "wrote that the package's tests do not catch: each change below builds, and every "
+        "test of the package still passes.",
+        "",
+        "For each one, either add the test that fails on it, or, if it cannot change "
+        "behaviour (an equivalent mutant), say so here; `#[mutants::skip]` or an "
+        "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out. "
+        "`docs/internal/test-strength.md` has the method.",
+        "",
+        "| Mutant | Line | Package |",
+        "|---|---|---|",
+    ]
+    lines += [_row(m, context["repo"], context["head"], context["server"]) for m in group.mutants]
+    files = sorted({m.file for m in group.mutants})
+    packages = sorted({m.package for m in group.mutants})
+    reproduce = " ".join(f"-p {p}" for p in packages) + " " + " ".join(f"-f {f}" for f in files)
+    lines += [
+        "",
+        "Run them again:",
+        "",
+        "```sh",
+        f"cargo mutants --in-place {reproduce}",
+        "```",
+    ]
+    diffs = [f"```diff\n{m.diff.strip()}\n```" for m in group.mutants if m.diff.strip()]
+    markers = [f"<!-- mutants-key: {new_keys[m.name]} -->" for m in group.mutants]
+    body = "\n".join(lines)
+    tail = "\n\n" + "\n".join(markers) + "\n"
+    if diffs:
+        details = "\n\n<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
+        details += "\n\n</details>"
+        if len(body) + len(details) + len(tail) <= limit:
+            body += details
+    if len(body) + len(tail) > limit:
+        body = body[: limit - len(tail) - 200].rsplit("\n", 1)[0]
+        body += "\n\n(The list is cut short: the run's summary and artifacts hold all of them.)"
+    return title, body + tail
+
+
+def ensure_label(run_gh: Run, repo: str) -> None:
+    try:
+        run_gh("api", f"repos/{repo}/labels/{LABEL}", "--jq", ".name")
+    except subprocess.CalledProcessError:
+        run_gh("api", "-X", "POST", f"repos/{repo}/labels", "-f", f"name={LABEL}",
+               "-f", "color=5319E7", "-f",
+               "description=Surviving mutants the nightly's mutation testing found")  # fmt: skip
+
+
+def file_issue(run_gh: Run, repo: str, title: str, body: str) -> str:
+    return run_gh(
+        "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}",
+        "-f", f"body={body}", "-f", f"labels[]={LABEL}", "--jq", ".html_url",
+    ).strip()  # fmt: skip
+
+
+def merge_groups(groups: list[Group], limit: int) -> list[Group]:
+    """At most `limit` groups: the smallest ones past it fold into one."""
+    if len(groups) <= limit:
+        return groups
+    kept, rest = groups[: limit - 1], groups[limit - 1 :]
+    other = Group(
+        title=", ".join(g.reference for g in rest),
+        reference=f"{len(rest)} more changes",
+        mutants=[m for g in rest for m in g.mutants],
+    )
+    return [*kept, other]
+
+
+def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run) -> int:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
+    root: Path = args.root
+    base, head = args.base, args.head
+    shards = [read_shard(args.shards / f"mutants-shard-{i}", i) for i in range(args.shard_count)]
+    missing = [s.index for s in shards if not s.reported]
+    complete = not missing
+    if complete:
+        (args.state_dir).mkdir(parents=True, exist_ok=True)
+        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "run": run_url}
+        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
+    listed = [m for s in shards for m in s.listed]
+    outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
+    counts = {o: sum(1 for v in outcomes.values() if v == o) for o in OUTCOMES}
+    unreached = [m for s in shards for m in s.unreached]
+    window = f"{base[:12]}..{head[:12]}"
+    lines = [
+        f"## Mutants {window}\n",
+        f"{len(listed)} mutants listed in {args.shard_count} shard(s): "
+        + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
+        + f", {len(unreached)} not reached in the time box.",
+    ]
+    if missing:
+        lines.append(
+            f"\nShard(s) {', '.join(map(str, missing))} did not report: the next night "
+            "tests this window again (its base stays where it was)."
+        )
+    survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
+    if survivors and base:
+        metadata = json.loads(
+            run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=root)
+            if args.metadata is None
+            else args.metadata.read_text(encoding="utf-8")
+        )
+        features = default_features(metadata)
+        cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
+        gated = [m for m in survivors if is_gated(m, root, features, cache)]
+        survivors = [m for m in survivors if m not in gated]
+        all_keys = keys(listed)
+        known = known_keys(run_gh, repo) if args.file_issues or args.known else set()
+        new = [m for m in survivors if all_keys[m.name] not in known]
+        lines.append(
+            f"\n{len(survivors) + len(gated)} survived: {len(gated)} in code the Linux "
+            f"test build leaves out (a `cfg`), {len(survivors) - len(new)} already "
+            f"reported, {len(new)} new."
+        )
+        if new:
+            groups = group_by_origin(new, base, head, repo, git, run_gh)
+            if len(new) > MAX_NEW:
+                groups = [Group(title="more than the night can review", reference=window,
+                                mutants=new)]  # fmt: skip
+                lines.append(
+                    f"\nMore than {MAX_NEW} new survivors: one issue, as a broken run "
+                    "(a suite that stopped running) is likelier than that many gaps."
+                )
+            groups = merge_groups(groups, MAX_ISSUES)
+            context = {"run_url": run_url, "window": window, "repo": repo, "head": head,
+                       "server": server}  # fmt: skip
+            if args.file_issues:
+                ensure_label(run_gh, repo)
+            lines.append("")
+            for group in groups:
+                title, body = render_issue(group, all_keys, context)
+                if args.file_issues:
+                    url = file_issue(run_gh, repo, title, body)
+                    lines.append(f"- [{title}]({url})")
+                else:
+                    lines.append(f"- {title} (not filed: `--file-issues` is off)")
+                    if args.dry_run_dir is not None:
+                        args.dry_run_dir.mkdir(parents=True, exist_ok=True)
+                        name = re.sub(r"[^A-Za-z0-9]+", "-", group.reference).strip("-")
+                        (args.dry_run_dir / f"{name}.md").write_text(
+                            f"# {title}\n\n{body}", "utf-8"
+                        )
+        for mutant in gated:
+            lines.append(f"- left out by a `cfg`: `{mutant.name}`")
+    summarise("\n".join(lines) + "\n")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    planning = commands.add_parser("plan", help="the base, the diff and the shards")
+    planning.add_argument("--out", type=Path, default=Path("mutants-plan"))
+    planning.add_argument("--no-state", action="store_true", help="ignore the last night's state")
+    reporting = commands.add_parser("report", help="merge the shards and file new survivors")
+    reporting.add_argument("--shards", type=Path, required=True, help="the shards' artifacts")
+    reporting.add_argument("--shard-count", type=int, required=True)
+    reporting.add_argument("--base", required=True)
+    reporting.add_argument("--head", required=True)
+    reporting.add_argument("--root", type=Path, default=Path())
+    reporting.add_argument("--state-dir", type=Path, default=Path("mutants-state"))
+    reporting.add_argument("--metadata", type=Path, help="`cargo metadata --no-deps` output")
+    reporting.add_argument("--file-issues", action="store_true")
+    reporting.add_argument("--known", action="store_true", help="read the known keys anyway")
+    reporting.add_argument("--dry-run-dir", type=Path, help="write the issues here, unfiled")
+    args = parser.parse_args(argv)
+    if args.command == "plan":
+        return plan(args)
+    return report(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

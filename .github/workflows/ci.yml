@@ -30,7 +30,8 @@ run-name: >-
 # - The nightly (schedule, and Run workflow with scope `nightly`): everything
 #   above, plus `nightly` (nightly.yml: macOS and Windows, SDK conformance,
 #   coverage, the benchmarks, the vendor-parser oracles, the fuzz targets,
-#   the Elastic sweep, the LSP clients) and the Windows CLI smoke on the
+#   the Elastic sweep, the LSP clients, the mutation testing of the night's
+#   new code) and the Windows CLI smoke on the
 #   release build's wheel. It never gates; a failure opens or updates one
 #   issue labelled `nightly-failure`. Python 3.11-3.15 and the full E2E set
 #   (`python-matrix`) run on release pull requests and the nightly.
@@ -1923,7 +1924,8 @@ jobs:
   # Every nightly job that needs nothing from this run (nightly.yml): the
   # engine tests on macOS and Windows, SDK conformance on three OSes, the
   # Elastic sweep, lsp parity, the LSP clients, coverage, the budgeted
-  # benchmarks, the vendor-parser oracles and the fuzz targets.
+  # benchmarks, the vendor-parser oracles, the fuzz targets and the mutation
+  # testing of the night's new code.
   nightly:
     name: Nightly
     needs: changes
@@ -1932,6 +1934,9 @@ jobs:
       contents: read
       # bench.yml reads the base branch's last result (gh run list, download).
       actions: read
+      # nightly.yml's `mutants-report` files the night's new surviving mutants;
+      # every other job there holds read permissions only.
+      issues: write
     uses: ./.github/workflows/nightly.yml
     with:
       features: ${{ needs.changes.outputs.features }}

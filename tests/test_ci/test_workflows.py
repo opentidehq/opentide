@@ -33,6 +33,9 @@ NIGHTLY = "needs.changes.outputs.mode == 'nightly'"
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
     ("ci.yml", "nightly-report"): {"issues"},
+    # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
+    ("ci.yml", "nightly"): {"issues"},
+    ("nightly.yml", "mutants-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -368,6 +371,43 @@ def test_the_nightly_is_one_workflow() -> None:
     # is missed, so it waits for every nightly job and the gate.
     nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+
+
+def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
+    """Mutants cost runner-hours: never on a pull request or a push, sharded and time-boxed,
+    and survivors never fail the nightly (only a shard's own error does)."""
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+    for path in ALL:
+        if path.name != "nightly.yml":
+            assert "cargo mutants" not in path.read_text(encoding="utf-8"), path.name
+    plan, shards, report = jobs["mutants-plan"], jobs["mutants"], jobs["mutants-report"]
+    assert "nightly_mutants.py plan" in "\n".join(str(s.get("run", "")) for s in plan["steps"])
+    assert plan["permissions"] == {"contents": "read", "actions": "read"}
+    # Sharded by the plan, in parallel but leaving runners, each one time-boxed.
+    assert (
+        shards["strategy"]["matrix"]["shard"]
+        == "${{ fromJSON(needs.mutants-plan.outputs.shards) }}"
+    )
+    assert shards["strategy"]["fail-fast"] is False
+    assert shards["strategy"]["max-parallel"] <= 12
+    script = next(
+        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
+    )
+    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    assert (
+        "--in-diff mutants-plan/mutants.diff" in script and '--shard "${SHARD}/${SHARDS}"' in script
+    )
+    assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    assert shards["permissions"] == {"contents": "read"}
+    # The report runs whatever the shards did, files issues only on development's nights,
+    # and moves the base only from them.
+    assert report["if"] == "always() && needs.mutants-plan.result == 'success'"
+    assert report["needs"] == ["mutants-plan", "mutants"]
+    text = "\n".join(str(s.get("run", "")) for s in report["steps"])
+    assert '"${GITHUB_REF}" == "refs/heads/development"' in text and "--file-issues" in text
+    upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == "mutants-state")
+    assert upload["if"].startswith("github.ref == 'refs/heads/development'")
 
 
 def test_the_fuzz_matrix_holds_every_target() -> None:

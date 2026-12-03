@@ -11,7 +11,8 @@
 #
 # Called from ci.yml, it calls coverage.yml, bench.yml, oracle.yml and
 # engine-fuzz.yml: three levels, within GitHub's limit. The caller's job
-# permissions cap every job here.
+# permissions cap every job here; each job states its own, and only
+# `mutants-report` writes (issues).
 name: Nightly
 
 on:
@@ -434,3 +435,186 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/engine-fuzz.yml
+
+  # Mutation testing of the night's new code (scripts/ci/nightly_mutants.py,
+  # docs/internal/test-strength.md, "Every night"): cargo-mutants on the Rust
+  # lines that changed since the commit the last night tested (its
+  # `mutants-state` artifact; without one, a day back), never the whole
+  # workspace. The plan lists the mutants and splits them into shards of about
+  # 150; each shard runs them time-boxed; the report files one issue per pull
+  # request whose new code has survivors no issue holds yet. Survivors never
+  # fail the nightly: a shard's or the report's own error does.
+  mutants-plan:
+    name: Mutants plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the last night's mutants-state artifact (gh api, gh run download)
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      count: ${{ steps.plan.outputs.count }}
+      shard-count: ${{ steps.plan.outputs.shard-count }}
+      shards: ${{ steps.plan.outputs.shards }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: development
+      # `cargo mutants --list` reads the manifests only (`cargo metadata`):
+      # the runner's stable cargo, not the pinned toolchain.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - name: The base, the diff and the shards
+        id: plan
+        run: python3 scripts/ci/nightly_mutants.py plan --out mutants-plan
+      - name: Upload the diff
+        if: steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-plan
+          path: mutants-plan/mutants.diff
+          retention-days: 14
+
+  # One shard of the night's mutants, in a time box: `timeout` interrupts
+  # cargo-mutants after MUTANTS_MINUTES, which keeps what it tested (the
+  # report counts the rest as not reached). `--shuffle` makes those a sample,
+  # not the end of the list. No compiler cache: `cap_lints` (.cargo/mutants.toml)
+  # changes RUSTFLAGS, so no family's copy would serve, and a family of its own
+  # would crowd the gate's out of the 10 GB; incremental builds, the default,
+  # make each mutant's rebuild small. No `-Dwarnings` either: a mutant that
+  # leaves a variable unused is not unviable.
+  mutants:
+    name: Mutants (shard ${{ matrix.shard }})
+    needs: mutants-plan
+    if: needs.mutants-plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    # The time box, the build and the baseline before it, the upload after.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # Runners for the rest of the nightly while the shards run.
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.mutants-plan.outputs.shards) }}
+    env:
+      RUSTFLAGS: "-Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+      INSTA_UPDATE: "no"
+      OPENTIDE_PYTHON: python
+      # The binding's PyO3 configuration, as the gate's `build` sets it.
+      PYO3_PYTHON: /usr/bin/python3
+      # Twice the cores: many tests wait on the processes they start (`build`'s).
+      NEXTEST_TEST_THREADS: "8"
+      MUTANTS_MINUTES: "100"
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ needs.mutants-plan.outputs.shard-count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.mutants-plan.outputs.head }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: cargo-nextest@0.9.148,cargo-mutants@27.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutants-plan
+          path: mutants-plan
+      # 0: all caught; 2: some missed; 3: some timed out; 124: the time box
+      # interrupted it; 137: it was killed ten minutes after that. Anything
+      # else (a build or baseline failure, a usage error) fails the shard.
+      - name: The shard's mutants, time-boxed
+        run: |
+          mkdir -p mutants-shard
+          status=0
+          timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
+            cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
+              --shard "${SHARD}/${SHARDS}" --shuffle --timeout-multiplier 3 \
+              --output mutants-shard || status=$?
+          echo "${status}" > mutants-shard/status
+          case "${status}" in
+            0 | 2 | 3) ;;
+            124 | 137) echo "::notice::The ${MUTANTS_MINUTES}-minute time box ended the shard: the report counts the mutants it did not reach." ;;
+            *) echo "::error::cargo mutants exited ${status}"; exit 1 ;;
+          esac
+      - name: Upload the outcomes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: |
+            mutants-shard/status
+            mutants-shard/mutants.out/*.txt
+            mutants-shard/mutants.out/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The shards' outcomes merged; on development, one issue per pull request
+  # whose new code has survivors that no issue labelled `mutants` holds (open
+  # or closed: closing one as equivalent keeps it closed). The next night's
+  # base, `mutants-state`, only when every shard reported: a shard that failed
+  # leaves the base where it was, so its mutants come back the next night.
+  mutants-report:
+    name: Mutants report
+    needs: [mutants-plan, mutants]
+    if: always() && needs.mutants-plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write # an issue per pull request with new survivors
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ needs.mutants-plan.outputs.base }}
+      HEAD_SHA: ${{ needs.mutants-plan.outputs.head }}
+      SHARDS: ${{ needs.mutants-plan.outputs.shard-count }}
+      # `cargo metadata --no-deps` (the packages' default features).
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # git blame: the pull request that wrote each survivor's line.
+          fetch-depth: 0
+          ref: ${{ needs.mutants-plan.outputs.head }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.mutants-plan.outputs.count != '0'
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: Merge the shards and file the new survivors
+        run: |
+          args=()
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            args+=(--file-issues)
+          fi
+          python3 scripts/ci/nightly_mutants.py report --shards shards --shard-count "${SHARDS}" \
+            --base "${BASE}" --head "${HEAD_SHA}" --state-dir mutants-state "${args[@]}"
+      # Only development's nights move its base: a Run workflow on another
+      # branch tests and reports, and files nothing.
+      - name: Upload the next night's base
+        if: github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-state
+          path: mutants-state/state.json
+          retention-days: 30
