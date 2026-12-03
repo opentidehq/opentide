@@ -849,6 +849,33 @@ mod tests {
     }
 
     #[test]
+    fn match_windows_on_each_side_of_their_bounds_and_an_empty_group_by() {
+        // #1614: a tumbling window is at most 72h (4320 minutes), any other
+        // at most 14d (20160 minutes); each bound is in, a minute more is out.
+        let window = |text: &str| {
+            let block = yaml(text);
+            codes(&match_findings(block.node()))
+        };
+        let out = [("yaral_match_window", "match.window".to_owned())];
+        for (text, findings) in [
+            ("group_by: [$u]\nwindow: 3h\ntype: tumbling\n", &[][..]),
+            ("group_by: [$u]\nwindow: 72h\ntype: tumbling\n", &[]),
+            ("group_by: [$u]\nwindow: 4321m\ntype: tumbling\n", &out),
+            ("group_by: [$u]\nwindow: 2d\n", &[]),
+            ("group_by: [$u]\nwindow: 14d\n", &[]),
+            ("group_by: [$u]\nwindow: 20161m\n", &out),
+        ] {
+            assert_eq!(window(text), findings, "{text}");
+        }
+        // An empty group_by groups by nothing.
+        let empty = yaml("group_by: []\nwindow: 1h\n");
+        assert_eq!(
+            codes(&match_findings(empty.node())),
+            [("yaral_match_shape", "match.group_by".to_owned())]
+        );
+    }
+
+    #[test]
     fn match_shapes() {
         let ok = yaml("group_by: [$user, $ip]\nwindow: 30m\n");
         assert!(match_findings(ok.node()).is_empty());
