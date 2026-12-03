@@ -1000,13 +1000,19 @@ mod lint {
         let fs = workspace();
         fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
         fs.write("/ws/objects/rules/b.yaml", rule(U2, "A"));
-        // #1614: run from `objects/rules`, `--file b.yaml` names the file
-        // there, as well as under the workspace.
+        // Another `b.yaml`, which a bare name would also match.
+        fs.write(
+            "/ws/objects/threats/b.yaml",
+            "name: T\nmetadata:\n  uuid: 33333333-3333-4333-8333-333333333333\n  schema: threat::1.0\n  author: me\n  organisation: us\n",
+        );
+        // #1614: run from `objects/rules`, `--file ./b.yaml` is a path (not a
+        // bare name, which any folder's `b.yaml` would match): it names the
+        // file there, from the working directory, not from the workspace.
         let report = run(
             &fs,
             &LintConfig::default(),
             &LintOptions {
-                files: vec!["b.yaml".to_owned()],
+                files: vec!["./b.yaml".to_owned()],
                 cwd: PathBuf::from("/ws/objects/rules"),
                 ..options()
             },
@@ -1017,6 +1023,7 @@ mod lint {
             codes(&report),
             [("filename_mismatch", "objects/rules/b.yaml")]
         );
+        assert_eq!(report.summary.unwrap().files, 1);
     }
 
     #[test]

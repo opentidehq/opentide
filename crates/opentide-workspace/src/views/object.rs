@@ -731,6 +731,13 @@ mod tests {
         assert_eq!(view.tlp_meaning, "Eyes only");
         let titles: Vec<&str> = view.sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Overview", "Metadata", "Platforms"]);
+        // #1614: the header's keys are not shown again in the metadata section.
+        let metadata: Vec<&str> = view.sections[1]
+            .rows
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect();
+        assert_eq!(metadata, ["metadata.author"]);
         let overview = &view.sections[0].rows;
         assert_eq!(overview[0].title, "Severity");
         assert!(overview[0].severity);

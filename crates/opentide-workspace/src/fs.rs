@@ -1013,6 +1013,25 @@ mod tests {
         assert_eq!(names, ["rule.yaml"]);
     }
 
+    /// #1614: the temporary file is made in the target's folder, so the
+    /// rename that replaces the target never crosses filesystems: a target
+    /// on `/dev/shm` (tmpfs), away from the working directory's disk, is
+    /// written. (Where there is no `/dev/shm` there is nothing to show.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_atomic_write_stays_in_the_targets_folder() {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir_in(shm).unwrap();
+        let path = dir.path().join("r.yaml");
+        write_atomically(&path, b"new").unwrap();
+        write_atomically(&path, b"newer").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn an_atomic_write_replaces_the_file_with_a_new_one() {
         let dir = tempfile::tempdir().unwrap();
