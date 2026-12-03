@@ -1432,6 +1432,21 @@ fn a_log_source_without_legacy_keys_reads() {
     let source: VisibilityLogSource =
         read_model("name = \"Windows Security\"\ndescription = \"d\"\nsystem = \"sentinel\"\n");
     assert_eq!(source.name, "Windows Security");
+    assert_eq!(source.columns, None);
+    // #1614: columns of the system's types are kept; another type is refused.
+    let text = "name = \"Web\"\ndescription = \"d\"\nsystem = \"splunk\"\n\
+                [columns.status]\ntype = \"number\"\n";
+    let source: VisibilityLogSource = read_model(text);
+    let columns: Vec<(&str, &str)> = source
+        .columns
+        .iter()
+        .flatten()
+        .map(|(name, column)| (name.as_str(), column.r#type.as_str()))
+        .collect();
+    assert_eq!(columns, [("status", "number")]);
+    let (value, errors) = model_of::<VisibilityLogSource>(&text.replace("number", "long"));
+    assert!(value.is_none());
+    assert_eq!(errors.len(), 1, "{errors:?}");
     let (value, errors) = model_of::<VisibilityLogSource>(
         "name = \"n\"\ndescription = \"d\"\nsystem = \"s\"\ntables = [\"T\"]\n",
     );
