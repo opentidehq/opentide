@@ -118,6 +118,36 @@ mod tests {
     }
 
     #[test]
+    fn each_character_with_a_short_escape_takes_it() {
+        // #1614: YAML's one-letter escapes, not the `\xNN` or `\uNNNN` form
+        // the range arms would write (which would read back the same).
+        for (ch, escape) in [
+            ('\0', "\\0"),
+            ('\u{7}', "\\a"),
+            ('\u{8}', "\\b"),
+            ('\t', "\\t"),
+            ('\n', "\\n"),
+            ('\u{b}', "\\v"),
+            ('\u{c}', "\\f"),
+            ('\r', "\\r"),
+            ('\u{1b}', "\\e"),
+            ('\u{85}', "\\N"),
+            ('\u{2028}', "\\L"),
+            ('\u{2029}', "\\P"),
+            ('\u{1}', "\\x01"),
+            ('\u{9f}', "\\x9F"),
+            ('\u{feff}', "\\uFEFF"),
+        ] {
+            assert_eq!(
+                double_quoted(&ch.to_string()),
+                format!("\"{escape}\""),
+                "{:04X}",
+                u32::from(ch)
+            );
+        }
+    }
+
+    #[test]
     fn floats_read_back_equal() {
         let floats = [0.5, 1e16, 1.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, 1e-7];
         let yaml = to_yaml(&floats).unwrap();

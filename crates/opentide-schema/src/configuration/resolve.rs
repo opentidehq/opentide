@@ -598,4 +598,61 @@ mod tests {
             Err(ResolveError::Parse { line: Some(1), .. })
         ));
     }
+
+    #[test]
+    fn the_bundled_folder_names_each_folder_once() {
+        // #1614: every bundled platform file sits in one folder.
+        assert_eq!(Folder::bundled().folders, ["platforms"]);
+    }
+
+    #[test]
+    fn a_folder_reads_only_its_own_toml_files() {
+        // #1614: a file of another type, and one in a folder below, are not
+        // read (neither would parse).
+        let workspace = folder(
+            &[
+                ("platforms/splunk.toml", "[platform]\nenabled = true\n"),
+                ("platforms/notes.md", "x = = 1\n"),
+                ("platforms/old/splunk.toml", "x = = 1\n"),
+            ],
+            &["platforms"],
+        );
+        let resolved = resolve(&Instance {
+            workspace: Some(&workspace),
+            ..Instance::default()
+        })
+        .unwrap();
+        let json = resolved.to_json();
+        assert_eq!(json["platforms"]["splunk"]["platform"]["enabled"], true);
+        assert!(json["platforms"].get("notes").is_none());
+        assert!(json["platforms"].get("old").is_none());
+    }
+
+    #[test]
+    fn each_error_carries_its_message() {
+        // #1614
+        let resolve_in = |workspace: &Folder| {
+            resolve(&Instance {
+                workspace: Some(workspace),
+                ..Instance::default()
+            })
+            .unwrap_err()
+        };
+        let retired = resolve_in(&folder(&[("global.toml", "")], &[]));
+        assert_eq!(
+            retired.message(),
+            "global.toml is not read by opentide: workspace paths and artifact names are set \
+             in paths.toml."
+        );
+        assert_eq!(
+            ResolveError::Proxy("set it here".to_owned()).message(),
+            "set it here"
+        );
+        let broken = resolve_in(&folder(&[("paths.toml", "x = = 1\n")], &[]));
+        let ResolveError::Parse { message, .. } = &broken else {
+            panic!("{broken:?}");
+        };
+        assert!(!message.is_empty());
+        assert_eq!(broken.message(), message);
+    }
 }

@@ -355,4 +355,24 @@ mod tests {
         let node = parse(text).unwrap();
         assert_eq!(node.node().get("😀").unwrap().start().column(), 7);
     }
+
+    #[test]
+    fn arrays_and_inline_tables_nest_in_values() {
+        // #1614: values three levels down, through arrays, inline tables and
+        // arrays of tables.
+        let tree = parse(
+            "x = [[1, [2]]]\ny = {a = {b = {c = 1}}}\nz = [{a = [{b = 2}]}]\n\
+             [[t]]\n[[t.u]]\nv = [[3]]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::configuration::merge::to_json(tree.node()),
+            serde_json::json!({
+                "x": [[1, [2]]],
+                "y": {"a": {"b": {"c": 1}}},
+                "z": [{"a": [{"b": 2}]}],
+                "t": [{"u": [{"v": [[3]]}]}],
+            })
+        );
+    }
 }

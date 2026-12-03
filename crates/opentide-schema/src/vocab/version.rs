@@ -144,7 +144,10 @@ mod tests {
         assert_eq!(" 1 . 10 ".parse::<Version>().unwrap(), Version::new(1, 10));
         assert!(Version::new(1, 10) > Version::new(1, 9));
         assert!(Version::new(2, 0) > Version::new(1, 99));
-        for bad in ["", "x", "1.", ".1", "1.2.3", "-1.0", "1.a"] {
+        // #1614: a sign is not a digit, though `u32` would read `+1`.
+        for bad in [
+            "", "x", "1.", ".1", "1.2.3", "-1.0", "1.a", "+1.0", "1.+2", "+3",
+        ] {
             assert!(bad.parse::<Version>().is_err(), "{bad}");
         }
         assert_eq!(Version::new(1, 0).to_string(), "1.0");

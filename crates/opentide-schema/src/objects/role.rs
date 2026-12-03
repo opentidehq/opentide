@@ -131,4 +131,57 @@ mod tests {
             None
         );
     }
+
+    /// A schema whose `leaf` sits `wraps` levels down, each level a `kind`:
+    /// a `$ref` to a definition, an `anyOf` or `oneOf` option, `items`, or a
+    /// property `p`.
+    fn nested(kind: &str, wraps: usize, leaf: Value) -> Value {
+        let mut defs = serde_json::Map::new();
+        let mut schema = leaf;
+        for level in (0..wraps).rev() {
+            schema = match kind {
+                "$ref" => {
+                    defs.insert(format!("d{level}"), schema);
+                    serde_json::json!({"$ref": format!("#/$defs/d{level}")})
+                }
+                "anyOf" | "oneOf" => serde_json::json!({ kind: [{"type": "null"}, schema] }),
+                "items" => serde_json::json!({"items": schema}),
+                _ => serde_json::json!({"properties": {"p": schema}}),
+            };
+        }
+        if let Value::Object(map) = &mut schema {
+            map.insert("$defs".to_owned(), Value::Object(defs));
+        }
+        schema
+    }
+
+    #[test]
+    fn a_role_prints_as_its_name() {
+        // #1614
+        assert_eq!(FieldRole::Techniques.to_string(), "techniques");
+        assert_eq!(format!("[{}]", FieldRole::Actors), "[actors]");
+    }
+
+    #[test]
+    fn fields_with_roles_follows_32_levels_down_each_way() {
+        // #1614: each way down is one level, and the 32nd is the last read.
+        let leaf = || serde_json::json!({"properties": {"x": {"tide.field.role": "actors"}}});
+        for kind in ["$ref", "anyOf", "oneOf", "items", "properties"] {
+            let path: Vec<String> = if kind == "properties" {
+                std::iter::repeat_n("p".to_owned(), 32)
+                    .chain(["x".to_owned()])
+                    .collect()
+            } else {
+                vec!["x".to_owned()]
+            };
+            assert_eq!(
+                fields_with_roles(&nested(kind, 32, leaf())),
+                [(path, FieldRole::Actors)],
+                "{kind}"
+            );
+            assert_eq!(fields_with_roles(&nested(kind, 33, leaf())), [], "{kind}");
+        }
+        let cycle = serde_json::json!({"$ref": "#/$defs/d", "$defs": {"d": {"$ref": "#/$defs/d"}}});
+        assert_eq!(fields_with_roles(&cycle), []);
+    }
 }

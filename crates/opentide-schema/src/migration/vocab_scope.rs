@@ -787,4 +787,96 @@ objective:
         assert_eq!(changes, 1);
         assert_eq!(updated, text.replace("- Windows", "- OS::Windows"));
     }
+
+    #[test]
+    fn each_status_has_its_report_name() {
+        // #1614: the names the migration report prints.
+        for (status, name) in [
+            (Status::Scoped, "scoped"),
+            (Status::Rescoped, "rescoped"),
+            (Status::Prefixed, "prefixed"),
+            (Status::Ambiguous, "ambiguous"),
+            (Status::InvalidStage, "invalid_stage"),
+            (Status::Unknown, "unknown"),
+        ] {
+            assert_eq!(status.as_str(), name);
+        }
+    }
+
+    #[test]
+    fn resolved_takes_a_resolving_status_and_a_value() {
+        // #1614: both halves: a status that resolves with no value, and a
+        // value under a status that leaves it for a person, are not resolved.
+        let outcome = |status: Status, resolved: Option<&str>| Outcome {
+            authored: "Process".to_owned(),
+            status,
+            resolved: resolved.map(str::to_owned),
+            candidates: Vec::new(),
+        };
+        for status in [Status::Scoped, Status::Rescoped, Status::Prefixed] {
+            assert!(
+                outcome(status, Some("Host::Process")).is_resolved(),
+                "{status:?}"
+            );
+            assert!(!outcome(status, None).is_resolved(), "{status:?}");
+        }
+        for status in [Status::Ambiguous, Status::InvalidStage, Status::Unknown] {
+            assert!(
+                !outcome(status, Some("Host::Process")).is_resolved(),
+                "{status:?}"
+            );
+        }
+        assert!(!index().resolve("Account").is_resolved());
+        assert!(index().resolve("Process").is_resolved());
+    }
+
+    #[test]
+    fn a_vocabulary_without_stages_is_not_staged() {
+        // #1614
+        let vocabulary = Vocabulary::from_file(
+            "signal.entities.vocab.toml",
+            r#"
+name = "Entities"
+field = "signal.entities"
+description = "d"
+key = "name"
+
+[[keys]]
+version = "1.0"
+name = "Process"
+"#,
+        )
+        .unwrap();
+        assert!(!ScopeIndex::new(&vocabulary).is_staged());
+    }
+
+    /// A document whose `objective` is a list of lists: no segment of the
+    /// field's path but `*` crosses a list.
+    const LISTS: &str = "objective:\n  - - entities: [Process]\n";
+
+    #[test]
+    fn only_a_wildcard_segment_reads_into_a_list() {
+        // #1614: `objective` is a list where the path expects the `signals`
+        // key, so nothing is found there.
+        let document = node::load(LISTS).unwrap();
+        assert!(scalars(&document, SCOPED_FIELDS[0].path).is_empty());
+        let mapping = BTreeMap::from([("Process".to_owned(), "Host::Process".to_owned())]);
+        assert_eq!(
+            rewrite(&document, &plan_of(&mapping)),
+            (LISTS.to_owned(), 0)
+        );
+    }
+
+    #[test]
+    fn verify_strips_a_list_only_at_a_wildcard_segment() {
+        // #1614: a value off the field's path, under a list where the path
+        // names a key, is outside the plan: changing it is refused.
+        let document = node::load(LISTS).unwrap();
+        let mapping = BTreeMap::from([("Process".to_owned(), "Host::Process".to_owned())]);
+        let altered = LISTS.replace("Process", "Account");
+        assert_eq!(
+            verify(&document, &altered, &plan_of(&mapping)).as_deref(),
+            Some("rewrite altered a value outside the migration plan")
+        );
+    }
 }

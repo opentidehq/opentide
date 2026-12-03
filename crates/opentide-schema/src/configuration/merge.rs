@@ -255,4 +255,15 @@ mod tests {
             serde_json::json!({"a": "inf", "b": "-inf", "c": "nan", "d": "1979-05-27T07:32:00Z"})
         );
     }
+
+    #[test]
+    fn get_reads_a_key_of_a_table() {
+        // #1614
+        let document = parse("a = 1\n[t]\nx = \"y\"\n").unwrap();
+        let table = get(document.node(), "t").unwrap();
+        assert_eq!(to_json(table), serde_json::json!({"x": "y"}));
+        assert_eq!(get(table, "x").and_then(|node| node.as_str()), Some("y"));
+        assert!(get(document.node(), "b").is_none());
+        assert!(get(get(document.node(), "a").unwrap(), "a").is_none());
+    }
 }

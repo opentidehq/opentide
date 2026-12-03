@@ -200,4 +200,46 @@ mod tests {
         );
         assert!(newest_model_schema("lunch").is_none());
     }
+
+    /// A schema whose `leaf` sits `wraps` levels down, each level a `kind`:
+    /// a `$ref` to a definition, an `anyOf` or `oneOf` option, `items`, or a
+    /// property `p`.
+    fn nested(kind: &str, wraps: usize, leaf: Value) -> Value {
+        let mut defs = serde_json::Map::new();
+        let mut schema = leaf;
+        for level in (0..wraps).rev() {
+            schema = match kind {
+                "$ref" => {
+                    defs.insert(format!("d{level}"), schema);
+                    serde_json::json!({"$ref": format!("#/$defs/d{level}")})
+                }
+                "anyOf" | "oneOf" => serde_json::json!({ kind: [{"type": "null"}, schema] }),
+                "items" => serde_json::json!({"items": schema}),
+                _ => serde_json::json!({"properties": {"p": schema}}),
+            };
+        }
+        if let Value::Object(map) = &mut schema {
+            map.insert("$defs".to_owned(), Value::Object(defs));
+        }
+        schema
+    }
+
+    #[test]
+    fn find_property_follows_16_levels_of_ref_any_of_one_of_and_items() {
+        // #1614: each way down is one level, and the 16th is the last read.
+        let leaf = || serde_json::json!({"properties": {"x": {"const": 1}}});
+        for kind in ["$ref", "anyOf", "oneOf", "items"] {
+            let found = nested(kind, 16, leaf());
+            assert_eq!(
+                find_property(&found, &found, "x", 0),
+                Some(&serde_json::json!({"const": 1})),
+                "{kind}"
+            );
+            let deep = nested(kind, 17, leaf());
+            assert_eq!(find_property(&deep, &deep, "x", 0), None, "{kind}");
+        }
+        // A `$ref` to itself ends at the bound.
+        let cycle = serde_json::json!({"$ref": "#/$defs/d", "$defs": {"d": {"$ref": "#/$defs/d"}}});
+        assert_eq!(find_property(&cycle, &cycle, "x", 0), None);
+    }
 }

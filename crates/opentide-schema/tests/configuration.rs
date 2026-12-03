@@ -1145,3 +1145,413 @@ fn credentials_never_print_in_a_debug_output() {
         assert!(shown.contains("ssl") || shown.contains("name"), "{shown}");
     }
 }
+
+#[test]
+fn each_platform_file_is_read_by_its_own_model() {
+    // #1614: a tenant with an empty setup misses its own platform's keys;
+    // a file of no built-in platform takes any setup.
+    for (platform, missing) in [
+        (
+            "sentinel",
+            &[
+                "resource_group",
+                "workspace_name",
+                "workspace_id",
+                "azure_tenant_id",
+                "azure_subscription_id",
+                "azure_client_id",
+            ][..],
+        ),
+        ("microsoft_defender", &["tenant_id", "client_id"]),
+        ("splunk", &["url", "port", "app"]),
+        ("sentinel_one", &["url", "account_id", "api_token"]),
+        (
+            "crowdstrike",
+            &["api", "client_id", "client_secret", "customer_id"],
+        ),
+        ("harfanglab", &["url", "api_token", "source_id"]),
+        ("carbon_black_cloud", &["url", "org_key", "token"]),
+        ("elastic", &["url", "elasticsearch_url", "api_key"]),
+        ("sysdig", &["url", "api_token"]),
+        ("bitdefender", &["url", "api_key"]),
+        ("graylog", &["url", "token"]),
+        ("exabeam", &["region", "client_id", "client_secret"]),
+        ("google_secops", &["project", "location", "instance"]),
+        ("datadog", &["api_key", "app_key"]),
+        ("mine", &[]),
+    ] {
+        let issues = checks::buffer_issues(
+            &format!("/w/.opentide/configurations/platforms/{platform}.toml"),
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\n",
+            &checks::BufferContext::default(),
+        );
+        let found: Vec<(&str, String)> = issues
+            .iter()
+            .map(|issue| (issue.code.as_str(), issue.field_path.join(".")))
+            .collect();
+        let expected: Vec<(&str, String)> = missing
+            .iter()
+            .map(|key| ("missing_field", format!("tenants.0.setup.{key}")))
+            .collect();
+        assert_eq!(found, expected, "{platform}");
+    }
+}
+
+#[test]
+fn a_file_key_reads_the_folder_it_sits_in() {
+    // #1614: the folder is the part before the name, after `.` and empty
+    // parts are dropped.
+    for (path, key) in [
+        ("sharing/deployment.toml", None),
+        (
+            "/w/.opentide/configurations/sharing/./deployment.toml",
+            None,
+        ),
+        ("sharing//deployment.toml", None),
+        ("platforms//splunk.toml", Some("platforms/splunk.toml")),
+        ("platforms/./splunk.toml", Some("platforms/splunk.toml")),
+        ("./deployment.toml", Some("deployment.toml")),
+        ("x/sharing/y/deployment.toml", Some("deployment.toml")),
+    ] {
+        assert_eq!(checks::file_key(path).as_deref(), key, "{path}");
+    }
+}
+
+#[test]
+fn the_bundled_statuses_are_the_bundled_deployment_toml_s() {
+    // #1614
+    assert_eq!(
+        checks::bundled_status_names(),
+        [
+            "DESIGN",
+            "DEVELOPMENT",
+            "IMPROVING",
+            "STAGING",
+            "ACCEPTANCE",
+            "PRODUCTION",
+            "DISABLED",
+            "REMOVED"
+        ]
+    );
+}
+
+#[test]
+fn a_configurations_folder_is_found_in_a_windows_or_unc_path_only_when_absolute() {
+    // #1614: a drive letter, a leading `/` and a UNC `//` each make a path
+    // absolute; a relative path has no folder.
+    let pair = |head: &str, relative: &str| Some((head.to_owned(), relative.to_owned()));
+    for (path, found) in [
+        (
+            "C:\\w\\.opentide\\configurations\\deployment.toml",
+            pair("C:/w/.opentide/configurations", "deployment.toml"),
+        ),
+        (
+            "c:/w/.opentide/configurations/platforms/splunk.toml",
+            pair("c:/w/.opentide/configurations", "platforms/splunk.toml"),
+        ),
+        (
+            "\\\\server\\share\\.opentide\\configurations\\paths.toml",
+            pair("//server/share/.opentide/configurations", "paths.toml"),
+        ),
+        (
+            "/w/.opentide/configurations/paths.toml",
+            pair("/w/.opentide/configurations", "paths.toml"),
+        ),
+        ("w/.opentide/configurations/paths.toml", None),
+        ("ww/.opentide/configurations/paths.toml", None),
+    ] {
+        assert_eq!(checks::configurations_directory(path), found, "{path}");
+    }
+}
+
+#[test]
+fn an_empty_visibility_table_is_skipped_and_no_other() {
+    // #1614: `[visibility]` left empty checks nothing; an empty
+    // `[deployment]` still misses its required keys.
+    let resolved = config_toml::parse("[visibility]\n").unwrap();
+    assert_eq!(checks::workspace_issues(resolved.node()), []);
+    let resolved = config_toml::parse("[deployment]\n").unwrap();
+    let issues = checks::workspace_issues(resolved.node());
+    assert!(!issues.is_empty());
+    for issue in &issues {
+        assert_eq!(issue.code, "missing_field", "{issue:?}");
+        assert!(issue.message.starts_with("deployment.toml."), "{issue:?}");
+        assert_eq!(issue.file_path, None, "{issue:?}");
+    }
+}
+
+/// `merge_sharing` over one `sharing.toml` layer, with the bundled statuses
+/// and tlp names.
+fn sharing_of(text: &str) -> opentide_schema::configuration::sharing::Sharing {
+    let layer = config_toml::parse(text).unwrap();
+    opentide_schema::configuration::sharing::merge_sharing(
+        &[layer.node()],
+        &checks::bundled_status_names(),
+        &bundled::tlp_names(),
+    )
+}
+
+const MISP: &str = "[[misp]]\nname = \"a\"\nurl = \"https://a\"\napi_key = \"${MISP_KEY}\"\n\
+                    max_tlp = \"red\"\n";
+
+#[test]
+fn a_block_with_warnings_only_is_kept() {
+    // #1614: a valid block is kept; a warning (a literal api_key, an unknown
+    // connector beside it) drops nothing; an error anywhere drops every block.
+    let summary = |text: &str| {
+        let sharing = sharing_of(text);
+        let blocks: Vec<String> = sharing
+            .blocks
+            .iter()
+            .map(|block| block.name.clone())
+            .collect();
+        let codes: Vec<(String, &'static str)> = sharing
+            .issues
+            .iter()
+            .map(|issue| (issue.code.to_owned(), issue.severity.as_str()))
+            .collect();
+        (blocks, codes)
+    };
+    assert_eq!(summary(MISP), (vec!["a".to_owned()], vec![]));
+    assert_eq!(
+        summary(&MISP.replace("${MISP_KEY}", "literal")),
+        (
+            vec!["a".to_owned()],
+            vec![("api_key_literal".to_owned(), "warning")]
+        )
+    );
+    assert_eq!(
+        summary(&format!("{MISP}[[other]]\nname = \"b\"\n")),
+        (
+            vec!["a".to_owned()],
+            vec![("unknown_connector".to_owned(), "warning")]
+        )
+    );
+    let (blocks, codes) = summary(&format!("{MISP}[[misp]]\nname = \"c\"\n"));
+    assert_eq!(blocks, Vec::<String>::new());
+    assert!(
+        codes.iter().any(|(_, severity)| *severity == "error"),
+        "{codes:?}"
+    );
+}
+
+#[test]
+fn a_duplicate_name_lists_each_block_that_uses_it() {
+    // #1614: both findings of a name used twice in one layer carry the two
+    // blocks' places, (layer, index).
+    let sharing = sharing_of(&format!("{MISP}{MISP}"));
+    let duplicates: Vec<_> = sharing
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "duplicate_name")
+        .collect();
+    assert_eq!(duplicates.len(), 2, "{:?}", sharing.issues);
+    for issue in duplicates {
+        assert_eq!(issue.occurrences, [(0, 0), (0, 1)]);
+    }
+}
+
+/// The model `T` read from TOML `text`, and its errors.
+fn model_of<T: opentide_schema::FromNode>(
+    text: &str,
+) -> (Option<T>, Vec<opentide_schema::SchemaError>) {
+    let document = config_toml::parse(text).unwrap();
+    let mut cx = opentide_schema::from_node::Context::new();
+    let value = T::from_node(document.node(), &mut cx);
+    (value, cx.into_errors())
+}
+
+/// The model `T` of a `text` it must read without an error.
+fn read_model<T: opentide_schema::FromNode>(text: &str) -> T {
+    let (value, errors) = model_of::<T>(text);
+    assert_eq!(errors, [], "{text}");
+    value.unwrap()
+}
+
+#[test]
+fn the_models_defaults_are_their_documented_values() {
+    // #1614: the defaults a file that leaves the key out gets.
+    use opentide_schema::configuration::models::{
+        CveSettings, ElasticSetup, IndexSettings, MispIntegration, ObjectFamily, SplunkSetup,
+    };
+    let cve: CveSettings = read_model("");
+    assert_eq!(cve.base_url, "https://vulnerability.circl.lu");
+    assert!(cve.retrieve_details);
+    let index: IndexSettings = read_model("");
+    assert!(index.relation_counts);
+    let misp: MispIntegration = read_model(
+        "name = \"a\"\nurl = \"https://a\"\napi_key = \"${MISP_KEY}\"\nmax_tlp = \"red\"\n",
+    );
+    assert_eq!(
+        misp.object_types,
+        [
+            ObjectFamily::Threat,
+            ObjectFamily::Objective,
+            ObjectFamily::Rule
+        ]
+    );
+    let statuses: Vec<&str> = misp
+        .rule_statuses
+        .iter()
+        .map(|status| status.0.as_str())
+        .collect();
+    assert_eq!(statuses, ["PRODUCTION"]);
+    assert!(misp.verify_ssl);
+    let splunk: SplunkSetup = read_model("url = \"u\"\nport = 8089\napp = \"search\"\n");
+    assert_eq!(splunk.frequency_scheduling, "random");
+    let elastic: ElasticSetup =
+        read_model("url = \"u\"\nelasticsearch_url = \"e\"\napi_key = \"$ELASTIC_KEY\"\n");
+    assert_eq!(elastic.space, "default");
+}
+
+#[test]
+fn a_flavor_is_one_of_four_names_with_dashes_or_underscores() {
+    // #1614
+    use opentide_schema::configuration::models::Flavor;
+    for (text, flavor) in [
+        ("github", Some(Flavor::Github)),
+        ("gitlab", Some(Flavor::Gitlab)),
+        ("azure_devops", Some(Flavor::AzureDevops)),
+        ("azure-devops", Some(Flavor::AzureDevops)),
+        ("generic", Some(Flavor::Generic)),
+        ("GitHub", None),
+        ("bitbucket", None),
+    ] {
+        let (value, errors) = model_of::<std::collections::BTreeMap<String, Flavor>>(&format!(
+            "flavor = \"{text}\"\n"
+        ));
+        assert_eq!(value.map(|map| map["flavor"]), flavor, "{text}");
+        assert_eq!(errors.is_empty(), flavor.is_some(), "{text}: {errors:?}");
+    }
+}
+
+#[test]
+fn a_log_source_without_legacy_keys_reads() {
+    // #1614
+    use opentide_schema::configuration::models::VisibilityLogSource;
+    let source: VisibilityLogSource =
+        read_model("name = \"Windows Security\"\ndescription = \"d\"\nsystem = \"sentinel\"\n");
+    assert_eq!(source.name, "Windows Security");
+    let (value, errors) = model_of::<VisibilityLogSource>(
+        "name = \"n\"\ndescription = \"d\"\nsystem = \"s\"\ntables = [\"T\"]\n",
+    );
+    assert!(value.is_none());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
+fn sharing_s_top_level_holds_connector_arrays_only() {
+    // #1614: `[[misp]]` and any other array of tables pass this check; any
+    // other value is refused, `misp` by its own field's check.
+    use opentide_schema::configuration::models::SharingConfiguration;
+    const REFUSAL: &str = "is not a connector array; the top level holds [[misp]] blocks";
+    let messages = |text: &str| -> Vec<String> {
+        model_of::<SharingConfiguration>(text)
+            .1
+            .into_iter()
+            .map(|error| error.message)
+            .collect()
+    };
+    assert_eq!(messages(MISP), Vec::<String>::new());
+    assert!(
+        !messages("[[other]]\nname = \"b\"\n")
+            .iter()
+            .any(|message| message.contains(REFUSAL))
+    );
+    assert_eq!(messages("x = 1\n"), [format!("\"x\" {REFUSAL}")]);
+    assert_eq!(messages("[x]\na = 1\n"), [format!("\"x\" {REFUSAL}")]);
+    let misp = messages("misp = 1\n");
+    assert!(!misp.is_empty());
+    assert!(
+        !misp.iter().any(|message| message.contains(REFUSAL)),
+        "{misp:?}"
+    );
+}
+
+#[test]
+fn exabeam_regions_and_base_urls() {
+    // #1614
+    use opentide_schema::configuration::models::{ExabeamRegion, ExabeamSetup, exabeam_base_url};
+    let names: Vec<&str> = ExabeamRegion::ALL
+        .iter()
+        .map(|region| region.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "us-west", "us-east", "ca", "eu", "sa", "sg", "ch", "jp", "au", "uk"
+        ]
+    );
+    for region in ExabeamRegion::ALL {
+        assert_eq!(ExabeamRegion::parse(region.as_str()), Some(region));
+    }
+    assert_eq!(ExabeamRegion::parse("US-EAST"), None);
+    assert_eq!(ExabeamRegion::parse("use1"), None);
+    assert_eq!(exabeam_base_url("eu", None), "https://api.eu.exabeam.cloud");
+    assert_eq!(
+        exabeam_base_url("eu", Some("")),
+        "https://api.eu.exabeam.cloud"
+    );
+    assert_eq!(
+        exabeam_base_url("eu", Some("https://proxy.example/exabeam//")),
+        "https://proxy.example/exabeam"
+    );
+    let setup: ExabeamSetup =
+        read_model("region = \"ch\"\nclient_id = \"$EXA_ID\"\nclient_secret = \"$EXA_SECRET\"\n");
+    assert_eq!(setup.url(), "https://api.ch.exabeam.cloud");
+    let setup: ExabeamSetup = read_model(
+        "region = \"ch\"\nclient_id = \"$EXA_ID\"\nclient_secret = \"$EXA_SECRET\"\n\
+         api_url = \"https://proxy.example/\"\n",
+    );
+    assert_eq!(setup.url(), "https://proxy.example");
+}
+
+#[test]
+fn bitdefender_tenant_targets_set_exactly_one_list() {
+    // #1614
+    use opentide_schema::configuration::models::BitdefenderSetup;
+    const SETUP: &str = "url = \"https://gz/api\"\napi_key = \"$GZ_KEY\"\n";
+    const SHAPE: &str = "targets sets exactly one of endpoint_tags and companies \
+                         (bitdefender_targets_shape); leave targets out for the whole company";
+    let setup: BitdefenderSetup = read_model(SETUP);
+    assert_eq!(setup.targets, None);
+    let setup: BitdefenderSetup =
+        read_model(&format!("{SETUP}[targets]\nendpoint_tags = [\"web\"]\n"));
+    let targets = setup.targets.unwrap();
+    assert!(targets.endpoint_tags.is_some() && targets.companies.is_none());
+    let setup: BitdefenderSetup =
+        read_model(&format!("{SETUP}[targets]\ncompanies = [\"acme\"]\n"));
+    let targets = setup.targets.unwrap();
+    assert!(targets.endpoint_tags.is_none() && targets.companies.is_some());
+    for targets in [
+        "[targets]\n",
+        "[targets]\nendpoint_tags = [\"web\"]\ncompanies = [\"acme\"]\n",
+    ] {
+        let (value, errors) = model_of::<BitdefenderSetup>(&format!("{SETUP}{targets}"));
+        assert!(value.is_none(), "{targets}");
+        let found: Vec<(String, String)> = errors
+            .iter()
+            .map(|error| (error.field_path().join("."), error.message.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            [("targets".to_owned(), SHAPE.to_owned())],
+            "{targets}"
+        );
+    }
+}
+
+#[test]
+fn an_error_without_a_message_is_an_invalid_value() {
+    // #1614
+    use opentide_schema::configuration::errors::describe_error;
+    use opentide_schema::{ErrorKind, ValueRule};
+    let invalid = ErrorKind::InvalidValue(ValueRule::Invalid);
+    assert_eq!(describe_error(invalid, ""), "invalid value");
+    assert_eq!(describe_error(invalid, "too big"), "too big");
+    assert_eq!(
+        describe_error(ErrorKind::Missing, "x"),
+        "required key is missing"
+    );
+    assert_eq!(describe_error(ErrorKind::UnknownKey, "x"), "unknown key");
+}

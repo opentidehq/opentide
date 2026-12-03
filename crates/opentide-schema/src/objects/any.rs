@@ -239,4 +239,16 @@ mod tests {
             serde_json::json!("1979-05-27T07:32:00Z")
         );
     }
+
+    #[test]
+    fn a_value_no_visitor_reads_names_what_any_takes() {
+        // #1614: bytes are no value of a document; the error says what an
+        // `Any` expects.
+        use serde::de::value::{BytesDeserializer, Error};
+        let error = Any::deserialize(BytesDeserializer::<Error>::new(b"x")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid type: byte array, expected any value"
+        );
+    }
 }

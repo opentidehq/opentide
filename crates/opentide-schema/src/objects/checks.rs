@@ -597,6 +597,24 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_is_hours_times_3600_plus_minutes_times_60_seconds() {
+        // #1614: an offset an hour or a minute short of the time of day on
+        // 0001-01-01 is refused, and one that fits is not: the offset's hours
+        // and minutes are each scaled to seconds.
+        for (text, valid) in [
+            ("0001-01-01T05:00:00+05:00", true),
+            ("0001-01-01T04:00:00+05:00", false),
+            ("0001-01-01T04:59:59+05:00", false),
+            ("0001-01-01T00:30:00+00:30", true),
+            ("0001-01-01T00:20:00+00:30", false),
+            ("0001-01-01T02:29:59+02:30", false),
+            ("0001-01-01T02:30:00+02:30", true),
+        ] {
+            assert_eq!(check_reviewed(text).is_ok(), valid, "{text}");
+        }
+    }
+
+    #[test]
     fn reviewed_refuses_a_date_or_time_that_cannot_exist() {
         for text in [
             "2026-02-30",
