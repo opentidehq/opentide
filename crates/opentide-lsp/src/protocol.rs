@@ -78,6 +78,10 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
 /// end, no `: `, a length that is not a number, no length at all, the end of
 /// input) is returned as read so far, and `lsp-server` refuses it from
 /// memory with its own error, as it did from the stream.
+///
+/// The reading is `crate::frame::read_raw`, proved with Verus (#2631): it
+/// returns exactly the bytes of the frame, leaves the stream at the next
+/// frame's first byte, and reserves at most 1 MiB before the body arrives.
 fn read_raw_frame(reader: &mut dyn BufRead) -> io::Result<Vec<u8>> {
     crate::frame::read_raw(&mut crate::frame::Input::new(reader))
 }

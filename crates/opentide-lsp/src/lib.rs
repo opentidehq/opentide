@@ -14,6 +14,7 @@
 
 mod checks;
 mod edit;
+mod fixes;
 mod frame;
 mod handlers;
 mod index;

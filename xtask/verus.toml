@@ -37,6 +37,8 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
-  # `frame`: the bytes of a `Content-Length` frame, and the frames' round trip.
+  # `frame`: the bytes of a `Content-Length` frame, and the frames' round trip;
+  # `edit`: `didChange`'s buffer is the editor's text; `fixes`: fix all's edits
+  # are a diagnostic's own, sorted and disjoint.
   "opentide-lsp",
 ]
