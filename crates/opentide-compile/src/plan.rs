@@ -12,7 +12,12 @@ use opentide_workspace::FileSystem;
 use crate::config::{Config, Strategies, Tenant as ConfigTenant};
 use crate::json::{Json, Object};
 use crate::rule::canonical_uuid;
-use crate::strategy::{RunStrategies, StatusError, StatusStrategy, Statuses, deploys};
+use crate::strategy::{
+    RunStrategies, StatusError, StatusStrategy, Statuses, contains, deploys, retiring,
+};
+#[cfg(verus_keep_ghost)]
+use crate::strategy::{deploys_spec, holds};
+use vstd::prelude::*;
 
 /// The platforms, in the order the plan visits a configuration's tables
 /// ([`opentide_schema::platforms::IDS`]).
@@ -555,6 +560,8 @@ pub fn select(
     Ok(selection)
 }
 
+verus! {
+
 /// A configured tenant as the plan reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tenant {
@@ -565,6 +572,306 @@ pub struct Tenant {
     /// `manual`: only rules that list the tenant under `tenants` reach it.
     pub manual: bool,
 }
+
+/// Whether a block's `tenants` list names `name`.
+pub open spec fn names(listed: Seq<String>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < listed.len() && (#[trigger] listed[i])@ == name
+}
+
+/// Whether a block that lists `listed` selects a tenant named `name`: the
+/// block names it, or the block names none and the tenant is not `manual`
+/// (`deployment.toml`'s `tenants` and `manual`).
+pub open spec fn selects(name: Seq<char>, manual: bool, listed: Seq<String>) -> bool {
+    if listed.len() > 0 {
+        names(listed, name)
+    } else {
+        !manual
+    }
+}
+
+/// Whether `tenant` takes a rule of `rule` in a run of `runs`: it accepts
+/// one of the runs (`strategies`), and that run deploys the rule, or the
+/// run is `--wide`, which deploys any.
+pub open spec fn takes(tenant: Tenant, rule: StatusStrategy, runs: Seq<StatusStrategy>, wide: bool) -> bool {
+    exists|i: int|
+        0 <= i < runs.len() && holds(tenant.strategies@, #[trigger] runs[i]) && (wide
+            || deploys_spec(rule, runs[i]))
+}
+
+/// Whether a rule block that lists `listed`, of strategy `rule`, reaches
+/// `tenant` in a run of `runs`: the block selects it and it takes the rule.
+pub open spec fn reaches(
+    tenant: Tenant,
+    listed: Seq<String>,
+    rule: StatusStrategy,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    selects(tenant.name@, tenant.manual, listed) && takes(tenant, rule, runs, wide)
+}
+
+/// Whether `reached` is exactly the tenants a block reaches, in order, each
+/// once: strictly increasing indices of `tenants`, holding `i` exactly when
+/// the block reaches `tenants[i]`.
+pub open spec fn reaching_exactly(
+    reached: Seq<usize>,
+    tenants: Seq<Tenant>,
+    listed: Seq<String>,
+    rule: StatusStrategy,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    &&& forall|j: int, k: int| 0 <= j < k < reached.len() ==> reached[j] < reached[k]
+    &&& forall|j: int| 0 <= j < reached.len() ==> reached[j] < tenants.len()
+    &&& forall|i: int|
+        0 <= i < tenants.len() ==> (#[trigger] reaches(tenants[i], listed, rule, runs, wide) <==> exists|
+            j: int,
+        | 0 <= j < reached.len() && reached[j] == i)
+}
+
+impl Tenant {
+    /// Whether a run with `runs` deploys a `rule` rule here (`accepts`).
+    pub fn accepts(&self, rule: StatusStrategy, runs: &[StatusStrategy]) -> (r: bool)
+        ensures
+            r == takes(*self, rule, runs@, false),
+    {
+        self.takes(rule, runs, false)
+    }
+
+    /// Whether the tenant takes a `rule` rule in a run of `runs`
+    /// ([`Tenant::accepts`], or any rule it accepts a run of when `wide`).
+    pub fn takes(&self, rule: StatusStrategy, runs: &[StatusStrategy], wide: bool) -> (r: bool)
+        ensures
+            r == takes(*self, rule, runs@, wide),
+    {
+        let mut i = 0;
+        while i < runs.len()
+            invariant
+                0 <= i <= runs.len(),
+                forall|j: int|
+                    0 <= j < i ==> !(holds(self.strategies@, #[trigger] runs@[j]) && (wide
+                        || deploys_spec(rule, runs@[j]))),
+            decreases runs.len() - i,
+        {
+            if contains(&self.strategies, runs[i]) && (wide || deploys(rule, runs[i])) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+/// Why a rule block does not select a tenant, or `None` when it does
+/// (`tenant_skip_reason`): a block that lists `tenants` selects only those;
+/// otherwise every tenant that is not `manual`. The planner and the
+/// documentation's Deployment section both read it here, so a page never
+/// says a rule reaches a tenant that deploy skips. Proved: `None` exactly
+/// when the block selects the tenant (`selects`).
+pub fn tenant_skip_reason(name: &str, manual: bool, listed: &[String]) -> (r: Option<&'static str>)
+    ensures
+        r is None <==> selects(name@, manual, listed@),
+{
+    if !listed.is_empty() {
+        let mut i = 0;
+        while i < listed.len()
+            invariant
+                0 <= i <= listed.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] listed@[j])@ != name@,
+            decreases listed.len() - i,
+        {
+            if listed[i].as_str() == name {
+                return None;
+            }
+            i += 1;
+        }
+        return Some("not listed by the rule");
+    }
+    if manual {
+        Some("manual tenant: only rules that list it under tenants reach it")
+    } else {
+        None
+    }
+}
+
+/// The indices of the tenants a rule block that lists `listed`, of strategy
+/// `rule`, reaches in a run of `runs` (`rule_tenants`): proved to be
+/// exactly those (`reaching_exactly`), each once, in order.
+pub fn reaching(
+    tenants: &[Tenant],
+    listed: &[String],
+    rule: StatusStrategy,
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: Vec<usize>)
+    ensures
+        reaching_exactly(r@, tenants@, listed@, rule, runs@, wide),
+{
+    let mut reached: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < tenants.len()
+        invariant
+            0 <= i <= tenants.len(),
+            forall|j: int, k: int| 0 <= j < k < reached@.len() ==> reached@[j] < reached@[k],
+            forall|j: int| 0 <= j < reached@.len() ==> reached@[j] < i,
+            forall|t: int|
+                0 <= t < i ==> (#[trigger] reaches(tenants@[t], listed@, rule, runs@, wide) <==> exists|
+                    j: int,
+                | 0 <= j < reached@.len() && reached@[j] == t),
+        decreases tenants.len() - i,
+    {
+        let tenant = &tenants[i];
+        if tenant_skip_reason(tenant.name.as_str(), tenant.manual, listed).is_none() && tenant.takes(
+            rule,
+            runs,
+            wide,
+        ) {
+            let ghost before = reached@;
+            reached.push(i);
+            proof {
+                assert forall|t: int|
+                    0 <= t < i + 1 implies (#[trigger] reaches(tenants@[t], listed@, rule, runs@, wide)
+                    <==> exists|j: int| 0 <= j < reached@.len() && reached@[j] == t) by {
+                    if t < i {
+                        if exists|j: int| 0 <= j < before.len() && before[j] == t {
+                            let j = choose|j: int| 0 <= j < before.len() && before[j] == t;
+                            assert(reached@[j] == t);
+                        }
+                        if exists|j: int| 0 <= j < reached@.len() && reached@[j] == t {
+                            let j = choose|j: int| 0 <= j < reached@.len() && reached@[j] == t;
+                            assert(j < before.len());
+                            assert(before[j] == t);
+                        }
+                    } else {
+                        assert(reached@[before.len() as int] == t);
+                    }
+                }
+            };
+        } else {
+            proof {
+                assert(forall|j: int| 0 <= j < reached@.len() ==> reached@[j] != i);
+            };
+        }
+        i += 1;
+    }
+    reached
+}
+
+/// How a planned rule reads for the routing: the tenants its block lists,
+/// and the strategy its status maps to; `None` when the routing cannot read
+/// it (the index does not hold it, or its status maps to no strategy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRead {
+    /// The block's `tenants`.
+    pub listed: Vec<String>,
+    /// The strategy the block's status maps to.
+    pub strategy: Option<StatusStrategy>,
+}
+
+/// Each planned rule's tenants, and the rules no tenant takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Routes {
+    /// For each rule, in order, the indices of the tenants it reaches.
+    pub reached: Vec<Vec<usize>>,
+    /// The rules, in order, that reach no tenant.
+    pub unrouted: Vec<usize>,
+}
+
+/// Whether `reached` routes the rule `read` as `deployment.toml` says: to
+/// exactly the tenants it reaches, each once, or, unread, to none.
+pub open spec fn routes_rule(
+    reached: Seq<usize>,
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    match read.strategy {
+        Some(rule) => reaching_exactly(reached, tenants, read.listed@, rule, runs, wide),
+        None => reached.len() == 0,
+    }
+}
+
+/// Where the planned rules `reads` go (the deploy's `targets`): each rule
+/// to exactly the tenants it reaches, each once, or listed as unrouted, in
+/// order and once, when it reaches none or cannot be read. No rule is left
+/// out (#2618).
+pub fn route(
+    tenants: &[Tenant],
+    reads: &[RuleRead],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: Routes)
+    ensures
+        r.reached@.len() == reads@.len(),
+        forall|k: int|
+            0 <= k < reads@.len() ==> routes_rule(
+                #[trigger] r.reached@[k]@,
+                tenants@,
+                reads@[k],
+                runs@,
+                wide,
+            ),
+        forall|j: int, k: int| 0 <= j < k < r.unrouted@.len() ==> r.unrouted@[j] < r.unrouted@[k],
+        forall|k: int|
+            0 <= k < reads@.len() ==> ((#[trigger] r.reached@[k]@).len() == 0 <==> exists|j: int|
+                0 <= j < r.unrouted@.len() && r.unrouted@[j] == k),
+        forall|j: int| 0 <= j < r.unrouted@.len() ==> r.unrouted@[j] < reads@.len(),
+{
+    let mut reached: Vec<Vec<usize>> = Vec::new();
+    let mut unrouted: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reads.len()
+        invariant
+            0 <= k <= reads@.len(),
+            reached@.len() == k,
+            forall|m: int|
+                0 <= m < k ==> routes_rule(#[trigger] reached@[m]@, tenants@, reads@[m], runs@, wide),
+            forall|j: int, l: int| 0 <= j < l < unrouted@.len() ==> unrouted@[j] < unrouted@[l],
+            forall|j: int| 0 <= j < unrouted@.len() ==> unrouted@[j] < k,
+            forall|m: int|
+                0 <= m < k ==> ((#[trigger] reached@[m]@).len() == 0 <==> exists|j: int|
+                    0 <= j < unrouted@.len() && unrouted@[j] == m),
+        decreases reads@.len() - k,
+    {
+        let read = &reads[k];
+        let these = match read.strategy {
+            Some(rule) => reaching(tenants, &read.listed, rule, runs, wide),
+            None => Vec::new(),
+        };
+        let ghost before = unrouted@;
+        let none = these.is_empty();
+        if none {
+            unrouted.push(k);
+        }
+        reached.push(these);
+        proof {
+            assert forall|m: int|
+                0 <= m < k + 1 implies ((#[trigger] reached@[m]@).len() == 0 <==> exists|j: int|
+                0 <= j < unrouted@.len() && unrouted@[j] == m) by {
+                if m < k {
+                    if exists|j: int| 0 <= j < before.len() && before[j] == m {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == m;
+                        assert(unrouted@[j] == m);
+                    }
+                    if exists|j: int| 0 <= j < unrouted@.len() && unrouted@[j] == m {
+                        let j = choose|j: int| 0 <= j < unrouted@.len() && unrouted@[j] == m;
+                        assert(j < before.len());
+                        assert(before[j] == m);
+                    }
+                } else if none {
+                    assert(unrouted@[before.len() as int] == m);
+                } else {
+                    assert(forall|j: int| 0 <= j < unrouted@.len() ==> unrouted@[j] != m);
+                }
+            }
+        }
+        k += 1;
+    }
+    Routes { reached, unrouted }
+}
+
+} // verus!
 
 impl Tenant {
     /// The plan's view of a configured tenant: the strategies it names (a
@@ -595,30 +902,17 @@ impl Tenant {
             manual: tenant.manual,
         }
     }
-
-    /// Whether a run with `runs` deploys a `rule` rule here (`accepts`).
-    pub fn accepts(&self, rule: StatusStrategy, runs: &[StatusStrategy]) -> bool {
-        runs.iter()
-            .filter(|run| self.strategies.contains(run))
-            .any(|run| deploys(rule, *run))
-    }
 }
 
-/// Why a rule block does not select a tenant, or `None` when it does
-/// (`tenant_skip_reason`): a block that lists `tenants` selects only those;
-/// otherwise every tenant that is not `manual`. The planner and the
-/// documentation's Deployment section both read it here, so a page never
-/// says a rule reaches a tenant that deploy skips.
-pub fn tenant_skip_reason(name: &str, manual: bool, listed: &[String]) -> Option<&'static str> {
-    if !listed.is_empty() {
-        return (!listed.iter().any(|item| item == name)).then_some("not listed by the rule");
-    }
-    manual.then_some("manual tenant: only rules that list it under tenants reach it")
+/// The tenants a rule block lists under `tenants`.
+pub fn listed_tenants(block: &Json) -> Vec<String> {
+    crate::deploy::strings(block.get("tenants"))
 }
 
 /// The tenants a rule's block reaches: those listed by
 /// the block when it lists any, else every tenant that is not `manual`, each
-/// when it accepts a run strategy that deploys the block's status.
+/// when it accepts a run strategy that deploys the block's status
+/// ([`reaching`], proved, #2618).
 pub fn rule_tenants<'t>(
     tenants: &'t [Tenant],
     block: &Json,
@@ -626,17 +920,9 @@ pub fn rule_tenants<'t>(
     runs: &[StatusStrategy],
     wide: bool,
 ) -> Vec<&'t Tenant> {
-    let listed = crate::deploy::strings(block.get("tenants"));
-    tenants
-        .iter()
-        .filter(|tenant| tenant_skip_reason(&tenant.name, tenant.manual, &listed).is_none())
-        .filter(|tenant| {
-            if wide {
-                runs.iter().any(|run| tenant.strategies.contains(run))
-            } else {
-                tenant.accepts(strategy, runs)
-            }
-        })
+    reaching(tenants, &listed_tenants(block), strategy, runs, wide)
+        .into_iter()
+        .filter_map(|at| tenants.get(at))
         .collect()
 }
 
@@ -653,13 +939,7 @@ pub fn unrouted_reason(
     runs: &[StatusStrategy],
     wide: bool,
 ) -> String {
-    let takes = |tenant: &&Tenant| {
-        if wide {
-            runs.iter().any(|run| tenant.strategies.contains(run))
-        } else {
-            tenant.accepts(strategy, runs)
-        }
-    };
+    let takes = |tenant: &&Tenant| tenant.takes(strategy, runs, wide);
     let strategy = strategy.name();
     let accepting: Vec<&Tenant> = tenants.iter().filter(takes).collect();
     let listed = matches!(block.get("tenants"), Some(Json::Array(items)) if !items.is_empty());
@@ -680,10 +960,14 @@ pub fn unrouted_reason(
 
 /// Why a planned rule the workspace's index does not hold is not sent: the
 /// run routes a rule by the block the index reads (#2618).
-pub const UNREAD_REASON: &str =
-    "not sent: the workspace index holds no rule with this uuid";
+pub const UNREAD_REASON: &str = "not sent: the workspace index holds no rule with this uuid";
+
+verus! {
 
 /// One rule on one tenant (`PlannedChange`).
+// Its `action` is a `&'static str`, which Verus gives no `Clone` spec; no proof
+// clones a change.
+#[verifier::allow(autoderive_clone_without_spec)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// The platform.
@@ -704,6 +988,8 @@ pub struct Change {
     /// `action` is `delete` and its `status` the one its file last had.
     pub retired: bool,
 }
+
+} // verus!
 
 /// The actions, in tally order, with their words in a plan.
 pub const ACTIONS: [(&str, &str); 5] = [
@@ -810,7 +1096,11 @@ pub fn state_ids(
     Some(found)
 }
 
-/// What a change does.
+/// What a change does: `delete` only for a status that maps to
+/// `DELETION` and `disable` only for one that maps to `DISABLEMENT`
+/// ([`action_of`], proved, #2618). `known` (the deployment state's id) is
+/// read only for a change that creates or updates on a tenant of a
+/// platform whose ids the state keeps.
 pub fn action(
     statuses: &Statuses,
     platform: &str,
@@ -818,25 +1108,85 @@ pub fn action(
     status: &str,
     known: &dyn Fn() -> Option<String>,
 ) -> &'static str {
-    match statuses.strategy(status) {
-        Ok(StatusStrategy::Deletion) => return "delete",
-        Ok(StatusStrategy::Disablement) => return "disable",
-        _ => {}
-    }
+    let strategy = statuses.strategy(status).ok();
     // A platform plugin records the ids its platform gives, as the built-in
     // platforms whose external id the deployment state keeps do (UC-4.5b).
-    if !opentide_workspace::state::stores_ids(platform) {
-        return "upsert";
-    }
-    if !has_tenant {
-        return "create";
-    }
-    if known().is_some() {
-        "update"
-    } else {
-        "create"
+    let stores_ids = opentide_workspace::state::stores_ids(platform);
+    let lookup = !strategy.is_some_and(retiring) && stores_ids && has_tenant;
+    action_of(
+        strategy,
+        stores_ids,
+        has_tenant,
+        lookup && known().is_some(),
+    )
+    .name()
+}
+
+verus! {
+
+/// What a change does on a platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// `create`.
+    Create,
+    /// `update`.
+    Update,
+    /// `upsert`: create or update, on a platform whose ids the state does
+    /// not keep.
+    Upsert,
+    /// `disable`.
+    Disable,
+    /// `delete`.
+    Delete,
+}
+
+impl Action {
+    /// Its word in a plan (`ACTIONS`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Create => "create",
+            Action::Update => "update",
+            Action::Upsert => "upsert",
+            Action::Disable => "disable",
+            Action::Delete => "delete",
+        }
     }
 }
+
+/// What a change of a rule whose status maps to `strategy` does, on a
+/// platform whose ids the state keeps (`stores_ids`) or not, on a tenant
+/// (`has_tenant`) or not, the state knowing its id (`known`) or not:
+/// `Delete` exactly under `DELETION`, `Disable` exactly under
+/// `DISABLEMENT`; otherwise `Upsert` where no id is kept, `Update` where
+/// the state knows the id on a tenant, else `Create`.
+pub fn action_of(strategy: Option<StatusStrategy>, stores_ids: bool, has_tenant: bool, known: bool) -> (r: Action)
+    ensures
+        (r == Action::Delete) == (strategy == Some(StatusStrategy::Deletion)),
+        (r == Action::Disable) == (strategy == Some(StatusStrategy::Disablement)),
+        strategy != Some(StatusStrategy::Deletion) && strategy != Some(StatusStrategy::Disablement)
+            ==> r == (if !stores_ids {
+            Action::Upsert
+        } else if has_tenant && known {
+            Action::Update
+        } else {
+            Action::Create
+        }),
+{
+    match strategy {
+        Some(StatusStrategy::Deletion) => return Action::Delete,
+        Some(StatusStrategy::Disablement) => return Action::Disable,
+        _ => {},
+    }
+    if !stores_ids {
+        Action::Upsert
+    } else if has_tenant && known {
+        Action::Update
+    } else {
+        Action::Create
+    }
+}
+
+} // verus!
 
 /// The environment variable that lets a deploy change more rules on one
 /// tenant than `max_changed_rules` allows, as `--allow-bulk` does.
@@ -854,6 +1204,8 @@ pub fn max_changed_rules(config: &Config) -> usize {
         .map_or(default, |limit| usize::try_from(limit).unwrap_or(default))
 }
 
+verus! {
+
 /// A tenant a deploy would change more rules on than `max_changed_rules`
 /// allows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -865,6 +1217,342 @@ pub struct Bulk {
     /// The rules the run would create, update, disable or delete there.
     pub changes: usize,
 }
+
+/// Whether `change` is one on the tenant `tenant` of `platform`.
+pub open spec fn on(change: Change, platform: Seq<char>, tenant: Seq<char>) -> bool {
+    &&& change.platform@ == platform
+    &&& change.tenant is Some
+    &&& change.tenant->Some_0@ == tenant
+}
+
+/// The platform and tenant a change is on (when it names a tenant).
+pub open spec fn key_of(change: Change) -> (Seq<char>, Seq<char>) {
+    (change.platform@, change.tenant->Some_0@)
+}
+
+/// The platform and tenant a `Bulk` row names.
+pub open spec fn bulk_key(row: Bulk) -> (Seq<char>, Seq<char>) {
+    (row.platform@, row.tenant@)
+}
+
+/// How many of `changes` are on the tenant `tenant` of `platform`.
+pub open spec fn changes_on(changes: Seq<Change>, platform: Seq<char>, tenant: Seq<char>) -> nat
+    decreases changes.len(),
+{
+    if changes.len() == 0 {
+        0
+    } else {
+        changes_on(changes.drop_last(), platform, tenant) + if on(changes.last(), platform, tenant) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// No more changes on a tenant than changes, and none unless one is on it.
+proof fn lemma_changes_on(changes: Seq<Change>, platform: Seq<char>, tenant: Seq<char>)
+    ensures
+        changes_on(changes, platform, tenant) <= changes.len(),
+        changes_on(changes, platform, tenant) > 0 ==> exists|j: int|
+            0 <= j < changes.len() && on(#[trigger] changes[j], platform, tenant),
+    decreases changes.len(),
+{
+    if changes.len() > 0 {
+        let rest = changes.drop_last();
+        lemma_changes_on(rest, platform, tenant);
+        if changes_on(rest, platform, tenant) > 0 {
+            let j = choose|j: int| 0 <= j < rest.len() && on(#[trigger] rest[j], platform, tenant);
+            assert(changes[j] == rest[j]);
+        }
+        if on(changes.last(), platform, tenant) {
+            assert(changes[changes.len() - 1] == changes.last());
+        }
+    }
+}
+
+/// One more change counts on its own tenant only.
+proof fn lemma_changes_on_step(changes: Seq<Change>, i: int, platform: Seq<char>, tenant: Seq<char>)
+    requires
+        0 <= i < changes.len(),
+    ensures
+        changes_on(changes.take(i + 1), platform, tenant) == changes_on(changes.take(i), platform, tenant)
+            + if on(changes[i], platform, tenant) {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(changes.take(i + 1).drop_last() =~= changes.take(i));
+    assert(changes.take(i + 1).last() == changes[i]);
+}
+
+/// Whether two changes are on the same tenant of the same platform.
+fn same_tenant(a: &Change, b: &Change) -> (r: bool)
+    requires
+        b.tenant is Some,
+    ensures
+        r == on(*a, b.platform@, b.tenant->Some_0@),
+{
+    match (&a.tenant, &b.tenant) {
+        (Some(x), Some(y)) => a.platform == b.platform && *x == *y,
+        _ => false,
+    }
+}
+
+/// The tenant of `firsts` that `changes[i]` is on, if any: `keys` are their
+/// platforms and tenants.
+fn find_tenant(
+    changes: &[Change],
+    firsts: &[usize],
+    i: usize,
+    Ghost(keys): Ghost<Seq<(Seq<char>, Seq<char>)>>,
+) -> (r: Option<usize>)
+    requires
+        i < changes@.len(),
+        keys.len() == firsts@.len(),
+        forall|h: int|
+            0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                changes@[firsts@[h] as int],
+            ),
+    ensures
+        r matches Some(g) ==> g < firsts@.len() && on(
+            changes@[i as int],
+            keys[g as int].0,
+            keys[g as int].1,
+        ),
+        r is None ==> forall|h: int|
+            0 <= h < firsts@.len() ==> !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1),
+{
+    let mut g = 0;
+    while g < firsts.len()
+        invariant
+            0 <= g <= firsts@.len(),
+            i < changes@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            forall|h: int| 0 <= h < g ==> !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1),
+        decreases firsts@.len() - g,
+    {
+        if same_tenant(&changes[i], &changes[firsts[g]]) {
+            return Some(g);
+        }
+        g += 1;
+    }
+    None
+}
+
+/// The tenants `changes` changes more than `limit` rules on, in the order the
+/// plan reaches them: the dry run counts every row of the plan, as the real run
+/// does, which learns a rule fails only as it sends. A platform with no tenant
+/// has none to name. `limit` 0 allows any number.
+///
+/// Proved (#2618): it names exactly the tenants with more than `limit`
+/// changes, each once, with its count (`changes_on`); `limit` 0 names none.
+#[expect(clippy::too_many_lines, reason = "the proof's invariants and steps are most of its lines")]
+pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
+    ensures
+        limit == 0 ==> r@.len() == 0,
+        forall|k: int|
+            0 <= k < r@.len() ==> (#[trigger] r@[k]).changes == changes_on(
+                changes@,
+                r@[k].platform@,
+                r@[k].tenant@,
+            ) && r@[k].changes > limit,
+        forall|j: int, k: int|
+            0 <= j < k < r@.len() ==> bulk_key(#[trigger] r@[j]) != bulk_key(#[trigger] r@[k]),
+        limit > 0 ==> forall|i: int|
+            0 <= i < changes@.len() && (#[trigger] changes@[i]).tenant is Some && changes_on(
+                changes@,
+                changes@[i].platform@,
+                changes@[i].tenant->Some_0@,
+            ) > limit ==> exists|k: int|
+                0 <= k < r@.len() && bulk_key(#[trigger] r@[k]) == key_of(changes@[i]),
+{
+    let mut over: Vec<Bulk> = Vec::new();
+    if limit == 0 {
+        return over;
+    }
+    // The first change on each tenant, in order, and the changes on it so far.
+    let mut firsts: Vec<usize> = Vec::new();
+    let mut counts: Vec<usize> = Vec::new();
+    let ghost mut keys: Seq<(Seq<char>, Seq<char>)> = Seq::empty();
+    let mut i = 0;
+    while i < changes.len()
+        invariant
+            0 <= i <= changes@.len(),
+            firsts@.len() == counts@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            forall|g: int, h: int| 0 <= g < h < keys.len() ==> #[trigger] keys[g] != #[trigger] keys[h],
+            forall|h: int|
+                0 <= h < counts@.len() ==> #[trigger] counts@[h] == changes_on(
+                    changes@.take(i as int),
+                    keys[h].0,
+                    keys[h].1,
+                ),
+            forall|j: int|
+                0 <= j < i && (#[trigger] changes@[j]).tenant is Some ==> exists|h: int|
+                    0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]),
+        decreases changes@.len() - i,
+    {
+        let ghost old_counts = counts@;
+        let ghost old_keys = keys;
+        if changes[i].tenant.is_some() {
+            match find_tenant(changes, firsts.as_slice(), i, Ghost(keys)) {
+                Some(g) => {
+                    proof {
+                        lemma_changes_on(changes@.take(i as int), keys[g as int].0, keys[g as int].1);
+                    }
+                    counts.set(g, counts[g] + 1);
+                },
+                None => {
+                    proof {
+                        let key = key_of(changes@[i as int]);
+                        lemma_changes_on(changes@.take(i as int), key.0, key.1);
+                        if changes_on(changes@.take(i as int), key.0, key.1) > 0 {
+                            let j = choose|j: int|
+                                0 <= j < i && on(#[trigger] changes@.take(i as int)[j], key.0, key.1);
+                            assert(changes@.take(i as int)[j] == changes@[j]);
+                            let h = choose|h: int| 0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]);
+                            assert(on(changes@[i as int], keys[h].0, keys[h].1));
+                        }
+                    }
+                    firsts.push(i);
+                    counts.push(1);
+                    proof {
+                        keys = keys.push(key_of(changes@[i as int]));
+                    };
+                },
+            }
+        }
+        proof {
+            assert forall|h: int|
+                0 <= h < counts@.len() implies #[trigger] counts@[h] == changes_on(
+                changes@.take(i + 1),
+                keys[h].0,
+                keys[h].1,
+            ) by {
+                lemma_changes_on_step(changes@, i as int, keys[h].0, keys[h].1);
+                if h < old_counts.len() {
+                    assert(keys[h] == old_keys[h]);
+                }
+            }
+            assert forall|j: int|
+                0 <= j < i + 1 && (#[trigger] changes@[j]).tenant is Some implies exists|h: int|
+                0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]) by {
+                if j < i {
+                    let h = choose|h: int| 0 <= h < old_keys.len() && #[trigger] old_keys[h] == key_of(changes@[j]);
+                    assert(keys[h] == old_keys[h]);
+                } else if keys.len() == old_keys.len() + 1 {
+                    assert(keys[old_keys.len() as int] == key_of(changes@[j]));
+                } else {
+                    let g = choose|g: int| 0 <= g < keys.len() && on(changes@[i as int], #[trigger] keys[g].0, keys[g].1);
+                    assert(keys[g] == key_of(changes@[j]));
+                }
+            }
+        }
+        i += 1;
+    }
+    assert(changes@.take(changes@.len() as int) == changes@);
+    let ghost mut picked: Seq<int> = Seq::empty();
+    let mut g = 0;
+    while g < firsts.len()
+        invariant
+            0 < limit,
+            0 <= g <= firsts@.len(),
+            firsts@.len() == counts@.len(),
+            keys.len() == firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
+                    && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
+                    changes@[firsts@[h] as int],
+                ),
+            forall|f: int, h: int| 0 <= f < h < keys.len() ==> #[trigger] keys[f] != #[trigger] keys[h],
+            forall|h: int|
+                0 <= h < counts@.len() ==> #[trigger] counts@[h] == changes_on(
+                    changes@,
+                    keys[h].0,
+                    keys[h].1,
+                ),
+            // `over` is the tenants of `firsts[..g]` over the limit, in order.
+            picked.len() == over@.len(),
+            forall|k: int|
+                0 <= k < over@.len() ==> 0 <= #[trigger] picked[k] < g && bulk_key(over@[k])
+                    == keys[picked[k]] && over@[k].changes == counts@[picked[k]]
+                    && over@[k].changes > limit,
+            forall|j: int, k: int| 0 <= j < k < over@.len() ==> #[trigger] picked[j] < #[trigger] picked[k],
+            forall|h: int|
+                0 <= h < g && #[trigger] counts@[h] > limit ==> exists|k: int|
+                    0 <= k < over@.len() && #[trigger] picked[k] == h,
+        decreases firsts@.len() - g,
+    {
+        if counts[g] > limit {
+            let first = &changes[firsts[g]];
+            let tenant = match &first.tenant {
+                Some(tenant) => tenant.clone(),
+                None => String::new(),
+            };
+            let ghost old_picked = picked;
+            over.push(Bulk { platform: first.platform.clone(), tenant, changes: counts[g] });
+            proof {
+                picked = picked.push(g as int);
+                assert forall|h: int|
+                    0 <= h < g + 1 && #[trigger] counts@[h] > limit implies exists|k: int|
+                    0 <= k < over@.len() && #[trigger] picked[k] == h by {
+                    if h < g {
+                        let k = choose|k: int| 0 <= k < old_picked.len() && #[trigger] old_picked[k] == h;
+                        assert(picked[k] == old_picked[k]);
+                    } else {
+                        assert(picked[old_picked.len() as int] == h);
+                    }
+                }
+            };
+        }
+        g += 1;
+    }
+    proof {
+        assert forall|i: int|
+            0 <= i < changes@.len() && (#[trigger] changes@[i]).tenant is Some && changes_on(
+                changes@,
+                changes@[i].platform@,
+                changes@[i].tenant->Some_0@,
+            ) > limit implies exists|k: int|
+            0 <= k < over@.len() && bulk_key(#[trigger] over@[k]) == key_of(changes@[i]) by {
+            let h = choose|h: int| 0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[i]);
+            assert(counts@[h] > limit);
+            let k = choose|k: int| 0 <= k < over@.len() && #[trigger] picked[k] == h;
+            assert(bulk_key(over@[k]) == key_of(changes@[i]));
+        }
+        assert forall|j: int, k: int|
+            0 <= j < k < over@.len() implies bulk_key(#[trigger] over@[j]) != bulk_key(#[trigger] over@[k]) by {
+            assert(picked[j] < picked[k]);
+            assert(keys[picked[j]] != keys[picked[k]]);
+        }
+        assert forall|k: int|
+            0 <= k < over@.len() implies (#[trigger] over@[k]).changes == changes_on(
+            changes@,
+            over@[k].platform@,
+            over@[k].tenant@,
+        ) && over@[k].changes > limit by {
+            let h = picked[k];
+            assert(counts@[h] == changes_on(changes@, keys[h].0, keys[h].1));
+            assert(bulk_key(over@[k]) == keys[h]);
+        }
+    }
+    over
+}
+
+} // verus!
 
 impl Bulk {
     /// `{platform, tenant, changes}`.
@@ -878,33 +1566,6 @@ impl Bulk {
         );
         Json::Object(row)
     }
-}
-
-/// The tenants `changes` changes more than `limit` rules on, in the order the
-/// plan reaches them: the dry run counts every row of the plan, as the real run
-/// does, which learns a rule fails only as it sends. A platform with no tenant
-/// has none to name. `limit` 0 allows any number.
-pub fn bulk(changes: &[Change], limit: usize) -> Vec<Bulk> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let mut counts: IndexMap<(&str, &str), usize> = IndexMap::new();
-    for change in changes {
-        if let Some(tenant) = &change.tenant {
-            *counts
-                .entry((change.platform.as_str(), tenant.as_str()))
-                .or_default() += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| *count > limit)
-        .map(|((platform, tenant), changes)| Bulk {
-            platform: platform.to_owned(),
-            tenant: tenant.to_owned(),
-            changes,
-        })
-        .collect()
 }
 
 /// The `bulk` of a result: the `limit` and each tenant over it.

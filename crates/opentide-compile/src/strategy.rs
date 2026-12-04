@@ -7,6 +7,7 @@ use opentide_schema::configuration::models::DeploymentConfiguration;
 use opentide_schema::configuration::resolve::Resolved;
 pub use opentide_schema::configuration::types::StatusStrategy;
 use opentide_schema::tree::{Node, Value};
+use vstd::prelude::*;
 
 /// What a run deploys, and what a tenant accepts: `--strategy` and a tenant's
 /// `strategies` take only these, in this order.
@@ -18,16 +19,99 @@ pub const RETIRING: [StatusStrategy; 2] = [StatusStrategy::Disablement, StatusSt
 /// The strategies a run deploys, in [`DEPLOYABLE`] order.
 pub type RunStrategies = Vec<StatusStrategy>;
 
+verus! {
+
+/// opentide-schema's `StatusStrategy`: a plain enum of six variants, read by
+/// its variants. Trusted: docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExStatusStrategy(StatusStrategy);
+
+/// Which runs act on which rules, as `deployment.toml`'s statuses mean them:
+/// a `PREVIEW` run deploys `PREVIEW` and `UNIVERSAL` rules; a `RELEASE` run
+/// deploys `RELEASE` and `UNIVERSAL` rules and retires `DISABLEMENT` and
+/// `DELETION` ones; no other run acts, and no run acts on `INERT`.
+pub open spec fn deploys_spec(rule: StatusStrategy, run: StatusStrategy) -> bool {
+    match run {
+        StatusStrategy::Preview => rule == StatusStrategy::Preview || rule
+            == StatusStrategy::Universal,
+        StatusStrategy::Release => rule == StatusStrategy::Release || rule
+            == StatusStrategy::Universal || rule == StatusStrategy::Disablement || rule
+            == StatusStrategy::Deletion,
+        _ => false,
+    }
+}
+
 /// Whether a run with `run` acts on a rule whose status maps to `rule`
 /// (`deploys`): `PREVIEW` deploys `PREVIEW` and `UNIVERSAL`; `RELEASE` deploys
 /// `RELEASE` and `UNIVERSAL` and retires `DISABLEMENT` and `DELETION`;
-/// nothing deploys `INERT`.
-pub fn deploys(rule: StatusStrategy, run: StatusStrategy) -> bool {
-    if rule == run || rule == StatusStrategy::Universal {
-        return DEPLOYABLE.contains(&run);
+/// nothing deploys `INERT`. Proved to be `deploys_spec` (#2618).
+pub fn deploys(rule: StatusStrategy, run: StatusStrategy) -> (r: bool)
+    ensures
+        r == deploys_spec(rule, run),
+{
+    match run {
+        StatusStrategy::Preview => matches!(rule, StatusStrategy::Preview | StatusStrategy::Universal),
+        StatusStrategy::Release => matches!(
+            rule,
+            StatusStrategy::Release | StatusStrategy::Universal | StatusStrategy::Disablement
+                | StatusStrategy::Deletion
+        ),
+        _ => false,
     }
-    run == StatusStrategy::Release && RETIRING.contains(&rule)
 }
+
+/// Whether `a` and `b` are the same strategy.
+pub fn same(a: StatusStrategy, b: StatusStrategy) -> (r: bool)
+    ensures
+        r == (a == b),
+{
+    matches!(
+        (a, b),
+        (StatusStrategy::Inert, StatusStrategy::Inert)
+            | (StatusStrategy::Release, StatusStrategy::Release)
+            | (StatusStrategy::Preview, StatusStrategy::Preview)
+            | (StatusStrategy::Disablement, StatusStrategy::Disablement)
+            | (StatusStrategy::Deletion, StatusStrategy::Deletion)
+            | (StatusStrategy::Universal, StatusStrategy::Universal)
+    )
+}
+
+/// Whether `list` holds `strategy`.
+pub open spec fn holds(list: Seq<StatusStrategy>, strategy: StatusStrategy) -> bool {
+    exists|i: int| 0 <= i < list.len() && list[i] == strategy
+}
+
+/// Whether `list` holds `strategy` (`holds`).
+pub fn contains(list: &[StatusStrategy], strategy: StatusStrategy) -> (r: bool)
+    ensures
+        r == holds(list@, strategy),
+{
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            0 <= i <= list.len(),
+            forall|j: int| 0 <= j < i ==> list@[j] != strategy,
+        decreases list.len() - i,
+    {
+        if same(list[i], strategy) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a strategy is one a `RELEASE` run retires: `DISABLEMENT` or
+/// `DELETION`.
+pub fn retiring(strategy: StatusStrategy) -> (r: bool)
+    ensures
+        r == (strategy == StatusStrategy::Disablement || strategy == StatusStrategy::Deletion),
+{
+    matches!(strategy, StatusStrategy::Disablement | StatusStrategy::Deletion)
+}
+
+} // verus!
 
 /// The run strategies that act on a rule whose status maps to `rule`.
 pub fn deployed_by(rule: StatusStrategy) -> RunStrategies {

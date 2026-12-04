@@ -321,6 +321,19 @@ pub(super) fn tenantless(
 /// Each platform's tenants and the rules each takes.
 pub(super) type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
 
+/// Why a rule reaches no tenant: the block and status the routing read,
+/// or the reason it could not read them.
+enum Unread {
+    /// The rule's block on the platform, its status and their strategy.
+    Block {
+        block: CJson,
+        status: String,
+        strategy: StatusStrategy,
+    },
+    /// The index does not hold it, or its status maps to no strategy.
+    Reason(String),
+}
+
 /// Each platform's tenants, resolved before anything is sent, and the
 /// rules no tenant of a platform takes: (platform, uuid, reason).
 pub(super) fn targets(
@@ -346,17 +359,19 @@ pub(super) fn targets(
             .collect();
         log_unset(&configured, cx.env, "a deploy");
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
-        let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
-        for uuid in uuids {
-            // A rule the index does not hold, or whose status names no
-            // strategy, is reported as not sent, never dropped (#2618).
+        // How the routing reads each rule; a rule the index does not hold,
+        // or whose status names no strategy, is read as reaching no tenant
+        // and reported as not sent, never dropped (#2618).
+        let unread = |reason: String| {
+            let read = plan::RuleRead {
+                listed: Vec::new(),
+                strategy: None,
+            };
+            (read, Unread::Reason(reason))
+        };
+        let read = |uuid: &String| -> (plan::RuleRead, Unread) {
             let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
-                unrouted.push((
-                    platform.clone(),
-                    opentide_compile::rule::canonical_uuid(uuid),
-                    plan::UNREAD_REASON.to_owned(),
-                ));
-                continue;
+                return unread(plan::UNREAD_REASON.to_owned());
             };
             let block = CJson::from_node(rule)
                 .get("configurations")
@@ -369,39 +384,56 @@ pub(super) fn targets(
                 .filter(|status| status.is_filled())
                 .map(CJson::to_text)
                 .unwrap_or_default();
-            let rule_strategy = match owned.statuses.strategy(&status) {
-                Ok(strategy) => strategy,
-                Err(error) => {
-                    unrouted.push((
-                        platform.clone(),
-                        opentide_compile::rule::canonical_uuid(uuid),
-                        format!("not sent: {error}"),
-                    ));
-                    continue;
+            match owned.statuses.strategy(&status) {
+                Ok(strategy) => {
+                    let read = plan::RuleRead {
+                        listed: plan::listed_tenants(&block),
+                        strategy: Some(strategy),
+                    };
+                    let why = Unread::Block {
+                        block,
+                        status,
+                        strategy,
+                    };
+                    (read, why)
                 }
-            };
-            let routed = plan::rule_tenants(&tenants, &block, rule_strategy, runs, args.wide);
-            if routed.is_empty() {
-                unrouted.push((
-                    platform.clone(),
-                    opentide_compile::rule::canonical_uuid(uuid),
-                    plan::unrouted_reason(
-                        platform,
-                        &tenants,
-                        &block,
-                        &status,
-                        rule_strategy,
-                        runs,
-                        args.wide,
-                    ),
-                ));
+                Err(error) => unread(format!("not sent: {error}")),
             }
-            for tenant in routed {
+        };
+        let (reads, why): (Vec<plan::RuleRead>, Vec<Unread>) = uuids.iter().map(read).unzip();
+        // Proved (#2618): each rule goes to exactly the tenants it reaches,
+        // each once, or is listed in `unrouted`, in order.
+        let routes = plan::route(&tenants, &reads, runs, args.wide);
+        let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
+        for (uuid, reached) in uuids.iter().zip(&routes.reached) {
+            for tenant in reached.iter().filter_map(|&at| tenants.get(at)) {
                 per_tenant
                     .entry(tenant.name.clone())
                     .or_default()
                     .push(opentide_compile::rule::canonical_uuid(uuid));
             }
+        }
+        // `route` proves each index in `unrouted` is a rule's.
+        let listed = routes
+            .unrouted
+            .iter()
+            .filter_map(|&at| Some((uuids.get(at)?, why.get(at)?)));
+        for (uuid, unread) in listed {
+            let reason = match unread {
+                Unread::Reason(reason) => reason.clone(),
+                Unread::Block {
+                    block,
+                    status,
+                    strategy,
+                } => plan::unrouted_reason(
+                    platform, &tenants, block, status, *strategy, runs, args.wide,
+                ),
+            };
+            unrouted.push((
+                platform.clone(),
+                opentide_compile::rule::canonical_uuid(uuid),
+                reason,
+            ));
         }
         targets.insert(platform.clone(), per_tenant);
     }
