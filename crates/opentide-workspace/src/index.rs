@@ -947,6 +947,405 @@ fn distinct_slots(edits: &[Replacement]) -> (r: bool)
 
 } // verus!
 
+// Where `Index::replace` splices an object's references (#2630): the two
+// bounds of the run of references its object wrote, by a proved binary
+// search, and, over the model of the references as the refold writes them
+// (each object's block in index order, `flat`), that the bounds are its block
+// and the splice is the refold with that block replaced. Where a reference's
+// object is (`reference_position`, two `IndexMap` look-ups) is opaque.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Reference`, opaque to the proofs.
+pub struct ExReference(Reference);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Object`, opaque to the proofs.
+pub struct ExObject(Object);
+
+/// The index's objects: by family, then by UUID.
+pub type Objects = IndexMap<String, IndexMap<String, Object>>;
+
+/// A place in index order: a family's, then an object's in it; `None`
+/// before every other.
+pub type Place = Option<(usize, usize)>;
+
+/// Where the object that wrote `reference` is in index order
+/// (`reference_position`).
+pub uninterp spec fn place_of(objects: Objects, reference: Reference) -> Place;
+
+/// `a` comes before `b` in index order (`Option`'s and the tuple's `<`).
+pub open spec fn place_lt(a: Place, b: Place) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(x), Some(y)) => x.0 < y.0 || (x.0 == y.0 && x.1 < y.1),
+    }
+}
+
+/// Whether a reference at `place` is left of the run of `here`'s
+/// references (`<`), or of its end (`<=`, with `or_equal`).
+pub open spec fn left_of(place: Place, here: Place, or_equal: bool) -> bool {
+    place_lt(place, here) || (or_equal && place == here)
+}
+
+/// `place_of`: `reference_position`.
+#[verifier::external_body]
+fn place(objects: &Objects, reference: &Reference) -> (r: Place)
+    ensures
+        r == place_of(*objects, *reference),
+{
+    reference_position(objects, reference)
+}
+
+/// `left_of`, computed.
+fn is_left_of(place: Place, here: Place, or_equal: bool) -> (r: bool)
+    ensures
+        r == left_of(place, here, or_equal),
+{
+    match (place, here) {
+        (None, None) => or_equal,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(x), Some(y)) => x.0 < y.0 || (x.0 == y.0 && (x.1 < y.1 || (or_equal && x.1 == y.1))),
+    }
+}
+
+/// The first position from `from` at which a reference is no longer left of
+/// `here` (`partition_point` of `left_of`), by binary search: every
+/// reference before it, from `from`, is left of it, the one at it is not.
+/// For references in index order that is the only such position
+/// (`lemma_bounds_are_the_block`).
+fn bound(objects: &Objects, references: &[Reference], from: usize, here: Place, or_equal: bool) -> (r: usize)
+    requires
+        from <= references.len(),
+    ensures
+        from <= r <= references.len(),
+        r == from || left_of(place_of(*objects, references@[r - 1]), here, or_equal),
+        r == references.len() || !left_of(place_of(*objects, references@[r as int]), here, or_equal),
+{
+    let mut lo = from;
+    let mut hi = references.len();
+    while lo < hi
+        invariant
+            from <= lo <= hi <= references.len(),
+            lo == from || left_of(place_of(*objects, references@[lo - 1]), here, or_equal),
+            hi == references.len() || !left_of(place_of(*objects, references@[hi as int]), here, or_equal),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if is_left_of(place(objects, &references[mid]), here, or_equal) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// `Vec::splice`: `start..end` of `references` replaced by `found`, the
+/// references it held returned.
+#[verifier::external_body]
+fn splice_references(references: &mut Vec<Reference>, start: usize, end: usize, found: Vec<Reference>) -> (r: Vec<Reference>)
+    requires
+        start <= end <= old(references).len(),
+    ensures
+        final(references)@ == old(references)@.take(start as int) + found@ + old(references)@.skip(end as int),
+        r@ == old(references)@.subrange(start as int, end as int),
+{
+    references.splice(start..end, found).collect()
+}
+
+/// Where `here`'s references are in `references`, `found` spliced in their
+/// place: the references they replace are returned. The bounds are those of
+/// `bound`; for references in index order, `lemma_bounds_are_the_block`.
+fn splice_run(objects: &Objects, references: &mut Vec<Reference>, here: Place, found: Vec<Reference>) -> (r: (Vec<Reference>, Ghost<(int, int)>))
+    ensures
+        ({
+            let (start, end) = r.1@;
+            &&& 0 <= start <= end <= old(references).len()
+            &&& start == 0 || left_of(place_of(*objects, old(references)@[start - 1]), here, false)
+            &&& start == old(references).len() || !left_of(place_of(*objects, old(references)@[start]), here, false)
+            &&& end == start || left_of(place_of(*objects, old(references)@[end - 1]), here, true)
+            &&& end == old(references).len() || !left_of(place_of(*objects, old(references)@[end]), here, true)
+            &&& final(references)@ == old(references)@.take(start) + found@ + old(references)@.skip(end)
+            &&& r.0@ == old(references)@.subrange(start, end)
+        }),
+{
+    let start = bound(objects, references.as_slice(), 0, here, false);
+    let end = bound(objects, references.as_slice(), start, here, true);
+    let removed = splice_references(references, start, end, found);
+    (removed, Ghost((start as int, end as int)))
+}
+
+// ---- The model: the references as the refold writes them. ----
+
+/// Each object's references in turn, in index order: what `references`
+/// builds from every object.
+pub open spec fn flat<R>(blocks: Seq<Seq<R>>) -> Seq<R>
+    decreases blocks.len(),
+{
+    if blocks.len() == 0 {
+        Seq::empty()
+    } else {
+        flat(blocks.drop_last()) + blocks.last()
+    }
+}
+
+/// Where object `b`'s block starts in `flat(blocks)`.
+pub open spec fn block_start<R>(blocks: Seq<Seq<R>>, b: int) -> int {
+    flat(blocks.take(b)).len() as int
+}
+
+/// The references are each object's block in index order: every reference
+/// of block `b` is at `places[b]`, and the places rise strictly.
+pub open spec fn in_index_order(places: Seq<Place>, blocks: Seq<Seq<Place>>) -> bool {
+    &&& places.len() == blocks.len()
+    &&& forall|a: int, b: int| 0 <= a < b < places.len() ==> place_lt(#[trigger] places[a], #[trigger] places[b])
+    &&& forall|b: int, j: int| 0 <= b < blocks.len() && 0 <= j < blocks[b].len() ==> #[trigger] blocks[b][j] == places[b]
+}
+
+/// `flat` of a concatenation.
+proof fn lemma_flat_concat<R>(a: Seq<Seq<R>>, b: Seq<Seq<R>>)
+    ensures
+        flat(a + b) == flat(a) + flat(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(flat(a) + flat(b) =~= flat(a));
+    } else {
+        lemma_flat_concat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(flat(a) + flat(b) =~= flat(a) + flat(b.drop_last()) + b.last());
+    }
+}
+
+/// `flat` around block `t`: the blocks before it, it, the blocks after it.
+proof fn lemma_flat_split<R>(blocks: Seq<Seq<R>>, t: int)
+    requires
+        0 <= t < blocks.len(),
+    ensures
+        flat(blocks) == flat(blocks.take(t)) + blocks[t] + flat(blocks.skip(t + 1)),
+        flat(blocks.take(t + 1)) == flat(blocks.take(t)) + blocks[t],
+{
+    assert(blocks =~= blocks.take(t + 1) + blocks.skip(t + 1));
+    lemma_flat_concat(blocks.take(t + 1), blocks.skip(t + 1));
+    assert(blocks.take(t + 1).drop_last() =~= blocks.take(t));
+    assert(blocks.take(t + 1).last() == blocks[t]);
+}
+
+/// Block starts rise with the block: a block ends where the next starts.
+proof fn lemma_starts_rise<R>(blocks: Seq<Seq<R>>, a: int, b: int)
+    requires
+        0 <= a <= b <= blocks.len(),
+    ensures
+        block_start(blocks, a) <= block_start(blocks, b),
+        a < b ==> block_start(blocks, a) + blocks[a].len() <= block_start(blocks, b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_flat_split(blocks, a);
+        lemma_starts_rise(blocks, a + 1, b);
+    }
+}
+
+/// Every element of `flat(blocks)` is in one block: element `i` is block
+/// `b`'s element `i - block_start(b)`.
+proof fn lemma_in_a_block<R>(blocks: Seq<Seq<R>>, i: int) -> (b: int)
+    requires
+        0 <= i < flat(blocks).len(),
+    ensures
+        0 <= b < blocks.len(),
+        block_start(blocks, b) <= i < block_start(blocks, b) + blocks[b].len(),
+        flat(blocks)[i] == blocks[b][i - block_start(blocks, b)],
+    decreases blocks.len(),
+{
+    let init = blocks.drop_last();
+    let n = blocks.len() - 1;
+    assert(blocks.take(n) =~= init);
+    if i < flat(init).len() {
+        let b = lemma_in_a_block(init, i);
+        assert(init.take(b) =~= blocks.take(b));
+        assert(init[b] == blocks[b]);
+        b
+    } else {
+        n
+    }
+}
+
+/// For references in index order, a position from which every reference
+/// before is left of the run of block `t`'s place and the one at it is not
+/// is block `t`'s start; with `or_equal`, its end.
+pub proof fn lemma_bounds_are_the_block(places: Seq<Place>, blocks: Seq<Seq<Place>>, t: int, r: int, or_equal: bool)
+    requires
+        in_index_order(places, blocks),
+        0 <= t < blocks.len(),
+        0 <= r <= flat(blocks).len(),
+        r == 0 || left_of(flat(blocks)[r - 1], places[t], or_equal),
+        r == flat(blocks).len() || !left_of(flat(blocks)[r], places[t], or_equal),
+    ensures
+        r == block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int },
+{
+    let goal = block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int };
+    lemma_starts_rise(blocks, t, blocks.len() as int);
+    assert(blocks.take(blocks.len() as int) =~= blocks);
+    lemma_flat_split(blocks, t);
+    if r < goal {
+        // The reference at `r` is in block `t` (with `or_equal`) or before
+        // it: left of the run's place, or the place itself.
+        let b = lemma_in_a_block(blocks, r);
+        if b > t {
+            lemma_starts_rise(blocks, t, b);
+        }
+        assert(b <= t);
+        if b < t {
+            assert(place_lt(places[b], places[t]));
+        }
+    } else if r > goal {
+        // The reference at `r - 1` is in block `t` (without `or_equal`) or
+        // after it: not left of it.
+        let b = lemma_in_a_block(blocks, r - 1);
+        if b < t {
+            lemma_starts_rise(blocks, b, t);
+        }
+        assert(b >= t);
+        if b > t {
+            assert(place_lt(places[t], places[b]));
+            assert(!place_lt(places[b], places[t]));
+        }
+    }
+}
+
+/// The places of `flat(blocks)` are `flat` of each block's places.
+proof fn lemma_flat_places(objects: Objects, blocks: Seq<Seq<Reference>>)
+    ensures
+        flat(blocks).map_values(|x: Reference| place_of(objects, x)) == flat(
+            places_of(objects, blocks),
+        ),
+        forall|b: int| 0 <= b <= blocks.len() ==> #[trigger] block_start(blocks, b) == block_start(
+            places_of(objects, blocks),
+            b,
+        ),
+    decreases blocks.len(),
+{
+    let ps = places_of(objects, blocks);
+    if blocks.len() > 0 {
+        let init = blocks.drop_last();
+        lemma_flat_places(objects, init);
+        assert(ps.drop_last() =~= places_of(objects, init));
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= flat(init).map_values(
+            |x: Reference| place_of(objects, x),
+        ) + blocks.last().map_values(|x: Reference| place_of(objects, x)));
+        assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
+            == block_start(ps, b) by {
+            if b < blocks.len() {
+                assert(blocks.take(b) =~= init.take(b));
+                assert(ps.take(b) =~= places_of(objects, init).take(b));
+                assert(block_start(init, b) == block_start(places_of(objects, init), b));
+            } else {
+                assert(blocks.take(b) =~= blocks);
+                assert(ps.take(b) =~= ps);
+                assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)).len()
+                    == flat(blocks).len());
+            }
+        }
+    } else {
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= Seq::<Place>::empty());
+        assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
+            == block_start(ps, b) by {
+            assert(blocks.take(b) =~= blocks);
+            assert(ps.take(b) =~= ps);
+        }
+    }
+}
+
+/// Each block's references as their places.
+pub open spec fn places_of(objects: Objects, blocks: Seq<Seq<Reference>>) -> Seq<Seq<Place>> {
+    blocks.map_values(|block: Seq<Reference>| block.map_values(|x: Reference| place_of(objects, x)))
+}
+
+/// What `splice_run` does to references in index order (each object's
+/// block, the blocks' places rising): it replaces exactly object `t`'s block
+/// by `found`, so the references are the refold's with that block replaced,
+/// and it returns that block.
+pub proof fn lemma_splice_run_is_refold(
+    objects: Objects,
+    blocks: Seq<Seq<Reference>>,
+    places: Seq<Place>,
+    t: int,
+    start: int,
+    end: int,
+    found: Seq<Reference>,
+)
+    requires
+        in_index_order(places, places_of(objects, blocks)),
+        0 <= t < blocks.len(),
+        0 <= start <= end <= flat(blocks).len(),
+        start == 0 || left_of(place_of(objects, flat(blocks)[start - 1]), places[t], false),
+        start == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[start]), places[t], false),
+        end == start || left_of(place_of(objects, flat(blocks)[end - 1]), places[t], true),
+        end == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[end]), places[t], true),
+    ensures
+        start == block_start(blocks, t),
+        end == block_start(blocks, t) + blocks[t].len(),
+        flat(blocks).subrange(start, end) == blocks[t],
+        flat(blocks).take(start) + found + flat(blocks).skip(end) == flat(blocks.update(t, found)),
+{
+    let ps = places_of(objects, blocks);
+    let refs = flat(blocks);
+    lemma_flat_places(objects, blocks);
+    let pl = flat(ps);
+    assert(pl.len() == refs.len());
+    assert forall|i: int| 0 <= i < refs.len() implies #[trigger] pl[i] == place_of(objects, refs[i]) by {
+        assert(refs.map_values(|x: Reference| place_of(objects, x))[i] == place_of(objects, refs[i]));
+    }
+    assert(ps[t].len() == blocks[t].len());
+    lemma_bounds_are_the_block(places, ps, t, start, false);
+    // `end` is a bound from `start`: before `start` every place is left of
+    // the run (so also of its end), which `lemma_bounds_are_the_block` needs
+    // only at `end - 1`.
+    if end == start && start > 0 {
+        assert(left_of(pl[start - 1], places[t], true));
+    }
+    lemma_bounds_are_the_block(places, ps, t, end, true);
+    lemma_flat_split(blocks, t);
+    assert(block_start(blocks, t) == block_start(ps, t));
+    assert(start == flat(blocks.take(t)).len());
+    assert(end == start + blocks[t].len());
+    assert(refs.subrange(start, end) =~= blocks[t]);
+    lemma_splice_is_refold(blocks, t, found);
+}
+
+/// The splice of block `t`'s run by `found` is the refold with block `t`
+/// replaced: the references stay in index order when `found` is the
+/// object's own (at its place).
+pub proof fn lemma_splice_is_refold<R>(blocks: Seq<Seq<R>>, t: int, found: Seq<R>)
+    requires
+        0 <= t < blocks.len(),
+    ensures
+        flat(blocks).take(block_start(blocks, t)) + found + flat(blocks).skip(block_start(blocks, t) + blocks[t].len())
+            == flat(blocks.update(t, found)),
+{
+    let u = blocks.update(t, found);
+    lemma_flat_split(blocks, t);
+    lemma_flat_split(u, t);
+    assert(u.take(t) =~= blocks.take(t));
+    assert(u.skip(t + 1) =~= blocks.skip(t + 1));
+    let f = flat(blocks);
+    let s = block_start(blocks, t);
+    assert(f.take(s) =~= flat(blocks.take(t)));
+    assert(f.skip(s + blocks[t].len()) =~= flat(blocks.skip(t + 1)));
+}
+
+} // verus!
+
 /// Builds the index from the families' scans and each file's parse.
 ///
 /// `parsed` must hold every file of every scan; `display_base` is the
@@ -1421,16 +1820,14 @@ impl Index {
             let mut found = Vec::new();
             let mut links = Chaining::new();
             object_references(&family, object, &mut found, &mut links);
-            // References are in index order: by family, then by object.
+            // References are in index order: by family, then by object. The
+            // run of this object's is found by a proved binary search, and
+            // the splice is the refold with its block replaced
+            // (`lemma_bounds_are_the_block`, `lemma_splice_is_refold`).
             let here = Some((family_at, object_at));
             let objects = &self.objects;
-            let start = self
-                .references
-                .partition_point(|reference| reference_position(objects, reference) < here);
-            let end = self
-                .references
-                .partition_point(|reference| reference_position(objects, reference) <= here);
-            replaced.extend(self.references.splice(start..end, found));
+            let (removed, _) = splice_run(objects, &mut self.references, here, found);
+            replaced.extend(removed);
             if family == "threat" {
                 self.chaining.shift_remove(&uuid);
                 if let Some((threat, relations)) = links.pop() {
