@@ -32,6 +32,9 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
 [crates]
 verified = [
+  # `lexer`: the memo's scans answer as the scans without it do, and end
+  # after their start on a char boundary (#2639).
+  "opentide-cql",
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",

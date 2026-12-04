@@ -16,7 +16,14 @@
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
 use rowan::{TextRange, TextSize};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
 
 /// The tokens that are fixed text. logos takes the longest, so `<=>` beats `<=`.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +317,20 @@ fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
     }
 }
 
+verus! {
+
+// The memo and the scans it saves are proved with Verus (#2639,
+// `.agents/skills/verus/SKILL.md`), over the source's bytes: each scan the
+// memo guards returns exactly what the scan without the memo returns (the
+// reference scans below: `string_ref`, `comment_ref`, `class_ref`,
+// `regex_ref`), for every memo `memo_ok` holds of, and leaves a memo it holds
+// of; `Memo::NONE` is one. The driver holds one memo, starts it at `NONE`
+// and writes it through these scans alone, so it lexes as it would without
+// the memo. Every end a scan returns is after its start, inside the source and
+// on a char boundary. The scans read bytes: the characters they stop at are
+// ASCII, which never occurs inside a longer character, so a byte at a time
+// reads what a character at a time did.
+
 /// Where a scan for a closing delimiter already failed: every later start of the same kind
 /// fails too (the scan from there walks the same characters), so it is not repeated, which
 /// would make a source of unterminated openers quadratic.
@@ -324,105 +345,707 @@ struct Memo {
 }
 
 impl Memo {
-    const NONE: Self = Self {
-        block: usize::MAX,
-        string: usize::MAX,
-        class: (usize::MAX, 0),
-    };
+    const NONE: Self = Self { block: usize::MAX, string: usize::MAX, class: (usize::MAX, 0) };
 }
 
-/// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
-fn string_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
-    if char_at(s, i) != Some('"') || i >= memo.string {
-        return None;
-    }
-    let mut j = i + 1;
-    let end = loop {
-        match char_at(s, j) {
-            None => break None,
-            Some('"') => break Some(j + 1),
-            Some('\\') => match char_at(s, j + 1) {
-                Some(c) => j += 1 + c.len_utf8(),
-                None => break None,
-            },
-            Some(c) => j += c.len_utf8(),
+/// The end of a string's body from `j`, after its opening quote: the index
+/// after the closing `"`, a `\` escaping the byte after it; `None` when the
+/// source ends first.
+pub open spec fn string_body(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        None
+    } else if b[j] == 0x22u8 {
+        Some(j + 1)
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 >= b.len() {
+            None
+        } else {
+            string_body(b, j + 2)
         }
-    };
-    if end.is_none() {
-        memo.string = i;
+    } else {
+        string_body(b, j + 1)
     }
-    end
 }
 
-/// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
-fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
-    let rest = s.get(i..)?;
-    if rest.starts_with("//") {
-        let end = skip_while(s, i, |c| c != '\r' && c != '\n');
-        Some((K::LINE_COMMENT, end))
-    } else if rest.starts_with("/*") && i < memo.block {
-        let Some(close) = rest.get(2..).and_then(|body| body.find("*/")) else {
-            memo.block = i;
-            return None;
-        };
-        Some((K::BLOCK_COMMENT, i + 2 + close + 2))
+/// The reference string scan, without a memo: `"([^"\\]|\\.)*"` at `i`.
+pub open spec fn string_ref(b: Seq<u8>, i: int) -> Option<int> {
+    if 0 <= i < b.len() && b[i] == 0x22u8 {
+        string_body(b, i + 1)
     } else {
         None
     }
 }
 
-/// The end of the class that starts at the `[` at `i`: `\[\^?\]?([^\]\\\r\n]|\\[^\r\n])*\]`.
-fn class_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
-    if i >= memo.class.0 && i < memo.class.1 {
+/// The index after the first `*/` at or after `j`.
+pub open spec fn star_slash(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j + 1 >= b.len() {
+        None
+    } else if b[j] == 0x2Au8 && b[j + 1] == 0x2Fu8 {
+        Some(j + 2)
+    } else {
+        star_slash(b, j + 1)
+    }
+}
+
+/// Whether `b[j]` breaks a line.
+pub open spec fn line_break(c: u8) -> bool {
+    c == 0x0Du8 || c == 0x0Au8
+}
+
+/// The first line break at or after `j`, or the end.
+pub open spec fn line_end(b: Seq<u8>, j: int) -> int
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() || line_break(b[j]) {
+        j
+    } else {
+        line_end(b, j + 1)
+    }
+}
+
+/// The reference comment scan, without a memo: a line comment (`true`) to
+/// the end of its line, or a block comment (`false`) to its `*/`.
+pub open spec fn comment_ref(b: Seq<u8>, i: int) -> Option<(bool, int)> {
+    if 0 <= i && i + 1 < b.len() && b[i] == 0x2Fu8 && b[i + 1] == 0x2Fu8 {
+        Some((true, line_end(b, i)))
+    } else if 0 <= i && i + 1 < b.len() && b[i] == 0x2Fu8 && b[i + 1] == 0x2Au8 {
+        match star_slash(b, i + 2) {
+            Some(e) => Some((false, e)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// The end of a class's members from `j`: the index after the `]`, a `\`
+/// escaping the byte after it but a line break; `None` at a line break or the
+/// end.
+pub open spec fn class_body(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() || line_break(b[j]) {
+        None
+    } else if b[j] == 0x5Du8 {
+        Some(j + 1)
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 < b.len() && !line_break(b[j + 1]) {
+            class_body(b, j + 2)
+        } else {
+            None
+        }
+    } else {
+        class_body(b, j + 1)
+    }
+}
+
+/// Where a class's members start, after `[` and an optional `^`.
+pub open spec fn class_start(b: Seq<u8>, i: int) -> int {
+    if i + 1 < b.len() && b[i + 1] == 0x5Eu8 {
+        i + 2
+    } else {
+        i + 1
+    }
+}
+
+/// The reference class scan, without a memo:
+/// `\[\^?\]?([^\]\\\r\n]|\\[^\r\n])*\]` at the `[` at `i`, a `]` first being
+/// a member unless no other `]` closes the class.
+pub open spec fn class_ref(b: Seq<u8>, i: int) -> Option<int> {
+    let start = class_start(b, i);
+    if 0 <= start < b.len() && b[start] == 0x5Du8 {
+        match class_body(b, start + 1) {
+            Some(e) => Some(e),
+            None => class_body(b, start),
+        }
+    } else {
+        class_body(b, start)
+    }
+}
+
+/// Where the reference regex scan from `j` stops: at `/`, a line break, the
+/// end, a `\` before a line break or the end, or a `[` no class closes.
+pub open spec fn regex_scan(b: Seq<u8>, j: int) -> int
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() || b[j] == 0x2Fu8 || line_break(b[j]) {
+        j
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 < b.len() && !line_break(b[j + 1]) {
+            regex_scan(b, j + 2)
+        } else {
+            j
+        }
+    } else if b[j] == 0x5Bu8 {
+        match class_ref(b, j) {
+            Some(e) => if j < e <= b.len() {
+                regex_scan(b, e)
+            } else {
+                j
+            },
+            None => j,
+        }
+    } else {
+        regex_scan(b, j + 1)
+    }
+}
+
+/// The reference regex body scan, without a memo: where it stops, if past `i`.
+pub open spec fn regex_ref(b: Seq<u8>, i: int) -> Option<int> {
+    if regex_scan(b, i) > i {
+        Some(regex_scan(b, i))
+    } else {
+        None
+    }
+}
+
+/// An index the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// What a memo says of the source is true: no `*/` after `block + 2`, no
+/// string from a `"` at or after `string` closes, and no class from a `[` in
+/// `class` closes.
+spec fn memo_ok(m: Memo, b: Seq<u8>) -> bool {
+    &&& star_slash(b, m.block + 2) is None
+    &&& strings_fail(b, m.string as int)
+    &&& classes_fail(b, m.class.0 as int, m.class.1 as int)
+}
+
+/// No string from a `"` at or after `from` closes.
+#[verifier::opaque]
+pub open spec fn strings_fail(b: Seq<u8>, from: int) -> bool {
+    forall|k: int| from <= k < b.len() && #[trigger] b[k] == 0x22u8 ==> string_body(b, k + 1) is None
+}
+
+/// No class from a `[` from `from` to before `to` closes.
+#[verifier::opaque]
+pub open spec fn classes_fail(b: Seq<u8>, from: int, to: int) -> bool {
+    forall|k: int| from <= k < to && k < b.len() && #[trigger] b[k] == 0x5Bu8 ==> class_ref(b, k) is None
+}
+
+/// `Memo::NONE` says nothing, so it is true of every source.
+proof fn lemma_none_ok(b: Seq<u8>)
+    requires
+        b.len() <= usize::MAX,
+    ensures
+        memo_ok(Memo::NONE, b),
+{
+    reveal(strings_fail);
+    reveal(classes_fail);
+}
+
+/// A string body that never closes from `j` never closes from after any
+/// later quote either: the scan from `j` reads that quote, or escapes it, and
+/// goes on from the byte after it.
+proof fn lemma_string_fails_on(b: Seq<u8>, j: int)
+    requires
+        0 <= j,
+        string_body(b, j) is None,
+    ensures
+        forall|k: int| j <= k < b.len() && #[trigger] b[k] == 0x22u8 ==> string_body(b, k + 1) is None,
+    decreases b.len() - j,
+{
+    if j < b.len() {
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() {
+                lemma_string_fails_on(b, j + 2);
+            }
+        } else {
+            lemma_string_fails_on(b, j + 1);
+        }
+    }
+}
+
+/// No `*/` from `j` is none from any later `k`.
+proof fn lemma_no_star_slash(b: Seq<u8>, j: int, k: int)
+    requires
+        0 <= j <= k,
+        star_slash(b, j) is None,
+    ensures
+        star_slash(b, k) is None,
+    decreases k - j,
+{
+    if j < k && j + 1 < b.len() {
+        lemma_no_star_slash(b, j + 1, k);
+    }
+}
+
+/// `line_end` is at or after `j`, inside the source, at a line break or the
+/// end.
+proof fn lemma_line_end(b: Seq<u8>, j: int)
+    requires
+        0 <= j <= b.len(),
+    ensures
+        j <= line_end(b, j) <= b.len(),
+        line_end(b, j) == b.len() || line_break(b[line_end(b, j)]),
+    decreases b.len() - j,
+{
+    if j < b.len() && !line_break(b[j]) {
+        lemma_line_end(b, j + 1);
+    }
+}
+
+/// The class body scan ends after its start, inside the source, after a `]`.
+proof fn lemma_class_body(b: Seq<u8>, j: int)
+    requires
+        0 <= j,
+    ensures
+        class_body(b, j) matches Some(e) ==> j < e <= b.len() && b[e - 1] == 0x5Du8,
+    decreases b.len() - j,
+{
+    if 0 <= j < b.len() && !line_break(b[j]) && b[j] != 0x5Du8 {
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() && !line_break(b[j + 1]) {
+                lemma_class_body(b, j + 2);
+            }
+        } else {
+            lemma_class_body(b, j + 1);
+        }
+    }
+}
+
+/// A class body that never closes from `j` never closes from after any `[`
+/// before the line ends: the scan from `j` reads that `[`, or escapes it, and
+/// goes on from the byte after it.
+proof fn lemma_class_fails_on(b: Seq<u8>, j: int)
+    requires
+        0 <= j,
+        class_body(b, j) is None,
+    ensures
+        forall|k: int|
+            j <= k < line_end(b, j) && #[trigger] b[k] == 0x5Bu8 ==> class_body(b, k + 1) is None,
+    decreases b.len() - j,
+{
+    if j < b.len() && !line_break(b[j]) {
+        assert(line_end(b, j) == line_end(b, j + 1));
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() && !line_break(b[j + 1]) {
+                lemma_class_fails_on(b, j + 2);
+                assert(line_end(b, j + 1) == line_end(b, j + 2));
+            } else if j + 1 < b.len() {
+                assert(line_end(b, j + 1) == j + 1);
+            }
+        } else {
+            lemma_class_fails_on(b, j + 1);
+            assert(b[j] == 0x5Bu8 ==> class_body(b, j + 1) is None);
+        }
+    }
+}
+
+/// A `[` whose members never close from the byte after it opens no class.
+proof fn lemma_class_ref_fails(b: Seq<u8>, k: int)
+    requires
+        0 <= k < b.len(),
+        b[k] == 0x5Bu8,
+        class_body(b, k + 1) is None,
+    ensures
+        class_ref(b, k) is None,
+{
+    if k + 1 < b.len() && b[k + 1] == 0x5Eu8 {
+        assert(class_body(b, k + 1) == class_body(b, k + 2));
+    }
+}
+
+/// A class that never closes from its `[` at `i` means none does from a `[`
+/// from `i` to the end of its line.
+proof fn lemma_class_memo(b: Seq<u8>, i: int)
+    requires
+        0 <= i < b.len(),
+        b[i] == 0x5Bu8,
+        class_ref(b, i) is None,
+    ensures
+        forall|k: int| i <= k < line_end(b, i) && #[trigger] b[k] == 0x5Bu8 ==> class_ref(b, k) is None,
+{
+    let start = class_start(b, i);
+    lemma_class_fails_on(b, start);
+    lemma_line_end(b, i);
+    assert(line_end(b, i) == line_end(b, i + 1));
+    if start == i + 2 {
+        assert(line_end(b, i + 1) == line_end(b, i + 2));
+    }
+    assert forall|k: int| i <= k < line_end(b, i) && #[trigger] b[k] == 0x5Bu8 implies class_ref(
+        b,
+        k,
+    ) is None by {
+        if k > i {
+            assert(k >= start);
+            assert(class_body(b, k + 1) is None);
+            lemma_class_ref_fails(b, k);
+        }
+    }
+}
+
+/// The end of a string's body from `from`: `string_body`.
+fn string_body_end(b: &[u8], from: usize) -> (r: Option<usize>)
+    requires
+        from <= b@.len(),
+    ensures
+        opt(r) == string_body(b@, from as int),
+        r matches Some(e) ==> from < e <= b@.len() && b@[e - 1] == 0x22u8,
+{
+    let len = b.len();
+    let mut j = from;
+    while j < len
+        invariant
+            len == b@.len(),
+            from <= j <= len,
+            string_body(b@, j as int) == string_body(b@, from as int),
+        decreases len - j,
+    {
+        if b[j] == b'"' {
+            return Some(j + 1);
+        }
+        if b[j] == b'\\' {
+            if j + 1 >= len {
+                return None;
+            }
+            j += 2;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
+fn string_end(s: &str, i: usize, memo: &mut Memo) -> (r: Option<usize>)
+    requires
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        memo_ok(*final(memo), s.spec_bytes()),
+        opt(r) == string_ref(s.spec_bytes(), i as int),
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let b = s.as_bytes();
+    if i >= b.len() || b[i] != b'"' {
         return None;
     }
-    let end = class_close(s, i);
+    if i >= memo.string {
+        proof {
+            reveal(strings_fail);
+        }
+        return None;
+    }
+    let end = string_body_end(b, i + 1);
     if end.is_none() {
-        memo.class = (i, skip_while(s, i, |c| c != '\r' && c != '\n'));
+        proof {
+            lemma_string_fails_on(b@, i + 1);
+            reveal(strings_fail);
+        }
+        memo.string = i;
+    } else {
+        proof {
+            encode_utf8_valid_utf8(s@);
+            lemma_ascii_char(b@, end->Some_0 - 1);
+        };
     }
     end
 }
 
-fn class_close(s: &str, i: usize) -> Option<usize> {
+/// The first line break at or after `from`, or the end: `line_end`.
+fn line_end_of(b: &[u8], from: usize) -> (r: usize)
+    requires
+        from <= b@.len(),
+    ensures
+        r == line_end(b@, from as int),
+{
+    let len = b.len();
+    let mut j = from;
+    while j < len && b[j] != b'\r' && b[j] != b'\n'
+        invariant
+            len == b@.len(),
+            from <= j <= len,
+            line_end(b@, j as int) == line_end(b@, from as int),
+        decreases len - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The index after the first `*/` at or after `from`: `star_slash`.
+fn star_slash_at(b: &[u8], from: usize) -> (r: Option<usize>)
+    requires
+        from <= b@.len(),
+    ensures
+        opt(r) == star_slash(b@, from as int),
+        r matches Some(e) ==> from + 2 <= e <= b@.len() && b@[e - 1] == 0x2Fu8,
+{
+    let len = b.len();
+    let mut j = from;
+    while len - j > 1
+        invariant
+            len == b@.len(),
+            from <= j <= len,
+            star_slash(b@, j as int) == star_slash(b@, from as int),
+        decreases len - j,
+    {
+        if b[j] == b'*' && b[j + 1] == b'/' {
+            return Some(j + 2);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// A comment scan's answer, its end as an `int`.
+pub open spec fn opt_comment(r: Option<(bool, usize)>) -> Option<(bool, int)> {
+    match r {
+        Some(c) => Some((c.0, c.1 as int)),
+        None => None,
+    }
+}
+
+/// The end of the block comment whose body starts at `body`, after its `/*`,
+/// through the memo.
+fn block_comment_end(b: &[u8], body: usize, memo: &mut Memo) -> (r: Option<usize>)
+    requires
+        2 <= body <= b@.len(),
+        memo_ok(*old(memo), b@),
+    ensures
+        memo_ok(*final(memo), b@),
+        opt(r) == star_slash(b@, body as int),
+        r matches Some(e) ==> body + 2 <= e <= b@.len() && b@[e - 1] == 0x2Fu8,
+{
+    let open = body - 2;
+    if open >= memo.block {
+        proof {
+            lemma_no_star_slash(b@, memo.block + 2, body as int);
+        }
+        return None;
+    }
+    let close = star_slash_at(b, body);
+    if close.is_none() {
+        memo.block = open;
+    }
+    close
+}
+
+/// The end of a line comment at `i` (`true`), or of a terminated block comment (`false`; they
+/// do not nest).
+fn comment_at(s: &str, i: usize, memo: &mut Memo) -> (r: Option<(bool, usize)>)
+    requires
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        memo_ok(*final(memo), s.spec_bytes()),
+        opt_comment(r) == comment_ref(s.spec_bytes(), i as int),
+        r matches Some(c) ==> i < c.1 <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            c.1 as int,
+        ),
+{
+    let b = s.as_bytes();
+    let len = b.len();
+    if i >= len || len - i < 2 || b[i] != b'/' {
+        return None;
+    }
+    proof {
+        encode_utf8_valid_utf8(s@);
+    }
+    if b[i + 1] == b'/' {
+        let end = line_end_of(b, i);
+        proof {
+            assert(line_end(b@, i as int) == line_end(b@, i + 1));
+            assert(line_end(b@, i + 1) == line_end(b@, i + 2));
+            lemma_line_end(b@, i + 2);
+            if end < len {
+                lemma_ascii_char(b@, end as int);
+            } else {
+                is_char_boundary_start_end_of_seq(b@);
+            }
+        }
+        return Some((true, end));
+    }
+    if b[i + 1] != b'*' {
+        return None;
+    }
+    let end = block_comment_end(b, i + 2, memo);
+    match end {
+        Some(e) => {
+            proof {
+                lemma_ascii_char(b@, e - 1);
+            }
+            Some((false, e))
+        },
+        None => None,
+    }
+}
+
+/// The end of the class that starts at the `[` at `i`: `class_ref`.
+#[expect(clippy::collapsible_if, reason = "Verus takes no let-chains")]
+fn class_close(b: &[u8], i: usize) -> (r: Option<usize>)
+    requires
+        i < b@.len(),
+    ensures
+        opt(r) == class_ref(b@, i as int),
+        r matches Some(e) ==> i < e <= b@.len() && b@[e - 1] == 0x5Du8,
+{
+    let len = b.len();
     let mut start = i + 1;
-    if char_at(s, start) == Some('^') {
+    if start < len && b[start] == b'^' {
         start += 1;
     }
+    proof {
+        lemma_class_body(b@, start as int);
+        lemma_class_body(b@, start + 1);
+    }
     // A `]` right after `[` or `[^` is a member; if no `]` closes the class, it closes it.
-    let from_member = (char_at(s, start) == Some(']')).then_some(start + 1);
-    let close = |mut j: usize| loop {
-        match char_at(s, j)? {
-            ']' => return Some(j + 1),
-            '\\' => {
-                let c = char_at(s, j + 1).filter(|&c| c != '\r' && c != '\n')?;
-                j += 1 + c.len_utf8();
-            }
-            '\r' | '\n' => return None,
-            c => j += c.len_utf8(),
+    if start < len && b[start] == b']' {
+        if let Some(end) = class_body_end(b, start + 1) {
+            return Some(end);
         }
-    };
-    from_member.and_then(close).or_else(|| close(start))
+    }
+    class_body_end(b, start)
+}
+
+/// The end of a class's members from `from`: `class_body`.
+fn class_body_end(b: &[u8], from: usize) -> (r: Option<usize>)
+    requires
+        from <= b@.len(),
+    ensures
+        opt(r) == class_body(b@, from as int),
+{
+    let len = b.len();
+    let mut j = from;
+    while j < len
+        invariant
+            len == b@.len(),
+            from <= j <= len,
+            class_body(b@, j as int) == class_body(b@, from as int),
+        decreases len - j,
+    {
+        let c = b[j];
+        if c == b']' {
+            return Some(j + 1);
+        }
+        if c == b'\r' || c == b'\n' {
+            return None;
+        }
+        if c == b'\\' {
+            if j + 1 >= len || b[j + 1] == b'\r' || b[j + 1] == b'\n' {
+                return None;
+            }
+            j += 2;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// The end of the class that starts at the `[` at `i`, through the memo.
+fn class_end(b: &[u8], i: usize, memo: &mut Memo) -> (r: Option<usize>)
+    requires
+        i < b@.len(),
+        b@[i as int] == 0x5Bu8,
+        memo_ok(*old(memo), b@),
+    ensures
+        memo_ok(*final(memo), b@),
+        opt(r) == class_ref(b@, i as int),
+        r matches Some(e) ==> i < e <= b@.len() && b@[e - 1] == 0x5Du8,
+{
+    if i >= memo.class.0 && i < memo.class.1 {
+        proof {
+            reveal(classes_fail);
+        }
+        return None;
+    }
+    let end = class_close(b, i);
+    if end.is_none() {
+        proof {
+            lemma_class_memo(b@, i as int);
+            reveal(classes_fail);
+        }
+        memo.class = (i, line_end_of(b, i));
+    }
+    end
 }
 
 /// The end of a regex body at `i`: one or more of a character but `/ \ [` and a line break, an
 /// escape, a class. `None` for an empty body.
-fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
+fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> (r: Option<usize>)
+    requires
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        memo_ok(*final(memo), s.spec_bytes()),
+        opt(r) == regex_ref(s.spec_bytes(), i as int),
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let bytes = s.as_bytes();
+    let len = bytes.len();
     let mut j = i;
-    loop {
-        match char_at(s, j) {
-            None | Some('/' | '\r' | '\n') => break,
-            Some('\\') => match char_at(s, j + 1) {
-                Some(c) if c != '\r' && c != '\n' => j += 1 + c.len_utf8(),
-                _ => break,
-            },
-            Some('[') => match class_end(s, j, memo) {
+    // The scan stopped at `j`, before the end.
+    let mut stopped = false;
+    while !stopped && j < len
+        invariant
+            len == bytes@.len(),
+            i <= j,
+            j <= len || j == i,
+            memo_ok(*memo, bytes@),
+            regex_scan(bytes@, j as int) == regex_scan(bytes@, i as int),
+            stopped ==> j < len && regex_scan(bytes@, j as int) == j && bytes@[j as int] < 0x80u8,
+        decreases (len - j) as int + if stopped { 0int } else { 1int },
+    {
+        let c = bytes[j];
+        if c == b'/' || c == b'\r' || c == b'\n' {
+            stopped = true;
+        } else if c == b'\\' {
+            if j + 1 < len && bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
+                j += 2;
+            } else {
+                stopped = true;
+            }
+        } else if c == b'[' {
+            match class_end(bytes, j, memo) {
                 Some(end) => j = end,
-                None => break,
-            },
-            Some(c) => j += c.len_utf8(),
+                None => stopped = true,
+            }
+        } else {
+            j += 1;
         }
     }
-    (j > i).then_some(j)
+    if j > i {
+        proof {
+            encode_utf8_valid_utf8(s@);
+            is_char_boundary_start_end_of_seq(bytes@);
+            if j < len {
+                lemma_ascii_char(bytes@, j as int);
+            }
+        }
+        Some(j)
+    } else {
+        None
+    }
+}
+
+} // verus!
+
+/// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
+fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
+    let (line, end) = comment_at(s, i, memo)?;
+    Some((
+        if line {
+            K::LINE_COMMENT
+        } else {
+            K::BLOCK_COMMENT
+        },
+        end,
+    ))
 }
 
 // ---- The scanner ---------------------------------------------------------------------------
@@ -1140,6 +1763,199 @@ impl Driver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The scans the memo guards as they were before their proof (#2639): over
+    // characters, kept to check the byte kernels against.
+    /// Where a scan for a closing delimiter already failed: every later start of the same kind
+    /// fails too (the scan from there walks the same characters), so it is not repeated, which
+    /// would make a source of unterminated openers quadratic.
+    #[derive(Clone, Copy, Debug)]
+    struct OldMemo {
+        /// No `*/` follows a `/*` from here on.
+        block: usize,
+        /// No closing quote follows a `"` from here on.
+        string: usize,
+        /// No `]` follows a `[` from here to the end of the line (`.1`).
+        class: (usize, usize),
+    }
+
+    impl OldMemo {
+        const NONE: Self = Self {
+            block: usize::MAX,
+            string: usize::MAX,
+            class: (usize::MAX, 0),
+        };
+    }
+
+    /// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
+    fn string_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+        if char_at(s, i) != Some('"') || i >= memo.string {
+            return None;
+        }
+        let mut j = i + 1;
+        let end = loop {
+            match char_at(s, j) {
+                None => break None,
+                Some('"') => break Some(j + 1),
+                Some('\\') => match char_at(s, j + 1) {
+                    Some(c) => j += 1 + c.len_utf8(),
+                    None => break None,
+                },
+                Some(c) => j += c.len_utf8(),
+            }
+        };
+        if end.is_none() {
+            memo.string = i;
+        }
+        end
+    }
+
+    /// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
+    fn comment_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<(K, usize)> {
+        let rest = s.get(i..)?;
+        if rest.starts_with("//") {
+            let end = skip_while(s, i, |c| c != '\r' && c != '\n');
+            Some((K::LINE_COMMENT, end))
+        } else if rest.starts_with("/*") && i < memo.block {
+            let Some(close) = rest.get(2..).and_then(|body| body.find("*/")) else {
+                memo.block = i;
+                return None;
+            };
+            Some((K::BLOCK_COMMENT, i + 2 + close + 2))
+        } else {
+            None
+        }
+    }
+
+    /// The end of the class that starts at the `[` at `i`: `\[\^?\]?([^\]\\\r\n]|\\[^\r\n])*\]`.
+    fn class_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+        if i >= memo.class.0 && i < memo.class.1 {
+            return None;
+        }
+        let end = class_close_as_before(s, i);
+        if end.is_none() {
+            memo.class = (i, skip_while(s, i, |c| c != '\r' && c != '\n'));
+        }
+        end
+    }
+
+    fn class_close_as_before(s: &str, i: usize) -> Option<usize> {
+        let mut start = i + 1;
+        if char_at(s, start) == Some('^') {
+            start += 1;
+        }
+        // A `]` right after `[` or `[^` is a member; if no `]` closes the class, it closes it.
+        let from_member = (char_at(s, start) == Some(']')).then_some(start + 1);
+        let close = |mut j: usize| loop {
+            match char_at(s, j)? {
+                ']' => return Some(j + 1),
+                '\\' => {
+                    let c = char_at(s, j + 1).filter(|&c| c != '\r' && c != '\n')?;
+                    j += 1 + c.len_utf8();
+                }
+                '\r' | '\n' => return None,
+                c => j += c.len_utf8(),
+            }
+        };
+        from_member.and_then(close).or_else(|| close(start))
+    }
+
+    /// The end of a regex body at `i`: one or more of a character but `/ \ [` and a line break, an
+    /// escape, a class. `None` for an empty body.
+    fn regex_body_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+        let mut j = i;
+        loop {
+            match char_at(s, j) {
+                None | Some('/' | '\r' | '\n') => break,
+                Some('\\') => match char_at(s, j + 1) {
+                    Some(c) if c != '\r' && c != '\n' => j += 1 + c.len_utf8(),
+                    _ => break,
+                },
+                Some('[') => match class_end_as_before(s, j, memo) {
+                    Some(end) => j = end,
+                    None => break,
+                },
+                Some(c) => j += c.len_utf8(),
+            }
+        }
+        (j > i).then_some(j)
+    }
+
+    /// The byte kernels scan as the character scans did, the memo carried
+    /// from call to call in the same order, on random sources.
+    #[test]
+    fn the_memo_kernels_scan_as_before() {
+        let alphabet = [
+            "\"",
+            "\\",
+            "/",
+            "*",
+            "[",
+            "]",
+            "^",
+            "\n",
+            "\r",
+            "a",
+            " ",
+            "//",
+            "/*",
+            "*/",
+            "\u{e9}",
+            "\u{1F600}",
+            "\\\"",
+            "[^]",
+            "[]",
+        ];
+        let mut seed: u32 = 5;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize
+        };
+        for _ in 0..5_000 {
+            let n = next() % 16;
+            let source: String = (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
+            let (mut memo, mut old) = (Memo::NONE, OldMemo::NONE);
+            for _ in 0..12 {
+                let i = next() % (source.len() + 2);
+                if !source.is_char_boundary(i.min(source.len())) {
+                    continue;
+                }
+                match next() % 4 {
+                    0 => assert_eq!(
+                        string_end(&source, i, &mut memo),
+                        string_end_as_before(&source, i, &mut old),
+                        "{source:?} {i}"
+                    ),
+                    1 => assert_eq!(
+                        comment_end(&source, i, &mut memo),
+                        comment_end_as_before(&source, i, &mut old),
+                        "{source:?} {i}"
+                    ),
+                    2 if source.as_bytes().get(i) == Some(&b'[') => assert_eq!(
+                        class_end(source.as_bytes(), i, &mut memo),
+                        class_end_as_before(&source, i, &mut old),
+                        "{source:?} {i}"
+                    ),
+                    _ => assert_eq!(
+                        regex_body_end(&source, i, &mut memo),
+                        regex_body_end_as_before(&source, i, &mut old),
+                        "{source:?} {i}"
+                    ),
+                }
+                // Without the memo, the same answers.
+                let (mut fresh, mut fresh_old) = (Memo::NONE, OldMemo::NONE);
+                assert_eq!(
+                    string_end(&source, i, &mut fresh),
+                    string_end_as_before(&source, i, &mut fresh_old)
+                );
+                let (mut fresh, mut fresh_old) = (Memo::NONE, OldMemo::NONE);
+                assert_eq!(
+                    regex_body_end(&source, i, &mut fresh),
+                    regex_body_end_as_before(&source, i, &mut fresh_old)
+                );
+            }
+        }
+    }
 
     fn kinds(source: &str) -> Vec<(K, &str)> {
         lex(source)
