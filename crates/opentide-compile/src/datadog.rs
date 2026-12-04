@@ -416,9 +416,20 @@ fn method_options(
 }
 
 /// Markdown text with Datadog's template braces kept literal: a `{{` in a
-/// description is not read as a template variable (RFC §7.3).
+/// description is not read as a template variable (RFC §7.3). A space goes
+/// between every two equal braces in a row, so a longer run (`{{{`, which
+/// one replace left as `{ {{`) holds no `{{` or `}}` either (#2597).
 pub fn escape_template(text: &str) -> String {
-    text.replace("{{", "{ {").replace("}}", "} }")
+    let mut escaped = String::with_capacity(text.len());
+    let mut previous = None;
+    for ch in text.chars() {
+        if matches!(ch, '{' | '}') && previous == Some(ch) {
+            escaped.push(' ');
+        }
+        escaped.push(ch);
+        previous = Some(ch);
+    }
+    escaped
 }
 
 /// The query and its cases in words, for the derived message's Strategy.
@@ -894,6 +905,39 @@ mod tests {
     #[test]
     fn templates_in_rule_text_are_escaped() {
         assert_eq!(escape_template("see {{x}}"), "see { {x} }");
+    }
+
+    /// #2597: a run of three or more braces holds no `{{` or `}}` once
+    /// escaped, where one replace left `{{{` as `{ {{`; a run of two or
+    /// fewer is escaped as before.
+    #[test]
+    fn brace_runs_hold_no_template() {
+        assert_eq!(escape_template("{{{"), "{ { {");
+        assert_eq!(escape_template("{{{x}}}"), "{ { {x} } }");
+        assert_eq!(escape_template("}}}}"), "} } } }");
+        assert_eq!(escape_template("{{}}"), "{ {} }");
+        assert_eq!(escape_template("{x}{y} é😀"), "{x}{y} é😀");
+        let braces = ['{', '}', 'x', ' '];
+        // Every text of up to six of these characters.
+        for length in 0..=6_u32 {
+            for mut code in 0..4_usize.pow(length) {
+                let mut text = String::new();
+                for _ in 0..length {
+                    text.push(braces[code % 4]);
+                    code /= 4;
+                }
+                let escaped = escape_template(&text);
+                assert!(
+                    !escaped.contains("{{") && !escaped.contains("}}"),
+                    "{text:?} gave {escaped:?}"
+                );
+                assert_eq!(escaped.replace(' ', ""), text.replace(' ', ""));
+                let old = text.replace("{{", "{ {").replace("}}", "} }");
+                if !text.contains("{{{") && !text.contains("}}}") {
+                    assert_eq!(escaped, old, "{text:?}");
+                }
+            }
+        }
     }
 
     #[test]
