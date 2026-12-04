@@ -2878,6 +2878,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "regex-syntax",
  "rowan",

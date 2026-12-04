@@ -50,7 +50,9 @@ verified = [
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
-  # character it takes (#2647).
+  # character it takes (#2647);
+  # `lexer`: the quote scan's memo answers as the scan without it does,
+  # within one read per byte (#2639).
   "opentide-exabeam",
   # `scan`: `skip_hidden` skips only from a quote or a backtick, always
   # forward, and no scan of hidden text panics (#2668).
