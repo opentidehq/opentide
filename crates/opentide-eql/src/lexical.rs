@@ -2,9 +2,14 @@
 //! nested block comments, and the expression-depth pre-scan's limit.
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
+
+verus! {
 
 /// Depth limit of `EqlParser.MAX_EXPRESSION_DEPTH`.
 pub const MAX_EXPRESSION_DEPTH: i64 = 250;
+
+} // verus!
 
 /// How Elasticsearch reads one `/* ... */` comment, when that differs from
 /// the grammar's first-`*/` rule.

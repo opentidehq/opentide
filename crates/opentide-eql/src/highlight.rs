@@ -3,15 +3,18 @@
 //! wins), and the expression-depth pre-scan Elasticsearch runs over the same tokens.
 
 use crate::catalog::Catalog;
-use crate::lexical;
+use crate::lexical::MAX_EXPRESSION_DEPTH;
 #[cfg(test)]
 use crate::syntax;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::sorted_disjoint;
 use rowan::NodeOrToken;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use vstd::prelude::*;
 
 /// A node that stands for one token (`identifier`, `string`, `any`, ...): it is captured as a
 /// whole, by its kind and its place in its parent. (`boolean` is not one: its `true` or `false`
@@ -178,6 +181,287 @@ fn leaf_capture(leaf: &SyntaxNode) -> Option<&'static str> {
     })
 }
 
+verus! {
+
+/// What `EqlParser`'s pre-scan makes of a visible token.
+#[derive(Clone, Copy)]
+enum DepthToken {
+    /// `(` outside a leaf: one level deeper.
+    Open,
+    /// `)` outside a leaf: one level up.
+    Close,
+    /// A prefix-capable `not`, `-` or `+` outside a leaf: the run grows.
+    Prefix,
+    /// A comment: neither moves.
+    Comment,
+    /// Any other token: the run ends.
+    Other,
+}
+
+/// `(depth, run)` after the tokens `ts`, from `(0, 0)`: the scan, as a left fold.
+spec fn scanned(ts: Seq<DepthToken>) -> (int, int)
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        (0, 0)
+    } else {
+        let (d, c) = scanned(ts.drop_last());
+        match ts.last() {
+            DepthToken::Open => (d + 1, c),
+            DepthToken::Close => (d - 1, c),
+            DepthToken::Prefix => (d, c + 1),
+            DepthToken::Comment => (d, c),
+            DepthToken::Other => (d, 0),
+        }
+    }
+}
+
+/// Whether depth plus run passes the limit once token `i` is read.
+spec fn exceeds(ts: Seq<DepthToken>, i: int) -> bool {
+    scanned(ts.take(i + 1)).0 + scanned(ts.take(i + 1)).1 > MAX_EXPRESSION_DEPTH
+}
+
+/// The tokens that add to depth plus run: `(` and the prefixes.
+spec fn weight(ts: Seq<DepthToken>) -> nat
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        weight(ts.drop_last()) + match ts.last() {
+            DepthToken::Open | DepthToken::Prefix => 1nat,
+            _ => 0nat,
+        }
+    }
+}
+
+/// The bytes a token that adds to depth plus run holds one of: `(`, the `n`
+/// of `not` (a keyword only in lower case, as `parser::keywords` reads it),
+/// `-` and `+`.
+spec fn candidate(b: u8) -> bool {
+    b == 40u8 || b == 110u8 || b == 45u8 || b == 43u8
+}
+
+/// How many bytes of `s` are [`candidate`]s.
+spec fn candidates(s: Seq<u8>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        candidates(s.drop_last()) + if candidate(s.last()) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// At every point, depth plus run is at most the weight read so far, and the
+/// run is never negative.
+proof fn lemma_scan_bounded(ts: Seq<DepthToken>)
+    ensures
+        scanned(ts).0 + scanned(ts).1 <= weight(ts),
+        scanned(ts).1 >= 0,
+        scanned(ts).1 <= weight(ts),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        lemma_scan_bounded(ts.drop_last());
+    }
+}
+
+/// Candidates of a prefix and the rest add up.
+proof fn lemma_candidates_split(s: Seq<u8>, a: int)
+    requires
+        0 <= a <= s.len(),
+    ensures
+        candidates(s) == candidates(s.take(a)) + candidates(s.skip(a)),
+    decreases s.len(),
+{
+    if a == s.len() {
+        assert(s.take(a) =~= s);
+        assert(s.skip(a) =~= Seq::<u8>::empty());
+    } else {
+        lemma_candidates_split(s.drop_last(), a);
+        assert(s.drop_last().take(a) =~= s.take(a));
+        assert(s.drop_last().skip(a) =~= s.skip(a).drop_last());
+    }
+}
+
+/// A slice holding a candidate counts at least one.
+proof fn lemma_candidate_counts(s: Seq<u8>, j: int)
+    requires
+        0 <= j < s.len(),
+        candidate(s[j]),
+    ensures
+        candidates(s) >= 1,
+    decreases s.len(),
+{
+    if j < s.len() - 1 {
+        lemma_candidate_counts(s.drop_last(), j);
+    }
+}
+
+/// The counting lemma: tokens in order, apart, inside `source`, each `(` and
+/// prefix holding a candidate byte, weigh no more than the source's
+/// candidates.
+proof fn lemma_weight_within(source: Seq<u8>, ts: Seq<DepthToken>, spans: Seq<(nat, nat)>)
+    requires
+        ts.len() == spans.len(),
+        sorted_disjoint(spans),
+        forall|i: int| 0 <= i < spans.len() ==> #[trigger] spans[i].1 <= source.len(),
+        forall|i: int|
+            0 <= i < ts.len() && (ts[i] is Open || ts[i] is Prefix) ==> exists|j: int|
+                spans[i].0 <= j < spans[i].1 && #[trigger] candidate(source[j]),
+    ensures
+        weight(ts) <= candidates(source),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let n = ts.len() - 1;
+        let (s, e) = spans[n];
+        let front = source.take(s as int);
+        let init = spans.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i].1 <= front.len() by {
+            assert(init[i] == spans[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i].0 <= init[i].1 by {
+            assert(init[i] == spans[i]);
+        }
+        assert forall|i: int, k: int| 0 <= i < k < init.len() implies #[trigger] init[i].1
+            <= #[trigger] init[k].0 by {
+            assert(init[i] == spans[i] && init[k] == spans[k]);
+        }
+        assert forall|i: int|
+            0 <= i < ts.drop_last().len() && (ts.drop_last()[i] is Open
+                || ts.drop_last()[i] is Prefix) implies exists|j: int|
+            init[i].0 <= j < init[i].1 && #[trigger] candidate(front[j]) by {
+            assert(ts.drop_last()[i] == ts[i] && init[i] == spans[i]);
+            let j = choose|j: int| spans[i].0 <= j < spans[i].1 && #[trigger] candidate(source[j]);
+            assert(front[j] == source[j]);
+        }
+        lemma_weight_within(front, ts.drop_last(), init);
+        lemma_candidates_split(source, s as int);
+        if ts[n] is Open || ts[n] is Prefix {
+            let j = choose|j: int| s <= j < e && #[trigger] candidate(source[j]);
+            assert(source.skip(s as int)[j - s] == source[j]);
+            lemma_candidate_counts(source.skip(s as int), j - s);
+        }
+    }
+}
+
+/// So the cheap count never hides a real overflow: when the source has no
+/// more candidate bytes than the limit, no token passes it.
+proof fn lemma_bound_cuts_nothing(source: Seq<u8>, ts: Seq<DepthToken>, spans: Seq<(nat, nat)>)
+    requires
+        ts.len() == spans.len(),
+        sorted_disjoint(spans),
+        forall|i: int| 0 <= i < spans.len() ==> #[trigger] spans[i].1 <= source.len(),
+        forall|i: int|
+            0 <= i < ts.len() && (ts[i] is Open || ts[i] is Prefix) ==> exists|j: int|
+                spans[i].0 <= j < spans[i].1 && #[trigger] candidate(source[j]),
+        candidates(source) <= MAX_EXPRESSION_DEPTH,
+    ensures
+        forall|i: int| 0 <= i < ts.len() ==> !#[trigger] exceeds(ts, i),
+{
+    assert forall|i: int| 0 <= i < ts.len() implies !#[trigger] exceeds(ts, i) by {
+        let tk = ts.take(i + 1);
+        let sk = spans.take(i + 1);
+        assert forall|m: int| 0 <= m < sk.len() implies #[trigger] sk[m].0 <= sk[m].1 by {
+            assert(sk[m] == spans[m]);
+        }
+        assert forall|m: int, k: int| 0 <= m < k < sk.len() implies #[trigger] sk[m].1
+            <= #[trigger] sk[k].0 by {
+            assert(sk[m] == spans[m] && sk[k] == spans[k]);
+        }
+        assert forall|m: int| 0 <= m < sk.len() implies #[trigger] sk[m].1 <= source.len() by {
+            assert(sk[m] == spans[m]);
+        }
+        assert forall|m: int|
+            0 <= m < tk.len() && (tk[m] is Open || tk[m] is Prefix) implies exists|j: int|
+            sk[m].0 <= j < sk[m].1 && #[trigger] candidate(source[j]) by {
+            assert(tk[m] == ts[m] && sk[m] == spans[m]);
+        }
+        lemma_weight_within(source, tk, sk);
+        lemma_scan_bounded(tk);
+    }
+}
+
+/// The cheap bound (ADR 0014 §4): whether `source` has no more candidate
+/// bytes than the limit.
+fn within_bound(source: &[u8]) -> (r: bool)
+    ensures
+        r == (candidates(source@) <= MAX_EXPRESSION_DEPTH),
+{
+    let mut n: usize = 0;
+    let mut i = 0;
+    while i < source.len()
+        invariant
+            0 <= i <= source@.len(),
+            n == candidates(source@.take(i as int)),
+            n <= i,
+        decreases source@.len() - i,
+    {
+        proof {
+            assert(source@.take(i + 1).drop_last() =~= source@.take(i as int));
+        }
+        let b = source[i];
+        if b == b'(' || b == b'n' || b == b'-' || b == b'+' {
+            n += 1;
+        }
+        i += 1;
+    }
+    proof {
+        assert(source@.take(source@.len() as int) =~= source@);
+    }
+    n <= 250
+}
+
+/// The scan itself: the first token where depth plus run passes the limit.
+fn depth_scan(ts: &[DepthToken]) -> (r: Option<usize>)
+    requires
+        ts@.len() <= i64::MAX,
+    ensures
+        match r {
+            Some(i) => i < ts@.len() && exceeds(ts@, i as int) && forall|j: int|
+                0 <= j < i ==> !#[trigger] exceeds(ts@, j),
+            None => forall|j: int| 0 <= j < ts@.len() ==> !#[trigger] exceeds(ts@, j),
+        },
+{
+    let mut depth: i64 = 0;
+    let mut chain: i64 = 0;
+    let mut i = 0;
+    while i < ts.len()
+        invariant
+            0 <= i <= ts@.len() <= i64::MAX,
+            (depth as int, chain as int) == scanned(ts@.take(i as int)),
+            depth + chain <= MAX_EXPRESSION_DEPTH,
+            0 <= chain <= i,
+            depth >= -(i as int),
+            forall|j: int| 0 <= j < i ==> !#[trigger] exceeds(ts@, j),
+        decreases ts@.len() - i,
+    {
+        proof {
+            assert(ts@.take(i + 1).drop_last() =~= ts@.take(i as int));
+        }
+        match ts[i] {
+            DepthToken::Open => depth += 1,
+            DepthToken::Close => depth -= 1,
+            DepthToken::Prefix => chain += 1,
+            DepthToken::Comment => {},
+            DepthToken::Other => chain = 0,
+        }
+        if depth + chain > MAX_EXPRESSION_DEPTH {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+} // verus!
+
 /// `EqlParser` scans the tokens before parsing: `(` and `)` move a depth counter, and a run of
 /// prefix-capable `not`, `-`, `+` tokens adds to it; any other visible token ends the run.
 /// Whitespace and comments do not. Returns the token where `depth + run` first exceeds the
@@ -185,13 +469,12 @@ fn leaf_capture(leaf: &SyntaxNode) -> Option<&'static str> {
 ///
 /// `root` is the tree of `source`. A cheap bound comes first (ADR 0014 §4): `depth + run`
 /// counts `(`, `not`, `-` and `+` tokens (`not` is a keyword only in lower case, as
-/// `parser::keywords` reads it), and each holds one of the bytes `(`, `n`, `-` or `+`, so a source with no more of those bytes than the limit cannot exceed it.
+/// `parser::keywords` reads it), and each holds one of the bytes `(`, `n`, `-` or `+`, so a
+/// source with no more of those bytes than the limit cannot exceed it. Proved (#2669,
+/// `lemma_bound_cuts_nothing`): for tokens in order inside the source, each `(` and prefix
+/// holding one of those bytes (the lexer's tokens do), the bound cuts nothing the walk finds.
 pub(crate) fn expression_depth_exceeded(root: &SyntaxNode, source: &str) -> Option<ByteSpan> {
-    let candidates = source
-        .bytes()
-        .filter(|b| matches!(b, b'(' | b'n' | b'-' | b'+'))
-        .count();
-    if i64::try_from(candidates).is_ok_and(|n| n <= lexical::MAX_EXPRESSION_DEPTH) {
+    if within_bound(source.as_bytes()) {
         return None;
     }
     depth_walk(root)
@@ -209,27 +492,26 @@ pub(crate) fn depth_walks() -> usize {
     DEPTH_WALKS.get()
 }
 
-/// The token scan itself, over every visible token.
+/// The token scan itself, over every visible token: each token's class, then
+/// [`depth_scan`].
 fn depth_walk(root: &SyntaxNode) -> Option<ByteSpan> {
     #[cfg(test)]
     DEPTH_WALKS.set(DEPTH_WALKS.get() + 1);
-    let mut depth: i64 = 0;
-    let mut chain: i64 = 0;
-    for token in visible_tokens(root) {
-        // A leaf node is one token to the scan, whatever its kind.
-        let in_leaf = token.parent().is_some_and(|p| is_leaf(p.kind()));
-        match token.kind() {
-            K::L_PAREN if !in_leaf => depth += 1,
-            K::R_PAREN if !in_leaf => depth -= 1,
-            K::NOT_KW | K::MINUS | K::PLUS if !in_leaf => chain += 1,
-            K::LINE_COMMENT | K::BLOCK_COMMENT => {}
-            _ => chain = 0,
-        }
-        if depth + chain > lexical::MAX_EXPRESSION_DEPTH {
-            return Some(span_of(&token));
-        }
-    }
-    None
+    let (classes, spans): (Vec<DepthToken>, Vec<ByteSpan>) = visible_tokens(root)
+        .map(|token| {
+            // A leaf node is one token to the scan, whatever its kind.
+            let in_leaf = token.parent().is_some_and(|p| is_leaf(p.kind()));
+            let class = match token.kind() {
+                K::L_PAREN if !in_leaf => DepthToken::Open,
+                K::R_PAREN if !in_leaf => DepthToken::Close,
+                K::NOT_KW | K::MINUS | K::PLUS if !in_leaf => DepthToken::Prefix,
+                K::LINE_COMMENT | K::BLOCK_COMMENT => DepthToken::Comment,
+                _ => DepthToken::Other,
+            };
+            (class, span_of(&token))
+        })
+        .unzip();
+    depth_scan(&classes).and_then(|i| spans.get(i).copied())
 }
 
 /// Each token's capture (`highlight::captures`), a known function's as `function.builtin`.
@@ -265,7 +547,7 @@ mod tests {
     /// Texts with every mix of nesting and prefix runs around the limit, and queries like the
     /// corpus's.
     fn texts() -> Vec<String> {
-        let limit = usize::try_from(lexical::MAX_EXPRESSION_DEPTH).unwrap_or(250);
+        let limit = usize::try_from(MAX_EXPRESSION_DEPTH).unwrap_or(250);
         let mut out = Vec::new();
         for n in [limit - 1, limit, limit + 1] {
             out.push(format!(

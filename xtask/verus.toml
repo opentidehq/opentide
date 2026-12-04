@@ -34,7 +34,8 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 verified = [
   # `datasets`: glob_matches is the reference glob match (#2635).
   "opentide-core",
-  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667).
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669).
   "opentide-eql",
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667).

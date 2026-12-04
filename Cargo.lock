@@ -3434,6 +3434,7 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
