@@ -775,3 +775,50 @@ fn sysdig_the_generic_deployer_deletes_a_rule_the_tenant_lost() {
         ]
     );
 }
+
+/// #2662: a rule id is one segment of the path it is asked for by: `a/b?c#d`
+/// asked for `/rules/a/b`, with a query, another endpoint of the tenant.
+#[test]
+fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    use wiremock::matchers::method;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404).set_body_string(r#"{"message": "not found"}"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(r#"{"id": 43}"#))
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = local(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let (_, body, _) = compiled("STAGING", None);
+    let request = opentide_connectors::connector::DeployRequest::new(
+        "a/b?c#d".to_owned(),
+        opentide_connectors::connector::Operation::Update,
+        body,
+    )
+    .with_policies(Some(Vec::new()));
+    let platform = sysdig::Sysdig;
+    block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
+        .unwrap()
+        .unwrap();
+    let received = rt.block_on(server.received_requests()).unwrap();
+    let read: Vec<_> = received
+        .iter()
+        .filter(|request| request.method.as_str() == "GET")
+        .collect();
+    assert_eq!(read.len(), 1, "{received:?}");
+    assert_eq!(read[0].url.path(), "/api/secure/rules/a%2Fb%3Fc%23d");
+    assert_eq!(read[0].url.query(), None);
+}
