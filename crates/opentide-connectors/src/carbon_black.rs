@@ -330,8 +330,14 @@ impl CarbonBlack {
             cx,
             org: &org,
             plan,
-            watchlists_path: format!("/threathunter/watchlistmgr/v3/orgs/{}/watchlists", org.key),
-            reports_path: format!("/threathunter/watchlistmgr/v3/orgs/{}/reports", org.key),
+            watchlists_path: format!(
+                "/threathunter/watchlistmgr/v3/orgs/{}/watchlists",
+                seg(&org.key)
+            ),
+            reports_path: format!(
+                "/threathunter/watchlistmgr/v3/orgs/{}/reports",
+                seg(&org.key)
+            ),
         };
         let (watchlist, report_ids, report) = run.lookup().await?;
         // A value, not a struct: an update adds it to the report's own list.
@@ -396,7 +402,7 @@ impl CarbonBlack {
             crate::transport::Method::POST,
             &format!(
                 "/api/investigate/v2/orgs/{}/processes/search_validation",
-                org.key
+                seg(&org.key)
             ),
             Some(&SearchValidation {
                 query: &request.text,
@@ -466,7 +472,7 @@ impl Search<'_> {
     /// Validates the query and starts the job: the path of the job's results.
     async fn start(&self) -> Result<String, ConnectorError> {
         let (cx, org, request) = (self.cx, self.org, self.request);
-        let processes = format!("/api/investigate/v2/orgs/{}/processes", org.key);
+        let processes = format!("/api/investigate/v2/orgs/{}/processes", seg(&org.key));
         let start = utc_z(request.window.start);
         let end = utc_z(request.window.end);
         let validated: Validation = CarbonBlack::read(
@@ -941,7 +947,10 @@ impl Prober for CarbonBlack {
     ) -> BoxFuture<'a, Result<(), crate::connector::DeployError>> {
         crate::connector::probing(async move {
             let org = Org::of(cx)?;
-            let path = format!("/threathunter/watchlistmgr/v3/orgs/{}/watchlists", org.key);
+            let path = format!(
+                "/threathunter/watchlistmgr/v3/orgs/{}/watchlists",
+                seg(&org.key)
+            );
             Self::get(cx, &org, &path).await.map(|_| ())
         })
     }

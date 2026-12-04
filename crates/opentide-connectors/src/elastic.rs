@@ -489,7 +489,7 @@ impl Client {
 
     /// The data view *id* from Kibana.
     async fn data_view(&self, cx: TenantContext<'_>, id: &str) -> Result<Answer, ConnectorError> {
-        let url = format!("{}/api/data_views/data_view/{id}", self.kibana_base);
+        let url = format!("{}/api/data_views/data_view/{}", self.kibana_base, seg(id));
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
     }

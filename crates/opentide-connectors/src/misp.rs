@@ -478,7 +478,7 @@ impl Misp for MispClient {
     fn edit_event(&self, event_id: &str, event: &Json) -> Result<RemoteEvent, MispCallError> {
         let payload = self.request(
             crate::transport::Method::POST,
-            &format!("events/edit/{event_id}"),
+            &format!("events/edit/{}", seg(event_id)),
             Some(event),
         )?;
         remote_event(&payload)
@@ -488,7 +488,7 @@ impl Misp for MispClient {
     fn publish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/publish/{event_id}"),
+            &format!("events/publish/{}", seg(event_id)),
             None,
         )
         .map(|_| ())
@@ -497,7 +497,7 @@ impl Misp for MispClient {
     fn unpublish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/unpublish/{event_id}"),
+            &format!("events/unpublish/{}", seg(event_id)),
             None,
         )
         .map(|_| ())
@@ -506,7 +506,7 @@ impl Misp for MispClient {
     fn delete_event(&self, event_id: &str) -> Result<(), MispCallError> {
         match self.request(
             crate::transport::Method::DELETE,
-            &format!("events/{event_id}"),
+            &format!("events/{}", seg(event_id)),
             None,
         ) {
             Ok(_) => Ok(()),
