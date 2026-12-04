@@ -237,6 +237,13 @@ fails when this table, its counts or those pages disagree with the registry.
    rule types or query languages changed, or a CLI/MCP name that skills use renamed → a
    companion PR on [opentidehq/skills](https://github.com/opentidehq/skills) (platform skill,
    `coverage.json`), linked from this one ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 7).
+6. A platform added, or its block or query language changed → its spec in
+   [opentidehq/specifications](https://github.com/opentidehq/specifications) first: a platform
+   RFC and `specs/platforms/<id>-1.0.md` (and `specs/languages/` for a new language), with the
+   fixtures and request goldens, merged before the platform ships
+   ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). `cargo xtask
+   spec-fields` fails while a platform of the registry has no spec there (`datadog` shipped in
+   1.2.0 without one: specifications#115).
 
 ## Docs
 

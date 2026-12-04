@@ -259,9 +259,11 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "data/specifications.lock.json",
         "xtask/src/vocab/sync.rs",
     ),
-    # xtask spec-fields: the models' field descriptions against its tables.
+    # xtask spec-fields: the models' field descriptions against its tables,
+    # and a spec for every platform of the registry.
     "fields": (
         "crates/opentide-schema/src/objects/*",
+        "crates/opentide-schema/src/platforms.rs",
         "xtask/src/spec_fields.rs",
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
