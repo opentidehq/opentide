@@ -19,6 +19,10 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
         let (content, extra) = body.split_once("\"\"\"")?;
         return Some(format!("{content}{extra}"));
     }
+    // The check's reading decides (#2670): no value where it reports an escape.
+    if crate::builder::bad_escape(raw.as_bytes()).is_some() {
+        return None;
+    }
     let body = raw.strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();

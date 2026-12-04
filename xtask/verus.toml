@@ -35,10 +35,12 @@ verified = [
   # `datasets`: glob_matches is the reference glob match (#2635).
   "opentide-core",
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
-  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669).
+  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669);
+  # `builder`: the string check's reading of escapes (#2670).
   "opentide-eql",
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
-  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667).
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `check`: string values and the escape quick fix agree with the check (#2670).
   "opentide-esql",
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).

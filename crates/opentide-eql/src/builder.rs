@@ -12,6 +12,7 @@ use crate::{
 };
 use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
+use vstd::prelude::*;
 
 /// Whether a subquery opens with `![` (a missing event) rather than `[`.
 fn opens_missing(subquery: &ast::Subquery) -> bool {
@@ -47,58 +48,33 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
     if t.starts_with("\"\"\"") {
         return;
     }
-    // `"…"` accepts only these escapes; anything else fails the lexer.
-    let bytes = t.as_bytes();
-    let mut i = 1;
-    while i + 1 < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
+    // `"…"` accepts only these escapes; anything else fails the lexer: the
+    // first invalid one is `bad_escape`'s (#2670).
+    let start = span(node).start;
+    match bad_escape(t.as_bytes()) {
+        None => {}
+        // Elasticsearch refuses a surrogate (`\u{D800}`) and a value past
+        // `10FFFF`; `string_value` decodes neither, so the regex checks
+        // would skip the string (#2591).
+        Some(BadEscape::NotAChar(i, close)) => {
+            let h = crate::cut(t, i + 3, close);
+            let at = start + i;
+            out.push(Diagnostic::error(
+                codes::EQL_PARSE_ERROR,
+                format!(
+                    "invalid escape `\\u{{{h}}}`: not a Unicode character (a surrogate, D800 to DFFF, or past 10FFFF)"
+                ),
+                range(source, ByteSpan::new(at, at + 4 + h.len())),
+            ));
         }
-        let next = bytes[i + 1];
-        let bad = match next {
-            b'b' | b't' | b'n' | b'f' | b'r' | b'"' | b'\'' | b'\\' => false,
-            b'u' => {
-                // `i` is a `\\` byte and `i + 1` the ASCII `u`.
-                let rest = crate::cut(t, i + 2, t.len());
-                let digits = rest
-                    .strip_prefix('{')
-                    .and_then(|r| r.split_once('}'))
-                    .map(|(h, _)| h)
-                    .filter(|h| {
-                        (2..=8).contains(&h.len()) && h.chars().all(|c| c.is_ascii_hexdigit())
-                    });
-                // Elasticsearch refuses a surrogate (`\u{D800}`) and a value past
-                // `10FFFF`; `string_value` decodes neither, so the regex checks
-                // would skip the string (#2591).
-                if let Some(h) = digits
-                    && u32::from_str_radix(h, 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .is_none()
-                {
-                    let at = span(node).start + i;
-                    out.push(Diagnostic::error(
-                        codes::EQL_PARSE_ERROR,
-                        format!(
-                            "invalid escape `\\u{{{h}}}`: not a Unicode character (a surrogate, D800 to DFFF, or past 10FFFF)"
-                        ),
-                        range(source, ByteSpan::new(at, at + 4 + h.len())),
-                    ));
-                    return;
-                }
-                digits.is_none()
-            }
-            _ => true,
-        };
-        if bad {
-            let at = span(node).start + i;
+        Some(BadEscape::Escape(i)) => {
+            let at = start + i;
             // The escaped character may be several bytes (`\é`): the span and the message
             // take all of it.
             let escaped = crate::cut(t, i + 1, t.len())
                 .chars()
                 .next()
-                .unwrap_or(next as char);
+                .unwrap_or_else(|| t.as_bytes().get(i + 1).map_or('\\', |&b| char::from(b)));
             out.push(Diagnostic::error(
                 codes::EQL_PARSE_ERROR,
                 format!(
@@ -106,11 +82,284 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
                 ),
                 range(source, ByteSpan::new(at, at + 1 + escaped.len_utf8())),
             ));
-            return;
         }
-        i += 2;
     }
 }
+
+verus! {
+
+/// The bytes `\` escapes alone in a `"…"` EQL string: `b t n f r " ' \`.
+pub(crate) open spec fn simple(b: u8) -> bool {
+    b == 98u8 || b == 116u8 || b == 110u8 || b == 102u8 || b == 114u8 || b == 34u8 || b == 39u8
+        || b == 92u8
+}
+
+/// An ASCII hex digit.
+pub(crate) open spec fn is_hex(b: u8) -> bool {
+    (48u8 <= b <= 57u8) || (65u8 <= b <= 70u8) || (97u8 <= b <= 102u8)
+}
+
+/// A hex digit's value.
+pub(crate) open spec fn hex_digit(b: u8) -> nat {
+    if b <= 57u8 {
+        (b - 48u8) as nat
+    } else if b <= 70u8 {
+        (b - 55u8) as nat
+    } else {
+        (b - 87u8) as nat
+    }
+}
+
+/// The value of hex digits, most significant first.
+pub(crate) open spec fn hex_value(s: Seq<u8>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        hex_value(s.drop_last()) * 16 + hex_digit(s.last())
+    }
+}
+
+/// `16` to the `n`.
+pub(crate) open spec fn pow16(n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        1
+    } else {
+        16 * pow16((n - 1) as nat)
+    }
+}
+
+/// A Unicode scalar value: not a surrogate, at most `10FFFF`.
+pub(crate) open spec fn is_char_value(v: nat) -> bool {
+    v < 0xD800 || (0xE000 <= v <= 0x10FFFF)
+}
+
+/// The first `}` of `t` from byte `j`.
+pub(crate) open spec fn brace(t: Seq<u8>, j: int) -> Option<int>
+    decreases t.len() - j,
+{
+    if j < 0 || j >= t.len() {
+        None
+    } else if t[j] == 125u8 {
+        Some(j)
+    } else {
+        brace(t, j + 1)
+    }
+}
+
+/// The `\u` escape whose `\` is at `i` has the form `\u{h}`: `h` up to the
+/// first `}`, 2 to 8 hex digits.
+pub(crate) open spec fn digits_ok(t: Seq<u8>, i: int) -> bool {
+    &&& i + 2 < t.len() && t[i + 2] == 123u8
+    &&& brace(t, i + 3) matches Some(c) && 2 <= c - (i + 3) <= 8 && forall|k: int|
+        i + 3 <= k < c ==> #[trigger] is_hex(t[k])
+}
+
+/// The first invalid escape of a `"…"` token `t` (its quotes included),
+/// read from byte `i` as Elasticsearch's lexer reads it: a `\` takes one of
+/// `b t n f r " ' \`, or `u{h}` with 2 to 8 hex digits that name a Unicode
+/// character; the last byte, the closing quote, starts none. The `\`'s
+/// index, and for a `\u{h}` that names no character, its `}`'s.
+pub(crate) open spec fn first_bad(t: Seq<u8>, i: int) -> Option<(int, Option<int>)>
+    decreases t.len() - i,
+{
+    if i < 0 || i + 1 >= t.len() {
+        None
+    } else if t[i] == 92u8 {
+        if simple(t[i + 1]) {
+            first_bad(t, i + 2)
+        } else if t[i + 1] == 117u8 && digits_ok(t, i) {
+            let c = brace(t, i + 3)->Some_0;
+            if is_char_value(hex_value(t.subrange(i + 3, c))) {
+                first_bad(t, i + 2)
+            } else {
+                Some((i, Some(c)))
+            }
+        } else {
+            Some((i, None))
+        }
+    } else {
+        first_bad(t, i + 1)
+    }
+}
+
+/// An invalid escape in an EQL string.
+pub(crate) enum BadEscape {
+    /// A `\` (at this byte) that starts no escape the lexer takes.
+    Escape(usize),
+    /// A `\u{h}` (its `\` and its `}`) whose `h` names no Unicode character.
+    NotAChar(usize, usize),
+}
+
+/// Whether `\` escapes `b` alone.
+fn is_simple(b: u8) -> (r: bool)
+    ensures
+        r == simple(b),
+{
+    b == b'b' || b == b't' || b == b'n' || b == b'f' || b == b'r' || b == b'"' || b == b'\''
+        || b == b'\\'
+}
+
+/// A hex digit's value, or `None`.
+fn hex(b: u8) -> (r: Option<u32>)
+    ensures
+        r is Some <==> is_hex(b),
+        r matches Some(digit) ==> digit as nat == hex_digit(b) && digit < 16,
+{
+    match b {
+        b'0'..=b'9' => Some(u32::from(b - b'0')),
+        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
+        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
+        _ => None,
+    }
+}
+
+/// The `}` and the value of the `\u{h}` escape whose `\` is at `at`; `None`
+/// when it does not have that form.
+fn unicode_digits(token: &[u8], at: usize) -> (r: Option<(usize, u32)>)
+    requires
+        at + 1 < token@.len(),
+    ensures
+        r is Some <==> digits_ok(token@, at as int),
+        r matches Some((close, value)) ==> brace(token@, at + 3) == Some(close as int) && value
+            as nat == hex_value(token@.subrange(at + 3, close as int)),
+{
+    let len = token.len();
+    if at + 2 >= len || token[at + 2] != b'{' {
+        return None;
+    }
+    let start = at + 3;
+    let mut close = start;
+    while close < len && token[close] != b'}'
+        invariant
+            len == token@.len(),
+            start <= close <= len,
+            brace(token@, start as int) == brace(token@, close as int),
+        decreases len - close,
+    {
+        close += 1;
+    }
+    if close >= len {
+        proof {
+            assert(brace(token@, close as int) is None);
+        }
+        return None;
+    }
+    proof {
+        assert(brace(token@, close as int) == Some(close as int));
+    }
+    if close - start < 2 || close - start > 8 {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut pos = start;
+    proof {
+        assert(token@.subrange(start as int, start as int) =~= Seq::<u8>::empty());
+    }
+    while pos < close
+        invariant
+            len == token@.len(),
+            start == at + 3,
+            start <= pos <= close < len,
+            close - start <= 8,
+            brace(token@, start as int) == Some(close as int),
+            forall|m: int| start <= m < pos ==> #[trigger] is_hex(token@[m]),
+            value as nat == hex_value(token@.subrange(start as int, pos as int)),
+            value < pow16((pos - start) as nat),
+        decreases close - pos,
+    {
+        let Some(digit) = hex(token[pos]) else {
+            proof {
+                assert(!is_hex(token@[pos as int]));
+            }
+            return None;
+        };
+        proof {
+            assert(token@.subrange(start as int, pos + 1).drop_last() =~= token@.subrange(
+                start as int,
+                pos as int,
+            ));
+            assert(pow16((pos + 1 - start) as nat) == 16 * pow16((pos - start) as nat));
+            lemma_pow16_bound((pos - start) as nat);
+        }
+        value = value * 16 + digit;
+        pos += 1;
+    }
+    Some((close, value))
+}
+
+/// `16` to at most seven is at most `16^7`.
+proof fn lemma_pow16_bound(n: nat)
+    requires
+        n <= 7,
+    ensures
+        pow16(n) <= 268435456,
+    decreases n,
+{
+    reveal_with_fuel(pow16, 8);
+    if n == 0 {
+    } else if n == 1 {
+    } else if n == 2 {
+    } else if n == 3 {
+    } else if n == 4 {
+    } else if n == 5 {
+    } else if n == 6 {
+    } else {
+    }
+}
+
+/// Where the first invalid escape of a `"…"` EQL token is, and which.
+///
+/// Proved (#2670): [`first_bad`] from byte 1, the one reading that both
+/// [`check_string`] and `regex::string_value` take.
+pub(crate) fn bad_escape(t: &[u8]) -> (r: Option<BadEscape>)
+    ensures
+        match r {
+            None => first_bad(t@, 1) is None,
+            Some(BadEscape::Escape(i)) => first_bad(t@, 1) == Some((i as int, None::<int>)),
+            Some(BadEscape::NotAChar(i, c)) => first_bad(t@, 1) == Some((i as int, Some(c as int))),
+        },
+{
+    let len = t.len();
+    let mut i = 1;
+    while i < len && len - i > 1
+        invariant
+            len == t@.len(),
+            1 <= i,
+            first_bad(t@, 1) == first_bad(t@, i as int),
+        decreases len - i,
+    {
+        if t[i] == b'\\' {
+            let next = t[i + 1];
+            if is_simple(next) {
+                i += 2;
+            } else if next == b'u' {
+                match unicode_digits(t, i) {
+                    Some((c, v)) => {
+                        if v < 0xD800 || matches!(v, 0xE000..=0x0010_FFFF) {
+                            i += 2;
+                        } else {
+                            return Some(BadEscape::NotAChar(i, c));
+                        }
+                    },
+                    None => {
+                        return Some(BadEscape::Escape(i));
+                    },
+                }
+            } else {
+                return Some(BadEscape::Escape(i));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+} // verus!
 
 /// `x == TRUE` reads a field named `TRUE`: keywords are lower case.
 pub(crate) fn check_field_case(node: &ast::Field, source: &str, out: &mut Vec<Diagnostic>) {
