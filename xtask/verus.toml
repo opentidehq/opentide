@@ -37,4 +37,8 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
+  # `share/ledger`, `elastic` query masking, the import file names, the URL
+  # path segments: the ledger's collapse and lookups, a mask of the same
+  # length and still UTF-8, a unique stem, a segment that is one segment.
+  "opentide-connectors",
 ]

@@ -57,7 +57,11 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     "xtask": ("xtask", [("opentide-schema", "dev")]),
     "opentide-compare": ("crates/opentide-compare", []),
     # An anchor (changes.ANCHORS): built with every pull request's crates.
-    "opentide-connectors": ("crates/opentide-connectors", [("opentide-schema", None)]),
+    # Verified (xtask/verus.toml), and above the schema.
+    "opentide-connectors": (
+        "crates/opentide-connectors",
+        [("opentide-schema", None), ("vstd", None)],
+    ),
 }
 MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
@@ -422,12 +426,13 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
+        # The schema is below the verified connectors: their proofs run too.
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"stubs"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
         # A crate's manifest is also the website guard's: the site lists every
         # crate a release publishes from them.
-        ("crates/opentide-schema/Cargo.toml", {"stubs", "website"}),
+        ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
         ("crates/opentide-kql/src/lib.rs", set()),
@@ -488,8 +493,10 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A crate above a verified one: its proofs cannot change.
         ("crates/opentide-kql/src/parse.rs", False),
         # A crate no verified crate depends on.
-        ("crates/opentide-schema/src/lib.rs", False),
+        ("crates/opentide-compare/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),
+        # A crate a verified one depends on (the schema, below the connectors).
+        ("crates/opentide-schema/src/lib.rs", True),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),

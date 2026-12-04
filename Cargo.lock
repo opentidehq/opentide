@@ -3344,6 +3344,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vstd",
  "wiremock",
 ]
 

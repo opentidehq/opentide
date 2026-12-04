@@ -40,6 +40,7 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-connectors` | `share::ledger` | The sharing ledger's lines as a `Vec` of slots (a record under its key, or a plain line) and as bytes: `collapse` keeps every plain slot and, per key, only the last, is idempotent and changes no lookup; `put` leaves the record as its key's last slot and every other key's lookup unchanged; `discard` removes exactly the key's slots and says whether there were any; `get` is the last slot of the key; and reading what `save` writes gives the lines back, a line that is not UTF-8 included, up to the empty piece after the last line feed. JSON and the file are the edge ([#2664](https://github.com/opentidehq/opentide/issues/2664)) |
 | `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base

@@ -18,6 +18,8 @@ workspace = true
 # The log events a client writes as the Python one does (Splunk's urllib handler):
 # the CLI's log layer prints them.
 tracing.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 # `$NAME` and `${NAME}` placeholders: the one parser the workspace's `info` uses.
 opentide-workspace.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
@@ -95,3 +97,7 @@ tracing-subscriber.workspace = true
 # install ring's RS256 (google_secops/auth/tests.rs), so neither aws-lc nor
 # RustCrypto's RSA comes in with it. 10.3 fixes GHSA-h395-gr6q-cpjc.
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem"] }
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true
