@@ -2841,8 +2841,10 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
+ "vstd",
 ]
 
 [[package]]
@@ -2856,9 +2858,11 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2938,6 +2942,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]

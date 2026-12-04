@@ -32,13 +32,25 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
 [crates]
 verified = [
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669);
+  # `builder`: the string check's reading of escapes (#2670).
+  "opentide-eql",
+  # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `check`: string values and the escape quick fix agree with the check (#2670).
+  "opentide-esql",
+  # `check`: the tables' scopes, each node's parent and the functions over
+  # it, read from an abstract preorder (#2671).
+  "opentide-kql",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans) the other proofs use.
   "opentide-spec",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
-  # back, the line table and the converters (#2604).
+  # back, the line table and the converters (#2604); `datasets`: glob_matches
+  # is the reference glob match (#2635).
   "opentide-core",
   # `Encoder`: LSP semantic tokens read back to their starts, five u32
   # each, every length at least 1.
