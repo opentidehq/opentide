@@ -36,6 +36,12 @@ dir="${1:-${XDG_CACHE_HOME:-$HOME/.cache}/opentide-verus/$release}"
 bin="$dir/verus-x86-linux"
 if [[ ! -x "$bin/cargo-verus" ]] || ! grep -q "\"$commit\"" "$bin/version.json" 2>/dev/null; then
   echo "==> Verus $release" >&2
+  # Replace only a directory this script made (it holds version.json) or an
+  # empty one: DIR may be a path the caller already uses for something else.
+  if [[ -d "$dir" && -n "$(ls -A "$dir")" && ! -f "$bin/version.json" ]]; then
+    echo "scripts/verus-install.sh: $dir is not empty and holds no Verus release; pass an empty or new directory" >&2
+    exit 2
+  fi
   rm -rf "$dir"
   mkdir -p "$dir"
   zip="$dir/verus-$release-x86-linux.zip"
