@@ -197,10 +197,15 @@ fn span<'s>(source: &'s str, offsets: &CharOffsets, node: Node<'_>) -> &'s str {
 /// Where the scalar written from byte `start` ends: after its closing quote
 /// for a quoted one (the parser's end runs on over a comment after it), else
 /// at `end`, the parser's, without trailing blanks.
+#[cfg(test)]
 fn scalar_end(source: &str, start: usize, end: usize) -> usize {
     let end = end.max(start);
-    let plain = start + source.get(start..end).unwrap_or_default().trim_end().len();
-    scalar_end_at(source.as_bytes(), start, end, plain)
+    scalar_end_at(source.as_bytes(), start, end, plain_end(source, start, end))
+}
+
+/// Where the text from `start` to `end` ends without trailing blanks.
+fn plain_end(source: &str, start: usize, end: usize) -> usize {
+    start + source.get(start..end).unwrap_or_default().trim_end().len()
 }
 
 verus! {
@@ -832,6 +837,128 @@ fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Opt
     Some(out)
 }
 
+/// What the scan reads of one field of a platform block (the YAML node
+/// tree is out of Verus's reach; reading it is trusted, see
+/// docs/internal/proofs.md): its value's bytes and whether it is a status
+/// to promote, met before as the same node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusFacts {
+    /// Where the value's node starts.
+    pub start: usize,
+    /// Where the parser's node ends.
+    pub node_end: usize,
+    /// That end without trailing blanks.
+    pub plain: usize,
+    /// Whether the field is a `status` to promote.
+    pub promoted: bool,
+    /// Whether a status promoted before is this same node (an alias).
+    pub repeated: bool,
+}
+
+/// Why a platform block's statuses are not rewritten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The block uses a merge key (`<<`).
+    Merge,
+    /// A status to promote is an anchor or an alias.
+    AnchorOrAlias,
+}
+
+/// The bytes a promoted status's rewrite replaces: from its start to the
+/// end of its scalar (`scalar_end_spec`), tag and quotes included.
+pub open spec fn span_of(src: Seq<u8>, fact: StatusFacts) -> (usize, usize) {
+    let end = if fact.node_end < fact.start {
+        fact.start
+    } else {
+        fact.node_end
+    };
+    (fact.start, scalar_end_spec(src, fact.start as int, end as int, fact.plain as int) as usize)
+}
+
+/// The spans of the promoted statuses among `facts`, in order.
+pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(usize, usize)>
+    decreases facts.len(),
+{
+    if facts.len() == 0 {
+        Seq::empty()
+    } else if facts.last().promoted {
+        promoted_spans(src, facts.drop_last()).push(span_of(src, facts.last()))
+    } else {
+        promoted_spans(src, facts.drop_last())
+    }
+}
+
+/// Whether no status to promote among `facts` is an alias (`repeated`) or
+/// an anchor (`anchored_at`, past a tag).
+pub open spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
+    forall|i: int|
+        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated && !anchored_at(
+            src,
+            facts[i].start as int,
+        )
+}
+
+/// The spans to rewrite in one platform block whose fields are `facts`
+/// (`merge` when it uses a merge key).
+///
+/// Proved (#2620): `Err(Merge)` exactly when the block uses a merge key;
+/// else `Err(AnchorOrAlias)` exactly when a status to promote is an alias
+/// or an anchor (past its tag: `!!str &a STAGING`); else the spans are
+/// exactly the promoted statuses', in order, each to the end of its scalar
+/// (`promoted_spans`). An anchor, an alias or a merge key is never
+/// rewritten.
+pub fn plan_spans(src: &[u8], facts: &[StatusFacts], merge: bool) -> (r: Result<Vec<(usize, usize)>, Refusal>)
+    ensures
+        match r {
+            Ok(spans) => !merge && admitted(src@, facts@) && spans@ == promoted_spans(src@, facts@),
+            Err(Refusal::Merge) => merge,
+            Err(Refusal::AnchorOrAlias) => !merge && !admitted(src@, facts@),
+        },
+{
+    if merge {
+        return Err(Refusal::Merge);
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < facts.len()
+        invariant
+            0 <= i <= facts@.len(),
+            !merge,
+            spans@ == promoted_spans(src@, facts@.take(i as int)),
+            admitted(src@, facts@.take(i as int)),
+        decreases facts@.len() - i,
+    {
+        let fact = facts[i];
+        let ghost before = facts@.take(i as int);
+        let ghost after = facts@.take(i + 1);
+        assert(after.drop_last() =~= before);
+        assert(after.last() == fact);
+        if fact.promoted {
+            if fact.repeated || anchored(src, fact.start) {
+                assert(!admitted(src@, facts@)) by {
+                    assert(facts@[i as int] == fact);
+                }
+                return Err(Refusal::AnchorOrAlias);
+            }
+            let end = if fact.node_end < fact.start {
+                fact.start
+            } else {
+                fact.node_end
+            };
+            spans.push((fact.start, scalar_end_at(src, fact.start, end, fact.plain)));
+        }
+        assert forall|j: int| 0 <= j < after.len() && (#[trigger] after[j]).promoted implies !after[j].repeated
+            && !anchored_at(src@, after[j].start as int) by {
+            if j < i {
+                assert(after[j] == before[j]);
+            }
+        }
+        i += 1;
+    }
+    assert(facts@.take(facts@.len() as int) =~= facts@);
+    Ok(spans)
+}
+
 } // verus!
 
 /// `text` (the source of `document`, without its byte order mark) with each
@@ -942,39 +1069,57 @@ fn platform_status_spans<'d>(
         Value::Str(name) if !(plain && yaml11_non_string(name)) => (name.to_string(), true),
         _ => (span(source, offsets, key).trim().to_owned(), false),
     };
-    if fields
+    // What each field reads (trusted: the node tree is out of Verus's
+    // reach); which spans to rewrite, and whether to refuse, is
+    // `plan_spans`' (proved).
+    let merge = fields
         .iter()
-        .any(|field| is_merge(field.key, source, offsets))
-    {
-        return Err(Error::Refused(format!(
+        .any(|field| is_merge(field.key, source, offsets));
+    let mut facts: Vec<StatusFacts> = Vec::new();
+    if !merge {
+        for field in fields {
+            let value = field.value;
+            let promoted = field.key.as_str() == Some("status")
+                && value
+                    .as_str()
+                    .is_some_and(|status| statuses.iter().any(|s| s == status));
+            let start = offsets.byte(value.start().index());
+            let (node_end, plain, repeated) = if promoted {
+                // An alias is its anchor's node: the same node met twice.
+                let repeated = seen.iter().any(|taken| taken.is_same(value));
+                seen.push(value);
+                let node_end = offsets.byte(value.end().index());
+                (
+                    node_end,
+                    plain_end(source, start, node_end.max(start)),
+                    repeated,
+                )
+            } else {
+                (start, start, false)
+            };
+            facts.push(StatusFacts {
+                start,
+                node_end,
+                plain,
+                promoted,
+                repeated,
+            });
+        }
+    }
+    match plan_spans(source.as_bytes(), &facts, merge) {
+        Err(Refusal::Merge) => Err(Error::Refused(format!(
             "configurations.{name} uses a merge key (<<)"
-        )));
-    }
-    for field in fields {
-        let value = field.value;
-        let promoted = field.key.as_str() == Some("status")
-            && value
-                .as_str()
-                .is_some_and(|status| statuses.iter().any(|s| s == status));
-        if !promoted {
-            continue;
+        ))),
+        Err(Refusal::AnchorOrAlias) => Err(Error::Refused(format!(
+            "configurations.{name}.status is an anchor or an alias"
+        ))),
+        Ok(found) => {
+            for (start, end) in found {
+                spans.push((start, end, name.clone(), string_key));
+            }
+            Ok(())
         }
-        // An alias is its anchor's node, and an anchored scalar
-        // starts at its `&name`, after its tag if it has one
-        // (`!!str &s STAGING`, `anchored`, proved): rewriting either
-        // changes another value or breaks the alias.
-        let start = offsets.byte(value.start().index());
-        let repeated = seen.iter().any(|taken| taken.is_same(value));
-        seen.push(value);
-        if repeated || anchored(source.as_bytes(), start) {
-            return Err(Error::Refused(format!(
-                "configurations.{name}.status is an anchor or an alias"
-            )));
-        }
-        let end = scalar_end(source, start, offsets.byte(value.end().index()));
-        spans.push((start, end, name.clone(), string_key));
     }
-    Ok(())
 }
 
 /// The document as JSON with each promoted block's status set to `target`;
