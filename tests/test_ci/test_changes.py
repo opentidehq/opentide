@@ -668,7 +668,8 @@ def test_the_verify_job_passes_the_packages_to_the_command() -> None:
     )
     assert "verify_packages: ${{ steps.plan.outputs.verify_packages }}" in workflow
     assert "PACKAGES: ${{ needs.changes.outputs.verify_packages }}" in workflow
-    assert "run: cargo xtask verify $PACKAGES" in workflow
+    assert 'read -ra pkg_args <<< "${PACKAGES}"' in workflow
+    assert 'cargo xtask verify "${pkg_args[@]}"' in workflow
 
 
 def test_the_verified_crates_are_the_pins() -> None:

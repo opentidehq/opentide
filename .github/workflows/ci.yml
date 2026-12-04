@@ -1823,8 +1823,11 @@ jobs:
       - name: cargo xtask verify
         env:
           PACKAGES: ${{ needs.changes.outputs.verify_packages }}
-        # PACKAGES is `-p` words from changes.py, split on purpose.
-        run: cargo xtask verify $PACKAGES
+        # PACKAGES is `-p` words from changes.py: one argument each, none
+        # for every crate.
+        run: |
+          read -ra pkg_args <<< "${PACKAGES}"
+          cargo xtask verify "${pkg_args[@]}"
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
