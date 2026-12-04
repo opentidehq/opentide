@@ -733,6 +733,38 @@ pub(crate) proof fn lemma_utc_increasing(a: Reading, b: Reading)
     }
 }
 
+/// The reading a datetime writes: its date, its time of day and its
+/// milliseconds, as written.
+pub(crate) open spec fn reading(b: Seq<u8>) -> Reading {
+    (
+        number(b, 0, 4),
+        number(b, 5, 7),
+        number(b, 8, 10),
+        number(b, 11, 13),
+        number(b, 14, 16),
+        number(b, 17, 19),
+        millis(b),
+    )
+}
+
+/// `datetime_ms` is strictly increasing: of two datetimes in one zone, both
+/// real readings, the one earlier on the calendar and the clock has the
+/// smaller value (`datetime_value`, which `datetime_ms` returns).
+pub(crate) proof fn lemma_datetime_increasing(a: Seq<u8>, b: Seq<u8>)
+    requires
+        valid(reading(a)),
+        valid(reading(b)),
+        offset_minutes(a) == offset_minutes(b),
+        earlier(reading(a), reading(b)),
+    ensures
+        datetime_value(a) < datetime_value(b),
+{
+    let (ra, rb) = (reading(a), reading(b));
+    lemma_hinnant_civil(ra.0, ra.1, ra.2);
+    lemma_hinnant_civil(rb.0, rb.1, rb.2);
+    lemma_utc_increasing(ra, rb);
+}
+
 /// Decimal digits are fewer than ten to their count.
 proof fn lemma_decimal_bound(s: Seq<u8>)
     ensures
@@ -982,9 +1014,9 @@ fn days_from_civil(y: u32, m: u32, d: u32) -> (r: i64)
 ///
 /// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
 /// index read), and then `datetime_value`: for a month 1 to 12, the UTC
-/// instant with the days counted plainly and the zone taken off once, which
-/// `lemma_utc_increasing` shows strictly increasing in a real reading. No
-/// step overflows.
+/// instant with the days counted plainly and the zone taken off once:
+/// strictly increasing in a real reading within a zone
+/// (`lemma_datetime_increasing`). No step overflows.
 fn datetime_ms(text: &str) -> (r: Option<i128>)
     ensures
         r is Some <==> datetime_shape(text.spec_bytes()),
@@ -1993,6 +2025,7 @@ fn group(
                     assert(names@[n] == named[n]);
                 }
             }
+            assert(names_within(names@, chars@.len() as int));
         }
         if *depth >= RE2_MAX_DEPTH {
             return Err(Refused::TooDeep);
