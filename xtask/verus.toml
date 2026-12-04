@@ -48,14 +48,16 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
-  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed and a remap
-  # stays inside it; an assembled query's parts are disjoint and cover its text.
+  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
+  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
+  # bytes need; an assembled query's parts are disjoint and cover its text.
   "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends;
   # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
-  # the configuration merge's run of tables and its keys in first-appearance order.
+  # the configuration merge's run of tables, its keys in first-appearance order and their
+  # chains, and its plan is the documented pairwise merge folded left.
   "opentide-schema",
 ]
