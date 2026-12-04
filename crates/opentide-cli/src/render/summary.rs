@@ -231,6 +231,11 @@ pub fn shorten(text: &str, lines: usize, chars: usize) -> String {
 
 /// `markdown` cut at a line to at most `limit` bytes, saying so; an open
 /// `<details>` block is closed, so the rest of the job summary still renders.
+///
+/// The lines are `str::lines`'s: a line's `\r\n` ends it as a `\n` does, and
+/// the cut joins the kept lines with `\n`, so a cut text written with `\r\n`
+/// comes out with `\n` (the proof's byte count, over those lines, is of what
+/// is written). A text that fits is returned as it is.
 pub fn fit(markdown: &str, limit: usize) -> String {
     if markdown.len() <= limit {
         return markdown.to_owned();

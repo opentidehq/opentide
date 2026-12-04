@@ -53,6 +53,12 @@ fn before(a: Pos, b: Pos) -> (r: bool)
 /// The suggestions kept as one edit, as indices into `spans`, in the order
 /// they apply: each suggestion that starts at or after the end of the one
 /// kept before it, and no earlier than it starts.
+///
+/// The contract holds for every `spans`, and it reads as "sorted and disjoint"
+/// for spans whose start is at or before their end, as an LSP range's is (the
+/// diagnostics' and quick fixes' ranges this is given). A span that ends before
+/// it starts is not refused: the next kept one starts at or after its end, as
+/// written, which does not make it a range.
 #[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
 pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
     ensures
