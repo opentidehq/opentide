@@ -442,6 +442,36 @@ def test_no_state_yet_starts_a_day_back(
     assert read_outputs(outputs)["base"] == yesterday
 
 
+def test_the_default_gh_runs_the_gh_program(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The nightly of 2026-12-04: with no `run_gh` given, the plan ran `api`
+    # as a program. The default must run `gh api ...`.
+    calls = tmp_path / "gh-calls"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    commit(repo, {"a.md": "a"}, "old", 1_790_000_000)
+    yesterday = commit(repo, {"a.md": "b"}, "yesterday", 1_790_000_000 + DAY)
+    commit(repo, {"a.md": "c"}, "today", 1_790_000_000 + 2 * DAY + 60)
+    outputs, _ = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    assert nm.plan(args, git=git_in(repo), cargo=lambda *a: "[]") == 0
+    assert read_outputs(outputs)["base"] == yesterday
+    asked = calls.read_text(encoding="utf-8").splitlines()
+    assert asked[0].startswith("api repos/o/r/actions/artifacts?"), asked
+    assert nm.gh("api", "x") == ""
+    assert calls.read_text(encoding="utf-8").splitlines()[-1] == "api x"
+
+
 @pytest.mark.parametrize(
     "state",
     [None, json.dumps({"schema": 1, "sha": "a" * 40}), json.dumps({"schema": 2, "sha": "x"})],
