@@ -6,7 +6,7 @@
 //! `next_actions` and `failure`. A non-zero exit always carries `error`: where the command put it,
 //! else after `message`.
 
-use crate::commands::result::{ExitCode, Status};
+use crate::commands::result::{ExitCode, Status, effective_exit};
 use crate::json::{Json, Object};
 use vstd::prelude::*;
 
@@ -251,13 +251,15 @@ pub struct Outcome {
     pub message: String,
     /// The command's own keys, in order.
     pub data: Object,
-    /// The process exit code.
+    /// The exit code the command asked for; the process exits with
+    /// [`Outcome::exit`], which never exits 0 for a failed run.
     pub exit_code: ExitCode,
     /// Counts behind the outcome.
     pub summary: Object,
     /// What to run next.
     pub next_actions: Vec<NextAction>,
-    /// Why it failed; `None` exactly when the exit code is 0.
+    /// Why it failed. The document writes it exactly when the run exits
+    /// non-zero ([`Outcome::exit`]), with a default when it is `None`.
     pub failure: Option<Failure>,
 }
 
@@ -281,13 +283,33 @@ impl Outcome {
         !self.status.is_failed()
     }
 
+    /// The code the process exits with: [`Outcome::exit_code`], except that a
+    /// failed run never exits 0 (it exits [`ExitCode::Failure`]).
+    pub fn exit(&self) -> ExitCode {
+        effective_exit(self.status.is_failed(), self.exit_code)
+    }
+
+    /// The `failure` the document writes: the outcome's own when it exits
+    /// non-zero (one with its status's default code and the message when it
+    /// has none), and none when it exits 0.
+    fn written_failure(&self) -> Option<Failure> {
+        if self.exit().is_success() {
+            return None;
+        }
+        Some(self.failure.clone().unwrap_or_else(|| {
+            Failure::new(self.status.default_failure_code(), self.message.clone())
+        }))
+    }
+
     /// The document, with `duration_ms` as given: the command's own keys,
     /// then the fields of [`trailer`], in its order.
     pub fn document(&self, duration_ms: i64) -> Json {
         let mut members: Object = self.data.clone();
         // `error`, unless the command put it among its own keys, goes after
         // those keys and the message.
-        let error = needs_error(self.exit_code, members.contains_key("error"));
+        let exit = self.exit();
+        let failure = self.written_failure();
+        let error = needs_error(exit, members.contains_key("error"));
         for field in trailer(error) {
             let (key, value) = match field {
                 Field::Ok => ("ok", Json::Bool(self.ok())),
@@ -295,7 +317,7 @@ impl Outcome {
                 Field::Message => ("message", Json::str(&self.message)),
                 Field::Error => {
                     let message = if self.message.is_empty() {
-                        self.failure
+                        failure
                             .as_ref()
                             .map(|f| f.message.clone())
                             .unwrap_or_default()
@@ -307,7 +329,7 @@ impl Outcome {
                 Field::SchemaVersion => ("schema_version", Json::Int(SCHEMA_VERSION)),
                 Field::Command => ("command", Json::str(&self.command)),
                 Field::DurationMs => ("duration_ms", Json::Int(duration_ms)),
-                Field::ExitCodeField => ("exit_code", Json::Int(i64::from(self.exit_code.code()))),
+                Field::ExitCodeField => ("exit_code", Json::Int(i64::from(exit.code()))),
                 Field::Summary => ("summary", Json::Object(self.summary.clone())),
                 Field::NextActions => (
                     "next_actions",
@@ -325,7 +347,7 @@ impl Outcome {
                 ),
                 Field::Failure => (
                     "failure",
-                    self.failure.as_ref().map_or(Json::Null, Failure::to_json),
+                    failure.as_ref().map_or(Json::Null, Failure::to_json),
                 ),
             };
             members.insert(key.to_owned(), value);
@@ -372,6 +394,8 @@ mod tests {
     #[test]
     fn every_exit_code_prints_its_number() {
         let mut outcome = Outcome::failed("x", ExitCode::Failure, Failure::new("c", "m"));
+        // Not failed: a failed run never exits 0.
+        outcome.status = Status::Issues;
         for (exit, code) in [
             (ExitCode::Success, 0),
             (ExitCode::Failure, 1),
@@ -455,6 +479,35 @@ mod tests {
         let doc = outcome.document(0);
         assert_eq!(doc.get("error"), Some(&Json::str("found")));
         assert_eq!(doc.get("ok"), Some(&Json::Bool(true)));
+    }
+
+    /// A failed run never exits 0 (#2633): a result built as failed with
+    /// `ExitCode::Success`, or an outcome whose status is failed with exit 0,
+    /// exits 1, and its document says so, with a `failure` and an `error`.
+    #[test]
+    fn framework_envelope_a_failed_status_never_exits_zero() {
+        let report =
+            crate::commands::result::CommandResult::failed("broken", ExitCode::Success).report("x");
+        let doc = report.outcome.document(0);
+        assert_eq!(doc.get("ok"), Some(&Json::Bool(false)));
+        assert_eq!(doc.get("exit_code"), Some(&Json::Int(1)));
+        assert_eq!(doc.get("error"), Some(&Json::str("broken")));
+        assert!(doc.get("failure").is_some_and(|f| !f.is_null()), "{doc:?}");
+
+        let direct = Outcome {
+            command: "x".into(),
+            status: Status::Failed,
+            message: "gone".into(),
+            data: Object::new(),
+            exit_code: ExitCode::Success,
+            summary: Object::new(),
+            next_actions: Vec::new(),
+            failure: None,
+        };
+        let doc = direct.document(0);
+        assert_eq!(doc.get("exit_code"), Some(&Json::Int(1)));
+        assert_eq!(doc.get("error"), Some(&Json::str("gone")));
+        assert!(doc.get("failure").is_some_and(|f| !f.is_null()), "{doc:?}");
     }
 
     #[test]

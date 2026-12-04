@@ -245,7 +245,7 @@ impl Run<'_> {
                 let text = document_text(&outcome.document(self.duration_ms()), self.indent);
                 out.write_all(text.as_bytes())?;
             }
-            _ if outcome.failure.is_some() && outcome.exit_code != ExitCode::Success => {
+            _ if outcome.failure.is_some() && outcome.exit() != ExitCode::Success => {
                 let message = outcome
                     .failure
                     .as_ref()
@@ -273,7 +273,7 @@ impl Run<'_> {
         }
         out.flush()?;
         err.flush()?;
-        Ok(outcome.exit_code.code())
+        Ok(outcome.exit().code())
     }
 
     /// A usage error a command found itself once the line parsed: exit 2,

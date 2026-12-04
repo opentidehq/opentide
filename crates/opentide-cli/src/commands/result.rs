@@ -71,7 +71,7 @@ impl Status {
     }
 
     /// `failure.code` when the result names none (`default_failure_code`).
-    fn default_failure_code(&self) -> &'static str {
+    pub(crate) fn default_failure_code(&self) -> &'static str {
         match self {
             Status::Issues => super::ISSUES_FOUND,
             Status::Skipped => "not_run",
@@ -177,6 +177,21 @@ pub fn of_service_code(code: i32) -> (r: (ExitCode, bool))
     }
 }
 
+/// The exit code a run exits with: the one it asked for, except that a
+/// failed run never exits 0 (it exits [`ExitCode::Failure`]).
+pub fn effective_exit(failed: bool, exit: ExitCode) -> (r: ExitCode)
+    ensures
+        failed ==> r.number() != 0,
+        failed && exit != ExitCode::Success ==> r == exit,
+        !failed ==> r == exit,
+{
+    if failed && exit.is_success() {
+        ExitCode::Failure
+    } else {
+        exit
+    }
+}
+
 /// Whether a result carries a `failure`: the run failed, or exits non-zero.
 pub fn has_failure(failed: bool, exit: ExitCode) -> (r: bool)
     ensures
@@ -240,12 +255,14 @@ pub struct CommandResult {
 }
 
 impl CommandResult {
-    /// A failed result: `status` failed with `message`, exiting `exit`.
+    /// A failed result: `status` failed with `message`, exiting `exit`
+    /// ([`ExitCode::Failure`] for `ExitCode::Success`: a failed run never
+    /// exits 0).
     pub fn failed(message: impl Into<String>, exit: ExitCode) -> CommandResult {
         CommandResult {
             status: Status::Failed,
             message: Some(message.into()),
-            exit,
+            exit: effective_exit(true, exit),
             ..CommandResult::default()
         }
     }
