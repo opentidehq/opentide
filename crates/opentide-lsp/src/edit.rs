@@ -3,27 +3,43 @@
 //!
 //! `apply_changes` is the kernel under `handlers::apply_content_changes`.
 //! The editor's text is a sequence of chars; an editor position (a line and a
-//! column of UTF-16 units) reads as a char index (`position_index`, the scan
-//! `opentide_core::position_to_offset` does, clamping a column past its line
-//! to the line's end and a line past the text to the text's end); a range
-//! edit is the splice of its range (`apply_spec`). Proved for every text and
-//! every sequence of changes:
+//! column of UTF-16 units) reads as a char index (`position_index`:
+//! `opentide_core`'s `first_hit`, where its proved `position_to_offset`
+//! stops, clamping a column past its line to the line's end and a line past
+//! the text to the text's end); a range edit is the splice of its range
+//! (`apply_spec`). Proved for every text and every sequence of changes:
 //!
 //! - **The buffer is the editor's text.** `apply_changes` returns
 //!   `apply_all` of the changes, a left fold of `apply_spec` over them:
 //!   after `didChange` the server holds what the editor holds, so a
 //!   diagnostic never lands on a line the editor does not have.
-//! - **No offset can be off a char boundary.** The kernel never turns a
-//!   position into a byte offset for `String::replace_range`: it counts
-//!   chars, and builds the new text char by char (`splice_string`), so
-//!   nothing can panic on a boundary, whatever the positions say.
+//! - **No offset can be off a char boundary.** `position_at` gives a
+//!   position's char index and its byte offset, the UTF-8 length of the chars
+//!   before it, in one scan; the splice slices the text at those offsets,
+//!   which are char boundaries (`lemma_split_bytes`), and writes the text
+//!   before, the insert and the text after once into a string of the right
+//!   size (`splice_string`). Nothing can panic on a boundary.
 //!
-//! The specs are `opentide-spec`'s: `splice`, `char_utf16_len` and its
-//! lemmas. A normal build erases them.
+//! The specs are `opentide-spec`'s (`splice`, `pos_of`, `utf8_len` and their
+//! lemmas) and `opentide-core`'s (`first_hit`): no new one. A normal build
+//! erases them.
 
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{char_utf16_len, splice};
+use opentide_core::{first_hit, hits};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    char_utf8_len, char_utf16_len, lemma_char_lengths, lemma_encode_utf8_len,
+    lemma_encode_utf8_take, lemma_prefix_monotonic, pos_of, splice, utf8_len,
+};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{
+    encode_utf8, encode_utf8_concat, encode_utf8_decode_utf8, encode_utf8_valid_utf8,
+    is_char_boundary, is_char_boundary_iff_not_is_continuation_byte,
+    is_char_boundary_start_end_of_seq,
+};
 
 verus! {
 
@@ -47,65 +63,12 @@ pub struct Change {
 // ---------------------------------------------------------------------------
 // The specification: what the editor's text is.
 
-/// The char index of the position `(line, character)` in `s`, read by
-/// scanning from char `i`, which is at row `row` and column `col`: the first
-/// char of the line that has the column, or the line's end (its newline),
-/// whichever comes first; the end of the text when the line is past it.
-pub open spec fn scan_position(
-    s: Seq<char>,
-    i: nat,
-    row: nat,
-    col: nat,
-    line: nat,
-    character: nat,
-) -> nat
-    decreases s.len() - i,
-{
-    if i >= s.len() {
-        s.len()
-    } else if row == line && (col >= character || s[i as int] == '\n') {
-        i
-    } else if s[i as int] == '\n' {
-        scan_position(s, i + 1, row + 1, 0, line, character)
-    } else {
-        scan_position(s, i + 1, row, col + char_utf16_len(s[i as int]), line, character)
-    }
-}
-
-/// The char index of an editor position in `s`.
+/// The char index of an editor position in `s`: `opentide_core`'s
+/// `first_hit`, where its proved `position_to_offset` stops (the first char of
+/// the line at or past the column, or the line's end; the end of the text
+/// for a line past it).
 pub open spec fn position_index(s: Seq<char>, p: Pos) -> nat {
-    scan_position(s, 0, 0, 0, p.line as nat, p.character as nat)
-}
-
-/// A position reads as an index inside the text.
-proof fn lemma_scan_position_bounded(
-    s: Seq<char>,
-    i: nat,
-    row: nat,
-    col: nat,
-    line: nat,
-    character: nat,
-)
-    requires
-        i <= s.len(),
-    ensures
-        i <= scan_position(s, i, row, col, line, character) <= s.len(),
-    decreases s.len() - i,
-{
-    if i < s.len() && !(row == line && (col >= character || s[i as int] == '\n')) {
-        if s[i as int] == '\n' {
-            lemma_scan_position_bounded(s, i + 1, row + 1, 0, line, character);
-        } else {
-            lemma_scan_position_bounded(
-                s,
-                i + 1,
-                row,
-                col + char_utf16_len(s[i as int]),
-                line,
-                character,
-            );
-        }
-    }
+    first_hit(s, p.line as nat, p.character as nat, 0) as nat
 }
 
 /// `s` after one change: the range edit's splice, or the new text.
@@ -153,40 +116,87 @@ fn utf16_units(c: char) -> (n: u128)
     }
 }
 
-/// The char index of `position` in `text`: `position_index`, what
-/// `opentide_core::position_to_offset` reads as a byte offset.
-#[expect(clippy::cast_lossless, reason = "Verus reasons about `as`, not `From`")]
-pub fn char_index(text: &str, position: Pos) -> (r: usize)
+/// The UTF-8 bytes of `c`.
+fn utf8_units(c: char) -> (n: usize)
     ensures
-        r == position_index(text@, position),
-        r <= text@.len(),
+        n == char_utf8_len(c),
 {
+    let v = c as u32;
+    if v < 0x80 {
+        1
+    } else if v < 0x800 {
+        2
+    } else if v < 0x1_0000 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The char index of `position` in `text` ([`position_index`]) and its byte
+/// offset, in one scan.
+#[expect(
+    clippy::cast_lossless,
+    clippy::needless_as_bytes,
+    reason = "Verus reasons about `as`, not `From`, and about the bytes' length"
+)]
+pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
+    ensures
+        r.0 == position_index(text@, position),
+        r.0 <= text@.len(),
+        r.1 == utf8_len(text@.take(r.0 as int)),
+{
+    let ghost t = text@;
     let line = position.line as u128;
     let character = position.character as u128;
+    let _bytes = text.as_bytes().len();
+    proof {
+        lemma_encode_utf8_len(t);
+        lemma_encode_utf8_take(t, 0);
+        assert(t.take(t.len() as int) =~= t);
+    }
     let mut row: u128 = 0;
     let mut col: u128 = 0;
+    let mut idx: usize = 0;
     let mut k: usize = 0;
     for c in iter: text.chars()
         invariant
+            t == text@,
+            line == position.line as u128,
+            character == position.character as u128,
             k == iter.index(),
-            iter.history() == text@.take(iter.index()),
-            k <= text@.len(),
+            iter.history() == t.take(iter.index()),
+            k <= t.len(),
+            _bytes == utf8_len(t),
+            idx == utf8_len(t.take(k as int)),
+            (row as nat, col as nat) == pos_of(t.take(k as int)),
             row <= k,
             col <= 2 * k,
-            position_index(text@, position) == scan_position(
-                text@,
-                k as nat,
-                row as nat,
-                col as nat,
+            first_hit(t, line as nat, character as nat, 0) == first_hit(
+                t,
                 line as nat,
                 character as nat,
+                k as int,
             ),
     {
         proof {
-            assert(c == text@[k as int]);
+            assert(c == t[k as int]);
+            lemma_encode_utf8_take(t, k as int);
+            lemma_prefix_monotonic(t, k + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+            assert(t.take(k + 1).drop_last() =~= t.take(k as int));
+            assert(t.take(k + 1).last() == c);
+            lemma_char_lengths(c);
         }
         if row == line && (col >= character || c == '\n') {
-            return k;
+            proof {
+                assert(k < t.len());
+                assert(hits(t, line as nat, character as nat, k as int));
+                assert(first_hit(t, line as nat, character as nat, k as int) == k as int);
+                assert(line as nat == position.line as nat && character as nat
+                    == position.character as nat);
+            }
+            return (k, idx);
         }
         if c == '\n' {
             row += 1;
@@ -194,80 +204,113 @@ pub fn char_index(text: &str, position: Pos) -> (r: usize)
         } else {
             col += utf16_units(c);
         }
+        idx += utf8_units(c);
         k += 1;
     }
     proof {
-        assert(k == text@.len());
+        assert(k == t.len());
+        assert(t.take(k as int) =~= t);
     }
-    k
+    (k, idx)
 }
 
-/// `text` with chars `i..j` replaced by `insert`.
-pub fn splice_string(text: &str, i: usize, j: usize, insert: &str) -> (r: String)
-    requires
-        i <= j <= text@.len(),
+/// A string with room for `capacity` bytes and nothing in it. Trusted
+/// adapter: `String::with_capacity` holds no text (docs/internal/proofs.md).
+#[verifier::external_body]
+fn with_capacity(capacity: usize) -> (r: String)
     ensures
-        r@ == splice(text@, i as int, j as int, insert@),
+        r@ == Seq::<char>::empty(),
 {
-    let mut out = String::new();
-    let mut k: usize = 0;
-    for c in iter: text.chars()
-        invariant
-            k == iter.index(),
-            iter.history() == text@.take(iter.index()),
-            k <= text@.len(),
-            i <= j <= text@.len(),
-            out@ == text@.take(if k < i { k as int } else { i as int }) + (if k > i {
-                insert@
-            } else {
-                Seq::<char>::empty()
-            }) + (if k > j {
-                text@.subrange(j as int, k as int)
-            } else {
-                Seq::<char>::empty()
-            }),
-    {
-        proof {
-            assert(c == text@[k as int]);
-        }
-        if k == i {
-            out.push_str(insert);
-        }
-        if k < i || k >= j {
-            out.push(c);
-        }
-        k += 1;
-        proof {
-            let kk = k as int - 1;
-            // `out` after chars `0..k`.
-            if kk < i {
-                assert(text@.take(kk + 1) =~= text@.take(kk).push(text@[kk]));
-            } else if kk == i {
-                assert(out@ =~= text@.take(i as int) + insert@ + if i >= j {
-                    text@.subrange(j as int, (kk + 1) as int)
-                } else {
-                    Seq::<char>::empty()
-                });
-            } else if kk >= j {
-                assert(text@.subrange(j as int, kk + 1) =~= text@.subrange(j as int, kk).push(
-                    text@[kk],
-                ));
-            }
-        };
+    String::with_capacity(capacity)
+}
+
+/// The byte offset of the end of `t`'s first `k` chars is a char boundary of
+/// its bytes, and the bytes before and after it are those of the chars before
+/// and after.
+proof fn lemma_split_bytes(t: Seq<char>, k: int)
+    requires
+        0 <= k <= t.len(),
+    ensures
+        is_char_boundary(encode_utf8(t), utf8_len(t.take(k)) as int),
+        encode_utf8(t).take(utf8_len(t.take(k)) as int) == encode_utf8(t.take(k)),
+        encode_utf8(t).skip(utf8_len(t.take(k)) as int) == encode_utf8(t.skip(k)),
+{
+    let (a, b) = (t.take(k), t.skip(k));
+    assert(t =~= a + b);
+    encode_utf8_concat(a, b);
+    lemma_encode_utf8_take(t, k);
+    encode_utf8_valid_utf8(t);
+    encode_utf8_valid_utf8(a);
+    let (ea, eb) = (encode_utf8(a), encode_utf8(b));
+    let whole = encode_utf8(t);
+    lemma_encode_utf8_take(a, a.len() as int);
+    assert(a.take(a.len() as int) =~= a);
+    assert(whole.take(ea.len() as int) =~= ea);
+    assert(whole.skip(ea.len() as int) =~= eb);
+    if eb.len() == 0 {
+        is_char_boundary_start_end_of_seq(whole);
+    } else {
+        encode_utf8_valid_utf8(b);
+        is_char_boundary_start_end_of_seq(eb);
+        is_char_boundary_iff_not_is_continuation_byte(eb, 0);
+        is_char_boundary_iff_not_is_continuation_byte(whole, ea.len() as int);
+        assert(whole[ea.len() as int] == eb[0]);
     }
+}
+
+/// Two texts with the same bytes are the same text.
+proof fn lemma_bytes_are_the_text(a: Seq<char>, b: Seq<char>)
+    requires
+        encode_utf8(a) == encode_utf8(b),
+    ensures
+        a == b,
+{
+    encode_utf8_decode_utf8(a);
+    encode_utf8_decode_utf8(b);
+}
+
+/// `text` with chars `i..j`, the bytes `from..to`, replaced by `insert`:
+/// the text before them, then `insert`, then the text after, written once
+/// into a string of the right size.
+pub fn splice_string(
+    text: &str,
+    Ghost(i): Ghost<int>,
+    Ghost(j): Ghost<int>,
+    from: usize,
+    to: usize,
+    insert: &str,
+) -> (r: String)
+    requires
+        0 <= i <= j <= text@.len(),
+        from == utf8_len(text@.take(i)),
+        to == utf8_len(text@.take(j)),
+    ensures
+        r@ == splice(text@, i, j, insert@),
+{
+    let ghost t = text@;
     proof {
-        assert(k == text@.len());
+        lemma_split_bytes(t, i);
+        lemma_split_bytes(t, j);
     }
-    if k == i {
-        out.push_str(insert);
-    }
+    let (head, _) = text.split_at(from);
+    let (_, tail) = text.split_at(to);
     proof {
-        assert(text@.skip(j as int) =~= if k > j {
-            text@.subrange(j as int, k as int)
-        } else {
-            Seq::<char>::empty()
-        });
-        assert(text@.take(i as int) =~= text@.take(if k < i { k as int } else { i as int }));
+        assert(head.spec_bytes() == encode_utf8(t.take(i)));
+        lemma_bytes_are_the_text(head@, t.take(i));
+        assert(tail.spec_bytes() == encode_utf8(t.skip(j)));
+        lemma_bytes_are_the_text(tail@, t.skip(j));
+    }
+    let capacity = if insert.len() <= usize::MAX - text.len() {
+        text.len() + insert.len()
+    } else {
+        usize::MAX
+    };
+    let mut out = with_capacity(capacity);
+    out.push_str(head);
+    out.push_str(insert);
+    out.push_str(tail);
+    proof {
+        assert(out@ =~= splice(t, i, j, insert@));
     }
     out
 }
@@ -280,17 +323,16 @@ pub fn apply_change(text: &str, range: Option<(Pos, Pos)>, insert: &str) -> (r: 
     match range {
         None => insert.to_owned(),
         Some((start, end)) => {
-            let from = char_index(text, start);
-            let to = char_index(text, end);
-            let to = if to >= from {
+            let (i, from) = position_at(text, start);
+            let (j, to) = position_at(text, end);
+            // An end before the start is an empty range at the start.
+            let ghost k: int = if j >= i { j as int } else { i as int };
+            let to = if j >= i {
                 to
             } else {
                 from
             };
-            proof {
-                assert(from <= to <= text@.len());
-            }
-            splice_string(text, from, to, insert)
+            splice_string(text, Ghost(i as int), Ghost(k), from, to, insert)
         },
     }
 }
@@ -327,7 +369,7 @@ pub fn apply_changes(text: String, changes: &[Change]) -> (r: String)
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Pos, apply_changes, char_index};
+    use super::{Change, Pos, apply_changes, position_at};
     use opentide_core::{Position, position_to_offset};
 
     /// What `apply_content_changes` was before the proof: byte offsets from
@@ -410,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn a_position_is_the_char_index_of_its_byte_offset() {
+    fn a_position_is_the_char_index_and_the_byte_offset_core_reads() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
         for _ in 0..4000 {
             let text = rng.text(24);
@@ -418,8 +460,11 @@ mod tests {
             let byte = position_to_offset(&text, Position::new(position.line, position.character));
             assert!(text.is_char_boundary(byte));
             assert_eq!(
-                char_index(&text, position),
-                text.get(..byte).map_or(0, |head| head.chars().count())
+                position_at(&text, position),
+                (
+                    text.get(..byte).map_or(0, |head| head.chars().count()),
+                    byte
+                )
             );
         }
     }

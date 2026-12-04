@@ -363,6 +363,20 @@ pub const EDITOR_CYCLES: i64 = 10;
 /// The pulls after the first that [`editor_latency`] leaves unmeasured.
 const SETTLE_PULLS: i64 = 2;
 
+/// The keystroke before each pull of [`editor_latency`], if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keystroke {
+    /// None: the editor's idle state.
+    None,
+    /// A `didChange` that sends the whole text (`TextDocumentSyncKind::Full`
+    /// as a client may send it).
+    Whole,
+    /// A `didChange` with a range edit at the document's end, as an editor
+    /// sends a keystroke under `TextDocumentSyncKind::Incremental`: the
+    /// server splices it into the text it holds (#2634).
+    Range,
+}
+
 /// What one run of [`editor_latency`] measured.
 #[derive(Clone, Copy, Debug)]
 pub struct EditorLatency {
@@ -385,7 +399,7 @@ pub struct EditorLatency {
 /// completion waits is what a server that runs the pull to its end first
 /// makes the user wait for.
 ///
-/// With `typing`, each cycle starts with a keystroke in the open document
+/// With a `keystroke`, each cycle starts with one in the open document
 /// (`didChange`) and the pull of that document's diagnostics beside the
 /// workspace's: what an editor sends when the user types and then presses
 /// Ctrl+Space. The server then validates the workspace again before it can
@@ -395,7 +409,7 @@ pub fn editor_latency(
     args: &[OsString],
     run: &RunDir,
     document: &Path,
-    typing: bool,
+    keystroke: Keystroke,
 ) -> Result<EditorLatency> {
     let ((worst, first_pull, repeat_pull), peak_rss_bytes) = run_server(
         program,
@@ -403,7 +417,7 @@ pub fn editor_latency(
         run,
         document,
         || {},
-        |stdin, messages, session| drive_editor(stdin, messages, session, typing),
+        |stdin, messages, session| drive_editor(stdin, messages, session, keystroke),
     )?;
     Ok(EditorLatency {
         sample: Sample {
@@ -562,12 +576,38 @@ fn next_pull(answer: &Value) -> Value {
     json!({ "previousResultIds": ids })
 }
 
+/// The change of `cycle`'s keystroke in a document whose text is `text`: the
+/// same two texts either way, a line typed at the end and then taken away,
+/// sent whole or as a range edit at the end.
+fn keystroke_change(keystroke: Keystroke, cycle: i64, text: &str) -> Value {
+    if keystroke == Keystroke::Range {
+        // Where the document ends: its last line and that line's UTF-16 length.
+        let end_line = text.matches('\n').count();
+        let end_character = text
+            .rsplit('\n')
+            .next()
+            .map_or(0, |line| line.encode_utf16().count());
+        let end = json!({ "line": end_line, "character": end_character });
+        if cycle % 2 == 0 {
+            json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" })
+        } else {
+            let typed_end = json!({ "line": end_line + 2, "character": 0 });
+            json!({ "range": { "start": end, "end": typed_end }, "text": "" })
+        }
+    } else if cycle % 2 == 0 {
+        json!({ "text": format!("{text}\n# typed\n") })
+    } else {
+        json!({ "text": text })
+    }
+}
+
 fn drive_editor(
     stdin: &mut ChildStdin,
     messages: &mpsc::Receiver<Result<Option<Value>>>,
     session: &SessionInfo,
-    typing: bool,
+    keystroke: Keystroke,
 ) -> Result<(Duration, Duration, Duration)> {
+    let typing = keystroke != Keystroke::None;
     start_editor(stdin, messages, session)?;
     let request = |stdin: &mut ChildStdin, id: i64, method: &str, params: Value| {
         write_message(
@@ -610,18 +650,14 @@ fn drive_editor(
             (10 + 3 * cycle, 11 + 3 * cycle, 12 + 3 * cycle);
         if typing {
             // A keystroke, then the pull of the document it changed.
-            let text = if cycle % 2 == 0 {
-                format!("{}\n# typed\n", session.text)
-            } else {
-                session.text.clone()
-            };
+            let change = keystroke_change(keystroke, cycle, &session.text);
             write_message(
                 stdin,
                 &json!({
                     "jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {
                         "textDocument": { "uri": session.uri, "version": 2 + cycle },
-                        "contentChanges": [{ "text": text }]
+                        "contentChanges": [change]
                     }
                 }),
             )?;

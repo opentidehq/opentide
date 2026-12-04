@@ -301,6 +301,17 @@ label = "language server, the longest completion after a keystroke and its pulls
 # times slower) stays under. The oracle (0.23.0) is not measured.
 target_s = 0.05
 
+[commands.lsp_editor_range_typing_latency]
+label = "language server, the longest completion after a range-edit keystroke and its pulls"
+# lsp_editor_typing_latency with the keystroke sent as a range edit at the document's end, as an
+# editor sends it under incremental sync: the server splices it into the text it holds (#2634,
+# opentide-lsp's proved `edit::apply_changes`). Recorded once on its own, on the heavy workspace
+# (500 rules): median 0.0078 s over 7 runs (4 vCPU Xeon 2.10GHz), as the whole-text keystroke
+# measures there. The target is its sibling's, 0.05 s: the slowest recorded CPU class (1.8
+# times slower) stays under it, and a splice that rebuilt the text per keystroke on a large
+# document would show. The oracle (0.23.0) is not measured.
+target_s = 0.05
+
 [commands.lsp_editor_typing_latency_5000]
 label = "language server, the longest completion after a keystroke and its pulls (5,000 rules)"
 # lsp_editor_typing_latency on ten times the heavy workspace (5,000 rules, about 11,000 files,

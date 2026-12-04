@@ -228,6 +228,9 @@ pub enum Kind {
     /// [`Kind::LspEditor`] with a keystroke before each pull: the server
     /// validates the workspace again, and the completion waits for that.
     LspEditorTyping,
+    /// [`Kind::LspEditorTyping`] with the keystroke sent as a range edit, as
+    /// an editor sends it under incremental sync (#2634).
+    LspEditorRangeTyping,
     /// The semantic tokens of a document just opened, asked while the
     /// workspace's first diagnostics pull runs ([`lsp::tokens_during_pull`]):
     /// how long the editor's colours wait for the pull (#1767).
@@ -475,6 +478,14 @@ pub const SCENARIOS: &[Scenario] = &[
         expect: lsp,
     },
     Scenario {
+        id: "lsp_editor_range_typing_latency",
+        args: &["lsp", "start"],
+        input: Input::Clean,
+        kind: Kind::LspEditorRangeTyping,
+        exit_codes: &[0],
+        expect: lsp,
+    },
+    Scenario {
         id: "lsp_editor_typing_latency_5000",
         args: &["lsp", "start"],
         input: Input::Large,
@@ -672,6 +683,7 @@ pub const ORACLE_UNMEASURED: &[&str] = &[
     "startup",
     "lsp_editor_latency",
     "lsp_editor_typing_latency",
+    "lsp_editor_range_typing_latency",
     "lsp_editor_typing_latency_5000",
     "lsp_tokens_during_first_pull",
 ];
@@ -725,7 +737,11 @@ fn rust_cli_plan(selected: &[&Scenario], options: &Options) -> Result<RustCli, S
             s.kind == Kind::Load
                 || (matches!(
                     s.kind,
-                    Kind::Lsp | Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull
+                    Kind::Lsp
+                        | Kind::LspEditor
+                        | Kind::LspEditorTyping
+                        | Kind::LspEditorRangeTyping
+                        | Kind::LspTokensDuringPull
                 ) && options.lsp.is_none())
                 || (LAUNCHER.contains(&s.id) && options.launcher.is_none())
         })
@@ -786,13 +802,17 @@ fn program(
             .collect()
     };
     match (engine, scenario.kind) {
-        (Engine::Python, Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull) => {
-            Program::Missing(
-                "not held to a budget for the oracle: the editor's steady state \
+        (
+            Engine::Python,
+            Kind::LspEditor
+            | Kind::LspEditorTyping
+            | Kind::LspEditorRangeTyping
+            | Kind::LspTokensDuringPull,
+        ) => Program::Missing(
+            "not held to a budget for the oracle: the editor's steady state \
              (workspace pulls beside completions) is the Rust server's budget"
-                    .into(),
-            )
-        }
+                .into(),
+        ),
         (Engine::Python, Kind::Version) => Program::Missing(
             "not held to a budget for the oracle: startup measures the launcher, \
              opentide._cli:main (UC-3.8b), under --engine rust"
@@ -829,7 +849,11 @@ fn program(
         },
         (
             Engine::Rust,
-            Kind::Lsp | Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull,
+            Kind::Lsp
+            | Kind::LspEditor
+            | Kind::LspEditorTyping
+            | Kind::LspEditorRangeTyping
+            | Kind::LspTokensDuringPull,
         ) => match lsp {
             Some(lsp) => Program::Run(lsp.to_owned(), vec![OsString::from("--stdio")]),
             None => Program::Missing("no language server".into()),
@@ -1031,7 +1055,11 @@ fn build_programs(
             if selected.iter().any(|s| {
                 matches!(
                     s.kind,
-                    Kind::Lsp | Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull
+                    Kind::Lsp
+                        | Kind::LspEditor
+                        | Kind::LspEditorTyping
+                        | Kind::LspEditorRangeTyping
+                        | Kind::LspTokensDuringPull
                 )
             }) =>
         {
@@ -1295,7 +1323,10 @@ fn measure_scenario(
                 }
                 measured.sample
             }
-            Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull => {
+            Kind::LspEditor
+            | Kind::LspEditorTyping
+            | Kind::LspEditorRangeTyping
+            | Kind::LspTokensDuringPull => {
                 let ws = workspaces.context("no workspace")?;
                 let (sample, text) = editor_sample(scenario.kind, program, args, &run_dir, ws)?;
                 note = Some(text);
@@ -1369,15 +1400,22 @@ fn editor_sample(
         );
         return Ok((measured.sample, note));
     }
-    let typing = kind == Kind::LspEditorTyping;
-    let latency = lsp::editor_latency(program, args, run_dir, &ws.rule, typing)?;
+    let keystroke = match kind {
+        Kind::LspEditorTyping => lsp::Keystroke::Whole,
+        Kind::LspEditorRangeTyping => lsp::Keystroke::Range,
+        _ => lsp::Keystroke::None,
+    };
+    let typing = keystroke != lsp::Keystroke::None;
+    let latency = lsp::editor_latency(program, args, run_dir, &ws.rule, keystroke)?;
     let note = format!(
         "{}: the longest a textDocument/completion waited, of {} each sent 2 ms \
          after {}a workspace/diagnostic pull of the workspace's {} rules (the \
          first pull took {:.3} s, the median of the others {:.3} s)",
         display(program, args),
         lsp::EDITOR_CYCLES,
-        if typing {
+        if keystroke == lsp::Keystroke::Range {
+            "a keystroke sent as a range edit, the pull of its document and "
+        } else if typing {
             "a keystroke, the pull of its document and "
         } else {
             ""
@@ -1743,7 +1781,11 @@ mod tests {
                     assert!(why.starts_with("no launcher"), "{why}");
                 }
                 (
-                    Kind::Lsp | Kind::LspEditor | Kind::LspEditorTyping | Kind::LspTokensDuringPull,
+                    Kind::Lsp
+                    | Kind::LspEditor
+                    | Kind::LspEditorTyping
+                    | Kind::LspEditorRangeTyping
+                    | Kind::LspTokensDuringPull,
                     Program::Run(_, args),
                 ) => {
                     assert_eq!(args, ["--stdio"]);
