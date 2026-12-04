@@ -1,9 +1,14 @@
 //! [`build`]: events to a lossless rowan green tree and its errors.
 
 use crate::green::Builder;
+#[cfg(verus_keep_ghost)]
+use crate::green::{Op, lemma_run_push, node_view, run, step, text, token_texts};
 use crate::input::offset;
-use crate::{ErrorKind, Event, Input, Lexeme, TokenSet};
+#[cfg(verus_keep_ghost)]
+use crate::input::{lexeme_count, lexeme_texts};
+use crate::{ErrorKind, Event, Input, TokenSet};
 use rowan::{GreenNode, SyntaxKind, TextRange, TextSize};
+use vstd::prelude::*;
 
 /// A syntax error of a parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,12 +113,6 @@ pub(crate) fn build_or_fallback(
         !panic_on_bug,
         "opentide-parse: the events do not form one root node (a Marker completed twice, a token outside the root, or an unclosed node)"
     );
-    let mut builder = Builder::new(input.lexemes.len());
-    builder.start_node(input.grammar.error);
-    for l in &input.lexemes {
-        builder.token(l.kind, input.text(l));
-    }
-    builder.finish_node();
     errors.push(SyntaxError {
         kind: ErrorKind::Unbalanced,
         message: UNBALANCED.to_owned(),
@@ -123,144 +122,581 @@ pub(crate) fn build_or_fallback(
         within: Vec::new(),
     });
     Parse {
-        // One node opened and closed around tokens: always one root.
-        green: builder
-            .finish()
-            .unwrap_or_else(|| GreenNode::new(input.grammar.error, [])),
+        green: fallback(input),
         errors,
         depth: 1,
     }
 }
 
+verus! {
+
+// The parser's events and error kinds, as they are: the replay matches on
+// them.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExEvent(Event);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExErrorKind(ErrorKind);
+
+// Errors are opaque to the proofs: helpers outside them build each one.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSyntaxError(SyntaxError);
+
+/// How many of `open` the builder opened: the depth of the tree built so far.
+pub open spec fn opened(open: Seq<bool>) -> nat
+    decreases open.len(),
+{
+    if open.len() == 0 {
+        0
+    } else {
+        opened(open.drop_last()) + if open.last() {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// How many of `events` are starts.
+pub open spec fn starts(events: Seq<Event>) -> nat
+    decreases events.len(),
+{
+    if events.len() == 0 {
+        0
+    } else {
+        starts(events.drop_last()) + if events.last() is Start {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// Replacing event `i` with one that is not a start takes one start away,
+/// or none.
+proof fn lemma_starts_update(events: Seq<Event>, i: int, e: Event)
+    requires
+        0 <= i < events.len(),
+        !(e is Start),
+    ensures
+        starts(events.update(i, e)) + (if events[i] is Start {
+            1nat
+        } else {
+            0
+        }) == starts(events),
+    decreases events.len(),
+{
+    let u = events.update(i, e);
+    if i == events.len() - 1 {
+        assert(u.drop_last() =~= events.drop_last());
+    } else {
+        assert(u.drop_last() =~= events.drop_last().update(i, e));
+        lemma_starts_update(events.drop_last(), i, e);
+    }
+}
+
+/// The text of the tree `build` makes from `input`: its lexemes' texts, in
+/// order.
+pub open spec fn source_text(input: Input<'_>) -> Seq<char> {
+    lexeme_texts(input, lexeme_count(input))
+}
+
+/// The replay's state: the builder, where it is in the input, and the open
+/// nodes.
+struct Replay<'s> {
+    builder: Builder<'s>,
+    /// The next lexeme to emit.
+    next: usize,
+    /// Each open node, and whether the builder opened it (false past the
+    /// depth limit).
+    open: Vec<bool>,
+    /// How many of `open` the builder opened.
+    depth: usize,
+    /// The deepest `depth` has been.
+    deepest: usize,
+    /// How many roots started: one, or the events are not one tree.
+    roots: usize,
+    /// Whether a node was not opened, and its error recorded.
+    flattened: bool,
+    /// The end of the last token the grammar consumed.
+    last_end: TextSize,
+    /// The kinds of the open nodes, root first: an error's `within`.
+    kinds: Vec<SyntaxKind>,
+    /// The deepest the builder nests: the limit, 1 at least.
+    limit: usize,
+    /// The limit asked for, which errors name.
+    max_tree_depth: usize,
+}
+
+impl<'s> Replay<'s> {
+    /// The deepest the builder nests.
+    closed spec fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// The deepest it has nested.
+    closed spec fn deepest(&self) -> usize {
+        self.deepest
+    }
+
+    /// The builder has emitted `input`'s lexemes before `next`, in order,
+    /// and all of them once the root closed; `depth` counts the nodes it
+    /// opened, never past `limit`.
+    closed spec fn inv(&self, input: Input<'s>) -> bool {
+        &&& self.builder.wf()
+        &&& self.next <= lexeme_count(input)
+        &&& token_texts(self.builder.ops()) == lexeme_texts(input, self.next as nat)
+        &&& self.depth == opened(self.open@)
+        &&& self.depth <= self.deepest <= self.limit
+        &&& 1 <= self.limit
+        &&& self.roots <= 1
+        &&& self.roots == 0 ==> self.open@.len() == 0
+        &&& self.roots == 1 && self.open@.len() == 0 ==> self.next == lexeme_count(input)
+        &&& self.roots == 1 ==> self.deepest >= 1
+    }
+
+    fn new(input: &Input<'s>, max_tree_depth: usize) -> (r: Self)
+        ensures
+            r.inv(*input),
+            r.limit() == if max_tree_depth > 1 {
+                max_tree_depth
+            } else {
+                1
+            },
+    {
+        let r = Self {
+            builder: Builder::new(input.len()),
+            next: 0,
+            open: Vec::new(),
+            depth: 0,
+            deepest: 0,
+            roots: 0,
+            flattened: false,
+            last_end: origin(),
+            kinds: Vec::new(),
+            limit: if max_tree_depth > 1 {
+                max_tree_depth
+            } else {
+                1
+            },
+            max_tree_depth,
+        };
+        proof {
+            assert(lexeme_texts(*input, 0) =~= token_texts(r.builder.ops()));
+        }
+        r
+    }
+
+    /// Opens a node of `kind`: its trivia before it goes to its parent, and
+    /// past the limit it is not opened (one error says so). `false` when it
+    /// would be a second root.
+    fn start(&mut self, input: &Input<'s>, kind: SyntaxKind, errors: &mut Vec<SyntaxError>) -> (r:
+        bool)
+        requires
+            old(self).inv(*input),
+        ensures
+            final(self).inv(*input),
+            final(self).limit() == old(self).limit(),
+    {
+        if self.open.is_empty() {
+            if self.roots >= 1 {
+                return false;
+            }
+            self.roots += 1;
+        } else {
+            flush_trivia(&mut self.builder, input, &mut self.next);
+        }
+        let opened = self.depth < self.limit;
+        if opened {
+            self.builder.start_node(kind);
+            self.depth += 1;
+            if self.deepest < self.depth {
+                self.deepest = self.depth;
+            }
+        } else if !self.flattened {
+            self.flattened = true;
+            push_too_deep(
+                errors,
+                self.max_tree_depth,
+                input,
+                self.next,
+                self.last_end,
+                self.kinds.as_slice(),
+            );
+        }
+        let ghost before = self.open@;
+        self.open.push(opened);
+        proof {
+            assert(self.open@.drop_last() =~= before);
+        }
+        self.kinds.push(kind);
+        true
+    }
+
+    /// Closes the innermost open node; with the root, what is left of the
+    /// input goes in first. `false` when none is open.
+    fn finish(&mut self, input: &Input<'s>) -> (r: bool)
+        requires
+            old(self).inv(*input),
+        ensures
+            final(self).inv(*input),
+            final(self).limit() == old(self).limit(),
+    {
+        let ghost before = self.open@;
+        let Some(opened) = self.open.pop() else {
+            return false;
+        };
+        proof {
+            assert(before.drop_last() =~= self.open@);
+        }
+        self.kinds.pop();
+        if self.open.is_empty() {
+            flush_rest(&mut self.builder, input, &mut self.next);
+        }
+        if opened {
+            self.builder.finish_node();
+            self.depth -= 1;
+        }
+        true
+    }
+
+    /// The next lexeme, as `kind`, after the trivia before it; nothing past
+    /// the last. `false` when no node is open.
+    fn token(&mut self, input: &Input<'s>, kind: SyntaxKind) -> (r: bool)
+        requires
+            old(self).inv(*input),
+        ensures
+            final(self).inv(*input),
+            final(self).limit() == old(self).limit(),
+    {
+        if self.open.is_empty() {
+            return false;
+        }
+        flush_trivia(&mut self.builder, input, &mut self.next);
+        if self.next < input.len() {
+            self.builder.token(kind, input.text_at(self.next));
+            self.last_end = input.end_at(self.next);
+            self.next += 1;
+        }
+        true
+    }
+
+    /// The tree, when the events made one root and closed it.
+    fn done(self, _input: &Input<'s>) -> (r: Option<(GreenNode, usize)>)
+        requires
+            self.inv(*_input),
+        ensures
+            match r {
+                Some((green, depth)) => text(node_view(green)) == source_text(*_input) && 1 <= depth
+                    <= self.limit(),
+                None => true,
+            },
+    {
+        if !self.open.is_empty() || self.roots != 1 {
+            return None;
+        }
+        let green = self.builder.finish()?;
+        Some((green, self.deepest))
+    }
+}
+
 /// The replay; `None` when the events are not one balanced root. Nodes past
 /// `max_tree_depth` are not opened ([`MAX_TREE_DEPTH`]).
+///
+/// Lossless: a tree it returns reads every lexeme, in order, whatever the
+/// events; it is at most `max_tree_depth` nodes deep (1 at least).
 fn replay(
     input: &Input<'_>,
     mut events: Vec<Event>,
     errors: &mut Vec<SyntaxError>,
     max_tree_depth: usize,
-) -> Option<(GreenNode, usize)> {
-    let mut builder = Builder::new(input.lexemes.len());
-    let lexemes = &input.lexemes;
-    let mut next = 0usize; // the next lexeme to emit
-    // Each open node, and whether the builder opened it (false past the
-    // depth limit); `depth` counts the opened ones.
-    let mut open: Vec<bool> = Vec::new();
-    let (mut depth, mut deepest, mut roots) = (0usize, 0usize, 0usize);
-    let mut flattened = false;
-    let mut last_end = TextSize::from(0);
+) -> (r: Option<(GreenNode, usize)>)
+    ensures
+        match r {
+            Some((green, depth)) => text(node_view(green)) == source_text(*input) && 1 <= depth
+                <= if max_tree_depth > 1 {
+                max_tree_depth
+            } else {
+                1
+            },
+            None => true,
+        },
+{
+    let mut state = Replay::new(input, max_tree_depth);
     let mut parents = Vec::new();
-    // The kinds of the open nodes, root first: an error's `within`.
-    let mut kinds: Vec<SyntaxKind> = Vec::new();
-    for i in 0..events.len() {
-        match std::mem::replace(&mut events[i], Event::Tombstone) {
-            Event::Start {
-                kind,
-                forward_parent,
-            } => {
-                collect_parents(&mut events, i, kind, forward_parent, &mut parents);
-                for &kind in parents.iter().rev() {
-                    if open.is_empty() {
-                        roots += 1;
-                        if roots > 1 {
-                            return None;
-                        }
-                    } else {
-                        flush_trivia(&mut builder, input, &mut next);
+    let n = events.len();
+    for i in 0..n
+        invariant
+            n == events.len(),
+            state.inv(*input),
+            state.limit() == if max_tree_depth > 1 {
+                max_tree_depth
+            } else {
+                1
+            },
+    {
+        let mut event = Event::Tombstone;
+        std::mem::swap(&mut events[i], &mut event);
+        match event {
+            Event::Start { kind, forward_parent } => {
+                collect_parents(events.as_mut_slice(), i, kind, forward_parent, &mut parents);
+                // Outermost first.
+                let mut j = parents.len();
+                while j > 0
+                    invariant
+                        n == events.len(),
+                        j <= parents@.len(),
+                        state.inv(*input),
+                        state.limit() == if max_tree_depth > 1 {
+                            max_tree_depth
+                        } else {
+                            1
+                        },
+                    decreases j,
+                {
+                    j -= 1;
+                    if !state.start(input, parents[j], errors) {
+                        return None;
                     }
-                    let opened = depth < max_tree_depth.max(1);
-                    if opened {
-                        builder.start_node(kind);
-                        depth += 1;
-                        deepest = deepest.max(depth);
-                    } else if !flattened {
-                        flattened = true;
-                        errors.push(too_deep(
-                            max_tree_depth,
-                            gap(input, next, last_end),
-                            kinds.clone(),
-                        ));
-                    }
-                    open.push(opened);
-                    kinds.push(kind);
                 }
-            }
+            },
             Event::Finish => {
-                let opened = open.pop()?;
-                kinds.pop();
-                if open.is_empty() {
-                    flush_rest(&mut builder, input, &mut next);
-                }
-                if opened {
-                    builder.finish_node();
-                    depth -= 1;
-                }
-            }
-            Event::Token { kind } => {
-                if open.is_empty() {
+                if !state.finish(input) {
                     return None;
                 }
-                flush_trivia(&mut builder, input, &mut next);
-                if let Some(l) = lexemes.get(next) {
-                    builder.token(kind, input.text(l));
-                    last_end = l.range.end();
-                    next += 1;
+            },
+            Event::Token { kind } => {
+                if !state.token(input, kind) {
+                    return None;
                 }
-            }
-            Event::Error {
-                kind,
-                message,
-                expected,
-                says_expected,
-            } => {
-                errors.push(SyntaxError {
+            },
+            Event::Error { kind, message, expected, says_expected } => {
+                push_error(
+                    errors,
                     kind,
                     message,
                     expected,
                     says_expected,
-                    gap: gap(input, next, last_end),
-                    within: kinds.clone(),
-                });
-            }
-            Event::Tombstone => {}
+                    input,
+                    state.next,
+                    state.last_end,
+                    state.kinds.as_slice(),
+                );
+            },
+            Event::Tombstone => {},
         }
     }
-    if open.is_empty() && roots == 1 {
-        builder.finish().map(|green| (green, deepest))
-    } else {
-        None
-    }
+    state.done(input)
 }
 
 /// The kinds of a started node and the nodes forwarded to as its parents
 /// (`forward_parent` distances from event `i`), innermost first, in `parents`.
+///
+/// Each forwarded start is taken (a tombstone takes its place), so the walk
+/// ends: every step takes a start, or is the last.
 fn collect_parents(
     events: &mut [Event],
     i: usize,
     kind: SyntaxKind,
     forward_parent: Option<u32>,
     parents: &mut Vec<SyntaxKind>,
-) {
+)
+    ensures
+        final(events)@.len() == old(events)@.len(),
+        final(parents)@.len() >= 1,
+        final(parents)@[0] == kind,
+{
     parents.clear();
     parents.push(kind);
-    let (mut at, mut fp) = (i, forward_parent);
-    while let Some(distance) = fp {
-        at += distance as usize;
-        fp = match events
-            .get_mut(at)
-            .map(|e| std::mem::replace(e, Event::Tombstone))
-        {
-            Some(Event::Start {
-                kind,
-                forward_parent,
-            }) => {
-                parents.push(kind);
-                forward_parent
+    let mut at = i;
+    let mut fp = forward_parent;
+    while let Some(distance) = fp
+        invariant
+            events@.len() == old(events)@.len(),
+            parents@.len() >= 1,
+            parents@[0] == kind,
+        decreases starts(events@) + if fp is Some {
+            1nat
+        } else {
+            0
+        },
+    {
+        fp = None;
+        // Past the end (or past `usize::MAX`) there is no event to forward to.
+        if let Some(to) = at.checked_add(distance as usize) {
+            at = to;
+            if at < events.len() {
+                let ghost before = events@;
+                let mut event = Event::Tombstone;
+                std::mem::swap(&mut events[at], &mut event);
+                proof {
+                    lemma_starts_update(before, at as int, Event::Tombstone);
+                }
+                if let Event::Start { kind, forward_parent } = event {
+                    parents.push(kind);
+                    fp = forward_parent;
+                }
             }
-            _ => None,
-        };
+        }
     }
 }
+
+/// Emits the trivia at `next`.
+fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize)
+    requires
+        old(builder).wf(),
+        *old(next) <= lexeme_count(*input),
+        token_texts(old(builder).ops()) == lexeme_texts(*input, *old(next) as nat),
+    ensures
+        final(builder).wf(),
+        *old(next) <= *final(next) <= lexeme_count(*input),
+        token_texts(final(builder).ops()) == lexeme_texts(*input, *final(next) as nat),
+{
+    let count = input.len();
+    while *next < count && input.trivia_at(*next)
+        invariant
+            count == lexeme_count(*input),
+            builder.wf(),
+            *old(next) <= *next <= count,
+            token_texts(builder.ops()) == lexeme_texts(*input, *next as nat),
+        decreases count - *next,
+    {
+        builder.token(input.kind_at(*next), input.text_at(*next));
+        *next += 1;
+    }
+}
+
+/// What is left when the root closes: trivia, and tokens the grammar left
+/// unconsumed (in an error node, so the tree stays lossless).
+fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize)
+    requires
+        old(builder).wf(),
+        *old(next) <= lexeme_count(*input),
+        token_texts(old(builder).ops()) == lexeme_texts(*input, *old(next) as nat),
+    ensures
+        final(builder).wf(),
+        *final(next) == lexeme_count(*input),
+        token_texts(final(builder).ops()) == lexeme_texts(*input, *final(next) as nat),
+{
+    flush_trivia(builder, input, next);
+    let count = input.len();
+    if *next < count {
+        builder.start_node(input.error_kind());
+        while *next < count
+            invariant
+                count == lexeme_count(*input),
+                builder.wf(),
+                *next <= count,
+                token_texts(builder.ops()) == lexeme_texts(*input, *next as nat),
+            decreases count - *next,
+        {
+            builder.token(input.kind_at(*next), input.text_at(*next));
+            *next += 1;
+        }
+        builder.finish_node();
+    }
+}
+
+/// The source as one error node: the tree of events that are not one root.
+fn fallback(input: &Input<'_>) -> (r: GreenNode)
+    ensures
+        text(node_view(r)) == source_text(*input),
+{
+    let count = input.len();
+    let mut builder = Builder::new(count);
+    let error = input.error_kind();
+    builder.start_node(error);
+    proof {
+        lemma_run_push(Seq::empty(), Op::Start { kind: error.0 });
+        assert(lexeme_texts(*input, 0) =~= token_texts(builder.ops()));
+    }
+    let mut i = 0;
+    while i < count
+        invariant
+            count == lexeme_count(*input),
+            builder.wf(),
+            i <= count,
+            token_texts(builder.ops()) == lexeme_texts(*input, i as nat),
+            run(builder.ops()).parents.len() == 1,
+            run(builder.ops()).parents[0].1 == 0,
+            run(builder.ops()).children.len() == i,
+        decreases count - i,
+    {
+        let ghost before = builder.ops();
+        let (kind, word) = (input.kind_at(i), input.text_at(i));
+        builder.token(kind, word);
+        proof {
+            lemma_run_push(before, Op::Token { kind: kind.0, text: word@ });
+        }
+        i += 1;
+    }
+    let ghost before = builder.ops();
+    builder.finish_node();
+    proof {
+        lemma_run_push(before, Op::Finish);
+    }
+    // One node opened and closed around tokens: always one root.
+    match builder.finish() {
+        Some(green) => green,
+        None => empty_node(input.error_kind()),
+    }
+}
+
+/// Offset 0: where the first token starts.
+#[verifier::external_body]
+fn origin() -> TextSize {
+    TextSize::from(0)
+}
+
+/// An empty node of `kind`.
+#[verifier::external_body]
+fn empty_node(kind: SyntaxKind) -> GreenNode {
+    GreenNode::new(kind, [])
+}
+
+/// Records the grammar's error, in the gap before lexeme `next`, within the
+/// open nodes.
+#[verifier::external_body]
+#[expect(clippy::too_many_arguments, reason = "an event's fields and where it sits")]
+fn push_error(
+    errors: &mut Vec<SyntaxError>,
+    kind: ErrorKind,
+    message: String,
+    expected: TokenSet,
+    says_expected: bool,
+    input: &Input<'_>,
+    next: usize,
+    last_end: TextSize,
+    kinds: &[SyntaxKind],
+) {
+    errors.push(SyntaxError {
+        kind,
+        message,
+        expected,
+        says_expected,
+        gap: gap(input, next, last_end),
+        within: kinds.to_vec(),
+    });
+}
+
+/// Records that the tree went past `max_tree_depth` nodes.
+#[verifier::external_body]
+fn push_too_deep(
+    errors: &mut Vec<SyntaxError>,
+    max_tree_depth: usize,
+    input: &Input<'_>,
+    next: usize,
+    last_end: TextSize,
+    kinds: &[SyntaxKind],
+) {
+    errors.push(too_deep(max_tree_depth, gap(input, next, last_end), kinds.to_vec()));
+}
+
+} // verus!
 
 /// The error for a tree nested past `max_tree_depth` nodes.
 fn too_deep(max_tree_depth: usize, gap: TextRange, within: Vec<SyntaxKind>) -> SyntaxError {
@@ -289,35 +725,10 @@ fn gap(input: &Input<'_>, next: usize, last_end: TextSize) -> TextRange {
     TextRange::new(last_end, after.max(last_end))
 }
 
-fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize) {
-    while let Some(l) = input.lexemes.get(*next) {
-        if !input.grammar.trivia.contains(l.kind) {
-            break;
-        }
-        builder.token(l.kind, input.text(l));
-        *next += 1;
-    }
-}
-
-/// What is left when the root closes: trivia, and tokens the grammar left
-/// unconsumed (in an error node, so the tree stays lossless).
-fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize) {
-    flush_trivia(builder, input, next);
-    let rest: &[Lexeme] = input.lexemes.get(*next..).unwrap_or_default();
-    if !rest.is_empty() {
-        builder.start_node(input.grammar.error);
-        for l in rest {
-            builder.token(l.kind, input.text(l));
-        }
-        builder.finish_node();
-        *next = input.lexemes.len();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Grammar, input::range};
+    use crate::{Grammar, Lexeme, input::range};
     use rowan::SyntaxKind;
 
     const WORD: SyntaxKind = SyntaxKind(1);

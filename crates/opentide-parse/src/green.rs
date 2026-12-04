@@ -203,6 +203,166 @@ pub open spec fn plain_wf(s: Plain) -> bool {
         0 <= i < j < s.parents.len() ==> #[trigger] s.parents[i].1 <= #[trigger] s.parents[j].1
 }
 
+/// The text of a green element: a token's, or its children's in order.
+pub open spec fn text(g: Green) -> Seq<char>
+    decreases g, 0int,
+{
+    match g {
+        Green::Token { text, .. } => text,
+        Green::Node { children, .. } => texts(children, 0),
+    }
+}
+
+/// The texts of `gs[i..]`, in order.
+pub open spec fn texts(gs: Seq<Green>, i: nat) -> Seq<char>
+    decreases gs, gs.len() - i,
+{
+    if i >= gs.len() {
+        Seq::empty()
+    } else {
+        text(gs[i as int]) + texts(gs, i + 1)
+    }
+}
+
+/// The texts of the tokens among `ops`, in order: what a tree built by them
+/// reads.
+pub open spec fn token_texts(ops: Seq<Op>) -> Seq<char>
+    decreases ops.len(),
+{
+    if ops.len() == 0 {
+        Seq::empty()
+    } else {
+        token_texts(ops.drop_last()) + match ops.last() {
+            Op::Token { text, .. } => text,
+            _ => Seq::empty(),
+        }
+    }
+}
+
+proof fn lemma_texts_suffix(a: Seq<Green>, b: Seq<Green>, j: nat)
+    requires
+        j <= b.len(),
+    ensures
+        texts(a + b, a.len() + j) == texts(b, j),
+    decreases b.len() - j,
+{
+    if j < b.len() {
+        lemma_texts_suffix(a, b, j + 1);
+        assert((a + b)[a.len() + j as int] == b[j as int]);
+    }
+}
+
+proof fn lemma_texts_concat_from(a: Seq<Green>, b: Seq<Green>, i: nat)
+    requires
+        i <= a.len(),
+    ensures
+        texts(a + b, i) == texts(a, i) + texts(b, 0),
+    decreases a.len() - i,
+{
+    if i == a.len() {
+        lemma_texts_suffix(a, b, 0);
+        assert(texts(a, i) =~= Seq::<char>::empty());
+        assert(Seq::<char>::empty() + texts(b, 0) =~= texts(b, 0));
+    } else {
+        lemma_texts_concat_from(a, b, i + 1);
+        assert((a + b)[i as int] == a[i as int]);
+        assert(texts(a + b, i) =~= texts(a, i) + texts(b, 0));
+    }
+}
+
+/// The text of a concatenation is the texts of its parts.
+proof fn lemma_texts_concat(a: Seq<Green>, b: Seq<Green>)
+    ensures
+        texts(a + b, 0) == texts(a, 0) + texts(b, 0),
+{
+    lemma_texts_concat_from(a, b, 0);
+}
+
+/// The text of one element.
+proof fn lemma_texts_one(g: Green)
+    ensures
+        texts(seq![g], 0) == text(g),
+{
+    assert(texts(seq![g], 1) =~= Seq::<char>::empty());
+    assert(text(g) + Seq::<char>::empty() =~= text(g));
+}
+
+/// One more call: the plain builder takes one step.
+pub proof fn lemma_run_push(ops: Seq<Op>, op: Op)
+    ensures
+        run(ops.push(op)) == step(run(ops), op),
+{
+    assert(ops.push(op).drop_last() =~= ops);
+}
+
+/// One more call: a token adds its text, any other call none.
+pub proof fn lemma_token_texts_push(ops: Seq<Op>, op: Op)
+    ensures
+        op is Token ==> token_texts(ops.push(op)) == token_texts(ops) + op->Token_text,
+        !(op is Token) ==> token_texts(ops.push(op)) == token_texts(ops),
+{
+    assert(ops.push(op).drop_last() =~= ops);
+    assert(token_texts(ops) + Seq::<char>::empty() =~= token_texts(ops));
+}
+
+/// The plain builder is well formed after any calls, and its children read
+/// the calls' tokens: nodes only group them, so whatever the calls, no byte
+/// is lost or added.
+pub proof fn lemma_run_texts(ops: Seq<Op>)
+    ensures
+        plain_wf(run(ops)),
+        texts(run(ops).children, 0) == token_texts(ops),
+    decreases ops.len(),
+{
+    if ops.len() == 0 {
+        assert(texts(run(ops).children, 0) =~= Seq::<char>::empty());
+    } else {
+        let before = ops.drop_last();
+        lemma_run_texts(before);
+        let s = run(before);
+        let op = ops.last();
+        let t = run(ops);
+        assert(t == step(s, op));
+        match op {
+            Op::Token { kind, text } => {
+                let g = Green::Token { kind, text };
+                lemma_texts_concat(s.children, seq![g]);
+                lemma_texts_one(g);
+                assert(s.children.push(g) =~= s.children + seq![g]);
+            },
+            Op::Start { .. } => {
+                assert(token_texts(ops) =~= token_texts(before));
+            },
+            Op::Finish => {
+                assert(token_texts(ops) =~= token_texts(before));
+                if s.parents.len() > 0 {
+                    let (kind, first) = s.parents.last();
+                    assert(s.parents[s.parents.len() - 1].1 <= s.children.len());
+                    let head = s.children.take(first as int);
+                    let tail = s.children.skip(first as int);
+                    let g = Green::Node { kind, children: tail };
+                    assert(head + tail =~= s.children);
+                    lemma_texts_concat(head, tail);
+                    lemma_texts_concat(head, seq![g]);
+                    lemma_texts_one(g);
+                    assert(head.push(g) =~= head + seq![g]);
+                    assert forall|i: int| 0 <= i < t.parents.len() implies #[trigger] t.parents[i].1
+                        <= t.children.len() by {
+                        assert(t.parents[i] == s.parents[i]);
+                        assert(s.parents[i].1 <= s.parents[s.parents.len() - 1].1);
+                    }
+                    assert forall|i: int, j: int|
+                        0 <= i < j < t.parents.len() implies #[trigger] t.parents[i].1
+                        <= #[trigger] t.parents[j].1 by {
+                        assert(t.parents[i] == s.parents[i]);
+                        assert(t.parents[j] == s.parents[j]);
+                    }
+                }
+            },
+        }
+    }
+}
+
 /// A child of an open node, and its intern id: a node is interned only
 /// when all of its children are.
 type Child = (NodeOrToken<GreenNode, GreenToken>, Option<u32>);
@@ -569,6 +729,7 @@ impl<'a> Builder<'a> {
         ensures
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Token { kind: kind.0, text: text@ }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()) + text@,
             old(self).interned_tokens() >= MAX_INTERNED ==> final(self).lookups() == old(
                 self,
             ).lookups(),
@@ -608,6 +769,7 @@ impl<'a> Builder<'a> {
             self.ops@ = self.ops@.push(Op::Token { kind: kind.0, text: text@ });
             assert(self.ops@.drop_last() =~= old(self).ops@);
             assert(run(self.ops@).children =~= plain.children.push(g));
+            lemma_token_texts_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
         };
     }
 
@@ -618,6 +780,7 @@ impl<'a> Builder<'a> {
         ensures
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Start { kind: kind.0 }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
             final(self).open_nodes() == old(self).open_nodes() + 1,
             final(self).lookups() == old(self).lookups(),
     {
@@ -625,6 +788,7 @@ impl<'a> Builder<'a> {
         proof {
             self.ops@ = self.ops@.push(Op::Start { kind: kind.0 });
             assert(self.ops@.drop_last() =~= old(self).ops@);
+            lemma_token_texts_push(old(self).ops@, Op::Start { kind: kind.0 });
         };
     }
 
@@ -637,6 +801,7 @@ impl<'a> Builder<'a> {
         ensures
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Finish),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
             old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
                 self,
             ).lookups(),
@@ -646,10 +811,14 @@ impl<'a> Builder<'a> {
             proof {
                 self.ops@ = self.ops@.push(Op::Finish);
                 assert(self.ops@.drop_last() =~= old(self).ops@);
+                lemma_token_texts_push(old(self).ops@, Op::Finish);
             }
             return;
         }
         self.close_node();
+        proof {
+            lemma_token_texts_push(old(self).ops@, Op::Finish);
+        };
     }
 
     /// Closes the open node, one that is open ([`Builder::finish_node`]
@@ -837,11 +1006,15 @@ impl<'a> Builder<'a> {
             self.wf(),
         ensures
             match r {
-                Some(n) => plain_root(run(self.ops())) == Some(node_view(n)),
+                Some(n) => plain_root(run(self.ops())) == Some(node_view(n)) && text(node_view(n))
+                    == token_texts(self.ops()),
                 None => plain_root(run(self.ops())) is None,
             },
     {
         let ghost plain = run(self.ops@);
+        proof {
+            lemma_run_texts(self.ops@);
+        }
         if !self.parents.is_empty() || self.children.len() != 1 {
             return None;
         }
@@ -849,6 +1022,8 @@ impl<'a> Builder<'a> {
         proof {
             assert(element_view(children@[0].0) == plain.children[0]);
             assert(children@.last() == children@[0]);
+            assert(plain.children =~= seq![plain.children[0]]);
+            lemma_texts_one(plain.children[0]);
         }
         match children.pop() {
             Some((NodeOrToken::Node(node), _)) => Some(node),

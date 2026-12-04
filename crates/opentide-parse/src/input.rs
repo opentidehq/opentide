@@ -3,6 +3,7 @@
 
 use crate::TokenSet;
 use rowan::{SyntaxKind, TextRange, TextSize};
+use vstd::prelude::*;
 
 /// The kinds a language gives the toolkit.
 #[derive(Clone, Copy, Debug)]
@@ -118,6 +119,86 @@ pub struct Input<'s> {
     pub(crate) significant: Vec<usize>,
     pub(crate) grammar: Grammar,
 }
+
+verus! {
+
+// rowan's text offsets, opaque: the proofs only carry them to the errors.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExTextSize(TextSize);
+
+// The input is opaque to the proofs: they read it through the accessors
+// below, trusted (docs/internal/proofs.md).
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExInput<'s>(Input<'s>);
+
+/// How many lexemes `input` has. Trusted, with [`lexeme_text`]: what
+/// `Input::len` and `Input::text_at` read (docs/internal/proofs.md).
+pub uninterp spec fn lexeme_count(input: Input<'_>) -> nat;
+
+/// The text of `input`'s lexeme `i`, as [`Input::text_at`] reads it.
+pub uninterp spec fn lexeme_text(input: Input<'_>, i: int) -> Seq<char>;
+
+/// The texts of `input`'s first `n` lexemes, in order: with `n` the count,
+/// the source, when the lexemes tile it ([`Input::new`]).
+pub open spec fn lexeme_texts(input: Input<'_>, n: nat) -> Seq<char>
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        lexeme_texts(input, (n - 1) as nat) + lexeme_text(input, n - 1)
+    }
+}
+
+impl<'s> Input<'s> {
+    /// How many lexemes there are.
+    #[verifier::external_body]
+    pub(crate) fn len(&self) -> (r: usize)
+        ensures
+            r == lexeme_count(*self),
+    {
+        self.lexemes.len()
+    }
+
+    /// The text of lexeme `i`: always the same text for one lexeme.
+    #[verifier::external_body]
+    pub(crate) fn text_at(&self, i: usize) -> (r: &'s str)
+        ensures
+            r@ == lexeme_text(*self, i as int),
+    {
+        self.lexemes.get(i).map_or("", |l| self.text(l))
+    }
+
+    /// The kind of lexeme `i` (the error kind past the last).
+    #[verifier::external_body]
+    pub(crate) fn kind_at(&self, i: usize) -> SyntaxKind {
+        self.lexemes.get(i).map_or(self.grammar.error, |l| l.kind)
+    }
+
+    /// Whether lexeme `i` is trivia (`false` past the last).
+    #[verifier::external_body]
+    pub(crate) fn trivia_at(&self, i: usize) -> bool {
+        self.lexemes.get(i).is_some_and(|l| self.grammar.trivia.contains(l.kind))
+    }
+
+    /// Where lexeme `i` ends (0 past the last).
+    #[verifier::external_body]
+    pub(crate) fn end_at(&self, i: usize) -> TextSize {
+        self.lexemes.get(i).map_or(TextSize::from(0), |l| l.range.end())
+    }
+
+    /// The kind of the node that wraps unexpected tokens.
+    #[verifier::external_body]
+    pub(crate) fn error_kind(&self) -> SyntaxKind {
+        self.grammar.error
+    }
+}
+
+} // verus!
 
 impl<'s> Input<'s> {
     /// The input of `source`'s `lexemes`, which must tile it: in source
