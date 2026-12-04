@@ -1019,7 +1019,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
   },
   "modifiers": [
     {
-      "code": "schema_validation",
+      "code": "modifier_invalid",
       "context": {},
       "field_path": [
         "modifiers",
@@ -1027,11 +1027,11 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "expected a string",
+      "message": "`name` must be a string.",
       "severity": "error"
     },
     {
-      "code": "schema_validation",
+      "code": "modifier_invalid",
       "context": {},
       "field_path": [
         "modifiers",
@@ -1040,11 +1040,11 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "status"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "expected a list",
+      "message": "`status` must be a list of strings.",
       "severity": "error"
     },
     {
-      "code": "schema_validation",
+      "code": "modifier_invalid",
       "context": {},
       "field_path": [
         "modifiers",
@@ -1053,19 +1053,42 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "expected a boolean",
+      "message": "`default` must be `true`.",
       "severity": "error"
     },
     {
-      "code": "missing_field",
+      "code": "modifier_invalid",
       "context": {},
       "field_path": [
         "modifiers",
-        "0",
+        "0"
+      ],
+      "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
+      "message": "The modifier changes nothing: give it a `set`, `fill`, `prefix`, `suffix` or `unset` table.",
+      "severity": "error"
+    },
+    {
+      "code": "modifier_legacy_syntax",
+      "context": {},
+      "field_path": [
+        "modifiers",
+        "1",
         "modifications"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "required key is missing",
+      "message": "`modifications` is no longer read, and nothing in it is applied. Write each value under `[modifiers.set]` as it should be sent; a `prefix::` value's text under `[modifiers.prefix]`, a `suffix::` value's under `[modifiers.suffix]`; and a `NONE` or `NULL` value as `<key> = true` under `[modifiers.unset]`. On Splunk, a `savedsearches.conf` key goes under `advanced` (`advanced.\"dispatch.latest_time\"`), and `allowed_actions` is `actions.allowed`.",
+      "severity": "error"
+    },
+    {
+      "code": "modifier_invalid",
+      "context": {},
+      "field_path": [
+        "modifiers",
+        "1",
+        "conditions"
+      ],
+      "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
+      "message": "The modifier applies to no rule: set `status`, `tenants` or `flags`, or `default = true` for every rule.",
       "severity": "error"
     }
   ],

@@ -582,25 +582,31 @@ pub struct PlatformIdentity {
     pub description: String,
 }
 
-/// `[modifiers.conditions]`.
+/// `[modifiers.conditions]`: every condition set must hold. The checks the
+/// model cannot state (an empty list, `default` beside another condition, a
+/// status or tenant that does not exist) are
+/// [`super::modifiers::read`]'s.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModifierConditions {
-    /// Statuses it applies to: the `status` of the rule's platform block.
+    /// Statuses it applies to: the `status` of the rule's platform block is one of them.
     #[serde(default)]
     pub status: Option<Vec<String>>,
-    /// Flags it applies to: any one of the `flags` of the rule's platform block.
+    /// Flags it applies to: the rule's platform block has one of them in its `flags`.
     #[serde(default)]
     pub flags: Option<Vec<String>>,
     /// Names of the tenants it applies to.
     #[serde(default)]
     pub tenants: Option<Vec<String>>,
-    /// Apply to every rule, when no other condition is set.
+    /// `true` alone: apply to every rule.
     #[serde(default)]
     pub default: Option<bool>,
 }
 
-/// `[[modifiers]]`.
+/// `[[modifiers]]`: edits of a rule's platform block, made as the rule is
+/// sent to a tenant, when the conditions hold. Each operation is a table of
+/// the block's fields, nested as the block nests them
+/// ([`super::modifiers`]).
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Modifier {
@@ -612,10 +618,26 @@ pub struct Modifier {
     pub description: Option<String>,
     /// When the modifier applies.
     pub conditions: ModifierConditions,
-    /// Rule values to set, keyed by dotted platform field path.
-    #[serde(skip_serializing)]
-    #[schemars(with = "BTreeMap<String, serde_json::Value>")]
-    pub modifications: BTreeMap<String, NodeRef>,
+    /// Fields to set to these values.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub set: Option<BTreeMap<String, NodeRef>>,
+    /// Fields to set to these values where the rule leaves them unset.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub fill: Option<BTreeMap<String, NodeRef>>,
+    /// Text fields to write this text before.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub prefix: Option<BTreeMap<String, NodeRef>>,
+    /// Text fields to write this text after.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub suffix: Option<BTreeMap<String, NodeRef>>,
+    /// Fields to remove: `<field> = true`.
+    #[serde(default, skip_serializing)]
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub unset: Option<BTreeMap<String, NodeRef>>,
 }
 
 /// A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.

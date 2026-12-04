@@ -6,14 +6,20 @@ security solution that delivers visibility and AI-powered cyberthreat protection
 to help stop cyberattacks across Windows, macOS, Linux, Android, iOS, and IoT devices.
 """
 
+# Modifiers edit a rule's block for one tenant before it deploys. The conditions
+# pick the rules (status, tenants, flags, all of which must hold; or default = true
+# alone); the tables edit the block's own fields: set, fill (only where the field
+# is absent or null), prefix and suffix (free text), unset (field = true).
+# `opentide validate` checks every path and value against the block's model.
 #[[modifiers]]
 #name = "Modifier Demo"
 #description = "Example of using modifiers as a development lifecycle automation"
 #[modifiers.conditions]
 #status = ["STAGING"]
-#[modifiers.modifications]
+#[modifiers.set]
 #alert.severity = "Informational"
-#alert.title = "prefix::Staging "
+#[modifiers.prefix]
+#alert.title = "[Staging] "
 
 #[[tenants]]
 #name = "Name"

@@ -356,8 +356,8 @@ const MODIFIED_TENANTS: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname 
      = \"p\"\nlocation = \"us\"\ninstance = \"i\"\n\n[[tenants]]\nname = \"é😀\"\nstrategies = \
      [\"PREVIEW\"]\n[tenants.setup]\nproject = \"p\"\nlocation = \"us\"\ninstance = \"i\"\n\n\
      [[modifiers]]\nname = \"eu daily\"\n[modifiers.conditions]\ntenants = [\"eu\"]\n\
-     [modifiers.modifications]\nrun_frequency = \"DAILY\"\n\n[[modifiers]]\nname = \"no \
-     condition\"\n[modifiers.conditions]\ntenants = [\"é😀\"]\n[modifiers.modifications]\n\
+     [modifiers.set]\nrun_frequency = \"DAILY\"\n\n[[modifiers]]\nname = \"no \
+     condition\"\n[modifiers.conditions]\ntenants = [\"é😀\"]\n[modifiers.set]\n\
      condition = \" \"\n";
 
 /// #1952: the dry run compiles the rule for each tenant the run reaches,

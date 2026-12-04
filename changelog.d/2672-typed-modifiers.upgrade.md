@@ -1,0 +1,1 @@
+1. If a platform file has a `[[modifiers]]` entry, run `opentide validate` and rewrite each `modifications` table it reports as the message says ([Modifiers](https://opentide.org/docs/usage/configuration/#modifiers)): until then, no command reads the file.
