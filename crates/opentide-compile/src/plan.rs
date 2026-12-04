@@ -60,7 +60,7 @@ pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
     scope
 }
 
-/// Folders deeper than this are not read: a link cycle ends here.
+/// Folders deeper than this are not read.
 const MAX_DEPTH: usize = 64;
 
 fn walk(
@@ -80,6 +80,12 @@ fn walk(
         let path = dir.join(&entry.name);
         let name = entry.name.clone();
         if fs.is_dir(&path) {
+            // A linked folder is not read, as the workspace's own walk does
+            // not (`discover`): two links to `.` would make the walk read
+            // 2^depth folders (#2593).
+            if entry.symlink {
+                continue;
+            }
             parts.push(name);
             walk(fs, &path, parts, found, depth + 1);
             parts.pop();
@@ -1506,5 +1512,53 @@ mod tests {
         let warning = nested_warning(&nested, "objects/rules");
         assert!(warning.starts_with("7 rule file(s) in subfolders of objects/rules"));
         assert!(warning.ends_with("objects/rules/x/4.yaml, +2 more"));
+    }
+
+    /// #2593: a linked folder under the rules folder is not read, so two
+    /// links to `.` read two folders, not 2^40 (the kernel's link limit).
+    /// The disk counts its listings and refuses past a thousand, so a walk
+    /// that follows links fails here instead of running for hours.
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_not_walked() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use opentide_workspace::fs::{DirEntry, EntryKind};
+
+        struct Counted(AtomicUsize);
+        impl FileSystem for Counted {
+            fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+                opentide_workspace::OsFs.read(path)
+            }
+            fn kind(&self, path: &Path) -> std::io::Result<EntryKind> {
+                opentide_workspace::OsFs.kind(path)
+            }
+            fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntry>> {
+                if self.0.fetch_add(1, Ordering::Relaxed) >= 1_000 {
+                    return Err(std::io::Error::other("too many listings"));
+                }
+                opentide_workspace::OsFs.read_dir(path)
+            }
+            fn resolve(&self, path: &Path) -> PathBuf {
+                opentide_workspace::OsFs.resolve(path)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("objects/rules");
+        std::fs::create_dir_all(rules.join("sub")).unwrap();
+        std::fs::write(rules.join("a.yaml"), "name: a\n").unwrap();
+        std::fs::write(rules.join("sub/b.yaml"), "name: b\n").unwrap();
+        std::os::unix::fs::symlink(".", rules.join("one")).unwrap();
+        std::os::unix::fs::symlink(".", rules.join("two")).unwrap();
+        let fs = Counted(AtomicUsize::new(0));
+        let scope = local_scope(&fs, &rules, "objects/rules");
+        assert_eq!(
+            fs.0.load(Ordering::Relaxed),
+            2,
+            "the rules folder and sub are listed, the links are not"
+        );
+        assert_eq!(scope.files, [rules.join("a.yaml")]);
+        assert_eq!(scope.nested, ["objects/rules/sub/b.yaml"]);
     }
 }

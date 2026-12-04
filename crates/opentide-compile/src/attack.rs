@@ -1,6 +1,8 @@
 //! MITRE ATT&CK for the compilers: the techniques a rule inherits through its
 //! detection model, and the `att&ck` vocabulary's names, links and stages.
 
+use std::collections::HashSet;
+
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Entry, Vocabularies, Vocabulary};
 use opentide_workspace::Index;
@@ -48,15 +50,23 @@ fn strings(node: Option<Node<'_>>) -> Vec<String> {
 /// its threats', a threat's `mitre_attack`; each list de-duplicated in order.
 /// An object the index does not hold resolves to none.
 pub fn techniques(index: &Index, uuid: &str) -> Result<Vec<String>, MissingKey> {
-    resolve(index, uuid, 0)
+    resolve(index, uuid, 0, &mut HashSet::new())
 }
 
-/// Objects link at most this deep: a link past it adds no techniques, so a
-/// cycle of links ends instead of recursing forever.
+/// Objects link at most this deep: a link past it adds no techniques.
 const MAX_DEPTH: usize = 64;
 
-fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, MissingKey> {
-    if depth > MAX_DEPTH {
+/// The techniques of `uuid`, entering each object once (`entered`): an
+/// object reached again, through a cycle or a second link, adds nothing the
+/// first visit did not already add before it, so the walk is linear in the
+/// links (#2593) and the de-duplicated result the same.
+fn resolve(
+    index: &Index,
+    uuid: &str,
+    depth: usize,
+    entered: &mut HashSet<String>,
+) -> Result<Vec<String>, MissingKey> {
+    if depth > MAX_DEPTH || !entered.insert(uuid.to_owned()) {
         return Ok(Vec::new());
     }
     let Some((family, body)) = family_of(index, uuid) else {
@@ -72,7 +82,7 @@ fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, Missi
                 return Ok(Vec::new());
             };
             if let Some(parent) = parent.as_str() {
-                found.extend(resolve(index, parent, depth + 1)?);
+                found.extend(resolve(index, parent, depth + 1, entered)?);
             }
         }
         "objective" => {
@@ -87,7 +97,7 @@ fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, Missi
             } else if let Some(Value::Seq(threats)) = objective.get("threats").map(Node::value) {
                 for threat in threats {
                     if let Some(threat) = threat.as_str() {
-                        found.extend(resolve(index, threat, depth + 1)?);
+                        found.extend(resolve(index, threat, depth + 1, entered)?);
                     }
                 }
             }
@@ -96,7 +106,7 @@ fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, Missi
             let Some(owner) = index.signals.get(uuid).map(|signal| signal.owner.as_str()) else {
                 return Ok(Vec::new());
             };
-            found.extend(resolve(index, owner, depth + 1)?);
+            found.extend(resolve(index, owner, depth + 1, entered)?);
         }
         "threat" => {
             let threat = body
@@ -236,5 +246,87 @@ mod tests {
                 .any(|stage| stage == "Execution")
         );
         assert!(attack.entry("T0000000").is_none());
+    }
+
+    /// An index of `(family, uuid, document)`.
+    fn index_of(objects: &[(&str, &str, &str)]) -> Index {
+        let mut index = Index::default();
+        for (family, uuid, text) in objects {
+            index
+                .objects
+                .entry((*family).to_owned())
+                .or_default()
+                .insert(
+                    (*uuid).to_owned(),
+                    opentide_workspace::Object {
+                        uuid: (*uuid).to_owned(),
+                        family: (*family).to_owned(),
+                        path: std::path::PathBuf::from(format!("{uuid}.yaml")),
+                        document: std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
+                    },
+                );
+        }
+        index
+    }
+
+    fn threat(uuid: &str, techniques: &str) -> (String, String, String) {
+        (
+            "threat".to_owned(),
+            uuid.to_owned(),
+            format!("metadata: {{uuid: {uuid}}}\nthreat: {{mitre_attack: [{techniques}]}}\n"),
+        )
+    }
+
+    fn objective(uuid: &str, threats: &str) -> (String, String, String) {
+        (
+            "objective".to_owned(),
+            uuid.to_owned(),
+            format!("metadata: {{uuid: {uuid}}}\nobjective: {{threats: [{threats}]}}\n"),
+        )
+    }
+
+    fn index_from(objects: &[(String, String, String)]) -> Index {
+        let borrowed: Vec<(&str, &str, &str)> = objects
+            .iter()
+            .map(|(family, uuid, text)| (family.as_str(), uuid.as_str(), text.as_str()))
+            .collect();
+        index_of(&borrowed)
+    }
+
+    /// #2593: an objective whose `threats` lists itself twice is entered
+    /// once, not 2^65 times. The walk runs on its own thread, so the old
+    /// one fails here after ten seconds instead of running for ever.
+    #[test]
+    fn an_object_linked_twice_is_entered_once() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let index = index_from(&[
+                objective("o1", "o1, o1, t1, o2"),
+                objective("o2", "o2, o2, o1, t2"),
+                threat("t1", "T1059"),
+                threat("t2", "T1003"),
+            ]);
+            let _ = sender.send(techniques(&index, "o1"));
+        });
+        let resolved = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the walk finishes");
+        assert_eq!(resolved.unwrap(), ["T1059", "T1003"]);
+    }
+
+    /// Objects reached twice without a cycle give what they did when each
+    /// link was walked: their techniques in first-seen order, once.
+    #[test]
+    fn shared_links_keep_the_first_seen_order() {
+        let index = index_from(&[
+            objective("o1", "o2, o3, t2"),
+            objective("o2", "t1, t2"),
+            objective("o3", "t2, t1, t3, o2"),
+            threat("t1", "T1"),
+            threat("t2", "T2, T1"),
+            threat("t3", "T3"),
+        ]);
+        assert_eq!(techniques(&index, "o1").unwrap(), ["T1", "T2", "T3"]);
+        assert_eq!(techniques(&index, "o3").unwrap(), ["T2", "T1", "T3"]);
     }
 }
