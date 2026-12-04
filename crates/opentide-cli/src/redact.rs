@@ -155,10 +155,6 @@ fn meaningful(value: &str, minimum: usize) -> bool {
         && value != REDACTED
 }
 
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '-'
-}
-
 /// Removes credentials and tenant identifiers from text.
 #[derive(Clone, Debug, Default)]
 pub struct Redactor {
@@ -248,7 +244,7 @@ impl Redactor {
     /// never eats `production`.
     fn redact_identifiers(&self, text: &str) -> String {
         let identifiers: Vec<&str> = self.identifiers.iter().map(String::as_str).collect();
-        mask_identifiers(text, &identifiers, REDACTED, is_word)
+        mask_identifiers(text, &identifiers, REDACTED)
     }
 
     /// `argv` with the value of every option named like a secret replaced.

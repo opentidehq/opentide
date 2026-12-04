@@ -33,8 +33,10 @@
 //! - [`mask_words`]: an identifier is replaced only as a whole word, with no
 //!   word character before it and none after (`prod` does not eat
 //!   `production`), the first of the list that matches, left to right.
-//!   Whether a character is a word character is read from the two tables the
-//!   caller builds, which is the one thing here that is not proved.
+//! - [`word_tables`]: the tables `mask_words` reads. An ASCII byte makes a
+//!   word exactly when it is a letter, a digit, `_` or `-`, and every flag sits
+//!   on a char boundary; whether a non-ASCII character makes a word is
+//!   `char::is_alphanumeric`'s answer, trusted only to return.
 //!
 //! Each secret is searched with memchr's substring search (`datasets::find`,
 //! trusted: docs/internal/proofs.md), so a pass costs what the searches do.
@@ -43,7 +45,13 @@
 //! begins at a character boundary and ends at one, since both are UTF-8, so
 //! the result is UTF-8. A normal build erases the specs and proofs.
 
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{is_char_boundary, valid_utf8};
 
 verus! {
 
@@ -332,6 +340,13 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                                     ) && i + sv(secrets)[j].len() == r@[i] by {
                                     if i != a {
                                         assert(r@[i] == before[i]);
+                                    } else {
+                                        assert(0 <= k <= k && live_at(
+                                            text@,
+                                            mine@,
+                                            sv(secrets)[k as int],
+                                            i as nat,
+                                        ) && i + sv(secrets)[k as int].len() == r@[i]);
                                     }
                                 }
                             };
@@ -1237,6 +1252,160 @@ pub fn mask_words(
     out
 }
 
+/// An ASCII byte that makes a word: a letter, a digit, `_` or `-`.
+pub open spec fn ascii_word(b: u8) -> bool {
+    (0x30u8 <= b <= 0x39u8) || (0x41u8 <= b <= 0x5au8) || (0x61u8 <= b <= 0x7au8) || b == 0x5fu8
+        || b == 0x2du8
+}
+
+/// Whether the non-ASCII character that starts at byte `at` of `text` makes a
+/// word: `char::is_alphanumeric`. Trusted to return, and nothing more
+/// (docs/internal/proofs.md): vstd specifies no `is_alphanumeric`.
+#[verifier::external_body]
+fn alphanumeric_at(text: &str, at: usize) -> bool {
+    text.get(at..)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(char::is_alphanumeric)
+}
+
+/// The width of the UTF-8 character whose lead byte is `b`.
+fn width(b: u8) -> (r: usize)
+    ensures
+        r == lead_width(b),
+{
+    if b < 0x80 {
+        1
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The word tables of `text`, `(word_before, word_at)`: `word_at[i]` when the
+/// character that starts at byte `i` makes a word, `word_before[i]` when the
+/// one that ends there does. An ASCII byte makes a word exactly when it is a
+/// letter, a digit, `_` or `-` ([`ascii_word`]); another character when
+/// `char::is_alphanumeric` says so. Every flag sits on a char boundary.
+pub fn word_tables(text: &str) -> (r: (Vec<bool>, Vec<bool>))
+    ensures
+        r.0@.len() == text.spec_bytes().len() + 1,
+        r.1@.len() == text.spec_bytes().len() + 1,
+        forall|i: int|
+            0 <= i < text.spec_bytes().len() && #[trigger] text.spec_bytes()[i] < 0x80u8 ==> r.1@[i]
+                == ascii_word(text.spec_bytes()[i]) && r.0@[i + 1] == ascii_word(text.spec_bytes()[i]),
+        forall|i: int|
+            0 <= i <= text.spec_bytes().len() && #[trigger] r.1@[i] ==> is_char_boundary(
+                text.spec_bytes(),
+                i,
+            ),
+        forall|i: int|
+            0 <= i <= text.spec_bytes().len() && #[trigger] r.0@[i] ==> is_char_boundary(
+                text.spec_bytes(),
+                i,
+            ),
+{
+    let bytes = text.as_bytes();
+    let ghost b = bytes@;
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(b);
+    }
+    let n = bytes.len();
+    let mut before: Vec<bool> = Vec::new();
+    let mut at_: Vec<bool> = Vec::new();
+    while before.len() <= n
+        invariant
+            before@.len() <= n + 1,
+            at_@.len() == before@.len(),
+            forall|i: int| 0 <= i < before@.len() ==> !#[trigger] before@[i],
+            forall|i: int| 0 <= i < at_@.len() ==> !#[trigger] at_@[i],
+        decreases n + 1 - before.len(),
+    {
+        before.push(false);
+        at_.push(false);
+    }
+    let mut at: usize = 0;
+    while at < n
+        invariant
+            n == b.len(),
+            bytes@ == b,
+            b == text.spec_bytes(),
+            valid_utf8(b),
+            at <= n,
+            is_char_boundary(b, at as int),
+            before@.len() == n + 1,
+            at_@.len() == n + 1,
+            forall|i: int| at < i <= n ==> !#[trigger] before@[i],
+            forall|i: int| at <= i <= n ==> !#[trigger] at_@[i],
+            forall|i: int|
+                0 <= i < at && #[trigger] b[i] < 0x80u8 ==> at_@[i] == ascii_word(b[i]) && before@[i
+                    + 1] == ascii_word(b[i]),
+            forall|i: int| 0 <= i <= n && #[trigger] at_@[i] ==> is_char_boundary(b, i),
+            forall|i: int| 0 <= i <= n && #[trigger] before@[i] ==> is_char_boundary(b, i),
+        decreases n - at,
+    {
+        let lead = bytes[at];
+        let w = width(lead);
+        proof {
+            lemma_char_end(b, at as int);
+            assert forall|i: int| at < i < at + w implies !(#[trigger] b[i] < 0x80u8) by {
+                if b[i] < 0x80u8 {
+                    lemma_ascii_char(b, i);
+                    lemma_char_within(b, at as int, i);
+                }
+            }
+        }
+        let word = if lead < 0x80 {
+            matches!(lead, 0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x5f | 0x2d)
+        } else {
+            alphanumeric_at(text, at)
+        };
+        let ghost old_before = before@;
+        let ghost old_at = at_@;
+        if word {
+            at_.set(at, true);
+            before.set(at + w, true);
+        }
+        proof {
+            assert forall|i: int|
+                0 <= i < at + w && #[trigger] b[i] < 0x80u8 implies at_@[i] == ascii_word(b[i])
+                && before@[i + 1] == ascii_word(b[i]) by {
+                if i == at {
+                    assert(lead == b[i]);
+                    assert(w == 1);
+                    assert(word == ascii_word(b[i]));
+                } else if i > at {
+                    assert(!(b[i] < 0x80u8));
+                } else {
+                    assert(old_at[i] == ascii_word(b[i]) && old_before[i + 1] == ascii_word(b[i]));
+                    assert(i + 1 <= at);
+                    if word {
+                        assert(i != at + w - 1 || i + 1 != at + w);
+                    }
+                }
+            }
+            assert forall|i: int| 0 <= i <= n && #[trigger] at_@[i] implies is_char_boundary(b, i) by {
+                if i != at {
+                    assert(at_@[i] == old_at[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i <= n && #[trigger] before@[i] implies is_char_boundary(
+                b,
+                i,
+            ) by {
+                if i != at + w {
+                    assert(before@[i] == old_before[i]);
+                }
+            }
+        }
+        at += w;
+    }
+    (before, at_)
+}
+
 } // verus!
 
 /// The text of bytes a masking pass wrote. They are UTF-8: the text and the
@@ -1258,23 +1427,13 @@ pub fn mask_secrets(text: &str, secrets: &[&str], mask: &str) -> String {
 }
 
 /// `text` with every identifier that is a whole word replaced by `mask`
-/// ([`mask_words`]); `is_word` says which characters make a word.
+/// ([`mask_words`]), over the word tables [`word_tables`] builds: a word is
+/// made of letters, digits, `_` and `-`, and of the other characters
+/// `char::is_alphanumeric` takes.
 #[must_use]
-pub fn mask_identifiers(
-    text: &str,
-    identifiers: &[&str],
-    mask: &str,
-    is_word: fn(char) -> bool,
-) -> String {
+pub fn mask_identifiers(text: &str, identifiers: &[&str], mask: &str) -> String {
     let ids: Vec<&[u8]> = identifiers.iter().map(|id| id.as_bytes()).collect();
-    let mut word_before = vec![false; text.len() + 1];
-    let mut word_at = vec![false; text.len() + 1];
-    for (at, c) in text.char_indices() {
-        if is_word(c) {
-            word_at[at] = true;
-            word_before[at + c.len_utf8()] = true;
-        }
-    }
+    let (word_before, word_at) = word_tables(text);
     text_of(mask_words(
         text.as_bytes(),
         &ids,
@@ -1286,11 +1445,7 @@ pub fn mask_identifiers(
 
 #[cfg(test)]
 mod tests {
-    use super::{mask_identifiers, mask_secrets};
-
-    fn word(c: char) -> bool {
-        c.is_alphanumeric() || c == '_' || c == '-'
-    }
+    use super::{mask_identifiers, mask_secrets, word_tables};
 
     /// What the literal pass was: each secret replaced in turn.
     fn sequential(text: &str, secrets: &[&str], mask: &str) -> String {
@@ -1420,26 +1575,38 @@ mod tests {
     }
 
     #[test]
+    fn the_word_tables_follow_the_word_rule_on_char_boundaries() {
+        let rule = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+        let mut text: String = (0u8..0x80).map(char::from).collect();
+        text.push_str("é日😀ß٣ ‿");
+        let (before, at) = word_tables(&text);
+        assert_eq!(before.len(), text.len() + 1);
+        assert_eq!(at.len(), text.len() + 1);
+        for i in 0..=text.len() {
+            if text.is_char_boundary(i) {
+                let starts = text[i..].chars().next().is_some_and(rule);
+                let ends = text[..i].chars().next_back().is_some_and(rule);
+                assert_eq!(at[i], starts, "at {i}");
+                assert_eq!(before[i], ends, "before {i}");
+            } else {
+                assert!(!at[i] && !before[i], "{i}");
+            }
+        }
+    }
+
+    #[test]
     fn an_identifier_is_masked_only_as_a_whole_word() {
         let ids = ["prod", "production"];
         assert_eq!(
-            mask_identifiers(
-                "prod production-x xprod prod_ (prod) prod",
-                &ids,
-                "***",
-                word
-            ),
+            mask_identifiers("prod production-x xprod prod_ (prod) prod", &ids, "***"),
             "*** production-x xprod prod_ (***) ***"
         );
         // The first of the list wins, as the scan took them.
         assert_eq!(
-            mask_identifiers("production", &["production", "prod"], "***", word),
+            mask_identifiers("production", &["production", "prod"], "***"),
             "***"
         );
-        assert_eq!(mask_identifiers("é prod é", &ids, "***", word), "é *** é");
-        assert_eq!(
-            mask_identifiers("éprod prod", &ids, "***", word),
-            "éprod ***"
-        );
+        assert_eq!(mask_identifiers("é prod é", &ids, "***"), "é *** é");
+        assert_eq!(mask_identifiers("éprod prod", &ids, "***"), "éprod ***");
     }
 }
