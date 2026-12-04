@@ -40,6 +40,7 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-connectors` | `deadline` | On nanoseconds as `u128`: `sum_nanos` and `times_nanos` are the sum and product capped at the longest `Duration` (`Duration::saturating_add`, `saturating_mul`), and `horizon_nanos`, a deadline's distance from now, is the timeout capped at 30 years; none can overflow or panic, for every input, `Duration::MAX` included, and each is monotone (`lemma_monotone`). Every deadline and sum of a user's timeout goes through them: the transport's deadline and read timeout, CrowdStrike's and SentinelOne's search waits, `opentide serve`'s client transport ([#2663](https://github.com/opentidehq/opentide/issues/2663)) |
 | `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
@@ -53,6 +54,8 @@ that a proof relies on is a review finding.
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
+
+| The `Duration` and `Instant` edge | time is no type Verus reasons about (vstd declares `Duration` opaque): the kernels take nanoseconds, and plain Rust outside `verus!` turns a `Duration` into them (`Duration::as_nanos`, exact) and back (`deadline::duration`: whole seconds and the nanoseconds under one, `Duration::MAX` past it), and adds a horizon of at most 30 years to the clock (`Instant::checked_add`, the clock itself when it would overflow) | `nanos`, `duration`, `deadline_from` in `crates/opentide-connectors/src/deadline.rs`; tested against `Duration`'s own saturating arithmetic |
 
 No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
 A proof that needs one adds its row here, with its reason, in the same pull request.

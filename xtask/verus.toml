@@ -37,4 +37,7 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
+  # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
+  # only what may be resent, pacing keeps a tenant's rate, pagers stop.
+  "opentide-connectors",
 ]
