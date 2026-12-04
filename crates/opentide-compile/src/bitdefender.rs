@@ -24,7 +24,9 @@ use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed;
 #[cfg(verus_keep_ghost)]
-use opentide_schema::objects::platform::bitdefender::{cut_spec, normalise_spec, refused};
+use opentide_schema::objects::platform::bitdefender::{
+    cut_spec, normalise_spec, refused, replaced, replacement, trimmed_start,
+};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_white_space;
@@ -437,23 +439,88 @@ pub fn tags_of(candidates: &[String]) -> (tags: Vec<String>)
     tags
 }
 
+/// A text of two characters or more, neither refused nor whitespace first,
+/// makes a tag.
+proof fn lemma_tagged_wide(text: Seq<char>)
+    requires
+        text.len() >= TAG_MINIMUM,
+        !refused(text[0]),
+        !is_white_space(text[0]),
+    ensures
+        tagged(text).len() >= TAG_MINIMUM,
+{
+    let all = replaced(text);
+    assert(all[0] == replacement(text[0]));
+    assert(trimmed_start(all) == all);
+}
+
+/// The candidates `derive_tags` reads, in its order: `head` (the block's tags
+/// and the ATT&CK ids), `opentide`, `opentide:<uuid>`, then the tenant's tags,
+/// through [`tags_of`]. Besides what [`tags_of`] proves, `opentide` and
+/// `opentide:<uuid>` (as normalised and cut) are always among the tags.
+pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -> (tags: Vec<
+    String,
+>)
+    ensures
+        forall|i: int| 0 <= i < tags@.len() ==> tag_valid(#[trigger] tags@[i]@),
+        forall|i: int, j: int|
+            0 <= i < j < tags@.len() ==> (#[trigger] tags@[i])@ != (#[trigger] tags@[j])@,
+        holds_tag(tags@, tagged("opentide"@)),
+        holds_tag(tags@, tagged("opentide:"@ + uuid@)),
+{
+    let mut candidates = head;
+    let ghost at: int = candidates@.len() as int;
+    candidates.push("opentide".to_owned());
+    let mut own = "opentide:".to_owned();
+    own.push_str(uuid);
+    candidates.push(own);
+    proof {
+        reveal_strlit("opentide");
+        reveal_strlit("opentide:");
+        assert(candidates@[at]@ == "opentide"@);
+        assert(candidates@[at + 1]@ == "opentide:"@ + uuid@);
+    }
+    let mut i = 0;
+    while i < tenant_tags.len()
+        invariant
+            0 <= i <= tenant_tags@.len(),
+            candidates@.len() >= at + 2,
+            candidates@[at]@ == "opentide"@,
+            candidates@[at + 1]@ == "opentide:"@ + uuid@,
+        decreases tenant_tags.len() - i,
+    {
+        candidates.push(tenant_tags[i].clone());
+        i += 1;
+    }
+    proof {
+        reveal_strlit("opentide");
+        reveal_strlit("opentide:");
+        lemma_tagged_wide("opentide"@);
+        lemma_tagged_wide("opentide:"@ + uuid@);
+    }
+    let tags = tags_of(&candidates);
+    proof {
+        assert(tagged(candidates@[at]@).len() >= TAG_MINIMUM);
+        assert(tagged(candidates@[at + 1]@).len() >= TAG_MINIMUM);
+    }
+    tags
+}
+
 } // verus!
 
 /// Block, ATT&CK, `opentide`, `opentide:<uuid>` and tenant tags; normalised,
 /// cut at 128 characters, at least two long, unique (`derive_tags`):
-/// [`tags_of`], proved, over the candidates in that order.
+/// [`identity_tags_of`] and [`tags_of`], proved, over the candidates in that
+/// order.
 pub fn derive_tags(
     cx: &Context<'_>,
     rule: &Rule,
     block: &BitdefenderConfig,
     tenant_tags: &[String],
 ) -> Vec<String> {
-    let mut candidates: Vec<String> = block.tags.clone().unwrap_or_default();
-    candidates.extend(crate::elastic::rule_techniques(cx, rule));
-    candidates.push("opentide".to_owned());
-    candidates.push(format!("opentide:{}", rule.uuid));
-    candidates.extend(tenant_tags.iter().cloned());
-    tags_of(&candidates)
+    let mut head: Vec<String> = block.tags.clone().unwrap_or_default();
+    head.extend(crate::elastic::rule_techniques(cx, rule));
+    identity_tags_of(head, &rule.uuid, tenant_tags)
 }
 
 fn scope(action: &ProcessAction) -> Json {
