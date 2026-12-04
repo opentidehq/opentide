@@ -1,2 +1,0 @@
-#### `opentide-exabeam`
-- **A deeply nested `FOREACH` is a parse error, no longer a crash** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). A `FOREACH` in the body of another nested without limit, so thousands of them (`FOREACH a [FOREACH a [ …`) overflowed the stack and aborted the process. Each `FOREACH` now counts as one level of nesting, as a group or a `NOT` does: past 200 levels the query reports `exabeam_parse_error`.

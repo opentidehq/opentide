@@ -422,7 +422,9 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
         ("crates/opentide-schema/src/lib.rs", {"stubs"}),
-        ("crates/opentide-schema/Cargo.toml", {"stubs"}),
+        # A crate's manifest is also the website guard's: the site lists every
+        # crate a release publishes from them.
+        ("crates/opentide-schema/Cargo.toml", {"stubs", "website"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
         ("crates/opentide-kql/src/lib.rs", set()),

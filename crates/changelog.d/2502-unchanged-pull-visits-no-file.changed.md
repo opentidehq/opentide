@@ -1,2 +1,0 @@
-#### `opentide-lsp`
-- **A `workspace/diagnostic` pull of an unchanged workspace visits no file.** At 5,000 rules the server kept each closed file's report but still walked every file to find out nothing changed, after a keystroke too; it now keeps the whole report with what it was made from, and a pull after an edit of an open document answers `unchanged` for the others without visiting them. `cleared` no longer compares every result id as a path when the client spells the URIs as the server does ([#2502](https://github.com/opentidehq/opentide/issues/2502)).

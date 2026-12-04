@@ -999,10 +999,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_only_attest_and_the_registries_can_mint_an_oidc_token(self) -> None:
         # crates.io and npm trust publish.yml as a whole: a token from any job
-        # of it publishes.
+        # of it publishes. npm-dist-tags only calls npm-dist-tags.yml, whose
+        # one job moves `next` (the test below).
         jobs = workflow_jobs()
         minting = sorted(job for job, body in jobs.items() if "id-token: write" in body)
-        self.assertEqual(minting, ["attest", "crates", "npm", "pypi"])
+        self.assertEqual(minting, ["attest", "crates", "npm", "npm-dist-tags", "pypi"])
         self.assertNotIn("id-token", workflow_header())
         for job in minting:
             # Every job states its permissions, so none inherits a token.
@@ -1949,16 +1950,23 @@ class ReleaseWorkflowTest(unittest.TestCase):
         code, output, _ = self._run_with_stubs(script, packages, "release", tags=stale)
         self.assertEqual(code, 1, output)
 
-    def test_after_a_release_npm_next_follows_it_with_its_own_token(self) -> None:
+    def test_after_a_release_npm_next_follows_it_with_trusted_publishing(self) -> None:
         job = workflow_jobs()["npm-dist-tags"]
         self.assertIn("uses: ./.github/workflows/npm-dist-tags.yml", job)
         self.assertIn("needs: [guard, npm]", job)
         self.assertIn("if: needs.guard.outputs.channel == 'release'", job)
-        self.assertIn("from_release: true", job)
-        # The token lives in its own environment; publish.yml never names it.
+        # The caller grants the OIDC token: npm checks publish.yml's publisher.
+        self.assertIn("id-token: write", job)
+        self.assertNotIn("secrets", job)
+        tags = WORKFLOWS / "npm-dist-tags.yml"
+        # No token anywhere: trusted publishing moves the tag (npm 11.21.0).
         self.assertNotIn("NPM_DIST_TAG_TOKEN", WORKFLOW.read_text(encoding="utf-8"))
-        moves = workflow_jobs(WORKFLOWS / "npm-dist-tags.yml")["next"]
-        self.assertIn("environment: npm-dist-tags", moves)
+        self.assertNotIn("secrets.", tags.read_text(encoding="utf-8"))
+        self.assertNotIn("NODE_AUTH_TOKEN", tags.read_text(encoding="utf-8"))
+        moves = workflow_jobs(tags)["next"]
+        self.assertNotIn("environment:", moves)
+        self.assertIn("id-token: write", moves)
+        self.assertIn("npm install --global npm@11.21.1", moves)
         self.assertIn("release.py npm-names", moves)
         self.assertIn('npm dist-tag add "${name}@${VERSION}" next', moves)
         # next follows a published release only, never a candidate.

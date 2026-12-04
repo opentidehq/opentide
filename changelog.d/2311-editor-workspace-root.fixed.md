@@ -1,1 +1,0 @@
-- **The editor finds the workspace root `opentide validate` finds** ([#2311](https://github.com/opentidehq/opentide/issues/2311)). For a document outside every workspace folder, and for `opentide-lsp analyze`, the language server looked above `GIT_CEILING_DIRECTORIES` and above the git work tree. It now stops where `validate` stops.

@@ -1,1 +1,0 @@
-- **Exabeam queries highlight as the reference checker reads them** ([#1612](https://github.com/opentidehq/opentide/issues/1612)). In the editor, a lone `*` shows as an error and an exact value on a time field as a constant, as exabeam-1.0's highlight table has them; after the first syntax error only strings, brackets and operators are coloured. The diagnostics do not change.

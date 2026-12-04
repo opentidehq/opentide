@@ -1,1 +1,0 @@
-- **A linked rule file lists its lint findings once** ([#2315](https://github.com/opentidehq/opentide/issues/2315)). When one object file is a symbolic link to another, `filename_mismatch` and `metadata_recommended` appeared twice in the editor. They show once, under the file's own name.

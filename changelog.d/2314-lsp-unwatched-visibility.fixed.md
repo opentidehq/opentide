@@ -1,1 +1,0 @@
-- **Datasets follow `visibility.toml` without a file watcher** ([#2314](https://github.com/opentidehq/opentide/issues/2314)). An editor that pulls diagnostics but watches no files kept the old datasets for closed files after `visibility.toml` changed, so `kql_table_not_declared` stayed missing. The file is now read with each request.

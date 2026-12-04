@@ -79,7 +79,7 @@ closed). Then:
   `editors/`),
   `gitlab-ci-lint` (opentide-cli's CI renderer and `setup` commands, the linters' installer, its
   test), `facade` (`crates/opentide/` and the sources, `Cargo.toml` and `build.rs` of the crates it re-exports from: the public API), `deny` (`Cargo.lock`, `deny.toml`, a
-  manifest, `vendor/`, `fuzz/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`),
+  manifest, `vendor/`, `fuzz/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`, `crates/*/Cargo.toml`),
   `throughput` (any crate opentide-analysis is built from, the throughput bench,
   `tests/bench/instructions.toml`, `xtask throughput`),
   `licence` (`NOTICE` and `LICENSE`, which `release.py vendor` copies into every crate's package: `engine-lint` runs its licence scan alone, none of its lints);
@@ -103,7 +103,7 @@ checked before the next pull request builds on it.
 | `python` | Python is the packaging layer: **one** job, one pytest run (`-n 4`) of the package's surface (the SDK, the models, the plugin API, the console script) and the E2E suite (CLI, MCP and LSP over stdio), Python **3.14** with the coverage gate, on `native`'s wheel (`uv sync --no-install-project`, then `uv pip install` of the wheel, its `_native` module copied into `src/opentide/` for the tests, which import from `src/`; `UV_NO_SYNC=1`: nothing compiles). No shards; the tests marked `full_set` run nightly; `tests/test_ci` runs in `lint` |
 | `gitlab-ci-lint` | The pipeline `opentide setup ci gitlab` renders, linted (glint, gitlab-ci-verify), installed by `scripts/install-gitlab-ci-linters.sh` at pinned SHA-256s. Not vendored (gitlab-ci-verify is GPL-3.0, both are tens of MB): without network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` (a URL or `file:///folder` of the release files) supplies them, and `ci-local.sh --full` skips the lint with a notice when neither does. A checksum mismatch always fails (#2301) |
 | `docs` | `scripts/validate-docs.sh` (the site builds in opentidehq/website) and the docs tests that need no wheel (`tests/test_docs` but `test_docs_commands_golden.py` and `test_sdk_snippets.py`, the Python job's) |
-| `website` | **The website sync guard**: opentidehq/website's `main` with this run's own `docs/` at `vendor/opentide` (a sparse git checkout, whose `HEAD` the site stamps; this tree, not the branch the website's `.gitmodules` names, so the check holds on any branch) and opentidehq/specifications' `main` at `vendor/specifications`; then the site's `pnpm install --frozen-lockfile` (pnpm by `pnpm/action-setup` from the website's `packageManager`, its store cached by `setup-node` on the website's lockfile) and **`pnpm check:upstream`**, the one command the site's hourly "Sync docs and deploy" uses to decide whether it takes a tree. The checks it runs are listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here: the job follows when the website changes them, and `tests/test_ci` holds that it lists none. A tree the site would hold back fails the pull request instead of stopping the site's sync. When `docs/` changes (`website` in `changes.py`'s `CHECKS`) and on every push and nightly. Run it locally: check out the website, put this checkout's `docs/` (a git checkout) at `vendor/opentide` and the specifications at `vendor/specifications`, then `pnpm install` and `pnpm check:upstream` (`--report <file.json>` names the check that failed). opentidehq/specifications has the same guard (`website-sync.yml`) |
+| `website` | **The website sync guard**: opentidehq/website's `main` with this run's whole tree at `vendor/opentide` (a git checkout, whose `HEAD` the site stamps; not sparse: the site reads `docs/` and every `crates/*/Cargo.toml`, the crates a release publishes, and a docs-only checkout let 1.2.0's crate changes pass this guard and stop the site's sync for a week; this tree, not the branch the website's `.gitmodules` names, so the check holds on any branch) and opentidehq/specifications' `main` at `vendor/specifications`; then the site's `pnpm install --frozen-lockfile` (pnpm by `pnpm/action-setup` from the website's `packageManager`, its store cached by `setup-node` on the website's lockfile) and **`pnpm check:upstream`**, the one command the site's hourly "Sync docs and deploy" uses to decide whether it takes a tree. The checks it runs are listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here: the job follows when the website changes them, and `tests/test_ci` holds that it lists none. A tree the site would hold back fails the pull request instead of stopping the site's sync. When `docs/` or a crate's `Cargo.toml` changes (`website` in `changes.py`'s `CHECKS`) and on every push and nightly. Run it locally: check out the website, put this checkout (a git checkout, the whole tree) at `vendor/opentide` and the specifications at `vendor/specifications`, then `pnpm install` and `pnpm check:upstream` (`--report <file.json>` names the check that failed). opentidehq/specifications has the same guard (`website-sync.yml`) |
 | `facade-docs`, `facade-features`, `facade-tests`, `facade-semver`, `facade-reexports` | The `opentide` facade when its public API changes (`facade`), as five parallel jobs on the `full-set-Linux` compiler cache (one job ran them back to back for 20+ minutes): `cargo doc` with every feature as docs.rs builds it; the `cli` and `queries` features on their own; the default features' doctests and the build without the query engines; `cargo semver-checks` (0.51.0) on the facade against the first parent; and, through `scripts/ci/facade_semver.py`, on what it re-exports from the crates that define it (#1911), and on an item that moved between them at its facade path (#1985). The two semver jobs build the base and the change at once, each rustdoc JSON once, and keep the baseline's rustdoc JSON in `actions/cache` (`facade-semver-rustdoc-…` and `facade-reexports-rustdoc-…`, keyed on the toolchain and the base commit): a push to a base branch saves its own commit's, a pull request restores its base's and builds only on a miss (cargo-semver-checks runs on the two documents, built with its own flags). **A deliberate break** (the `semver-breaking` label): a pull request carrying the label runs `facade-semver` and `facade-reexports` as a major release (`cargo semver-checks --release-type major`; `facade_semver.py --release-type major`). Both still run and build, and each prints a `::notice::` saying the label is in force, but a break of the public API no longer fails them. Without the label nothing is passed and nothing changes. A step reads the label (`SEMVER_BREAKING`, through `$GITHUB_ENV`): a pull request's own, from its event (`labeled` is a trigger, so adding it re-runs the gate); a push's, from the pull request that made the commit (`gh api repos/<repo>/commits/<sha>/pulls`, `pull-requests: read`), so the squash merge of a labelled pull request stays green on the base branch; `merge_group` reads none. The owner accepts such breaks while the facade has no external users (the 1.2.0 release); a breaking pull request also adds a `changelog.d/<issue>-<slug>.breaking.md` fragment. The gate needs each of the five |
 | `node` | `@opentide/opentide` (`bindings/node`): the napi-rs addon for linux-x64-gnu, the generated `index.js` and `index.d.ts` against the committed ones, and `npm test`; it compiles its own addon, so it starts beside `build`. Node's parity with the Python and Rust SDKs, byte for byte, is the conformance suite's (nightly and release pull requests) |
 | `wasm` | Every WebAssembly artifact, one compiler cache (`wasm`): `build-wasm.sh browser wasi cli` (the browser module and the WASI language server, pure Rust, smoke-tested; wasi-sdk only for the command line's C, `ring`; the WASI command line the VS Code extension runs, its size held to the .vsix's 15 MiB), tenant commands through `@opentide/wasi-host` in the WASI module, the npm packs; when `packages/` changes (`ts_packages`) and on every push and nightly also the native language server and command line and the TypeScript client against the native, worker and WASI servers. The WebAssembly targets' clippy is `engine-lint-variants`'s |
@@ -158,7 +158,14 @@ budgeted Rust benchmarks and the language server's cold start, native and WASI, 
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
 oracles, with the Carbon Black Cloud tenant: `secrets: inherit` on both calls) and `fuzz`
 ([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target for ten minutes, the nightly's one
-fuzz pass). ci.yml keeps the two nightly jobs that need this run's `release`: `cli-windows-smoke`
+fuzz pass), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
+`mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
+[`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
+on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
+the files of the mutants the box did not reach carried to the next night;
+an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
+fail the nightly; `mutants-report` is nightly.yml's one job that writes, `issues`, which the
+`nightly` job grants). ci.yml keeps the two nightly jobs that need this run's `release`: `cli-windows-smoke`
 (the console launcher and Ctrl-C on the `wheels-windows-x64` wheel `release` built; nothing
 compiles) and `engine-release-consumers` (the engine assets in vscode-extension), each
 `always() &&` so an unrelated release failure does not skip it. With the release tier above,
@@ -168,7 +175,7 @@ issue labelled `nightly-failure` with the run's failing jobs, nested ones includ
 ...`). nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
 have `workflow_call` and `workflow_dispatch` only: ci.yml runs them (ci.yml → nightly.yml →
 coverage.yml is three levels, within GitHub's limit; the `nightly` job's permissions, `contents`
-and `actions: read`, cap every job below it). The schedule runs `development`'s copy of the
+and `actions: read`, and `issues: write` for `mutants-report`, cap every job below it). The schedule runs `development`'s copy of the
 workflows: test a change to the nightly with Run workflow on ci.yml (`scope: nightly`) on its
 branch.
 
@@ -294,8 +301,9 @@ trigger stays harmless.
 - [`release-pipeline.yml`](workflows/release-pipeline.yml): the one release pipeline (above), which
   ci.yml's release tier and publish.yml's `build` call.
 - [`npm-dist-tags.yml`](workflows/npm-dist-tags.yml): after a final release, points npm's `next` at
-  it on every package, with the `npm-dist-tags` environment's token (trusted publishing covers
-  `npm publish` only). publish.yml calls it; Run workflow with a version runs it alone.
+  it on every package, with trusted publishing (no token; each package's `publish.yml` publisher
+  needs **Allow npm dist-tag**, `docs/internal/publishing.md`). publish.yml calls it; Run workflow
+  with a version runs it alone, which needs a publisher naming `npm-dist-tags.yml`.
 - [`nightly.yml`](workflows/nightly.yml): the nightly set (above), which ci.yml's `nightly` job
   calls; Run workflow runs it alone (its `features` input is changes.py's, which ci.yml passes).
 - [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target (`seconds`, ten minutes by
@@ -374,8 +382,8 @@ a public candidate the guard also checks, before anything is built, that every n
 exists on npm (the registry's JSON, no login: `docs/internal/publishing.md`, "The npm pre-flight
 check"; trusted-publisher configuration cannot be read without one and is not checked), and refuses a
 resume of a candidate before `v1.0.0-rc.3`. The `npm` job never moves `next` backwards, checks every
-package's dist-tags, and names the packages a maintainer must move with `npm dist-tag add` after a
-final release (trusted publishing covers `npm publish` only). The
+package's dist-tags, and names the packages whose `next` trails `latest` after a final release, which
+the `npm-dist-tags` job then moves with trusted publishing. The
 GitHub Release carries `opentide-wasm32-wasip1.wasm`, the command line as one WASI module for the VS
 Code extension (built by `release-pipeline.yml`'s `wasm` job with the release's
 `OPENTIDE_BUILD_VERSION`, run under wasmtime before it is an asset, a *product* asset for the licence scan). `dry_run` publishes nothing;

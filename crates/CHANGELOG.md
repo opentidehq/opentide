@@ -6,6 +6,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+The Datadog log search syntax is a language. Sentinel and Defender rules are checked against Microsoft's limits, and the editor keeps up with large workspaces.
+
 ### Upgrade
 
 #### `opentide`
@@ -16,6 +20,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - `Report`, `LintReport`, `Stats`, `Refusal`, `Catalogue` and its rows, `Tenant`, `Variable`, `NextAction` and `Coverage` can no longer be built outside the crate. A test that built one by hand to exercise your own code should produce it from a `Workspace` on an in-memory tree instead.
 - If you destructure one of these structs with a pattern that lists fields and no `..`, add `..` to the pattern.
 - If you `match` on `validate::Check`, `validate::QueriesMode`, `lint::LintCheck` or `lint::LintStatus`, add a wildcard arm; `QueriesMode::as_str` and `LintStatus::as_str` give their names.
+- If a Rust platform plugin implements `Platform` and overrides `sharer()` or `state_migrator()`, delete the override and any `impl` of `Sharer` or `StateMigrator`.
 
 #### `opentide-kql`
 
@@ -35,6 +40,19 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - If you build an `opentide_analysis::Catalog` with a struct literal, drop the `deprecations` field (it is `fields` and `visibility` now); if you pass `Catalog.deprecations` text to `install_catalog`, `enter_catalog` or `set_default_catalog`, stop: nothing read it.
 - If you lock `opentide_analysis::queries::ENGINE` or call `save_visibility`, remove the lock and the guard. A run that checks its own workspace's queries carries its datasets (`Datasets`, `enter_catalog`, `queries::Profiles`) and needs neither; a host that installs datasets for the process (`install_visibility`, `install_catalog`) is the only one that does.
 - If you call `opentide-tide`'s `deprecations_json` or `parse_deprecation_overlay`, or name its `FieldDeprecation`, remove the calls: the engine reports no deprecation from a catalog (`deprecated_field` is `validate`'s finding), so there was nothing to read.
+- If you depend on `opentide-tide`, depend on the `opentide` crate instead, or on `opentide-analysis` if you need the internals, and rename `opentide_tide::` to `opentide_analysis::tide::`.
+
+#### Across crates
+
+- If you read a YAML tree through `opentide_core::node::{Node, Value, Entry}`, read it through `opentide_core::tree` (or `opentide_schema::tree`): `document.root_node()` for `document.root()`, `node.value()` for `node.value`, `node.get(key)` and `node.as_str()` as before; a `Value::Seq` holds `Items` and a `Value::Map` holds `Entries` (slice-like, `get(i)` for indexing). Keep a `NodeRef` (`node.to_ref()`) where you kept an `Arc<Node>`, and build a tree with `tree::Builder` (`graft` copies a subtree) where you built a `Node` by hand.
+
+#### `opentide-falco`
+
+- If you read a condition with `opentide_falco::parser::parse`, run the analysis instead (`analyze_with`), and rename `opentide_falco::parser::` to `opentide_falco::expr::` for the AST types.
+
+#### `opentide-connectors`
+
+- Build the Graylog deployer as `Graylog`, not `Graylog::on_version(version)`. To deploy for a known version, attach it to the request with `DeployRequest::with_state(TenantState::of(version))`, or let `Deployer::begin` read it from the tenant.
 
 ### Breaking
 
@@ -46,6 +64,9 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - `LanguageId::QUERY_LANGUAGES`, `RuleConfigurations::PLATFORMS` and `validate::STRICT_EXEMPT_WARNINGS` are `&'static [_]`; in 1.1.0 they were `[_; 11]`, `[_; 13]` and `[_; 2]`
 - **The report types are `#[non_exhaustive]`, as the crate's stability section promises** ([opentide#1937](https://github.com/opentidehq/opentide/issues/1937)). Code outside the crate can no longer build them with a struct expression (or `..` update), nor destructure them with a pattern that lacks `..`, nor match their enums without a wildcard arm, so a new field or variant is no longer a breaking change. Structs: `Diagnostic`, `Fix`, `TextEdit`, `Report`, `validate::{PlatformFinding, Refusal, Stats, Summary}`, `lint::{LintReport, LintFinding, LintSummary, NextAction}`, `catalog::{Catalogue, Edge, LoadErrorDetail, LoadErrorRow, ObjectRow, PlatformBlock, SignalRow, Summary, Techniques, Coverage, PlatformInfo, Tenant, Variable}`. Enums: `validate::{Check, QueriesMode}`, `lint::{LintCheck, LintStatus}`. `catalog::Row` (an object or a load error) stays exhaustive. See Upgrade.
 - **`QueryRequest.platform` names a dialect, never a profile** ([opentide#1912](https://github.com/opentidehq/opentide/issues/1912), ADR 0015 §4). `analyze_query` checks a query as a file of its language is: an Exabeam or Datadog query under the `search` profile and a CQL query as plain LogScale, whatever the platform. `platform: exabeam` chose Exabeam's `rule` profile, `crowdstrike` the Next-Gen SIEM correlation rule and `datadog` Datadog's `rule`; a rule block's query is still checked as a rule by `Workspace::validate` and `Workspace::lint`, by its field path.
+- **`Sharer`, `StateMigrator`, `Platform::sharer()` and `Platform::state_migrator()` are removed** ([opentide#2038](https://github.com/opentidehq/opentide/issues/2038)). They were deprecated in this release's development ([#1961](https://github.com/opentidehq/opentide/issues/1961)) and never released as such: no platform implemented either trait and no command called them, so `sharer()` and `state_migrator()` always returned `None`. `opentide::plugins::Platform` loses both methods, and `opentide_connectors::connector` both traits.
+  - a plugin platform that overrides `sharer()` or `state_migrator()` no longer compiles: delete the override
+  - nothing replaces them: `opentide share` speaks to MISP through `opentide_connectors::misp`
 
 #### `opentide-kql`
 
@@ -65,6 +86,51 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`Catalog.deprecations` is gone** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)). `install_catalog`, `enter_catalog` and `set_default_catalog` only checked that the text parsed, and `bundled_catalog` returned a copy no one read; the editor's deprecation findings are `validate`'s. `data/catalogs/tide/generated/deprecations.json` is no longer committed or compiled in.
 - **`queries::ENGINE`, `save_visibility` and `RestoreVisibility` are gone** ([opentide#2199](https://github.com/opentidehq/opentide/issues/2199)). Nothing in opentide took the lock since `validate` and `lint` carry their workspace's datasets (#1142), so it guarded nothing, and the guard restored the declared datasets but not the field catalog. Two `Workspace::validate` or `lint` runs on one rayon pool, and a run beside a language server in the same process, are now tested: they neither wait for each other nor change each other's datasets. The facade did not re-export either.
 - **`opentide-tide`'s `deprecations_json`, `parse_deprecation_overlay` and `FieldDeprecation` are removed** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)): the overlay was parsed and discarded since the object checks moved to `opentide-workspace`.
+- **The Tide objects keep handles** ([#1595](https://github.com/opentidehq/opentide/issues/1595)). `TideObject`'s `response`, `configurations`, `objective`, `threat` and `extra` and `TideMetadata`'s `version` and `organisation` are `NodeRef`s; `IndexEntry::body` is a `NodeRef`; `tide::index_value` and `IndexedObject::from_body` take a `NodeRef`, `TideObject::from_node` and `object_refs` a `tree::Node<'_>`.
+- **`opentide-tide` is now `opentide_analysis::tide`** ([opentide#1965](https://github.com/opentidehq/opentide/issues/1965), ADR 0016). The crate gets no release from this one: its code is a module of `opentide-analysis`, with the same items under the same names. Both crates were internal, with no stability promise; the `opentide` crate is the supported API.
+  - `opentide-analysis` now depends on `opentide-schema` and `opentide-dataset` whatever its features; its `queries` feature no longer switches `opentide-schema` on
+  - `opentide_analysis::engines` and the other items `opentide-analysis` re-exported are unchanged
+
+#### `opentide-core`
+
+- **The YAML node tree's old storage is gone: read and build trees through `opentide_core::tree`** ([#1595](https://github.com/opentidehq/opentide/issues/1595), ADR 0019). A document is now one arena (a vector of node records, one of child ids and one string buffer) behind the `tree::Node` and `tree::NodeRef` handles.
+  - removed: `node::Node`, `node::Value`, `node::Entry` (and their public fields), `Node::get`, `Node::entry`, `Node::null_at`, `Document::root` and `Document::with_root`
+  - `Document::from_tree(text, &NodeRef)` replaces `with_root`; `root_node()` and `root_ref()` replace `root()`
+  - equality (`PartialEq` on `tree::Node` and `NodeRef`, `same_value`, `Any`) holds a node equal to itself without comparing it, so a `.nan` now equals its own aliases (two `.nan`s written apart are still unequal)
+  - `LoadErrorKind::TooLarge`: a document past the arena's limits (`u32::MAX` nodes or children, a 4 GiB text buffer, a 128 MiB written scalar) is refused instead of wrapping; a `match` on `LoadErrorKind` needs the arm
+
+#### `opentide-schema`
+
+- **Models read `tree::Node` handles** ([#1595](https://github.com/opentidehq/opentide/issues/1595)). `FromNode::from_node` takes a `tree::Node<'_>`, and `#[derive(FromNode)]` generates that signature; `Any` holds a `NodeRef`; `configuration`'s resolved tree (`Resolved::tree`), `merge_layers` and `toml::parse` give `NodeRef`s; `generate::schema::Sources::config` is a `NodeRef`.
+  - `opentide_schema::tree` re-exports `opentide_core::tree`; `opentide_schema::node` keeps `load`, `Document`, `Mark` and the errors
+- **`opentide-schema` and the engine crates depend on no PyO3** ([opentide#2498](https://github.com/opentidehq/opentide/issues/2498)). The model crate lost its `python` and `stubs` features, its `pyo3` dependency and every `pyclass` attribute; the facade lost its `python` and `stubs` features and `opentide::python`. `cargo xtask check-layers` fails on `pyo3*` in any engine crate.
+  - `opentide_schema::from_node::Model` has a new required constant, `FIELD_TYPES`: each field's Rust type as the struct writes it, which `#[derive(FromNode)]` writes
+
+#### `opentide-workspace`
+
+- **The index keeps handles** ([#1595](https://github.com/opentidehq/opentide/issues/1595)). `Signal::node` is a `NodeRef`, `Object::root()` returns `Option<tree::Node<'_>>`, `validate::CompileRule::root` is a `tree::Node`, and the readers that took `&Node` or `&Arc<Node>` (`fields`, `coverage`, `info`, `catalogue::build_from`, `vocabularies::object_vocabularies`, `objects::Graph::new`, the CVE readers, `states::legacy_external_id_keys`, the views) take `tree::Node<'_>`.
+
+#### `opentide-compile`
+
+- **A rule keeps a handle** ([#1595](https://github.com/opentidehq/opentide/issues/1595)). `Rule::node` is a `NodeRef` and `Rule::new` takes a `tree::Node<'_>`; `plan::read_object_file` and `plan::select`'s reader give `NodeRef`s; `typed::json_node`, `google_secops::node_of` and `block_node` return `NodeRef` results; `promotion`, `strategy`, `generate::relations` and `generate::inflight` take and return `tree::Node`s.
+
+#### `opentide-connectors`
+
+- **`plugin::host::enabled_outside_builtin` and `workspace_warnings` take `Option<tree::Node<'_>>`** ([#1595](https://github.com/opentidehq/opentide/issues/1595)).
+- **Elastic reads the answers of its checks through `Deserialize` types** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `elastic::Elastic::preview_rule` returns a `Preview` (`is_aborted`, `logs`, each log's `warnings` and `errors`) where it returned the answer's `Json`; the preview, `_field_caps`, `_resolve/index`, the ES|QL pre-flight, the data view lookup and the stored rule's `immutable` and `rule_source` are read as types. The rule documents that are compared and sent back stay `Json`. What `validate query --live` and `deploy` report is unchanged.
+  - the crate is internal (the supported API is `opentide`)
+- **Google SecOps' client returns typed answers** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `google_secops::client::Client::verify` returns a `VerifyOutcome` and `udm_search` a `UdmSearch` (`into_outcome(limit)` makes the `QueryOutcome`), where each returned the answer's `Json`; `client::retry_after` takes the `Answer` in place of its body as `Option<&Json>`. `diagnostics::read_verify_answer` and `search::search_result`, which read those `Json` values, are removed. The requests it sends and what a deploy, a live check and a query report are unchanged.
+  - the crate is internal (the supported API is `opentide`); callers of `google_secops::client` outside the workspace read the new types in place of the `Json`
+- **Graylog's client returns typed answers** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `graylog::Client::validate_query` returns a `Verdict` (`errors`, `warnings`), `search_messages` returns `Rows` (`columns`, `rows`) and `create` returns `Option<Created>` (`id`), where each returned the answer's `Json`. `read_verdict`, `read_rows`, `returned_id` and `explanation_text`, which read those `Json` values, are removed. The requests it sends and what a deploy, a live check and a query report are unchanged.
+  - the crate is internal (the supported API is `opentide`); callers of `graylog::Client` outside the workspace read the new types in place of the `Json`
+- **The Vulnerability-Lookup reader takes and returns `Json`, not `serde_json` maps** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `vulnerability::parse_payload` and `parse_epss` take the answer as `&Json`, and `read_answer` returns `Option<Json>`, where each used `serde_json::Map<String, Value>`; the record is read through `Deserialize` types. The records, the EPSS scores and the errors are unchanged, held by a differential test against the previous reader.
+  - the crate is internal (the supported API is `opentide`)
+- **`Graylog::on_version` is removed; `Graylog` is a unit struct** ([opentide#1954](https://github.com/opentidehq/opentide/issues/1954)). A deploy reads the tenant's version once, in `Deployer::begin`, and passes it to each rule as the request's `TenantState`, so a `Graylog` value no longer holds a version.
+
+#### `opentide-falco`
+
+- **The port of libsinsp's parser is gone; libsinsp's AST is `opentide_falco::expr`** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `parser::{parse, Parser}` are removed: the tree gives libsinsp's verdict, message and cursor, and every check reads libsinsp's AST off it. `Expr`, `Span`, `ParseError`, `escape_str`, `unescape_str` and the operator, modifier and transformer tables move from `parser` to `expr`; `Expr::map_spans` is new. What the analysis reports is unchanged, held by the digests the differential tests recorded before the port was deleted.
+  - the crate is internal (the supported API is `opentide`)
 
 ### Added
 
@@ -79,12 +145,19 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-analysis`
 
 - **Query positions** ([opentide#1993](https://github.com/opentidehq/opentide/issues/1993)): `analyze_query_at`, `QueryPosition`, `validate_position` and `QueryRequestError::RuleWithoutPlatform` (a rule position needs a platform), `QueryRequest::{new, with_platform, with_stack}`, and `queries::check_query_at`, `check_query_on_stack`'s form with a position.
+- **A Defender rule on Defender XDR data is checked against the fixed schedule** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)). `analyze_queries` warns `microsoft_defender_xdr_schedule` on `schedule.frequency` when the query names a Defender XDR table and it is not `NRT`, `1H`, `3H`, `12H` or `24H`, and on `schedule.lookback` when it is not the one Defender applies to that frequency.
+- **`lint_owned` claims `microsoft_defender_xdr_schedule`** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)), so `opentide lint` reports it and `validate` does not.
+- **Conditions and message templates have semantic tokens** ([opentide#1919](https://github.com/opentidehq/opentide/issues/1919)). A new hook of the platform model, `platform_field_syntax`, names the fields of a block that have a syntax of their own and no query language, by path, as `platform_field_language` names a query: Graylog's `aggregation.condition`, Datadog's `cases[].condition` and Datadog's `message`. The editor colours their keywords, functions, fields, query names, numbers and comparisons, and a message's variables, attributes, conditionals and helpers, where it coloured the whole value as a string before. Exabeam's block has no such field.
+  - `opentide-schema` exposes the condition lexers (`graylog::condition::lex`, `datadog::condition::lex`); `opentide_datadog::template::tokens` reads a message with the template-variable catalogue as its vocabulary.
+- **A continuous Defender query is checked against the NRT rules** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)). `analyze_queries` warns `microsoft_defender_nrt_query` on a `frequency: NRT` block whose query reads more than one table or a table off the NRT list, joins, unions, uses `externaldata`, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`. It is `lint`'s, not `validate`'s.
 
 #### `opentide-datadog`
 
 - **The Datadog log search syntax** (`datadog`, `.datadog` files): the queries of Datadog Cloud SIEM detection rules, checked, highlighted, hovered and completed as you type ([`docs/engine/DATADOG.md`](../docs/engine/DATADOG.md)). The new crate `opentide-datadog` parses it in pure Rust, with AND (written or implied) binding tighter than OR, as VRL reads it. It reports the 16 `datadog_*` codes (`opentide explain datadog_mixed_boolean`, …), under the profiles `rule` and `search`; a `.datadog` file is a search. Hover and completion know Datadog's reserved and standard attributes. No Tide block embeds the language yet: the `datadog` platform is the RFC's next phase.
 - **API:** the `datadog_*` codes in `opentide_core::codes`, and the `opentide-datadog` crate.
 - **`highlights/generated/datadog.tmLanguage.json`** (`source.datadog`), and the `datadog` language in the Helix, Neovim and Zed samples and `@opentide/lsp-client`'s `LANGUAGES`.
+- **Datadog completion knows the integration pipelines** ([opentide#1919](https://github.com/opentidehq/opentide/issues/1919)). A new catalog of the 204 pipelines of DataDog/integrations-core (their `source:` values and the attribute paths they set) completes the value after `source:`, also inside `source:(a OR b)`, and, after `@`, the attributes of the sources the query names.
+  - A second catalog holds the template and conditional variables of Datadog's notification messages (`{{severity}}`, `{{#is_match}}`, `{{eval}}`); nothing reads it yet.
 
 #### `opentide-schema`
 
@@ -97,10 +170,6 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - API: `microsoft_defender::CUSTOM_DETAILS_LIMIT`, `PLACEHOLDER_LIMIT`, `MAX_CUSTOM_DETAILS`, `MAX_CUSTOM_DETAILS_BYTES`, `MAX_PLACEHOLDER_COLUMNS`, `placeholder_columns`; `ADVISORY_CODES` is now `[&str; 4]`
 - **`constraint_codes` lists every platform model's own error codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). It reads Bitdefender's, Graylog's, Exabeam's, Microsoft Defender's and Google SecOps' lists, so a host can tell a model's finding from the query engine's.
   - API: `opentide_schema::objects::platform::constraint_codes`
-
-#### `opentide-tide`
-
-- **A continuous Defender query is checked against the NRT rules** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)). `analyze_queries` warns `microsoft_defender_nrt_query` on a `frequency: NRT` block whose query reads more than one table or a table off the NRT list, joins, unions, uses `externaldata`, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`. It is `lint`'s, not `validate`'s.
 
 #### `opentide-kql`
 
@@ -116,12 +185,25 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-core`
 
 - **Three Defender codes with their explanations** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)): `codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT`, `MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT` and `MICROSOFT_DEFENDER_NRT_QUERY`.
+- **`opentide_core::tree` reads and builds the YAML node tree through handles.** `tree::Node` is a `Copy` borrowed handle (`value()`, `items()`, `entries()`, `get`, `start`, `end`, `text`), `NodeRef` an owning one, and `Builder` makes a tree by hand; `Document::root_node` and `root_ref` return them. Behind them, each document is one arena (ADR 0019) ([#1595](https://github.com/opentidehq/opentide/issues/1595)).
+- **A `Json` value is a serde `Deserializer`** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `&Json` implements `Deserializer` and `IntoDeserializer`, and `Json::deserialize_as::<T>()` reads a typed value from one already parsed, as `serde_json::from_slice` reads it from its text, without writing the text out. `opentide::connectors::Json` is this type.
+  - a whole number above `u64::MAX` is a float, as the parser gives it, so an `i128` or `u128` field given one is refused
+
+#### `opentide-highlight`
+
+- **The Tide YAML grammar embeds Elastic queries** ([opentide#1809](https://github.com/opentidehq/opentide/issues/1809)). `generate_tm_language` for `TideYaml` makes `configurations.elastic.query` a `meta.embedded.block.esql|eql|kuery|lucene` region chosen by the block's `type` and `language` when they come first, and `generate_package_contributions` maps those regions. The public `ELASTIC_QUERY_LANGUAGES` lists the selectors; the event query types read Kibana KQL until `language` says otherwise, as `elastic_query_language` does.
+- **The Tide TextMate grammar colours the query inside a list item** ([opentide#1919](https://github.com/opentidehq/opentide/issues/1919)). Exabeam's `sequences[].query` and Datadog's `queries[].query` are embedded regions of their own language, as a block scalar or an inline value, with the item's other keys left as YAML. `EMBEDDED_LIST_QUERIES` names each list, so one table serves every platform; `package-contributions.json` maps `meta.embedded.block.exabeam` and `meta.embedded.block.datadog` to their language ids.
+
+#### `opentide-workspace`
+
+- **`Workspace::links` is public** ([opentide#2565](https://github.com/opentidehq/opentide/issues/2565)): each object file that is a symbolic link and what it resolves to, as the last listing found them.
 
 ### Changed
 
 #### `opentide-workspace`
 
 - **`validate --strict` spares the two Defender limit advisories** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)). `opentide_workspace::validate::STRICT_EXEMPT_WARNINGS` holds `microsoft_defender_custom_details_limit` and `microsoft_defender_placeholder_limit`, and is now `[&str; 4]`; `VALIDATION_CODES` holds both.
+- **`Workspace::validate_releasing`** runs `validate` for a caller that reads no more of the workspace afterwards, and frees the parsed files before the queries check ([#1071](https://github.com/opentidehq/opentide/issues/1071)). The findings are `validate`'s; the command line uses it.
 
 #### `opentide-analysis`
 
@@ -134,6 +216,19 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
 - **Deploy compile's helpers return `thiserror` errors, not `String`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `duration::{sentinel_seconds, sentinel, elastic_seconds, elastic_amount, elastic_date_math}` return a `duration::DurationError`, `deploy::setup_switch` a `deploy::SwitchError`, `strategy::parse_strategies` a `strategy::StrategyError`, `rule_query::rule_queries` a `rule_query::RuleQueryError`, `promotion::name_error` a `promotion::NameError` and `ci::user_region` a `ci::RegionError`. Each error's text is the message it returned before; call `to_string()` where you need it.
 - **Generation's helpers return typed errors too** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `generate::docs::render::Pages::{rule, objective, threat, folder_index, root_index}` return a `RenderError` (`WrongKind`, `Relation { uuid, cause }`), `generate::docs::catalog::check_model` a `generate::PhaseError`, and `generate::visibility::declared` a `VisibilityError { at, message }`; `generate::inflight::vet` takes a check that returns a `PhaseError`. The texts are unchanged.
+
+#### `opentide-core`
+
+- **`node::load` writes each document into one arena** ([#1595](https://github.com/opentidehq/opentide/issues/1595), ADR 0019). A tree of the bench workspace (1,100 files) is three allocations instead of about 140: the loaded trees hold 7,704 live allocations instead of 155,750 and 11.6 MB instead of 17.6 MB, load 22% to 26% faster, and free in under a millisecond instead of 21 ms. `tree::Node::detach` copies a subtree into a tree of its own, for a subtree kept after its document is dropped.
+
+#### `opentide-exabeam`
+
+- **The Exabeam tree reads a query as the reference checker does** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). The rowan tree that highlights was a port of the tree-sitter grammar, beside a second parse of the text for the checks; it now reads each token where exabeam-1.0's reference checker reads it, and stops at the same first error, with the same message and offset (`tree_has_error`, `debug_parse`). The highlighting follows: a lone `*` is an error, an exact value on a time field a constant, the fields after an aggregation's first are not highlighted, and the text after the first error highlights only its strings, brackets and operators. Groups, `NOT`s and `FOREACH`s nest 200 levels in the tree, as in the checks (it was 512). The diagnostics do not change.
+
+#### `opentide-lsp`
+
+- **A completion, hover or signature help sent as a workspace pull begins is answered first.** A pull that finds a message already waiting stands aside before it reads the disk or checks a file; before, it yielded only after running 20 ms, by which time a pull at 5,000 rules was nearly done, so the completion waited for all of it ([#2502](https://github.com/opentidehq/opentide/issues/2502)).
+- **A `workspace/diagnostic` pull of an unchanged workspace visits no file.** At 5,000 rules the server kept each closed file's report but still walked every file to find out nothing changed, after a keystroke too; it now keeps the whole report with what it was made from, and a pull after an edit of an open document answers `unchanged` for the others without visiting them. `cleared` no longer compares every result id as a path when the client spells the URIs as the server does ([#2502](https://github.com/opentidehq/opentide/issues/2502)).
 
 ### Fixed
 
@@ -161,11 +256,14 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a type Kusto does not know where a column or parameter declares one: `datatable(a:foo)[]`, `(a: Long) { … }`, `parse … with a:foo`. `find … project a:type` also takes `float`, `int16` and the unsigned types, as Kusto does, and `mv-expand … to typeof(t)` takes any name.
   - a `find` with an option or an `in (...)` list but no `where`, a `find` option Kusto does not know (`find foo=1`), a `datascope` after another option, and a `datascope` other than `all` or `hotcache`
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
+- **`arg_max(T, *)` leaves out the column an aliased `by` key renames** ([opentide#1892](https://github.com/opentidehq/opentide/issues/1892)). `summarize arg_max(Timestamp, *) by Dev = DeviceId` returns `Dev, Timestamp, DeviceName, ...` as Microsoft's KQL parser does, also for `by Dev = (DeviceId)` and `by Dev = tostring(DeviceId)`, not `Dev, Timestamp, DeviceId, ...`, so the Defender output checks no longer count `DeviceId` among the columns returned. A key computed from a column (`by Hour = bin(Timestamp, 1h)`) still leaves none out.
+- **A KQL `union` of many tables is analysed in linear time** ([#2402](https://github.com/opentidehq/opentide/issues/2402)). The table check read the union's options again for each leg, so 4,000 legs took twelve times as long as 1,000; it reads each union's options once. The diagnostics are unchanged.
 
 #### `opentide-spl`
 
 - **`analyze` no longer overflows the stack on a deeply grouped `tstats ... where`** ([opentide#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep aborted the process on a 1 MB stack, the browser (WASM) module's. It takes the 1,000 levels the parser accepts, and deeper nesting is one syntax error.
 - **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
+- **Checking an SPL search with a long run of macros no longer stalls** ([#2384](https://github.com/opentidehq/opentide/issues/2384)). A search made of many backtick macros with no space between them (`` `x``x``x`… ``) took seconds at 24 KB and grew with the square of the size, because each macro measured the rest of the text. Each macro now reads its own length.
 
 #### `opentide-workspace`
 
@@ -173,6 +271,9 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`Workspace::invalidate` reports a nested file that came, went or changed** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). A file below a family's folder (`Index::nested`) has no parse, so it was never in `Invalidation::changed`, and `identity_changed` stayed false: a host that keeps findings by file and checks only `changed` again (the language server) kept a stale `nested_object_file`, or never showed a new one. Such a file is now in `changed`, and `identity_changed` is set.
 - **`Workspace::invalidate` follows a file that became, stopped being or retargeted a symbolic link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). An edit of a file the index held took the in-place path even when the file had become a link, or now pointed elsewhere, so the workspace kept the old link record: a later change reported through the new target did not read the link again. Such a change now lists the folders again, which records the link, and sets `identity_changed`.
 - **`validate::sort_errors` puts errors in the order a run reports them** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)): by file, line, field path, object, code and message, for a host that merges the errors of two runs (the language server's kept findings and an open rule's shard finding).
+- **`Workspace::editor_lint` lists a linked file's findings once** ([opentide#2315](https://github.com/opentidehq/opentide/issues/2315)). Findings filed under a symbolic link are dropped when the file it names is linted too, and asked for a resolved file it prefers the file's own path over a link's.
+- **`Workspace::rule_shard_findings` finds a rule that a link stands for** ([opentide#2315](https://github.com/opentidehq/opentide/issues/2315)). When two paths name one file, the index holds the rule at the link, which was not matched against the file asked for. Known links are looked up, and no file is resolved.
+- **`validate` narrowed to a displaced rule file reports `exabeam_name_duplicate`** ([opentide#2317](https://github.com/opentidehq/opentide/issues/2317)). With two rule files of one UUID, a run narrowed to the first file found nothing, though a run over every object reports the clash there. The two runs now agree.
 
 #### `opentide-lsp`
 
@@ -182,6 +283,38 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **A workspace pull clears every closed file it no longer reports** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `workspace/diagnostic` sent an empty report for a file of `previousResultIds` it had no entry for only when the file was a deployment state shard. An object file deleted, renamed, or no longer an object (no UUID, YAML that does not load) kept the findings the client held. Any such closed file now gets the empty report.
 - **A watcher's event for a linked object file reads the file it links to, and the links to it** ([opentide#2266](https://github.com/opentidehq/opentide/issues/2266)). `DiskObjects::refresh_path` read the reported path alone, so a link under `objects/` to another object file, or that file, kept its old text and engine analysis (a closed file's entry in `workspace/diagnostic`) after a write through the other one. The entries that name one file are read again together, found by the target each link resolved to when it was read: an event costs one resolve of the reported path, not one per file. A chain of links (`a` to `b` to `c`) whose middle link is retargeted is read again from the reported file only.
 - **`workspace/didChangeWatchedFiles` for an open object file that now leads to another file is not ignored** ([opentide#2267](https://github.com/opentidehq/opentide/issues/2267)). The event was dropped for every open document, so a file replaced by a link, or a link pointed elsewhere, kept its old findings. A save is still dropped. Of two open documents that name one file, the workspace reads the buffer of the one whose path sorts first (byte-wise), under every name an open document gives the file. Folders replaced by links are not covered.
+- **`workspace_root` stops where `opentide validate` stops** ([opentide#2311](https://github.com/opentidehq/opentide/issues/2311)). It looked above `GIT_CEILING_DIRECTORIES` and above the git work tree that holds the file. It now stops at both, so `analyze` and a document outside every workspace folder get the command line's root.
+- **A client with no file watcher gets `visibility.toml` changes** ([opentide#2314](https://github.com/opentidehq/opentide/issues/2314)). Closed files kept the declared datasets of the last install, so `kql_table_not_declared` stayed missing. The server now installs them again when the file's text changes.
+- **`workspace/didChangeWatchedFiles` for an open file refreshes links to it** ([opentide#2315](https://github.com/opentidehq/opentide/issues/2315)). The event was dropped for open documents, so a symbolic link to the file, which reads the disk, kept its old findings. Links whose text changed or whose file is gone are read again.
+- **A client with no file watcher gets links that change** ([opentide#2316](https://github.com/opentidehq/opentide/issues/2316)). A file that stopped being a link, or a link pointed elsewhere, with the same text kept its old findings. A change of link now counts as a change of the file.
+- **`workspace/didChangeWatchedFiles` refreshes every link that leads to the file** ([opentide#2318](https://github.com/opentidehq/opentide/issues/2318)). Links to a link that was pointed elsewhere, and links whose target returns, are read again. Each event resolves the links again.
+- **No-watcher clients get changes made while the workspace loads** ([opentide#2320](https://github.com/opentidehq/opentide/issues/2320)). A file written or deleted just after start could stay unseen until the next change reported to the server. On first use the workspace reads again the configuration and each file that differs.
+- **`didChangeWatchedFiles` reads links to an open file again** ([opentide#2345](https://github.com/opentidehq/opentide/issues/2345)). A link whose file became a link, was deleted or came back is read again though its text did not change, and every open document that leads to the file the event is for is checked for the file it names now.
+- **No-watcher clients see links and nested files made while the workspace loads** ([opentide#2565](https://github.com/opentidehq/opentide/issues/2565)). The catch-up on first use compared only the text of each object file and the list of direct children: a file that became, stopped being or retargeted a symbolic link with the same text, or a file that came or went below a family's folder (`nested_object_file`), stayed unseen. It now compares the folders' links and nested files too.
+
+#### `opentide-exabeam`
+
+- **A deeply nested `FOREACH` is a parse error, no longer a crash** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). A `FOREACH` in the body of another nested without limit, so thousands of them (`FOREACH a [FOREACH a [ …`) overflowed the stack and aborted the process. Each `FOREACH` now counts as one level of nesting, as a group or a `NOT` does: past 200 levels the query reports `exabeam_parse_error`.
+
+#### `opentide-falco`
+
+- **Falco's tree refuses a quoted string with an escape libsinsp cannot read** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `'\"'`, `"\'"`, `"\("`, `"\x4"` and the like are errors in the tree, in a value, a list, a field's argument and a transformer's arguments, as `unescape_str` refuses them in libsinsp. The one place libsinsp accepts them stays accepted: a list whose only item is such a string, with the `)` right after it (`proc.name in ('a\q')`), which libsinsp reads as an empty list because it catches the failure of a list's first item. `tree_has_error` and the highlighting agree with the analysis on them.
+- **Falco's tree refuses a field's argument with a blank inside its brackets** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `evt.arg[ 0]`, `evt.arg[0 ]` and `getopt(...)[t ]` are errors in the tree as they are in libsinsp's parser: `[`, the argument and `]` must touch. The highlighting and `tree_has_error` no longer read them as a field with an argument, and a `[` with no argument recovers at the `[` instead of swallowing the rest of the condition: in `proc.name[ = bash` the `=` is highlighted as an operator and `bash` as a string.
+- **Falco's tree gives libsinsp's message and cursor where libsinsp refuses a condition** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). The parse follows libsinsp's parser to its first failure: its message, its cursor, its last token, its depth limit of 100 frames. A syntax error is reported from the one parse of the condition, as before word for word. The tree also refuses what libsinsp refuses after `or(...)` (`a or(b) and c`: libsinsp's `or` loop reads no `and` there), reads `in`, `intersects`, `pmatch` and `exists` glued to a dotted name or a number as libsinsp lexes them (`a.b inx.y`, `a.b in1`), stops at a vertical tab or a form feed where libsinsp does, and keeps backspaces in a bare string as libsinsp does: `tree_has_error` and the highlighting agree with the analysis there.
+- **Falco's tree reads a string operator's modifier as libsinsp does** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). A word after a value is a modifier only when it is `oneof`, `anyof` or `allof`, with a blank before and after it and a list or a list's name that is no `and`, `or` or `not` after that. Any other word (`proc.name = v alue`, `= anyof(a)`) is a stray token, so the highlighting and `tree_has_error` agree with libsinsp's parser on about 3,800 more texts of the corpus's neighbourhood.
+- **Falco's tree refuses a number operator's value that is not one number** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). After `<`, `<=`, `>` and `>=` the tree takes one number or a transformer, as libsinsp does: `test.num < +`, `<= 0aB00AB`, `< 5abc`, `< 1e5` and `< "5"` are errors in the highlighting and in `tree_has_error`.
+- **Falco's tree lexes the operator after a field as libsinsp does** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `exists` and the list operators `in`, `intersects` and `pmatch` are read as the start of the word that follows a field or a transformer (`existsand macro`, `a.a inv`, `inval(x.y)`), and `<` and `>` take a transformer that touches them (`<b64(x.y)`). With the other fixes of this series, the tree has an error on exactly the texts libsinsp's parser refuses, over the more than 550,000 texts of `tests/tree_verdicts.rs`.
+- **Falco's tree reads a `not` with nothing after it as a macro** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). As in libsinsp, `not` is the keyword only with a blank or a `(` right after it; `a and not` and `(a and not)` name a macro called `not`, so the highlighting and `tree_has_error` no longer report an error on them, and highlight the `not` as a macro. Likewise a condition that is only `and` or `or` is a macro's name, not a tuning's fragment: a fragment starts with `and` or `or` and a blank or a `(`.
+- **Falco's tree reads a word operator only with a blank after it** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `contains'x'`, `icontains'bla'`, `contains/bin` and a `contains` at the end of the text are errors in the highlighting and in `tree_has_error`, as libsinsp refuses them; `=x` still reads.
+- **Checking a Falco condition with an unterminated string no longer stalls** ([#2377](https://github.com/opentidehq/opentide/issues/2377)). A condition that opens a quote and fills the rest of the text with escaped quotes (`"\"\"\"…`) took about a second at 16 KB and over a minute at 1 MB, because every quote searched the rest of the text for its closing one. The text is now read once.
+
+#### `opentide-esql`
+
+- **Checking an ES|QL query with an unterminated string that ends in a backslash no longer stalls** ([#2381](https://github.com/opentidehq/opentide/issues/2381)). A query that opens a quote, fills the rest with escaped quotes (`"\"\"\"…`) and ends in a backslash took about two seconds at 16 KB and grew with the square of the size, because every quote searched the rest of the text for its closing one. The text is now read once.
+
+#### `opentide-yaral`
+
+- **Checking a YARA-L rule with a run of unclosed strings, regular expressions or comments no longer stalls** ([#2388](https://github.com/opentidehq/opentide/issues/2388)). A text such as `"\"\"\"…` or `/\/\/\…` with no closing quote or slash took about seven seconds at 32 KB and grew with the square of the size, because every opener searched the rest of the line for its close. Each is now read once.
 
 ## [1.1.0] - 2026-11-26
 
@@ -1385,7 +1518,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/opentidehq/opentide/releases/tag/v1.2.0
 [1.1.0]: https://github.com/opentidehq/opentide/releases/tag/v1.1.0
 [1.0.0]: https://github.com/opentidehq/opentide/releases/tag/v1.0.0
 [0.16.1]: https://github.com/opentidehq/language-server/compare/v0.16.0...v0.16.1

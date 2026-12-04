@@ -30,7 +30,8 @@ run-name: >-
 # - The nightly (schedule, and Run workflow with scope `nightly`): everything
 #   above, plus `nightly` (nightly.yml: macOS and Windows, SDK conformance,
 #   coverage, the benchmarks, the vendor-parser oracles, the fuzz targets,
-#   the Elastic sweep, the LSP clients) and the Windows CLI smoke on the
+#   the Elastic sweep, the LSP clients, the mutation testing of the night's
+#   new code) and the Windows CLI smoke on the
 #   release build's wheel. It never gates; a failure opens or updates one
 #   issue labelled `nightly-failure`. Python 3.11-3.15 and the full E2E set
 #   (`python-matrix`) run on release pull requests and the nightly.
@@ -1098,17 +1099,19 @@ jobs:
             --ignore=tests/test_docs/test_docs_commands_golden.py \
             --ignore=tests/test_docs/test_sdk_snippets.py
 
-  # The website sync guard. opentidehq/website syncs docs/ every hour ("Sync
-  # docs and deploy"); whether it takes a tree is decided by one command, its
+  # The website sync guard. opentidehq/website syncs docs/ and derives its
+  # crate list from crates/*/Cargo.toml every hour ("Sync docs and deploy");
+  # whether it takes a tree is decided by one command, its
   # `pnpm check:upstream` (scripts/check-upstream.mjs). This job runs that
-  # command on the website's main with this run's own docs/ at
-  # vendor/opentide (a git checkout: the site stamps its HEAD; not the branch
+  # command on the website's main with this run's whole tree at
+  # vendor/opentide (not sparse: what the site reads is checked, whatever it
+  # reads; a git checkout: the site stamps its HEAD; not the branch
   # the website's .gitmodules names, so the check means something on a base
   # branch the website does not sync yet) and the specifications' main, so a
   # tree the site would hold back fails the pull request that brings it. The
   # steps are the website AGENTS.md's ("Upstream checks"); the checks are
-  # listed there and nowhere here. When docs/ changes (`website` in
-  # scripts/ci/changes.py), on every push and the nightly.
+  # listed there and nowhere here. When docs/ or a crate's Cargo.toml changes
+  # (`website` in scripts/ci/changes.py), on every push and the nightly.
   website:
     name: Website docs sync
     needs: changes
@@ -1129,11 +1132,10 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Check out this tree's docs/ as vendor/opentide
+      - name: Check out this tree as vendor/opentide
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: website/vendor/opentide
-          sparse-checkout: docs
           persist-credentials: false
 
       - name: Check out opentidehq/specifications (main) as vendor/specifications
@@ -1923,7 +1925,8 @@ jobs:
   # Every nightly job that needs nothing from this run (nightly.yml): the
   # engine tests on macOS and Windows, SDK conformance on three OSes, the
   # Elastic sweep, lsp parity, the LSP clients, coverage, the budgeted
-  # benchmarks, the vendor-parser oracles and the fuzz targets.
+  # benchmarks, the vendor-parser oracles, the fuzz targets and the mutation
+  # testing of the night's new code.
   nightly:
     name: Nightly
     needs: changes
@@ -1932,6 +1935,9 @@ jobs:
       contents: read
       # bench.yml reads the base branch's last result (gh run list, download).
       actions: read
+      # nightly.yml's `mutants-report` files the night's new surviving mutants;
+      # every other job there holds read permissions only.
+      issues: write
     uses: ./.github/workflows/nightly.yml
     with:
       features: ${{ needs.changes.outputs.features }}

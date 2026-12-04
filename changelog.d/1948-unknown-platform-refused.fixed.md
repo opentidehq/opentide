@@ -1,1 +1,0 @@
-- **`opentide deploy` refuses a platform it does not know** ([#1948](https://github.com/opentidehq/opentide/issues/1948)). Such a platform's rules fail with `Cannot deploy to <platform>: unknown platform`. They used to be built as HarfangLab requests, so the platform's engine would have been sent HarfangLab rules.

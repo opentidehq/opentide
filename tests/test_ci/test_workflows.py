@@ -33,6 +33,9 @@ NIGHTLY = "needs.changes.outputs.mode == 'nightly'"
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
     ("ci.yml", "nightly-report"): {"issues"},
+    # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
+    ("ci.yml", "nightly"): {"issues"},
+    ("nightly.yml", "mutants-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -42,6 +45,9 @@ WRITES = {
     ("publish.yml", "pypi"): {"id-token"},
     ("publish.yml", "crates"): {"id-token"},
     ("publish.yml", "npm"): {"id-token"},
+    # Moves npm's `next` with trusted publishing (npm-dist-tags.yml).
+    ("publish.yml", "npm-dist-tags"): {"id-token"},
+    ("npm-dist-tags.yml", "next"): {"id-token"},
 }
 
 #: The Python oracle's byte-level comparisons run by hand only. `corpus
@@ -187,8 +193,8 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
     assert "maturin build --locked --profile dev" in native
 
 
-def test_the_website_guard_runs_the_websites_one_check_on_this_runs_docs() -> None:
-    """opentidehq/website syncs docs/ every hour and takes a tree only when its
+def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> None:
+    """opentidehq/website syncs docs/ and lists crates/ every hour, and takes a tree only when its
     `pnpm check:upstream` passes; `website` runs that command on this run's own
     tree (not the branch the website's .gitmodules names), so a tree the site
     would hold back fails the pull request. The checks are the website's
@@ -209,10 +215,12 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_docs() -> No
     assert checkouts["website"]["ref"] == "main"
     assert checkouts["website/vendor/specifications"]["repository"] == "opentidehq/specifications"
     assert checkouts["website/vendor/specifications"]["ref"] == "main"
-    # This run's tree, a git checkout of docs/: no other repository, no other ref.
+    # This run's whole tree, a git checkout: no other repository, no other ref,
+    # and not sparse. The site reads crates/*/Cargo.toml as well as docs/; a
+    # docs-only checkout let a crate change pass a guard the sync then failed.
     ours = checkouts["website/vendor/opentide"]
     assert "repository" not in ours and "ref" not in ours
-    assert ours["sparse-checkout"] == "docs"
+    assert "sparse-checkout" not in ours
     runs = [
         (str(step["run"]).strip(), step.get("working-directory"))
         for step in job["steps"]
@@ -283,7 +291,7 @@ def test_permissions_are_least_privilege_and_checkouts_keep_no_credentials(path:
             for job_id, job in workflow["jobs"].items()
             if (job.get("permissions") or {}).get("id-token") == "write"
         }
-        assert holders == {"attest", "pypi", "crates", "npm"}
+        assert holders == {"attest", "pypi", "crates", "npm", "npm-dist-tags"}
         assert top == {"contents": "read"}
     if path.name == "vocab-upstream.yml":
         return
@@ -368,6 +376,49 @@ def test_the_nightly_is_one_workflow() -> None:
     # is missed, so it waits for every nightly job and the gate.
     nightly = {job_id for job_id, job in jobs.items() if nightly_only(job)} - {"nightly-report"}
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
+
+
+def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
+    """Mutants cost runner-hours: never on a pull request or a push, sharded and time-boxed,
+    and survivors never fail the nightly (only a shard's own error does)."""
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+    for path in ALL:
+        if path.name != "nightly.yml":
+            assert "cargo mutants" not in path.read_text(encoding="utf-8"), path.name
+    plan, shards, report = jobs["mutants-plan"], jobs["mutants"], jobs["mutants-report"]
+    assert "nightly_mutants.py plan" in "\n".join(str(s.get("run", "")) for s in plan["steps"])
+    assert plan["permissions"] == {"contents": "read", "actions": "read"}
+    # Sharded by the plan, in parallel but leaving runners, each one time-boxed.
+    assert (
+        shards["strategy"]["matrix"]["shard"]
+        == "${{ fromJSON(needs.mutants-plan.outputs.shards) }}"
+    )
+    assert shards["strategy"]["fail-fast"] is False
+    assert shards["strategy"]["max-parallel"] <= 12
+    script = next(
+        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
+    )
+    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    assert (
+        "--in-diff mutants-plan/mutants.diff" in script and '--shard "${SHARD}/${SHARDS}"' in script
+    )
+    assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    assert shards["permissions"] == {"contents": "read"}
+    # Every job checks out the run's own commit, never a job output (CodeQL's cache poisoning).
+    for job in (plan, shards, report):
+        checkout = next(
+            s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        )
+        assert "ref" not in checkout["with"]
+    # The report runs whatever the shards did, files issues only on development's nights,
+    # and moves the base only from them.
+    assert report["if"] == "always() && needs.mutants-plan.result == 'success'"
+    assert report["needs"] == ["mutants-plan", "mutants"]
+    text = "\n".join(str(s.get("run", "")) for s in report["steps"])
+    assert '"${GITHUB_REF}" == "refs/heads/development"' in text and "--file-issues" in text
+    upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == "mutants-state")
+    assert upload["if"].startswith("github.ref == 'refs/heads/development'")
 
 
 def test_the_fuzz_matrix_holds_every_target() -> None:

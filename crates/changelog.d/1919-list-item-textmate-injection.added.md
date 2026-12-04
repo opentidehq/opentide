@@ -1,2 +1,0 @@
-#### `opentide-highlight`
-- **The Tide TextMate grammar colours the query inside a list item** ([opentide#1919](https://github.com/opentidehq/opentide/issues/1919)). Exabeam's `sequences[].query` and Datadog's `queries[].query` are embedded regions of their own language, as a block scalar or an inline value, with the item's other keys left as YAML. `EMBEDDED_LIST_QUERIES` names each list, so one table serves every platform; `package-contributions.json` maps `meta.embedded.block.exabeam` and `meta.embedded.block.datadog` to their language ids.

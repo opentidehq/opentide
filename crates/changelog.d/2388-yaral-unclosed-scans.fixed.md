@@ -1,2 +1,0 @@
-#### `opentide-yaral`
-- **Checking a YARA-L rule with a run of unclosed strings, regular expressions or comments no longer stalls** ([#2388](https://github.com/opentidehq/opentide/issues/2388)). A text such as `"\"\"\"…` or `/\/\/\…` with no closing quote or slash took about seven seconds at 32 KB and grew with the square of the size, because every opener searched the rest of the line for its close. Each is now read once.
