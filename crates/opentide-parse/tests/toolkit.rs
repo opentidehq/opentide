@@ -382,11 +382,13 @@ fn a_node_can_be_preceded_again_after_an_abandon() {
     "#);
 }
 
+/// Preceding a node twice is a grammar's bug: never a panic, debug builds
+/// included. The second wrap is refused (a plain node opens instead) and
+/// counted; the tree stays one lossless root.
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "preceded twice")]
-fn preceding_a_node_twice_panics_in_debug_builds() {
-    let _ = parse_with("a", |p| {
+fn preceding_a_node_twice_is_counted_and_refused() {
+    let before = opentide_parse::repairs();
+    let (tree, errors) = parse_with("a", |p| {
         let root = p.start();
         let a = p.start();
         p.bump();
@@ -397,6 +399,15 @@ fn preceding_a_node_twice_panics_in_debug_builds() {
         outer.complete(p, PAIR);
         root.complete(p, ROOT);
     });
+    assert_eq!(opentide_parse::repairs(), before + 1);
+    assert!(errors.is_empty(), "{errors:?}");
+    insta::assert_snapshot!(tree, @r#"
+    ROOT@0..1
+      PAIR@0..1
+        GROUP@0..1
+          WORD@0..1 "a"
+        PAIR@1..1
+    "#);
 }
 
 /// A left-associative loop (`a b c …` as `((a b) c) …`, one `precede` per

@@ -60,6 +60,7 @@ mod green;
 mod input;
 mod memo;
 mod parser;
+mod record;
 mod token_set;
 mod tree;
 mod walk;

@@ -6,6 +6,13 @@ use crate::green::{node_view, plain_root, run, text, token_texts};
 use crate::input::offset;
 #[cfg(verus_keep_ghost)]
 use crate::input::{lexeme_count, lexeme_texts};
+#[cfg(verus_keep_ghost)]
+use crate::record::{self, START_CAP, certified, diff, heads_le, taken, target, walked};
+#[cfg(verus_keep_ghost)]
+use crate::record::{
+    lemma_cert_basics, lemma_cert_ptr, lemma_chain_gap, lemma_diff_before, lemma_heads_before,
+    lemma_heads_gap, lemma_replay_step,
+};
 use crate::{ErrorKind, Event, Input, TokenSet};
 use rowan::{GreenNode, SyntaxKind, TextRange, TextSize};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -105,9 +112,9 @@ pub(crate) fn build_with_limit(
     max_tree_depth: usize,
 ) -> Parse {
     let mut errors = Vec::new();
-    let (green, depth, repaired) = replay(input, events, &mut errors, max_tree_depth);
+    let (green, depth, repaired, _flattened) = replay(input, events, &mut errors, max_tree_depth);
     if repaired {
-        REPAIRS.fetch_add(1, Ordering::Relaxed);
+        note_repair();
     }
     Parse {
         green,
@@ -116,12 +123,21 @@ pub(crate) fn build_with_limit(
     }
 }
 
-/// How many trees [`build`] repaired.
+/// Counts one repair: events [`build`] had to mend, or a grammar's misuse
+/// of the [`Parser`](crate::Parser) that it neutralised.
+pub(crate) fn note_repair() {
+    REPAIRS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many repairs [`build`] and the [`Parser`](crate::Parser) made.
 static REPAIRS: AtomicUsize = AtomicUsize::new(0);
 
-/// How many trees [`build`] has repaired in this process: events that were
-/// not one balanced root, a grammar's bug. Zero in a correct engine; the
-/// grammar tests and the fuzz targets compare it before and after a parse.
+/// How many repairs this process has made: events [`build`] had to mend
+/// (not one balanced root), and markers a grammar misused that the
+/// [`Parser`](crate::Parser) neutralised (dropped open, closed out of order,
+/// preceded twice, too many open) or a parse that stalled. Each is a
+/// grammar's bug, never a panic: zero in a correct engine; the grammar
+/// tests and the fuzz targets compare it before and after a parse.
 #[must_use]
 pub fn repairs() -> usize {
     REPAIRS.load(Ordering::Relaxed)
@@ -305,6 +321,7 @@ impl<'s> Replay<'s> {
     fn new(input: &Input<'s>, max_tree_depth: usize) -> (r: Self)
         ensures
             r.inv(*input),
+            !r.flattened && r.depth == 0 && r.deepest == 0 && r.open_len() == 0,
             r.limit() == if max_tree_depth > 1 {
                 max_tree_depth
             } else {
@@ -345,6 +362,9 @@ impl<'s> Replay<'s> {
             final(self).inv(*input),
             final(self).limit() == old(self).limit(),
             final(self).open_len() == 1,
+            final(self).depth == 1,
+            final(self).deepest == old(self).deepest || final(self).deepest == 1,
+            final(self).flattened == old(self).flattened,
     {
         let error = input.error_kind();
         proof {
@@ -379,6 +399,21 @@ impl<'s> Replay<'s> {
         ensures
             final(self).inv(*input),
             final(self).limit() == old(self).limit(),
+            // Below the limit, nothing is flattened: the node opens (after
+            // the error node a second root takes).
+            !old(self).flattened && old(self).depth == old(self).open_len() && old(self).open_len()
+                + 1 < old(self).limit() ==> {
+                &&& !final(self).flattened
+                &&& final(self).depth == final(self).open_len()
+                &&& final(self).open_len() == old(self).open_len() + 1 + if old(self).open_len()
+                    == 0 && old(self).rooted {
+                    1nat
+                } else {
+                    0
+                }
+                &&& final(self).deepest == old(self).deepest || final(self).deepest
+                    == final(self).depth
+            },
     {
         if self.open.is_empty() && !self.rooted {
             self.rooted = true;
@@ -441,6 +476,9 @@ impl<'s> Replay<'s> {
             final(self).limit() == old(self).limit(),
             old(self).open_len() > 0 ==> final(self).open_len() + 1 == old(self).open_len(),
             final(self).rooted == old(self).rooted,
+            final(self).flattened == old(self).flattened,
+            final(self).deepest == old(self).deepest,
+            old(self).depth == old(self).open_len() ==> final(self).depth == final(self).open_len(),
     {
         let ghost before = self.open@;
         let Some(opened) = self.open.pop() else {
@@ -481,6 +519,13 @@ impl<'s> Replay<'s> {
         ensures
             final(self).inv(*input),
             final(self).limit() == old(self).limit(),
+            final(self).flattened == old(self).flattened,
+            old(self).open_len() > 0 ==> final(self).open_len() == old(self).open_len()
+                && final(self).depth == old(self).depth && final(self).deepest == old(
+                self,
+            ).deepest,
+            old(self).open_len() == 0 ==> final(self).open_len() == 1 && final(self).depth == 1 && (
+            final(self).deepest == old(self).deepest || final(self).deepest == 1),
     {
         if self.open.is_empty() {
             self.wrap(input);
@@ -498,14 +543,18 @@ impl<'s> Replay<'s> {
 
     /// The tree: nodes still open are closed (a repair), and with no root at
     /// all, an error node holds the source (a repair).
-    fn done(mut self, input: &Input<'s>) -> (r: (GreenNode, usize, bool))
+    fn done(mut self, input: &Input<'s>) -> (r: (GreenNode, usize, bool, bool))
         requires
             self.inv(*input),
         ensures
             text(node_view(r.0)) == source_text(*input),
             1 <= r.1 <= self.limit(),
+            r.1 == self.deepest || r.1 == 1,
+            r.3 == self.flattened,
     {
         let ghost limit = self.limit;
+        let ghost deepest = self.deepest;
+        let ghost flattened = self.flattened;
         if !self.rooted {
             self.wrap(input);
         }
@@ -517,6 +566,8 @@ impl<'s> Replay<'s> {
                 self.inv(*input),
                 self.limit() == limit,
                 self.rooted,
+                self.deepest == deepest || self.deepest == 1,
+                self.flattened == flattened,
             decreases self.open_len(),
         {
             self.finish(input);
@@ -536,19 +587,22 @@ impl<'s> Replay<'s> {
                 empty_node(input.error_kind())
             },
         };
-        (green, self.deepest, self.repaired)
+        (green, self.deepest, self.repaired, self.flattened)
     }
 }
 
 /// The replay: a tree of the whole source whatever the events (repaired
 /// when they are not one balanced root), at most `max_tree_depth` builder
-/// nodes deep ([`MAX_TREE_DEPTH`]), and whether it took a repair.
+/// nodes deep ([`MAX_TREE_DEPTH`]), whether it took a repair, and whether
+/// it flattened nodes past the limit. Events a parser's recorder hands out
+/// (`certified`) never reach the limit: nothing is flattened.
+#[expect(clippy::too_many_lines, reason = "one loop over the events, and its invariants")]
 fn replay(
     input: &Input<'_>,
     events: Vec<Event>,
     errors: &mut Vec<SyntaxError>,
     max_tree_depth: usize,
-) -> (r: (GreenNode, usize, bool))
+) -> (r: (GreenNode, usize, bool, bool))
     ensures
         text(node_view(r.0)) == source_text(*input),
         1 <= r.1 <= if max_tree_depth > 1 {
@@ -556,21 +610,54 @@ fn replay(
         } else {
             1
         },
+        (exists|eff: Seq<int>| certified(events@, eff, START_CAP as int)) && max_tree_depth
+            > START_CAP + 1 ==> r.1 <= START_CAP + 1 && !r.3,
 {
+    let ghost orig = events@;
+    let ghost cert = (exists|eff: Seq<int>| certified(orig, eff, START_CAP as int))
+        && max_tree_depth > START_CAP + 1;
+    let ghost eff = if cert {
+        choose|eff: Seq<int>| certified(orig, eff, START_CAP as int)
+    } else {
+        Seq::empty()
+    };
     let mut events = events;
     let mut state = Replay::new(input, max_tree_depth);
     let mut parents = Vec::new();
     let n = events.len();
+    proof {
+        if cert {
+            lemma_cert_basics(orig, eff, START_CAP as int);
+            lemma_diff_before(orig, eff, orig.len());
+            assert(events@ =~= taken(orig, eff, 0));
+        }
+    }
     for i in 0..n
         invariant
             n == events.len(),
+            n == orig.len(),
             state.inv(*input),
             state.limit() == if max_tree_depth > 1 {
                 max_tree_depth
             } else {
                 1
             },
+            cert ==> {
+                &&& certified(orig, eff, START_CAP as int)
+                &&& max_tree_depth > START_CAP + 1
+                &&& events@ == taken(orig, eff, i as int)
+                &&& !state.flattened
+                &&& state.depth == state.open_len()
+                &&& diff(orig, eff, i - 1) <= state.open_len() <= diff(orig, eff, i - 1) + 1
+                &&& state.deepest <= START_CAP + 1
+            },
     {
+        proof {
+            if cert {
+                lemma_cert_basics(orig, eff, START_CAP as int);
+                lemma_replay_step(orig, eff, START_CAP as int, i as int);
+            }
+        }
         match take(events.as_mut_slice(), i) {
             // A start with no forwarded parent opens one node:
             // `collect_parents` would find it alone.
@@ -578,7 +665,21 @@ fn replay(
                 state.start(input, kind, errors);
             },
             Event::Start { kind, forward_parent } => {
-                collect_parents(events.as_mut_slice(), i, kind, forward_parent, &mut parents);
+                proof {
+                    if cert {
+                        assert(orig[i as int] == Event::Start { kind, forward_parent });
+                    }
+                }
+                collect_parents(
+                    events.as_mut_slice(),
+                    i,
+                    kind,
+                    forward_parent,
+                    &mut parents,
+                    Ghost(orig),
+                    Ghost(eff),
+                    Ghost(cert),
+                );
                 // Outermost first.
                 let mut j = parents.len();
                 while j > 0
@@ -590,6 +691,21 @@ fn replay(
                             max_tree_depth
                         } else {
                             1
+                        },
+                        cert ==> {
+                            let plen = parents@.len() as int;
+                            &&& max_tree_depth > START_CAP + 1
+                            &&& diff(orig, eff, i as int) == diff(orig, eff, i - 1) + plen
+                            &&& 0 <= diff(orig, eff, i - 1)
+                            &&& diff(orig, eff, i as int) <= START_CAP
+                            &&& !state.flattened
+                            &&& state.depth == state.open_len()
+                            &&& diff(orig, eff, i - 1) + (plen - j) <= state.open_len() <= diff(
+                                orig,
+                                eff,
+                                i - 1,
+                            ) + (plen - j) + 1
+                            &&& state.deepest <= START_CAP + 1
                         },
                     decreases j,
                 {
@@ -622,37 +738,92 @@ fn replay(
 /// (`forward_parent` distances from event `i`), innermost first, in `parents`.
 ///
 /// Each forwarded start is taken (a tombstone takes its place), so the walk
-/// ends: every step takes a start, or is the last.
+/// ends: every step takes a start, or is the last. On certified events (as
+/// the replay holds them, `walked`), it takes exactly the starts that open
+/// at `i`.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the ghost arguments carry only the proof")
+)]
+#[expect(clippy::too_many_arguments, reason = "three of them are ghost, for the proof")]
 pub(crate) fn collect_parents(
     events: &mut [Event],
     i: usize,
     kind: SyntaxKind,
     forward_parent: Option<u32>,
     parents: &mut Vec<SyntaxKind>,
+    orig: Ghost<Seq<Event>>,
+    eff: Ghost<Seq<int>>,
+    cert: Ghost<bool>,
 )
+    requires
+        cert@ ==> {
+            &&& certified(orig@, eff@, START_CAP as int)
+            &&& eff@.len() == orig@.len()
+            &&& i < orig@.len()
+            &&& old(events)@ == walked(orig@, eff@, i as int, i as int)
+            &&& orig@[i as int] is Start
+            &&& eff@[i as int] == i
+            &&& record::fp(orig@[i as int]) == forward_parent
+        },
     ensures
         final(events)@.len() == old(events)@.len(),
         final(parents)@.len() >= 1,
         final(parents)@[0] == kind,
         forward_parent is None ==> final(events)@ == old(events)@ && final(parents)@.len() == 1,
+        cert@ ==> final(events)@ == walked(orig@, eff@, i as int, orig@.len() as int)
+            && final(parents)@.len() == heads_le(orig@, eff@, orig@.len(), i as int),
 {
+    let ghost ev = orig@;
+    let ghost ef = eff@;
+    let ghost n = ev.len() as int;
+    let ghost hi = i as int;
     parents.clear();
     parents.push(kind);
     let mut at = i;
     let mut fp = forward_parent;
-    while let Some(distance) = fp
+    let ghost mut h = i as int;
+    proof {
+        if cert@ {
+            lemma_cert_basics(ev, ef, START_CAP as int);
+            lemma_heads_before(ev, ef, START_CAP as int, hi);
+            assert(heads_le(ev, ef, (hi + 1) as nat, hi) == 1);
+        }
+    }
+    while fp.is_some()
         invariant
             events@.len() == old(events)@.len(),
             parents@.len() >= 1,
             parents@[0] == kind,
             forward_parent is None ==> fp is None && events@ == old(events)@ && parents@.len()
                 == 1,
+            cert@ ==> {
+                &&& certified(ev, ef, START_CAP as int)
+                &&& n == events@.len()
+                &&& hi <= h < n
+                &&& ev[h] is Start
+                &&& ef[h] == hi
+                &&& events@ == walked(ev, ef, hi, h)
+                &&& parents@.len() == heads_le(ev, ef, (h + 1) as nat, hi)
+                &&& forall|s: int|
+                    0 <= s < h && (#[trigger] ev[s]) is Start && ef[s] == hi ==> record::fp(ev[s]) is Some
+                        && target(ev, s) <= h
+                &&& fp is Some ==> at == h && fp == record::fp(ev[h])
+                &&& fp is None ==> record::fp(ev[h]) is None || ev[target(ev, h)] is Tombstone
+            },
         decreases starts(events@) + if fp is Some {
             1nat
         } else {
             0
         },
     {
+        let distance = fp.unwrap_or(0);
+        proof {
+            if cert@ {
+                lemma_cert_basics(ev, ef, START_CAP as int);
+                lemma_cert_ptr(ev, ef, START_CAP as int, h);
+            }
+        }
         fp = None;
         // Past the end (or past `usize::MAX`) there is no event to forward to.
         if let Some(to) = at.checked_add(distance as usize) {
@@ -666,10 +837,32 @@ pub(crate) fn collect_parents(
                 if let Event::Start { kind, forward_parent } = event {
                     parents.push(kind);
                     fp = forward_parent;
+                    proof {
+                        if cert@ {
+                            let t = at as int;
+                            assert forall|u: int| h < u < t implies !((#[trigger] ev[u]) is Start && ef[u] == hi) by {
+                                lemma_chain_gap(ev, ef, START_CAP as int, hi, h, t, u);
+                            }
+                            lemma_heads_gap(ev, ef, (h + 1) as nat, t as nat, hi);
+                            assert(events@ =~= walked(ev, ef, hi, t));
+                            h = t;
+                        }
+                    };
                 }
             }
         }
     }
+    proof {
+        if cert@ {
+            assert(fp is None);
+            lemma_cert_basics(ev, ef, START_CAP as int);
+            assert forall|u: int| h < u < n implies !((#[trigger] ev[u]) is Start && ef[u] == hi) by {
+                lemma_chain_gap(ev, ef, START_CAP as int, hi, h, n, u);
+            }
+            lemma_heads_gap(ev, ef, (h + 1) as nat, n as nat, hi);
+            assert(walked(ev, ef, hi, h) =~= walked(ev, ef, hi, n));
+        }
+    };
 }
 
 /// Emits the trivia at `next`.
@@ -888,7 +1081,7 @@ mod tests {
     /// them.
     fn repaired(input: &Input<'_>, events: Vec<Event>) -> (String, bool) {
         let mut errors = Vec::new();
-        let (green, _, repaired) = replay(input, events, &mut errors, MAX_TREE_DEPTH);
+        let (green, _, repaired, _) = replay(input, events, &mut errors, MAX_TREE_DEPTH);
         let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(green);
         (crate::debug_tree(&tree, |k| k.0), repaired)
     }
