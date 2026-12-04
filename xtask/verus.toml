@@ -43,4 +43,8 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
+  # `regexp`: `\xHH` is two hex digits, decoded.
+  "opentide-yara",
+  # `expr`: libsinsp's unescaping, and escaping it reads back.
+  "opentide-falco",
 ]
