@@ -23,7 +23,14 @@
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
 use std::cell::Cell;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
 /// The tokens of YARA-L; a word that is not reserved is [`Tok::Word`].
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,12 +279,565 @@ fn whitespace(lex: &mut logos::Lexer<'_, Tok>) {
     lex.bump(n);
 }
 
+verus! {
+
+// The scanners for a closing delimiter and their memo are proved with Verus
+// (#2639, `.agents/skills/verus/SKILL.md`), over the lexer's text as bytes:
+// each answers as the scan without the memo (`str_ref`, `rx_ref`, `blk_ref`),
+// for every memo its `memo_ok` holds of, and leaves a memo it holds of.
+// logos is modelled at the edge: the callbacks hand a kernel the text, the
+// offset after the opener and the memo, and bump by what it returns. The
+// delimiters, the backslash and the line feed are ASCII, which never occurs
+// inside a longer character, so a byte at a time reads what a character at a
+// time did (a backslash takes the whole next character: the bytes of a longer
+// one are never a delimiter, a line feed or a backslash).
+
+/// The scan of a string or a regular expression's body from `i`, with `d`
+/// the closing delimiter: `(true, the delimiter's index)`; a line feed or the
+/// end of the text stops it (`(false, where)`); a backslash takes the next
+/// character, but a line feed, which stops it there.
+pub open spec fn lp(b: Seq<u8>, d: u8, i: int) -> (bool, int)
+    decreases if 0 <= i < b.len() { b.len() - i + 1 } else { 0 },
+{
+    if i < 0 || i >= b.len() {
+        (false, b.len() as int)
+    } else if b[i] == d {
+        (true, i)
+    } else if b[i] == 0x0Au8 {
+        (false, i)
+    } else if b[i] == 0x5Cu8 {
+        if i + 1 >= b.len() {
+            (false, b.len() as int)
+        } else if b[i + 1] == 0x0Au8 {
+            (false, i + 1)
+        } else {
+            lp(b, d, i + 2)
+        }
+    } else {
+        lp(b, d, i + 1)
+    }
+}
+
+/// The string scan, with no memo, after an opening `"` at `m - 1`: where the
+/// string ends (after its closing quote), or where it stopped.
+pub open spec fn str_ref(b: Seq<u8>, m: int) -> (bool, int) {
+    let r = lp(b, 0x22u8, m);
+    if r.0 { (true, r.1 + 1) } else { r }
+}
+
+/// The regular expression scan, with no memo, after an opening `/` at
+/// `m - 1`: it does not start with `*`, `/` or a line feed.
+pub open spec fn rx_ref(b: Seq<u8>, m: int) -> (bool, int) {
+    if 0 <= m < b.len() && (b[m] == 0x2Au8 || b[m] == 0x2Fu8 || b[m] == 0x0Au8) {
+        (false, m)
+    } else {
+        let r = lp(b, 0x2Fu8, m);
+        if r.0 { (true, r.1 + 1) } else { r }
+    }
+}
+
+/// The index after the first `*/` at or after `j`.
+pub open spec fn star_slash(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j + 1 >= b.len() {
+        None
+    } else if b[j] == 0x2Au8 && b[j + 1] == 0x2Fu8 {
+        Some(j + 2)
+    } else {
+        star_slash(b, j + 1)
+    }
+}
+
+/// The block comment scan, with no memo, after `/*`: where it ends (after
+/// its `*/`), or the end of the text.
+pub open spec fn blk_ref(b: Seq<u8>, m: int) -> (bool, int) {
+    match star_slash(b, m) {
+        Some(e) => (true, e),
+        None => (false, b.len() as int),
+    }
+}
+
+/// Whether the memo `(from, stop)` covers a scan from `m`: `from` and `stop`
+/// are counts of bytes left to the end, and the scan starts within the last
+/// `from` bytes and before the stop (`stop` bytes from the end).
+pub open spec fn covered(len: int, m: int, from: usize, stop: usize) -> bool {
+    len - m <= from && len - m > stop
+}
+
+/// What the memo says of the text `b` for strings: every scan it covers, from
+/// after a `"`, finds no close. A quote byte the failed scan passed was an
+/// escaped one, after which it was in the state a fresh scan starts in.
+/// Lengths to the end, because the lexer restarts logos on the rest of the
+/// text after an error: the offset of a fresh lexer is not the source's.
+pub open spec fn memo_str(b: Seq<u8>, from: usize, stop: usize) -> bool {
+    forall|k: int|
+        1 <= k <= b.len() && covered(b.len() as int, k, from, stop) && #[trigger] b[k - 1]
+            == 0x22u8 ==> str_ref(b, k).0 == false
+}
+
+/// The same for regular expressions, from after a `/`.
+pub open spec fn memo_rx(b: Seq<u8>, from: usize, stop: usize) -> bool {
+    forall|k: int|
+        1 <= k <= b.len() && covered(b.len() as int, k, from, stop) && #[trigger] b[k - 1]
+            == 0x2Fu8 ==> rx_ref(b, k).0 == false
+}
+
+/// The same for block comments, from after any `/*`.
+pub open spec fn memo_blk(b: Seq<u8>, from: usize, stop: usize) -> bool {
+    forall|k: int|
+        0 <= k <= b.len() && #[trigger] covered(b.len() as int, k, from, stop) ==> blk_ref(
+            b,
+            k,
+        ).0 == false
+}
+
+/// A scan that stops at `s` from `m` and passes a `d` byte before `s` stops
+/// there from the byte after it: the byte was skipped by an escape (a visited
+/// one would have closed the scan), which lands on the next.
+proof fn lemma_stop_from(b: Seq<u8>, d: u8, m: int, k: int)
+    requires
+        0 <= m <= k,
+        1 <= k,
+        k <= b.len(),
+        b[k - 1] == d,
+        lp(b, d, m).0 == false,
+        k < lp(b, d, m).1,
+        d != 0x0Au8,
+        d != 0x5Cu8,
+    ensures
+        lp(b, d, k) == lp(b, d, m),
+    decreases k - m,
+{
+    if m < k {
+        assert(m < b.len());
+        if b[m] == 0x5Cu8 {
+            if m + 1 == k {
+                // `b[k - 1]` is this backslash, not the delimiter.
+                assert(false);
+            }
+            lemma_stop_from(b, d, m + 2, k);
+        } else {
+            lemma_stop_from(b, d, m + 1, k);
+        }
+    }
+}
+
+/// No `*/` from `j` is none from any later `k`.
+proof fn lemma_no_star_slash(b: Seq<u8>, j: int, k: int)
+    requires
+        0 <= j <= k,
+        star_slash(b, j) is None,
+    ensures
+        star_slash(b, k) is None,
+    decreases k - j,
+{
+    if j < k && j + 1 < b.len() {
+        lemma_no_star_slash(b, j + 1, k);
+    }
+}
+
+/// A failed string scan from `m`, stopped at `at`, leaves a true memo.
+proof fn lemma_memo_str(b: Seq<u8>, m: int, at: int)
+    requires
+        b.len() <= usize::MAX,
+        m <= at <= b.len(),
+        0 <= m <= b.len(),
+        str_ref(b, m) == (false, at),
+    ensures
+        memo_str(b, (b.len() - m) as usize, (b.len() - at) as usize),
+{
+    assert(lp(b, 0x22u8, m) == (false, at));
+    assert forall|k: int|
+        1 <= k <= b.len() && covered(
+            b.len() as int,
+            k,
+            (b.len() - m) as usize,
+            (b.len() - at) as usize,
+        ) && #[trigger] b[k - 1] == 0x22u8 implies str_ref(b, k).0 == false by {
+        lemma_stop_from(b, 0x22u8, m, k);
+    }
+}
+
+/// A failed regular expression scan from `m`, stopped at `at`, leaves a true
+/// memo.
+proof fn lemma_memo_rx(b: Seq<u8>, m: int, at: int)
+    requires
+        b.len() <= usize::MAX,
+        m <= at <= b.len(),
+        0 <= m <= b.len(),
+        rx_ref(b, m) == (false, at),
+    ensures
+        memo_rx(b, (b.len() - m) as usize, (b.len() - at) as usize),
+{
+    assert forall|k: int|
+        1 <= k <= b.len() && covered(
+            b.len() as int,
+            k,
+            (b.len() - m) as usize,
+            (b.len() - at) as usize,
+        ) && #[trigger] b[k - 1] == 0x2Fu8 implies rx_ref(b, k).0 == false by {
+        if 0 <= m < b.len() && (b[m] == 0x2Au8 || b[m] == 0x2Fu8 || b[m] == 0x0Au8) {
+            // It stopped where it started: no scan starts before the stop.
+        } else {
+            assert(lp(b, 0x2Fu8, m) == (false, at));
+            lemma_stop_from(b, 0x2Fu8, m, k);
+        }
+    }
+}
+
+/// A failed block comment scan from `m` leaves a true memo.
+proof fn lemma_memo_blk(b: Seq<u8>, m: int)
+    requires
+        b.len() <= usize::MAX,
+        0 <= m <= b.len(),
+        star_slash(b, m) is None,
+    ensures
+        memo_blk(b, (b.len() - m) as usize, 0),
+{
+    assert forall|k: int|
+        0 <= k <= b.len() && #[trigger] covered(b.len() as int, k, (b.len() - m) as usize, 0)
+            implies blk_ref(b, k).0 == false by {
+        lemma_no_star_slash(b, m, k);
+    }
+}
+
+/// What a scan answers: where the token ends (after its closing delimiter),
+/// how many bytes it read, and the memo after it.
+pub struct Scanned {
+    /// The index after the close, or none.
+    pub end: Option<usize>,
+    /// The bytes the scan read.
+    pub read: usize,
+    /// The memo's `from` after the scan.
+    pub from: usize,
+    /// The memo's `stop` after the scan.
+    pub stop: usize,
+}
+
+/// How a scan answers `r` the reference scan's `want`, through a memo
+/// `(from, stop)`, from `m` in a text of `len` bytes.
+pub open spec fn answers(
+    len: int,
+    m: int,
+    from: usize,
+    stop: usize,
+    r: Scanned,
+    want: (bool, int),
+) -> bool {
+    match r.end {
+        Some(e) => {
+            &&& want == (true, e as int)
+            &&& m < e <= len
+            &&& r.read == e - m
+            &&& r.from == from
+            &&& r.stop == stop
+            &&& !covered(len, m, from, stop)
+        },
+        None => {
+            &&& want.0 == false
+            &&& if covered(len, m, from, stop) {
+                r.read == 0 && r.from == from && r.stop == stop
+            } else {
+                m <= want.1 <= len && r.read == want.1 - m && r.from == len - m && r.stop == len
+                    - want.1
+            }
+        },
+    }
+}
+
+/// The scan that stopped at `at`, from `m`: nothing closed, and the memo is
+/// now where it started and where it stopped.
+fn failed(len: usize, m: usize, at: usize) -> (r: Scanned)
+    requires
+        m <= at <= len,
+    ensures
+        r.end is None,
+        r.read == at - m,
+        r.from == len - m,
+        r.stop == len - at,
+{
+    Scanned { end: None, read: at - m, from: len - m, stop: len - at }
+}
+
+/// The string scan after the opening `"` that ends at `m`, through the memo.
+/// Unclosed, it reads to where it stopped once and remembers where from and
+/// to: a scan from a quote inside that range reaches the same stop, and
+/// fails too. So `"\"\"\"…` without a closing quote, an error at each quote,
+/// is read once rather than once per quote.
+pub fn string_end(text: &str, m: usize, from: usize, stop: usize) -> (r: Scanned)
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == 0x22u8,
+        memo_str(text.spec_bytes(), from, stop),
+    ensures
+        memo_str(text.spec_bytes(), r.from, r.stop),
+        answers(text.spec_bytes().len() as int, m as int, from, stop, r, str_ref(text.spec_bytes(), m as int)),
+        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
+{
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= from && len - m > stop {
+        proof {
+            assert(b@[m as int - 1] == 0x22u8);
+        }
+        return Scanned { end: None, read: 0, from, stop };
+    }
+    let mut i = m;
+    while i < len
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            1 <= m,
+            memo_str(b@, from, stop),
+            !covered(len as int, m as int, from, stop),
+            lp(b@, 0x22u8, i as int) == lp(b@, 0x22u8, m as int),
+        decreases len - i,
+    {
+        let byte = b[i];
+        if byte == b'"' {
+            proof {
+                encode_utf8_valid_utf8(text@);
+                lemma_ascii_char(b@, i as int);
+                assert(lp(b@, 0x22u8, i as int) == (true, i as int));
+            }
+            return Scanned { end: Some(i + 1), read: i + 1 - m, from, stop };
+        }
+        if byte == b'\n' {
+            proof {
+                assert(lp(b@, 0x22u8, i as int) == (false, i as int));
+                lemma_memo_str(b@, m as int, i as int);
+            }
+            return failed(len, m, i);
+        }
+        if byte == b'\\' {
+            if i + 1 >= len {
+                proof {
+                    assert(lp(b@, 0x22u8, i as int) == (false, len as int));
+                    lemma_memo_str(b@, m as int, len as int);
+                }
+                return failed(len, m, len);
+            }
+            if b[i + 1] == b'\n' {
+                proof {
+                    assert(lp(b@, 0x22u8, i as int) == (false, i as int + 1));
+                    lemma_memo_str(b@, m as int, i as int + 1);
+                }
+                return failed(len, m, i + 1);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    proof {
+        assert(lp(b@, 0x22u8, i as int) == (false, len as int));
+        lemma_memo_str(b@, m as int, len as int);
+    }
+    failed(len, m, len)
+}
+
+/// The regular expression scan after the opening `/` that ends at `m`,
+/// through the memo: it does not start with `*`, `/` or a line feed, and runs
+/// to the first `/` that no `\` takes, never over a line.
+pub fn regex_end(text: &str, m: usize, from: usize, stop: usize) -> (r: Scanned)
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == 0x2Fu8,
+        memo_rx(text.spec_bytes(), from, stop),
+    ensures
+        memo_rx(text.spec_bytes(), r.from, r.stop),
+        answers(text.spec_bytes().len() as int, m as int, from, stop, r, rx_ref(text.spec_bytes(), m as int)),
+        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
+{
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= from && len - m > stop {
+        proof {
+            assert(b@[m as int - 1] == 0x2Fu8);
+        }
+        return Scanned { end: None, read: 0, from, stop };
+    }
+    if m < len && (b[m] == b'*' || b[m] == b'/' || b[m] == b'\n') {
+        proof {
+            assert(rx_ref(b@, m as int) == (false, m as int));
+            lemma_memo_rx(b@, m as int, m as int);
+        }
+        return failed(len, m, m);
+    }
+    let mut i = m;
+    while i < len
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            1 <= m,
+            memo_rx(b@, from, stop),
+            !covered(len as int, m as int, from, stop),
+            !(m < len && (b@[m as int] == 0x2Au8 || b@[m as int] == 0x2Fu8 || b@[m as int]
+                == 0x0Au8)),
+            lp(b@, 0x2Fu8, i as int) == lp(b@, 0x2Fu8, m as int),
+        decreases len - i,
+    {
+        let byte = b[i];
+        if byte == b'/' {
+            proof {
+                encode_utf8_valid_utf8(text@);
+                lemma_ascii_char(b@, i as int);
+                assert(lp(b@, 0x2Fu8, i as int) == (true, i as int));
+            }
+            return Scanned { end: Some(i + 1), read: i + 1 - m, from, stop };
+        }
+        if byte == b'\n' {
+            proof {
+                assert(lp(b@, 0x2Fu8, i as int) == (false, i as int));
+                lemma_memo_rx(b@, m as int, i as int);
+            }
+            return failed(len, m, i);
+        }
+        if byte == b'\\' {
+            if i + 1 >= len {
+                proof {
+                    assert(lp(b@, 0x2Fu8, i as int) == (false, len as int));
+                    lemma_memo_rx(b@, m as int, len as int);
+                }
+                return failed(len, m, len);
+            }
+            if b[i + 1] == b'\n' {
+                proof {
+                    assert(lp(b@, 0x2Fu8, i as int) == (false, i as int + 1));
+                    lemma_memo_rx(b@, m as int, i as int + 1);
+                }
+                return failed(len, m, i + 1);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    proof {
+        assert(lp(b@, 0x2Fu8, i as int) == (false, len as int));
+        lemma_memo_rx(b@, m as int, len as int);
+    }
+    failed(len, m, len)
+}
+
+/// The block comment scan after the `/*` that ends at `m`, through the memo:
+/// it ends at the first `*/`. A scan that found none finds none from a later
+/// opener inside the range it read.
+pub fn block_end(text: &str, m: usize, from: usize, stop: usize) -> (r: Scanned)
+    requires
+        m <= text.spec_bytes().len(),
+        memo_blk(text.spec_bytes(), from, stop),
+    ensures
+        memo_blk(text.spec_bytes(), r.from, r.stop),
+        answers(text.spec_bytes().len() as int, m as int, from, stop, r, blk_ref(text.spec_bytes(), m as int)),
+        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
+{
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= from && len - m > stop {
+        proof {
+            assert(covered(len as int, m as int, from, stop));
+        }
+        return Scanned { end: None, read: 0, from, stop };
+    }
+    let mut i = m;
+    while len - i > 1
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            memo_blk(b@, from, stop),
+            !covered(len as int, m as int, from, stop),
+            star_slash(b@, i as int) == star_slash(b@, m as int),
+        decreases len - i,
+    {
+        if b[i] == b'*' && b[i + 1] == b'/' {
+            proof {
+                encode_utf8_valid_utf8(text@);
+                lemma_ascii_char(b@, i as int + 1);
+            }
+            return Scanned { end: Some(i + 2), read: i + 2 - m, from, stop };
+        }
+        i += 1;
+    }
+    proof {
+        lemma_memo_blk(b@, m as int);
+    }
+    // The memo's stop is `0` (the end), where it read to.
+    Scanned { end: None, read: len - m, from: len - m, stop: 0 }
+}
+
+/// The bytes the scans read (#1231), against where the lexer is. `pos` is
+/// where it is, and `top`, where the memo's last failed scan stopped (none
+/// from nothing): every scan the memo does not cover starts at or after `top`
+/// (the lexer moves on, and the memo covers the bytes before it), so each byte
+/// is read by one failed scan, or by the scan that closes a token and the
+/// lexer then moves over.
+pub open spec fn wf(reads: int, from: usize, stop: usize, pos: int, len: int) -> bool {
+    &&& 0 <= pos <= len
+    &&& from == 0 || (len - pos <= from <= len && stop <= from)
+    &&& reads <= if from == 0 || pos >= len - stop { pos } else { len - stop }
+}
+
+/// A scan keeps `wf` (the lexer moves on to the end of the token it took, or
+/// past the opener it did not), as `answers` says: over a whole lex the scans
+/// read at most as many bytes as the text has.
+proof fn lemma_reads_step(
+    reads: int,
+    from: usize,
+    stop: usize,
+    pos: int,
+    len: int,
+    r: Scanned,
+    want: (bool, int),
+    pos_after: int,
+)
+    requires
+        wf(reads, from, stop, pos, len),
+        0 <= pos < len,
+        answers(len, pos + 1, from, stop, r, want),
+        pos_after == match r.end {
+            Some(e) => e as int,
+            None => pos + 1,
+        },
+    ensures
+        wf(reads + r.read, r.from, r.stop, pos_after, len),
+{
+}
+
+/// The lexer moving on, past bytes no scan of this scanner starts in
+/// (another token, or another scanner's), keeps `wf`: each scanner keeps its
+/// own memo, so a lex reads at most three bytes per byte of its text.
+proof fn lemma_reads_move(reads: int, from: usize, stop: usize, pos: int, pos_after: int, len: int)
+    requires
+        wf(reads, from, stop, pos, len),
+        pos <= pos_after <= len,
+    ensures
+        wf(reads, from, stop, pos_after, len),
+{
+}
+
+/// At the end of the text one scanner's reads are at most one per byte.
+proof fn lemma_reads_total(reads: int, from: usize, stop: usize, len: int)
+    requires
+        wf(reads, from, stop, len, len),
+    ensures
+        reads <= len,
+{
+}
+
+} // verus!
+
 thread_local! {
-    /// Per scanner ([`Scan`]), the last scan that found no close, as
-    /// `(remaining, stop)`: the bytes left after its opener, and the bytes
-    /// left where it stopped (`0` at the end of the text). Lengths to the
-    /// end, because the lexer restarts logos on the rest of the text after an
-    /// error: the offset of a fresh lexer is not the source's.
+    /// Per scanner ([`Kind`]), the last scan that found no close, as
+    /// `(from, stop)`: the kernels' memo (`memo_str`, `memo_rx`, `memo_blk`),
+    /// the bytes left after its opener, and the bytes left where it stopped
+    /// (`0` at the end of the text). Lengths to the end, because the lexer
+    /// restarts logos on the rest of the text after an error: the offset of a
+    /// fresh lexer is not the source's.
     static UNCLOSED: Cell<[(usize, usize); 3]> = const { Cell::new([(0, 0); 3]) };
     /// The bytes the scanners read on this thread (a work count for tests).
     #[cfg(test)]
@@ -289,14 +849,17 @@ thread_local! {
 
 /// The scanners that find no close.
 #[derive(Clone, Copy)]
-enum Scan {
+enum Kind {
     String = 0,
     Regex = 1,
     BlockComment = 2,
 }
 
-/// Runs `scan` on `rest`, the text after an opener, which returns the length
-/// of the rest of the token, or where it stopped (a byte index in `rest`).
+/// Runs the verified kernel `scan` of `kind` on the lexer's text, `after` its
+/// opener, on the memo of this thread, and gives the length of the rest of the
+/// token (its closing delimiter included), or none. logos is the edge: it
+/// gives the text and where the opener ended, and moves on by what the caller
+/// bumps.
 ///
 /// A scan that found no close would find none from a later opener inside the
 /// range it read: a close is decided by the escapes before it, and an opener
@@ -305,60 +868,29 @@ enum Scan {
 /// or the end. So a failure is remembered, and `"\"\"\"…` without a closing quote,
 /// an error at each quote, is read once rather than once per quote.
 fn remembered(
-    kind: Scan,
-    rest: &str,
-    scan: impl FnOnce(&str) -> Result<usize, usize>,
+    kind: Kind,
+    lex: &logos::Lexer<'_, Tok>,
+    scan: fn(&str, usize, usize, usize) -> Scanned,
 ) -> Option<usize> {
+    let text = lex.source();
+    let after = text.len() - lex.remainder().len();
     let slot = kind as usize;
-    let (from, stop) = UNCLOSED.with(Cell::get)[slot];
+    let mut all = UNCLOSED.with(Cell::get);
     #[cfg(test)]
     let remember = REMEMBER.with(Cell::get);
     #[cfg(not(test))]
     let remember = true;
-    if remember && rest.len() <= from && rest.len() > stop {
-        return None;
-    }
-    match scan(rest) {
-        Ok(n) => {
-            #[cfg(test)]
-            SCANNED.with(|c| c.set(c.get() + n));
-            Some(n)
-        }
-        Err(at) => {
-            #[cfg(test)]
-            SCANNED.with(|c| c.set(c.get() + at));
-            UNCLOSED.with(|u| {
-                let mut all = u.get();
-                all[slot] = (rest.len(), rest.len() - at.min(rest.len()));
-                u.set(all);
-            });
-            None
-        }
-    }
-}
-
-/// Past the `"`: the length of the string's rest, closing quote included, or
-/// where the scan stopped. A string ends at its quote, never at a newline;
-/// `\` takes the next character (a newline excepted).
-fn string_rest(rest: &str) -> Result<usize, usize> {
-    let mut chars = rest.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => return Ok(i + 1),
-            '\n' => return Err(i),
-            '\\' => match chars.next() {
-                Some((j, '\n')) => return Err(j),
-                None => return Err(rest.len()),
-                Some(_) => {}
-            },
-            _ => {}
-        }
-    }
-    Err(rest.len())
+    let (from, stop) = if remember { all[slot] } else { (0, 0) };
+    let found = scan(text, after, from, stop);
+    #[cfg(test)]
+    SCANNED.with(|c| c.set(c.get() + found.read));
+    all[slot] = (found.from, found.stop);
+    UNCLOSED.with(|u| u.set(all));
+    found.end.map(|end| end - after)
 }
 
 fn string(lex: &mut logos::Lexer<'_, Tok>) -> bool {
-    remembered(Scan::String, lex.remainder(), string_rest)
+    remembered(Kind::String, lex, string_end)
         .map(|n| lex.bump(n))
         .is_some()
 }
@@ -375,51 +907,16 @@ fn line_comment(lex: &mut logos::Lexer<'_, Tok>) {
 
 /// `/* ... */`, not nested: it ends at the first `*/`.
 fn block_comment(lex: &mut logos::Lexer<'_, Tok>) -> bool {
-    remembered(Scan::BlockComment, lex.remainder(), |rest| {
-        rest.find("*/").map(|i| i + 2).ok_or(rest.len())
-    })
-    .map(|n| lex.bump(n))
-    .is_some()
-}
-
-/// Past a `/`: the length of the regular expression's rest (its closing `/`
-/// included), when one starts here, or where the scan stopped. It does not
-/// start with `*`, `/`, `\` followed by a newline, or a newline, and runs to
-/// the first `/` that no `\` takes, never over a line.
-fn regex_rest(rest: &str) -> Result<usize, usize> {
-    let mut chars = rest.char_indices();
-    let Some((_, first)) = chars.next() else {
-        return Err(0);
-    };
-    match first {
-        '*' | '/' | '\n' => return Err(0),
-        '\\' => match chars.next() {
-            Some((j, '\n')) => return Err(j),
-            None => return Err(rest.len()),
-            Some(_) => {}
-        },
-        _ => {}
-    }
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '/' => return Ok(i + 1),
-            '\n' => return Err(i),
-            '\\' => match chars.next() {
-                Some((j, '\n')) => return Err(j),
-                None => return Err(rest.len()),
-                Some(_) => {}
-            },
-            _ => {}
-        }
-    }
-    Err(rest.len())
+    remembered(Kind::BlockComment, lex, block_end)
+        .map(|n| lex.bump(n))
+        .is_some()
 }
 
 fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
     if lex.extras.continues() {
         return Slash::Divide;
     }
-    match remembered(Scan::Regex, lex.remainder(), regex_rest) {
+    match remembered(Kind::Regex, lex, regex_end) {
         Some(n) => {
             lex.bump(n);
             Slash::Regex

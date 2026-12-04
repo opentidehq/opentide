@@ -8,7 +8,14 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
 use std::cell::Cell;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
 /// The transformers libsinsp lexes together with their `(`.
 const TRANSFORMERS: [&str; 9] = [
@@ -72,11 +79,276 @@ fn word(lex: &mut logos::Lexer<'_, Token>) {
     }
 }
 
+verus! {
+
+// The quote scan and its memo are proved with Verus (#2639,
+// `.agents/skills/verus/SKILL.md`), over the lexer's text as bytes: the scan
+// with the memo returns the closing quote the scan without it finds
+// (`first_close`), for every memo `memo_ok` holds of, and leaves a memo it
+// holds of. logos is modelled at the edge: the callback below hands the
+// kernel the text, the offset after the opening quote and the memo, and bumps
+// by what it returns. The delimiters are ASCII, which never occurs inside a
+// longer character, so a byte at a time reads what a character at a time did.
+
+/// Whether the delimiter at `i` closes a string: no backslash comes right
+/// before it (libsinsp's `prev`, which starts as the delimiter, so `""` is a
+/// string and `"\"` is not).
+pub open spec fn closes(b: Seq<u8>, d: u8, i: int) -> bool {
+    b[i] == d && (i == 0 || b[i - 1] != 0x5Cu8)
+}
+
+/// The first delimiter at or after `j` that closes a string: the reference
+/// scan, with no memo.
+pub open spec fn first_close(b: Seq<u8>, d: u8, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        None
+    } else if closes(b, d, j) {
+        Some(j)
+    } else {
+        first_close(b, d, j + 1)
+    }
+}
+
+/// A scan that finds no closing delimiter from `j` finds none from a later
+/// start either: `closes` depends on the text alone.
+proof fn lemma_none_from(b: Seq<u8>, d: u8, j: int, k: int)
+    requires
+        0 <= j <= k,
+        first_close(b, d, j) is None,
+    ensures
+        first_close(b, d, k) is None,
+    decreases k - j,
+{
+    if j < k && j < b.len() {
+        lemma_none_from(b, d, j + 1, k);
+    }
+}
+
+/// What the memo says of the text `b`: `left` is a count of bytes left to the
+/// end, and every scan that starts after a `d` within the last `left` bytes
+/// finds no closing delimiter. A scan starts right after a `d`, which is no
+/// backslash, so it reads what the failed scan read from there. Lengths to
+/// the end, because opentide-parse restarts logos on the rest of the text
+/// after an error: the offset of a fresh lexer is not the source's.
+pub open spec fn memo_ok(b: Seq<u8>, d: u8, left: usize) -> bool {
+    forall|k: int|
+        1 <= k <= b.len() && b.len() - k <= left && #[trigger] b[k - 1] == d ==> first_close(
+            b,
+            d,
+            k,
+        ) is None
+}
+
+/// A fresh lexer restarts on the text after an error: the memo's facts are
+/// true of the text from `base` on as they were of the whole.
+proof fn lemma_memo_restart(b: Seq<u8>, d: u8, left: usize, base: int)
+    requires
+        0 <= base <= b.len(),
+        memo_ok(b, d, left),
+    ensures
+        memo_ok(b.subrange(base, b.len() as int), d, left),
+{
+    let t = b.subrange(base, b.len() as int);
+    assert forall|k: int|
+        1 <= k <= t.len() && t.len() - k <= left && #[trigger] t[k - 1] == d implies first_close(
+        t,
+        d,
+        k,
+    ) is None by {
+        assert(t[k - 1] == b[base + k - 1]);
+        lemma_restart_close(b, d, base, k);
+    }
+}
+
+/// From `k` (at least 1) the scan reads the same bytes in the text from `base`
+/// on as in the whole.
+proof fn lemma_restart_close(b: Seq<u8>, d: u8, base: int, k: int)
+    requires
+        0 <= base <= b.len(),
+        1 <= k <= b.len() - base,
+    ensures
+        first_close(b.subrange(base, b.len() as int), d, k) == match first_close(b, d, base + k) {
+            Some(e) => Some(e - base),
+            None => None,
+        },
+    decreases b.len() - base - k,
+{
+    let t = b.subrange(base, b.len() as int);
+    if k < t.len() {
+        assert(t[k] == b[base + k]);
+        assert(t[k - 1] == b[base + k - 1]);
+        if !closes(t, d, k) {
+            lemma_restart_close(b, d, base, k + 1);
+        }
+    }
+}
+
+/// What a scan answers: where the string ends (after its closing delimiter),
+/// how many bytes it read, and the memo after it.
+pub struct Scan {
+    /// The index after the closing delimiter, or none.
+    pub end: Option<usize>,
+    /// The bytes the scan read.
+    pub read: usize,
+    /// The memo after the scan.
+    pub left: usize,
+}
+
+/// The scan of the string whose body starts at `m`, after its opening `d` (a
+/// quote), in the lexer's text, through the memo `left`. Unclosed, it reads to
+/// the end once and remembers where from; a scan from a delimiter inside that
+/// range sees the same bytes with the same `prev`, and fails too. So
+/// `"\"\"\"…` without a closing quote, an error at each quote, is read once
+/// rather than once per quote.
+pub fn quote_end(text: &str, m: usize, d: u8, left: usize) -> (r: Scan)
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == d,
+        d == 0x22u8 || d == 0x27u8,
+        memo_ok(text.spec_bytes(), d, left),
+    ensures
+        memo_ok(text.spec_bytes(), d, r.left),
+        r.end matches Some(e) ==> first_close(text.spec_bytes(), d, m as int) == Some(e as int - 1)
+            && m < e <= text.spec_bytes().len() && is_char_boundary(text.spec_bytes(), e as int)
+            && r.read == e - m,
+        r.end is None ==> first_close(text.spec_bytes(), d, m as int) is None,
+        // A scan that reads is the first of its memo: from nothing it remembers
+        // where it started, and one the memo covers reads nothing.
+        r.end is None ==> if text.spec_bytes().len() - m <= left {
+            r.read == 0 && r.left == left
+        } else {
+            r.read == text.spec_bytes().len() - m && r.left == text.spec_bytes().len() - m
+        },
+        r.end is Some ==> r.left == left,
+{
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= left {
+        proof {
+            // The memo's fact at `m`.
+            assert(b@[m as int - 1] == d);
+        }
+        return Scan { end: None, read: 0, left };
+    }
+    let mut i = m;
+    while i < len
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            d == 0x22u8 || d == 0x27u8,
+            memo_ok(b@, d, left),
+            1 <= m,
+            b@[m as int - 1] == d,
+            first_close(b@, d, i as int) == first_close(b@, d, m as int),
+            i > m ==> !closes(b@, d, i as int - 1),
+        decreases len - i,
+    {
+        // `b[i - 1]` is the byte before: `prev`, which is the delimiter at `m`.
+        if b[i] == d && b[i - 1] != b'\\' {
+            proof {
+                encode_utf8_valid_utf8(text@);
+                assert(b@[i as int] == d);
+                assert(b@[i as int] < 0x80u8);
+                lemma_ascii_char(b@, i as int);
+            }
+            return Scan { end: Some(i + 1), read: i + 1 - m, left };
+        }
+        i += 1;
+    }
+    proof {
+        lemma_none_from(b@, d, m as int, m as int);
+        assert forall|k: int|
+            1 <= k <= b@.len() && b@.len() - k <= (len - m) as usize && #[trigger] b@[k - 1]
+                == d implies first_close(b@, d, k) is None by {
+            lemma_none_from(b@, d, m as int, k);
+        }
+    }
+    Scan { end: None, read: len - m, left: len - m }
+}
+
+/// The memo's potential and the reads it pays for (#1231). `left0 + left1`
+/// is what the two delimiters' memos hold; `pos` is where the lexer is.
+/// Every memo is zero or reaches the end from `pos` on (`wf`), so a scan
+/// that reads from the end of an unclosed string is the first of its
+/// delimiter: every read is paid by a byte the lexer moves over or by the
+/// memo it writes.
+pub open spec fn wf(reads: int, left0: usize, left1: usize, pos: int, len: int) -> bool {
+    &&& 0 <= pos <= len
+    &&& left0 == 0 || len - pos <= left0 <= len
+    &&& left1 == 0 || len - pos <= left1 <= len
+    &&& reads <= pos + left0 + left1
+}
+
+/// A scan keeps `wf` (the lexer moves to the end of the string it took, or
+/// past the quote it did not): all the reads of a lex are at most three
+/// times the text's length, and the first count of the final state is it.
+proof fn lemma_reads_step(
+    reads: int,
+    left0: usize,
+    left1: usize,
+    pos: int,
+    len: int,
+    slot: int,
+    r_end: Option<int>,
+    read: int,
+    left_after: usize,
+    pos_after: int,
+)
+    requires
+        wf(reads, left0, left1, pos, len),
+        0 <= pos < len,
+        slot == 0 || slot == 1,
+        // The scan's answer, as `quote_end` gives it, for `m == pos + 1`.
+        match r_end {
+            Some(e) => read == e - (pos + 1) && pos + 1 < e <= len && pos_after == e,
+            None => (if len - (pos + 1) <= (if slot == 0 { left0 } else { left1 }) {
+                read == 0 && left_after == (if slot == 0 { left0 } else { left1 })
+            } else {
+                read == len - (pos + 1) && left_after == len - (pos + 1)
+            }) && pos_after == pos + 1,
+        },
+        r_end is Some ==> left_after == (if slot == 0 { left0 } else { left1 }),
+    ensures
+        wf(
+            reads + read,
+            if slot == 0 { left_after } else { left0 },
+            if slot == 1 { left_after } else { left1 },
+            pos_after,
+            len,
+        ),
+{
+}
+
+/// The lexer moving on, past bytes where no quote opens, keeps `wf`.
+proof fn lemma_reads_move(reads: int, left0: usize, left1: usize, pos: int, pos_after: int, len: int)
+    requires
+        wf(reads, left0, left1, pos, len),
+        pos <= pos_after <= len,
+    ensures
+        wf(reads, left0, left1, pos_after, len),
+{
+}
+
+/// At the end of the text the reads are at most three per byte.
+proof fn lemma_reads_total(reads: int, left0: usize, left1: usize, len: int)
+    requires
+        wf(reads, left0, left1, len, len),
+    ensures
+        reads <= 3 * len,
+{
+}
+
+} // verus!
+
 thread_local! {
     /// Per delimiter (`"`, `'`), the bytes left after the opening quote of the
-    /// last scan that found no closing quote. Lengths to the end, because
-    /// opentide-parse restarts logos on the rest of the text after an error:
-    /// the offset of a fresh lexer is not the source's.
+    /// last scan that found no closing quote: the kernel's memo (`quote_end`,
+    /// `memo_ok`). Lengths to the end, because opentide-parse restarts logos
+    /// on the rest of the text after an error: the offset of a fresh lexer is
+    /// not the source's.
     static UNCLOSED: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     /// The bytes [`quoted`] read on this thread: [`quoted_bytes_scanned`].
     static SCANNED: Cell<usize> = const { Cell::new(0) };
@@ -90,78 +362,68 @@ pub(crate) fn quoted_bytes_scanned() -> usize {
     SCANNED.with(Cell::get)
 }
 
-/// The rest of a quoted string after its opening `delimiter`: a delimiter
-/// closes it unless a backslash comes right before it (libsinsp's `prev`,
-/// which starts as a backslash, so `""` is a string and `"\"` is not).
-/// Scanned by a loop for the reason of [`word`]. Unclosed, the quote alone is
-/// an error.
-///
-/// Whether a delimiter closes depends on the byte before it alone, and a
-/// scan starts right after a delimiter, which is no backslash: a scan from a
-/// delimiter inside a failed scan's range sees the same bytes with the same
-/// `prev`, and fails too. So a failure is remembered, and `"\"\"\"…`
-/// without a closing quote, an error at each quote, is read once rather than
-/// once per quote.
+/// The rest of a quoted string after its opening `delimiter`: the verified
+/// kernel `quote_end` over the lexer's text, on the memo of this thread. logos
+/// is the edge: it gives the text and where the opening quote ended, and moves
+/// on by what this bumps. Unclosed, the quote alone is an error.
 fn quoted(lex: &mut logos::Lexer<'_, Token>, delimiter: u8) -> bool {
-    let rest = lex.remainder().as_bytes();
+    let text = lex.source();
+    let after = text.len() - lex.remainder().len();
     let slot = usize::from(delimiter == b'\'');
-    if rest.len() <= UNCLOSED.with(Cell::get)[slot] {
-        return false;
-    }
-    let mut prev = delimiter;
-    for (i, &b) in rest.iter().enumerate() {
-        if b == delimiter && prev != b'\\' {
-            SCANNED.with(|n| n.set(n.get() + i + 1));
-            lex.bump(i + 1);
-            return true;
+    let mut all = UNCLOSED.with(Cell::get);
+    let scan = quote_end(text, after, delimiter, all[slot]);
+    all[slot] = scan.left;
+    UNCLOSED.with(|u| u.set(all));
+    SCANNED.with(|n| n.set(n.get() + scan.read));
+    match scan.end {
+        Some(end) => {
+            lex.bump(end - after);
+            true
         }
-        prev = b;
+        None => false,
     }
-    SCANNED.with(|n| n.set(n.get() + rest.len()));
-    UNCLOSED.with(|u| {
-        let mut all = u.get();
-        all[slot] = rest.len();
-        u.set(all);
-    });
-    false
 }
 
 /// Lexes `source`.
 pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     UNCLOSED.with(|u| u.set([0; 2]));
-    split_glued_transformers(
-        source,
-        opentide_parse::lex::<Token>(source, |token, text| {
-            match token {
-                Ok(Token::Whitespace) => K::Whitespace,
-                Ok(Token::QuotedString) => K::QuotedString,
-                Ok(Token::Word) => {
-                    if text.ends_with('(') {
-                        K::TransformerName
-                    } else if text.contains('.') {
-                        K::FieldName
-                    } else {
-                        K::Identifier
-                    }
+    split_glued_transformers(source, lex_unsplit(source))
+}
+
+/// The lexemes of `source` logos and `opentide_parse::lex` give, before the
+/// post-pass, on this thread's memo.
+fn lex_unsplit(source: &str) -> Vec<Lexeme> {
+    opentide_parse::lex::<Token>(source, |token, text| {
+        match token {
+            Ok(Token::Whitespace) => K::Whitespace,
+            Ok(Token::QuotedString) => K::QuotedString,
+            Ok(Token::Word) => {
+                if text.ends_with('(') {
+                    K::TransformerName
+                } else if text.contains('.') {
+                    K::FieldName
+                } else {
+                    K::Identifier
                 }
-                Ok(Token::Number) => K::Number,
-                Ok(Token::LParen) => K::LParen,
-                Ok(Token::RParen) => K::RParen,
-                Ok(Token::LBracket) => K::LBracket,
-                Ok(Token::RBracket) => K::RBracket,
-                Ok(Token::Comma) => K::Comma,
-                Ok(Token::Eq) => K::Eq,
-                Ok(Token::Other) => K::Other,
-                Err(()) => K::ErrorToken,
             }
-            .raw()
-        }),
-    )
+            Ok(Token::Number) => K::Number,
+            Ok(Token::LParen) => K::LParen,
+            Ok(Token::RParen) => K::RParen,
+            Ok(Token::LBracket) => K::LBracket,
+            Ok(Token::RBracket) => K::RBracket,
+            Ok(Token::Comma) => K::Comma,
+            Ok(Token::Eq) => K::Eq,
+            Ok(Token::Other) => K::Other,
+            Err(()) => K::ErrorToken,
+        }
+        .raw()
+    })
 }
 
 /// The operators libsinsp lexes as a prefix of the word that starts where an
 /// operator may stand (`lex_operator_list` without a trailing blank), in its
 /// order: `exists`, then the list operators.
+#[cfg(test)]
 const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 
 /// The cuts the context-free lexer leaves to its caller, where libsinsp's
@@ -175,91 +437,526 @@ const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 ///   spells: `inv` is `in` and `v`, `existsand` is `exists` and `and`,
 ///   because libsinsp matches `exists` and the list operators as prefixes.
 fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
-    let glues = |kind: rowan::SyntaxKind| {
-        [K::Other, K::Number, K::LBracket, K::RBracket]
-            .map(K::raw)
-            .contains(&kind)
+    split_glued(source, &lexemes)
+}
+
+/// A byte offset as a [`rowan::TextSize`]; a source past 4 GiB is clamped.
+fn offset(n: usize) -> rowan::TextSize {
+    rowan::TextSize::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+verus! {
+
+// The post-pass is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`)
+// over the lexemes' spans: when the lexemes it is given tile the source
+// (in order, contiguous, non-empty, from 0 to its length, each ending on a
+// char boundary), so do the ones it gives back. A split cuts a lexeme after
+// ASCII bytes it read (an operator's letters, or before a transformer's
+// `(`), so each cut is a char boundary; the rest of a word is lexed again on
+// its own, and the lexer's lexemes of it tile it. Which kind a lexeme has
+// and which word is a transformer only choose between cuts that each tile:
+// the proof holds whatever they answer.
+
+/// The bytes lexeme `l` covers. Trusted, with `span` and the constructors
+/// below (docs/internal/proofs.md).
+pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
+
+/// The spans of `ls`, in order.
+pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
+    ls.map_values(|l: Lexeme| lexeme_span(l))
+}
+
+/// `spans` tile `b[from..to]`: in order, contiguous, non-empty, from `from`
+/// to `to`, each ending on a char boundary of `b`.
+pub open spec fn tiles(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int) -> bool {
+    &&& spans.len() == 0 ==> from == to
+    &&& spans.len() > 0 ==> spans[0].0 == from && spans.last().1 == to
+    &&& forall|k: int|
+        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
+            b,
+            spans[k].1,
+        )
+    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
+}
+
+/// Two tilings, one after the other, tile both.
+proof fn lemma_tiles_append(a: Seq<(int, int)>, c: Seq<(int, int)>, b: Seq<u8>, x: int, y: int, z: int)
+    requires
+        tiles(a, b, x, y),
+        tiles(c, b, y, z),
+    ensures
+        tiles(a + c, b, x, z),
+{
+    let s = a + c;
+    assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 < s[k].1 && is_char_boundary(
+        b,
+        s[k].1,
+    ) by {
+        if k < a.len() {
+            assert(s[k] == a[k]);
+            assert(a[k].0 < a[k].1 && is_char_boundary(b, a[k].1));
+        } else {
+            assert(s[k] == c[k - a.len()]);
+            assert(c[k - a.len()].0 < c[k - a.len()].1 && is_char_boundary(b, c[k - a.len()].1));
+        }
+    }
+    assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 == s[k + 1].0 by {
+        if k + 1 < a.len() {
+            assert(s[k] == a[k] && s[k + 1] == a[k + 1]);
+        } else if k + 1 == a.len() {
+            assert(s[k] == a[k] && s[k + 1] == c[0]);
+        } else {
+            assert(s[k] == c[k - a.len()] && s[k + 1] == c[k + 1 - a.len()]);
+        }
+    }
+    if c.len() > 0 {
+        assert(s.last() == c.last());
+    }
+    if a.len() > 0 {
+        assert(s[0] == a[0]);
+    }
+    if a.len() == 0 {
+        assert(s =~= c);
+    }
+}
+
+/// One span tiles itself.
+proof fn lemma_tiles_one(b: Seq<u8>, x: int, y: int)
+    requires
+        x < y,
+        is_char_boundary(b, y),
+    ensures
+        tiles(seq![(x, y)], b, x, y),
+{
+}
+
+/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
+#[verifier::external_body]
+fn span(l: &Lexeme) -> (r: (usize, usize))
+    ensures
+        (r.0 as int, r.1 as int) == lexeme_span(*l),
+{
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
+/// `l` itself. Trusted: a `Lexeme` is `Copy`.
+#[verifier::external_body]
+fn copied(l: &Lexeme) -> (r: Lexeme)
+    ensures
+        r == *l,
+{
+    *l
+}
+
+/// A lexeme of `kind` over `start..end`. Trusted: rowan's `TextRange` (a
+/// `TextSize` is a `u32`: an offset past 4 GiB is clamped, which the proof
+/// does not model).
+#[verifier::external_body]
+fn made(kind: Cut, start: usize, end: usize) -> (r: Lexeme)
+    ensures
+        lexeme_span(r) == (start as int, end as int),
+{
+    let kind = match kind {
+        Cut::Identifier => K::Identifier,
+        Cut::LParen => K::LParen,
+        Cut::TransformerName => K::TransformerName,
     };
-    let text = |l: &Lexeme| {
-        source
-            .get(std::ops::Range::<usize>::from(l.range))
-            .unwrap_or("")
+    Lexeme { kind: kind.raw(), range: rowan::TextRange::new(offset(start), offset(end)) }
+}
+
+/// The kinds the post-pass makes.
+pub enum Cut {
+    /// A name, or an operator cut off a word.
+    Identifier,
+    /// A transformer's `(`.
+    LParen,
+    /// A transformer's name and its `(`.
+    TransformerName,
+}
+
+/// The kinds the post-pass asks about. Trusted to return; the proof holds
+/// whatever they answer.
+#[verifier::external_body]
+fn kind_is(l: &Lexeme, kind: Asked) -> bool {
+    let kinds: &[K] = match kind {
+        Asked::TransformerName => &[K::TransformerName],
+        Asked::Glues => &[K::Other, K::Number, K::LBracket, K::RBracket],
+        Asked::Name => &[K::Identifier, K::FieldName],
+        Asked::Identifier => &[K::Identifier],
+        Asked::LParen => &[K::LParen],
+        Asked::Whitespace => &[K::Whitespace],
+        Asked::BeforeOperator => &[K::FieldName, K::RBracket, K::RParen],
     };
-    let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
-    let mut lexemes = lexemes.into_iter().peekable();
-    while let Some(l) = lexemes.next() {
-        let touching = out
-            .last()
-            .is_some_and(|prev| prev.range.end() == l.range.start() && glues(prev.kind));
-        if l.kind == K::TransformerName.raw() && touching && !after_number_operator(source, &out) {
-            let paren = l.range.end() - rowan::TextSize::from(1);
-            out.push(Lexeme {
-                kind: K::Identifier.raw(),
-                range: rowan::TextRange::new(l.range.start(), paren),
-            });
-            out.push(Lexeme {
-                kind: K::LParen.raw(),
-                range: rowan::TextRange::new(paren, l.range.end()),
-            });
-        } else if (l.kind == K::Identifier.raw() || l.kind == K::FieldName.raw())
-            && out
-                .iter()
-                .rev()
-                .find(|prev| prev.kind != K::Whitespace.raw())
-                .is_some_and(|prev| {
-                    [K::FieldName, K::RBracket, K::RParen]
-                        .map(K::raw)
-                        .contains(&prev.kind)
-                })
-            && let Some(op) = PREFIX_OPERATORS
-                .iter()
-                .find(|op| text(&l).starts_with(**op))
-            && text(&l).len() > op.len()
-        {
-            let cut = l.range.start() + rowan::TextSize::try_from(op.len()).unwrap_or_default();
-            out.push(Lexeme {
-                kind: K::Identifier.raw(),
-                range: rowan::TextRange::new(l.range.start(), cut),
-            });
-            let rest = rowan::TextRange::new(cut, l.range.end());
-            // `inval(`: the operator and a transformer.
-            let paren = lexemes.next_if(|next| {
-                l.kind == K::Identifier.raw()
-                    && next.kind == K::LParen.raw()
-                    && next.range.start() == l.range.end()
-            });
-            match paren {
-                Some(paren)
-                    if TRANSFORMERS.contains(
-                        &source
-                            .get(std::ops::Range::<usize>::from(rest))
-                            .unwrap_or(""),
-                    ) =>
-                {
-                    out.push(Lexeme {
-                        kind: K::TransformerName.raw(),
-                        range: rowan::TextRange::new(cut, paren.range.end()),
-                    });
+    kinds.iter().any(|k| k.raw() == l.kind)
+}
+
+/// The kind questions of [`kind_is`].
+pub enum Asked {
+    /// A transformer's name with its `(`.
+    TransformerName,
+    /// A lexeme a transformer's name glues to: a bare string's piece.
+    Glues,
+    /// An identifier or a field.
+    Name,
+    /// An identifier.
+    Identifier,
+    /// A `(`.
+    LParen,
+    /// Blanks.
+    Whitespace,
+    /// What an operator may follow: a field, a `]` or a `)`.
+    BeforeOperator,
+}
+
+/// Whether `source[start..end]` is a transformer's name. Trusted to return;
+/// the proof holds whatever it answers.
+#[verifier::external_body]
+fn is_transformer(source: &str, start: usize, end: usize) -> bool {
+    TRANSFORMERS.contains(&source.get(start..end).unwrap_or(""))
+}
+
+/// Whether the last lexeme of `out` is a `<` or `>` that stands as an
+/// operator. Trusted to return; the proof holds whatever it answers.
+#[verifier::external_body]
+fn after_operator(source: &str, out: &[Lexeme]) -> bool {
+    after_number_operator(source, out)
+}
+
+/// The lexemes of `source[start..end]`, a word's rest, lexed on its own and
+/// moved to `start`. Trusted: they tile it, which `opentide_parse::lex`
+/// checks at run time (`Input::new`) and this proof gives of the post-pass
+/// (docs/internal/proofs.md).
+#[verifier::external_body]
+fn relexed(source: &str, start: usize, end: usize) -> (r: Vec<Lexeme>)
+    requires
+        start < end <= source.spec_bytes().len(),
+        is_char_boundary(source.spec_bytes(), start as int),
+        is_char_boundary(source.spec_bytes(), end as int),
+    ensures
+        tiles(spans_of(r@), source.spec_bytes(), start as int, end as int),
+{
+    let shift = offset(start);
+    lex(source.get(start..end).unwrap_or(""))
+        .into_iter()
+        .map(|inner| Lexeme { kind: inner.kind, range: inner.range + shift })
+        .collect()
+}
+
+/// Whether `b[at..end]` starts with `op`, ASCII.
+fn starts_with(b: &[u8], at: usize, end: usize, op: &[u8]) -> (r: bool)
+    requires
+        at <= end <= b@.len(),
+    ensures
+        r ==> at + op@.len() <= end && forall|j: int|
+            0 <= j < op@.len() ==> #[trigger] b@[at + j] == op@[j],
+{
+    if end - at < op.len() {
+        return false;
+    }
+    let mut j = 0;
+    while j < op.len()
+        invariant
+            at + op@.len() <= end <= b@.len(),
+            j <= op@.len(),
+            forall|i: int| 0 <= i < j ==> #[trigger] b@[at + i] == op@[i],
+        decreases op@.len() - j,
+    {
+        if b[at + j] != op[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// The length of the operator `b[at..end]` starts with, when the word goes
+/// on after it: libsinsp matches `exists` and the list operators as
+/// prefixes, the first of [`PREFIX_OPERATORS`] that is one, and a word that
+/// is that operator alone is not cut.
+#[expect(clippy::len_zero, reason = "Verus reads `len`, not `is_empty`")]
+fn prefix_operator(b: &[u8], at: usize, end: usize) -> (r: Option<usize>)
+    requires
+        at <= end <= b@.len(),
+    ensures
+        r matches Some(n) ==> 0 < n && at + n < end && forall|j: int|
+            at <= j < at + n ==> #[trigger] b@[j] < 0x80u8,
+{
+    // libsinsp's order (`PREFIX_OPERATORS`; the differential test holds it).
+    let ops: [&[u8]; 4] = [b"exists", b"intersects", b"in", b"pmatch"];
+    let mut k = 0;
+    while k < 4
+        invariant
+            at <= end <= b@.len(),
+        decreases 4 - k,
+    {
+        let op = ops[k];
+        if starts_with(b, at, end, op) {
+            // The operators are ASCII: the check is always true, and says so.
+            if at + op.len() < end && op.len() > 0 && all_ascii(b, at, at + op.len()) {
+                return Some(op.len());
+            }
+            return None;
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Whether every byte of `b[from..to]` is ASCII.
+fn all_ascii(b: &[u8], from: usize, to: usize) -> (r: bool)
+    requires
+        from <= to <= b@.len(),
+    ensures
+        r ==> forall|j: int| from <= j < to ==> #[trigger] b@[j] < 0x80u8,
+{
+    let mut j = from;
+    while j < to
+        invariant
+            from <= j <= to <= b@.len(),
+            forall|i: int| from <= i < j ==> #[trigger] b@[i] < 0x80u8,
+        decreases to - j,
+    {
+        if b[j] >= 0x80 {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
+/// `pos..end`.
+fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
+    requires
+        tiles(spans_of(old(out)@), b, 0, pos),
+        lexeme_span(l).0 == pos,
+        lexeme_span(l).0 < lexeme_span(l).1,
+        is_char_boundary(b, lexeme_span(l).1),
+    ensures
+        tiles(spans_of(final(out)@), b, 0, lexeme_span(l).1),
+{
+    let ghost before = spans_of(out@);
+    out.push(l);
+    proof {
+        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
+        lemma_tiles_one(b, lexeme_span(l).0, lexeme_span(l).1);
+        lemma_tiles_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
+    };
+}
+
+/// The cuts the context-free lexer leaves to its caller (see the comment on
+/// [`split_glued_transformers`]), over the lexemes' spans: when `lexemes`
+/// tile `source`, so do the lexemes it returns.
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    clippy::len_zero,
+    reason = "one loop with the proof of each cut beside it; Verus reads `len`, not `is_empty`"
+)]
+fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
+    requires
+        tiles(spans_of(lexemes@), source.spec_bytes(), 0, source.spec_bytes().len() as int),
+    ensures
+        tiles(spans_of(out@), source.spec_bytes(), 0, source.spec_bytes().len() as int),
+{
+    let b = source.as_bytes();
+    let ghost bs = source.spec_bytes();
+    proof {
+        encode_utf8_valid_utf8(source@);
+    }
+    let n = lexemes.len();
+    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
+    let mut k: usize = 0;
+    // Where the lexemes taken end: `lexemes[k]` starts there.
+    let ghost mut pos: int = 0;
+    proof {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    while k < n
+        invariant
+            n == lexemes@.len(),
+            b@ == bs,
+            bs == source.spec_bytes(),
+            vstd::utf8::valid_utf8(bs),
+            k <= n,
+            tiles(spans_of(lexemes@), bs, 0, bs.len() as int),
+            tiles(spans_of(out@), bs, 0, pos),
+            k < n ==> pos == lexeme_span(lexemes@[k as int]).0,
+            k == n ==> pos == bs.len(),
+            0 <= pos <= bs.len(),
+        decreases n - k,
+    {
+        let l = copied(&lexemes[k]);
+        let (start, end) = span(&l);
+        proof {
+            let sp = spans_of(lexemes@);
+            assert(sp[k as int] == lexeme_span(lexemes@[k as int]));
+            if k + 1 < n {
+                assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
+                // Every span ends before the source does.
+                lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int);
+            } else {
+                assert(sp.last() == sp[k as int]);
+            }
+            lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int);
+        }
+        let touching = out.len() > 0 && span(&out[out.len() - 1]).1 == start && kind_is(
+            &out[out.len() - 1],
+            Asked::Glues,
+        );
+        let mut taken = 1;
+        if kind_is(&l, Asked::TransformerName) && touching && !after_operator(source, out.as_slice()) && end
+            - start >= 2 && b[end - 1] == b'(' {
+            // `{val(`: the end of a bare string, and a `(`.
+            let paren = end - 1;
+            proof {
+                lemma_ascii_char(bs, paren as int);
+            }
+            push(&mut out, made(Cut::Identifier, start, paren), Ghost(bs), Ghost(pos));
+            push(&mut out, made(Cut::LParen, paren, end), Ghost(bs), Ghost(paren as int));
+        } else {
+            let op = if kind_is(&l, Asked::Name) && follows_operand(out.as_slice()) {
+                prefix_operator(b, start, end)
+            } else {
+                None
+            };
+            if let Some(op) = op {
+                // `inv`: the operator `in`, then the rest of the word.
+                let cut = start + op;
+                proof {
+                    lemma_ascii_char(bs, cut as int - 1);
                 }
-                paren => {
+                push(&mut out, made(Cut::Identifier, start, cut), Ghost(bs), Ghost(pos));
+                // `inval(`: the operator and a transformer.
+                let paren = k + 1 < n && kind_is(&l, Asked::Identifier) && kind_is(&lexemes[k + 1], Asked::LParen)
+                    && span(&lexemes[k + 1]).0 == end;
+                let ghost next_end: int = if k + 1 < n { lexeme_span(lexemes@[k as int + 1]).1 } else { 0 };
+                proof {
+                    if paren {
+                        let sp = spans_of(lexemes@);
+                        assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
+                        lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int + 1);
+                    }
+                }
+                if paren && is_transformer(source, cut, end) {
+                    let paren_end = span(&lexemes[k + 1]).1;
+                    push(&mut out, made(Cut::TransformerName, cut, paren_end), Ghost(bs), Ghost(cut as int));
+                } else {
                     // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
                     // `_` and `a`.
-                    let piece = source
-                        .get(std::ops::Range::<usize>::from(rest))
-                        .unwrap_or("");
-                    out.extend(lex(piece).into_iter().map(|inner| Lexeme {
-                        kind: inner.kind,
-                        range: inner.range + cut,
-                    }));
-                    out.extend(paren);
+                    let rest = relexed(source, cut, end);
+                    let ghost rs = spans_of(rest@);
+                    let ghost mut at: int = cut as int;
+                    let mut r = 0;
+                    while r < rest.len()
+                        invariant
+                            rs == spans_of(rest@),
+                            tiles(rs, bs, cut as int, end as int),
+                            r <= rest@.len(),
+                            tiles(spans_of(out@), bs, 0, at),
+                            r < rest@.len() ==> rs[r as int].0 == at,
+                            r == rest@.len() ==> at == end,
+                        decreases rest@.len() - r,
+                    {
+                        proof {
+                            assert(rs[r as int] == lexeme_span(rest@[r as int]));
+                            if r + 1 < rest@.len() {
+                                assert(rs[r as int].1 == rs[r as int + 1].0);
+                            } else {
+                                assert(rs.last() == rs[r as int]);
+                            }
+                        }
+                        push(&mut out, copied(&rest[r]), Ghost(bs), Ghost(at));
+                        proof {
+                            at = rs[r as int].1;
+                        }
+                        r += 1;
+                    }
+                    if paren {
+                        push(&mut out, copied(&lexemes[k + 1]), Ghost(bs), Ghost(end as int));
+                    }
                 }
+                if paren {
+                    taken = 2;
+                }
+            } else {
+                push(&mut out, l, Ghost(bs), Ghost(pos));
             }
-        } else {
-            out.push(l);
         }
+        proof {
+            pos = if taken == 2 { lexeme_span(lexemes@[k as int + 1]).1 } else { end as int };
+            let sp = spans_of(lexemes@);
+            let next = (k + taken) as int;
+            if next < n {
+                assert(sp[next] == lexeme_span(lexemes@[next]));
+                assert(sp[next - 1].1 == sp[next].0);
+                assert(sp[next - 1] == lexeme_span(lexemes@[next - 1]));
+            } else {
+                assert(sp.last() == sp[n - 1]);
+                assert(sp[n - 1] == lexeme_span(lexemes@[n - 1]));
+            }
+        }
+        k += taken;
     }
     out
 }
+
+/// A span of a tiling is inside it, its start a char boundary.
+proof fn lemma_tiles_ends(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+    requires
+        tiles(spans, b, from, to),
+        is_char_boundary(b, from),
+        0 <= k < spans.len(),
+    ensures
+        from <= spans[k].0 < spans[k].1 <= to,
+        is_char_boundary(b, spans[k].0),
+    decreases spans.len() - k,
+{
+    if k + 1 < spans.len() {
+        lemma_tiles_ends(spans, b, from, to, k + 1);
+        assert(spans[k].1 == spans[k + 1].0);
+    } else {
+        assert(spans.last() == spans[k]);
+    }
+    lemma_tiles_starts(spans, b, from, to, k);
+}
+
+/// A span of a tiling starts at or after the tiling does, on a char
+/// boundary.
+proof fn lemma_tiles_starts(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+    requires
+        tiles(spans, b, from, to),
+        is_char_boundary(b, from),
+        0 <= k < spans.len(),
+    ensures
+        from <= spans[k].0,
+        is_char_boundary(b, spans[k].0),
+    decreases k,
+{
+    if k > 0 {
+        lemma_tiles_starts(spans, b, from, to, k - 1);
+        assert(spans[k - 1].1 == spans[k].0);
+    }
+}
+
+/// Whether the last lexeme of `out` that is not blank is a field, a `]` or
+/// a `)`: a word after one starts with the operator it spells.
+fn follows_operand(out: &[Lexeme]) -> bool {
+    let mut k = out.len();
+    while k > 0
+        invariant
+            k <= out@.len(),
+        decreases k,
+    {
+        k -= 1;
+        if !kind_is(&out[k], Asked::Whitespace) {
+            return kind_is(&out[k], Asked::BeforeOperator);
+        }
+    }
+    false
+}
+
+} // verus!
 
 /// Whether the last lexeme of `out` is a `<` or `>` that stands as an
 /// operator: after blank or a field, not in the middle of a bare string.
@@ -279,6 +976,154 @@ fn after_number_operator(source: &str, out: &[Lexeme]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lexemes logos and the driver give, before the post-pass.
+    fn driven(source: &str) -> Vec<Lexeme> {
+        UNCLOSED.with(|u| u.set([0; 2]));
+        let all = lex_unsplit(source);
+        UNCLOSED.with(|u| u.set([0; 2]));
+        all
+    }
+
+    /// The post-pass as it was before the proof (#2639).
+    fn split_glued_transformers_as_before(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
+        let glues = |kind: rowan::SyntaxKind| {
+            [K::Other, K::Number, K::LBracket, K::RBracket]
+                .map(K::raw)
+                .contains(&kind)
+        };
+        let text = |l: &Lexeme| {
+            source
+                .get(std::ops::Range::<usize>::from(l.range))
+                .unwrap_or("")
+        };
+        let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
+        let mut lexemes = lexemes.into_iter().peekable();
+        while let Some(l) = lexemes.next() {
+            let touching = out
+                .last()
+                .is_some_and(|prev| prev.range.end() == l.range.start() && glues(prev.kind));
+            if l.kind == K::TransformerName.raw()
+                && touching
+                && !after_number_operator(source, &out)
+            {
+                let paren = l.range.end() - rowan::TextSize::from(1);
+                out.push(Lexeme {
+                    kind: K::Identifier.raw(),
+                    range: rowan::TextRange::new(l.range.start(), paren),
+                });
+                out.push(Lexeme {
+                    kind: K::LParen.raw(),
+                    range: rowan::TextRange::new(paren, l.range.end()),
+                });
+            } else if (l.kind == K::Identifier.raw() || l.kind == K::FieldName.raw())
+                && out
+                    .iter()
+                    .rev()
+                    .find(|prev| prev.kind != K::Whitespace.raw())
+                    .is_some_and(|prev| {
+                        [K::FieldName, K::RBracket, K::RParen]
+                            .map(K::raw)
+                            .contains(&prev.kind)
+                    })
+                && let Some(op) = PREFIX_OPERATORS
+                    .iter()
+                    .find(|op| text(&l).starts_with(**op))
+                && text(&l).len() > op.len()
+            {
+                let cut = l.range.start() + rowan::TextSize::try_from(op.len()).unwrap_or_default();
+                out.push(Lexeme {
+                    kind: K::Identifier.raw(),
+                    range: rowan::TextRange::new(l.range.start(), cut),
+                });
+                let rest = rowan::TextRange::new(cut, l.range.end());
+                // `inval(`: the operator and a transformer.
+                let paren = lexemes.next_if(|next| {
+                    l.kind == K::Identifier.raw()
+                        && next.kind == K::LParen.raw()
+                        && next.range.start() == l.range.end()
+                });
+                match paren {
+                    Some(paren)
+                        if TRANSFORMERS.contains(
+                            &source
+                                .get(std::ops::Range::<usize>::from(rest))
+                                .unwrap_or(""),
+                        ) =>
+                    {
+                        out.push(Lexeme {
+                            kind: K::TransformerName.raw(),
+                            range: rowan::TextRange::new(cut, paren.range.end()),
+                        });
+                    }
+                    paren => {
+                        // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
+                        // `_` and `a`.
+                        let piece = source
+                            .get(std::ops::Range::<usize>::from(rest))
+                            .unwrap_or("");
+                        out.extend(lex(piece).into_iter().map(|inner| Lexeme {
+                            kind: inner.kind,
+                            range: inner.range + cut,
+                        }));
+                        out.extend(paren);
+                    }
+                }
+            } else {
+                out.push(l);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_proved_post_pass_is_the_one_before_it() {
+        let alphabet = [
+            "in",
+            "inv",
+            "exists",
+            "intersects",
+            "pmatch",
+            "val",
+            "len",
+            "(",
+            ")",
+            "[",
+            "]",
+            "<",
+            ">",
+            " ",
+            "a.b",
+            "x",
+            "1",
+            "_",
+            ".",
+            "é",
+            "{",
+            "\"",
+            ",",
+        ];
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for source in &all {
+            let lexemes = driven(source);
+            assert_eq!(
+                split_glued_transformers(source, lexemes.clone()),
+                split_glued_transformers_as_before(source, lexemes),
+                "{source:?}"
+            );
+        }
+    }
 
     fn kinds(source: &str) -> Vec<(SyntaxKind, &str)> {
         lex(source)
