@@ -381,6 +381,9 @@ class Plan:
     crates: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
+    #: The verified crates the `verify` job proves; `None` is every one
+    #: (a push, or the pin or the command changed).
+    proofs: set[str] | None = None
 
     def outputs(self, workspace: Iterable[str]) -> dict[str, str]:
         """The `changes` job's outputs."""
@@ -413,6 +416,13 @@ class Plan:
                 out[area] = _bool(area in self.areas)
         for check in CHECKS:
             out[check] = _bool(check in self.checks)
+        # The `verify` job's crates: `-p` each affected verified crate, in
+        # xtask/verus.toml's order; empty for every one.
+        out["verify_packages"] = (
+            " ".join(f"-p {c}" for c in VERIFIED if c in self.proofs)
+            if "verify" in self.checks and self.proofs is not None
+            else ""
+        )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
         out["throughput"] = _bool("throughput" in self.checks or THROUGHPUT_CRATE in crates)
@@ -552,7 +562,13 @@ def plan_for_paths(
         else:
             return everything(plan, members, f"{path}: no rule, everything runs")
     plan.crates = reverse_closure(changed, rdeps)
-    if reverse_closure(owned, rdeps) & set(VERIFIED):
+    affected = reverse_closure(owned, rdeps) & set(VERIFIED)
+    if affected and "verify" not in plan.checks:
+        # Only the verified crates whose own files or dependencies changed:
+        # the others' proofs cannot have moved. The pin or the command
+        # proves every one.
+        plan.proofs = affected
+    if affected:
         plan.checks.add("verify")
     if plan.crates:
         plan.areas.add("rust")
