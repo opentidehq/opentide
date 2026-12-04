@@ -357,13 +357,16 @@ mod tests {
         );
         let error = resolve_only(&fs, &roots(false)).unwrap_err();
         // #1614: the message is the file's path, from the folder read, and
-        // the parser's message.
+        // the parser's message. The folder is the path the workspace joins
+        // (`\\` between its parts on Windows), the file the resolver's `/`.
+        let folder = roots(false)
+            .workspace
+            .join(OPENTIDE_DIR)
+            .join("configurations");
+        let prefix = format!("{}/deployment.toml: ", folder.display());
         let text = error.to_string();
-        assert!(
-            text.starts_with("/top/ws/.opentide/configurations/deployment.toml: "),
-            "{text}"
-        );
-        assert!(text.len() > "/top/ws/.opentide/configurations/deployment.toml: ".len());
+        assert!(text.starts_with(&prefix), "{text}");
+        assert!(text.len() > prefix.len());
     }
 
     #[test]
