@@ -32,13 +32,39 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
 [crates]
 verified = [
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `highlight`: the cheap depth bound cuts no overflow the walk finds (#2669);
+  # `builder`: the string check's reading of escapes (#2670).
+  "opentide-eql",
+  # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
+  # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
+  # `check`: string values and the escape quick fix agree with the check (#2670).
+  "opentide-esql",
+  # `check`: the tables' scopes, each node's parent and the functions over
+  # it, read from an abstract preorder (#2671).
+  "opentide-kql",
+  # `lexer`: the memo's scans answer as the scans without it do, and end
+  # after their start on a char boundary (#2639).
+  "opentide-cql",
+  # `template`: a message's tokens are sorted, disjoint, non-empty and on
+  # char boundaries; an escaped `\{{` opens no tag (#2645).
+  "opentide-datadog",
+  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
+  # character it takes (#2647).
+  "opentide-exabeam",
+  # `scan`: `skip_hidden` skips only from a quote or a backtick, always
+  # forward, and no scan of hidden text panics (#2668).
+  "opentide-spl",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
-  # sorted disjoint spans) the other proofs use.
+  # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
-  # back, the line table and the converters (#2604).
+  # back, the line table and the converters (#2604); `datasets`: glob_matches
+  # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
+  # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
+  # JSON number classes, and the loader's plain scalars and accounting.
   "opentide-core",
   # `Encoder`: LSP semantic tokens read back to their starts, five u32
   # each, every length at least 1.
@@ -48,12 +74,24 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
+  # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
+  # only what may be resent, pacing keeps a tenant's rate, pagers stop.
+  "opentide-connectors",
+  # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
+  # over i128, and the filesize comparisons it decides.
+  "opentide-yara",
+  # `expr`: libsinsp's unescaping, and escaping it reads back;
+  # `event_types`: the evt.num comparisons decided for every event, and
+  # code sets are sets of the universe, `len` their count; `loader`: list
+  # expansion is core's resolve_list, its offset maps in order and in range.
+  "opentide-falco",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
   # the deploy gates and routing; status promotion's splices; the link and
-  # folder walks end and visit each once; Splunk's schedules and lookbacks.
+  # folder walks end and visit each once; Splunk's schedules and lookbacks;
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields.
   "opentide-compile",
 ]

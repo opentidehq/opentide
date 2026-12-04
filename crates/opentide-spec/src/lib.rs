@@ -1,7 +1,9 @@
 //! The ghost specifications and lemmas opentide's Verus proofs share (#2588,
 //! `.agents/skills/verus/SKILL.md`): the UTF-8 and UTF-16 lengths of text as
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
-//! edit: a range replaced by new text), and sorted disjoint spans.
+//! edit: a range replaced by new text), sorted disjoint spans, where a
+//! nested block comment ends as Elasticsearch's lexer reads it, and where a
+//! UTF-8 character ends.
 //!
 //! Ghost code only: a normal build erases the whole crate, so depending on it
 //! costs a build nothing but `vstd`. A proof in any crate states its contract
@@ -152,6 +154,101 @@ pub proof fn lemma_splice_undo<T>(s: Seq<T>, start: int, end: int, insert: Seq<T
     assert(t.take(start) =~= s.take(start));
     assert(t.skip(start + insert.len()) =~= s.skip(end));
     assert(splice(t, start, start + insert.len(), s.subrange(start, end)) =~= s);
+}
+
+/// One reading of a block comment's text, as Elasticsearch's ANTLR lexer
+/// explores it: a nesting depth, and a phase (`0` plain text, `1` a `*` just
+/// seen, `2` a `/` just seen). Depths are unbounded here.
+pub type CommentReading = (int, u8);
+
+/// `next` with `r` added, unless a reading of higher preference holds it.
+pub open spec fn push_reading(next: Seq<CommentReading>, r: CommentReading) -> Seq<
+    CommentReading,
+> {
+    if next.contains(r) {
+        next
+    } else {
+        next.push(r)
+    }
+}
+
+/// The readings after byte `c`, from reading `k` of `readings` on, in order
+/// of preference (close, then open a nested comment, then plain text), and
+/// whether one of them closed the outermost comment. The first to close
+/// drops the readings of lower preference.
+pub open spec fn comment_step(
+    readings: Seq<CommentReading>,
+    c: u8,
+    k: int,
+    next: Seq<CommentReading>,
+) -> (Seq<CommentReading>, bool)
+    decreases readings.len() - k,
+{
+    if k < 0 || k >= readings.len() {
+        (next, false)
+    } else {
+        let (depth, phase) = readings[k];
+        if phase == 0u8 {
+            let half = if c == 42u8 {
+                push_reading(next, (depth, 1u8))
+            } else if c == 47u8 {
+                push_reading(next, (depth, 2u8))
+            } else {
+                next
+            };
+            comment_step(readings, c, k + 1, push_reading(half, (depth, 0u8)))
+        } else if phase == 1u8 && c == 47u8 {
+            if depth == 1 {
+                (next, true)
+            } else {
+                comment_step(readings, c, k + 1, push_reading(next, (depth - 1, 0u8)))
+            }
+        } else if phase == 2u8 && c == 42u8 {
+            comment_step(readings, c, k + 1, push_reading(next, (depth + 1, 0u8)))
+        } else {
+            comment_step(readings, c, k + 1, next)
+        }
+    }
+}
+
+/// The comment's end read from byte `pos` on, with `readings` alive and
+/// `best` the end found so far: each close records its end, and the readings
+/// of higher preference read on for a longer comment.
+pub open spec fn comment_run(
+    bytes: Seq<u8>,
+    pos: int,
+    readings: Seq<CommentReading>,
+    best: Option<int>,
+) -> Option<int>
+    decreases bytes.len() - pos,
+{
+    if pos < 0 || pos >= bytes.len() || readings.len() == 0 {
+        best
+    } else {
+        let (next, closed) = comment_step(readings, bytes[pos], 0, Seq::empty());
+        comment_run(
+            bytes,
+            pos + 1,
+            next,
+            if closed {
+                Some(pos + 1)
+            } else {
+                best
+            },
+        )
+    }
+}
+
+/// Where Elasticsearch's lexer ends the block comment that opens (`/*`) at
+/// `start`: the rule `'/*' (BLOCK_COMMENT | .)*? '*/'` read as ANTLR reads
+/// it, with no bound on the depth, the number of readings or the work
+/// (#2667). `None` when no reading closes it.
+///
+/// Not the count of `/*` and `*/`: `/* x /* y */ b` is a comment up to its
+/// `*/` (the reading that took the inner `/*` as text closes there), where a
+/// count leaves it open; ANTLR's own lexer agrees (the EQL lexer's tests).
+pub open spec fn comment_end(bytes: Seq<u8>, start: int) -> Option<int> {
+    comment_run(bytes, start + 2, seq![(1int, 0u8)], None)
 }
 
 /// Spans `[start, end)` in order, none overlapping the next.
@@ -532,6 +629,117 @@ pub proof fn lemma_prefix_boundary(t: Seq<char>, k: int)
         lemma_prefix_strict(t, k, k + 1);
     }
     lemma_chars_within_unique(t, utf8_len(t.take(k)), k);
+}
+
+/// How many bytes the UTF-8 character whose lead byte is `b` takes: 1 to 4.
+pub open spec fn lead_width(b: u8) -> int {
+    if b < 0x80u8 {
+        1
+    } else if b < 0xe0u8 {
+        2
+    } else if b < 0xf0u8 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The character that starts at char boundary `at` of valid UTF-8 `bytes` ends
+/// `lead_width` of its first byte later, inside `bytes`, on a char boundary: a
+/// span that ends there never splits a character.
+pub proof fn lemma_char_end(bytes: Seq<u8>, at: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at),
+    ensures
+        at + lead_width(bytes[at]) <= bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at + lead_width(bytes[at])),
+{
+    use vstd::utf8::*;
+    let s = bytes.subrange(at, bytes.len() as int);
+    valid_utf8_split(bytes, at);
+    assert(bytes[at..] =~= s);
+    assert(s[0] == bytes[at]);
+    reveal_with_fuel(valid_utf8, 1);
+    assert(valid_first_scalar(s));
+    let w = length_of_first_scalar(s);
+    assert(w == lead_width(bytes[at]));
+    assert(w <= s.len());
+    assert(is_char_boundary(s, w)) by {
+        reveal_with_fuel(is_char_boundary, 2);
+        is_char_boundary_start_end_of_seq(pop_first_scalar(s));
+    }
+    if at + w == bytes.len() {
+        is_char_boundary_start_end_of_seq(bytes);
+    } else {
+        is_char_boundary_iff_not_is_continuation_byte(s, w);
+        assert(s[w] == bytes[at + w]);
+        is_char_boundary_iff_not_is_continuation_byte(bytes, at + w);
+    }
+}
+
+/// No char boundary falls inside a character: the character that starts at
+/// char boundary `at` ends at or before any later boundary `end`.
+pub proof fn lemma_char_within(bytes: Seq<u8>, at: int, end: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < end <= bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, end),
+    ensures
+        at + lead_width(bytes[at]) <= end,
+{
+    use vstd::utf8::*;
+    lemma_char_end(bytes, at);
+    if end < at + lead_width(bytes[at]) {
+        let s = bytes.subrange(at, bytes.len() as int);
+        valid_utf8_split(bytes, at);
+        assert(bytes[at..] =~= s);
+        reveal_with_fuel(valid_utf8, 1);
+        assert(valid_first_scalar(s));
+        assert(s[end - at] == bytes[end]);
+        assert(is_continuation_byte(bytes[end]));
+        is_char_boundary_iff_not_is_continuation_byte(bytes, end);
+    }
+}
+
+/// An ASCII byte of valid UTF-8 is a character of its own: char boundaries
+/// fall before and after it.
+pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < bytes.len(),
+        bytes[at] < 0x80u8,
+    ensures
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, at + 1),
+{
+    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(bytes, at);
+    lemma_char_end(bytes, at);
+}
+
+/// The value of an ASCII hex digit (`0`-`9`, `a`-`f`, `A`-`F`), and `None`
+/// for any other byte: no sign, no blank, no `0x`.
+pub open spec fn hex_digit(b: u8) -> Option<u8> {
+    if 0x30 <= b <= 0x39 {
+        Some((b - 0x30) as u8)
+    } else if 0x61 <= b <= 0x66 {
+        Some((b - 0x61 + 10) as u8)
+    } else if 0x41 <= b <= 0x46 {
+        Some((b - 0x41 + 10) as u8)
+    } else {
+        None
+    }
+}
+
+/// Two hex digits `h1 h2` read as one byte, `16·h1 + h2`; `None` unless both
+/// are hex digits (an escape such as `\xHH`).
+pub open spec fn hex_pair(a: u8, b: u8) -> Option<u8> {
+    match (hex_digit(a), hex_digit(b)) {
+        (Some(x), Some(y)) => Some((16 * x + y) as u8),
+        _ => None,
+    }
 }
 
 } // verus!

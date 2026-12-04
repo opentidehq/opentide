@@ -3291,6 +3291,7 @@ dependencies = [
  "jiff 0.2.41",
  "minijinja",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
  "opentide-spec",
  "opentide-workspace",
@@ -3347,6 +3348,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vstd",
  "wiremock",
 ]
 
@@ -3383,9 +3385,11 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3398,10 +3402,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "serde_json",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3438,10 +3444,12 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3456,9 +3464,11 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3477,6 +3487,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3489,11 +3500,13 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
  "serde_json",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3528,6 +3541,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3691,6 +3705,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3733,9 +3748,11 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-spec",
  "serde",
  "serde_json",
  "toml",
+ "vstd",
  "yara-x-fmt",
  "yara-x-parser",
 ]
