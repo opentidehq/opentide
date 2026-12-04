@@ -54,21 +54,21 @@ pub open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
 fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]) -> (r: usize)
     requires
         count <= lead@.len(),
-        forall|h: int| 0 <= h < count ==> lead@[h] < names@.len(),
+        forall|h: int| 0 <= h < count ==> #[trigger] lead@[h] < names@.len(),
     ensures
         r == SKIP ==> forall|h: int|
-            0 <= h < count ==> name_at(names@, lead@[h] as int) != Some(name@),
+            0 <= h < count ==> name_at(names@, #[trigger] lead@[h] as int) != Some(name@),
         r != SKIP ==> r < count && name_at(names@, lead@[r as int] as int) == Some(name@),
         r != SKIP ==> forall|h: int|
-            0 <= h < r ==> name_at(names@, lead@[h] as int) != Some(name@),
+            0 <= h < r ==> name_at(names@, #[trigger] lead@[h] as int) != Some(name@),
 {
     let mut g = 0;
     while g < count
         invariant
             g <= count,
             count <= lead@.len(),
-            forall|h: int| 0 <= h < count ==> lead@[h] < names@.len(),
-            forall|h: int| 0 <= h < g ==> name_at(names@, lead@[h] as int) != Some(name@),
+            forall|h: int| 0 <= h < count ==> #[trigger] lead@[h] < names@.len(),
+            forall|h: int| 0 <= h < g ==> name_at(names@, #[trigger] lead@[h] as int) != Some(name@),
         decreases count - g,
     {
         let same = match names[lead[g]] {
@@ -81,6 +81,31 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
         g += 1;
     }
     SKIP
+}
+
+/// No group before `g` has the name of entry `j`.
+pub open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
+    forall|h: int| 0 <= h < g ==> name_at(names, #[trigger] lead[h] as int) != name_at(names, j)
+}
+
+/// Entry `j` (after the base, with a name) joined the first of the `count`
+/// groups whose name is its own.
+pub open spec fn joins_first(
+    names: Seq<Option<&[u8]>>,
+    group_of: Seq<usize>,
+    lead: Seq<usize>,
+    count: int,
+    j: int,
+) -> bool {
+    &&& group_of[j] != SKIP
+    &&& group_of[j] < count
+    &&& name_at(names, lead[group_of[j] as int] as int) == name_at(names, j)
+    &&& none_before(names, lead, group_of[j] as int, j)
+}
+
+/// Entry `j` is in a group opened by it or an entry before it, or left out.
+pub open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
+    group_of[j] == SKIP || (group_of[j] < count && lead[group_of[j] as int] <= j)
 }
 
 /// Which key each entry belongs to: the first `base_len` entries are the base
@@ -103,8 +128,7 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
 /// - an entry after the base without a name is left out, and one with a name
 ///   joins the first group whose name it is, so its key keeps that group's
 ///   place; it opens a new group only when no group has its name.
-#[verifier::rlimit(200)]
-pub fn group_keys(
+pub(crate) fn group_keys(
     names: &[Option<&[u8]>],
     base_len: usize,
     group_of: &mut [usize],
@@ -117,24 +141,26 @@ pub fn group_keys(
         final(group_of)@.len() == names@.len(),
         final(lead)@.len() == names@.len(),
         count <= names@.len(),
-        forall|g: int| 0 <= g < count ==> final(lead)@[g] < names@.len(),
-        forall|g: int, h: int| 0 <= g < h < count ==> final(lead)@[g] < final(lead)@[h],
-        forall|g: int| 0 <= g < count ==> final(group_of)@[final(lead)@[g] as int] == g,
+        forall|g: int| 0 <= g < count ==> #[trigger] final(lead)@[g] < names@.len(),
+        forall|g: int, h: int|
+            0 <= g < h < count ==> #[trigger] final(lead)@[g] < #[trigger] final(lead)@[h],
+        forall|g: int| 0 <= g < count ==> final(group_of)@[#[trigger] final(lead)@[g] as int] == g,
         forall|j: int|
-            0 <= j < names@.len() ==> final(group_of)@[j] == SKIP || (final(group_of)@[j] < count
-                && final(lead)@[final(group_of)@[j] as int] <= j),
+            0 <= j < names@.len() ==> #[trigger] placed(final(group_of)@, final(lead)@, count as int, j),
         forall|j: int|
-            0 <= j < names@.len() && j < base_len ==> final(group_of)@[j] == j && final(lead)@[j]
-                == j,
+            0 <= j < names@.len() && j < base_len ==> #[trigger] final(group_of)@[j] == j
+                && final(lead)@[j] == j,
         forall|j: int|
-            base_len <= j < names@.len() && name_at(names@, j) is None ==> final(group_of)@[j]
+            base_len <= j < names@.len() && name_at(names@, j) is None ==> #[trigger] final(group_of)@[j]
                 == SKIP,
         forall|j: int|
-            base_len <= j < names@.len() && name_at(names@, j) is Some ==> final(group_of)@[j]
-                != SKIP && name_at(names@, final(lead)@[final(group_of)@[j] as int] as int)
-                == name_at(names@, j) && forall|g: int|
-                0 <= g < final(group_of)@[j] ==> name_at(names@, final(lead)@[g] as int)
-                    != name_at(names@, j),
+            base_len <= j < names@.len() && name_at(names@, j) is Some ==> #[trigger] joins_first(
+                names@,
+                final(group_of)@,
+                final(lead)@,
+                count as int,
+                j,
+            ),
 {
     let n = names.len();
     let mut count: usize = 0;
@@ -147,25 +173,28 @@ pub fn group_keys(
             lead@.len() == n,
             count <= i,
             i <= base_len ==> count == i,
-            forall|g: int| 0 <= g < count ==> lead@[g] < i,
-            forall|g: int, h: int| 0 <= g < h < count ==> lead@[g] < lead@[h],
-            forall|g: int| 0 <= g < count ==> group_of@[lead@[g] as int] == g,
+            i > base_len ==> count >= base_len,
+            forall|g: int| 0 <= g < count ==> #[trigger] lead@[g] < i,
+            forall|g: int, h: int| 0 <= g < h < count ==> #[trigger] lead@[g] < #[trigger] lead@[h],
+            forall|g: int| 0 <= g < count ==> group_of@[#[trigger] lead@[g] as int] == g,
+            forall|j: int| 0 <= j < i ==> #[trigger] placed(group_of@, lead@, count as int, j),
             forall|j: int|
-                0 <= j < i ==> group_of@[j] == SKIP || (group_of@[j] < count && lead@[group_of@[j] as int]
-                    <= j),
-            forall|j: int| 0 <= j < i && j < base_len ==> group_of@[j] == j && lead@[j] == j,
+                0 <= j < i && j < base_len ==> #[trigger] group_of@[j] == j && lead@[j] == j,
             forall|j: int|
-                base_len <= j < i && name_at(names@, j) is None ==> group_of@[j] == SKIP,
+                base_len <= j < i && name_at(names@, j) is None ==> #[trigger] group_of@[j] == SKIP,
             forall|j: int|
-                base_len <= j < i && name_at(names@, j) is Some ==> group_of@[j] != SKIP
-                    && group_of@[j] < count && name_at(names@, lead@[group_of@[j] as int] as int)
-                    == name_at(names@, j) && forall|g: int|
-                    0 <= g < group_of@[j] ==> name_at(names@, lead@[g] as int) != name_at(
-                        names@,
-                        j,
-                    ),
+                base_len <= j < i && name_at(names@, j) is Some ==> #[trigger] joins_first(
+                    names@,
+                    group_of@,
+                    lead@,
+                    count as int,
+                    j,
+                ),
         decreases n - i,
     {
+        let ghost old_group_of = group_of@;
+        let ghost old_lead = lead@;
+        let ghost old_count = count as int;
         if i < base_len {
             // a base entry: a key of its own
             lead[count] = i;
@@ -185,6 +214,43 @@ pub fn group_keys(
                         group_of[i] = found;
                     }
                 },
+            }
+        }
+        proof {
+            // The entries before `i` keep their group, and the groups before
+            // `old_count` their lead: what was said of them still holds.
+            assert forall|j: int| 0 <= j < i implies #[trigger] group_of@[j] == old_group_of[j] by {}
+            assert forall|g: int| 0 <= g < old_count implies #[trigger] lead@[g] == old_lead[g] by {}
+            assert forall|j: int| 0 <= j < i + 1 && j < base_len implies #[trigger] group_of@[j] == j
+                && lead@[j] == j by {
+                if j < i {
+                    assert(j < old_count);
+                    assert(group_of@[j] == old_group_of[j]);
+                    assert(lead@[j] == old_lead[j]);
+                }
+            }
+            assert forall|j: int| 0 <= j < i + 1 implies #[trigger] placed(
+                group_of@,
+                lead@,
+                count as int,
+                j,
+            ) by {
+                if j < i {
+                    assert(placed(old_group_of, old_lead, old_count, j));
+                }
+            }
+            assert forall|j: int|
+                base_len <= j < i + 1 && name_at(names@, j) is Some implies #[trigger] joins_first(
+                names@,
+                group_of@,
+                lead@,
+                count as int,
+                j,
+            ) by {
+                if j < i {
+                    assert(joins_first(names@, old_group_of, old_lead, old_count, j));
+                    assert(none_before(names@, lead@, group_of@[j] as int, j));
+                }
             }
         }
         i += 1;
