@@ -38,6 +38,8 @@
 //!
 //! The bodies are `opentide-compile`'s (`datadog::compile_rule`).
 
+use opentide_compile::deploy::PATH_SEGMENT;
+use percent_encoding::utf8_percent_encode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -525,7 +527,10 @@ impl<'a> Session<'a> {
     /// `GET /security_monitoring/rules/{id}`: the rule, or `None` when it is
     /// gone (`404`, or `isDeleted: true`).
     pub async fn get_rule(&self, rule_id: &str) -> Result<Option<Object>, Failure> {
-        let path = format!("{RULES_PATH}/{rule_id}");
+        let path = format!(
+            "{RULES_PATH}/{}",
+            utf8_percent_encode(rule_id, PATH_SEGMENT)
+        );
         let action = format!("GET {path}");
         let reply = self
             .request(&crate::transport::Method::GET, &path, None, None)
@@ -588,7 +593,10 @@ impl<'a> Session<'a> {
     pub async fn update_rule(&self, rule_id: &str, body: &Json) -> Result<Reply, Failure> {
         self.request(
             &crate::transport::Method::PUT,
-            &format!("{RULES_PATH}/{rule_id}"),
+            &format!(
+                "{RULES_PATH}/{}",
+                utf8_percent_encode(rule_id, PATH_SEGMENT)
+            ),
             Some(body),
             None,
         )
@@ -598,7 +606,10 @@ impl<'a> Session<'a> {
     /// `DELETE /security_monitoring/rules/{id}`: `true` when it deleted the
     /// rule, `false` when it was already gone (`404`).
     pub async fn delete_rule(&self, rule_id: &str) -> Result<bool, Failure> {
-        let path = format!("{RULES_PATH}/{rule_id}");
+        let path = format!(
+            "{RULES_PATH}/{}",
+            utf8_percent_encode(rule_id, PATH_SEGMENT)
+        );
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, None, None)
             .await?;

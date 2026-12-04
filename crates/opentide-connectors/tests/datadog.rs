@@ -1023,3 +1023,24 @@ async fn the_probe_reads_the_rules_and_writes_nothing() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    // #2662: the id was written into the path as it was, so `a/b?c#d` asked
+    // for `/rules/a/b`, with a query, another endpoint of the same tenant.
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&stand.server)
+        .await;
+    assert!(stand.session().get_rule("a/b?c#d").await.unwrap().is_none());
+    let received = stand.server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0].url.path(),
+        format!("{RULES}/a%2Fb%3Fc%23d"),
+        "{:?}",
+        received[0].url
+    );
+    assert_eq!(received[0].url.query(), None);
+}

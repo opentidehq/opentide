@@ -341,7 +341,7 @@ fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
     let kibana_base = if space == "default" {
         kibana
     } else {
-        format!("{kibana}/s/{space}")
+        format!("{kibana}/s/{}", utf8_percent_encode(&space, PATH_SEGMENT))
     };
     Ok(Client {
         kibana_base,

@@ -10,6 +10,8 @@
 //! too) is an [`SdkError`] whose text names the status, the method and the
 //! URI, then the body's text.
 
+use opentide_compile::deploy::PATH_SEGMENT;
+use percent_encoding::utf8_percent_encode;
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;
@@ -506,7 +508,10 @@ impl Search<'_> {
         .await?
         .map_err(|error| self.refused(error))?;
         let job_id = job_id_of(&started);
-        Ok(format!("{processes}/search_jobs/{job_id}/results"))
+        Ok(format!(
+            "{processes}/search_jobs/{}/results",
+            utf8_percent_encode(&job_id, PATH_SEGMENT)
+        ))
     }
 
     /// Polls the job at *results*, submitted at *submitted*, until it
@@ -655,7 +660,16 @@ impl ReportRun<'_> {
             .map(str::to_owned)
             .collect();
         for id in &report_ids {
-            let found = CarbonBlack::get(cx, org, &format!("{}/{id}", self.reports_path)).await?;
+            let found = CarbonBlack::get(
+                cx,
+                org,
+                &format!(
+                    "{}/{}",
+                    self.reports_path,
+                    utf8_percent_encode(id, PATH_SEGMENT)
+                ),
+            )
+            .await?;
             if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str())
                 && let Some(object) = found.as_object()
             {
@@ -739,7 +753,11 @@ impl ReportRun<'_> {
             .unwrap_or_default()
             .to_owned();
         self.put(
-            &format!("{}/{id}", self.watchlists_path),
+            &format!(
+                "{}/{}",
+                self.watchlists_path,
+                utf8_percent_encode(&id, PATH_SEGMENT)
+            ),
             &Value::Object(watchlist),
         )
         .await?;
@@ -778,7 +796,11 @@ impl ReportRun<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let report_path = format!("{}/{report_id}", self.reports_path);
+        let report_path = format!(
+            "{}/{}",
+            self.reports_path,
+            utf8_percent_encode(&report_id, PATH_SEGMENT)
+        );
         let mut iocs: Vec<Value> = existing
             .get("iocs_v2")
             .and_then(Value::as_array)

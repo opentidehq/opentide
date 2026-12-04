@@ -17,7 +17,9 @@
 //! loader expands them.
 
 use opentide_compile::Json;
+use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::json::Object;
+use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -315,7 +317,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::GET,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
                 None,
             )
             .await?;
@@ -335,7 +337,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
                 Some(bytes),
             )
             .await?;
@@ -348,7 +350,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::DELETE,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
                 None,
             )
             .await?;
@@ -389,7 +391,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{POLICIES}/{id}"),
+                &format!("{POLICIES}/{}", utf8_percent_encode(&id, PATH_SEGMENT)),
                 Some(bytes),
             )
             .await?;
