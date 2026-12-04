@@ -20,6 +20,10 @@ use std::sync::OnceLock;
 /// What a redacted value becomes.
 pub const REDACTED: &str = "***";
 
+/// The characters the redactor's patterns write between the pieces of text
+/// they keep: [`REDACTED`]'s, and the quotes around a quoted value.
+const WRITTEN: [char; 3] = ['*', '"', '\''];
+
 const SECRET_WORDS: &[&str] = &[
     "token",
     "secret",
@@ -221,9 +225,17 @@ impl Redactor {
             })
             .into_owned();
         text = p.token_shapes.replace_all(&text, REDACTED).into_owned();
-        // The patterns above write `***`, which can join the text next to it
-        // into a secret that holds `*`: the last word is the secrets' own.
-        mask_literals(&redact_assignments(&text), &literals)
+        let text = redact_assignments(&text);
+        // The identifiers and the patterns above keep pieces of the text and
+        // write `***` (and quotes, around a quoted value) between them: an
+        // occurrence of a secret that is not in one piece holds one of those
+        // characters. A secret with none of them was masked for good by the
+        // first pass, so the last pass runs only for a secret that holds one.
+        if literals.iter().any(|literal| literal.contains(WRITTEN)) {
+            mask_literals(&text, &literals)
+        } else {
+            text
+        }
     }
 
     /// Each secret as written and as `{:?}` writes it, when that differs.
