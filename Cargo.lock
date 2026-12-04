@@ -3157,6 +3157,7 @@ dependencies = [
  "opentide-kql",
  "opentide-kuery",
  "opentide-lucene",
+ "opentide-parse",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -3503,6 +3504,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]

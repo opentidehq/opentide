@@ -44,6 +44,8 @@ fn query(file: &str) -> &str {
 
 #[test]
 fn the_tree_holds_every_byte_of_every_corpus_file() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let files = corpus();
     assert!(files.len() >= 30, "found {} corpus files", files.len());
     for path in files {
@@ -52,6 +54,7 @@ fn the_tree_holds_every_byte_of_every_corpus_file() {
             assert_eq!(debug_roundtrip(source).0, source, "{}", path.display());
         }
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }
 
 #[test]

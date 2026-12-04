@@ -19,6 +19,7 @@ fn exercise(language: LanguageId, text: &str) {
     let host = MemoryWorkspace {
         files: vec![(path.to_string(), text.to_string())],
     };
+    let repairs = opentide_parse::repairs();
     opentide_analysis::analyze(
         &host,
         AnalyzeRequest {
@@ -33,6 +34,12 @@ fn exercise(language: LanguageId, text: &str) {
         let _ = opentide_analysis::completions(&host, language, text, offset);
         let _ = opentide_analysis::signature_help(&host, language, text, offset);
     }
+    // No parse took a repair: a grammar's events are one balanced root.
+    assert_eq!(
+        opentide_parse::repairs(),
+        repairs,
+        "{language:?}: a parse took a repair"
+    );
 }
 
 #[test]
