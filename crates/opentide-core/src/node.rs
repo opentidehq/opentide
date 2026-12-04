@@ -186,6 +186,27 @@ mod mark {
             &&& self.line_of() == small(1 + breaks_before(t, k))
             &&& self.column_of() == small(1 + k - last_start(t, k))
         }
+
+        /// Whether it is the end of the stream `t`. YAML may leave out the
+        /// last line break: the end of the stream ends the last line, so
+        /// when that line is open (`open_last_line`) the end is where the
+        /// line break would put it, at column 1 of the next line; otherwise
+        /// it is the text's end (`is_at`).
+        pub open spec fn is_stream_end(&self, t: Seq<char>) -> bool {
+            if open_last_line(t) {
+                &&& self.index_of() == small(t.len() as int)
+                &&& self.line_of() == small(2 + breaks_before(t, t.len() as int))
+                &&& self.column_of() == 1
+            } else {
+                self.is_at(t, t.len() as int)
+            }
+        }
+    }
+
+    /// Whether `t` ends inside a line: not empty, and its last char not a
+    /// line break.
+    pub open spec fn open_last_line(t: Seq<char>) -> bool {
+        last_start(t, t.len() as int) < t.len()
     }
 
     /// One more, or `u32::MAX` at it.
@@ -358,6 +379,28 @@ mod mark {
                 self.index as u32
             };
             Mark { index, line: self.line, column: self.column }
+        }
+
+        /// The mark of the end of the stream (`Mark::is_stream_end`): where
+        /// the parser reports what the end of the input closes or breaks.
+        pub(crate) fn stream_end(&mut self) -> (r: Mark)
+            requires
+                old(self).wf(),
+            ensures
+                final(self).wf(),
+                final(self).text() == old(self).text(),
+                r.is_stream_end(old(self).text()),
+        {
+            let ghost t = self.text@;
+            let end = self.mark(usize::MAX);
+            proof {
+                lemma_line_bounds(t, t.len() as int);
+            }
+            if end.column == 1 {
+                end
+            } else {
+                Mark { index: end.index, line: next_small(end.line), column: 1 }
+            }
         }
     }
 
@@ -1817,7 +1860,14 @@ impl Builder {
     /// it moves onto the tab, and a `[` or `{` still open is named.
     fn scan_error(&self, error: &ScanError, source: &str) -> LoadError {
         let mut marks = Marks::new(source);
-        let mark = marks.mark(error.marker().index());
+        // An error at the end of the input is at the end of the stream, past
+        // an open last line (#1659).
+        let at = error.marker().index();
+        let mark = if at >= source.chars().count() {
+            marks.stream_end()
+        } else {
+            marks.mark(at)
+        };
         let mut found = LoadError::from_scan(error, mark);
         if error.info().contains("tab")
             && let Some(tab) = tab_after(source, mark)
@@ -1865,8 +1915,21 @@ impl Builder {
         let unterminated_content = !last_line.trim_matches([' ', '\t']).is_empty();
         for event in Parser::new_from_str(source) {
             let (event, span) = event.map_err(|error| self.scan_error(&error, source))?;
-            let start = marks.mark(span.start.index());
-            let end = marks.mark(span.end.index());
+            // What the end of the input closes (a block collection, the
+            // document, the stream) is at the end of the stream; everything
+            // the parser read is where it is in the text.
+            let closed_by_the_end = span.start.index() == span.end.index()
+                && span.end.index() >= length
+                && matches!(
+                    event,
+                    Event::SequenceEnd | Event::MappingEnd | Event::DocumentEnd | Event::StreamEnd
+                );
+            let (start, end) = if closed_by_the_end {
+                let end = marks.stream_end();
+                (end, end)
+            } else {
+                (marks.mark(span.start.index()), marks.mark(span.end.index()))
+            };
             match event {
                 Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}
                 Event::DocumentStart(_) => {
@@ -2624,6 +2687,51 @@ mod tests {
         // Past the end: the end.
         assert_eq!(at(99), (9, 4, 2));
         assert_eq!(Marks::new("").mark(5).index(), 0);
+    }
+
+    #[test]
+    fn the_end_of_the_stream_ends_an_open_last_line() {
+        let at = |mark: Mark| (mark.index(), mark.line(), mark.column());
+        // An error at the end of the input is past an open last line (#1659),
+        // and at the end of a closed one.
+        for (text, expected) in [
+            ("name: [", (7, 2, 1)),
+            ("name: [\n", (8, 2, 1)),
+            ("name: [\r", (8, 2, 1)),
+            ("a: 1\r\nb: [x", (11, 3, 1)),
+            ("a: &x 1\nb", (9, 3, 1)),
+        ] {
+            let error = load(text).unwrap_err();
+            assert_eq!(error.mark.map(at), Some(expected), "{text:?}");
+        }
+        // A block mapping the end of the input closes ends there; the last
+        // scalar ends where its text does, on its line.
+        let document = load("a: b").unwrap();
+        let root = document.root_node().unwrap();
+        assert_eq!(at(root.end()), (4, 2, 1));
+        let value = root.get("a").unwrap();
+        assert_eq!((at(value.start()), at(value.end())), ((3, 1, 4), (4, 1, 5)));
+        let document = load("a: b\n").unwrap();
+        assert_eq!(at(document.root_node().unwrap().end()), (5, 2, 1));
+        // An empty item keeps its place on its line.
+        let document = load("- ").unwrap();
+        let Value::Seq(items) = document.root_node().unwrap().value() else {
+            panic!("a sequence");
+        };
+        assert_eq!(at(items.get(0).unwrap().start()), (2, 1, 3));
+    }
+
+    #[test]
+    fn marks_give_the_end_of_the_stream() {
+        let end = |text: &str| {
+            let mark = Marks::new(text).stream_end();
+            (mark.index(), mark.line(), mark.column())
+        };
+        assert_eq!(end(""), (0, 1, 1));
+        assert_eq!(end("ab"), (2, 2, 1));
+        assert_eq!(end("ab\n"), (3, 2, 1));
+        assert_eq!(end("ab\r"), (3, 2, 1));
+        assert_eq!(end("a\r\nbé"), (5, 3, 1));
     }
 
     #[test]
