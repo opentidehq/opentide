@@ -679,6 +679,68 @@ pub proof fn lemma_char_end(bytes: Seq<u8>, at: int)
     }
 }
 
+/// No char boundary falls inside a character: the character that starts at
+/// char boundary `at` ends at or before any later boundary `end`.
+pub proof fn lemma_char_within(bytes: Seq<u8>, at: int, end: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < end <= bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, end),
+    ensures
+        at + lead_width(bytes[at]) <= end,
+{
+    use vstd::utf8::*;
+    lemma_char_end(bytes, at);
+    if end < at + lead_width(bytes[at]) {
+        let s = bytes.subrange(at, bytes.len() as int);
+        valid_utf8_split(bytes, at);
+        assert(bytes[at..] =~= s);
+        reveal_with_fuel(valid_utf8, 1);
+        assert(valid_first_scalar(s));
+        assert(s[end - at] == bytes[end]);
+        assert(is_continuation_byte(bytes[end]));
+        is_char_boundary_iff_not_is_continuation_byte(bytes, end);
+    }
+}
+
+/// An ASCII byte of valid UTF-8 is a character of its own: char boundaries
+/// fall before and after it.
+pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < bytes.len(),
+        bytes[at] < 0x80u8,
+    ensures
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, at + 1),
+{
+    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(bytes, at);
+    lemma_char_end(bytes, at);
+}
+
+/// The value of an ASCII hex digit (`0`-`9`, `a`-`f`, `A`-`F`), and `None`
+/// for any other byte: no sign, no blank, no `0x`.
+pub open spec fn hex_digit(b: u8) -> Option<u8> {
+    if 0x30 <= b <= 0x39 {
+        Some((b - 0x30) as u8)
+    } else if 0x61 <= b <= 0x66 {
+        Some((b - 0x61 + 10) as u8)
+    } else if 0x41 <= b <= 0x46 {
+        Some((b - 0x41 + 10) as u8)
+    } else {
+        None
+    }
+}
+
+/// Two hex digits `h1 h2` read as one byte, `16·h1 + h2`; `None` unless both
+/// are hex digits (an escape such as `\xHH`).
+pub open spec fn hex_pair(a: u8, b: u8) -> Option<u8> {
+    match (hex_digit(a), hex_digit(b)) {
+        (Some(x), Some(y)) => Some((16 * x + y) as u8),
+        _ => None,
+    }
+}
 
 /// Whether `b` is an ASCII digit, `0` to `9`.
 pub open spec fn is_digit(b: u8) -> bool {

@@ -73,6 +73,20 @@ ABOVE_PARSE = {
 }
 
 
+# The crates the synthetic workspace treats as verified (xtask/verus.toml lists
+# the real ones): fixed, so a case's meaning does not move as proofs land.
+# opentide-spl stands for a crate no proof covers.
+VERIFIED = ("opentide-spec", "opentide-parse", "opentide-kql", "opentide-schema")
+# The pin's own list, read before the fixture below replaces it.
+PINNED: tuple[str, ...] = changes.VERIFIED
+
+
+@pytest.fixture(autouse=True)
+def fixed_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plans see `VERIFIED`, not whatever xtask/verus.toml lists today."""
+    monkeypatch.setattr(changes, "VERIFIED", VERIFIED)
+
+
 def _id(name: str) -> str:
     return f"path+file://{ROOT}/{CRATES[name][0]}#{name}@0.1.0"
 
@@ -477,7 +491,7 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
 @pytest.mark.parametrize(
     ("path", "runs"),
     [
-        # A verified crate's own file (xtask/verus.toml lists opentide-parse).
+        # A verified crate's own file (`VERIFIED` lists opentide-parse).
         ("crates/opentide-parse/src/token_set.rs", True),
         ("crates/opentide-parse/Cargo.toml", True),
         # The shared ghost specs, a crate of their own below every other.
@@ -516,7 +530,7 @@ def test_the_verified_crates_are_the_pins() -> None:
 
     pin = Path(__file__).resolve().parents[2] / "xtask" / "verus.toml"
     listed = tomllib.loads(pin.read_text(encoding="utf-8"))["crates"]["verified"]
-    assert list(changes.VERIFIED) == listed
+    assert list(PINNED) == listed
     assert "opentide-parse" in listed
 
 

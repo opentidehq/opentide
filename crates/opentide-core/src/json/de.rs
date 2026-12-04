@@ -13,7 +13,8 @@
 //! calls it), a negative one `visit_i64`, every other number `visit_f64`, so a
 //! whole number above `u64::MAX` is a float here, and an `i128` or `u128`
 //! field given one is refused. A number JSON cannot write (NaN, an
-//! infinity) is `null`, as it is written.
+//! infinity) is `null`, as it is written. That class is `Json::number`'s,
+//! proved (#2624).
 
 use std::slice;
 
@@ -25,7 +26,7 @@ use serde::de::{
 };
 use serde::forward_to_deserialize_any;
 
-use super::Json;
+use super::{Json, Number};
 
 /// The error of a typed read: serde_json's, as a read of the text gives.
 type Error = serde_json::Error;
@@ -73,13 +74,12 @@ impl<'de> Deserializer<'de> for &'de Json {
         match self {
             Json::Null => visitor.visit_unit(),
             Json::Bool(flag) => visitor.visit_bool(*flag),
-            Json::Int(value) => match u64::try_from(*value) {
-                Ok(value) => visitor.visit_u64(value),
-                Err(_) => visitor.visit_i64(*value),
+            Json::Int(_) | Json::UInt(_) | Json::Float(_) => match self.number() {
+                Number::Unsigned(value) => visitor.visit_u64(value),
+                Number::Signed(value) => visitor.visit_i64(value),
+                Number::Float(value) => visitor.visit_f64(value),
+                Number::Null => visitor.visit_unit(),
             },
-            Json::UInt(value) => visitor.visit_u64(*value),
-            Json::Float(value) if value.is_finite() => visitor.visit_f64(*value),
-            Json::Float(_) => visitor.visit_unit(),
             Json::Str(text) => visitor.visit_borrowed_str(text),
             Json::Array(items) => visit_array(items, visitor),
             Json::Object(members) => visit_object(members, visitor),
