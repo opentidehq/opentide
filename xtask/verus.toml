@@ -38,6 +38,7 @@ verified = [
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
   # `platforms`: the registry's identifiers are unique and round-trip;
-  # the platforms' windows and durations: total and saturating.
+  # the platforms' windows and durations: total and saturating;
+  # the alias-bomb budgets: a conversion and a block walk stop within BUDGET.
   "opentide-schema",
 ]

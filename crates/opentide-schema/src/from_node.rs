@@ -37,6 +37,8 @@
 
 use std::collections::BTreeMap;
 
+use vstd::prelude::*;
+
 use crate::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
 use crate::node::{Document, Mark};
 use crate::pins::Pins;
@@ -123,10 +125,158 @@ pub mod messages {
     }
 }
 
+verus! {
+
 /// How much work one conversion may do (nodes visited plus errors): far above
 /// any object file (the corpora's largest takes a few hundred), far below what
 /// a tree of nested aliases can demand.
 pub const BUDGET: usize = 100_000;
+
+/// What [`Budget::tick`] says of one unit of work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tick {
+    /// A unit was left: do the work.
+    Work,
+    /// The budget is spent, and its `Limit` error reported already: stop.
+    Stop,
+    /// The budget is spent, the first time it is asked: stop, and report
+    /// [`ErrorKind::Limit`] now.
+    StopNow,
+}
+
+/// The work a conversion has left, out of [`BUDGET`], and whether it ran
+/// out. A trial conversion (a union member) works on a copy, which
+/// [`Budget::absorb`] folds back.
+///
+/// Proved with Verus (#2625): a conversion does at most [`BUDGET`] units of
+/// work ([`Budget::tick`] says `Work` at most that many times, and absorbing a
+/// trial never gives work back), and once they are spent every tick says
+/// stop, `StopNow` (the one `Limit` error) exactly once.
+#[derive(Debug, Clone, Copy)]
+pub struct Budget {
+    remaining: usize,
+    stopped: bool,
+}
+
+impl Budget {
+    /// The units of work done so far: never past [`BUDGET`].
+    pub closed spec fn spent(self) -> nat {
+        (BUDGET - self.remaining) as nat
+    }
+
+    /// Whether the budget ran out and its `Limit` error was reported.
+    pub closed spec fn stopped(self) -> bool {
+        self.stopped
+    }
+
+    /// At most [`BUDGET`] units are left, and none once stopped.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.remaining <= BUDGET && (self.stopped ==> self.remaining == 0)
+    }
+
+    /// A conversion's whole budget: no work done.
+    pub const fn new() -> (r: Self)
+        ensures
+            r.spent() == 0,
+            !r.stopped(),
+    {
+        Self { remaining: BUDGET, stopped: false }
+    }
+
+    /// A budget with `remaining` units left, at most [`BUDGET`].
+    #[cfg(test)]
+    const fn left(remaining: usize) -> (r: Self)
+        ensures
+            !r.stopped(),
+    {
+        let remaining = if remaining < BUDGET {
+            remaining
+        } else {
+            BUDGET
+        };
+        Self { remaining, stopped: false }
+    }
+
+    /// The units left.
+    pub const fn remaining(self) -> (r: usize)
+        ensures
+            r == BUDGET - self.spent(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.remaining
+    }
+
+    /// Whether the budget ran out and its `Limit` error was reported.
+    pub const fn is_stopped(self) -> (r: bool)
+        ensures
+            r == self.stopped(),
+    {
+        self.stopped
+    }
+
+    /// Counts one unit of work: `Work` while a unit is left; once they are
+    /// spent, a stop, `StopNow` the first time.
+    pub fn tick(&mut self) -> (r: Tick)
+        ensures
+            (r == Tick::Work) == (old(self).spent() < BUDGET),
+            r == Tick::Work ==> final(self).spent() == old(self).spent() + 1
+                && final(self).stopped() == old(self).stopped(),
+            r != Tick::Work ==> final(self).spent() == BUDGET && final(self).stopped(),
+            (r == Tick::StopNow) == (old(self).spent() == BUDGET && !old(self).stopped()),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.remaining == 0 {
+            if self.stopped {
+                return Tick::Stop;
+            }
+            self.stopped = true;
+            return Tick::StopNow;
+        }
+        self.remaining -= 1;
+        Tick::Work
+    }
+
+    /// Takes the work a trial conversion did from a copy of this budget:
+    /// the larger of the two spent, stopped if either is; `true` when the
+    /// trial stopped and this budget had not, so its `Limit` is reported now.
+    pub fn absorb(&mut self, trial: Self) -> (stops_now: bool)
+        ensures
+            final(self).spent() == (if old(self).spent() < trial.spent() {
+                trial.spent()
+            } else {
+                old(self).spent()
+            }),
+            final(self).stopped() == (old(self).stopped() || trial.stopped()),
+            stops_now == (trial.stopped() && !old(self).stopped()),
+    {
+        proof {
+            use_type_invariant(&*self);
+            use_type_invariant(trial);
+        }
+        if trial.remaining < self.remaining {
+            self.remaining = trial.remaining;
+        }
+        if trial.stopped && !self.stopped {
+            self.stopped = true;
+            return true;
+        }
+        false
+    }
+}
+
+} // verus!
+
+impl Default for Budget {
+    /// A full budget: [`Budget::new`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The conversion state: the path to the value being converted, the errors so
 /// far, the work left, and whether the models' own checks run.
@@ -134,8 +284,7 @@ pub const BUDGET: usize = 100_000;
 pub struct Context {
     path: Vec<PathSegment>,
     errors: Vec<SchemaError>,
-    remaining: usize,
-    stopped: bool,
+    budget: Budget,
     model_checks: bool,
 }
 
@@ -151,8 +300,7 @@ impl Context {
         Self {
             path: Vec::new(),
             errors: Vec::new(),
-            remaining: BUDGET,
-            stopped: false,
+            budget: Budget::new(),
             model_checks: true,
         }
     }
@@ -177,20 +325,23 @@ impl Context {
     /// Counts one unit of work; `false` once the budget is spent (the
     /// conversion then stops and reports [`ErrorKind::Limit`] once).
     pub fn tick(&mut self) -> bool {
-        if self.remaining == 0 {
-            if !self.stopped {
-                self.stopped = true;
-                self.errors.push(SchemaError::new(
-                    ErrorKind::Limit,
-                    Vec::new(),
-                    "the document is too large to check: it expands to more than \
-                     100000 values",
-                ));
+        match self.budget.tick() {
+            Tick::Work => true,
+            Tick::Stop => false,
+            Tick::StopNow => {
+                self.report_limit();
+                false
             }
-            return false;
         }
-        self.remaining -= 1;
-        true
+    }
+
+    /// The one [`ErrorKind::Limit`] error of a conversion.
+    fn report_limit(&mut self) {
+        self.errors.push(SchemaError::new(
+            ErrorKind::Limit,
+            Vec::new(),
+            "the document is too large to check: it expands to more than 100000 values",
+        ));
     }
 
     /// The path to the value being converted.
@@ -271,17 +422,14 @@ impl Context {
         Self {
             path: self.path.clone(),
             errors: Vec::new(),
-            remaining: self.remaining,
-            stopped: self.stopped,
+            budget: self.budget,
             model_checks: self.model_checks,
         }
     }
 
     fn absorb_budget(&mut self, trial: &Self) {
-        self.remaining = self.remaining.min(trial.remaining);
-        if trial.stopped && !self.stopped {
-            self.remaining = 0;
-            self.tick();
+        if self.budget.absorb(trial.budget) {
+            self.report_limit();
         }
     }
 }
@@ -665,7 +813,7 @@ pub fn union_value<T>(node: Node<'_>, cx: &mut Context, members: &[Member<T>]) -
     for member in members {
         let mut trial = cx.trial();
         let value = (member.convert)(node, &mut trial);
-        if trial.stopped && !cx.stopped {
+        if trial.budget.is_stopped() && !cx.budget.is_stopped() {
             // The budget ran out in this member: the conversion stops here,
             // with this member's errors and one `Limit`, the caller's, last.
             trial.errors.retain(|error| error.kind != ErrorKind::Limit);
@@ -932,7 +1080,7 @@ mod tests {
         let document = load("[1, 2, 3]\n").unwrap();
         let root = document.root_node().unwrap();
         let mut cx = Context::new();
-        cx.remaining = 100;
+        cx.budget = Budget::left(100);
         let members = [
             Member {
                 shape: Vec::<String>::shape,
@@ -948,7 +1096,7 @@ mod tests {
             Some(Either::Ints(vec![1, 2, 3]))
         );
         // list[str]: 3 items and 3 errors; list[int]: 3 items.
-        assert_eq!(cx.remaining, 100 - 9);
+        assert_eq!(cx.budget.remaining(), 100 - 9);
         assert_eq!(cx.error_count(), 0);
     }
 
@@ -957,7 +1105,7 @@ mod tests {
         let document = load("[1, 2, 3, 4, 5, 6]\n").unwrap();
         let root = document.root_node().unwrap();
         let mut cx = Context::new();
-        cx.remaining = 4;
+        cx.budget = Budget::left(4);
         let members = [
             Member {
                 shape: Vec::<String>::shape,
@@ -969,8 +1117,8 @@ mod tests {
             },
         ];
         assert_eq!(union_value(root, &mut cx, &members), None);
-        assert_eq!(cx.remaining, 0);
-        assert!(cx.stopped);
+        assert_eq!(cx.budget.remaining(), 0);
+        assert!(cx.budget.is_stopped());
         let errors = cx.into_errors();
         let limits = errors
             .iter()
