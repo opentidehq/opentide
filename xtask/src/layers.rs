@@ -1016,6 +1016,7 @@ mod tests {
                 ("opentide-kuery", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (

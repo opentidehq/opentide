@@ -60,6 +60,10 @@ verified = [
   # `replay`: a replay matches a recording exactly when its alignment says
   # so, and a `Sequence` serves each interaction in turn, cycling (#2636).
   "opentide-cassette",
+  # `regexp`: every automaton is well formed, `determinize` gives a
+  # deterministic one and `totalize` a total one, so `minimize_9` indexes
+  # nothing out of range and its refinement ends within `n` rounds (#2648).
+  "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans) the other proofs use.
   "opentide-spec",
