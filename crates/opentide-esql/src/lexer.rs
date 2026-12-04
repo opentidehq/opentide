@@ -1339,7 +1339,7 @@ fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r:
 
 } // verus!
 
-/// The string scan as it was before it was proved (#2639), kept as the tests' oracle: a string
+/// The string scan as it was before it was proved (#2639), kept as the tests' reference: a string
 /// literal at the start of `rest` (which begins with `"`): a
 /// triple-quoted one on one line, or a double-quoted one with escapes. With
 /// none, the offset the double-quoted reading failed at: a line break, a
@@ -1868,11 +1868,11 @@ mod tests {
         assert_eq!(string("\"a"), Err(2));
     }
 
-    /// The proved scan is the oracle (the scan as it was, `string`), alone and with one memo
+    /// The proved scan is the reference (the scan as it was, `string`), alone and with one memo
     /// kept across every quote of the text, as the driver keeps it. Every text of up to eight
     /// bytes of quotes, backslashes, line breaks and a letter.
     #[test]
-    fn the_proved_string_scan_is_the_oracle_with_and_without_its_memo() {
+    fn the_proved_string_scan_is_the_reference_with_and_without_its_memo() {
         let alphabet = ['"', '\\', 'a', '\n', '\r'];
         for len in 1..=8_u32 {
             for n in 0..alphabet.len().pow(len) {
@@ -1881,13 +1881,13 @@ mod tests {
                     .collect();
                 let (mut kept, mut kept_triple) = (Skip::new(), Triple::new());
                 for (at, _) in source.match_indices('"') {
-                    let oracle = string(crate::cut(&source, at, source.len()))
+                    let reference = string(crate::cut(&source, at, source.len()))
                         .ok()
                         .map(|l| at + l);
                     let (alone, _) = string_at(&source, at, &mut Skip::new(), &mut Triple::new());
                     let (with_memo, _) = string_at(&source, at, &mut kept, &mut kept_triple);
-                    assert_eq!(alone, oracle, "{source:?} at {at}");
-                    assert_eq!(with_memo, oracle, "{source:?} at {at}, with the memo");
+                    assert_eq!(alone, reference, "{source:?} at {at}");
+                    assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
                 }
             }
         }

@@ -555,7 +555,7 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
 } // verus!
 
 #[cfg(test)]
-/// The string scan as it was before it was proved (#2639), kept as the tests' oracle: the
+/// The string scan as it was before it was proved (#2639), kept as the tests' reference: the
 /// length of the string at the start of `s`, quoted with `"` or `'`
 /// (a backslash escapes any character but a line break), or `None` when it
 /// is not closed. In a search a `'` string that a word continues
@@ -567,7 +567,7 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
 /// offset as one a backslash escaped, and from the byte after it the scan
 /// is that one's, so it fails at the same offset. It is not repeated, so a
 /// source of unclosed quotes stays linear.
-fn string_oracle(
+fn string_reference(
     s: &str,
     in_search: bool,
     miss: &mut [(usize, usize); 2],
@@ -2002,7 +2002,7 @@ mod tests {
                     for (at, quote) in source.match_indices(['"', '\'']) {
                         let mut miss = [(0, 0); 2];
                         let kind = usize::from(quote == "'");
-                        string_oracle(source.split_at(at).1, in_search, &mut miss, at);
+                        string_reference(source.split_at(at).1, in_search, &mut miss, at);
                         let (from, to) = miss[kind];
                         if (from, to) == (0, 0) {
                             continue;
@@ -2014,7 +2014,7 @@ mod tests {
                         {
                             skipped += 1;
                             assert!(
-                                string_oracle(
+                                string_reference(
                                     source.split_at(later).1,
                                     in_search,
                                     &mut [(0, 0); 2],
@@ -2031,12 +2031,12 @@ mod tests {
         assert!(skipped > 1_000, "{skipped}");
     }
 
-    /// The proved scan is the oracle (the scan as it was, `string_oracle`), alone and with the
+    /// The proved scan is the reference (the scan as it was, `string_reference`), alone and with the
     /// memos kept across every quote of the text, as the driver keeps them. Every text of up to
     /// eight bytes of quotes, backslashes, a line break and a letter, in a search and in an
     /// expression.
     #[test]
-    fn the_proved_string_scan_is_the_oracle_with_and_without_its_memo() {
+    fn the_proved_string_scan_is_the_reference_with_and_without_its_memo() {
         let alphabet = ['"', '\'', '\\', 'a', '\n'];
         for len in 1..=8_u32 {
             for n in 0..alphabet.len().pow(len) {
@@ -2046,12 +2046,16 @@ mod tests {
                 for in_search in [false, true] {
                     let mut kept = QuoteMemo::new();
                     for (at, _) in source.match_indices(['"', '\'']) {
-                        let oracle =
-                            string_oracle(source.split_at(at).1, in_search, &mut [(0, 0); 2], at);
+                        let reference = string_reference(
+                            source.split_at(at).1,
+                            in_search,
+                            &mut [(0, 0); 2],
+                            at,
+                        );
                         let alone = string_len(&source, at, in_search, &mut QuoteMemo::new());
                         let with_memo = string_len(&source, at, in_search, &mut kept);
-                        assert_eq!(alone, oracle, "{source:?} at {at}");
-                        assert_eq!(with_memo, oracle, "{source:?} at {at}, with the memo");
+                        assert_eq!(alone, reference, "{source:?} at {at}");
+                        assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
                     }
                 }
             }
