@@ -26,6 +26,11 @@ use crate::check::Cx;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::Node;
 use opentide_core::{ByteSpan, CompletionItem, Diagnostic, codes};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{lemma_encode_scalar, lemma_encode_utf8_len, lemma_prefix_monotonic, utf8_len};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Graylog's built-in message fields, with what each holds.
 pub const MESSAGE_FIELDS: [(&str, &str); 8] = [
@@ -280,203 +285,628 @@ pub(crate) struct RegexScan {
     pub masked: String,
 }
 
-/// The state of one `scan_regex`: the body as characters, what was found, and the
-/// masked copy.
-struct RegexScanner {
-    chars: Vec<(usize, char)>,
-    body_len: usize,
-    scan: RegexScan,
-    masked: Vec<char>,
+verus! {
+
+// The scan of a regex body is proved with Verus (#2647,
+// `.agents/skills/verus/SKILL.md`), over the body's characters: no body
+// panics it (every index stays inside the body, and the cursor only moves
+// forward, a character at a time, so always onto a char boundary); every
+// finding is whole characters of the body, with its byte offset and length
+// in the body; the masked copy replaces only ASCII characters, with `.`, so
+// it has the body's length and every character's byte offset; and the scans
+// for a numeric interval read each character at most once in all (#2647).
+// The messages are written outside the proof, from what it found.
+
+/// What the scan found: the finding's kind, for its message.
+pub(crate) enum Found {
+    /// `\b` or `\B` outside a class: PCRE's word boundary, masked.
+    WordBoundary,
+    /// `\1` to `\9`: PCRE's backreference.
+    Backreference,
+    /// `\b` or `\B` inside a class, masked.
+    ClassBoundary,
+    /// `"…"`: a quoted literal.
+    Quote,
+    /// `(?…)`: a group's prefix, its `?…` masked up to the character `end`.
+    Group { end: usize },
+    /// `#`, `&`, `@`, `~`, `>`, or a `<` that starts no numeric interval.
+    Operator,
 }
 
-impl RegexScanner {
-    /// The byte offset of character `i` (the body's length past the end).
-    fn byte(&self, i: usize) -> usize {
-        self.chars.get(i).map_or(self.body_len, |c| c.0)
-    }
+/// A finding: the characters `from..to` of the body, which are its bytes
+/// `at..at + len`.
+pub(crate) struct Event {
+    /// What was found.
+    pub found: Found,
+    /// Its first character.
+    pub from: usize,
+    /// The character after its last.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "the proof reads it, a build does not")
+    )]
+    pub to: usize,
+    /// Its byte offset in the body.
+    pub at: usize,
+    /// Its length in bytes.
+    pub len: usize,
+}
 
-    /// The bytes between characters `from` and `to`.
-    fn width(&self, from: usize, to: usize) -> usize {
-        self.byte(to) - self.byte(from)
-    }
+/// What the scan of a body gives: the findings in order, the masked copy,
+/// and the characters the interval scans read (a work count).
+pub(crate) struct Scanned {
+    /// The findings, in the body's order.
+    pub events: Vec<Event>,
+    /// The body with PCRE-only syntax replaced by `.`.
+    pub masked: Vec<char>,
+    /// The characters the scans for a numeric interval read.
+    #[cfg_attr(
+        not(any(test, verus_keep_ghost)),
+        expect(dead_code, reason = "a work count the proof bounds and the tests read")
+    )]
+    pub reads: usize,
+}
 
-    /// A `\x` escape at `i`; the position after it, or `None` at the end of the
-    /// body (a trailing backslash ends the scan).
-    fn escape(&mut self, i: usize) -> Option<usize> {
-        let &(_, next) = self.chars.get(i + 1)?;
-        match next {
-            'b' | 'B' => {
-                self.scan.unsupported.push(BodyFinding {
-                    at: self.byte(i),
-                    len: self.width(i, i + 2),
-                    message: format!(
-                        "`\\{next}` is a PCRE word boundary; Lucene regular expressions have none, and Graylog refuses the query (\"invalid character class\"). Lucene regexps match the whole term: drop it, or use `.*` around the word"
-                    ),
-                });
-                self.masked[i + 1] = '.';
-            }
-            '1'..='9' => self.scan.unsupported.push(BodyFinding {
-                at: self.byte(i),
-                len: self.width(i, i + 2),
-                message: format!(
-                    "`\\{next}` is a PCRE backreference; Lucene reads it as the digit `{next}`, so the regex silently matches something else. Repeat the group's text instead"
-                ),
-            }),
-            _ => {}
-        }
-        Some(i + 2)
-    }
+/// What the masked copy may hold where the body holds `c`: `c`, or a `.`
+/// over an ASCII character, which is one byte as the `.` is.
+pub(crate) open spec fn masks_as(c: char, m: char) -> bool {
+    m == c || (m == '.' && (c as u32) < 0x80)
+}
 
-    /// A `[...]` class at `i`; the position after it.
-    fn class(&mut self, mut i: usize) -> usize {
-        // The first member after `[` or `[^` may be `]`.
-        i += 1;
-        if self.chars.get(i).is_some_and(|c| c.1 == '^') {
-            i += 1;
-        }
-        let mut first = true;
-        while i < self.chars.len() && (first || self.chars[i].1 != ']') {
-            first = false;
-            if self.chars[i].1 == '\\' {
-                if let Some(&(_, n @ ('b' | 'B'))) = self.chars.get(i + 1) {
-                    self.scan.unsupported.push(BodyFinding {
-                        at: self.byte(i),
-                        len: self.width(i, i + 2),
-                        message: format!(
-                            "`\\{n}` is not a Lucene character class; Graylog refuses the query (\"invalid character class\")"
-                        ),
-                    });
-                    self.masked[i + 1] = '.';
-                }
-                i += 1;
-            }
-            i += 1;
-        }
-        i + 1
-    }
+/// `masked` is `chars` with some ASCII characters replaced by `.`.
+pub(crate) open spec fn masking(chars: Seq<char>, masked: Seq<char>) -> bool {
+    &&& masked.len() == chars.len()
+    &&& forall|k: int| 0 <= k < chars.len() ==> masks_as(chars[k], #[trigger] masked[k])
+}
 
-    /// A `"..."` quoted literal at `i`; the position after it.
-    fn quoted(&mut self, mut i: usize) -> usize {
-        let open = i;
-        i += 1;
-        while i < self.chars.len() && self.chars[i].1 != '"' {
-            i += 1;
-        }
-        if i < self.chars.len() {
-            self.scan.quotes.push(BodyFinding {
-                at: self.byte(open),
-                len: self.width(open, i + 1),
-                message: "`\"` starts a quoted literal in a Lucene regular expression, so the quotes are not matched as characters; escape each as `\\\"`".into(),
-            });
-        }
-        i + 1
-    }
-
-    /// A `(?…)` group prefix at `i`; the position after the prefix.
-    fn group_prefix(&mut self, i: usize) -> usize {
-        // `(?…)`: flags, a non-capturing or named group, or a
-        // lookaround. Mask the `?…` prefix up to the group's body.
-        let chars = &self.chars;
-        let start = i + 1;
-        let mut end = start + 1;
-        while end < chars.len()
-            && (chars[end].1.is_ascii_alphanumeric()
-                || matches!(chars[end].1, '_' | '<' | '>' | '=' | '!' | ':' | '-'))
-        {
-            end += 1;
-        }
-        let prefix: String = chars[i..end.min(i + 5)].iter().map(|c| c.1).collect();
-        let (kind, advice) = match chars.get(start + 1).map(|c| c.1) {
-            Some('=' | '!') => ("a lookahead", ""),
-            Some('<') if matches!(chars.get(start + 2).map(|c| c.1), Some('=' | '!')) => {
-                ("a lookbehind", "")
-            }
-            Some(':') => ("a non-capturing group", "; a plain `(…)` group is the same"),
-            Some('<' | 'P') => ("a named group", "; use a plain `(…)` group"),
-            _ => (
-                "an inline flag",
-                "; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
-            ),
-        };
-        self.scan.unsupported.push(BodyFinding {
-            at: self.byte(i),
-            len: self.width(i, start + 1),
-            message: format!(
-                "`{prefix}…` is {kind}, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing{advice}"
-            ),
-        });
-        for m in self.masked.iter_mut().take(end).skip(start) {
-            *m = '.';
-        }
-        end
-    }
-
-    /// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not;
-    /// the position after it.
-    fn angle(&mut self, i: usize) -> usize {
-        let chars = &self.chars;
-        let close = (i + 1..chars.len()).find(|&j| chars[j].1 == '>');
-        let interval = close.is_some_and(|j| {
-            let inner: String = chars[i + 1..j].iter().map(|c| c.1).collect();
-            numeric_interval(&inner)
-        });
-        if let (true, Some(j)) = (interval, close) {
-            j + 1
-        } else {
-            let found = operator('<', self.byte(i), self.width(i, i + 1));
-            self.scan.operators.push(found);
-            i + 1
-        }
+/// A masked copy has the body's byte offset at every character.
+proof fn lemma_masking_offsets(chars: Seq<char>, masked: Seq<char>, k: int)
+    requires
+        masking(chars, masked),
+        0 <= k <= chars.len(),
+    ensures
+        utf8_len(masked.take(k)) == utf8_len(chars.take(k)),
+    decreases k,
+{
+    if k > 0 {
+        lemma_masking_offsets(chars, masked, k - 1);
+        assert(masked.take(k).drop_last() =~= masked.take(k - 1));
+        assert(chars.take(k).drop_last() =~= chars.take(k - 1));
+        assert(masks_as(chars[k - 1], masked[k - 1]));
     }
 }
 
-/// Scan a `/regex/` body the way Lucene's `RegExp` reads it: `\` escapes
-/// the next character, `[...]` is a class (its first member may be `]`),
-/// `"..."` a quoted literal, `<n-m>` a numeric interval.
-pub(crate) fn scan_regex(body: &str) -> RegexScan {
-    let chars: Vec<(usize, char)> = body.char_indices().collect();
-    let masked: Vec<char> = chars.iter().map(|&(_, c)| c).collect();
-    let mut scanner = RegexScanner {
-        chars,
-        body_len: body.len(),
-        scan: RegexScan::default(),
-        masked,
+/// `offs[j]` is the byte offset of character `j`, for every `j` up to the
+/// end.
+pub(crate) open spec fn offsets_ok(chars: Seq<char>, offs: Seq<usize>) -> bool {
+    &&& offs.len() == chars.len() + 1
+    &&& forall|j: int| 0 <= j <= chars.len() ==> #[trigger] offs[j] == utf8_len(chars.take(j))
+}
+
+/// A group's mask ends inside the body, after the finding.
+pub(crate) open spec fn fits(found: Found, to: int, n: int) -> bool {
+    match found {
+        Found::Group { end } => to <= end <= n,
+        _ => true,
+    }
+}
+
+/// `e` is whole characters of the body, at their byte offset.
+pub(crate) open spec fn placed(chars: Seq<char>, e: Event) -> bool {
+    &&& e.from < e.to <= chars.len()
+    &&& e.at == utf8_len(chars.take(e.from as int))
+    &&& e.at + e.len == utf8_len(chars.take(e.to as int))
+    &&& fits(e.found, e.to as int, chars.len() as int)
+}
+
+/// Every finding is placed.
+pub(crate) open spec fn all_placed(chars: Seq<char>, events: Seq<Event>) -> bool {
+    forall|e: int| 0 <= e < events.len() ==> placed(chars, #[trigger] events[e])
+}
+
+/// A character a numeric interval holds: a digit, a sign or the `-`.
+pub(crate) open spec fn interval_char(c: char) -> bool {
+    ('0' <= c && c <= '9') || c == '+' || c == '-'
+}
+
+/// Records the finding over the characters `from..to`.
+fn emit(
+    events: &mut Vec<Event>,
+    found: Found,
+    from: usize,
+    to: usize,
+    Ghost(chars): Ghost<Seq<char>>,
+    offs: &[usize],
+)
+    requires
+        from < to <= chars.len(),
+        offsets_ok(chars, offs@),
+        fits(found, to as int, chars.len() as int),
+        all_placed(chars, old(events)@),
+    ensures
+        all_placed(chars, final(events)@),
+{
+    proof {
+        lemma_prefix_monotonic(chars, from as int, to as int);
+        assert(offs@[from as int] == utf8_len(chars.take(from as int)));
+        assert(offs@[to as int] == utf8_len(chars.take(to as int)));
+    }
+    let at = offs[from];
+    let len = offs[to] - at;
+    events.push(Event { found, from, to, at, len });
+    proof {
+        assert forall|e: int| 0 <= e < events@.len() implies placed(
+            chars,
+            #[trigger] events@[e],
+        ) by {
+            if e < old(events)@.len() {
+                assert(events@[e] == old(events)@[e]);
+            }
+        }
     };
-    let mut i = 0;
-    while i < scanner.chars.len() {
-        let c = scanner.chars[i].1;
-        i = match c {
-            '\\' => {
-                let Some(next) = scanner.escape(i) else {
-                    break;
-                };
-                next
-            }
-            '[' => scanner.class(i),
-            '"' => scanner.quoted(i),
-            '(' if scanner.chars.get(i + 1).is_some_and(|c| c.1 == '?') => scanner.group_prefix(i),
-            '#' | '&' | '@' | '~' | '>' => {
-                let found = operator(c, scanner.byte(i), scanner.width(i, i + 1));
-                scanner.scan.operators.push(found);
-                i + 1
-            }
-            '<' => scanner.angle(i),
-            _ => i + 1,
-        };
-    }
-    scanner.scan.masked = scanner.masked.into_iter().collect();
-    scanner.scan
 }
 
-fn numeric_interval(inner: &str) -> bool {
-    let Some((lo, hi)) = inner.split_once('-') else {
+/// Masks the ASCII character `k`.
+#[expect(clippy::ptr_arg, reason = "Verus specifies indexing a `Vec` in place")]
+fn mask(masked: &mut Vec<char>, Ghost(chars): Ghost<Seq<char>>, k: usize)
+    requires
+        k < chars.len(),
+        (chars[k as int] as u32) < 0x80,
+        masking(chars, old(masked)@),
+    ensures
+        masking(chars, final(masked)@),
+{
+    masked[k] = '.';
+    proof {
+        assert forall|j: int| 0 <= j < chars.len() implies masks_as(
+            chars[j],
+            #[trigger] masked@[j],
+        ) by {
+            if j != k {
+                assert(masked@[j] == old(masked)@[j]);
+            }
+        }
+    };
+}
+
+/// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
+/// `+` or none.
+fn int_at(chars: &[char], a: usize, b: usize) -> bool
+    requires
+        a <= b <= chars@.len(),
+{
+    let a = if a < b && chars[a] == '+' {
+        a + 1
+    } else {
+        a
+    };
+    if a >= b {
         return false;
-    };
-    let int = |s: &str| {
-        let digits = s.strip_prefix('+').unwrap_or(s);
-        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
-    };
-    int(lo) && int(hi)
+    }
+    let mut k = a;
+    while k < b
+        invariant
+            a <= k <= b <= chars@.len(),
+        decreases b - k,
+    {
+        if !('0' <= chars[k] && chars[k] <= '9') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `chars[lo..hi]` is a numeric interval's `n-m`: split at its
+/// first `-`.
+fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool
+    requires
+        lo <= hi <= chars@.len(),
+{
+    let mut d = lo;
+    while d < hi && chars[d] != '-'
+        invariant
+            lo <= d <= hi <= chars@.len(),
+        decreases hi - d,
+    {
+        d += 1;
+    }
+    d < hi && int_at(chars, lo, d) && int_at(chars, d + 1, hi)
+}
+
+/// A character of a group's prefix after its `?`: ASCII.
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
+fn prefix_char(c: char) -> (r: bool)
+    ensures
+        r ==> (c as u32) < 0x80,
+{
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_' || c
+        == '<' || c == '>' || c == '=' || c == '!' || c == ':' || c == '-'
+}
+
+/// The scan's state: what it found so far.
+pub(crate) open spec fn state_ok(
+    chars: Seq<char>,
+    events: Seq<Event>,
+    masked: Seq<char>,
+) -> bool {
+    masking(chars, masked) && all_placed(chars, events)
+}
+
+/// A `\` at `i` with a character after it; the position after the escape.
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
+fn escape(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> (r: usize)
+    requires
+        i + 1 < chars@.len(),
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        r == i + 2,
+{
+    let next = chars[i + 1];
+    if next == 'b' || next == 'B' {
+        emit(events, Found::WordBoundary, i, i + 2, Ghost(chars@), offs);
+        mask(masked, Ghost(chars@), i + 1);
+    } else if '1' <= next && next <= '9' {
+        emit(events, Found::Backreference, i, i + 2, Ghost(chars@), offs);
+    }
+    i + 2
+}
+
+/// A `[…]` class at `i`; the position after it (the end, unclosed). Its
+/// first member, after `[` or `[^`, may be `]`.
+fn class(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> (r: usize)
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        i < r <= chars@.len(),
+{
+    let n = chars.len();
+    let mut k = i + 1;
+    if k < n && chars[k] == '^' {
+        k += 1;
+    }
+    let mut first = true;
+    while k < n && (first || chars[k] != ']')
+        invariant
+            n == chars@.len(),
+            i < k <= n,
+            offsets_ok(chars@, offs@),
+            state_ok(chars@, events@, masked@),
+        decreases n - k,
+    {
+        first = false;
+        if chars[k] == '\\' {
+            if k + 1 < n && (chars[k + 1] == 'b' || chars[k + 1] == 'B') {
+                emit(events, Found::ClassBoundary, k, k + 2, Ghost(chars@), offs);
+                mask(masked, Ghost(chars@), k + 1);
+            }
+            k += 1;
+        }
+        if k < n {
+            k += 1;
+        }
+    }
+    if k < n {
+        k + 1
+    } else {
+        n
+    }
+}
+
+/// A `"…"` quoted literal at `i`; the position after it (the end,
+/// unclosed).
+fn quoted(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    i: usize,
+) -> (r: usize)
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        all_placed(chars@, old(events)@),
+    ensures
+        all_placed(chars@, final(events)@),
+        i < r <= chars@.len(),
+{
+    let n = chars.len();
+    let mut k = i + 1;
+    while k < n && chars[k] != '"'
+        invariant
+            n == chars@.len(),
+            i < k <= n,
+        decreases n - k,
+    {
+        k += 1;
+    }
+    if k < n {
+        emit(events, Found::Quote, i, k + 1, Ghost(chars@), offs);
+        k + 1
+    } else {
+        n
+    }
+}
+
+/// A `(?…)` group's prefix at `i`; the position after the prefix, which is
+/// masked from its `?`: flags, a non-capturing or named group, or a
+/// lookaround.
+fn group(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> (r: usize)
+    requires
+        i + 1 < chars@.len(),
+        chars@[i as int + 1] == '?',
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        i + 2 <= r <= chars@.len(),
+{
+    let n = chars.len();
+    let start = i + 1;
+    let mut end = start + 1;
+    while end < n && prefix_char(chars[end])
+        invariant
+            n == chars@.len(),
+            start + 1 <= end <= n,
+            forall|k: int| start + 1 <= k < end ==> (#[trigger] chars@[k] as u32) < 0x80,
+        decreases n - end,
+    {
+        end += 1;
+    }
+    emit(events, Found::Group { end }, i, start + 1, Ghost(chars@), offs);
+    let mut k = start;
+    while k < end
+        invariant
+            n == chars@.len(),
+            start <= k <= end <= n,
+            chars@[start as int] == '?',
+            forall|j: int| start + 1 <= j < end ==> (#[trigger] chars@[j] as u32) < 0x80,
+            masking(chars@, masked@),
+        decreases end - k,
+    {
+        mask(masked, Ghost(chars@), k);
+        k += 1;
+    }
+    end
+}
+
+/// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not.
+/// Gives the position after it and where its scan stopped: an interval
+/// holds digits, signs and a `-` alone, so the scan stops at the first
+/// other character and reads no character twice.
+fn angle(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    i: usize,
+) -> (r: (usize, usize))
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        all_placed(chars@, old(events)@),
+    ensures
+        all_placed(chars@, final(events)@),
+        i < r.1 <= chars@.len(),
+        forall|k: int| i < k < r.1 ==> interval_char(#[trigger] chars@[k]),
+        r.0 == r.1 + 1 || r.0 == i + 1,
+        i < r.0 <= chars@.len(),
+{
+    let n = chars.len();
+    let mut j = i + 1;
+    while j < n && (('0' <= chars[j] && chars[j] <= '9') || chars[j] == '+' || chars[j] == '-')
+        invariant
+            n == chars@.len(),
+            i < j <= n,
+            forall|k: int| i < k < j ==> interval_char(#[trigger] chars@[k]),
+        decreases n - j,
+    {
+        j += 1;
+    }
+    if j < n && chars[j] == '>' && numeric_interval(chars, i + 1, j) {
+        (j + 1, j)
+    } else {
+        emit(events, Found::Operator, i, i + 1, Ghost(chars@), offs);
+        (i + 1, j)
+    }
+}
+
+/// Scans a `/regex/` body the way Lucene's `RegExp` reads it: `\` escapes
+/// the next character, `[...]` is a class (its first member may be `]`),
+/// `"..."` a quoted literal, `<n-m>` a numeric interval. `chars` are the
+/// body's characters.
+pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
+    requires
+        chars@ == body@,
+    ensures
+        masking(chars@, r.masked@),
+        forall|k: int|
+            0 <= k <= chars@.len() ==> utf8_len(r.masked@.take(k)) == utf8_len(
+                #[trigger] chars@.take(k),
+            ),
+        utf8_len(r.masked@) == utf8_len(chars@) == body.spec_bytes().len(),
+        all_placed(chars@, r.events@),
+        r.reads <= chars@.len(),
+{
+    let n = chars.len();
+    // The body's length in bytes, a `usize`: no offset overflows.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: the proof reads it, a build does not")
+    )]
+    #[expect(clippy::needless_as_bytes, reason = "the slice's length is bounded in the proof")]
+    let total = body.as_bytes().len();
+    proof {
+        lemma_encode_utf8_len(chars@);
+        assert(chars@.take(0) =~= Seq::<char>::empty());
+        assert(chars@.take(n as int) =~= chars@);
+    }
+    // The byte offset of every character, and the copy the scan masks.
+    let mut offs: Vec<usize> = Vec::new();
+    let mut masked: Vec<char> = Vec::new();
+    offs.push(0);
+    let mut off: usize = 0;
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            n == chars@.len(),
+            k <= n,
+            total == utf8_len(chars@),
+            chars@.take(n as int) == chars@,
+            off == utf8_len(chars@.take(k as int)),
+            offs@.len() == k + 1,
+            forall|j: int| 0 <= j <= k ==> #[trigger] offs@[j] == utf8_len(chars@.take(j)),
+            masked@ == chars@.take(k as int),
+        decreases n - k,
+    {
+        let c = chars[k];
+        proof {
+            lemma_encode_scalar(c);
+            assert(chars@.take(k + 1).drop_last() =~= chars@.take(k as int));
+            lemma_prefix_monotonic(chars@, k + 1, n as int);
+            assert(chars@.take(k + 1) =~= chars@.take(k as int).push(c));
+        }
+        off += c.len_utf8();
+        offs.push(off);
+        masked.push(c);
+        k += 1;
+    }
+    let mut events: Vec<Event> = Vec::new();
+    let mut reads: usize = 0;
+    // Where the last interval scan stopped: the characters before it, from
+    // the cursor on, are an interval's, which no step but the plain one
+    // takes, so the scans read each character once.
+    let ghost mut hi: int = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            n == chars@.len(),
+            i <= n,
+            0 <= hi <= n,
+            offsets_ok(chars@, offs@),
+            state_ok(chars@, events@, masked@),
+            forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
+            reads <= (if i < hi { hi } else { i as int }),
+        decreases n - i,
+    {
+        let c = chars[i];
+        if c == '\\' {
+            if i + 1 >= n {
+                // A trailing backslash ends the scan.
+                break;
+            }
+            i = escape(chars, offs.as_slice(), &mut events, &mut masked, i);
+        } else if c == '[' {
+            i = class(chars, offs.as_slice(), &mut events, &mut masked, i);
+        } else if c == '"' {
+            i = quoted(chars, offs.as_slice(), &mut events, i);
+        } else if c == '(' && i + 1 < n && chars[i + 1] == '?' {
+            i = group(chars, offs.as_slice(), &mut events, &mut masked, i);
+        } else if c == '#' || c == '&' || c == '@' || c == '~' || c == '>' {
+            emit(&mut events, Found::Operator, i, i + 1, Ghost(chars@), offs.as_slice());
+            i += 1;
+        } else if c == '<' {
+            let (next, stop) = angle(chars, offs.as_slice(), &mut events, i);
+            reads += stop - i;
+            proof {
+                hi = stop as int;
+            }
+            i = next;
+        } else {
+            i += 1;
+        }
+    }
+    proof {
+        lemma_masking_offsets(chars@, masked@, n as int);
+        assert(masked@.take(n as int) =~= masked@);
+        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k))
+            == utf8_len(#[trigger] chars@.take(k)) by {
+            lemma_masking_offsets(chars@, masked@, k);
+        }
+    }
+    Scanned { events, masked, reads }
+}
+
+} // verus!
+
+/// Scan a `/regex/` body the way Lucene's `RegExp` reads it: the verified
+/// kernel `scan_body` finds the constructs over the body's characters, and
+/// the messages are written here from what it found.
+pub(crate) fn scan_regex(body: &str) -> RegexScan {
+    let chars: Vec<char> = body.chars().collect();
+    let found = scan_body(body, &chars);
+    let at = |i: usize| chars.get(i).copied().unwrap_or_default();
+    let mut scan = RegexScan::default();
+    for event in &found.events {
+        let (start, len) = (event.at, event.len);
+        let finding = |message: String| BodyFinding {
+            at: start,
+            len,
+            message,
+        };
+        let next = at(event.from + 1);
+        match event.found {
+            Found::WordBoundary => scan.unsupported.push(finding(format!(
+                "`\\{next}` is a PCRE word boundary; Lucene regular expressions have none, and Graylog refuses the query (\"invalid character class\"). Lucene regexps match the whole term: drop it, or use `.*` around the word"
+            ))),
+            Found::Backreference => scan.unsupported.push(finding(format!(
+                "`\\{next}` is a PCRE backreference; Lucene reads it as the digit `{next}`, so the regex silently matches something else. Repeat the group's text instead"
+            ))),
+            Found::ClassBoundary => scan.unsupported.push(finding(format!(
+                "`\\{next}` is not a Lucene character class; Graylog refuses the query (\"invalid character class\")"
+            ))),
+            Found::Quote => scan.quotes.push(finding(
+                "`\"` starts a quoted literal in a Lucene regular expression, so the quotes are not matched as characters; escape each as `\\\"`".into(),
+            )),
+            Found::Group { end } => {
+                let i = event.from;
+                let prefix: String = chars
+                    .get(i..end.min(i + 5))
+                    .unwrap_or_default()
+                    .iter()
+                    .collect();
+                let (kind, advice) = match at(i + 2) {
+                    '=' | '!' => ("a lookahead", ""),
+                    '<' if matches!(at(i + 3), '=' | '!') => ("a lookbehind", ""),
+                    ':' => ("a non-capturing group", "; a plain `(…)` group is the same"),
+                    '<' | 'P' => ("a named group", "; use a plain `(…)` group"),
+                    _ => (
+                        "an inline flag",
+                        "; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+                    ),
+                };
+                scan.unsupported.push(finding(format!(
+                    "`{prefix}…` is {kind}, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing{advice}"
+                )));
+            }
+            Found::Operator => scan
+                .operators
+                .push(operator(at(event.from), start, len)),
+        }
+    }
+    scan.masked = found.masked.into_iter().collect();
+    scan
 }
 
 fn operator(c: char, at: usize, len: usize) -> BodyFinding {
@@ -598,6 +1028,289 @@ mod tests {
                 .iter()
                 .all(|d| d.code != codes::GRAYLOG_OPEN_RANGE)
         );
+    }
+
+    /// The characters the interval scans read over a whole scan of `body`.
+    fn angle_reads(body: &str) -> usize {
+        let chars: Vec<char> = body.chars().collect();
+        scan_body(body, &chars).reads
+    }
+
+    #[test]
+    fn angles_are_read_in_linear_time() {
+        // Each `<` looked for its `>` to the end of the body: `<<<…<` read
+        // the body once per `<`.
+        for body in [
+            "<".repeat(4096),
+            "<".repeat(4096) + ">",
+            "<1".repeat(2048) + "-2>",
+        ] {
+            let reads = angle_reads(&body);
+            assert!(
+                reads <= 2 * body.len(),
+                "{reads} reads of {} chars",
+                body.len()
+            );
+        }
+        assert_eq!(
+            scan_regex("<<1-2><+3-4>x<5-6")
+                .operators
+                .iter()
+                .map(|f| f.at)
+                .collect::<Vec<_>>(),
+            [0, 13]
+        );
+    }
+
+    /// The state of one `scan_regex`: the body as characters, what was found, and the
+    /// masked copy.
+    struct ScannerAsBefore {
+        chars: Vec<(usize, char)>,
+        body_len: usize,
+        scan: RegexScan,
+        masked: Vec<char>,
+    }
+
+    impl ScannerAsBefore {
+        /// The byte offset of character `i` (the body's length past the end).
+        fn byte(&self, i: usize) -> usize {
+            self.chars.get(i).map_or(self.body_len, |c| c.0)
+        }
+
+        /// The bytes between characters `from` and `to`.
+        fn width(&self, from: usize, to: usize) -> usize {
+            self.byte(to) - self.byte(from)
+        }
+
+        /// A `\x` escape at `i`; the position after it, or `None` at the end of the
+        /// body (a trailing backslash ends the scan).
+        fn escape(&mut self, i: usize) -> Option<usize> {
+            let &(_, next) = self.chars.get(i + 1)?;
+            match next {
+                'b' | 'B' => {
+                    self.scan.unsupported.push(BodyFinding {
+                        at: self.byte(i),
+                        len: self.width(i, i + 2),
+                        message: format!(
+                            "`\\{next}` is a PCRE word boundary; Lucene regular expressions have none, and Graylog refuses the query (\"invalid character class\"). Lucene regexps match the whole term: drop it, or use `.*` around the word"
+                        ),
+                    });
+                    self.masked[i + 1] = '.';
+                }
+                '1'..='9' => self.scan.unsupported.push(BodyFinding {
+                    at: self.byte(i),
+                    len: self.width(i, i + 2),
+                    message: format!(
+                        "`\\{next}` is a PCRE backreference; Lucene reads it as the digit `{next}`, so the regex silently matches something else. Repeat the group's text instead"
+                    ),
+                }),
+                _ => {}
+            }
+            Some(i + 2)
+        }
+
+        /// A `[...]` class at `i`; the position after it.
+        fn class(&mut self, mut i: usize) -> usize {
+            // The first member after `[` or `[^` may be `]`.
+            i += 1;
+            if self.chars.get(i).is_some_and(|c| c.1 == '^') {
+                i += 1;
+            }
+            let mut first = true;
+            while i < self.chars.len() && (first || self.chars[i].1 != ']') {
+                first = false;
+                if self.chars[i].1 == '\\' {
+                    if let Some(&(_, n @ ('b' | 'B'))) = self.chars.get(i + 1) {
+                        self.scan.unsupported.push(BodyFinding {
+                            at: self.byte(i),
+                            len: self.width(i, i + 2),
+                            message: format!(
+                                "`\\{n}` is not a Lucene character class; Graylog refuses the query (\"invalid character class\")"
+                            ),
+                        });
+                        self.masked[i + 1] = '.';
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            i + 1
+        }
+
+        /// A `"..."` quoted literal at `i`; the position after it.
+        fn quoted(&mut self, mut i: usize) -> usize {
+            let open = i;
+            i += 1;
+            while i < self.chars.len() && self.chars[i].1 != '"' {
+                i += 1;
+            }
+            if i < self.chars.len() {
+                self.scan.quotes.push(BodyFinding {
+                    at: self.byte(open),
+                    len: self.width(open, i + 1),
+                    message: "`\"` starts a quoted literal in a Lucene regular expression, so the quotes are not matched as characters; escape each as `\\\"`".into(),
+                });
+            }
+            i + 1
+        }
+
+        /// A `(?…)` group prefix at `i`; the position after the prefix.
+        fn group_prefix(&mut self, i: usize) -> usize {
+            // `(?…)`: flags, a non-capturing or named group, or a
+            // lookaround. Mask the `?…` prefix up to the group's body.
+            let chars = &self.chars;
+            let start = i + 1;
+            let mut end = start + 1;
+            while end < chars.len()
+                && (chars[end].1.is_ascii_alphanumeric()
+                    || matches!(chars[end].1, '_' | '<' | '>' | '=' | '!' | ':' | '-'))
+            {
+                end += 1;
+            }
+            let prefix: String = chars[i..end.min(i + 5)].iter().map(|c| c.1).collect();
+            let (kind, advice) = match chars.get(start + 1).map(|c| c.1) {
+                Some('=' | '!') => ("a lookahead", ""),
+                Some('<') if matches!(chars.get(start + 2).map(|c| c.1), Some('=' | '!')) => {
+                    ("a lookbehind", "")
+                }
+                Some(':') => ("a non-capturing group", "; a plain `(…)` group is the same"),
+                Some('<' | 'P') => ("a named group", "; use a plain `(…)` group"),
+                _ => (
+                    "an inline flag",
+                    "; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+                ),
+            };
+            self.scan.unsupported.push(BodyFinding {
+                at: self.byte(i),
+                len: self.width(i, start + 1),
+                message: format!(
+                    "`{prefix}…` is {kind}, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing{advice}"
+                ),
+            });
+            for m in self.masked.iter_mut().take(end).skip(start) {
+                *m = '.';
+            }
+            end
+        }
+
+        /// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not;
+        /// the position after it. An interval holds digits, signs and a `-`
+        /// alone, so the scan stops at the first other character: looking for the
+        /// `>` past it read the rest of the body again for every `<`.
+        fn angle(&mut self, i: usize) -> usize {
+            let chars = &self.chars;
+            let mut j = i + 1;
+            while j < chars.len() && matches!(chars[j].1, '0'..='9' | '+' | '-') {
+                j += 1;
+            }
+            let interval = j < chars.len() && chars[j].1 == '>' && {
+                let inner: String = chars[i + 1..j].iter().map(|c| c.1).collect();
+                numeric_interval_as_before(&inner)
+            };
+            if interval {
+                j + 1
+            } else {
+                let found = operator('<', self.byte(i), self.width(i, i + 1));
+                self.scan.operators.push(found);
+                i + 1
+            }
+        }
+    }
+
+    /// The scan as it was before the proof (#2647): `char_indices` and the
+    /// messages built where each construct is found. Lucene's `RegExp` reads it: `\` escapes
+    /// the next character, `[...]` is a class (its first member may be `]`),
+    /// `"..."` a quoted literal, `<n-m>` a numeric interval.
+    fn scan_regex_as_before(body: &str) -> RegexScan {
+        let chars: Vec<(usize, char)> = body.char_indices().collect();
+        let masked: Vec<char> = chars.iter().map(|&(_, c)| c).collect();
+        let mut scanner = ScannerAsBefore {
+            chars,
+            body_len: body.len(),
+            scan: RegexScan::default(),
+            masked,
+        };
+        let mut i = 0;
+        while i < scanner.chars.len() {
+            let c = scanner.chars[i].1;
+            i = match c {
+                '\\' => {
+                    let Some(next) = scanner.escape(i) else {
+                        break;
+                    };
+                    next
+                }
+                '[' => scanner.class(i),
+                '"' => scanner.quoted(i),
+                '(' if scanner.chars.get(i + 1).is_some_and(|c| c.1 == '?') => {
+                    scanner.group_prefix(i)
+                }
+                '#' | '&' | '@' | '~' | '>' => {
+                    let found = operator(c, scanner.byte(i), scanner.width(i, i + 1));
+                    scanner.scan.operators.push(found);
+                    i + 1
+                }
+                '<' => scanner.angle(i),
+                _ => i + 1,
+            };
+        }
+        scanner.scan.masked = scanner.masked.into_iter().collect();
+        scanner.scan
+    }
+
+    fn numeric_interval_as_before(inner: &str) -> bool {
+        let Some((lo, hi)) = inner.split_once('-') else {
+            return false;
+        };
+        let whole = |s: &str| {
+            let digits = s.strip_prefix('+').unwrap_or(s);
+            !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+        };
+        whole(lo) && whole(hi)
+    }
+
+    /// Bodies over the characters the scan tells apart, every one up to four
+    /// long, then longer ones from a fixed generator.
+    fn bodies() -> Vec<String> {
+        let alphabet = [
+            "\\", "b", "B", "1", "[", "]", "^", "\"", "(", "?", "<", "=", "!", ":", "P", ">", "#",
+            "-", "2", "+", "é", "😀", "x",
+        ];
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        let mut seed: u64 = 0x2647;
+        for _ in 0..20_000 {
+            let mut body = String::new();
+            for _ in 0..(seed % 24) {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                body.push_str(alphabet[usize::try_from(seed >> 33).unwrap_or(0) % alphabet.len()]);
+            }
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            all.push(body);
+        }
+        all
+    }
+
+    #[test]
+    fn the_proved_scan_is_the_scan_before_it() {
+        for body in bodies() {
+            let (now, before) = (scan_regex(&body), scan_regex_as_before(&body));
+            assert_eq!(now.unsupported, before.unsupported, "{body:?}");
+            assert_eq!(now.operators, before.operators, "{body:?}");
+            assert_eq!(now.quotes, before.quotes, "{body:?}");
+            assert_eq!(now.masked, before.masked, "{body:?}");
+            assert_eq!(now.masked.len(), body.len(), "{body:?}");
+        }
     }
 
     #[test]
