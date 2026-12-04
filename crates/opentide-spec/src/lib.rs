@@ -10,9 +10,9 @@
 //! crate (`xtask/layers.toml`): a parser's proof uses it without depending on
 //! `opentide-core`.
 //!
-//! Positions: [`pos_of`] is the (line, UTF-16 column) after a text, the
+//! Positions: `pos_of` is the (line, UTF-16 column) after a text, the
 //! reference scan every converter is proved against (#2604), and
-//! [`chars_within`] the chars a byte offset covers; the lemmas tie a text's
+//! `chars_within` the chars a byte offset covers; the lemmas tie a text's
 //! UTF-8 bytes (`vstd::utf8::encode_utf8`) to its chars.
 
 use vstd::prelude::*;

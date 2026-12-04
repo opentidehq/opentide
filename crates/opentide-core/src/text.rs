@@ -19,10 +19,10 @@
 //! are different rules, not copies of these.
 //!
 //! Proved with Verus (#2606, `.agents/skills/verus/SKILL.md`): [`hex`] writes
-//! [`hex_spec`]; [`universal_newlines`] writes [`universal`] and leaves no
-//! `\r`; [`with_newlines_of`] writes [`crlf`] (every `\n` after a `\r`) when
-//! the original has a CRLF ([`has_crlf`], what [`newline_of`] reads) and the
-//! text as it is otherwise; [`fill`] is [`fill_spec`], one pass from the left
+//! `hex_spec`; [`universal_newlines`] writes `universal` and leaves no
+//! `\r`; [`with_newlines_of`] writes `crlf` (every `\n` after a `\r`) when
+//! the original has a CRLF (`has_crlf`, what [`newline_of`] reads) and the
+//! text as it is otherwise; [`fill`] is `fill_spec`, one pass from the left
 //! in which a value is never read again (`cargo xtask verify`). A normal build
 //! erases the specs and proofs.
 
@@ -799,7 +799,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// `text` with `\r\n` and a lone `\r` read as `\n`, as a text-mode read
 /// reads a file (universal newlines). Borrowed when `text` has no
-/// `\r`. Proved: the text is [`universal`]'s, and has no `\r`.
+/// `\r`. Proved: the text is `universal`'s, and has no `\r`.
 #[must_use]
 pub fn universal_newlines(text: &str) -> Cow<'_, str> {
     match universal_newlines_owned(text) {

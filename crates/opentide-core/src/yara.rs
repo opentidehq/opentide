@@ -3,10 +3,10 @@
 //! payload a deploy sends and the rule the editor checks cannot drift apart.
 //!
 //! Proved with Verus (#2606, `.agents/skills/verus/SKILL.md`): for every text,
-//! [`escape_string`] writes [`escaped`], which is a well-formed string body
-//! ([`yara_body`]: no raw control character, no `"` or `\` that is not an
-//! escape) and which YARA reads back ([`yara_unescape`]) as the text without
-//! its `\r` ([`drop_cr`]) (`cargo xtask verify`). A normal build erases the
+//! [`escape_string`] writes `escaped`, which is a well-formed string body
+//! (`yara_body`: no raw control character, no `"` or `\` that is not an
+//! escape) and which YARA reads back (`yara_unescape`) as the text without
+//! its `\r` (`drop_cr`) (`cargo xtask verify`). A normal build erases the
 //! specs and proofs.
 
 use vstd::prelude::*;

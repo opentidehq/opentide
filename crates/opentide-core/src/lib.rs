@@ -869,17 +869,21 @@ impl LineTable {
         &&& self.ascii@.len() == self.line_chars@.len()
     }
 
-    /// The table of `source`, in one pass over its chars.
+    /// The table of `source`, in one pass over its chars. `lines` is only a
+    /// capacity for the per-line vectors (its lines, from [`LineTable::new`]),
+    /// so that each is one allocation: any value builds the same table.
     #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-    fn build(source: &str) -> (r: Self)
+    fn build(source: &str, lines: usize) -> (r: Self)
         ensures
             r.wf(source@),
     {
         let ghost t = source@;
         let _len = byte_len(source);
-        let mut starts: Vec<usize> = Vec::new();
+        // One allocation each for the per-line vectors; `wide` grows as
+        // its characters come.
+        let mut starts: Vec<usize> = Vec::with_capacity(lines);
         starts.push(0);
-        let mut ascii: Vec<bool> = Vec::new();
+        let mut ascii: Vec<bool> = Vec::with_capacity(lines);
         let mut wide: Vec<(usize, usize)> = Vec::new();
         let ghost mut ls: Seq<int> = seq![0];
         let ghost mut wc: Seq<int> = seq![];
@@ -2298,9 +2302,9 @@ impl CharLines {
 /// multi-byte character counts from that character's start: a span that ends
 /// mid-character gives a slightly short range, never a panic.
 ///
-/// Proved ([`scan_position`], and [`LineTable`] when a table is installed):
-/// the position is [`opentide_spec::pos_after`] the chars that end at or before
-/// `offset` ([`opentide_spec::chars_within`]), whose line and column fit a `u32` for a
+/// Proved (`scan_position`, and `LineTable` when a table is installed):
+/// the position is `opentide_spec::pos_after` the chars that end at or before
+/// `offset` (`opentide_spec::chars_within`), whose line and column fit a `u32` for a
 /// text under 4 GiB (#843).
 #[expect(
     clippy::cast_possible_truncation,
@@ -2321,9 +2325,9 @@ pub fn offset_to_position(source: &str, offset: usize) -> Position {
 /// inverse of [`offset_to_position`]. A column past the end of its line
 /// clamps to the line end; a line past the end of the text gives its length.
 ///
-/// Proved ([`scan_offset`]): the offset is [`offset_at`], a char boundary;
+/// Proved (`scan_offset`): the offset is `offset_at`, a char boundary;
 /// on every char boundary it inverts [`offset_to_position`]
-/// ([`lemma_round_trip`]).
+/// (`lemma_round_trip`).
 pub fn position_to_offset(source: &str, position: Position) -> usize {
     scoped::SCANS.with(|scans| scans.set(scans.get() + 1));
     scan_offset(source, position.line, position.character)
@@ -2353,7 +2357,10 @@ pub struct LineIndex<'a> {
 impl LineTable {
     fn new(source: &str) -> Self {
         scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
-        Self::build(source)
+        // The lines, one more than the `\n` bytes, counted ahead of the
+        // build (vectorised) so that its per-line vectors are reserved once.
+        let lines = memchr::memchr_iter(b'\n', source.as_bytes()).count() + 1;
+        Self::build(source, lines)
     }
 
     /// The position of `offset` in `source`, the text the table was built
@@ -2387,7 +2394,7 @@ impl<'a> LineIndex<'a> {
     /// Same result as [`position_to_offset`]: the byte offset of an LSP
     /// position (UTF-16 columns), a column past its line's end clamping to
     /// that end, a line past the text's end giving its length
-    /// ([`LineTable::offset_of`], proved equal to [`offset_at`]).
+    /// (`LineTable::offset_of`, proved equal to `offset_at`).
     pub fn offset(&self, position: Position) -> usize {
         self.table
             .offset_of(self.source, position.line, position.character)
