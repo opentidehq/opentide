@@ -559,13 +559,16 @@ pub proof fn lemma_starred_push(texts: Seq<Seq<u8>>, s: Seq<u8>)
     }
 }
 
-/// Whether `t` holds `s` at `at`.
-fn has_at(t: &[u8], at: usize, s: &[u8]) -> (r: bool)
+/// Whether `t` holds `s` at `at`. `steps` counts the work: one for the
+/// call and one per byte compared, so at most what is left of `t` and one.
+fn has_at(t: &[u8], at: usize, s: &[u8], steps: &mut Ghost<nat>) -> (r: bool)
     requires
         at <= t@.len(),
     ensures
         r == occurs_at(t@, s@, at as int),
+        final(steps)@ <= old(steps)@ + (t@.len() - at) + 1,
 {
+    *steps = Ghost(steps@ + 1);
     let len = t.len();
     if s.len() > len - at {
         return false;
@@ -577,8 +580,10 @@ fn has_at(t: &[u8], at: usize, s: &[u8]) -> (r: bool)
             0 <= i <= s@.len(),
             at + s@.len() <= t@.len(),
             forall|j: int| 0 <= j < i ==> #[trigger] t@[at + j] == s@[j],
+            steps@ == old(steps)@ + 1 + i,
         decreases s@.len() - i,
     {
+        *steps = Ghost(steps@ + 1);
         if t[at + i] != s[i] {
             proof {
                 assert(t@.subrange(at as int, at + s@.len())[i as int] != s@[i as int]);
@@ -603,20 +608,33 @@ fn has_at(t: &[u8], at: usize, s: &[u8]) -> (r: bool)
 /// literally), in one pass: the first text starts `t`, each text between
 /// stars is found leftmost in what is left, and the last ends `t`. One
 /// search per text, each in what the last left.
-pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
+///
+/// `steps` counts the work: a comparison of the first or last text costs one
+/// per byte compared and one for the call, a search the bytes it is given and
+/// one (memchr's bound, trusted: `find`). Each text costs at most the length
+/// of `t` and one, so the whole match `texts × (len + 1)`, whatever the texts.
+pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: bool)
     requires
         texts@.len() >= 1,
     ensures
         r == wild(starred(views(texts@)), t@),
+        final(steps)@ <= old(steps)@ + texts@.len() * (t@.len() + 1),
 {
     let ghost tx = views(texts@);
+    let ghost given = steps@;
     let count = texts.len();
     let first = texts[0];
     proof {
         assert(tx[0] == first@);
         lemma_lit_prefix(first@, after(tx, 0), t@);
+        let l = t@.len() as int;
+        assert(l + 1 <= texts@.len() * (l + 1)) by (nonlinear_arith)
+            requires
+                texts@.len() >= 1,
+                l >= 0,
+        ;
     }
-    if !has_at(t, 0, first) {
+    if !has_at(t, 0, first, steps) {
         return false;
     }
     let mut pos = first.len();
@@ -631,11 +649,22 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
             1 <= i < count,
             pos <= t@.len(),
             wild(starred(tx), t@) == wild(after(tx, i - 1), t@.skip(pos as int)),
+            given == old(steps)@,
+            steps@ <= given + i * (t@.len() + 1),
         decreases count - i,
     {
         let text = texts[i];
         let rest = vstd::slice::slice_subrange(t, pos, t.len());
+        // The search's work: the bytes it is given, and one.
+        *steps = Ghost(steps@ + rest@.len() + 1);
         proof {
+            let l = t@.len() as int;
+            assert(i * (l + 1) + (l + 1) == (i + 1) * (l + 1)) by (nonlinear_arith);
+            assert((i + 1) * (l + 1) <= count * (l + 1)) by (nonlinear_arith)
+                requires
+                    i + 1 < count,
+                    l >= 0,
+            ;
             assert(tx[i as int] == text@);
             assert(rest@ =~= t@.skip(pos as int));
             assert(after(tx, i as int)[0] == None::<u8>);
@@ -651,6 +680,12 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
             None => {
                 proof {
                     lemma_absent(text@, after(tx, i as int), rest@);
+                    let l = t@.len() as int;
+                    assert((i + 1) * (l + 1) <= texts@.len() * (l + 1)) by (nonlinear_arith)
+                        requires
+                            i + 1 < texts@.len(),
+                            l >= 0,
+                    ;
                 }
                 return false;
             },
@@ -663,6 +698,8 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
         assert(after(tx, count - 1) =~= Seq::<Option<u8>>::empty());
         assert(after(tx, count - 2) =~= seq![None::<u8>] + lit(last@));
         lemma_last(last@, t@.skip(pos as int));
+        let l = t@.len() as int;
+        assert((count - 1) * (l + 1) + (l + 1) == count * (l + 1)) by (nonlinear_arith);
     }
     if last.len() > t.len() - pos {
         return false;
@@ -674,7 +711,7 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
         ));
         lemma_occurs_skip(t@.skip(pos as int), last@, t@.skip(pos as int).len() - last@.len());
     }
-    has_at(t, t.len() - last.len(), last)
+    has_at(t, t.len() - last.len(), last, steps)
 }
 
 /// `*` in `pattern` matches any run of characters (including none); every
@@ -686,12 +723,58 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
 /// reference match `wild` of the pattern's bytes, `*` a star. Over UTF-8
 /// that is the match by characters: a star's run ends where a literal
 /// character starts, and a character's bytes are found only where it is.
+/// Its work is bounded in `glob_scan`'s contract.
 pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
     ensures
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
 {
+    let mut steps: Ghost<nat> = Ghost(0);
+    glob_scan(pattern, text, &mut steps)
+}
+
+/// The number of `*` in `p`.
+pub open spec fn star_count(p: Seq<u8>) -> nat
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        0
+    } else {
+        star_count(p.drop_last()) + if p.last() == 42u8 {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// [`glob_matches`] with its work counted in `steps`: one per pattern byte
+/// read while splitting it at the stars, then [`texts_match`]'s
+/// `pieces × (len + 1)` for its `stars + 1` texts, and one more check of the
+/// first text: `pattern + (stars + 2) × (text + 1)`, linear in the text for
+/// any pattern (#2635).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop invariants and the steps between its lines are the proof (#2635)"
+)]
+fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
+    ensures
+        r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
+        final(steps)@ <= old(steps)@ + pattern.spec_bytes().len() + (star_count(
+            pattern.spec_bytes(),
+        ) + 2) * (text.spec_bytes().len() + 1),
+{
+    let ghost given = steps@;
     let p = pattern.as_bytes();
     let t = text.as_bytes();
+    proof {
+        let l = t@.len() as int;
+        let n = star_count(p@) as int;
+        assert(2 * (l + 1) <= (n + 2) * (l + 1)) by (nonlinear_arith)
+            requires
+                n >= 0,
+                l >= 0,
+        ;
+    }
     let mut texts: Vec<&[u8]> = Vec::new();
     let mut start = 0;
     let mut i = 0;
@@ -701,6 +784,13 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
             t@ == text.spec_bytes(),
             0 <= start <= i <= p@.len(),
             texts@.len() == 0 ==> start == 0,
+            texts@.len() == star_count(p@.take(i as int)),
+            given == old(steps)@,
+            steps@ <= given + i + if texts@.len() == 0 {
+                0
+            } else {
+                t@.len() + 1
+            },
             glob_tokens(p@.take(i as int)) == (if texts@.len() == 0 {
                 lit(p@.subrange(start as int, i as int))
             } else {
@@ -709,7 +799,9 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         decreases p@.len() - i,
     {
         let ghost before = texts@;
+        *steps = Ghost(steps@ + 1);
         proof {
+            assert(p@.take(i + 1).drop_last() =~= p@.take(i as int));
             assert(p@.take(i + 1) =~= p@.take(i as int).push(p@[i as int]));
             assert(glob_tokens(p@.take(i + 1)) =~= glob_tokens(p@.take(i as int)).push(
                 if p@[i as int] == 42u8 { None::<u8> } else { Some(p@[i as int]) },
@@ -719,7 +811,7 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
             let piece = vstd::slice::slice_subrange(p, start, i);
             // A text that does not start with the first piece fails before
             // the list is allocated, as the split did.
-            if texts.is_empty() && !has_at(t, 0, piece) {
+            if texts.is_empty() && !has_at(t, 0, piece, steps) {
                 proof {
                     assert(piece@ =~= p@.take(i as int));
                     assert(glob_tokens(p@) =~= glob_tokens(p@.take(i as int)) + glob_tokens(
@@ -728,6 +820,13 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
                     assert(lit(piece@) == glob_tokens(p@.take(i as int)));
                     assert(glob_tokens(p@) == lit(piece@) + glob_tokens(p@.skip(i as int)));
                     lemma_lit_prefix(piece@, glob_tokens(p@.skip(i as int)), t@);
+                    let l = t@.len() as int;
+                    let n = star_count(p@) as int;
+                    assert(l + 1 <= (n + 2) * (l + 1)) by (nonlinear_arith)
+                        requires
+                            n >= 0,
+                            l >= 0,
+                    ;
                 }
                 return false;
             }
@@ -763,7 +862,7 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
                 assert(t@.skip(p@.len() as int) =~= Seq::<u8>::empty());
             }
         }
-        return t.len() == p.len() && has_at(t, 0, p);
+        return t.len() == p.len() && has_at(t, 0, p, steps);
     }
     let piece = vstd::slice::slice_subrange(p, start, p.len());
     let ghost before = texts@;
@@ -772,8 +871,11 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         assert(p@.take(p@.len() as int) =~= p@);
         assert(views(texts@) =~= views(before).push(piece@));
         lemma_starred_push(views(before), piece@);
+        let n = star_count(p@) as int;
+        let l = t@.len() as int;
+        assert((l + 1) + (n + 1) * (l + 1) == (n + 2) * (l + 1)) by (nonlinear_arith);
     }
-    texts_match(texts.as_slice(), t)
+    texts_match(texts.as_slice(), t, steps)
 }
 
 } // verus!

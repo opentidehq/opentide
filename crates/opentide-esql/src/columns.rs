@@ -591,7 +591,8 @@ impl Pattern {
         proof {
             assert(views(refs@) =~= texts@.map_values(|v: Vec<u8>| v@));
         }
-        texts_match(refs.as_slice(), name.as_bytes())
+        let mut steps: Ghost<nat> = Ghost(0);
+        texts_match(refs.as_slice(), name.as_bytes(), &mut steps)
     }
 }
 
