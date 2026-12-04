@@ -557,6 +557,7 @@ impl Search<'_> {
         let (cx, org, request) = (self.cx, self.org, self.request);
         let wanted = request.limit.saturating_add(1);
         let mut found: Vec<Row> = Vec::new();
+        let mut rows = paging::Rows::new(wanted);
         let mut current: usize = 0;
         loop {
             let page = CarbonBlack::call(
@@ -584,17 +585,17 @@ impl Search<'_> {
             };
             let (total, items) = page_of(&body);
             // The rows still wanted, and whether to read on, are the pager's
-            // proved steps (`paging`): every page read brings a row, so at
-            // most `wanted` pages are, whatever the server answers.
+            // proved step (`paging::Rows`): at most `wanted` pages are read,
+            // whatever the server answers.
             let before = found.len();
-            for item in items.into_iter().take(paging::rows_left(wanted, before)) {
+            for item in items.into_iter().take(rows.left()) {
                 found.push(match item {
                     Json::Object(document) => flatten(&document),
                     _ => Row::new(),
                 });
                 current += 1;
             }
-            if !paging::reads_more(wanted, before, found.len(), current < total) {
+            if !rows.page(found.len() - before, current < total) {
                 break;
             }
         }

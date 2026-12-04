@@ -12,7 +12,7 @@
 //! Logs Search, `opentide extract`'s Elastic import) are drivers around the
 //! same steps: a page budget fixed before the first request ([`Pages`]),
 //! the ids already held ([`Seen`], [`Unique`]) and the rows still wanted
-//! ([`rows_left`], [`reads_more`]).
+//! ([`Rows`]).
 //!
 //! Proved with Verus (#2659, `.agents/skills/verus/SKILL.md`): a link
 //! [`Followed::follow`] takes is on the first page's origin (as the URLs
@@ -20,8 +20,9 @@
 //! changes nothing; the pages never pass the bound fixed with the first. A
 //! [`Pages`] budget grants at most its limit, a [`Seen`] set admits an id
 //! once, a [`Unique`] list holds every item offered with a new id, once
-//! and in order, and the row counts never underflow, and stop a listing
-//! within its rows whatever the server answers (`cargo xtask verify`).
+//! and in order, and a [`Rows`] listing never underflows its count and
+//! reads at most as many pages as the rows it wants, whatever the server
+//! answers (`cargo xtask verify`).
 //! Reading a link as a URL and its origin is `url`'s, at the edge. A
 //! normal build erases the specs and proofs.
 
@@ -393,16 +394,119 @@ pub fn rows_left(wanted: usize, held: usize) -> (r: usize)
     wanted.saturating_sub(held)
 }
 
-/// Whether a listing reads another page after one that took it from
-/// `before` rows to `after`: only when the page brought rows, the listing
-/// still wants more than it holds, and the server named a next page. So a
-/// listing reads at most `wanted` pages, whatever the server answers.
-pub fn reads_more(wanted: usize, before: usize, after: usize, next: bool) -> (r: bool)
-    ensures
-        r ==> before < after < wanted,
-        r == (next && before < after && after < wanted),
-{
-    next && before < after && after < wanted
+/// A listing that wants `wanted` rows, read a page at a time (Carbon
+/// Black's results, Datadog's Logs Search): the rows held, and whether it
+/// reads on. It reads another page only after
+/// one that brought rows while fewer than `wanted` are held, so it reads at
+/// most `wanted` pages (one when `wanted` is 0), whatever the server
+/// answers.
+pub struct Rows {
+    wanted: usize,
+    held: usize,
+    done: bool,
+    /// The pages it said to read after the first.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
+    )]
+    reads: Ghost<nat>,
+}
+
+impl Rows {
+    /// The rows wanted.
+    pub closed spec fn wanted(self) -> nat {
+        self.wanted as nat
+    }
+
+    /// The rows held, at most the rows wanted.
+    pub closed spec fn held(self) -> nat {
+        self.held as nat
+    }
+
+    /// The pages it said to read after the first: the listing reads
+    /// `reads() + 1` pages.
+    pub closed spec fn reads(self) -> nat {
+        self.reads@
+    }
+
+    /// Whether it stopped.
+    pub closed spec fn done(self) -> bool {
+        self.done
+    }
+
+    /// Each page read after the first followed a page that brought rows,
+    /// and was read while fewer than `wanted` rows were held: `reads <= held
+    /// <= wanted`, and `reads < wanted`.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        &&& self.reads@ <= self.held
+        &&& self.held <= self.wanted
+        &&& (self.reads@ == 0 || self.reads@ < self.wanted)
+    }
+
+    /// No page read yet, of a listing that wants `wanted` rows.
+    pub fn new(wanted: usize) -> (r: Self)
+        ensures
+            r.wanted() == wanted,
+            r.held() == 0,
+            r.reads() == 0,
+            !r.done(),
+    {
+        Self { wanted, held: 0, done: false, reads: Ghost(0) }
+    }
+
+    /// The rows still wanted: what the next page asks for.
+    pub fn left(&self) -> (r: usize)
+        ensures
+            r == self.wanted() - self.held(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        rows_left(self.wanted, self.held)
+    }
+
+    /// A page read that brought `brought` rows, and whether the server named
+    /// another (`next`): whether to read it. Only when the listing has not
+    /// stopped, the page brought rows, and fewer than `wanted` are held
+    /// with them; else the listing stops. The rows held count the page's,
+    /// at most `wanted`; at most `wanted` pages are read in all (`reads() +
+    /// 1`, where `reads()` is 0 or below `wanted`).
+    pub fn page(&mut self, brought: usize, next: bool) -> (r: bool)
+        ensures
+            r == (!old(self).done() && next && brought > 0 && old(self).held() + brought
+                < old(self).wanted()),
+            final(self).wanted() == old(self).wanted(),
+            final(self).held() == if old(self).held() + brought < old(self).wanted() {
+                old(self).held() + brought
+            } else {
+                old(self).wanted() as int
+            },
+            r ==> final(self).reads() == old(self).reads() + 1,
+            !r ==> final(self).reads() == old(self).reads() && final(self).done(),
+            final(self).reads() == 0 || final(self).reads() < final(self).wanted(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let held = if brought < self.wanted - self.held {
+            self.held + brought
+        } else {
+            self.wanted
+        };
+        let more = !self.done && next && brought > 0 && held < self.wanted;
+        let ghost reads = if more {
+            self.reads@ + 1
+        } else {
+            self.reads@
+        };
+        // One assignment: the counts move together.
+        *self = Self { wanted: self.wanted, held, done: !more, reads: Ghost(reads) };
+        proof {
+            use_type_invariant(&*self);
+        }
+        more
+    }
 }
 
 } // verus!
@@ -434,6 +538,15 @@ impl std::fmt::Debug for Pages {
             .field("taken", &self.taken)
             .field("limit", &self.limit)
             .finish()
+    }
+}
+
+impl std::fmt::Debug for Rows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rows")
+            .field("wanted", &self.wanted)
+            .field("held", &self.held)
+            .finish_non_exhaustive()
     }
 }
 
@@ -631,10 +744,30 @@ mod tests {
         assert!(!seen.first_time("x".to_owned()).1);
         assert_eq!(rows_left(5, 7), 0);
         assert_eq!(rows_left(5, 2), 3);
-        assert!(reads_more(5, 2, 3, true));
-        assert!(!reads_more(5, 3, 3, true), "a page that brought no row");
-        assert!(!reads_more(5, 3, 5, true), "every row wanted");
-        assert!(!reads_more(5, 2, 3, false), "no next page");
+        let mut rows = Rows::new(5);
+        assert_eq!(rows.left(), 5);
+        assert!(rows.page(2, true));
+        assert!(rows.page(1, true));
+        assert_eq!(rows.left(), 2);
+        assert!(!rows.page(0, true), "a page that brought no row");
+        assert!(!rows.page(1, true), "a listing that stopped stays stopped");
+        let mut rows = Rows::new(5);
+        assert!(!rows.page(9, true), "every row wanted");
+        assert_eq!(rows.left(), 0);
+        assert!(!Rows::new(5).page(2, false), "no next page");
+        assert!(!Rows::new(0).page(1, true), "no row wanted");
+    }
+
+    /// A server that answers one row a page and always names another is
+    /// read at most `wanted` pages.
+    #[test]
+    fn a_listing_reads_at_most_its_wanted_rows_pages() {
+        let mut rows = Rows::new(4);
+        let mut pages = 1;
+        while rows.page(1, true) {
+            pages += 1;
+        }
+        assert_eq!(pages, 4);
     }
 
     #[test]

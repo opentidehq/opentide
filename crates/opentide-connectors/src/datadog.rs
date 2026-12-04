@@ -1404,26 +1404,25 @@ pub async fn run_query(
 ) -> Result<QueryOutcome, ConnectorError> {
     let wanted = request.limit.saturating_add(1).min(MAX_ROWS);
     let mut rows: Vec<Row> = Vec::new();
+    // Read on only after a page that brought rows, while fewer than `wanted`
+    // are held (`paging::Rows`, proved): at most `wanted` pages, whatever
+    // the cursor says.
+    let mut pager = crate::paging::Rows::new(wanted);
     let mut cursor: Option<String> = None;
     loop {
         let body = search_body(
             &request.text,
             request.window.start,
             request.window.end,
-            crate::paging::rows_left(wanted, rows.len()),
+            pager.left(),
             &request.index,
             cursor.as_deref(),
         );
         let (page, next) = page_rows(&search(session, &body, request.timeout).await?);
-        // Read on only after a page that brought rows, while fewer than
-        // `wanted` are held (`paging::reads_more`, proved): at most `wanted`
-        // pages, whatever the cursor says.
-        let before = rows.len();
+        let brought = page.len();
         rows.extend(page);
         match next {
-            Some(next) if crate::paging::reads_more(wanted, before, rows.len(), true) => {
-                cursor = Some(next);
-            }
+            Some(next) if pager.page(brought, true) => cursor = Some(next),
             _ => break,
         }
     }
