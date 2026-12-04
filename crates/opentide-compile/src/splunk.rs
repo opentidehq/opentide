@@ -623,6 +623,10 @@ fn saved_search_value(value: Option<&SavedSearchValue>) -> String {
 /// Applies the platform's `[[modifiers]]`: a
 /// default modifier fills gaps, any other overrides; `allowed_actions`
 /// narrows the actions. The actions left allowed.
+///
+/// A modifier applies by the rule every platform's modifiers follow
+/// ([`crate::modifiers::applies`]): every condition it sets holds. One
+/// condition never replaces another's result.
 fn apply_modifiers(
     modifiers: &[Json],
     config: &mut Object,
@@ -636,30 +640,13 @@ fn apply_modifiers(
     let mut overrides = Object::new();
     for modifier in modifiers {
         let conditions = modifier.get("conditions");
+        if !crate::modifiers::applies(conditions, status, tenant, flags) {
+            continue;
+        }
         let default = matches!(
             conditions.and_then(|conditions| conditions.get("default")),
             Some(Json::Bool(true))
         );
-        let mut matched = default;
-        if let Some(statuses) = filled(conditions, "status")
-            && deploy::texts(Some(statuses))
-                .iter()
-                .any(|name| name == status)
-        {
-            matched = true;
-        }
-        if let Some(tenants) = filled(conditions, "tenants") {
-            matched = deploy::texts(Some(tenants))
-                .iter()
-                .any(|name| name == tenant);
-        }
-        if let Some(wanted) = filled(conditions, "flags") {
-            let wanted = deploy::texts(Some(wanted));
-            matched = flags.iter().any(|flag| wanted.contains(flag));
-        }
-        if !matched {
-            continue;
-        }
         if let Some(Json::Object(modifications)) = modifier.get("modifications") {
             let target = if default {
                 &mut defaults
@@ -1096,6 +1083,29 @@ mod tests {
             &actions,
         );
         assert!(allowed.is_empty());
+    }
+
+    /// Every condition a modifier sets must hold: a `tenants` or `flags`
+    /// match never overrides a `status` that does not, and `default` beside
+    /// another condition does not make it apply to every status.
+    #[test]
+    fn a_modifier_applies_only_when_every_condition_holds() {
+        let modifiers: Vec<Json> = serde_json::from_str(
+            r#"[{"conditions":{"status":["STAGING"],"tenants":["core"]},"modifications":{"t":"x"}},
+                {"conditions":{"status":["STAGING"],"flags":["noisy"]},"modifications":{"f":"x"}},
+                {"conditions":{"default":true,"status":["STAGING"]},"modifications":{"d":"x"}}]"#,
+        )
+        .unwrap();
+        let noisy = ["noisy".to_owned()];
+        let mut production = Object::new();
+        apply_modifiers(&modifiers, &mut production, "PRODUCTION", "core", &noisy, &[]);
+        assert_eq!(Json::Object(production).to_compact(), "{}");
+        let mut staging = Object::new();
+        apply_modifiers(&modifiers, &mut staging, "STAGING", "core", &noisy, &[]);
+        assert_eq!(
+            Json::Object(staging).to_compact(),
+            r#"{"d":"x","t":"x","f":"x"}"#
+        );
     }
 
     /// A rule's `random` schedule comes from all 16 bytes of its UUID
