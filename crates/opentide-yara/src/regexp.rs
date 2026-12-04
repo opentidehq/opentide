@@ -479,8 +479,11 @@ impl Parser<'_> {
                 Item::Other
             }
             b'x' => {
+                // Two hex digits: `from_str_radix` alone takes a sign, and
+                // read `\x+F` as 15 (#2592).
                 let hex = self.src.get(self.pos..self.pos + 2);
                 match hex
+                    .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
                     .and_then(|h| std::str::from_utf8(h).ok())
                     .and_then(|h| u8::from_str_radix(h, 16).ok())
                 {
@@ -750,6 +753,11 @@ mod tests {
         assert_eq!(errors("*a"), ["nothing to repeat"]);
         assert_eq!(errors("(a)\\1"), ["backreferences are not allowed"]);
         assert_eq!(errors("\\xZZ"), ["illegal escape sequence"]);
+        // `from_str_radix` takes a sign: `\x+F` read as 15 (#2592).
+        for re in ["\\x+F", "[\\x+F]", "\\x-1", "\\x+"] {
+            assert_eq!(errors(re), ["illegal escape sequence"], "{re}");
+        }
+        assert!(errors("\\xfF[\\x00-\\x7f]").is_empty());
         assert!(errors("タイトル").is_empty());
         assert!(errors("a||b").is_empty());
         assert!(errors("(abc|)").is_empty());
