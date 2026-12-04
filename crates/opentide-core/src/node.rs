@@ -243,56 +243,246 @@ impl Document {
     }
 }
 
-/// The end, in bytes, of the scalar written at `start..end` in `source`
-/// (`end` the parser's end mark): for a quoted scalar, just after its
-/// closing quote. The parser's end mark for a quoted scalar runs on over the
-/// blanks and a comment after it on the line, so a span taken from it would
-/// rewrite the comment too. `start` may sit on the scalar's tag or anchor
-/// (`!!str 'x'`, `&a "x"`), which are skipped. A plain or block scalar keeps
-/// `end`.
-#[must_use]
-pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
-    let mut at = start;
-    // The node's properties (a tag, an anchor, either order), each followed
-    // by blanks.
-    loop {
-        let rest = source.get(at..).unwrap_or_default();
-        if !rest.starts_with(['!', '&']) {
-            break;
-        }
-        let after_token = rest.trim_start_matches(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n'));
-        let after_blanks = after_token.trim_start_matches([' ', '\t']);
-        at += rest.len() - after_blanks.len();
+pub use offsets::{CharOffsets, scalar_end};
+
+/// Byte offsets the parser's marks turn into, proved with Verus (#2612).
+mod offsets {
+    use vstd::prelude::*;
+    #[cfg(verus_keep_ghost)]
+    use vstd::std_specs::iter::IteratorSpec;
+    #[cfg(verus_keep_ghost)]
+    use vstd::utf8::encode_utf8;
+
+    verus! {
+
+    /// Whether byte `b` is a quote that opens a YAML flow scalar.
+    pub open spec fn is_quote_byte(b: u8) -> bool {
+        b == 34 || b == 39
     }
-    let rest = source.get(at..).unwrap_or_default();
-    let mut chars = rest.char_indices().peekable();
-    match chars.next() {
-        Some((_, '"')) => {
-            while let Some((index, ch)) = chars.next() {
-                match ch {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => return at + index + 1,
-                    _ => {}
-                }
-            }
-            end
+
+    /// Whether byte `b` ends a node property (a tag or an anchor).
+    pub open spec fn ends_property(b: u8) -> bool {
+        b == 32 || b == 9 || b == 13 || b == 10
+    }
+
+    /// The end, in bytes, of the scalar written at `start..end` in `source`
+    /// (`end` the parser's end mark): for a quoted scalar, just after its
+    /// closing quote. The parser's end mark for a quoted scalar runs on over the
+    /// blanks and a comment after it on the line, so a span taken from it would
+    /// rewrite the comment too. `start` may sit on the scalar's tag or anchor
+    /// (`!!str 'x'`, `&a "x"`), which are skipped. A plain or block scalar keeps
+    /// `end`.
+    ///
+    /// Proved (#2612): the result is `end`, or a char boundary after `start`
+    /// just after a quote. Every byte it compares is ASCII, so it reads the
+    /// UTF-8 bytes and never lands inside a char.
+    #[must_use]
+    pub fn scalar_end(source: &str, start: usize, end: usize) -> (r: usize)
+        ensures
+            r == end || (start < r <= opentide_spec::utf8_len(source@) && is_quote_byte(
+                encode_utf8(source@)[r - 1],
+            ) && opentide_spec::char_boundary(source@, r as nat)),
+    {
+        let ghost t = source@;
+        let bytes = source.as_bytes();
+        let n = bytes.len();
+        proof {
+            opentide_spec::lemma_encode_utf8_len(t);
         }
-        Some((_, '\'')) => {
-            while let Some((index, ch)) = chars.next() {
-                if ch == '\'' {
-                    if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                        chars.next();
+        let mut at = start;
+        // The node's properties (a tag, an anchor, either order), each followed
+        // by blanks.
+        while at < n && (bytes[at] == b'!' || bytes[at] == b'&')
+            invariant
+                n == bytes@.len(),
+                start <= at,
+            decreases n - at,
+        {
+            let ghost from = at;
+            while at < n && !(bytes[at] == b' ' || bytes[at] == b'\t' || bytes[at] == b'\r' || bytes[at]
+                == b'\n')
+                invariant
+                    n == bytes@.len(),
+                    from <= at <= n,
+                    from < n,
+                    !ends_property(bytes@[from as int]),
+                decreases n - at,
+            {
+                at += 1;
+            }
+            while at < n && (bytes[at] == b' ' || bytes[at] == b'\t')
+                invariant
+                    n == bytes@.len(),
+                    from < at <= n,
+                decreases n - at,
+            {
+                at += 1;
+            }
+        }
+        if at >= n {
+            return end;
+        }
+        let quote = bytes[at];
+        if quote != b'"' && quote != b'\'' {
+            return end;
+        }
+        let mut i = at + 1;
+        while i < n
+            invariant
+                t == source@,
+                n == bytes@.len(),
+                bytes@ == encode_utf8(t),
+                n == opentide_spec::utf8_len(t),
+                start <= at < i,
+                quote == 34 || quote == 39,
+            decreases n - i,
+        {
+            if quote == b'"' && bytes[i] == b'\\' {
+                // An escape: the next byte is not the closing quote.
+                if i + 1 >= n {
+                    return end;
+                }
+                i += 2;
+            } else if bytes[i] == quote {
+                if quote == b'\'' && i + 1 < n && bytes[i + 1] == b'\'' {
+                    // `''`: a quote inside single quotes.
+                    i += 2;
+                } else {
+                    proof {
+                        opentide_spec::lemma_ascii_byte(t, i as int);
+                    }
+                    return i + 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        end
+    }
+
+    /// The byte offset of each char of a text, and of its end: a mark's char
+    /// index as a byte offset, always on a char boundary.
+    pub struct CharOffsets {
+        offsets: Vec<usize>,
+        #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+        text: Ghost<Seq<char>>,
+    }
+
+    impl CharOffsets {
+        /// The text the offsets are of.
+        pub closed spec fn text(&self) -> Seq<char> {
+            self.text@
+        }
+
+        /// Offset `k` is the UTF-8 length of the first `k` chars, for each `k`
+        /// up to the text's length.
+        #[verifier::type_invariant]
+        spec fn inv(&self) -> bool {
+            &&& self.offsets@.len() == self.text@.len() + 1
+            &&& forall|k: int|
+                0 <= k <= self.text@.len() ==> #[trigger] self.offsets@[k] == opentide_spec::utf8_len(
+                    self.text@.take(k),
+                )
+        }
+
+        /// The offsets of `source`'s chars.
+        #[must_use]
+        #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+        pub fn new(source: &str) -> (r: Self)
+            ensures
+                r.text() == source@,
+        {
+            let ghost t = source@;
+            let bytes = source.as_bytes();
+            let _len = bytes.len();
+            let mut offsets: Vec<usize> = Vec::new();
+            let mut chars = source.chars();
+            let mut at = 0usize;
+            let ghost mut i: int = 0;
+            proof {
+                opentide_spec::lemma_encode_utf8_len(t);
+                assert(t.take(0) =~= Seq::<char>::empty());
+            }
+            loop
+                invariant_except_break
+                    t == source@,
+                    bytes@ == encode_utf8(t),
+                    bytes@.len() == opentide_spec::utf8_len(t),
+                    _len == bytes@.len(),
+                    0 <= i <= t.len(),
+                    chars.remaining() == t.skip(i),
+                    at == opentide_spec::utf8_len(t.take(i)),
+                    offsets@.len() == i,
+                    forall|k: int|
+                        0 <= k < i ==> #[trigger] offsets@[k] == opentide_spec::utf8_len(t.take(k)),
+                ensures
+                    t == source@,
+                    i == t.len(),
+                    at == opentide_spec::utf8_len(t.take(i)),
+                    offsets@.len() == i,
+                    forall|k: int|
+                        0 <= k < i ==> #[trigger] offsets@[k] == opentide_spec::utf8_len(t.take(k)),
+                decreases t.len() - i,
+            {
+                let Some(c) = chars.next() else {
+                    break;
+                };
+                proof {
+                    assert(c == t[i]);
+                    opentide_spec::lemma_encode_scalar(c);
+                    opentide_spec::lemma_prefix_monotonic(t, i + 1, t.len() as int);
+                    assert(t.take(t.len() as int) =~= t);
+                    assert(t.take(i + 1).drop_last() =~= t.take(i));
+                    assert(t.take(i + 1).last() == c);
+                    assert(opentide_spec::utf8_len(t.take(i + 1)) == at + opentide_spec::char_utf8_len(c));
+                }
+                offsets.push(at);
+                at += c.len_utf8();
+                proof {
+                    i = i + 1;
+                };
+            }
+            offsets.push(at);
+            CharOffsets { offsets, text: Ghost(t) }
+        }
+
+        /// The byte offset of char `index`, or of the text's end past it: the
+        /// UTF-8 length of the chars before it, a char boundary.
+        #[must_use]
+        pub fn byte(&self, index: usize) -> (r: usize)
+            ensures
+                r == opentide_spec::utf8_len(
+                    self.text().take(
+                        if index < self.text().len() {
+                            index as int
+                        } else {
+                            self.text().len() as int
+                        },
+                    ),
+                ),
+                opentide_spec::char_boundary(self.text(), r as nat),
+        {
+            proof {
+                use_type_invariant(self);
+                let t = self.text@;
+                opentide_spec::lemma_prefix_boundary(
+                    t,
+                    if index < t.len() {
+                        index as int
                     } else {
-                        return at + index + 1;
-                    }
-                }
+                        t.len() as int
+                    },
+                );
             }
-            end
+            if index < self.offsets.len() {
+                self.offsets[index]
+            } else {
+                self.offsets[self.offsets.len() - 1]
+            }
         }
-        _ => end,
     }
+
+    } // verus!
 }
 
 /// Reads `bytes`: UTF-8, then [`load`].
@@ -1038,6 +1228,26 @@ mod tests {
                 "{text:?}"
             );
         }
+        // An escape before a multi-byte char skips one byte of it, which
+        // is never a quote; a start inside a char or past the text keeps
+        // the end given.
+        let text = "\"a\\é\" # c";
+        assert_eq!(
+            text.get(..scalar_end(text, 0, text.len())).unwrap(),
+            "\"a\\é\""
+        );
+        assert_eq!(scalar_end("é'a'", 1, 6), 6);
+        assert_eq!(scalar_end("'a'", 9, 3), 3);
+    }
+
+    #[test]
+    fn char_offsets_are_char_boundaries_clamped_to_the_end() {
+        let text = "aé😀b";
+        let offsets = CharOffsets::new(text);
+        let bytes: Vec<usize> = (0..7).map(|index| offsets.byte(index)).collect();
+        assert_eq!(bytes, [0, 1, 3, 7, 8, 8, 8]);
+        assert!(bytes.iter().all(|&at| text.is_char_boundary(at)));
+        assert_eq!(CharOffsets::new("").byte(3), 0);
     }
 
     use super::*;
