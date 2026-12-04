@@ -69,6 +69,13 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
             }
         }
     }
+    // The walk's tokens are in order, non-empty and inside the source, and every opener or
+    // prefix starts with its character: a token that fails the scan's checks is a lexer change
+    // that would lose the warning, so it fails the tests rather than pass in silence.
+    debug_assert!(
+        !depth.is_stopped(),
+        "the depth pre-scan refused a token of the walk"
+    );
     if let Some((start, end)) = depth.finish(source.as_bytes()) {
         out.insert(
             depth_at,

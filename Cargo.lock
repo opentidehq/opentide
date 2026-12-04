@@ -3356,6 +3356,7 @@ dependencies = [
  "compact_str",
  "indexmap",
  "memchr",
+ "opentide-spec",
  "pulldown-cmark",
  "regex",
  "saphyr",
@@ -3666,6 +3667,7 @@ dependencies = [
  "titlecase",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]

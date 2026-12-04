@@ -7,6 +7,13 @@
 //! target revision, and [`path`] lists the revisions it passes. Migration is
 //! in memory.
 //!
+//! Proved with Verus (#2650, `.agents/skills/verus/SKILL.md`): a step moves
+//! forward (the same family, a later version, one step nearer the newest);
+//! [`TideObject::walk_to`] and [`TideObject::into_newest`] end, and `Ok(o)`
+//! is of the object's family at the target's version; [`chain`], the order
+//! of [`path`], is every version of the family within the range, once each,
+//! ascending.
+//!
 //! A migrated object carries its new revision's identifier in
 //! `metadata.schema`; [`stamp_schema_identifier`] sets it on an untyped
 //! document.
@@ -18,8 +25,10 @@
 
 use crate::node::Mark;
 use crate::objects::{ObjectMetadata, RuleMetadata, RuleV1_0, RuleV1_1};
-use crate::revisions::{Revision, SchemaId, TideObject, lookup, revisions_of};
+use crate::revisions::{REVISIONS, Revision, SchemaId, TideObject, lookup};
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
+use crate::vocab::Version;
+use vstd::prelude::*;
 
 /// Why a migration cannot run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -107,75 +116,413 @@ impl From<RuleV1_0> for RuleV1_1 {
     }
 }
 
+verus! {
+
+/// `rule::1.0` to `rule::1.1`, by its `From` step. Its contract is its
+/// type's: a `rule::1.0` model in, a `rule::1.1` model out, which is what
+/// [`TideObject::step`]'s contract reads.
+#[verifier::external_body]
+fn rule_v1_1(rule: Box<RuleV1_0>) -> Box<RuleV1_1> {
+    Box::new(RuleV1_1::from(*rule))
+}
+
 impl TideObject {
-    /// One step forward along the family's chain: `Ok` with the next
-    /// revision, or `Err` with the object unchanged when its revision is the
-    /// family's newest.
-    pub fn step(self) -> Result<Self, Self> {
+    /// The object's family: `rule`, `threat`, `objective`, one number each.
+    pub open spec fn family_of(&self) -> int {
         match self {
-            Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(Box::new(RuleV1_1::from(*rule)))),
-            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_)) => {
-                Err(newest)
-            }
+            Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
+            Self::ThreatV1_0(_) => 1,
+            Self::ObjectiveV1_0(_) => 2,
         }
     }
 
-    /// The object as the revision `target` names, one step at a time. The
-    /// target must be registered, of the same family and not older; its own
-    /// revision returns the object as it is.
-    pub fn migrate_to(self, target: &str) -> Result<Self, MigrationError> {
-        let source = self.revision();
-        let target = registered(target)?;
-        check_direction(source, target)?;
-        let goal = target.id();
-        let mut current = self;
-        while current.revision().id() < goal {
-            let from = current.schema_identifier();
-            current = current
-                .step()
-                .map_err(|_| MigrationError::NoStep(from.to_owned()))?;
+    /// The version of the object's revision.
+    pub open spec fn version_of(&self) -> Version {
+        match self {
+            Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
+            Self::RuleV1_1(_) => Version { major: 1, minor: 1 },
+            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
         }
-        if current.revision().id() == goal {
-            Ok(current)
+    }
+
+    /// How many steps the object's revision is from its family's newest.
+    pub open spec fn steps_left(&self) -> nat {
+        match self {
+            Self::RuleV1_0(_) => 1,
+            _ => 0,
+        }
+    }
+
+    /// The version of the object's revision, as its identifier writes it
+    /// (`rule::1.1` is 1.1).
+    pub fn version(&self) -> (r: Version)
+        ensures
+            r == self.version_of(),
+    {
+        match self {
+            Self::RuleV1_0(_) => Version::new(1, 0),
+            Self::RuleV1_1(_) => Version::new(1, 1),
+            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version::new(1, 0),
+        }
+    }
+
+    /// One step forward along the family's chain: `Ok` with the next
+    /// revision, or `Err` with the object unchanged when its revision is the
+    /// family's newest.
+    ///
+    /// Proved: a step moves forward. The next revision is of the same
+    /// family, at a later version, one step nearer the newest.
+    pub fn step(self) -> (r: Result<Self, Self>)
+        ensures
+            match r {
+                Ok(next) => {
+                    &&& next.family_of() == self.family_of()
+                    &&& self.version_of().key() < next.version_of().key()
+                    &&& next.steps_left() < self.steps_left()
+                },
+                Err(same) => same == self && self.steps_left() == 0,
+            },
+    {
+        match self {
+            Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(rule_v1_1(rule))),
+            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_)) => {
+                Err(newest)
+            },
+        }
+    }
+
+    /// The object, stepped forward until its revision is at `goal`: `Ok`
+    /// there, or `Err` with the object where it stopped, short of `goal`
+    /// with no step left, or past it.
+    ///
+    /// Proved: it ends (each step is one nearer the newest), and `Ok(o)`
+    /// is of the object's family at `goal`.
+    pub fn walk_to(self, goal: Version) -> (r: Result<Self, Self>)
+        ensures
+            r matches Ok(o) ==> o.family_of() == self.family_of() && o.version_of() == goal,
+            r matches Err(o) ==> o.family_of() == self.family_of() && o.version_of() != goal,
+    {
+        let ghost family = self.family_of();
+        let mut current = self;
+        while current.version() < goal
+            invariant
+                family == self.family_of(),
+                current.family_of() == family,
+            decreases current.steps_left(),
+        {
+            let ghost before = current;
+            current = match current.step() {
+                Ok(next) => next,
+                Err(stopped) => {
+                    assert(stopped == before);
+                    return Err(stopped);
+                },
+            };
+        }
+        if goal < current.version() {
+            Err(current)
         } else {
-            Err(MigrationError::NoStep(source.identifier.to_owned()))
+            proof {
+                crate::vocab::lemma_key_identifies(current.version_of(), goal);
+            }
+            Ok(current)
         }
     }
 
     /// The object as its family's newest revision: every step, in memory.
-    pub fn into_newest(self) -> Self {
+    ///
+    /// Proved: it ends, at a revision with no step left.
+    pub fn into_newest(self) -> (r: Self)
+        ensures
+            r.family_of() == self.family_of(),
+            r.steps_left() == 0,
+    {
+        let ghost family = self.family_of();
         let mut current = self;
-        loop {
+        loop
+            invariant
+                family == self.family_of(),
+                current.family_of() == family,
+            decreases current.steps_left(),
+        {
+            let ghost before = current;
             match current.step() {
                 Ok(next) => current = next,
-                Err(newest) => return newest,
+                Err(newest) => {
+                    assert(newest == before);
+                    return newest;
+                },
             }
         }
     }
 }
 
+} // verus!
+
+impl TideObject {
+    /// The object as the revision `target` names, one step at a time. The
+    /// target must be registered, of the same family and not older; its own
+    /// revision returns the object as it is.
+    ///
+    /// The steps are [`TideObject::walk_to`]'s, which is proved to end, and
+    /// to give an object of this family at the target's version.
+    pub fn migrate_to(self, target: &str) -> Result<Self, MigrationError> {
+        let source = registered(self.schema_identifier())?;
+        let target = registered(target)?;
+        let (_, goal) = check_direction(source, target)?;
+        let goal = Version::new(goal.major(), goal.minor());
+        self.walk_to(goal).map_err(|stopped| {
+            // Short of the target: no step leaves where it stopped. Past it:
+            // the target is not on the family's chain.
+            let from = if stopped.version() < goal {
+                stopped.schema_identifier()
+            } else {
+                source.identifier
+            };
+            MigrationError::NoStep(from.to_owned())
+        })
+    }
+}
+
 /// The revisions a migration from `source` to `target` passes through, both
-/// included.
+/// included, oldest first.
+///
+/// The order and the range are [`chain`]'s, which is proved: every revision
+/// of the family from the source's version to the target's, each once by
+/// version, in ascending order.
 pub fn path(source: &str, target: &str) -> Result<Vec<&'static Revision>, MigrationError> {
     let source = registered(source)?;
     let target = registered(target)?;
-    check_direction(source, target)?;
-    let (from, to) = (source.id(), target.id());
-    Ok(revisions_of(from.family())
-        .into_iter()
-        .filter(|revision| {
-            let id = revision.id();
-            from <= id && id <= to
+    let (from, to) = check_direction(source, target)?;
+    // The family's revisions, with their versions, in the table's order.
+    let family: Vec<(Version, &'static Revision)> = REVISIONS
+        .iter()
+        .filter_map(|revision| {
+            let id = SchemaId::parse(revision.identifier).ok()?;
+            (id.family() == from.family()).then(|| (Version::new(id.major(), id.minor()), revision))
         })
+        .collect();
+    let versions: Vec<Version> = family.iter().map(|(version, _)| *version).collect();
+    let order = chain(
+        &versions,
+        Version::new(from.major(), from.minor()),
+        Version::new(to.major(), to.minor()),
+    );
+    Ok(order
+        .into_iter()
+        .filter_map(|at| family.get(at).map(|(_, revision)| *revision))
         .collect())
 }
+
+verus! {
+
+/// How many of `versions` have a key above `floor`.
+spec fn above(versions: Seq<Version>, floor: int) -> nat
+    decreases versions.len(),
+{
+    if versions.len() == 0 {
+        0
+    } else {
+        above(versions.drop_last(), floor) + if versions.last().key() > floor {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// A higher floor leaves fewer versions above it, and strictly fewer when
+/// one of them is between the two floors.
+proof fn lemma_above(versions: Seq<Version>, low: int, high: int, between: int)
+    requires
+        low <= high,
+    ensures
+        above(versions, high) <= above(versions, low),
+        0 <= between < versions.len() && low < versions[between].key() <= high
+            ==> above(versions, high) < above(versions, low),
+    decreases versions.len(),
+{
+    if versions.len() > 0 {
+        let rest = versions.drop_last();
+        if 0 <= between < versions.len() - 1 {
+            assert(rest[between] == versions[between]);
+        }
+        lemma_above(rest, low, high, between);
+    }
+}
+
+/// Whether `version` is from `from` to `to`, both included.
+pub open spec fn within(version: Version, from: Version, to: Version) -> bool {
+    from.key() <= version.key() <= to.key()
+}
+
+/// The key every version still to come on a chain is above: the newest one
+/// on it so far, or just below `from`.
+spec fn floor(last: Option<Version>, from: Version) -> int {
+    match last {
+        Some(v) => v.key(),
+        None => from.key() - 1,
+    }
+}
+
+/// Whether `version` is at one of `order`'s indices in `versions`.
+spec fn listed(versions: Seq<Version>, order: Seq<usize>, version: Version) -> bool {
+    exists|k: int| 0 <= k < order.len() && #[trigger] versions[order[k] as int] == version
+}
+
+/// Pushing an index keeps every version listed and lists its own.
+proof fn lemma_listed(versions: Seq<Version>, order: Seq<usize>, n: usize, version: Version)
+    requires
+        0 <= n < versions.len(),
+    ensures
+        listed(versions, order, version) ==> listed(versions, order.push(n), version),
+        listed(versions, order.push(n), versions[n as int]),
+{
+    let pushed = order.push(n);
+    assert(pushed[order.len() as int] == n);
+    if listed(versions, order, version) {
+        let k = choose|k: int| 0 <= k < order.len() && #[trigger] versions[order[k] as int] == version;
+        assert(pushed[k] == order[k]);
+    }
+}
+
+/// Where in `versions` the oldest version within `from..=to` and above the
+/// floor is, if any.
+fn oldest_above(versions: &[Version], from: Version, to: Version, last: Option<Version>) -> (r:
+    Option<usize>)
+    ensures
+        r matches Some(n) ==> {
+            &&& n < versions@.len()
+            &&& within(versions@[n as int], from, to)
+            &&& versions@[n as int].key() > floor(last, from)
+            &&& forall|j: int|
+                0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to)
+                    && versions@[j].key() > floor(last, from) ==> versions@[n as int].key()
+                    <= versions@[j].key()
+        },
+        r is None ==> forall|j: int|
+            0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to) ==> versions@[j].key()
+                <= floor(last, from),
+{
+    let mut next: Option<usize> = None;
+    let mut i = 0;
+    while i < versions.len()
+        invariant
+            0 <= i <= versions@.len(),
+            next matches Some(n) ==> n < i && within(versions@[n as int], from, to)
+                && versions@[n as int].key() > floor(last, from),
+            forall|j: int|
+                0 <= j < i && within(#[trigger] versions@[j], from, to) && versions@[j].key()
+                    > floor(last, from) ==> (next matches Some(n) && versions@[n as int].key()
+                    <= versions@[j].key()),
+        decreases versions.len() - i,
+    {
+        let version = versions[i];
+        let candidate = from <= version && version <= to && match last {
+            Some(last) => version > last,
+            None => true,
+        };
+        if candidate {
+            next = match next {
+                Some(n) if versions[n] <= version => Some(n),
+                _ => Some(i),
+            };
+        }
+        i += 1;
+    }
+    next
+}
+
+/// Where the versions of a family from `from` to `to` are in `versions`,
+/// oldest first: the chain a migration walks.
+///
+/// Proved: every index is one of `versions`; each version is within
+/// `from..=to`; the versions ascend strictly; and every version of
+/// `versions` within `from..=to` is on the chain (none is skipped).
+pub fn chain(versions: &[Version], from: Version, to: Version) -> (r: Vec<usize>)
+    ensures
+        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < versions@.len(),
+        forall|k: int|
+            0 <= k < r@.len() ==> within(#[trigger] versions@[r@[k] as int], from, to),
+        forall|k: int|
+            0 <= k < r@.len() - 1 ==> #[trigger] versions@[r@[k] as int].key()
+                < versions@[r@[k + 1] as int].key(),
+        forall|i: int|
+            0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) ==> exists|k: int|
+                0 <= k < r@.len() && #[trigger] versions@[r@[k] as int] == versions@[i],
+{
+    let mut order: Vec<usize> = Vec::new();
+    // The newest version on the chain so far.
+    let mut last: Option<Version> = None;
+    loop
+        invariant
+            forall|k: int| 0 <= k < order@.len() ==> #[trigger] order@[k] < versions@.len(),
+            forall|k: int|
+                0 <= k < order@.len() ==> within(#[trigger] versions@[order@[k] as int], from, to),
+            forall|k: int|
+                0 <= k < order@.len() - 1 ==> #[trigger] versions@[order@[k] as int].key()
+                    < versions@[order@[k + 1] as int].key(),
+            last is None <==> order@.len() == 0,
+            last matches Some(v) ==> v == versions@[order@.last() as int],
+            forall|i: int|
+                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
+                    && versions@[i].key() <= floor(last, from) ==> listed(
+                    versions@,
+                    order@,
+                    versions@[i],
+                ),
+        decreases above(versions@, floor(last, from)),
+    {
+        let Some(n) = oldest_above(versions, from, to, last) else {
+            assert forall|i: int|
+                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) implies exists|k: int|
+                0 <= k < order@.len() && #[trigger] versions@[order@[k] as int] == versions@[i] by {
+                assert(listed(versions@, order@, versions@[i]));
+            }
+            return order;
+        };
+        let ghost before = order@;
+        let ghost old_floor = floor(last, from);
+        proof {
+            lemma_above(versions@, old_floor, versions@[n as int].key(), n as int);
+        }
+        order.push(n);
+        proof {
+            assert(order@ == before.push(n));
+            assert forall|i: int|
+                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
+                    && versions@[i].key() <= versions@[n as int].key() implies listed(
+                versions@,
+                order@,
+                versions@[i],
+            ) by {
+                lemma_listed(versions@, before, n, versions@[i]);
+                if versions@[i].key() > old_floor {
+                    crate::vocab::lemma_key_identifies(versions@[i], versions@[n as int]);
+                }
+            }
+        }
+        last = Some(versions[n]);
+    }
+}
+
+} // verus!
 
 fn registered(identifier: &str) -> Result<&'static Revision, MigrationError> {
     lookup(identifier).ok_or_else(|| MigrationError::Unregistered(identifier.to_owned()))
 }
 
-fn check_direction(source: &Revision, target: &Revision) -> Result<(), MigrationError> {
-    let (from, to): (SchemaId, SchemaId) = (source.id(), target.id());
+/// The source's and the target's identifiers, when the target is of the
+/// source's family and not older.
+fn check_direction(
+    source: &Revision,
+    target: &Revision,
+) -> Result<(SchemaId, SchemaId), MigrationError> {
+    let id = |revision: &Revision| {
+        SchemaId::parse(revision.identifier)
+            .map_err(|_| MigrationError::Unregistered(revision.identifier.to_owned()))
+    };
+    let (from, to) = (id(source)?, id(target)?);
     if from.family() != to.family() {
         return Err(MigrationError::CrossFamily {
             source_id: source.identifier.to_owned(),
@@ -188,7 +535,7 @@ fn check_direction(source: &Revision, target: &Revision) -> Result<(), Migration
             target: target.identifier.to_owned(),
         });
     }
-    Ok(())
+    Ok((from, to))
 }
 
 /// `root` with `metadata.schema` set to `schema_id`: an empty identifier
