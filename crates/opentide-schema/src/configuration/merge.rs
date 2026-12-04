@@ -39,10 +39,10 @@ fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
 }
 
 /// The group of an entry that no group holds: it is left out.
-pub const SKIP: usize = usize::MAX;
+pub(crate) const SKIP: usize = usize::MAX;
 
 /// The name of entry `i`, as bytes: `None` for a key that is not a string.
-pub open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
+pub(crate) open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
     match names[i] {
         Some(name) => Some(name@),
         None => None,
@@ -84,13 +84,13 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
 }
 
 /// No group before `g` has the name of entry `j`.
-pub open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
+pub(crate) open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
     forall|h: int| 0 <= h < g ==> name_at(names, #[trigger] lead[h] as int) != name_at(names, j)
 }
 
 /// Entry `j` (after the base, with a name) joined the first of the `count`
 /// groups whose name is its own.
-pub open spec fn joins_first(
+pub(crate) open spec fn joins_first(
     names: Seq<Option<&[u8]>>,
     group_of: Seq<usize>,
     lead: Seq<usize>,
@@ -104,7 +104,7 @@ pub open spec fn joins_first(
 }
 
 /// Entry `j` is in a group opened by it or an entry before it, or left out.
-pub open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
+pub(crate) open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
     group_of[j] == SKIP || (group_of[j] < count && lead[group_of[j] as int] <= j)
 }
 
@@ -260,7 +260,7 @@ pub(crate) fn group_keys(
 
 /// `next[j]` is the entry after `j` of `j`'s group: the first entry after
 /// `j` in it, or [`SKIP`] when none is. Nothing is said of an entry left out.
-pub open spec fn next_ok(group_of: Seq<usize>, next: Seq<usize>, j: int) -> bool {
+pub(crate) open spec fn next_ok(group_of: Seq<usize>, next: Seq<usize>, j: int) -> bool {
     group_of[j] != SKIP ==> if next[j] == SKIP {
         forall|k: int| j < k < group_of.len() ==> group_of[k] != group_of[j]
     } else {
@@ -271,7 +271,7 @@ pub open spec fn next_ok(group_of: Seq<usize>, next: Seq<usize>, j: int) -> bool
 }
 
 /// `at` is the first entry of group `h` from `i` on: [`SKIP`] when none is.
-pub open spec fn first_from(group_of: Seq<usize>, at: usize, h: int, i: int) -> bool {
+pub(crate) open spec fn first_from(group_of: Seq<usize>, at: usize, h: int, i: int) -> bool {
     if at == SKIP {
         forall|k: int| i <= k < group_of.len() ==> group_of[k] != h
     } else {
@@ -380,7 +380,7 @@ pub(crate) fn chain_groups(group_of: &[usize], count: usize, next: &mut [usize],
 /// (none, when it starts at the first layer). A layer that is not a table
 /// replaces what the layers before it gave, so this is where a merge starts
 /// again, and a table after it merges onto it.
-pub fn run_start(table: &[bool]) -> (r: Option<usize>)
+pub(crate) fn run_start(table: &[bool]) -> (r: Option<usize>)
     ensures
         (table@.len() > 0 && !table@[table@.len() - 1]) == (r is None),
         r matches Some(start) ==> {

@@ -81,7 +81,7 @@ pub enum TideObject {
 
 /// What `metadata` is, as far as dispatch asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MetadataShape {
+pub(crate) enum MetadataShape {
     /// Absent, or `null`.
     Absent,
     /// There, and not a mapping.
@@ -97,7 +97,7 @@ pub enum MetadataShape {
     clippy::struct_excessive_bools,
     reason = "each flag is one column of the table above, which the proof reads as such"
 )]
-pub struct Probe {
+pub(crate) struct Probe {
     /// The family has an object model: its newest revision is an object's.
     pub has_model: bool,
     /// What `metadata` is.
@@ -114,7 +114,7 @@ pub struct Probe {
 
 /// Where dispatch sends a document: the rows of this module's table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
+pub(crate) enum Route {
     /// [`Rejection::NoModel`]: the family has no object model.
     NoModel,
     /// [`Rejection::SchemaMissing`].
@@ -133,7 +133,7 @@ pub enum Route {
 
 /// The table of this module's doc, row for row, in the order the rows are
 /// tried.
-pub open spec fn table(p: Probe) -> Route {
+pub(crate) open spec fn table(p: Probe) -> Route {
     if !p.has_model {
         Route::NoModel
     } else if p.metadata is Absent {
@@ -157,7 +157,7 @@ pub open spec fn table(p: Probe) -> Route {
 
 /// Where `p` goes. Proved: total, and the table's rows, each as its own
 /// implication: every row is reached by exactly its facts.
-pub fn route(p: Probe) -> (r: Route)
+pub(crate) fn route(p: Probe) -> (r: Route)
     ensures
         r == table(p),
         !p.has_model ==> r is NoModel,
@@ -316,7 +316,7 @@ pub struct Read {
 /// The revision `metadata.schema` selects for an object of `family`
 /// (`rule`, `threat`, `objective`).
 ///
-/// The document is read into a [`Probe`], [`route`] (proved against the
+/// The document is read into a `Probe`, `route` (proved against the
 /// table above) says which row applies, and each row builds its answer.
 pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection> {
     let family = family.trim().to_lowercase();

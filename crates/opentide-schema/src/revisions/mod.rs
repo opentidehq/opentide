@@ -164,7 +164,7 @@ verus! {
 /// equal (as a stable sort and a `pop` choose), `None` for none.
 ///
 /// Proved: it is in range, nothing is greater, and nothing after it is equal.
-pub fn newest_index(versions: &[Version]) -> (r: Option<usize>)
+pub(crate) fn newest_index(versions: &[Version]) -> (r: Option<usize>)
     ensures
         (versions@.len() == 0) == (r is None),
         r matches Some(i) ==> {
@@ -201,7 +201,7 @@ pub fn newest_index(versions: &[Version]) -> (r: Option<usize>)
 
 /// A family's newest revision (`schema_registry.latest_identifier`): what
 /// `new` and the templates write, and what an unknown revision of the family
-/// is checked against: the one of the greatest version, [`newest_index`]
+/// is checked against: the one of the greatest version, `newest_index`
 /// (proved).
 pub fn newest(family: &str) -> Option<&'static Revision> {
     let family = family.trim().to_lowercase();
