@@ -1,0 +1,2 @@
+#### `opentide-yaral`
+- **A duration too large for `u64` saturates** ([#2642](https://github.com/opentidehq/opentide/issues/2642)). `99999999999999999999m` failed to parse and read as no duration, so a match window was "not a window length" rather than over its limit. Its whole minutes are now computed exactly and saturate at `u64::MAX`, as an integer literal's value does (#2601); `99999999999999999999s` is its exact 1,666,666,666,666,666,666 minutes.

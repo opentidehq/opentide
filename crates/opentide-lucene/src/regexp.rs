@@ -44,9 +44,11 @@
 //! THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #![expect(
-    clippy::needless_range_loop,
-    reason = "state numbers index several parallel tables, as in Lucene"
+    clippy::many_single_char_names,
+    reason = "the automata name states, transitions and automata as Lucene does (`s`, `d`, `a`, `n`)"
 )]
+
+use vstd::prelude::*;
 
 /// What Elasticsearch does with one regexp body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,32 +87,6 @@ pub enum Stack {
     Es8,
     /// Elasticsearch 9.x: Lucene 10 builds one NFA and determinizes it once.
     Es9,
-}
-
-/// Lucene's default `max_determinized_states`, which `query_string` uses.
-pub const DETERMINIZE_WORK_LIMIT: u64 = 10_000;
-
-/// Constructions larger than this are not built; the check then gives no
-/// verdict on complexity rather than guessing.
-const MAX_STATES: usize = 200_000;
-
-const MAX_CODE_POINT: u32 = 0x0010_FFFF;
-
-/// Work (states and transitions built, state sets visited) one check may
-/// spend before it gives up on a complexity verdict. Real rules stay far
-/// below it; it bounds pathological input such as `(~a){2805,}`.
-const WORK_BUDGET: u64 = 8_000_000;
-
-thread_local! {
-    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-fn spend(n: u64) {
-    WORK.with(|w| w.set(w.get().saturating_add(n)));
-}
-
-fn over_budget() -> bool {
-    WORK.with(|w| w.get() > WORK_BUDGET)
 }
 
 pub fn check(body: &str, stack: Stack) -> Verdict {
@@ -269,9 +245,10 @@ pub fn elasticsearch_problems(body: &str) -> Vec<Problem> {
 /// The compile verdict, or `None` when the construction is too large (or
 /// uses `<n-m>`) to evaluate here.
 fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
-    WORK.with(|w| w.set(0));
+    // The work this check has done, against `WORK_BUDGET`.
+    let mut work = 0u64;
     let built = match stack {
-        Stack::Es9 | Stack::Es8 => re.build(stack),
+        Stack::Es9 | Stack::Es8 => re.build(stack, &mut work),
     };
     let a = match built {
         Ok(a) => a,
@@ -279,7 +256,7 @@ fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
         Err(Build::Unknown) => return None,
     };
     if stack == Stack::Es9 {
-        return match determinize(&a, DETERMINIZE_WORK_LIMIT) {
+        return match determinize(a, DETERMINIZE_WORK_LIMIT, &mut work) {
             Ok(_) => Some(Verdict::Ok),
             Err(Determinize::TooComplex) => Some(Verdict::TooComplex),
             Err(Determinize::OverBudget) => None,
@@ -291,7 +268,7 @@ fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
     if a.len() == 0 || is_empty_language(&a) || is_total(&a) {
         return Some(Verdict::Ok);
     }
-    let det = match determinize(&a, DETERMINIZE_WORK_LIMIT) {
+    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, &mut work) {
         Ok(det) => det,
         Err(Determinize::TooComplex) => return Some(Verdict::TooComplex),
         Err(Determinize::OverBudget) => return None,
@@ -304,59 +281,6 @@ fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
     } else {
         Verdict::Ok
     })
-}
-
-/// Lucene's `getSingleton`: the automaton accepts exactly one string.
-fn is_singleton(a: &Automaton) -> bool {
-    let mut visited = vec![false; a.len()];
-    let mut s = 0;
-    loop {
-        visited[s] = true;
-        if !a.accept[s] {
-            if let [(min, max, d)] = a.trans[s][..]
-                && min == max
-                && !visited[d]
-            {
-                s = d;
-                continue;
-            }
-        } else if a.trans[s].is_empty() {
-            return true;
-        }
-        return false;
-    }
-}
-
-/// Lucene 9's recursive `isFinite` walks transitions depth first, in label
-/// order, and throws past 1000 levels unless it finds a cycle first.
-fn finite_check_overflows(a: &Automaton) -> bool {
-    const MAX_RECURSION_LEVEL: usize = 1000;
-    let n = a.len();
-    let mut path = vec![false; n];
-    let mut visited = vec![false; n];
-    // (state, next transition index); the level is the stack depth - 1.
-    let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
-    path[0] = true;
-    while let Some(&mut (state, ref mut next)) = stack.last_mut() {
-        if let Some(&(_, _, d)) = a.trans[state].get(*next) {
-            *next += 1;
-            if path[d] {
-                return false; // a cycle: infinite, no overflow
-            }
-            if !visited[d] {
-                if stack.len() > MAX_RECURSION_LEVEL {
-                    return true;
-                }
-                path[d] = true;
-                stack.push((d, 0));
-            }
-        } else {
-            path[state] = false;
-            visited[state] = true;
-            stack.pop();
-        }
-    }
-    false
 }
 
 /// Runs of `+`, `*`, and `?` outside classes and quoted strings become one
@@ -965,13 +889,13 @@ impl<'a> Parser<'a> {
             return match body.split_once('-') {
                 None => Ok(Re::Automaton(body)),
                 Some((lo, hi)) => {
-                    let int = |s: &str| {
+                    let is_integer = |s: &str| {
                         let digits = s.strip_prefix('+').unwrap_or(s);
                         !digits.is_empty()
                             && digits.chars().all(|c| c.is_ascii_digit())
                             && digits.parse::<i32>().is_ok()
                     };
-                    if !body.is_ascii() || (int(lo) && int(hi)) {
+                    if !body.is_ascii() || (is_integer(lo) && is_integer(hi)) {
                         Ok(Re::Interval)
                     } else {
                         self.pos = open;
@@ -1001,18 +925,450 @@ impl<'a> Parser<'a> {
     }
 }
 
-const MIN_CODE_POINT: u32 = 0;
-
 // ---------------------------------------------------------------------------
 // Automata, built the way Lucene builds them (epsilon-free NFAs).
+//
+// Proved (#2648, docs/internal/proofs.md): every `Automaton` is well formed,
+// its type invariant: each transition goes to one of its states on a
+// non-empty interval within `0..=MAX_CODE_POINT`, a state's transitions in
+// the order of their first code point. `determinize` gives a deterministic
+// automaton and `totalize` one each of whose states covers every code point,
+// so `minimize_9` indexes nothing out of range, and its refinement ends
+// within `n` rounds. Every loop carries a `decreases`.
 
-#[derive(Debug, Clone, Default)]
+verus! {
+
+/// Lucene's default `max_determinized_states`, which `query_string` uses.
+pub const DETERMINIZE_WORK_LIMIT: u64 = 10_000;
+
+/// Constructions larger than this are not built; the check then gives no
+/// verdict on complexity rather than guessing.
+const MAX_STATES: usize = 200_000;
+
+/// The first code point.
+const MIN_CODE_POINT: u32 = 0;
+
+/// The last code point.
+const MAX_CODE_POINT: u32 = 0x0010_FFFF;
+
+/// Work (states and transitions built, state sets visited) one check may
+/// spend before it gives up on a complexity verdict. Real rules stay far
+/// below it; it bounds pathological input such as `(~a){2805,}`.
+const WORK_BUDGET: u64 = 8_000_000;
+
+/// Counts `n` more units of the check's work, saturating.
+fn spend(work: &mut u64, n: u64) {
+    *work = (*work).saturating_add(n);
+}
+
+/// Whether the check has done more work than `WORK_BUDGET`.
+fn over_budget(work: u64) -> bool {
+    work > WORK_BUDGET
+}
+
+/// A transition: the code points `min..=max` lead to state `to`, as
+/// `(min, max, to)`.
+type Edge = (u32, u32, usize);
+
+/// `t` leads to one of `n` states on a non-empty interval of code points.
+spec fn edge(t: Edge, n: int) -> bool {
+    &&& (t.2 as int) < n
+    &&& t.0 <= t.1
+    &&& t.1 <= MAX_CODE_POINT
+}
+
+/// Every transition of `ts` is an `edge` to one of `n` states.
+spec fn edges(ts: Seq<Edge>, n: int) -> bool {
+    forall|k: int| 0 <= k < ts.len() ==> edge(#[trigger] ts[k], n)
+}
+
+/// A state's transitions in the order of their first code point.
+spec fn by_start(ts: Seq<Edge>) -> bool {
+    forall|k: int, l: int| #![trigger ts[k], ts[l]] 0 <= k < l < ts.len() ==> ts[k].0 <= ts[l].0
+}
+
+/// No code point goes two ways: each interval ends before the next starts.
+spec fn deterministic(ts: Seq<Edge>) -> bool {
+    forall|k: int| #![trigger ts[k]] 0 <= k && k + 1 < ts.len() ==> ts[k].1 < ts[k + 1].0
+}
+
+/// The intervals cover `0..=MAX_CODE_POINT` in order, each starting right
+/// after the one before ends.
+spec fn tiles(ts: Seq<Edge>) -> bool {
+    &&& ts.len() > 0
+    &&& ts[0].0 == MIN_CODE_POINT
+    &&& ts[ts.len() - 1].1 == MAX_CODE_POINT
+    &&& forall|k: int| #![trigger ts[k]] 0 <= k && k + 1 < ts.len() ==> ts[k + 1].0 == ts[k].1 + 1
+}
+
+/// Code point `c` has a transition in `ts`.
+spec fn covers(ts: Seq<Edge>, c: int) -> bool {
+    exists|k: int| 0 <= k < ts.len() && (#[trigger] ts[k]).0 <= c && c <= ts[k].1
+}
+
+/// An automaton's states and transitions, as `Automaton`'s type invariant
+/// states them: one acceptance per state, every transition an `edge`, each
+/// state's `by_start`.
+spec fn well_formed(accept: Seq<bool>, trans: Seq<Vec<Edge>>) -> bool {
+    &&& accept.len() == trans.len()
+    &&& forall|s: int| 0 <= s < trans.len() ==> edges(#[trigger] trans[s]@, trans.len() as int)
+    &&& forall|s: int| 0 <= s < trans.len() ==> by_start(#[trigger] trans[s]@)
+}
+
+/// How many of `v` are `true`.
+spec fn trues(v: Seq<bool>) -> int
+    decreases v.len(),
+{
+    if v.len() == 0 {
+        0
+    } else {
+        trues(v.drop_last()) + if v.last() {
+            1int
+        } else {
+            0
+        }
+    }
+}
+
+/// `trues` is between 0 and the length.
+proof fn lemma_trues_bound(v: Seq<bool>)
+    ensures
+        0 <= trues(v) <= v.len(),
+    decreases v.len(),
+{
+    if v.len() > 0 {
+        lemma_trues_bound(v.drop_last());
+    }
+}
+
+/// Setting a `false` to `true` adds one to `trues`.
+proof fn lemma_trues_set(v: Seq<bool>, i: int)
+    requires
+        0 <= i < v.len(),
+        !v[i],
+    ensures
+        trues(v.update(i, true)) == trues(v) + 1,
+    decreases v.len(),
+{
+    let w = v.update(i, true);
+    if i == v.len() - 1 {
+        assert(w.drop_last() =~= v.drop_last());
+    } else {
+        assert(w.drop_last() =~= v.drop_last().update(i, true));
+        lemma_trues_set(v.drop_last(), i);
+    }
+}
+
+/// Deterministic transitions, each on a non-empty interval, start in order:
+/// a chain from `k` to `l`.
+proof fn lemma_det_chain(ts: Seq<Edge>, k: int, l: int)
+    requires
+        deterministic(ts),
+        forall|j: int| 0 <= j < ts.len() ==> (#[trigger] ts[j]).0 <= ts[j].1,
+        0 <= k <= l < ts.len(),
+    ensures
+        ts[k].0 <= ts[l].0,
+    decreases l - k,
+{
+    if k < l {
+        lemma_det_chain(ts, k + 1, l);
+        assert(ts[k].1 < ts[k + 1].0);
+    }
+}
+
+/// Deterministic transitions, each on a non-empty interval, are `by_start`.
+proof fn lemma_det_by_start(ts: Seq<Edge>)
+    requires
+        deterministic(ts),
+        forall|j: int| 0 <= j < ts.len() ==> (#[trigger] ts[j]).0 <= ts[j].1,
+    ensures
+        by_start(ts),
+{
+    assert forall|k: int, l: int| #![trigger ts[k], ts[l]] 0 <= k < l < ts.len() implies ts[k].0
+        <= ts[l].0 by {
+        lemma_det_chain(ts, k, l);
+    }
+}
+
+/// A tiling is deterministic.
+proof fn lemma_tiles_det(ts: Seq<Edge>)
+    requires
+        tiles(ts),
+    ensures
+        deterministic(ts),
+{
+    assert forall|k: int| #![trigger ts[k]] 0 <= k && k + 1 < ts.len() implies ts[k].1 < ts[k
+        + 1].0 by {
+        assert(ts[k + 1].0 == ts[k].1 + 1);
+    }
+}
+
+/// A tiling covers every code point up to the end of its `j`th interval.
+proof fn lemma_tiles_prefix(ts: Seq<Edge>, j: int)
+    requires
+        tiles(ts),
+        0 <= j < ts.len(),
+    ensures
+        forall|c: int| MIN_CODE_POINT <= c <= ts[j].1 ==> #[trigger] covers(ts, c),
+    decreases j,
+{
+    if j > 0 {
+        lemma_tiles_prefix(ts, j - 1);
+        assert forall|c: int| MIN_CODE_POINT <= c <= ts[j].1 implies #[trigger] covers(ts, c) by {
+            if c > ts[j - 1].1 {
+                assert(ts[j].0 == ts[j - 1].1 + 1);
+                assert(ts[j].0 <= c <= ts[j].1);
+            }
+        }
+    } else {
+        assert forall|c: int| MIN_CODE_POINT <= c <= ts[j].1 implies #[trigger] covers(ts, c) by {
+            assert(ts[0].0 <= c <= ts[0].1);
+        }
+    }
+}
+
+/// A tiling covers every code point (#2648: `totalize`'s states do).
+proof fn lemma_tiles_cover(ts: Seq<Edge>)
+    requires
+        tiles(ts),
+    ensures
+        forall|c: int| MIN_CODE_POINT <= c <= MAX_CODE_POINT ==> #[trigger] covers(ts, c),
+{
+    lemma_tiles_prefix(ts, ts.len() - 1);
+}
+
+/// An automaton: per state, whether it accepts and its transitions. Its type
+/// invariant is `well_formed`: every automaton built is (#2648).
+#[derive(Debug)]
 struct Automaton {
     accept: Vec<bool>,
     /// Per state: `(min, max, dest)`, normalized like Lucene's `finishState`.
-    trans: Vec<Vec<(u32, u32, usize)>>,
+    trans: Vec<Vec<Edge>>,
 }
 
+impl Automaton {
+    /// Every automaton is `well_formed`.
+    #[verifier::type_invariant]
+    spec fn inv(&self) -> bool {
+        well_formed(self.accept@, self.trans@)
+    }
+
+    /// Every state's transitions are `deterministic`.
+    spec fn is_det(&self) -> bool {
+        forall|s: int| 0 <= s < self.trans.len() ==> deterministic(#[trigger] self.trans[s]@)
+    }
+
+    /// Every state's transitions `tiles` the code points.
+    spec fn is_total(&self) -> bool {
+        forall|s: int| 0 <= s < self.trans.len() ==> tiles(#[trigger] self.trans[s]@)
+    }
+
+    /// The automaton with no state.
+    fn empty() -> (r: Self)
+        ensures
+            r.accept.len() == 0,
+    {
+        Automaton { accept: Vec::new(), trans: Vec::new() }
+    }
+
+    fn len(&self) -> (r: usize)
+        ensures
+            r == self.accept.len(),
+            r == self.trans.len(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.accept.len()
+    }
+
+    /// This automaton with state `s` accepting exactly when `b`.
+    fn with_accept(self, s: usize, b: bool) -> (r: Self)
+        requires
+            s < self.accept.len(),
+        ensures
+            r.accept@ == self.accept@.update(s as int, b),
+            r.trans@ == self.trans@,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let mut accept = self.accept;
+        let trans = self.trans;
+        accept.set(s, b);
+        Automaton { accept, trans }
+    }
+
+    /// This automaton with one more state, which neither accepts nor has a
+    /// transition.
+    fn with_state(self, work: &mut u64) -> (r: Self)
+        ensures
+            r.accept@ == self.accept@.push(false),
+            r.trans.len() == self.trans.len() + 1,
+            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        spend(work, 1);
+        let mut accept = self.accept;
+        let mut trans = self.trans;
+        let ghost before = trans@;
+        accept.push(false);
+        trans.push(Vec::new());
+        proof {
+            assert forall|s: int| 0 <= s < trans.len() implies edges(
+                #[trigger] trans[s]@,
+                trans.len() as int,
+            ) by {
+                if s < trans.len() - 1 {
+                    assert(edges(before[s]@, trans.len() - 1));
+                }
+            }
+        }
+        Automaton { accept, trans }
+    }
+
+    /// This automaton with every state's acceptance negated.
+    fn negated(self) -> (r: Self)
+        ensures
+            r.accept.len() == self.accept.len(),
+            r.trans@ == self.trans@,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let mut accept = self.accept;
+        let trans = self.trans;
+        let n = accept.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                accept.len() == n,
+            decreases n - s,
+        {
+            let flipped = !accept[s];
+            accept.set(s, flipped);
+            s += 1;
+        }
+        Automaton { accept, trans }
+    }
+
+    /// A copy: the same states and transitions (one allocation per
+    /// non-empty table, as `clone` makes).
+    fn copy(&self) -> (r: Self)
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let n = self.trans.len();
+        let mut accept: Vec<bool> = Vec::with_capacity(n);
+        let mut trans: Vec<Vec<Edge>> = Vec::with_capacity(n);
+        let mut s = 0;
+        while s < n
+            invariant
+                n == self.trans.len(),
+                n == self.accept.len(),
+                s <= n,
+                accept@ == self.accept@.take(s as int),
+                trans.len() == s,
+                forall|t: int| 0 <= t < s ==> #[trigger] trans[t]@ == self.trans[t]@,
+            decreases n - s,
+        {
+            let from = &self.trans[s];
+            let mut row: Vec<Edge> = Vec::with_capacity(from.len());
+            let mut k = 0;
+            while k < from.len()
+                invariant
+                    row@ == from@.take(k as int),
+                    k <= from.len(),
+                decreases from.len() - k,
+            {
+                row.push(from[k]);
+                k += 1;
+            }
+            proof {
+                assert(row@ =~= from@);
+            }
+            accept.push(self.accept[s]);
+            trans.push(row);
+            proof {
+                assert(accept@ =~= self.accept@.take(s + 1));
+            }
+            s += 1;
+        }
+        proof {
+            assert(accept@ =~= self.accept@);
+            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                assert(trans[t]@ == self.trans[t]@);
+            }
+            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
+                assert(trans[t]@ == self.trans[t]@);
+            }
+        }
+        Automaton { accept, trans }
+    }
+
+    /// The automaton, or no verdict when it is larger than `MAX_STATES` or
+    /// the work is over budget.
+    fn guard(self, work: u64) -> Built {
+        if self.len() > MAX_STATES || over_budget(work) {
+            Err(Build::Unknown)
+        } else {
+            Ok(self)
+        }
+    }
+
+    /// Whether every state's transitions are `deterministic`.
+    fn is_deterministic(&self) -> (r: bool)
+        ensures
+            r == self.is_det(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let n = self.trans.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                n == self.trans.len(),
+                forall|t: int| 0 <= t < s ==> deterministic(#[trigger] self.trans[t]@),
+            decreases n - s,
+        {
+            let ts = &self.trans[s];
+            let mut k = 1;
+            while k < ts.len()
+                invariant
+                    1 <= k,
+                    s < n,
+                    n == self.trans.len(),
+                    ts@ == self.trans[s as int]@,
+                    forall|j: int| 0 <= j && j + 1 < k && j + 1 < ts.len() ==> #[trigger] ts@[j].1
+                        < ts@[j + 1].0,
+                decreases ts.len() - k,
+            {
+                if ts[k].0 <= ts[k - 1].1 {
+                    proof {
+                        let j = k - 1;
+                        assert(!(ts@[j].1 < ts@[j + 1].0));
+                        assert(!deterministic(self.trans[s as int]@));
+                    }
+                    return false;
+                }
+                k += 1;
+            }
+            s += 1;
+        }
+        true
+    }
+}
+
+/// Why no automaton was built: `TooComplex` is Lucene's refusal, `Unknown`
+/// no verdict (too large to build here, or over the work budget).
 enum Build {
     TooComplex,
     Unknown,
@@ -1020,815 +1376,3411 @@ enum Build {
 
 type Built = Result<Automaton, Build>;
 
-impl Automaton {
-    fn len(&self) -> usize {
+/// An automaton being built: states and transitions are added in any order,
+/// and `finish` normalizes it into an `Automaton`.
+struct Builder {
+    accept: Vec<bool>,
+    trans: Vec<Vec<Edge>>,
+}
+
+impl Builder {
+    /// One acceptance per state, every transition an `edge`.
+    spec fn ok(&self) -> bool {
+        &&& self.accept.len() == self.trans.len()
+        &&& forall|s: int|
+            0 <= s < self.trans.len() ==> edges(#[trigger] self.trans[s]@, self.trans.len() as int)
+    }
+
+    fn new() -> (r: Self)
+        ensures
+            r.ok(),
+            r.accept.len() == 0,
+    {
+        Builder { accept: Vec::new(), trans: Vec::new() }
+    }
+
+    fn len(&self) -> (r: usize)
+        requires
+            self.ok(),
+        ensures
+            r == self.accept.len(),
+            r == self.trans.len(),
+    {
         self.accept.len()
     }
 
-    fn create_state(&mut self) -> usize {
-        spend(1);
+    /// A new state, which neither accepts nor has a transition.
+    fn create_state(&mut self, work: &mut u64) -> (r: usize)
+        requires
+            old(self).ok(),
+        ensures
+            final(self).ok(),
+            r == old(self).accept.len(),
+            final(self).accept@ == old(self).accept@.push(false),
+            final(self).trans.len() == old(self).trans.len() + 1,
+            forall|s: int|
+                0 <= s < old(self).trans.len() ==> #[trigger] final(self).trans[s]@ == old(
+                    self,
+                ).trans[s]@,
+            final(self).trans[r as int]@.len() == 0,
+    {
+        spend(work, 1);
         self.accept.push(false);
         self.trans.push(Vec::new());
+        proof {
+            let n = self.trans.len() as int;
+            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
+                if s < n - 1 {
+                    assert(edges(old(self).trans[s]@, n - 1));
+                }
+            }
+        }
         self.accept.len() - 1
     }
 
-    fn add(&mut self, from: usize, to: usize, min: u32, max: u32) {
-        spend(1);
+    /// State `s` accepts exactly when `b`.
+    fn set_accept(&mut self, s: usize, b: bool)
+        requires
+            old(self).ok(),
+            s < old(self).accept.len(),
+        ensures
+            final(self).ok(),
+            final(self).accept@ == old(self).accept@.update(s as int, b),
+            final(self).trans@ == old(self).trans@,
+    {
+        self.accept.set(s, b);
+    }
+
+    /// A transition from `from` to `to` on `min..=max`.
+    fn add(&mut self, from: usize, to: usize, min: u32, max: u32, work: &mut u64)
+        requires
+            old(self).ok(),
+            from < old(self).trans.len(),
+            to < old(self).trans.len(),
+            min <= max <= MAX_CODE_POINT,
+        ensures
+            final(self).ok(),
+            final(self).accept@ == old(self).accept@,
+            final(self).trans.len() == old(self).trans.len(),
+            final(self).trans[from as int]@ == old(self).trans[from as int]@.push((min, max, to)),
+            forall|s: int|
+                0 <= s < old(self).trans.len() && s != from ==> #[trigger] final(self).trans[s]@
+                    == old(self).trans[s]@,
+    {
+        spend(work, 1);
         self.trans[from].push((min, max, to));
+        proof {
+            let n = self.trans.len() as int;
+            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
+                assert(edges(old(self).trans[s]@, n));
+            }
+        };
     }
 
     /// Lucene's `copy`: append `other`'s states and transitions.
-    fn copy_from(&mut self, other: &Automaton) {
-        let offset = self.len();
-        for s in 0..other.len() {
-            self.create_state();
-            self.accept[offset + s] = other.accept[s];
+    fn copy_from(&mut self, other: &Automaton, work: &mut u64)
+        requires
+            old(self).ok(),
+        ensures
+            final(self).ok(),
+            final(self).accept.len() == old(self).accept.len() + other.accept.len(),
+    {
+        proof {
+            use_type_invariant(other);
         }
-        for s in 0..other.len() {
-            for &(min, max, d) in &other.trans[s] {
-                self.add(offset + s, offset + d, min, max);
+        let offset = self.len();
+        let n = other.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                self.ok(),
+                n == other.accept.len(),
+                n == other.trans.len(),
+                s <= n,
+                self.accept.len() == offset + s,
+            decreases n - s,
+        {
+            let t = self.create_state(work);
+            self.set_accept(t, other.accept[s]);
+            s += 1;
+        }
+        let mut s = 0;
+        while s < n
+            invariant
+                self.ok(),
+                well_formed(other.accept@, other.trans@),
+                n == other.trans.len(),
+                self.accept.len() == offset + n,
+            decreases n - s,
+        {
+            let ts = &other.trans[s];
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    self.ok(),
+                    s < n,
+                    ts@ == other.trans[s as int]@,
+                    edges(ts@, n as int),
+                    self.accept.len() == offset + n,
+                decreases ts.len() - k,
+            {
+                let (min, max, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                self.add(offset + s, offset + d, min, max, work);
+                k += 1;
             }
+            s += 1;
         }
     }
 
     /// Copy `dest`'s transitions (and acceptance) onto `source`.
-    fn add_epsilon(&mut self, source: usize, dest: usize) {
+    fn add_epsilon(&mut self, source: usize, dest: usize, work: &mut u64)
+        requires
+            old(self).ok(),
+            source < old(self).accept.len(),
+        ensures
+            final(self).ok(),
+            final(self).accept.len() == old(self).accept.len(),
+    {
         if dest >= self.len() {
             return;
         }
-        let ts = self.trans[dest].clone();
-        for (min, max, d) in ts {
-            self.add(source, d, min, max);
+        let count = self.trans[dest].len();
+        let ghost orig = self.trans[dest as int]@;
+        let mut k = 0;
+        while k < count
+            invariant
+                self.ok(),
+                self.accept.len() == old(self).accept.len(),
+                source < self.accept.len(),
+                dest < self.accept.len(),
+                k <= count,
+                count == orig.len(),
+                self.trans[dest as int]@.len() >= count,
+                forall|j: int| 0 <= j < count ==> #[trigger] self.trans[dest as int]@[j] == orig[j],
+            decreases count - k,
+        {
+            let (min, max, d) = self.trans[dest][k];
+            proof {
+                assert(edge(self.trans[dest as int]@[k as int], self.trans.len() as int));
+            }
+            self.add(source, d, min, max, work);
+            k += 1;
         }
         if self.accept[dest] {
-            self.accept[source] = true;
+            self.set_accept(source, true);
         }
     }
 
-    /// Merge touching ranges to the same state, then sort by label.
-    fn finish(mut self) -> Automaton {
-        spend(self.trans.iter().map(|t| t.len() as u64).sum());
-        for ts in &mut self.trans {
-            ts.sort_by_key(|&(min, max, d)| (d, min, max));
-            let mut merged: Vec<(u32, u32, usize)> = Vec::with_capacity(ts.len());
-            for &(min, max, d) in ts.iter() {
-                if let Some(last) = merged.last_mut()
-                    && last.2 == d
-                    && min <= last.1.saturating_add(1)
-                {
-                    last.1 = last.1.max(max);
-                    continue;
-                }
-                merged.push((min, max, d));
-            }
-            merged.sort_by_key(|&(min, max, d)| (min, max, d));
-            *ts = merged;
-        }
-        self
-    }
-
-    fn is_deterministic(&self) -> bool {
-        self.trans
-            .iter()
-            .all(|ts| ts.windows(2).all(|w| w[1].0 > w[0].1))
-    }
-
-    fn guard(self) -> Built {
-        if self.len() > MAX_STATES || over_budget() {
+    /// The builder, or no verdict when it is larger than `MAX_STATES` or the
+    /// work is over budget.
+    fn guard(self, work: u64) -> (r: Result<Builder, Build>)
+        ensures
+            r matches Ok(b) ==> b == self,
+    {
+        if self.accept.len() > MAX_STATES || over_budget(work) {
             Err(Build::Unknown)
         } else {
             Ok(self)
         }
     }
-}
 
-fn make_empty() -> Automaton {
-    Automaton::default()
-}
-
-fn make_empty_string() -> Automaton {
-    let mut a = Automaton::default();
-    let s = a.create_state();
-    a.accept[s] = true;
-    a
-}
-
-fn make_class(ranges: &[(u32, u32)]) -> Automaton {
-    if ranges.is_empty() {
-        return make_empty();
-    }
-    let mut a = Automaton::default();
-    let s1 = a.create_state();
-    let s2 = a.create_state();
-    a.accept[s2] = true;
-    for &(min, max) in ranges {
-        a.add(s1, s2, min, max);
-    }
-    a.finish()
-}
-
-fn make_string(s: &[u32]) -> Automaton {
-    let mut a = Automaton::default();
-    let mut last = a.create_state();
-    for &c in s {
-        let next = a.create_state();
-        a.add(last, next, c, c);
-        last = next;
-    }
-    a.accept[last] = true;
-    a.finish()
-}
-
-fn make_any_string() -> Automaton {
-    let mut a = make_empty_string();
-    a.add(0, 0, MIN_CODE_POINT, MAX_CODE_POINT);
-    a.finish()
-}
-
-fn reachable_from_initial(a: &Automaton) -> Vec<bool> {
-    let mut live = vec![false; a.len()];
-    if a.len() == 0 {
-        return live;
-    }
-    let mut work = vec![0usize];
-    live[0] = true;
-    while let Some(s) = work.pop() {
-        for &(_, _, d) in &a.trans[s] {
-            if !live[d] {
-                live[d] = true;
-                work.push(d);
-            }
+    /// The units of work `finish` counts: every transition, saturating.
+    fn transitions(&self) -> u64 {
+        let mut total = 0u64;
+        let mut s = 0;
+        while s < self.trans.len()
+            decreases self.trans.len() - s,
+        {
+            total = total.saturating_add(self.trans[s].len() as u64);
+            s += 1;
         }
+        total
     }
-    live
-}
 
-fn reaching_accept(a: &Automaton) -> Vec<bool> {
-    let mut rev: Vec<Vec<usize>> = vec![Vec::new(); a.len()];
-    for (s, ts) in a.trans.iter().enumerate() {
-        for &(_, _, d) in ts {
-            rev[d].push(s);
-        }
-    }
-    let mut live = a.accept.clone();
-    let mut work: Vec<usize> = (0..a.len()).filter(|&s| a.accept[s]).collect();
-    while let Some(s) = work.pop() {
-        for &p in &rev[s] {
-            if !live[p] {
-                live[p] = true;
-                work.push(p);
-            }
-        }
-    }
-    live
-}
-
-fn remove_dead_states(a: Automaton) -> Automaton {
-    let from = reachable_from_initial(&a);
-    let to = reaching_accept(&a);
-    let live: Vec<bool> = from.iter().zip(&to).map(|(x, y)| *x && *y).collect();
-    if live.iter().all(|l| *l) {
-        return a;
-    }
-    let mut map = vec![usize::MAX; a.len()];
-    let mut out = Automaton::default();
-    for s in 0..a.len() {
-        if live[s] {
-            map[s] = out.create_state();
-            out.accept[map[s]] = a.accept[s];
-        }
-    }
-    for s in 0..a.len() {
-        if live[s] {
-            for &(min, max, d) in &a.trans[s] {
-                if live[d] {
-                    out.add(map[s], map[d], min, max);
-                }
-            }
-        }
-    }
-    out.finish()
-}
-
-fn merge_accept_states_with_no_transition(a: Automaton) -> Automaton {
-    let combined: Vec<usize> = (0..a.len())
-        .filter(|&s| a.accept[s] && a.trans[s].is_empty())
-        .collect();
-    if combined.len() <= 1 {
-        return a;
-    }
-    let remap = |s: usize| match combined.binary_search(&s) {
-        Ok(_) => combined[0],
-        Err(idx) if idx <= 1 => s,
-        Err(idx) => s - (idx - 1),
-    };
-    let mut out = Automaton::default();
-    for s in 0..a.len() {
-        let r = remap(s);
-        while out.len() <= r {
-            out.create_state();
-        }
-        if a.accept[s] {
-            out.accept[r] = true;
-        }
-    }
-    for s in 0..a.len() {
-        for &(min, max, d) in &a.trans[s] {
-            out.add(remap(s), remap(d), min, max);
-        }
-    }
-    out.finish()
-}
-
-fn concatenate(list: &[Automaton]) -> Built {
-    if list.iter().any(|a| a.len() == 0) {
-        return Ok(make_empty());
-    }
-    let total: usize = list.iter().map(Automaton::len).sum();
-    if total > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let mut result = Automaton::default();
-    for _ in 0..total {
-        result.create_state();
-    }
-    let mut offset = 0;
-    for (i, a) in list.iter().enumerate() {
-        if over_budget() {
-            return Err(Build::Unknown);
-        }
-        let n = a.len();
-        for s in 0..n {
-            for &(min, max, d) in &a.trans[s] {
-                result.add(offset + s, offset + d, min, max);
-            }
-            if a.accept[s] {
-                let mut follow = list.get(i + 1);
-                let mut follow_offset = offset;
-                let mut upto = i + 1;
-                loop {
-                    match follow {
-                        Some(f) => {
-                            for &(min, max, d) in &f.trans[0] {
-                                result.add(offset + s, follow_offset + n + d, min, max);
-                            }
-                            if f.accept[0] {
-                                follow_offset += f.len();
-                                follow = list.get(upto + 1);
-                                upto += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                        None => {
-                            result.accept[offset + s] = true;
-                            break;
-                        }
+    /// Lucene's `finishState` on every state: merge touching ranges to the
+    /// same state, then sort by label.
+    fn finish(self, work: &mut u64) -> (r: Automaton)
+        requires
+            self.ok(),
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+    {
+        spend(work, self.transitions());
+        let accept = self.accept;
+        let mut trans = self.trans;
+        let n = trans.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                n == trans.len(),
+                n == accept.len(),
+                forall|t: int| 0 <= t < n ==> edges(#[trigger] trans[t]@, n as int),
+                forall|t: int| 0 <= t < s ==> by_start(#[trigger] trans[t]@),
+            decreases n - s,
+        {
+            let ghost before = trans@;
+            let merged = finish_state(&mut trans[s], Ghost(n as int));
+            trans.set(s, merged);
+            proof {
+                assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                    if t != s {
+                        assert(trans[t]@ == before[t]@);
                     }
                 }
             }
+            s += 1;
+        }
+        Automaton { accept, trans }
+    }
+
+    /// `finish` for states whose transitions are already `deterministic`:
+    /// the merge alone, which gives what `finish` gives on them (sorted by
+    /// their first code point and disjoint, two ranges to one state touch
+    /// only when next to each other), deterministic. A tiling stays one.
+    fn finish_det(self, work: &mut u64) -> (r: Automaton)
+        requires
+            self.ok(),
+            forall|s: int| 0 <= s < self.trans.len() ==> raw_det(#[trigger] self.trans[s]@,
+                self.trans.len() as int),
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+            r.is_det(),
+            (forall|s: int| 0 <= s < self.trans.len() ==> tiles(#[trigger] self.trans[s]@))
+                ==> r.is_total(),
+    {
+        spend(work, self.transitions());
+        let ghost orig = self.trans@;
+        let accept = self.accept;
+        let mut trans = self.trans;
+        let n = trans.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                n == trans.len(),
+                n == accept.len(),
+                n == orig.len(),
+                forall|t: int| 0 <= t < n ==> raw_det(#[trigger] orig[t]@, n as int),
+                forall|t: int| s <= t < n ==> #[trigger] trans[t]@ == orig[t]@,
+                forall|t: int| 0 <= t < s ==> merged_det(orig[t]@, #[trigger] trans[t]@, n as int),
+            decreases n - s,
+        {
+            proof {
+                assert(raw_det(orig[s as int]@, n as int));
+            }
+            let ghost before = trans@;
+            let merged = merge_runs(&trans[s], Ghost(n as int));
+            trans.set(s, merged);
+            proof {
+                assert forall|t: int| s < t < n implies #[trigger] trans[t]@ == orig[t]@ by {
+                    assert(trans[t]@ == before[t]@);
+                }
+                assert forall|t: int| 0 <= t < s + 1 implies merged_det(
+                    orig[t]@,
+                    #[trigger] trans[t]@,
+                    n as int,
+                ) by {
+                    if t < s {
+                        assert(trans[t]@ == before[t]@);
+                    }
+                }
+            }
+            s += 1;
+        }
+        proof {
+            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                assert(merged_det(orig[t]@, trans[t]@, n as int));
+            }
+            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
+                assert(merged_det(orig[t]@, trans[t]@, n as int));
+            }
+        }
+        let r = Automaton { accept, trans };
+        proof {
+            assert forall|t: int| 0 <= t < n implies deterministic(#[trigger] r.trans[t]@) by {
+                assert(merged_det(orig[t]@, r.trans[t]@, n as int));
+            }
+            if forall|t: int| 0 <= t < n ==> tiles(#[trigger] orig[t]@) {
+                assert forall|t: int| 0 <= t < n implies tiles(#[trigger] r.trans[t]@) by {
+                    assert(merged_det(orig[t]@, r.trans[t]@, n as int));
+                    assert(tiles(orig[t]@));
+                }
+            }
+        }
+        r
+    }
+}
+
+/// A state's transitions `finish_det` takes: `edges` to one of `n` states,
+/// `deterministic`.
+spec fn raw_det(ts: Seq<Edge>, n: int) -> bool {
+    edges(ts, n) && deterministic(ts)
+}
+
+/// What `merge_runs` makes of `ts`: `edges` to one of `n` states,
+/// `deterministic` and `by_start`, a tiling when `ts` is one.
+spec fn merged_det(ts: Seq<Edge>, r: Seq<Edge>, n: int) -> bool {
+    &&& edges(r, n)
+    &&& deterministic(r)
+    &&& by_start(r)
+    &&& tiles(ts) ==> tiles(r)
+}
+
+/// Lucene's `finishState`: `ts` sorted by destination, touching ranges to
+/// the same state merged, the result sorted by label (min, max, dest).
+fn finish_state(ts: &mut [Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
+    requires
+        edges(old(ts)@, n),
+    ensures
+        edges(r@, n),
+        by_start(r@),
+{
+    broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
+
+    let ghost before = ts@;
+    ts.sort_by_key(
+        |t: &Edge| -> (k: (usize, u32, u32))
+            ensures
+                k == (t.2, t.0, t.1),
+            { (t.2, t.0, t.1) },
+    );
+    proof {
+        assert forall|k: int| 0 <= k < ts@.len() implies edge(#[trigger] ts@[k], n) by {
+            assert(ts@.contains(ts@[k]));
+            assert(before.to_multiset().count(ts@[k]) > 0);
+            assert(before.contains(ts@[k]));
+        }
+    }
+    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    while k < ts.len()
+        invariant
+            edges(ts@, n),
+            edges(merged@, n),
+        decreases ts.len() - k,
+    {
+        let (min, max, d) = ts[k];
+        let last = merged.len();
+        let mut joined = false;
+        if last > 0 {
+            let (lmin, lmax, ld) = merged[last - 1];
+            if ld == d && min <= lmax + 1 {
+                merged.set(last - 1, (lmin, lmax.max(max), ld));
+                joined = true;
+            }
+        }
+        if !joined {
+            merged.push((min, max, d));
+        }
+        proof {
+            assert(edge(ts@[k as int], n));
+        }
+        k += 1;
+    }
+    let ghost unsorted = merged@;
+    merged.sort_unstable();
+    proof {
+        assert forall|k: int| 0 <= k < merged@.len() implies edge(#[trigger] merged@[k], n) by {
+            assert(merged@.contains(merged@[k]));
+            assert(unsorted.to_multiset().count(merged@[k]) > 0);
+            assert(unsorted.contains(merged@[k]));
+        }
+        assert forall|k: int, l: int| #![trigger merged@[k], merged@[l]] 0 <= k < l < merged@.len()
+            implies merged@[k].0 <= merged@[l].0 by {
+            assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
+        }
+    }
+    merged
+}
+
+/// `finish_state` for transitions already `deterministic`: touching ranges
+/// to the same state merged, nothing sorted. They stay deterministic, and a
+/// tiling stays one.
+fn merge_runs(ts: &[Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
+    requires
+        raw_det(ts@, n),
+    ensures
+        merged_det(ts@, r@, n),
+{
+    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    while k < ts.len()
+        invariant
+            edges(ts@, n),
+            deterministic(ts@),
+            k <= ts.len(),
+            edges(merged@, n),
+            deterministic(merged@),
+            (merged.len() > 0) == (k > 0),
+            k > 0 ==> merged@[merged.len() - 1].1 == ts@[k - 1].1,
+            k > 0 ==> merged@[0].0 == ts@[0].0,
+            tiles(ts@) ==> forall|j: int| #![trigger merged@[j]] 0 <= j && j + 1 < merged.len()
+                ==> merged@[j + 1].0 == merged@[j].1 + 1,
+        decreases ts.len() - k,
+    {
+        let (min, max, d) = ts[k];
+        proof {
+            assert(edge(ts@[k as int], n));
+            if k > 0 {
+                assert(ts@[k - 1].1 < ts@[k as int].0);
+            }
+        }
+        let last = merged.len();
+        let mut joined = false;
+        if last > 0 {
+            let (lmin, lmax, ld) = merged[last - 1];
+            if ld == d && min <= lmax + 1 {
+                merged.set(last - 1, (lmin, lmax.max(max), ld));
+                joined = true;
+            }
+        }
+        if !joined {
+            merged.push((min, max, d));
+            proof {
+                if tiles(ts@) && k > 0 {
+                    assert(ts@[k as int].0 == ts@[k - 1].1 + 1);
+                }
+            };
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|j: int| 0 <= j < merged@.len() implies (#[trigger] merged@[j]).0
+            <= merged@[j].1 by {
+            assert(edge(merged@[j], n));
+        }
+        lemma_det_by_start(merged@);
+        if tiles(ts@) {
+            assert(merged@[merged.len() - 1].1 == MAX_CODE_POINT);
+        }
+    }
+    merged
+}
+
+/// A hash table, read as the map it is. Trusted (docs/internal/proofs.md):
+/// `std::collections::HashMap` finds what was stored under an equal key,
+/// and `len` is its number of keys.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(K)]
+#[verifier::reject_recursive_types(V)]
+struct Table<K, V> {
+    map: std::collections::HashMap<K, V>,
+}
+
+/// What a [`Table`] holds.
+uninterp spec fn table_view<K, V>(t: &Table<K, V>) -> Map<K, V>;
+
+impl<K, V> View for Table<K, V> {
+    type V = Map<K, V>;
+
+    closed spec fn view(&self) -> Map<K, V> {
+        table_view(self)
+    }
+}
+
+impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
+    /// An empty table.
+    #[verifier::external_body]
+    fn new() -> (r: Self)
+        ensures
+            r@ == Map::<K, V>::empty(),
+    {
+        Table { map: std::collections::HashMap::new() }
+    }
+
+    /// How many keys the table holds.
+    #[verifier::external_body]
+    fn len(&self) -> (r: usize)
+        ensures
+            r == self@.len(),
+    {
+        self.map.len()
+    }
+
+    /// The value stored under `k`, if any.
+    #[verifier::external_body]
+    fn get(&self, k: &K) -> (r: Option<V>)
+        ensures
+            r == if self@.contains_key(*k) {
+                Some(self@[*k])
+            } else {
+                None::<V>
+            },
+    {
+        self.map.get(k).copied()
+    }
+
+    /// Store `v` under `k`.
+    #[verifier::external_body]
+    fn insert(&mut self, k: K, v: V)
+        ensures
+            final(self)@ == old(self)@.insert(k, v),
+    {
+        self.map.insert(k, v);
+    }
+
+    /// The value stored under `k`, or else `v`, stored under `k`: one
+    /// look-up (the entry API).
+    #[verifier::external_body]
+    fn intern(&mut self, k: K, v: V) -> (r: V)
+        ensures
+            old(self)@.contains_key(k) ==> r == old(self)@[k] && final(self)@ == old(self)@,
+            !old(self)@.contains_key(k) ==> r == v && final(self)@ == old(self)@.insert(k, v),
+    {
+        *self.map.entry(k).or_insert(v)
+    }
+}
+
+impl Table<Vec<usize>, usize> {
+    /// The value stored under the set `k`, if any: a look-up by slice,
+    /// which allocates no key.
+    #[verifier::external_body]
+    fn get_set(&self, k: &[usize]) -> (r: Option<usize>)
+        ensures
+            r matches Some(q) ==> exists|key: Vec<usize>|
+                #[trigger] self@.contains_key(key) && self@[key] == q,
+    {
+        self.map.get(k).copied()
+    }
+}
+
+/// `v` is strictly increasing.
+spec fn ascending(v: Seq<usize>) -> bool {
+    forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() ==> v[j] < v[k]
+}
+
+/// `slice::binary_search` on a strictly increasing `v`: `Ok` where `x` is,
+/// or `Err` where it would go (the one index each gives).
+fn search(v: &[usize], x: usize) -> (r: Result<usize, usize>)
+    requires
+        ascending(v@),
+    ensures
+        r matches Ok(i) ==> i < v.len() && v@[i as int] == x,
+        r matches Err(i) ==> i <= v.len() && (forall|j: int| 0 <= j < i ==> #[trigger] v@[j] < x)
+            && (forall|j: int| i <= j < v.len() ==> #[trigger] v@[j] > x),
+{
+    let mut lo = 0;
+    let mut hi = v.len();
+    while lo < hi
+        invariant
+            hi <= v.len(),
+            lo <= hi,
+            ascending(v@),
+            forall|j: int| 0 <= j < lo ==> #[trigger] v@[j] < x,
+            forall|j: int| hi <= j < v.len() ==> #[trigger] v@[j] > x,
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        match v[mid].cmp(&x) {
+            std::cmp::Ordering::Less => {
+                proof {
+                    assert forall|j: int| 0 <= j < mid + 1 implies #[trigger] v@[j] < x by {
+                        if j < mid {
+                            assert(v@[j] < v@[mid as int]);
+                        }
+                    }
+                }
+                lo = mid + 1;
+            },
+            std::cmp::Ordering::Greater => {
+                proof {
+                    assert forall|j: int| mid <= j < v.len() implies #[trigger] v@[j] > x by {
+                        if j > mid {
+                            assert(v@[mid as int] < v@[j]);
+                        }
+                    }
+                }
+                hi = mid;
+            },
+            std::cmp::Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// `i` splits `c` at `s`: every element before it is below `s`, none from
+/// it on.
+spec fn splits(c: Seq<usize>, s: int, i: int) -> bool {
+    &&& 0 <= i <= c.len()
+    &&& forall|j: int| 0 <= j < i ==> #[trigger] c[j] < s
+    &&& forall|j: int| i <= j < c.len() ==> #[trigger] c[j] >= s
+}
+
+/// Where `s` splits `c`.
+spec fn below(c: Seq<usize>, s: int) -> int {
+    choose|i: int| splits(c, s, i)
+}
+
+/// A split is unique.
+proof fn lemma_below(c: Seq<usize>, s: int, i: int)
+    requires
+        splits(c, s, i),
+    ensures
+        below(c, s) == i,
+{
+    let k = below(c, s);
+    assert(splits(c, s, k));
+    if k < i {
+        assert(c[k] < s);
+    } else if k > i {
+        assert(c[i] < s);
+    }
+}
+
+/// Lucene's renumbering in `mergeAcceptStatesWithNoTransition`: the states
+/// of `c` become its first, the rest close up.
+spec fn remap_spec(c: Seq<usize>, s: int) -> int {
+    let i = below(c, s);
+    if i < c.len() && c[i] == s {
+        c[0] as int
+    } else if i <= 1 {
+        s
+    } else {
+        s - (i - 1)
+    }
+}
+
+/// `c` is strictly increasing, each element at least its index.
+spec fn merge_set(c: Seq<usize>) -> bool {
+    &&& c.len() > 0
+    &&& ascending(c)
+    &&& forall|j: int| 0 <= j < c.len() ==> j <= #[trigger] c[j]
+}
+
+/// `remap_spec`, by binary search.
+fn remap(c: &[usize], s: usize) -> (r: usize)
+    requires
+        merge_set(c@),
+    ensures
+        r as int == remap_spec(c@, s as int),
+        r <= s,
+{
+    match search(c, s) {
+        Ok(_i) => {
+            proof {
+                let i = _i;
+                assert forall|j: int| 0 <= j < i implies #[trigger] c@[j] < s by {
+                    assert(c@[j] < c@[i as int]);
+                }
+                assert forall|j: int| i <= j < c.len() implies #[trigger] c@[j] >= s by {
+                    if j > i {
+                        assert(c@[i as int] < c@[j]);
+                    }
+                }
+                lemma_below(c@, s as int, i as int);
+                if i > 0 {
+                    assert(c@[0] < c@[i as int]);
+                }
+            }
+            c[0]
+        },
+        Err(i) => {
+            proof {
+                lemma_below(c@, s as int, i as int);
+            }
+            if i <= 1 {
+                s
+            } else {
+                proof {
+                    assert(c@[i - 1] < s);
+                    assert(i - 1 <= c@[i - 1]);
+                }
+                s - (i - 1)
+            }
+        },
+    }
+}
+
+fn make_empty() -> (r: Automaton)
+    ensures
+        r.accept.len() == 0,
+{
+    Automaton::empty()
+}
+
+/// The automaton of the empty string: one accepting state.
+fn make_empty_string(work: &mut u64) -> (r: Automaton)
+    ensures
+        r.accept.len() == 1,
+{
+    spend(work, 1);
+    let mut accept: Vec<bool> = Vec::new();
+    let mut trans: Vec<Vec<Edge>> = Vec::new();
+    accept.push(true);
+    trans.push(Vec::new());
+    proof {
+        assert(edges(trans[0]@, 1));
+    }
+    Automaton { accept, trans }
+}
+
+/// One character of `ranges`; no verdict on a range the parser never
+/// makes (empty, or past the last code point).
+fn make_class(ranges: &[(u32, u32)], work: &mut u64) -> Built {
+    if ranges.is_empty() {
+        return Ok(make_empty());
+    }
+    let mut b = Builder::new();
+    let s1 = b.create_state(work);
+    let s2 = b.create_state(work);
+    b.set_accept(s2, true);
+    let mut k = 0;
+    while k < ranges.len()
+        invariant
+            b.ok(),
+            b.accept.len() == 2,
+            s1 == 0,
+            s2 == 1,
+        decreases ranges.len() - k,
+    {
+        let (min, max) = ranges[k];
+        if min > max || max > MAX_CODE_POINT {
+            return Err(Build::Unknown);
+        }
+        b.add(s1, s2, min, max, work);
+        k += 1;
+    }
+    Ok(b.finish(work))
+}
+
+/// The string `s`; no verdict past `MAX_STATES` characters (the guard's
+/// verdict on it) or on a value past the last code point.
+fn make_string(s: &[u32], work: &mut u64) -> Built {
+    if s.len() >= MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let mut b = Builder::new();
+    let mut last = b.create_state(work);
+    let mut k = 0;
+    while k < s.len()
+        invariant
+            b.ok(),
+            b.accept.len() == k + 1,
+            last == k,
+            s.len() < MAX_STATES,
+        decreases s.len() - k,
+    {
+        let c = s[k];
+        if c > MAX_CODE_POINT {
+            return Err(Build::Unknown);
+        }
+        let next = b.create_state(work);
+        b.add(last, next, c, c, work);
+        last = next;
+        k += 1;
+    }
+    b.set_accept(last, true);
+    Ok(b.finish(work))
+}
+
+/// Every string: one accepting state with a loop on every code point.
+fn make_any_string(work: &mut u64) -> Automaton {
+    let mut b = Builder::new();
+    let s = b.create_state(work);
+    b.set_accept(s, true);
+    b.add(s, s, MIN_CODE_POINT, MAX_CODE_POINT, work);
+    b.finish(work)
+}
+
+/// The states the initial state reaches.
+fn reachable_from_initial(a: &Automaton) -> (live: Vec<bool>)
+    ensures
+        live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut live: Vec<bool> = vec![false; n];
+    if n == 0 {
+        return live;
+    }
+    let mut stack: Vec<usize> = Vec::with_capacity(1);
+    stack.push(0);
+    live.set(0, true);
+    while let Some(s) = stack.pop()
+        invariant
+            live.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - trues(live@), stack.len(),
+    {
+        let ghost t0 = trues(live@);
+        let ghost st0 = stack.len();
+        let ts = &a.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                live.len() == n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                stack.len() >= st0,
+                trues(live@) >= t0 + (stack.len() - st0),
+                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+            decreases ts.len() - k,
+        {
+            let d = ts[k].2;
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            if !live[d] {
+                proof {
+                    lemma_trues_set(live@, d as int);
+                }
+                live.set(d, true);
+                stack.push(d);
+            }
+            k += 1;
+        }
+        proof {
+            lemma_trues_bound(live@);
+        };
+    }
+    live
+}
+
+/// The states that reach an accepting state.
+#[expect(
+    clippy::too_many_lines,
+    reason = "three loops: the reverse edges, the accepting states, the walk back"
+)]
+fn reaching_accept(a: &Automaton) -> (live: Vec<bool>)
+    ensures
+        live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut rev: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut s = 0;
+    while s < n
+        invariant
+            rev.len() == s,
+            s <= n,
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+        decreases n - s,
+    {
+        rev.push(Vec::new());
+        s += 1;
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            rev.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+        decreases n - s,
+    {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                rev.len() == n,
+                s < n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                    #[trigger] rev[d]@[j] < n,
+            decreases ts.len() - k,
+        {
+            let d = ts[k].2;
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            let ghost before = rev@;
+            rev[d].push(s);
+            proof {
+                assert forall|e: int, j: int| 0 <= e < rev.len() && 0 <= j < rev[e]@.len() implies
+                    #[trigger] rev[e]@[j] < n by {
+                    if e != d {
+                        assert(rev[e]@ == before[e]@);
+                    } else if j < before[e]@.len() {
+                        assert(rev[e]@[j] == before[e]@[j]);
+                    }
+                }
+            }
+            k += 1;
+        }
+        s += 1;
+    }
+    let mut live = a.accept.clone();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.accept.len(),
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - s,
+    {
+        if a.accept[s] {
+            stack.push(s);
+        }
+        s += 1;
+    }
+    while let Some(s) = stack.pop()
+        invariant
+            live.len() == n,
+            rev.len() == n,
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - trues(live@), stack.len(),
+    {
+        let ghost t0 = trues(live@);
+        let ghost st0 = stack.len();
+        let ps = &rev[s];
+        let mut k = 0;
+        while k < ps.len()
+            invariant
+                live.len() == n,
+                ps@ == rev[s as int]@,
+                s < n,
+                rev.len() == n,
+                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                    #[trigger] rev[d]@[j] < n,
+                stack.len() >= st0,
+                trues(live@) >= t0 + (stack.len() - st0),
+                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+            decreases ps.len() - k,
+        {
+            let p = ps[k];
+            proof {
+                assert(rev[s as int]@[k as int] < n);
+            }
+            if !live[p] {
+                proof {
+                    lemma_trues_set(live@, p as int);
+                }
+                live.set(p, true);
+                stack.push(p);
+            }
+            k += 1;
+        }
+        proof {
+            lemma_trues_bound(live@);
+        };
+    }
+    live
+}
+
+/// `a` without the states the initial state does not reach or that reach
+/// no accepting state.
+fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
+    proof {
+        use_type_invariant(&a);
+    }
+    let from = reachable_from_initial(&a);
+    let to = reaching_accept(&a);
+    let n = a.len();
+    let mut live: Vec<bool> = Vec::with_capacity(n);
+    let mut all = true;
+    let mut s = 0;
+    while s < n
+        invariant
+            live.len() == s,
+            s <= n,
+            from.len() == n,
+            to.len() == n,
+        decreases n - s,
+    {
+        let l = from[s] && to[s];
+        live.push(l);
+        if !l {
+            all = false;
+        }
+        s += 1;
+    }
+    if all {
+        return a;
+    }
+    let mut map: Vec<usize> = vec![usize::MAX; n];
+    let mut out = Builder::new();
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            map.len() == n,
+            live.len() == n,
+            n == a.accept.len(),
+            s <= n,
+            forall|t: int| 0 <= t < s && live[t] ==> #[trigger] map[t] < out.accept.len(),
+        decreases n - s,
+    {
+        if live[s] {
+            let t = out.create_state(work);
+            map.set(s, t);
+            out.set_accept(t, a.accept[s]);
+        }
+        s += 1;
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            map.len() == n,
+            live.len() == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
+        decreases n - s,
+    {
+        if live[s] {
+            let ts = &a.trans[s];
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    out.ok(),
+                    s < n,
+                    live[s as int],
+                    map.len() == n,
+                    live.len() == n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                    forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
+                decreases ts.len() - k,
+            {
+                let (min, max, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                if live[d] {
+                    out.add(map[s], map[d], min, max, work);
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    out.finish(work)
+}
+
+/// Lucene's `mergeAcceptStatesWithNoTransition`: the accepting states with
+/// no transition become one.
+fn merge_accept_states_with_no_transition(a: Automaton, work: &mut u64) -> Automaton {
+    proof {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    let mut combined: Vec<usize> = Vec::new();
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.accept.len(),
+            n == a.trans.len(),
+            s <= n,
+            combined.len() <= s,
+            ascending(combined@),
+            forall|j: int| 0 <= j < combined.len() ==> j <= #[trigger] combined@[j] < s,
+        decreases n - s,
+    {
+        if a.accept[s] && a.trans[s].is_empty() {
+            combined.push(s);
+            proof {
+                assert forall|j: int, k: int| #![trigger combined@[j], combined@[k]]
+                    0 <= j < k < combined.len() implies combined@[j] < combined@[k] by {
+                    if k == combined.len() - 1 {
+                        assert(combined@[j] < s);
+                    }
+                }
+            };
+        }
+        s += 1;
+    }
+    if combined.len() <= 1 {
+        return a;
+    }
+    let mut out = Builder::new();
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            merge_set(combined@),
+            n == a.accept.len(),
+            s <= n,
+            forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
+        decreases n - s,
+    {
+        let r = remap(&combined, s);
+        while out.len() <= r
+            invariant
+                out.ok(),
+                forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) <
+                    out.accept.len(),
+            decreases r + 1 - out.accept.len(),
+        {
+            out.create_state(work);
+        }
+        if a.accept[s] {
+            out.set_accept(r, true);
+        }
+        s += 1;
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            merge_set(combined@),
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
+        decreases n - s,
+    {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                out.ok(),
+                s < n,
+                merge_set(combined@),
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) <
+                    out.accept.len(),
+            decreases ts.len() - k,
+        {
+            let (min, max, d) = ts[k];
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            let from = remap(&combined, s);
+            let to = remap(&combined, d);
+            out.add(from, to, min, max, work);
+            k += 1;
+        }
+        s += 1;
+    }
+    out.finish(work)
+}
+
+fn is_empty_language(a: &Automaton) -> bool {
+    proof {
+        use_type_invariant(a);
+    }
+    let from = reachable_from_initial(a);
+    let n = a.len();
+    let mut s = 0;
+    while s < n
+        invariant
+            from.len() == n,
+            n == a.accept.len(),
+        decreases n - s,
+    {
+        if from[s] && a.accept[s] {
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// The initial state accepts and loops on every code point, alone.
+fn is_total(a: &Automaton) -> bool {
+    proof {
+        use_type_invariant(a);
+    }
+    if a.len() == 0 || !a.accept[0] || a.trans[0].len() != 1 {
+        return false;
+    }
+    let (min, max, d) = a.trans[0][0];
+    min == MIN_CODE_POINT && max == MAX_CODE_POINT && d == 0
+}
+
+/// Lucene's `getSingleton`: the automaton accepts exactly one string.
+fn is_singleton(a: &Automaton) -> bool {
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return false;
+    }
+    let mut visited: Vec<bool> = vec![false; n];
+    let mut s = 0;
+    loop
+        invariant
+            visited.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            s < n,
+            !visited[s as int],
+        decreases n - trues(visited@),
+    {
+        proof {
+            lemma_trues_set(visited@, s as int);
+            lemma_trues_bound(visited@.update(s as int, true));
+        }
+        visited.set(s, true);
+        if !a.accept[s] {
+            let ts = &a.trans[s];
+            if ts.len() == 1 {
+                let (min, max, d) = ts[0];
+                proof {
+                    assert(edge(ts@[0], n as int));
+                }
+                if min == max && !visited[d] {
+                    s = d;
+                    continue;
+                }
+            }
+        } else if a.trans[s].is_empty() {
+            return true;
+        }
+        return false;
+    }
+}
+
+/// Lucene 9's recursion limit in `isFinite`.
+const MAX_RECURSION_LEVEL: usize = 1000;
+
+/// `stack`'s entries: states on the path, none visited, each at most its
+/// transitions in, all distinct.
+spec fn walk(a: &Automaton, stack: Seq<(usize, usize)>, path: Seq<bool>, visited: Seq<bool>) ->
+    bool {
+    &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).0 < a.trans.len()
+    &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).1 <= a.trans[stack[j].0 as
+        int].len()
+    &&& forall|j: int| 0 <= j < stack.len() ==> path[(#[trigger] stack[j]).0 as int]
+    &&& forall|j: int| 0 <= j < stack.len() ==> !visited[(#[trigger] stack[j]).0 as int]
+    &&& forall|j: int, k: int| #![trigger stack[j], stack[k]] 0 <= j < k < stack.len() ==>
+        stack[j].0 != stack[k].0
+}
+
+/// What is left of the top state's transitions.
+spec fn left(a: &Automaton, stack: Seq<(usize, usize)>) -> int {
+    if stack.len() > 0 {
+        a.trans[stack.last().0 as int].len() - stack.last().1
+    } else {
+        0
+    }
+}
+
+/// Lucene 9's recursive `isFinite` walks transitions depth first, in label
+/// order, and throws past 1000 levels unless it finds a cycle first.
+fn finite_check_overflows(a: &Automaton) -> bool {
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return false;
+    }
+    let mut path: Vec<bool> = vec![false; n];
+    let mut visited: Vec<bool> = vec![false; n];
+    // (state, next transition index); the level is the stack depth - 1.
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(1);
+    stack.push((0, 0));
+    path.set(0, true);
+    loop
+        invariant
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            path.len() == n,
+            visited.len() == n,
+            walk(a, stack@, path@, visited@),
+        decreases n - trues(visited@), n - trues(path@), left(a, stack@),
+    {
+        if stack.is_empty() {
+            break;
+        }
+        let top = stack.len() - 1;
+        let (state, next) = stack[top];
+        proof {
+            lemma_trues_bound(visited@);
+            lemma_trues_bound(path@);
+        }
+        if next < a.trans[state].len() {
+            let d = a.trans[state][next].2;
+            proof {
+                assert(edge(a.trans[state as int]@[next as int], n as int));
+            }
+            stack.set(top, (state, next + 1));
+            if path[d] {
+                return false;  // a cycle: infinite, no overflow
+            }
+            if !visited[d] {
+                if stack.len() > MAX_RECURSION_LEVEL {
+                    return true;
+                }
+                proof {
+                    lemma_trues_set(path@, d as int);
+                }
+                path.set(d, true);
+                stack.push((d, 0));
+                proof {
+                    lemma_trues_bound(path@);
+                    let st = stack@;
+                    assert forall|j: int, k: int| #![trigger st[j], st[k]] 0 <= j < k < st.len()
+                        implies st[j].0 != st[k].0 by {
+                        if k == st.len() - 1 {
+                            assert(path[st[j].0 as int]);
+                        }
+                    }
+                };
+            }
+        } else {
+            proof {
+                lemma_trues_set(visited@, state as int);
+            }
+            path.set(state, false);
+            visited.set(state, true);
+            let ghost before = stack@;
+            stack.pop();
+            proof {
+                lemma_trues_bound(visited@);
+                let st = stack@;
+                assert forall|j: int| 0 <= j < st.len() implies path[(#[trigger] st[j]).0 as int]
+                    by {
+                    assert(before[j] == st[j]);
+                    assert(st[j].0 != state);
+                }
+            };
+        }
+    }
+    false
+}
+
+
+/// How many states `list[..k]` has together.
+spec fn states(list: Seq<Automaton>, k: int) -> int
+    decreases k,
+{
+    if k <= 0 {
+        0
+    } else {
+        states(list, k - 1) + list[k - 1].accept.len()
+    }
+}
+
+/// `states` grows with `k`.
+proof fn lemma_states_mono(list: Seq<Automaton>, j: int, k: int)
+    requires
+        0 <= j <= k,
+    ensures
+        states(list, j) <= states(list, k),
+    decreases k - j,
+{
+    if j < k {
+        lemma_states_mono(list, j, k - 1);
+    }
+}
+
+/// How many states `list` has together, or `None` past `MAX_STATES`.
+fn total_states(list: &[Automaton]) -> (r: Option<usize>)
+    ensures
+        r matches Some(t) ==> t == states(list@, list@.len() as int) && t <= MAX_STATES,
+{
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list.len(),
+            total == states(list@, i as int),
+            total <= MAX_STATES,
+        decreases list.len() - i,
+    {
+        let n = list[i].len();
+        if n > MAX_STATES - total {
+            return None;
+        }
+        total += n;
+        i += 1;
+    }
+    Some(total)
+}
+
+/// Lucene's `concatenate` on `result`, which holds `list`'s states one
+/// after another: each automaton's transitions, and from each accepting
+/// state those of the next automata's initial states, through every one
+/// that accepts the empty string. False when the work is over budget.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene's `concatenate` loops, each with the invariants that keep its offsets in range"
+)]
+fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> (ok: bool)
+    requires
+        old(result).ok(),
+        old(result).accept.len() == states(list@, list@.len() as int),
+        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list@[j]).accept.len() > 0,
+    ensures
+        final(result).ok(),
+        final(result).accept.len() == old(result).accept.len(),
+{
+    let m = list.len();
+    let ghost total = result.accept.len();
+    let mut offset: usize = 0;
+    let mut i = 0;
+    while i < m
+        invariant
+            result.ok(),
+            result.accept.len() == total,
+            total == old(result).accept.len(),
+            total == states(list@, m as int),
+            m == list.len(),
+            i <= m,
+            offset == states(list@, i as int),
+            forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    {
+        if over_budget(*work) {
+            return false;
+        }
+        let a: &Automaton = &list[i];
+        proof {
+            use_type_invariant(a);
+            lemma_states_mono(list@, i + 1, m as int);
+        }
+        let n = a.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                result.ok(),
+                result.accept.len() == total,
+                total == states(list@, m as int),
+                m == list.len(),
+                i < m,
+                *a == list@[i as int],
+                n == a.accept.len(),
+                n == a.trans.len(),
+                well_formed(a.accept@, a.trans@),
+                offset + n == states(list@, i + 1),
+                states(list@, i + 1) <= total,
+                forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+            decreases n - s,
+        {
+            let ts = &a.trans[s];
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    result.ok(),
+                    result.accept.len() == total,
+                    s < n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                    offset + n <= total,
+                decreases ts.len() - k,
+            {
+                let (min, max, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                result.add(offset + s, offset + d, min, max, work);
+                k += 1;
+            }
+            if a.accept[s] {
+                let mut upto = i + 1;
+                let mut follow_offset = offset;
+                loop
+                    invariant
+                        result.ok(),
+                        result.accept.len() == total,
+                        total == states(list@, m as int),
+                        m == list.len(),
+                        i < upto <= m,
+                        s < n,
+                        offset + n <= total,
+                        follow_offset + n == states(list@, upto as int),
+                        forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+                    decreases m - upto,
+                {
+                    if upto >= m {
+                        result.set_accept(offset + s, true);
+                        break;
+                    }
+                    let f: &Automaton = &list[upto];
+                    proof {
+                        use_type_invariant(f);
+                        lemma_states_mono(list@, upto + 1, m as int);
+                        assert(f.accept.len() > 0);
+                    }
+                    let fs = &f.trans[0];
+                    let mut k = 0;
+                    while k < fs.len()
+                        invariant
+                            result.ok(),
+                            result.accept.len() == total,
+                            s < n,
+                            offset + n <= total,
+                            fs@ == f.trans[0]@,
+                            edges(fs@, f.accept.len() as int),
+                            follow_offset + n + f.accept.len() <= total,
+                        decreases fs.len() - k,
+                    {
+                        let (min, max, d) = fs[k];
+                        proof {
+                            assert(edge(fs@[k as int], f.accept.len() as int));
+                        }
+                        result.add(offset + s, follow_offset + n + d, min, max, work);
+                        k += 1;
+                    }
+                    if f.accept[0] {
+                        follow_offset += f.len();
+                        upto += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            s += 1;
         }
         offset += n;
+        i += 1;
+    }
+    true
+}
+
+/// Lucene 10's `concatenate`.
+fn concatenate(list: &[Automaton], work: &mut u64) -> Built {
+    let m = list.len();
+    let mut i = 0;
+    while i < m
+        invariant
+            m == list.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    {
+        if list[i].len() == 0 {
+            return Ok(make_empty());
+        }
+        i += 1;
+    }
+    let Some(total) = total_states(list) else {
+        return Err(Build::Unknown);
+    };
+    let mut result = Builder::new();
+    let mut s = 0;
+    while s < total
+        invariant
+            result.ok(),
+            result.accept.len() == s,
+            s <= total,
+        decreases total - s,
+    {
+        result.create_state(work);
+        s += 1;
+    }
+    if !link(list, &mut result, work) {
+        return Err(Build::Unknown);
     }
     if result.len() == 0 {
-        result.create_state();
+        result.create_state(work);
     }
-    Ok(remove_dead_states(result.finish()))
+    Ok(remove_dead_states(result.finish(work), work))
 }
 
-fn union(list: &[Automaton]) -> Built {
-    let mut result = Automaton::default();
-    result.create_state();
-    for a in list {
-        result.copy_from(a);
+/// Lucene 9's `concatenate`: an empty operand ends it with the states made
+/// so far, and dead states stay.
+fn concatenate_9(list: &[Automaton], work: &mut u64) -> Built {
+    if total_states(list).is_none() {
+        return Err(Build::Unknown);
     }
-    let mut offset = 1;
-    for a in list {
-        if a.len() == 0 {
-            continue;
+    let m = list.len();
+    let mut result = Builder::new();
+    let mut i = 0;
+    while i < m
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == states(list@, i as int),
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    {
+        let n = list[i].len();
+        if n == 0 {
+            return Ok(result.finish(work));
         }
-        result.add_epsilon(0, offset);
-        offset += a.len();
+        let mut s = 0;
+        while s < n
+            invariant
+                result.ok(),
+                result.accept.len() == states(list@, i as int) + s,
+                s <= n,
+            decreases n - s,
+        {
+            result.create_state(work);
+            s += 1;
+        }
+        i += 1;
     }
-    let result = result.guard()?.finish();
-    Ok(merge_accept_states_with_no_transition(remove_dead_states(
-        result,
-    )))
+    if !link(list, &mut result, work) {
+        return Err(Build::Unknown);
+    }
+    if result.len() == 0 {
+        result.create_state(work);
+    }
+    Ok(result.finish(work))
 }
 
-fn optional(a: Automaton) -> Automaton {
+/// Lucene's `union` before it is finished: a new initial state with each
+/// operand's initial transitions.
+fn union_nfa(list: &[Automaton], work: &mut u64) -> (r: Builder)
+    ensures
+        r.ok(),
+{
+    let mut result = Builder::new();
+    result.create_state(work);
+    let m = list.len();
+    let mut i = 0;
+    while i < m
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == 1 + states(list@, i as int),
+        decreases m - i,
+    {
+        result.copy_from(&list[i], work);
+        i += 1;
+    }
+    let mut offset: usize = 1;
+    let mut i = 0;
+    proof {
+        lemma_states_mono(list@, 0, m as int);
+    }
+    while i < m
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == 1 + states(list@, m as int),
+            states(list@, m as int) >= 0,
+            offset == 1 + states(list@, i as int),
+        decreases m - i,
+    {
+        let n = list[i].len();
+        if n != 0 {
+            result.add_epsilon(0, offset, work);
+            proof {
+                lemma_states_mono(list@, i + 1, m as int);
+            }
+            offset += n;
+        }
+        i += 1;
+    }
+    result
+}
+
+/// Lucene 10's `union`.
+fn union(list: &[Automaton], work: &mut u64) -> Built {
+    let result = union_nfa(list, work).guard(*work)?.finish(work);
+    Ok(merge_accept_states_with_no_transition(remove_dead_states(result, work), work))
+}
+
+/// Lucene 9's `union`.
+fn union_9(list: &[Automaton], work: &mut u64) -> Built {
+    let result = union_nfa(list, work).guard(*work)?.finish(work);
+    Ok(remove_dead_states(result, work))
+}
+
+/// Some transition of `a` goes to its initial state.
+fn to_initial(a: &Automaton) -> bool {
+    let n = a.trans.len();
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.trans.len(),
+        decreases n - s,
+    {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            decreases ts.len() - k,
+        {
+            if ts[k].2 == 0 {
+                return true;
+            }
+            k += 1;
+        }
+        s += 1;
+    }
+    false
+}
+
+/// Lucene 10's `optional`.
+fn optional(a: Automaton, work: &mut u64) -> Automaton {
+    proof {
+        use_type_invariant(&a);
+    }
     if a.len() > 0 && a.accept[0] {
         return a;
     }
-    let to_initial = a.trans.iter().flatten().any(|&(_, _, d)| d == 0);
-    if !to_initial {
+    if !to_initial(&a) {
         let mut result = a;
         if result.len() == 0 {
-            result.create_state();
+            result = result.with_state(work);
         }
-        result.accept[0] = true;
-        return result;
+        proof {
+            use_type_invariant(&result);
+        }
+        return result.with_accept(0, true);
     }
-    let mut result = Automaton::default();
-    result.create_state();
-    result.accept[0] = true;
-    result.copy_from(&a);
-    result.add_epsilon(0, 1);
-    result.finish()
+    let mut result = Builder::new();
+    result.create_state(work);
+    result.set_accept(0, true);
+    result.copy_from(&a, work);
+    result.add_epsilon(0, 1, work);
+    result.finish(work)
 }
 
-fn repeat_star(a: Automaton) -> Automaton {
-    if a.len() == 0 {
+/// Lucene 9's `optional`.
+fn optional_9(a: Automaton, work: &mut u64) -> Automaton {
+    let mut result = Builder::new();
+    result.create_state(work);
+    result.set_accept(0, true);
+    if a.len() > 0 {
+        result.copy_from(&a, work);
+        result.add_epsilon(0, 1, work);
+    }
+    result.finish(work)
+}
+
+/// How many states accept.
+fn accepting(a: &Automaton) -> usize {
+    let n = a.accept.len();
+    let mut count = 0usize;
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.accept.len(),
+            count <= s,
+            s <= n,
+        decreases n - s,
+    {
+        if a.accept[s] {
+            count += 1;
+        }
+        s += 1;
+    }
+    count
+}
+
+/// Lucene 10's `repeat` (`*`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene's `repeat` loops, each with the invariants that keep its state map in range"
+)]
+fn repeat_star(a: Automaton, work: &mut u64) -> Automaton {
+    proof {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    if n == 0 {
         return a;
     }
-    if a.accept[0] && a.accept.iter().filter(|x| **x).count() == 1 {
+    if a.accept[0] && accepting(&a) == 1 {
         return a;
     }
-    let mut b = Automaton::default();
-    b.create_state();
-    b.accept[0] = true;
-    let mut map = vec![0usize; a.len()];
-    for s in 0..a.len() {
+    let mut b = Builder::new();
+    b.create_state(work);
+    b.set_accept(0, true);
+    let mut map: Vec<usize> = vec![0usize; n];
+    let mut s = 0;
+    while s < n
+        invariant
+            b.ok(),
+            b.accept.len() >= 1,
+            map.len() == n,
+            n == a.accept.len(),
+            n == a.trans.len(),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < b.accept.len(),
+        decreases n - s,
+    {
         if !a.accept[s] {
-            map[s] = b.create_state();
+            let t = b.create_state(work);
+            map.set(s, t);
         } else if a.trans[s].is_empty() {
-            map[s] = 0;
+            map.set(s, 0);
         } else {
-            map[s] = b.create_state();
-            b.accept[map[s]] = true;
+            let t = b.create_state(work);
+            map.set(s, t);
+            b.set_accept(t, true);
         }
+        s += 1;
     }
-    for s in 0..a.len() {
-        for &(min, max, d) in &a.trans[s] {
-            b.add(map[s], map[d], min, max);
+    let ghost size = b.accept.len();
+    let mut s = 0;
+    while s < n
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            map.len() == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases n - s,
+    {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                b.ok(),
+                b.accept.len() == size,
+                s < n,
+                map.len() == n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+            decreases ts.len() - k,
+        {
+            let (min, max, d) = ts[k];
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            b.add(map[s], map[d], min, max, work);
+            k += 1;
         }
+        s += 1;
     }
-    for &(min, max, d) in &a.trans[0] {
-        b.add(0, map[d], min, max);
+    let first = &a.trans[0];
+    proof {
+        assert(edges(first@, n as int));
     }
-    for s in 0..a.len() {
+    let mut k = 0;
+    while k < first.len()
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            size >= 1,
+            map.len() == n,
+            edges(first@, n as int),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases first.len() - k,
+    {
+        let (min, max, d) = first[k];
+        proof {
+            assert(edge(first@[k as int], n as int));
+        }
+        b.add(0, map[d], min, max, work);
+        k += 1;
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            map.len() == n,
+            n == a.accept.len(),
+            edges(first@, n as int),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases n - s,
+    {
         if a.accept[s] && map[s] != 0 {
-            for &(min, max, d) in &a.trans[0] {
-                b.add(map[s], map[d], min, max);
+            let mut k = 0;
+            while k < first.len()
+                invariant
+                    b.ok(),
+                    b.accept.len() == size,
+                    s < n,
+                    map.len() == n,
+                    edges(first@, n as int),
+                    forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+                decreases first.len() - k,
+            {
+                let (min, max, d) = first[k];
+                proof {
+                    assert(edge(first@[k as int], n as int));
+                }
+                b.add(map[s], map[d], min, max, work);
+                k += 1;
             }
         }
+        s += 1;
     }
-    remove_dead_states(b.finish())
+    remove_dead_states(b.finish(work), work)
 }
 
-fn repeat_min(a: Automaton, count: u32) -> Built {
-    if count == 0 {
-        return Ok(repeat_star(a));
+/// Lucene 9's `repeat` (`*`).
+fn repeat_star_9(a: Automaton, work: &mut u64) -> Automaton {
+    proof {
+        use_type_invariant(&a);
     }
-    if (count as usize).saturating_mul(a.len().max(1)) > MAX_STATES {
+    let n = a.len();
+    if n == 0 {
+        return a;
+    }
+    let mut b = Builder::new();
+    b.create_state(work);
+    b.set_accept(0, true);
+    b.copy_from(&a, work);
+    let first = &a.trans[0];
+    proof {
+        assert(edges(first@, n as int));
+    }
+    let mut k = 0;
+    while k < first.len()
+        invariant
+            b.ok(),
+            b.accept.len() == n + 1,
+            edges(first@, n as int),
+        decreases first.len() - k,
+    {
+        let (min, max, d) = first[k];
+        proof {
+            assert(edge(first@[k as int], n as int));
+        }
+        b.add(0, d + 1, min, max, work);
+        k += 1;
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            b.ok(),
+            b.accept.len() == n + 1,
+            n == a.accept.len(),
+            edges(first@, n as int),
+        decreases n - s,
+    {
+        if a.accept[s] {
+            let mut k = 0;
+            while k < first.len()
+                invariant
+                    b.ok(),
+                    b.accept.len() == n + 1,
+                    s < n,
+                    edges(first@, n as int),
+                decreases first.len() - k,
+            {
+                let (min, max, d) = first[k];
+                proof {
+                    assert(edge(first@[k as int], n as int));
+                }
+                b.add(s + 1, d + 1, min, max, work);
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    b.finish(work)
+}
+
+/// `count` copies of `a`, the allocations `vec![a.clone(); count]` makes.
+fn copies(a: &Automaton, count: usize) -> (r: Vec<Automaton>)
+    ensures
+        r.len() == count,
+        forall|j: int| 0 <= j < count ==> (#[trigger] r@[j]).accept@ == a.accept@,
+{
+    let mut list: Vec<Automaton> = Vec::with_capacity(count);
+    let mut i = 0;
+    while i < count
+        invariant
+            list.len() == i,
+            i <= count,
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept@ == a.accept@,
+        decreases count - i,
+    {
+        list.push(a.copy());
+        i += 1;
+    }
+    list
+}
+
+/// `a`'s states (at least one) times `count`, saturating.
+fn repeat_size(a: &Automaton, count: u32) -> usize {
+    let n = a.len();
+    let size = if n > 1 {
+        n
+    } else {
+        1
+    };
+    (count as usize).saturating_mul(size)
+}
+
+/// Lucene 10's `repeat(a, count)` (`{count,}`).
+fn repeat_min(a: Automaton, count: u32, work: &mut u64) -> Built {
+    if count == 0 {
+        return Ok(repeat_star(a, work));
+    }
+    if repeat_size(&a, count) > MAX_STATES {
         return Err(Build::Unknown);
     }
-    let mut list = vec![a.clone(); count as usize];
-    list.push(repeat_star(a));
-    concatenate(&list)
+    let mut list = copies(&a, count as usize);
+    list.push(repeat_star(a, work));
+    concatenate(&list, work)
 }
 
-fn repeat_min_max(a: Automaton, min: u32, max: u32) -> Built {
+/// Lucene 9's `repeat(a, count)` (`{count,}`).
+fn repeat_min_9(a: Automaton, count: u32, work: &mut u64) -> Built {
+    if count == 0 {
+        return Ok(repeat_star_9(a, work));
+    }
+    if repeat_size(&a, count) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let mut list = copies(&a, count as usize);
+    list.push(repeat_star_9(a, work));
+    concatenate_9(&list, work)
+}
+
+/// Lucene's `repeat(a, min, max)` after its first `min` copies `b`: each of
+/// the `max - min` more copies of `a` follows the accepting states before
+/// it.
+fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64) -> (r: Builder)
+    ensures
+        r.ok(),
+{
+    proof {
+        use_type_invariant(a);
+        use_type_invariant(b);
+    }
+    let mut prev_accept: Vec<usize> = Vec::new();
+    let mut s = 0;
+    while s < b.accept.len()
+        invariant
+            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                b.accept.len(),
+        decreases b.accept.len() - s,
+    {
+        if b.accept[s] {
+            prev_accept.push(s);
+        }
+        s += 1;
+    }
+    let mut builder = Builder::new();
+    builder.copy_from(b, work);
+    let mut i = min;
+    while i < max
+        invariant
+            builder.ok(),
+            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                builder.accept.len(),
+        decreases max - i,
+    {
+        let n = builder.len();
+        builder.copy_from(a, work);
+        let mut j = 0;
+        while j < prev_accept.len()
+            invariant
+                builder.ok(),
+                builder.accept.len() == n + a.accept.len(),
+                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] < n,
+            decreases prev_accept.len() - j,
+        {
+            builder.add_epsilon(prev_accept[j], n, work);
+            j += 1;
+        }
+        prev_accept = Vec::new();
+        let mut s = 0;
+        while s < a.accept.len()
+            invariant
+                builder.accept.len() == n + a.accept.len(),
+                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                    builder.accept.len(),
+            decreases a.accept.len() - s,
+        {
+            if a.accept[s] {
+                prev_accept.push(s + n);
+            }
+            s += 1;
+        }
+        i += 1;
+    }
+    builder
+}
+
+/// Lucene 10's `repeat(a, min, max)` (`{min,max}`).
+fn repeat_min_max(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
     if min > max {
         return Ok(make_empty());
     }
-    if (max as usize).saturating_mul(a.len().max(1)) > MAX_STATES {
+    if repeat_size(&a, max) > MAX_STATES {
         return Err(Build::Unknown);
     }
-    let b = match min {
-        0 => make_empty_string(),
-        1 => a.clone(),
-        _ => concatenate(&vec![a.clone(); min as usize])?,
+    let b = if min == 0 {
+        make_empty_string(work)
+    } else if min == 1 {
+        a.copy()
+    } else {
+        concatenate(&copies(&a, min as usize), work)?
     };
-    let mut prev_accept: Vec<usize> = (0..b.len()).filter(|&s| b.accept[s]).collect();
-    let mut builder = Automaton::default();
-    builder.copy_from(&b);
-    for _ in min..max {
-        let n = builder.len();
-        builder.copy_from(&a);
-        for &s in &prev_accept {
-            builder.add_epsilon(s, n);
-        }
-        prev_accept = (0..a.len())
-            .filter(|&s| a.accept[s])
-            .map(|s| s + n)
-            .collect();
-    }
-    Ok(remove_dead_states(builder.finish()))
+    let builder = repeat_tail(&a, &b, min, max, work);
+    Ok(remove_dead_states(builder.finish(work), work))
 }
 
-fn totalize(a: &Automaton) -> Automaton {
-    let mut result = Automaton::default();
-    for s in 0..a.len() {
-        result.create_state();
-        result.accept[s] = a.accept[s];
+/// Lucene 9's `repeat(a, min, max)` (`{min,max}`).
+fn repeat_min_max_9(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
+    if min > max {
+        return Ok(make_empty());
     }
-    let dead = result.create_state();
-    result.add(dead, dead, MIN_CODE_POINT, MAX_CODE_POINT);
-    for s in 0..a.len() {
+    if repeat_size(&a, max) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let b = if min == 0 {
+        make_empty_string(work)
+    } else if min == 1 {
+        a.copy()
+    } else {
+        concatenate_9(&copies(&a, min as usize), work)?
+    };
+    let builder = repeat_tail(&a, &b, min, max, work);
+    Ok(builder.finish(work))
+}
+
+
+/// `ts` tiles the code points below `hi`: empty when `hi` is 0, else from
+/// the first code point to `hi - 1`, each interval right after the one
+/// before.
+spec fn tiles_to(ts: Seq<Edge>, hi: int) -> bool {
+    &&& ts.len() == 0 ==> hi == 0
+    &&& ts.len() > 0 ==> ts[0].0 == MIN_CODE_POINT && ts[ts.len() - 1].1 + 1 == hi
+    &&& forall|k: int| #![trigger ts[k]] 0 <= k && k + 1 < ts.len() ==> ts[k + 1].0 == ts[k].1 + 1
+}
+
+/// Lucene's `totalize`: a dead state that loops on every code point, and a
+/// transition to it on each code point a state has none for. Each state's
+/// transitions then `tiles` the code points (#2648).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tiling invariant of each state's loop, as `totalize`'s proof needs it"
+)]
+fn totalize(a: &Automaton, work: &mut u64) -> (r: Automaton)
+    requires
+        a.is_det(),
+    ensures
+        r.is_det(),
+        r.is_total(),
+        r.accept.len() == a.accept.len() + 1,
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut result = Builder::new();
+    let mut s = 0;
+    while s < n
+        invariant
+            result.ok(),
+            result.accept.len() == s,
+            s <= n,
+            n == a.accept.len(),
+            forall|t: int| 0 <= t < s ==> (#[trigger] result.trans[t]@).len() == 0,
+        decreases n - s,
+    {
+        let t = result.create_state(work);
+        result.set_accept(t, a.accept[s]);
+        s += 1;
+    }
+    let dead = result.create_state(work);
+    result.add(dead, dead, MIN_CODE_POINT, MAX_CODE_POINT, work);
+    proof {
+        assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
+    }
+    let mut s = 0;
+    while s < n
+        invariant
+            result.ok(),
+            result.accept.len() == n + 1,
+            dead == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            a.is_det(),
+            s <= n,
+            forall|t: int| 0 <= t < s ==> tiles(#[trigger] result.trans[t]@),
+            forall|t: int| s <= t < n ==> (#[trigger] result.trans[t]@).len() == 0,
+            result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)],
+        decreases n - s,
+    {
+        let ts = &a.trans[s];
+        proof {
+            assert(edges(ts@, n as int));
+            assert(deterministic(ts@));
+        }
+        let ghost before = result.trans@;
         let mut maxi = MIN_CODE_POINT;
-        for &(min, max, d) in &a.trans[s] {
-            result.add(s, d, min, max);
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                result.ok(),
+                result.accept.len() == n + 1,
+                result.trans.len() == before.len(),
+                dead == n,
+                s < n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                deterministic(ts@),
+                k <= ts.len(),
+                k == 0 ==> maxi == MIN_CODE_POINT,
+                k > 0 ==> maxi == ts@[k - 1].1 + 1,
+                tiles_to(result.trans[s as int]@, maxi as int),
+                forall|t: int| 0 <= t < before.len() && t != s ==> #[trigger] result.trans[t]@ ==
+                    before[t]@,
+            decreases ts.len() - k,
+        {
+            let (min, max, d) = ts[k];
+            proof {
+                assert(edge(ts@[k as int], n as int));
+                if k > 0 {
+                    assert(ts@[k - 1].1 < ts@[k as int].0);
+                }
+            }
+            let ghost mid = result.trans@;
             if min > maxi {
-                result.add(s, dead, maxi, min - 1);
+                result.add(s, dead, maxi, min - 1, work);
+            }
+            proof {
+                assert forall|t: int| 0 <= t < before.len() && t != s implies
+                    #[trigger] result.trans[t]@
+                    == before[t]@ by {
+                    assert(result.trans[t]@ == mid[t]@);
+                }
+            }
+            let ghost mid = result.trans@;
+            result.add(s, d, min, max, work);
+            proof {
+                assert forall|t: int| 0 <= t < before.len() && t != s implies
+                    #[trigger] result.trans[t]@
+                    == before[t]@ by {
+                    assert(result.trans[t]@ == mid[t]@);
+                }
             }
             if max + 1 > maxi {
                 maxi = max + 1;
             }
+            k += 1;
         }
+        let ghost mid = result.trans@;
         if maxi <= MAX_CODE_POINT {
-            result.add(s, dead, maxi, MAX_CODE_POINT);
+            result.add(s, dead, maxi, MAX_CODE_POINT, work);
         }
-    }
-    result.finish()
-}
-
-fn complement(a: &Automaton, limit: u64) -> Built {
-    let det = determinize(a, limit).map_err(|e| match e {
-        Determinize::TooComplex => Build::TooComplex,
-        Determinize::OverBudget => Build::Unknown,
-    })?;
-    let mut t = totalize(&det);
-    for acc in &mut t.accept {
-        *acc = !*acc;
-    }
-    Ok(remove_dead_states(t))
-}
-
-fn intersection(a1: &Automaton, a2: &Automaton) -> Built {
-    if a1.len() == 0 {
-        return Ok(a1.clone());
-    }
-    if a2.len() == 0 {
-        return Ok(a2.clone());
-    }
-    let mut c = Automaton::default();
-    c.create_state();
-    let mut ids: std::collections::HashMap<(usize, usize), usize> =
-        std::collections::HashMap::new();
-    ids.insert((0, 0), 0);
-    let mut work = std::collections::VecDeque::from([(0usize, 0usize, 0usize)]);
-    while let Some((s1, s2, s)) = work.pop_front() {
-        c.accept[s] = a1.accept[s1] && a2.accept[s2];
-        let (t1, t2) = (&a1.trans[s1], &a2.trans[s2]);
-        let mut b2 = 0;
-        for &(min1, max1, d1) in t1 {
-            while b2 < t2.len() && t2[b2].1 < min1 {
-                b2 += 1;
-            }
-            let mut n2 = b2;
-            while n2 < t2.len() && max1 >= t2[n2].0 {
-                let (min2, max2, d2) = t2[n2];
-                if max2 >= min1 {
-                    let r = match ids.get(&(d1, d2)) {
-                        Some(&r) => r,
-                        None => {
-                            let r = c.create_state();
-                            if r > MAX_STATES {
-                                return Err(Build::Unknown);
-                            }
-                            ids.insert((d1, d2), r);
-                            work.push_back((d1, d2, r));
-                            r
-                        }
-                    };
-                    c.add(s, r, min1.max(min2), max1.min(max2));
+        proof {
+            assert(tiles(result.trans[s as int]@));
+            assert forall|t: int| 0 <= t < s + 1 implies tiles(#[trigger] result.trans[t]@) by {
+                if t < s {
+                    assert(result.trans[t]@ == mid[t]@);
+                    assert(mid[t]@ == before[t]@);
                 }
-                n2 += 1;
+            }
+            assert forall|t: int| s + 1 <= t < n implies (#[trigger] result.trans[t]@).len() == 0
+                by {
+                assert(result.trans[t]@ == mid[t]@);
+                assert(mid[t]@ == before[t]@);
+            }
+            assert(result.trans[dead as int]@ == mid[dead as int]@);
+            assert(mid[dead as int]@ == before[dead as int]@);
+        }
+        s += 1;
+    }
+    proof {
+        assert forall|t: int| 0 <= t < n + 1 implies tiles(#[trigger] result.trans[t]@) by {
+            if t == n {
+                assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
             }
         }
+        assert forall|t: int| 0 <= t < n + 1 implies raw_det(
+            #[trigger] result.trans[t]@,
+            (n + 1) as int,
+        ) by {
+            lemma_tiles_det(result.trans[t]@);
+        }
     }
-    Ok(remove_dead_states(c.finish()))
+    result.finish_det(work)
 }
 
+/// Why `determinize` stopped: Lucene's refusal, or the work budget.
 enum Determinize {
     TooComplex,
     OverBudget,
 }
 
+/// Lucene's `complement`: determinized, totalized, acceptance negated.
+fn complement(a: Automaton, limit: u64, work: &mut u64) -> Built {
+    let det = match determinize(a, limit, work) {
+        Ok(det) => det,
+        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
+        Err(Determinize::OverBudget) => return Err(Build::Unknown),
+    };
+    let t = totalize(&det, work).negated();
+    Ok(remove_dead_states(t, work))
+}
+
+/// A queued pair of states: of `a1` (`n1` states), of `a2` (`n2`) and of
+/// the product, which has `m` states.
+spec fn pair_ok(p: (usize, usize, usize), n1: int, n2: int, m: int) -> bool {
+    &&& (p.0 as int) < n1
+    &&& (p.1 as int) < n2
+    &&& (p.2 as int) < m
+}
+
+/// Lucene's `intersection`: the product automaton of the reachable pairs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the product construction's loops, with the invariants on its pairs"
+)]
+fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
+    proof {
+        use_type_invariant(a1);
+        use_type_invariant(a2);
+    }
+    let n1 = a1.len();
+    let n2 = a2.len();
+    if n1 == 0 || n2 == 0 {
+        return Ok(make_empty());
+    }
+    let mut c = Builder::new();
+    c.create_state(work);
+    let mut ids: Table<(usize, usize), usize> = Table::new();
+    ids.insert((0, 0), 0);
+    let mut queue: std::collections::VecDeque<(usize, usize, usize)> =
+        std::collections::VecDeque::new();
+    queue.push_back((0, 0, 0));
+    while let Some((s1, s2, s)) = queue.pop_front()
+        invariant
+            c.ok(),
+            1 <= c.accept.len() <= MAX_STATES + 1,
+            n1 == a1.accept.len(),
+            n1 == a1.trans.len(),
+            n2 == a2.accept.len(),
+            n2 == a2.trans.len(),
+            well_formed(a1.accept@, a1.trans@),
+            well_formed(a2.accept@, a2.trans@),
+            forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                #[trigger] queue@[j],
+                n1 as int,
+                n2 as int,
+                c.accept.len() as int,
+            ),
+            forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] < c.accept.len(),
+        decreases (MAX_STATES + 2 - c.accept.len()) + queue@.len(),
+    {
+        c.set_accept(s, a1.accept[s1] && a2.accept[s2]);
+        let t1 = &a1.trans[s1];
+        let t2 = &a2.trans[s2];
+        proof {
+            assert(edges(t1@, n1 as int));
+            assert(edges(t2@, n2 as int));
+        }
+        let ghost q0 = queue@.len();
+        let ghost c0 = c.accept.len();
+        let mut b2 = 0;
+        let mut k = 0;
+        while k < t1.len()
+            invariant
+                c.ok(),
+                1 <= c.accept.len() <= MAX_STATES + 1,
+                c.accept.len() >= c0,
+                queue@.len() - q0 == c.accept.len() - c0,
+                (s as int) < c.accept.len(),
+                edges(t1@, n1 as int),
+                edges(t2@, n2 as int),
+                b2 <= t2.len(),
+                forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                    #[trigger] queue@[j],
+                    n1 as int,
+                    n2 as int,
+                    c.accept.len() as int,
+                ),
+                forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] <
+                    c.accept.len(),
+            decreases t1.len() - k,
+        {
+            let (min1, max1, d1) = t1[k];
+            proof {
+                assert(edge(t1@[k as int], n1 as int));
+            }
+            while b2 < t2.len() && t2[b2].1 < min1
+                invariant
+                    b2 <= t2.len(),
+                decreases t2.len() - b2,
+            {
+                b2 += 1;
+            }
+            let mut n = b2;
+            while n < t2.len() && max1 >= t2[n].0
+                invariant
+                    c.ok(),
+                    1 <= c.accept.len() <= MAX_STATES + 1,
+                    c.accept.len() >= c0,
+                    queue@.len() - q0 == c.accept.len() - c0,
+                    (s as int) < c.accept.len(),
+                    edges(t2@, n2 as int),
+                    (d1 as int) < n1,
+                    min1 <= max1 <= MAX_CODE_POINT,
+                    n <= t2.len(),
+                    forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                        #[trigger] queue@[j],
+                        n1 as int,
+                        n2 as int,
+                        c.accept.len() as int,
+                    ),
+                    forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k]
+                        < c.accept.len(),
+                decreases t2.len() - n,
+            {
+                let (min2, max2, d2) = t2[n];
+                proof {
+                    assert(edge(t2@[n as int], n2 as int));
+                }
+                if max2 >= min1 {
+                    let r = match ids.get(&(d1, d2)) {
+                        Some(r) => r,
+                        None => {
+                            let r = c.create_state(work);
+                            if r > MAX_STATES {
+                                return Err(Build::Unknown);
+                            }
+                            ids.insert((d1, d2), r);
+                            queue.push_back((d1, d2, r));
+                            r
+                        },
+                    };
+                    let lo = if min1 > min2 {
+                        min1
+                    } else {
+                        min2
+                    };
+                    let hi = if max1 < max2 {
+                        max1
+                    } else {
+                        max2
+                    };
+                    c.add(s, r, lo, hi, work);
+                }
+                n += 1;
+            }
+            k += 1;
+        }
+    }
+    Ok(remove_dead_states(c.finish(work), work))
+}
+
+
+/// A transition's end point in `determinize`: the code point, the
+/// destination, and `1` where it opens or `-1` right after it closes.
+type Point = (u64, usize, i32);
+
+/// Every element of `v` is below `n`.
+spec fn below_n(v: Seq<usize>, n: int) -> bool {
+    forall|j: int| 0 <= j < v.len() ==> (#[trigger] v[j] as int) < n
+}
+
+/// `p` is at most one past the last code point, to one of `n` states.
+spec fn point_ok(p: Point, n: int) -> bool {
+    &&& p.0 <= MAX_CODE_POINT + 1
+    &&& (p.1 as int) < n
+}
+
+spec fn points_ok(ps: Seq<Point>, n: int) -> bool {
+    forall|k: int| 0 <= k < ps.len() ==> point_ok(#[trigger] ps[k], n)
+}
+
+/// The points in the order of their code points.
+spec fn by_point(ps: Seq<Point>) -> bool {
+    forall|k: int, l: int| #![trigger ps[k], ps[l]] 0 <= k < l < ps.len() ==> ps[k].0 <= ps[l].0
+}
+
+/// The end points of the transitions of `set`'s states, in any order.
+fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
+    requires
+        below_n(set@, a.accept.len() as int),
+    ensures
+        points_ok(final(points)@, a.accept.len() as int),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let ghost n = a.accept.len();
+    points.clear();
+    let mut j = 0;
+    while j < set.len()
+        invariant
+            n == a.accept.len(),
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            below_n(set@, n as int),
+            points_ok(points@, n as int),
+        decreases set.len() - j,
+    {
+        let s = set[j];
+        let ts = &a.trans[s];
+        proof {
+            assert(edges(ts@, n as int));
+        }
+        let mut k = 0;
+        while k < ts.len()
+            invariant
+                edges(ts@, n as int),
+                points_ok(points@, n as int),
+            decreases ts.len() - k,
+        {
+            let (min, max, d) = ts[k];
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            points.push((u64::from(min), d, 1));
+            points.push((u64::from(max) + 1, d, -1));
+            k += 1;
+        }
+        j += 1;
+    }
+}
+
+/// `points` sorted, which orders them by code point.
+fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
+    requires
+        points_ok(old(points)@, n),
+    ensures
+        points_ok(final(points)@, n),
+        by_point(final(points)@),
+{
+    broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
+
+    let ghost before = points@;
+    points.sort_unstable();
+    proof {
+        assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
+            assert(points@.contains(points@[k]));
+            assert(before.to_multiset().count(points@[k]) > 0);
+            assert(before.contains(points@[k]));
+        }
+        assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
+            implies points@[k].0 <= points@[l].0 by {
+            assert(vstd::std_specs::slice::cmp_le(points@[k], points@[l]));
+        }
+    };
+}
+
+/// No destination open: `counts` zero again, `open` empty.
+fn reset(counts: &mut Vec<u32>, open: &mut Vec<usize>)
+    requires
+        below_n(old(open)@, old(counts).len() as int),
+    ensures
+        final(counts).len() == old(counts).len(),
+        final(open)@.len() == 0,
+{
+    while let Some(d) = open.pop()
+        invariant
+            counts.len() == old(counts).len(),
+            below_n(open@, counts.len() as int),
+        ensures
+            open@.len() == 0,
+        decreases open@.len(),
+    {
+        counts.set(d, 0);
+    }
+}
+
+/// `d` in the strictly increasing `open`, where it goes.
+fn open_insert(open: &mut Vec<usize>, d: usize)
+    requires
+        ascending(old(open)@),
+    ensures
+        ascending(final(open)@),
+        forall|x: usize| #[trigger] final(open)@.contains(x) ==> x == d || old(open)@.contains(x),
+{
+    if let Err(i) = search(open, d) {
+        let ghost before = open@;
+        open.insert(i, d);
+        proof {
+            let v = open@;
+            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
+                < v[k] by {
+                if k < i {
+                    assert(v[j] == before[j] && v[k] == before[k]);
+                } else if k == i {
+                    assert(v[j] == before[j]);
+                } else if j < i {
+                    assert(v[j] == before[j] && v[k] == before[k - 1]);
+                } else if j == i {
+                    assert(v[k] == before[k - 1]);
+                } else {
+                    assert(v[j] == before[j - 1] && v[k] == before[k - 1]);
+                }
+            }
+            assert forall|x: usize| #[trigger] v.contains(x) implies x == d || before.contains(x)
+                by {
+                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
+                if j < i {
+                    assert(before[j] == x);
+                } else if j > i {
+                    assert(before[j - 1] == x);
+                }
+            }
+        };
+    }
+}
+
+/// `open` without `d`.
+fn open_remove(open: &mut Vec<usize>, d: usize)
+    requires
+        ascending(old(open)@),
+    ensures
+        ascending(final(open)@),
+        forall|x: usize| #[trigger] final(open)@.contains(x) ==> old(open)@.contains(x),
+{
+    if let Ok(i) = search(open, d) {
+        let ghost before = open@;
+        open.remove(i);
+        proof {
+            let v = open@;
+            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
+                < v[k] by {
+                if k < i {
+                    assert(v[j] == before[j] && v[k] == before[k]);
+                } else if j < i {
+                    assert(v[j] == before[j] && v[k] == before[k + 1]);
+                } else {
+                    assert(v[j] == before[j + 1] && v[k] == before[k + 1]);
+                }
+            }
+            assert forall|x: usize| #[trigger] v.contains(x) implies before.contains(x) by {
+                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
+                if j < i {
+                    assert(before[j] == x);
+                } else {
+                    assert(before[j + 1] == x);
+                }
+            }
+        };
+    }
+}
+
+/// The points at `points[i]`'s code point, applied: each destination's
+/// count of open intervals, and `open` the destinations open after it, in
+/// order. The index of the next code point's first point.
+fn apply(points: &[Point], i: usize, counts: &mut Vec<u32>, open: &mut Vec<usize>) -> (j: usize)
+    requires
+        i < points.len(),
+        points_ok(points@, old(counts).len() as int),
+        ascending(old(open)@),
+        below_n(old(open)@, old(counts).len() as int),
+    ensures
+        i < j <= points.len(),
+        forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == points@[i as int].0,
+        j < points.len() ==> points@[j as int].0 != points@[i as int].0,
+        final(counts).len() == old(counts).len(),
+        ascending(final(open)@),
+        below_n(final(open)@, final(counts).len() as int),
+{
+    let point = points[i].0;
+    let mut j = i;
+    while j < points.len() && points[j].0 == point
+        invariant
+            i <= j <= points.len(),
+            points@[i as int].0 == point,
+            forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == point,
+            counts.len() == old(counts).len(),
+            points_ok(points@, counts.len() as int),
+            ascending(open@),
+            below_n(open@, counts.len() as int),
+        decreases points.len() - j,
+    {
+        let (_, d, delta) = points[j];
+        proof {
+            assert(point_ok(points@[j as int], counts.len() as int));
+        }
+        let c = counts[d];
+        let ghost before = open@;
+        if delta > 0 {
+            counts.set(d, c.saturating_add(1));
+            if c == 0 {
+                open_insert(open, d);
+            }
+        } else if c > 0 {
+            counts.set(d, c - 1);
+            if c == 1 {
+                open_remove(open, d);
+            }
+        }
+        proof {
+            assert forall|k: int| 0 <= k < open@.len() implies (#[trigger] open@[k] as int)
+                < counts.len() by {
+                assert(open@.contains(open@[k]));
+                if open@[k] != d {
+                    let l = choose|l: int| 0 <= l < before.len() && before[l] == open@[k];
+                    assert(before[l] < counts.len());
+                }
+            }
+        }
+        j += 1;
+    }
+    j
+}
+
+/// Some state of `set` accepts.
+fn accepts_any(a: &Automaton, set: &[usize]) -> bool
+    requires
+        below_n(set@, a.accept.len() as int),
+{
+    let mut j = 0;
+    while j < set.len()
+        invariant
+            below_n(set@, a.accept.len() as int),
+        decreases set.len() - j,
+    {
+        if a.accept[set[j]] {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// The queued state sets, each with its state of the determinized
+/// automaton (of `trans`): non-empty sets of `n` states, each state still
+/// without transitions, no state twice.
+spec fn queue_ok(q: Seq<(Vec<usize>, usize)>, trans: Seq<Vec<Edge>>, n: int) -> bool {
+    &&& forall|j: int| 0 <= j < q.len() ==> (#[trigger] q[j]).0@.len() > 0
+    &&& forall|j: int| 0 <= j < q.len() ==> below_n((#[trigger] q[j]).0@, n)
+    &&& forall|j: int| 0 <= j < q.len() ==> ((#[trigger] q[j]).1 as int) < trans.len()
+    &&& forall|j: int| 0 <= j < q.len() ==> trans[(#[trigger] q[j]).1 as int]@.len() == 0
+    &&& forall|j: int, k: int| #![trigger q[j], q[k]] 0 <= j < k < q.len() ==> q[j].1 != q[k].1
+}
+
+/// Every state's transitions are `deterministic`.
+spec fn all_det(trans: Seq<Vec<Edge>>) -> bool {
+    forall|t: int| 0 <= t < trans.len() ==> deterministic(#[trigger] trans[t]@)
+}
+
 /// Lucene's subset construction. The effort is the size of every state set
-/// it visits; it fails when that reaches ten times `limit`.
+/// it visits; it fails when that reaches ten times `limit`. What it builds
+/// is deterministic (#2648): each state's transitions are emitted in the
+/// order of their code points, between consecutive end points.
+#[verifier::loop_isolation(false)]
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "interval ends are u32 bounds widened to u64 for `max + 1`; a range inside an open destination ends at u32::MAX at most"
+    reason = "u32 interval ends widened to u64 for `max + 1`; each emitted end is a code point (proved)"
 )]
-fn determinize(a: &Automaton, limit: u64) -> Result<Automaton, Determinize> {
-    if a.is_deterministic() || a.len() <= 1 {
-        return Ok(a.clone());
+#[expect(
+    clippy::too_many_lines,
+    reason = "the subset construction, with the invariants that make its states deterministic"
+)]
+fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton, Determinize>)
+    ensures
+        r matches Ok(d) ==> d.is_det(),
+{
+    if a.is_deterministic() {
+        return Ok(a);
     }
-    let effort_limit = limit * 10;
+    proof {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    let effort_limit = limit.saturating_mul(10);
     let mut effort = 0u64;
-    let mut out = Automaton::default();
-    let mut ids: std::collections::HashMap<Vec<usize>, usize> = std::collections::HashMap::new();
-    let mut work: std::collections::VecDeque<(Vec<usize>, usize)> =
+    let mut out = Builder::new();
+    let mut ids: Table<Vec<usize>, usize> = Table::new();
+    let mut queue: std::collections::VecDeque<(Vec<usize>, usize)> =
         std::collections::VecDeque::new();
-    out.create_state();
-    out.accept[0] = a.accept[0];
+    out.create_state(work);
+    out.set_accept(0, a.accept[0]);
     ids.insert(vec![0], 0);
-    work.push_back((vec![0], 0));
-    while let Some((set, r)) = work.pop_front() {
-        effort += set.len() as u64;
+    queue.push_back((vec![0], 0));
+    // Per state of `a`: how many intervals to it are open; `open` holds
+    // those with a count, in order.
+    let mut counts: Vec<u32> = vec![0u32; n];
+    let mut open: Vec<usize> = Vec::new();
+    let mut points: Vec<Point> = Vec::new();
+    while let Some((set, r)) = queue.pop_front()
+        invariant
+            out.ok(),
+            out.accept.len() >= 1,
+            all_det(out.trans@),
+            queue_ok(queue@, out.trans@, n as int),
+            forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
+            counts.len() == n,
+            ascending(open@),
+            below_n(open@, n as int),
+            effort <= effort_limit,
+        decreases effort_limit - effort,
+    {
+        proof {
+            assert forall|j: int| 0 <= j < queue@.len() implies (#[trigger] queue@[j]).1 != r by {}
+        }
+        effort = effort.saturating_add(set.len() as u64);
         if effort >= effort_limit {
             return Err(Determinize::TooComplex);
         }
-        spend(set.len() as u64);
-        if over_budget() {
+        spend(work, set.len() as u64);
+        if over_budget(*work) {
             return Err(Determinize::OverBudget);
         }
-        // Interval end points: +1 opens a destination, -1 closes it.
-        let mut points: Vec<(u64, usize, i32)> = Vec::new();
-        for &s in &set {
-            for &(min, max, d) in &a.trans[s] {
-                points.push((u64::from(min), d, 1));
-                points.push((u64::from(max) + 1, d, -1));
-            }
-        }
+        end_points(&a, &set, &mut points);
         if points.is_empty() {
             continue;
         }
-        spend(points.len() as u64);
-        if over_budget() {
+        spend(work, points.len() as u64);
+        if over_budget(*work) {
             return Err(Determinize::OverBudget);
         }
-        points.sort_unstable_by_key(|p| p.0);
-        let mut counts: std::collections::BTreeMap<usize, u32> = std::collections::BTreeMap::new();
+        sort_points(&mut points, Ghost(n as int));
+        reset(&mut counts, &mut open);
         let mut last = 0u64;
         let mut i = 0;
-        while i < points.len() {
+        while i < points.len()
+            invariant
+                out.ok(),
+                out.accept.len() >= 1,
+                (r as int) < out.accept.len(),
+                forall|t: int| 0 <= t < out.trans.len() && t != r ==> deterministic(
+                    #[trigger] out.trans[t]@,
+                ),
+                deterministic(out.trans[r as int]@),
+                out.trans[r as int]@.len() > 0 ==> (out.trans[r as int]@.last().1 as int) < last,
+                queue_ok(queue@, out.trans@, n as int),
+                forall|j: int| 0 <= j < queue@.len() ==> (#[trigger] queue@[j]).1 != r,
+                forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] <
+                    out.accept.len(),
+                counts.len() == n,
+                ascending(open@),
+                below_n(open@, n as int),
+                points_ok(points@, n as int),
+                by_point(points@),
+                i <= points.len(),
+                i == 0 ==> open@.len() == 0 && last == 0,
+                i > 0 ==> last == points@[i - 1].0,
+                0 < i < points.len() ==> points@[i as int].0 != points@[i - 1].0,
+            decreases points.len() - i,
+        {
             let point = points[i].0;
-            if !counts.is_empty() {
-                let target: Vec<usize> = counts.keys().copied().collect();
-                let q = match ids.get(&target) {
-                    Some(&q) => q,
-                    None => {
-                        let q = out.create_state();
-                        out.accept[q] = target.iter().any(|&s| a.accept[s]);
-                        ids.insert(target.clone(), q);
-                        work.push_back((target, q));
-                        q
-                    }
-                };
-                out.add(r, q, last as u32, (point - 1) as u32);
-            }
-            while i < points.len() && points[i].0 == point {
-                let (_, d, delta) = points[i];
-                let entry = counts.entry(d).or_insert(0);
-                if delta > 0 {
-                    *entry += 1;
-                } else {
-                    *entry -= 1;
-                    if *entry == 0 {
-                        counts.remove(&d);
-                    }
+            proof {
+                assert(point_ok(points@[i as int], n as int));
+                if i > 0 {
+                    assert(points@[i - 1].0 <= points@[i as int].0);
                 }
-                i += 1;
             }
+            if !open.is_empty() {
+                let q = match ids.get_set(open.as_slice()) {
+                    Some(q) => q,
+                    None => {
+                        let ghost before = out.trans@;
+                        let q = out.create_state(work);
+                        out.set_accept(q, accepts_any(&a, &open));
+                        let target = open.clone();
+                        proof {
+                            assert(target@ =~= open@);
+                        }
+                        ids.insert(target.clone(), q);
+                        let ghost qb = queue@;
+                        queue.push_back((target, q));
+                        proof {
+                            assert forall|t: int| 0 <= t < before.len() implies
+                                #[trigger] out.trans[t]@
+                                == before[t]@ by {}
+                            let qq = queue@;
+                            assert forall|j: int, k: int| #![trigger qq[j], qq[k]] 0 <= j < k <
+                                qq.len()
+                                implies qq[j].1 != qq[k].1 by {
+                                if k == qq.len() - 1 {
+                                    assert(qq[j] == qb[j]);
+                                }
+                            }
+                            assert forall|j: int| 0 <= j < qq.len() implies out.trans[(
+                            #[trigger] qq[j]).1 as int]@.len() == 0 by {
+                                if j < qq.len() - 1 {
+                                    assert(qq[j] == qb[j]);
+                                }
+                            }
+                        }
+                        q
+                    },
+                };
+                let ghost before = out.trans@;
+                out.add(r, q, last as u32, (point - 1) as u32, work);
+                proof {
+                    assert forall|t: int| 0 <= t < out.trans.len() && t != r implies
+                        #[trigger] out.trans[t]@
+                        == before[t]@ by {}
+                };
+            }
+            i = apply(&points, i, &mut counts, &mut open);
             last = point;
         }
     }
-    Ok(out.finish())
+    proof {
+        assert forall|t: int| 0 <= t < out.trans.len() implies raw_det(
+            #[trigger] out.trans[t]@,
+            out.trans.len() as int,
+        ) by {
+            assert(deterministic(out.trans[t]@));
+        }
+    }
+    Ok(out.finish_det(work))
 }
 
-// Lucene 9.12 (Elasticsearch 8.19) variants. They skip some dead-state
-// pruning and minimize after most steps, which changes the effort the final
-// determinization counts.
 
-fn concatenate_9(list: &[Automaton]) -> Built {
-    let total: usize = list.iter().map(Automaton::len).sum();
-    if total > MAX_STATES {
-        return Err(Build::Unknown);
+/// Every transition's first code point, sorted, each once.
+fn alphabet(t: &Automaton) -> (points: Vec<u32>) {
+    let n = t.trans.len();
+    let mut total = 0usize;
+    let mut s = 0;
+    while s < n
+        invariant
+            n == t.trans.len(),
+        decreases n - s,
+    {
+        total = total.saturating_add(t.trans[s].len());
+        s += 1;
     }
-    let mut result = Automaton::default();
-    for a in list {
-        if a.len() == 0 {
-            return Ok(result.finish());
+    let mut points: Vec<u32> = Vec::with_capacity(total);
+    let mut s = 0;
+    while s < n
+        invariant
+            n == t.trans.len(),
+        decreases n - s,
+    {
+        let ts = &t.trans[s];
+        let mut k = 0;
+        while k < ts.len()
+            decreases ts.len() - k,
+        {
+            points.push(ts[k].0);
+            k += 1;
         }
-        for _ in 0..a.len() {
-            result.create_state();
-        }
+        s += 1;
     }
-    let mut offset = 0;
-    for (i, a) in list.iter().enumerate() {
-        if over_budget() {
-            return Err(Build::Unknown);
-        }
-        let n = a.len();
-        for s in 0..n {
-            for &(min, max, d) in &a.trans[s] {
-                result.add(offset + s, offset + d, min, max);
+    points.sort_unstable();
+    // `Vec::dedup`: the first of each run of equal points stays.
+    if points.len() > 1 {
+        let len = points.len();
+        let mut w = 1;
+        let mut r = 1;
+        while r < len
+            invariant
+                points.len() == len,
+                1 <= w <= r <= len,
+            decreases len - r,
+        {
+            if points[r] != points[w - 1] {
+                let p = points[r];
+                points.set(w, p);
+                w += 1;
             }
-            if a.accept[s] {
-                let mut follow = list.get(i + 1);
-                let mut follow_offset = offset;
-                let mut upto = i + 1;
-                loop {
-                    match follow {
-                        Some(f) => {
-                            for &(min, max, d) in &f.trans[0] {
-                                result.add(offset + s, follow_offset + n + d, min, max);
-                            }
-                            if f.accept[0] {
-                                follow_offset += f.len();
-                                follow = list.get(upto + 1);
-                                upto += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                        None => {
-                            result.accept[offset + s] = true;
-                            break;
-                        }
+            r += 1;
+        }
+        points.truncate(w);
+    }
+    points
+}
+
+/// Per state of the total `t`, the state each point leads to: the
+/// transition whose interval holds it, found by walking the state's
+/// transitions along the sorted points. A tiling has a first interval, so
+/// every look-up is in range (#2648).
+fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
+    requires
+        t.is_total(),
+    ensures
+        table.len() == t.accept.len(),
+        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
+            int),
+{
+    proof {
+        use_type_invariant(t);
+    }
+    let n = t.len();
+    let mut table: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut s = 0;
+    while s < n
+        invariant
+            n == t.accept.len(),
+            n == t.trans.len(),
+            well_formed(t.accept@, t.trans@),
+            t.is_total(),
+            table.len() == s,
+            s <= n,
+            forall|u: int| 0 <= u < table.len() ==> below_n(#[trigger] table[u]@, n as int),
+        decreases n - s,
+    {
+        let ts = &t.trans[s];
+        proof {
+            assert(tiles(ts@));
+            assert(edges(ts@, n as int));
+        }
+        let mut row: Vec<usize> = Vec::with_capacity(points.len());
+        let mut i = 0;
+        let mut k = 0;
+        while i < points.len()
+            invariant
+                ts.len() > 0,
+                edges(ts@, n as int),
+                k < ts.len(),
+                below_n(row@, n as int),
+            decreases points.len() - i,
+        {
+            let c = points[i];
+            while k + 1 < ts.len() && ts[k + 1].0 <= c
+                invariant
+                    k < ts.len(),
+                decreases ts.len() - k,
+            {
+                k += 1;
+            }
+            proof {
+                assert(edge(ts@[k as int], n as int));
+            }
+            row.push(ts[k].2);
+            i += 1;
+        }
+        table.push(row);
+        s += 1;
+    }
+    table
+}
+
+/// Some element of `next[..s]` is `v`.
+spec fn named(next: Seq<usize>, s: int, v: int) -> bool {
+    exists|u: int| 0 <= u < s && next[u] == v
+}
+
+/// The distinct values of `b`.
+spec fn vals(b: Seq<usize>) -> Set<usize> {
+    b.to_set()
+}
+
+/// Moore's refinement from acceptance: two states stay in one block while
+/// they agree on acceptance and, at each point, on their successor's block.
+/// Each round that is not the last splits a block, so it ends within `n`
+/// rounds (#2648). `None` when the work is over budget.
+#[verifier::loop_isolation(false)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the refinement and the proof that it ends within `n` rounds"
+)]
+fn refine(t: &Automaton, table: &[Vec<usize>], width: usize, work: &mut u64) -> (r: Option<
+    Vec<usize>,
+>)
+    requires
+        table.len() == t.accept.len(),
+        t.accept.len() > 0,
+        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
+            int),
+    ensures
+        r matches Some(b) ==> b.len() == t.accept.len() && below_n(b@, t.accept.len() as int),
+{
+    broadcast use vstd::set_lib::range_set_properties, vstd::seq_lib::group_seq_lib_default;
+
+    let n = t.accept.len();
+    let mut block: Vec<usize> = Vec::with_capacity(n);
+    let mut some_accept = false;
+    let mut some_reject = false;
+    let ghost mut at_accept: int = 0;
+    let ghost mut at_reject: int = 0;
+    let mut s = 0;
+    while s < n
+        invariant
+            block.len() == s,
+            s <= n,
+            some_accept ==> 0 <= at_accept < s && block@[at_accept] == 1,
+            some_reject ==> 0 <= at_reject < s && block@[at_reject] == 0,
+            s > 0 ==> some_accept || some_reject,
+        decreases n - s,
+    {
+        if t.accept[s] {
+            block.push(1);
+            some_accept = true;
+            proof {
+                at_accept = s as int;
+            };
+        } else {
+            block.push(0);
+            some_reject = true;
+            proof {
+                at_reject = s as int;
+            };
+        }
+        s += 1;
+    }
+    // How many blocks there are: the distinct values of `block`.
+    let mut count: usize = 0;
+    if some_accept {
+        count += 1;
+    }
+    if some_reject {
+        count += 1;
+    }
+    proof {
+        block@.lemma_cardinality_of_set();
+        if some_accept {
+            assert(vals(block@).contains(block@[at_accept]));
+        }
+        if some_reject {
+            assert(vals(block@).contains(block@[at_reject]));
+        }
+        if some_accept && some_reject {
+            vstd::set_lib::lemma_len_subset(set![0usize, 1usize], vals(block@));
+        } else if some_accept {
+            vstd::set_lib::lemma_len_subset(set![1usize], vals(block@));
+        } else {
+            vstd::set_lib::lemma_len_subset(set![0usize], vals(block@));
+        }
+    }
+    let ghost mut rounds: nat = 0;
+    loop
+        invariant
+            block.len() == n,
+            1 <= count <= vals(block@).len() <= n,
+            rounds < count,
+            rounds > 0 ==> below_n(block@, n as int),
+        decreases n - count,
+    {
+        proof {
+            rounds = rounds + 1;
+        }
+        spend(work, (n as u64).saturating_mul((width as u64).saturating_add(1)));
+        if over_budget(*work) {
+            return None;
+        }
+        let mut ids: Table<(usize, Vec<usize>), usize> = Table::new();
+        let mut next: Vec<usize> = vec![0usize; n];
+        // Which block each id came from.
+        let ghost mut owner: Seq<usize> = Seq::empty();
+        let mut s = 0;
+        while s < n
+            invariant
+                next.len() == n,
+                s <= n,
+                owner.len() == ids@.len(),
+                forall|k: (usize, Vec<usize>)| #[trigger] ids@.contains_key(k) ==> ids@[k] <
+                    owner.len()
+                    && owner[ids@[k] as int] == k.0,
+                forall|u: int| 0 <= u < s ==> #[trigger] next@[u] < owner.len() && owner[next@[u]
+                    as int]
+                    == block@[u],
+                forall|v: int| 0 <= v < owner.len() ==> #[trigger] named(next@, s as int, v),
+            decreases n - s,
+        {
+            let row = &table[s];
+            let mut sig: Vec<usize> = Vec::with_capacity(row.len());
+            let mut k = 0;
+            while k < row.len()
+                invariant
+                    below_n(row@, n as int),
+                    block.len() == n,
+                decreases row.len() - k,
+            {
+                sig.push(block[row[k]]);
+                k += 1;
+            }
+            let len = ids.len();
+            let key = (block[s], sig);
+            let ghost was = ids@;
+            let id = ids.intern(key, len);
+            proof {
+                if !was.contains_key(key) {
+                    owner = owner.push(block@[s as int]);
+                    assert(ids@.dom() == was.dom().insert(key));
+                }
+            }
+            let ghost before = next@;
+            next.set(s, id);
+            proof {
+                assert forall|u: int| 0 <= u < s + 1 implies #[trigger] next@[u] < owner.len()
+                    && owner[next@[u] as int] == block@[u] by {
+                    if u == s {
+                        assert(ids@.contains_key(key));
+                    }
+                }
+                assert forall|v: int| 0 <= v < owner.len() implies #[trigger] named(
+                    next@,
+                    s + 1,
+                    v,
+                ) by {
+                    if v == owner.len() - 1 && !was.contains_key(key) {
+                        assert(next@[s as int] == v);
+                    } else {
+                        assert(named(before, s as int, v));
+                        let u = choose|u: int| 0 <= u < s && before[u] == v;
+                        assert(next@[u] == v);
                     }
                 }
             }
+            s += 1;
         }
-        offset += n;
-    }
-    if result.len() == 0 {
-        result.create_state();
-    }
-    Ok(result.finish())
-}
-
-fn union_9(list: &[Automaton]) -> Built {
-    let mut result = Automaton::default();
-    result.create_state();
-    for a in list {
-        result.copy_from(a);
-    }
-    let mut offset = 1;
-    for a in list {
-        if a.len() == 0 {
-            continue;
-        }
-        result.add_epsilon(0, offset);
-        offset += a.len();
-    }
-    Ok(remove_dead_states(result.guard()?.finish()))
-}
-
-fn optional_9(a: Automaton) -> Automaton {
-    let mut result = Automaton::default();
-    result.create_state();
-    result.accept[0] = true;
-    if a.len() > 0 {
-        result.copy_from(&a);
-        result.add_epsilon(0, 1);
-    }
-    result.finish()
-}
-
-fn repeat_star_9(a: Automaton) -> Automaton {
-    if a.len() == 0 {
-        return a;
-    }
-    let mut b = Automaton::default();
-    b.create_state();
-    b.accept[0] = true;
-    b.copy_from(&a);
-    for &(min, max, d) in &a.trans[0] {
-        b.add(0, d + 1, min, max);
-    }
-    for s in 0..a.len() {
-        if a.accept[s] {
-            for &(min, max, d) in &a.trans[0] {
-                b.add(s + 1, d + 1, min, max);
+        let blocks = ids.len();
+        proof {
+            let range = Set::<usize>::range(0, blocks);
+            assert(vals(next@) =~= range) by {
+                assert forall|v: usize| vals(next@).contains(v) implies
+                    #[trigger] range.contains(v) by {
+                    let u = choose|u: int| 0 <= u < n && next@[u] == v;
+                }
+                assert forall|v: usize| #[trigger] range.contains(v) implies
+                    vals(next@).contains(v) by {
+                    assert(named(next@, n as int, v as int));
+                    let u = choose|u: int| 0 <= u < n && next@[u] == v as int;
+                    assert(next@.contains(v));
+                }
             }
+            let f = |v: usize| owner[v as int];
+            assert(vals(block@).subset_of(vals(next@).map(f))) by {
+                assert forall|b: usize| #[trigger] vals(block@).contains(b) implies
+                    vals(next@).map(f).contains(b) by {
+                    let u = choose|u: int| 0 <= u < n && block@[u] == b;
+                    assert(vals(next@).contains(next@[u]));
+                    assert(f(next@[u]) == b);
+                }
+            }
+            vstd::set_lib::lemma_map_size_bound(vals(next@), vals(next@).map(f), f);
+            vstd::set_lib::lemma_len_subset(vals(block@), vals(next@).map(f));
+            next@.lemma_cardinality_of_set();
         }
-    }
-    b.finish()
-}
-
-fn repeat_min_9(a: Automaton, count: u32) -> Built {
-    if count == 0 {
-        return Ok(repeat_star_9(a));
-    }
-    if (count as usize).saturating_mul(a.len().max(1)) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let mut list = vec![a.clone(); count as usize];
-    list.push(repeat_star_9(a));
-    concatenate_9(&list)
-}
-
-fn repeat_min_max_9(a: Automaton, min: u32, max: u32) -> Built {
-    if min > max {
-        return Ok(make_empty());
-    }
-    if (max as usize).saturating_mul(a.len().max(1)) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let b = match min {
-        0 => make_empty_string(),
-        1 => a.clone(),
-        _ => concatenate_9(&vec![a.clone(); min as usize])?,
-    };
-    let mut prev_accept: Vec<usize> = (0..b.len()).filter(|&s| b.accept[s]).collect();
-    let mut builder = Automaton::default();
-    builder.copy_from(&b);
-    for _ in min..max {
-        let n = builder.len();
-        builder.copy_from(&a);
-        for &s in &prev_accept {
-            builder.add_epsilon(s, n);
+        let stable = blocks == count;
+        block = next;
+        if stable {
+            break;
         }
-        prev_accept = (0..a.len())
-            .filter(|&s| a.accept[s])
-            .map(|s| s + n)
-            .collect();
+        count = blocks;
     }
-    Ok(builder.finish())
+    proof {
+        // The refinement ended within `n` rounds.
+        assert(rounds <= n);
+    }
+    Some(block)
 }
 
-fn is_empty_language(a: &Automaton) -> bool {
-    let from = reachable_from_initial(a);
-    !(0..a.len()).any(|s| from[s] && a.accept[s])
-}
-
-fn is_total(a: &Automaton) -> bool {
-    a.len() > 0 && a.accept[0] && a.trans[0] == [(MIN_CODE_POINT, MAX_CODE_POINT, 0)]
+/// The state numbered for block `b`, made on its first request.
+fn assign(order: &mut Vec<usize>, b: usize, out: &mut Builder, work: &mut u64) -> (r: usize)
+    requires
+        b < old(order).len(),
+        old(out).ok(),
+        forall|c: int| 0 <= c < old(order).len() ==> #[trigger] old(order)@[c] == usize::MAX
+            || old(order)@[c] < old(out).accept.len(),
+    ensures
+        final(out).ok(),
+        final(order).len() == old(order).len(),
+        final(out).accept.len() >= old(out).accept.len(),
+        r < final(out).accept.len(),
+        final(order)@[b as int] == r,
+        forall|c: int| 0 <= c < final(order).len() ==> #[trigger] final(order)@[c] == usize::MAX
+            || final(order)@[c] < final(out).accept.len(),
+        forall|c: int|
+            0 <= c < final(order).len() && old(order)@[c] != usize::MAX ==>
+                #[trigger] final(order)@[c]
+                == old(order)@[c],
+{
+    if order[b] == usize::MAX {
+        let s = out.create_state(work);
+        order.set(b, s);
+    }
+    order[b]
 }
 
 /// Lucene 9's `minimize`: determinize (counting effort), then the minimal
 /// DFA without its dead state. The minimal DFA is unique up to renumbering,
 /// so Moore's refinement gives the automaton Hopcroft's algorithm gives.
-fn minimize_9(a: Automaton) -> Built {
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene 9's `minimize` steps, each loop with its invariants"
+)]
+fn minimize_9(a: Automaton, work: &mut u64) -> Built {
+    proof {
+        use_type_invariant(&a);
+    }
     if a.len() == 0 || (!a.accept[0] && a.trans[0].is_empty()) {
         return Ok(make_empty());
     }
-    let det = determinize(&a, DETERMINIZE_WORK_LIMIT).map_err(|e| match e {
-        Determinize::TooComplex => Build::TooComplex,
-        Determinize::OverBudget => Build::Unknown,
-    })?;
+    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
+        Ok(det) => det,
+        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
+        Err(Determinize::OverBudget) => return Err(Build::Unknown),
+    };
     if is_total(&det) {
         return Ok(det);
     }
-    let t = totalize(&det);
+    let t = totalize(&det, work);
+    proof {
+        use_type_invariant(&t);
+    }
     let n = t.len();
     // Alphabet intervals: every transition start point.
-    let mut points: Vec<u32> = t.trans.iter().flatten().map(|&(min, _, _)| min).collect();
-    points.sort_unstable();
-    points.dedup();
-    let step = |s: usize, c: u32| -> usize {
-        let ts = &t.trans[s];
-        let i = ts.partition_point(|&(min, _, _)| min <= c);
-        ts[i - 1].2
+    let points = alphabet(&t);
+    let table = step_table(&t, &points);
+    let Some(block) = refine(&t, &table, points.len(), work) else {
+        return Err(Build::Unknown);
     };
-    let table: Vec<Vec<usize>> = (0..n)
-        .map(|s| points.iter().map(|&c| step(s, c)).collect())
-        .collect();
-    let mut block: Vec<usize> = t.accept.iter().map(|&acc| usize::from(acc)).collect();
-    loop {
-        spend((n * (points.len() + 1)) as u64);
-        if over_budget() {
-            return Err(Build::Unknown);
-        }
-        let mut ids: std::collections::HashMap<(usize, Vec<usize>), usize> =
-            std::collections::HashMap::new();
-        let mut next = vec![0usize; n];
-        for s in 0..n {
-            let sig = (
-                block[s],
-                table[s].iter().map(|&d| block[d]).collect::<Vec<_>>(),
-            );
-            let len = ids.len();
-            next[s] = *ids.entry(sig).or_insert(len);
-        }
-        let stable = ids.len() == block.iter().collect::<std::collections::HashSet<_>>().len();
-        block = next;
-        if stable {
-            break;
-        }
-    }
     // Number blocks so the initial state's block is 0.
     let mut order: Vec<usize> = vec![usize::MAX; n];
-    let mut out = Automaton::default();
-    let mut assign = |b: usize, out: &mut Automaton| {
-        if order[b] == usize::MAX {
-            order[b] = out.create_state();
+    let mut out = Builder::new();
+    assign(&mut order, block[0], &mut out, work);
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            n == t.accept.len(),
+            order.len() == n,
+            block.len() == n,
+            below_n(block@, n as int),
+            forall|c: int| 0 <= c < n ==> #[trigger] order@[c] == usize::MAX || order@[c]
+                < out.accept.len(),
+            forall|u: int| 0 <= u < s ==> #[trigger] order@[block@[u] as int] != usize::MAX,
+        decreases n - s,
+    {
+        let ghost before = order@;
+        let from = assign(&mut order, block[s], &mut out, work);
+        out.set_accept(from, t.accept[s]);
+        proof {
+            assert forall|u: int| 0 <= u < s + 1 implies #[trigger] order@[block@[u] as int]
+                != usize::MAX by {
+                if u < s {
+                    assert(before[block@[u] as int] != usize::MAX);
+                }
+            }
         }
-        order[b]
-    };
-    assign(block[0], &mut out);
-    for s in 0..n {
-        let from = assign(block[s], &mut out);
-        out.accept[from] = t.accept[s];
+        s += 1;
     }
-    let mut done = vec![false; out.len()];
-    for s in 0..n {
+    let size = out.len();
+    let mut done: Vec<bool> = vec![false; size];
+    let mut s = 0;
+    while s < n
+        invariant
+            out.ok(),
+            out.accept.len() == size,
+            done.len() == size,
+            n == t.trans.len(),
+            well_formed(t.accept@, t.trans@),
+            order.len() == n,
+            block.len() == n,
+            below_n(block@, n as int),
+            forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
+        decreases n - s,
+    {
         let from = order[block[s]];
-        if done[from] {
-            continue;
+        if !done[from] {
+            done.set(from, true);
+            let ts = &t.trans[s];
+            proof {
+                assert(edges(ts@, n as int));
+            }
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    out.ok(),
+                    out.accept.len() == size,
+                    from < size,
+                    edges(ts@, n as int),
+                    order.len() == n,
+                    block.len() == n,
+                    below_n(block@, n as int),
+                    forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
+                decreases ts.len() - k,
+            {
+                let (min, max, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                let to = order[block[d]];
+                out.add(from, to, min, max, work);
+                k += 1;
+            }
         }
-        done[from] = true;
-        for &(min, max, d) in &t.trans[s] {
-            let to = order[block[d]];
-            out.add(from, to, min, max);
-        }
+        s += 1;
     }
-    Ok(remove_dead_states(out.finish()))
+    Ok(remove_dead_states(out.finish(work), work))
 }
+
+} // verus!
 
 /// The next operand automaton [`Re::build`] handed over.
 fn next(it: &mut std::vec::IntoIter<Automaton>) -> Built {
@@ -1840,7 +4792,7 @@ impl Re {
     /// ([`Stack::Es8`]) builds. A post-order loop over an explicit stack,
     /// operands left to right as the recursive original evaluated them, so
     /// a tree as deep as [`MAX_DEPTH`] costs heap, not call stack.
-    fn build(&self, stack: Stack) -> Built {
+    fn build(&self, stack: Stack, work: &mut u64) -> Built {
         enum Task<'r> {
             Visit(&'r Re),
             Combine(&'r Re, usize),
@@ -1852,7 +4804,7 @@ impl Re {
                 Task::Visit(re) => {
                     let operands = re.operands();
                     if operands.is_empty() {
-                        done.push(re.build_leaf()?);
+                        done.push(re.build_leaf(work)?);
                     } else {
                         tasks.push(Task::Combine(re, operands.len()));
                         tasks.extend(operands.into_iter().rev().map(Task::Visit));
@@ -1861,8 +4813,8 @@ impl Re {
                 Task::Combine(re, n) => {
                     let parts = done.split_off(done.len().saturating_sub(n));
                     done.push(match stack {
-                        Stack::Es9 => re.combine(parts)?,
-                        Stack::Es8 => re.combine_9(parts)?,
+                        Stack::Es9 => re.combine(parts, work)?,
+                        Stack::Es8 => re.combine_9(parts, work)?,
                     });
                 }
             }
@@ -1883,68 +4835,73 @@ impl Re {
     }
 
     /// A node without operands, alike in both stacks.
-    fn build_leaf(&self) -> Built {
+    fn build_leaf(&self, work: &mut u64) -> Built {
         let a = match self {
-            Re::Char(c) => make_class(&[(*c, *c)]),
-            Re::CharRange(a, b) => make_class(&[(*a, *b)]),
-            Re::CharClass(ranges) => make_class(ranges),
-            Re::AnyChar => make_class(&[(MIN_CODE_POINT, MAX_CODE_POINT)]),
+            Re::Char(c) => make_class(&[(*c, *c)], work)?,
+            Re::CharRange(a, b) => make_class(&[(*a, *b)], work)?,
+            Re::CharClass(ranges) => make_class(ranges, work)?,
+            Re::AnyChar => make_class(&[(MIN_CODE_POINT, MAX_CODE_POINT)], work)?,
             Re::Empty => make_empty(),
-            Re::Str(s) => make_string(s),
-            Re::AnyString => make_any_string(),
+            Re::Str(s) => make_string(s, work)?,
+            Re::AnyString => make_any_string(work),
             _ => return Err(Build::Unknown),
         };
-        a.guard()
+        a.guard(*work)
     }
 
     /// Lucene 10: this node over its operands' automata.
-    fn combine(&self, parts: Vec<Automaton>) -> Built {
+    fn combine(&self, parts: Vec<Automaton>, work: &mut u64) -> Built {
         let mut it = parts.into_iter();
         let a = match self {
-            Re::Union(..) => union(&it.collect::<Vec<_>>())?,
-            Re::Concat(..) => concatenate(&it.collect::<Vec<_>>())?,
-            Re::Intersection(..) => intersection(&next(&mut it)?, &next(&mut it)?)?,
-            Re::Optional(_) => optional(next(&mut it)?),
-            Re::Repeat(_) => repeat_star(next(&mut it)?),
-            Re::RepeatMin(_, n) => repeat_min(next(&mut it)?, *n)?,
-            Re::RepeatMinMax(_, n, m) => repeat_min_max(next(&mut it)?, *n, *m)?,
-            Re::Complement(_) => complement(&next(&mut it)?, u64::MAX / 10)?,
-            Re::DeprecatedComplement(_) => complement(&next(&mut it)?, DETERMINIZE_WORK_LIMIT)?,
+            Re::Union(..) => union(&it.collect::<Vec<_>>(), work)?,
+            Re::Concat(..) => concatenate(&it.collect::<Vec<_>>(), work)?,
+            Re::Intersection(..) => intersection(&next(&mut it)?, &next(&mut it)?, work)?,
+            Re::Optional(_) => optional(next(&mut it)?, work),
+            Re::Repeat(_) => repeat_star(next(&mut it)?, work),
+            Re::RepeatMin(_, n) => repeat_min(next(&mut it)?, *n, work)?,
+            Re::RepeatMinMax(_, n, m) => repeat_min_max(next(&mut it)?, *n, *m, work)?,
+            Re::Complement(_) => complement(next(&mut it)?, u64::MAX / 10, work)?,
+            Re::DeprecatedComplement(_) => {
+                complement(next(&mut it)?, DETERMINIZE_WORK_LIMIT, work)?
+            }
             _ => return Err(Build::Unknown),
         };
-        a.guard()
+        a.guard(*work)
     }
 
     /// Lucene 9: this node over its operands' automata, minimized as
     /// Lucene 9 minimizes after each operation.
-    fn combine_9(&self, parts: Vec<Automaton>) -> Built {
+    fn combine_9(&self, parts: Vec<Automaton>, work: &mut u64) -> Built {
         let mut it = parts.into_iter();
         let a = match self {
-            Re::Union(..) => minimize_9(union_9(&it.collect::<Vec<_>>())?)?,
-            Re::Concat(..) => minimize_9(concatenate_9(&it.collect::<Vec<_>>())?)?,
-            Re::Intersection(..) => minimize_9(intersection(&next(&mut it)?, &next(&mut it)?)?)?,
-            Re::Optional(_) => minimize_9(optional_9(next(&mut it)?))?,
-            Re::Repeat(_) => minimize_9(repeat_star_9(next(&mut it)?))?,
+            Re::Union(..) => minimize_9(union_9(&it.collect::<Vec<_>>(), work)?, work)?,
+            Re::Concat(..) => minimize_9(concatenate_9(&it.collect::<Vec<_>>(), work)?, work)?,
+            Re::Intersection(..) => {
+                minimize_9(intersection(&next(&mut it)?, &next(&mut it)?, work)?, work)?
+            }
+            Re::Optional(_) => minimize_9(optional_9(next(&mut it)?, work), work)?,
+            Re::Repeat(_) => minimize_9(repeat_star_9(next(&mut it)?, work), work)?,
             Re::RepeatMin(_, n) => {
                 let a = next(&mut it)?;
                 if (a.len() as u64).saturating_sub(1) * u64::from(*n) > DETERMINIZE_WORK_LIMIT {
                     return Err(Build::TooComplex);
                 }
-                minimize_9(repeat_min_9(a, *n)?)?
+                minimize_9(repeat_min_9(a, *n, work)?, work)?
             }
             Re::RepeatMinMax(_, n, m) => {
                 let a = next(&mut it)?;
                 if (a.len() as u64).saturating_sub(1) * u64::from(*m) > DETERMINIZE_WORK_LIMIT {
                     return Err(Build::TooComplex);
                 }
-                repeat_min_max_9(a, *n, *m)?
+                repeat_min_max_9(a, *n, *m, work)?
             }
-            Re::Complement(_) | Re::DeprecatedComplement(_) => {
-                minimize_9(complement(&next(&mut it)?, DETERMINIZE_WORK_LIMIT)?)?
-            }
+            Re::Complement(_) | Re::DeprecatedComplement(_) => minimize_9(
+                complement(next(&mut it)?, DETERMINIZE_WORK_LIMIT, work)?,
+                work,
+            )?,
             _ => return Err(Build::Unknown),
         };
-        a.guard()
+        a.guard(*work)
     }
 
     /// The operands of a `|` (`union`) or concatenation chain, left to
