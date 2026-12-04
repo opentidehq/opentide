@@ -1008,6 +1008,7 @@ pub fn promote_block_statuses(
         return Ok(None);
     }
     let replacement = replacement(target)?;
+    let expected = expected_after(document, &spans, target)?;
     let mut ordered: Vec<(usize, usize)> = spans.iter().map(|span| (span.0, span.1)).collect();
     ordered.sort_unstable();
     // Proved: every byte outside the statuses is kept (`splice_spans`).
@@ -1016,7 +1017,6 @@ pub fn promote_block_statuses(
         .ok_or_else(|| {
             Error::Refused("promotion would change more than the platform statuses".to_owned())
         })?;
-    let expected = expected_after(document, &spans, target)?;
     let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
     let actual = after.root_node().map_or(serde_json::Value::Null, to_json);
     if actual != expected {
