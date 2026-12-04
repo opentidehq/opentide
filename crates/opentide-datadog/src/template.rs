@@ -546,11 +546,16 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
     let len = bytes.len();
     let mut out = Vec::new();
     let mut at = 0;
+    // A line break, or the end, found for an earlier tag (`searched`).
+    let mut newline = len;
+    let mut searched = false;
     while let Some(open) = find_open(bytes, at)
         invariant
             b == bytes@,
             b == text.spec_bytes(),
             len == b.len(),
+            newline <= len,
+            newline < len ==> b[newline as int] == 0x0Au8,
             valid_utf8(b),
             at <= b.len(),
             is_char_boundary(b, at as int),
@@ -587,10 +592,17 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
         }
         let raw = width == 4;
         let body_start = open + width;
-        let line_end = match find_byte(bytes, body_start, bytes.len(), b'\n') {
-            Some(n) => n,
-            None => bytes.len(),
-        };
+        // The first line break at or after `body_start`: the one found for an earlier tag, if
+        // it is not behind, as no line break lies between that tag and it (one search per
+        // line, not per tag: a long line of tags was quadratic).
+        if !(searched && body_start <= newline) {
+            newline = match find_byte(bytes, body_start, bytes.len(), b'\n') {
+                Some(n) => n,
+                None => bytes.len(),
+            };
+            searched = true;
+        }
+        let line_end = newline;
         proof {
             if line_end < b.len() {
                 lemma_ascii_char(b, line_end as int);
@@ -1206,6 +1218,29 @@ mod tests {
     /// The proved kernel reads every message as the code before it did: the same tokens for
     /// generated texts of braces, backslashes, quotes, sigils, digits, white space (Unicode's
     /// too) and multi-byte characters.
+    /// Tags on one line share a search for its end: the lexer found the line
+    /// end again for every tag, which made a long line of tags quadratic.
+    /// The tokens are those of the old lexer, with line breaks between runs
+    /// of tags and tags left open.
+    #[test]
+    fn a_line_of_tags_lexes_as_before() {
+        let mut text = std::string::String::new();
+        for k in 0..600 {
+            text.push_str(match k % 7 {
+                0 => "{{a}} ",
+                1 => "{{#is_match \"x\" \"y\"}}",
+                2 => "\n",
+                3 => "{{b",
+                4 => "{{{{raw}}}}x{{{{/raw}}}}",
+                5 => "\\{{c}}",
+                _ => "{{!-- note --}}",
+            });
+        }
+        assert_eq!(tokens(&text), tokens_as_before(&text));
+        let line = "{{a}} ".repeat(2_000);
+        assert_eq!(tokens(&line), tokens_as_before(&line));
+    }
+
     #[test]
     fn the_kernel_lexes_as_before() {
         let alphabet = [
