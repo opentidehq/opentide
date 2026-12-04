@@ -1422,7 +1422,7 @@ pub async fn run_query(
         let brought = page.len();
         rows.extend(page);
         match next {
-            Some(next) if pager.page(brought, true) => cursor = Some(next),
+            Some(next) if pager.page(brought, true, false).1 => cursor = Some(next),
             _ => break,
         }
     }

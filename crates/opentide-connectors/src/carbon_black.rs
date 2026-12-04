@@ -556,10 +556,7 @@ impl Search<'_> {
     async fn pages(&self, results: &str) -> Result<Vec<Row>, ConnectorError> {
         let (cx, org, request) = (self.cx, self.org, self.request);
         let wanted = request.limit.saturating_add(1);
-        let mut found: Vec<Row> = Vec::new();
-        let mut rows = paging::Rows::new(wanted);
-        let mut current: usize = 0;
-        loop {
+        read_pages(wanted, |current| async move {
             let page = CarbonBlack::call(
                 cx,
                 org,
@@ -583,24 +580,46 @@ impl Search<'_> {
                     ),
                 });
             };
-            let (total, items) = page_of(&body);
-            // The rows still wanted, and whether to read on, are the pager's
-            // proved step (`paging::Rows`): at most `wanted` pages are read,
-            // whatever the server answers.
-            let before = found.len();
-            for item in items.into_iter().take(rows.left()) {
-                found.push(match item {
-                    Json::Object(document) => flatten(&document),
-                    _ => Row::new(),
-                });
-                current += 1;
-            }
-            if !rows.page(found.len() - before, current < total) {
-                break;
-            }
-        }
-        Ok(found)
+            Ok(page_of(&body))
+        })
+        .await
     }
+}
+
+/// The rows of a listing that wants `wanted`, read with `fetch` (from an
+/// offset, the page's total and items) until it has them or the server has
+/// no more. The rows to keep and whether to read on are the pager's proved
+/// step (`paging::Rows`): at most `wanted` pages are read, whatever the
+/// server answers, and a page identical to the one before (a server that
+/// ignores `start`) is not kept and ends the listing, so no row is held
+/// twice for it.
+async fn read_pages<F, Fut>(wanted: usize, mut fetch: F) -> Result<Vec<Row>, ConnectorError>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<(usize, Vec<Json>), ConnectorError>>,
+{
+    let mut found: Vec<Row> = Vec::new();
+    let mut rows = paging::Rows::new(wanted);
+    let mut previous: Option<Vec<Json>> = None;
+    let mut current: usize = 0;
+    loop {
+        let (total, items) = fetch(current).await?;
+        let repeated = previous.as_ref() == Some(&items);
+        let next = current.saturating_add(items.len().min(rows.left())) < total;
+        let (kept, more) = rows.page(items.len(), next, repeated);
+        for item in items.iter().take(kept) {
+            found.push(match item {
+                Json::Object(document) => flatten(document),
+                _ => Row::new(),
+            });
+        }
+        current += kept;
+        if !more {
+            break;
+        }
+        previous = Some(items);
+    }
+    Ok(found)
 }
 
 /// One report deploy: the tenant, the plan and the paths its calls share.
@@ -1077,6 +1096,37 @@ mod tests {
     // The bodies' bytes, keys in the sorted order the `serde_json::Map`s that
     // built them before wrote: the cassettes compare JSON bodies as data, so
     // these pin the order.
+    /// A server that ignores `start` answers its first page to every read:
+    /// the repeat is not kept and ends the listing (#2659), where the rows
+    /// of every repeat were held until the limit.
+    #[test]
+    fn a_server_that_ignores_start_has_its_rows_held_once() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let page: Vec<Json> = (1..=2)
+            .map(|pid| Json::Object([("pid".to_owned(), Json::Int(pid))].into_iter().collect()))
+            .collect();
+        let found = crate::runtime::block_on(read_pages(5, |start| {
+            asked.borrow_mut().push(start);
+            let page = page.clone();
+            async move { Ok((10, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(*asked.borrow(), [0, 2]);
+        // A server that pages as asked is read to the limit.
+        let found = crate::runtime::block_on(read_pages(5, |start| {
+            let page: Vec<Json> = (start..10)
+                .take(2)
+                .map(|pid| Json::Int(i64::try_from(pid).unwrap()))
+                .collect();
+            async move { Ok((10, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.len(), 5);
+    }
+
     /// An answer read as the object type `T`, as a process search reads it.
     fn read<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
         crate::reply::read(text.as_bytes()).unwrap()

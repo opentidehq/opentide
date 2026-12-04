@@ -466,35 +466,49 @@ impl Rows {
         rows_left(self.wanted, self.held)
     }
 
-    /// A page read that brought `brought` rows, and whether the server named
-    /// another (`next`): whether to read it. Only when the listing has not
-    /// stopped, the page brought rows, and fewer than `wanted` are held
-    /// with them; else the listing stops. The rows held count the page's,
-    /// at most `wanted`; at most `wanted` pages are read in all (`reads() +
-    /// 1`, where `reads()` is 0 or below `wanted`).
-    pub fn page(&mut self, brought: usize, next: bool) -> (r: bool)
+    /// A page read that offers `offered` rows, whether the server named
+    /// another (`next`), and whether the page is the one read before it
+    /// (`repeated`: a server that ignores the offset asked for answers its
+    /// first page again): how many of its rows to keep, and whether to read
+    /// on.
+    ///
+    /// A repeated page, or one read after the listing stopped, keeps no row
+    /// and stops it; any other keeps what is still wanted of it. The listing
+    /// reads on only when it has not stopped, the page is not a repeat,
+    /// kept rows, and fewer than `wanted` are held with them; else it stops.
+    /// At most `wanted` pages are read in all (`reads() + 1`, where
+    /// `reads()` is 0 or below `wanted`).
+    pub fn page(&mut self, offered: usize, next: bool, repeated: bool) -> (r: (usize, bool))
         ensures
-            r == (!old(self).done() && next && brought > 0 && old(self).held() + brought
-                < old(self).wanted()),
-            final(self).wanted() == old(self).wanted(),
-            final(self).held() == if old(self).held() + brought < old(self).wanted() {
-                old(self).held() + brought
+            r.0 == if old(self).done() || repeated {
+                0
+            } else if offered < old(self).wanted() - old(self).held() {
+                offered as int
             } else {
-                old(self).wanted() as int
+                old(self).wanted() - old(self).held()
             },
-            r ==> final(self).reads() == old(self).reads() + 1,
-            !r ==> final(self).reads() == old(self).reads() && final(self).done(),
+            final(self).held() == old(self).held() + r.0,
+            final(self).held() <= final(self).wanted(),
+            r.1 == (!old(self).done() && !repeated && next && r.0 > 0 && final(self).held()
+                < final(self).wanted()),
+            final(self).wanted() == old(self).wanted(),
+            r.1 ==> final(self).reads() == old(self).reads() + 1,
+            !r.1 ==> final(self).reads() == old(self).reads() && final(self).done(),
             final(self).reads() == 0 || final(self).reads() < final(self).wanted(),
     {
         proof {
             use_type_invariant(&*self);
         }
-        let held = if brought < self.wanted - self.held {
-            self.held + brought
+        let left = self.wanted - self.held;
+        let kept = if self.done || repeated {
+            0
+        } else if offered < left {
+            offered
         } else {
-            self.wanted
+            left
         };
-        let more = !self.done && next && brought > 0 && held < self.wanted;
+        let held = self.held + kept;
+        let more = !self.done && !repeated && next && kept > 0 && held < self.wanted;
         let ghost reads = if more {
             self.reads@ + 1
         } else {
@@ -505,7 +519,7 @@ impl Rows {
         proof {
             use_type_invariant(&*self);
         }
-        more
+        (kept, more)
     }
 }
 
@@ -746,16 +760,36 @@ mod tests {
         assert_eq!(rows_left(5, 2), 3);
         let mut rows = Rows::new(5);
         assert_eq!(rows.left(), 5);
-        assert!(rows.page(2, true));
-        assert!(rows.page(1, true));
+        assert_eq!(rows.page(2, true, false), (2, true));
+        assert_eq!(rows.page(1, true, false), (1, true));
         assert_eq!(rows.left(), 2);
-        assert!(!rows.page(0, true), "a page that brought no row");
-        assert!(!rows.page(1, true), "a listing that stopped stays stopped");
+        assert_eq!(
+            rows.page(0, true, false),
+            (0, false),
+            "a page that brought no row"
+        );
+        assert_eq!(
+            rows.page(1, true, false),
+            (0, false),
+            "a listing that stopped stays stopped"
+        );
         let mut rows = Rows::new(5);
-        assert!(!rows.page(9, true), "every row wanted");
+        assert_eq!(rows.page(9, true, false), (5, false), "every row wanted");
         assert_eq!(rows.left(), 0);
-        assert!(!Rows::new(5).page(2, false), "no next page");
-        assert!(!Rows::new(0).page(1, true), "no row wanted");
+        assert_eq!(
+            Rows::new(5).page(2, false, false),
+            (2, false),
+            "no next page"
+        );
+        assert_eq!(
+            Rows::new(0).page(1, true, false),
+            (0, false),
+            "no row wanted"
+        );
+        let mut rows = Rows::new(5);
+        assert_eq!(rows.page(2, true, false), (2, true));
+        assert_eq!(rows.page(2, true, true), (0, false), "a repeated page");
+        assert_eq!(rows.left(), 3);
     }
 
     /// A server that answers one row a page and always names another is
@@ -764,7 +798,7 @@ mod tests {
     fn a_listing_reads_at_most_its_wanted_rows_pages() {
         let mut rows = Rows::new(4);
         let mut pages = 1;
-        while rows.page(1, true) {
+        while rows.page(1, true, false).1 {
             pages += 1;
         }
         assert_eq!(pages, 4);
