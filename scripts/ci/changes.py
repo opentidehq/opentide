@@ -327,9 +327,7 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
 #: reverse closure holds it), runs the `verify` job. Not a path that marks
 #: every crate (data, fixtures, the engine's scripts): proofs read sources.
 VERIFIED: tuple[str, ...] = tuple(
-    tomllib.loads((ROOT / "xtask" / "verus.toml").read_text(encoding="utf-8"))["crates"][
-        "verified"
-    ]
+    tomllib.loads((ROOT / "xtask" / "verus.toml").read_text(encoding="utf-8"))["crates"]["verified"]
 )
 
 #: The facade's features, which the tests build with (the facade crate's job

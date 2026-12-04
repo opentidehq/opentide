@@ -24,7 +24,7 @@ pub(crate) const MAX_DEPTH: u32 = 1_100;
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
     error: K::ERROR.raw(),
-    trivia: TokenSet::new(&[K::WHITESPACE.raw(), K::COMMENT.raw()]),
+    trivia: opentide_parse::token_set![K::WHITESPACE.raw(), K::COMMENT.raw()],
     max_depth: MAX_DEPTH,
 };
 

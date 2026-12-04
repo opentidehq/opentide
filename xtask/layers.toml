@@ -22,6 +22,10 @@
 # - Bindings sit above the facade, not at the bottom where the plan's table
 #   lists them: they wrap the facade (D-5), and the facade alone, which the
 #   layer's `may_depend_on` enforces (UC-5.1, #836).
+# - opentide-spec (#2588) is its own layer, Specification, below Foundation:
+#   the ghost specifications and lemmas the Verus proofs share, erased from a
+#   normal build. Every crate's proof may use it (a parser's without depending
+#   on opentide-core), and it depends on no workspace crate.
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
 #   depend on it.
 # - bindings/python is the package `opentide-native` (the plan's bindings/python, UC-5.2, #837).
@@ -86,6 +90,12 @@
 # the other bindings (wasm, node) included. Direct dependencies, of any kind.
 forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 external_ok = ["opentide-native", "xtask"]
+
+[[layer]]
+name = "specification"
+tiers = [
+    ["opentide-spec"],
+]
 
 [[layer]]
 name = "foundation"

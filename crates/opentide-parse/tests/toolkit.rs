@@ -13,7 +13,7 @@
 use logos::Logos;
 use opentide_parse::{
     ErrorKind, Event, Grammar, Input, Lexeme, MAX_TREE_DEPTH, Parser, SyntaxError, TREE_BUDGET,
-    TokenSet, build, debug_errors, debug_tree, lex,
+    build, debug_errors, debug_tree, lex, token_set,
 };
 use rowan::{SyntaxKind, TextRange, TextSize};
 use std::thread;
@@ -75,7 +75,7 @@ fn grammar(max_depth: u32) -> Grammar {
     Grammar {
         eof: EOF,
         error: ERROR,
-        trivia: TokenSet::new(&[WS]),
+        trivia: token_set![WS],
         max_depth,
     }
 }
@@ -111,7 +111,7 @@ fn items(p: &mut Parser<'_>) {
             p.bump();
             items(p);
             if !p.at(R) {
-                p.err_recover("missing `)`", TokenSet::new(&[R]));
+                p.err_recover("missing `)`", token_set![R]);
             }
             p.eat(R);
             m.complete(p, GROUP);

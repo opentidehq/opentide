@@ -32,8 +32,11 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
 [crates]
 verified = [
-  # `opentide_core::spec`: the shared ghost specs and lemmas (UTF-8 and
-  # UTF-16 over `Seq`, splices, sorted disjoint spans) the other proofs use.
+  # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
+  # sorted disjoint spans) the other proofs use.
+  "opentide-spec",
+  # `yara`, `text`: the escapers and templates that write what goes to
+  # tenants (#2606).
   "opentide-core",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",

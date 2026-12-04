@@ -3664,6 +3664,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-spec"
+version = "1.2.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "opentide-spl"
 version = "1.2.0"
 dependencies = [

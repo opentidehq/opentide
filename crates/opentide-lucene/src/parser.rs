@@ -81,7 +81,7 @@ fn with_events<R>(source: &str, f: impl FnOnce(&Input<'_>, Vec<Event>) -> R) -> 
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
+        trivia: const { K::set(&[K::Whitespace]) },
         max_depth: MAX_DEPTH,
     };
     let input = Input::new(source, lex(source), grammar);

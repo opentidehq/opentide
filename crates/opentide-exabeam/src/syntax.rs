@@ -1,7 +1,7 @@
 //! The Exabeam Query Language's kinds and rowan language. The lexer is
 //! [`crate::lexer`].
 
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 
 /// A token of the tree or a node. The grammar reads its tokens from the text
 /// where it expects them (`parser.rs`); the pieces of the context-free
@@ -154,11 +154,17 @@ impl SyntaxKind {
     }
 
     /// A set of piece kinds.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub(crate) const fn set(kinds: &[SyntaxKind]) -> TokenSet {
         let mut set = TokenSet::EMPTY;
         let mut i = 0;
         while i < kinds.len() {
-            set = set.with(kinds[i].raw());
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
         set

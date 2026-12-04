@@ -10,7 +10,7 @@
 //! crate's tests have always found them. SPL's `KEYWORDS` table is
 //! `opentide-highlight`'s `keywords/spl.rs`.
 
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 
 pub use crate::check::analyze;
 pub use crate::lexer::lex;
@@ -337,18 +337,22 @@ impl SyntaxKind {
         (self as u16) < FIRST_NODE as u16
     }
 
-    /// A set of token kinds, for expected and recovery sets. Fails to
-    /// compile (in a `const`) for a node kind or more than 16 kinds.
+    /// A set of token kinds, for expected and recovery sets.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub const fn set(kinds: &[SyntaxKind]) -> TokenSet {
-        assert!(kinds.len() <= 16, "a set of more than 16 kinds: split it");
-        let mut raw = [rowan::SyntaxKind(0); 16];
+        let mut set = TokenSet::EMPTY;
         let mut i = 0;
         while i < kinds.len() {
             assert!(kinds[i].is_token(), "a node kind in a token set");
-            raw[i] = kinds[i].raw();
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
-        TokenSet::new(raw.split_at(kinds.len()).0)
+        set
     }
 }
 

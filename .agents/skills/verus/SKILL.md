@@ -18,7 +18,7 @@ tenant or network controls could make it panic, overflow or never end.
   sub-issues too.
 - **Set-up:** [#2588](https://github.com/opentidehq/opentide/issues/2588): the pinned Verus
   release (`xtask/verus.toml`), `cargo xtask verify`, CI's `verify` job, the shared ghost specs
-  (`opentide_core::spec`) and the first proof (`TokenSet`). What is proved and what it trusts:
+  (the `opentide-spec` crate, below every other) and the first proof (`TokenSet`). What is proved and what it trusts:
   [`docs/internal/proofs.md`](../../../docs/internal/proofs.md).
 
 ## 1. Is it in scope? Five rules, all of them
@@ -63,20 +63,33 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The kinds `s` holds: `TokenSet`'s view, one bit per kind in eight 64-bit words.
-pub open spec fn view(s: TokenSet) -> Set<u16> {
-    Set::new(|k: u16| k < TokenSet::CAPACITY && (s.0[(k / 64) as int] >> (k % 64)) & 1 == 1)
+/// A kind a set can hold: the bound is the type's invariant, not a panic.
+pub struct TokenKind(u16);
+
+impl TokenKind {
+    #[verifier::type_invariant]
+    spec fn fits(self) -> bool { self.0 < 512 }
+
+    /// `None` for a kind no set holds: the caller decides, nothing panics.
+    pub const fn new(kind: SyntaxKind) -> (r: Option<Self>)
+        ensures (kind.0 < 512) == (r is Some), r is Some ==> r->Some_0@ == kind.0,
+    { if kind.0 < 512 { Some(Self(kind.0)) } else { None } }
 }
 
 impl TokenSet {
-    /// This set and `kind`.
-    pub const fn with(self, kind: SyntaxKind) -> (r: Self)
-        requires kind.0 < Self::CAPACITY,
-        ensures view(r) == view(self).insert(kind.0),
+    /// The kinds the set holds, one bit per kind in eight 64-bit words.
+    pub closed spec fn view(self) -> ISet<u16> {
+        ISet::new(|k: u16| k < 512 && bit(self.0[(k / 64) as int], (k % 64) as u64))
+    }
+
+    /// This set and `kind`: total, for every set and every `TokenKind`.
+    pub const fn with(self, kind: TokenKind) -> (r: Self)
+        ensures r@ == self@.insert(kind@),
     {
+        proof { use_type_invariant(kind); }
         let mut words = self.0;
         words[(kind.0 / 64) as usize] |= 1 << (kind.0 % 64);
-        proof { lemma_set_bit(self.0, words, kind.0); } // a `by (bit_vector)` lemma
+        // ... `lemma_set_bit`, a `by (bit_vector)` lemma, for each bit
         Self(words)
     }
 }
@@ -92,8 +105,9 @@ impl TokenSet {
   where `saturating_*` and `checked_*` earn their keep. Bit tricks go `by (bit_vector)`, products
   `by (nonlinear_arith)`.
 - **Strings:** reason over `s@` (a `Seq<char>`) or the bytes, with the char-boundary and UTF-16
-  lemmas of `opentide_core::spec` (#2588) rather than one module's own; a lemma two crates need
-  goes there.
+  lemmas of `opentide_spec` (#2588, a crate of ghost code below every other, so a parser's proof
+  uses it without depending on `opentide-core`) rather than one module's own; a lemma two crates
+  need goes there.
 - **Outside crates at the edge:** an `assume_specification` states what the code relies on from
   `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
   Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what
@@ -131,9 +145,11 @@ changes, under `PR gate`, and on every push and the nightly.
 ### What Verus refuses, and the shape that passes
 
 - **A panic it cannot rule out.** `assert!`, `unwrap` and an index it cannot bound are proof
-  obligations. Where the panic is the API (`TokenSet::with` refuses a kind past the capacity), keep
-  the check in a thin function outside `verus!` and prove the body behind it (`insert`, with a
-  `requires`).
+  obligations, and the answer is not to keep the panic in a wrapper outside `verus!`: make the
+  function total. Put the bound in a type with a `#[verifier::type_invariant]` whose constructor
+  returns an `Option` (`TokenKind::new`), so the function that needs it takes the type and cannot
+  fail (`TokenSet::with`). A value known at build time is checked in a `const { }` block
+  (`token_set!`), where a failure stops the build and never a run.
 - **A private field in a public contract.** State the contract on a `closed spec fn view(self)`
   and write `ensures r@ == ...`.
 - **A type from another crate.** Declare it with `#[verifier::external_type_specification]`
