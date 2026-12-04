@@ -37,13 +37,15 @@
 //! Proved with Verus (#2609): the bag distance ([`bag_distance`], and the
 //! counts one value keeps for many candidates) is the characters one spelling
 //! has that the other lacks, and never more than the optimal string alignment
-//! distance (`lemma_bag_le_osa`); a shared prefix and suffix change neither,
-//! so the bag cut in [`Candidates::ranked`] never drops a candidate the
-//! distance between the middles would keep (`lemma_bag_cut`). The tie order is
-//! total over candidates of distinct texts (`lemma_order`), so sorting by it
-//! puts them in one order whatever order they came in. `strsim`'s distance,
-//! `f64::total_cmp`, `str`'s order and `Chars::as_str` are trusted
-//! (`docs/internal/proofs.md`).
+//! distance (`lemma_bag_le_osa`); a shared prefix and suffix change neither
+//! (`lemma_bag_cut`). [`Candidates::ranked`] keeps a candidate exactly when
+//! its per-candidate screen does, and the screen's cuts (the difference in
+//! length, the bag distance) only drop a candidate whose distance between the
+//! middles is past the bound. The tie order is total over candidates of
+//! distinct texts (`lemma_order`), so sorting by it puts them in one order
+//! whatever order they came in. `strsim`'s distance, `f64::total_cmp`,
+//! `str`'s order and `Chars::as_str` are trusted, and the bound from the
+//! words is taken as given (`docs/internal/proofs.md`).
 
 use std::cmp::Ordering;
 use std::str::Chars;
@@ -211,40 +213,23 @@ impl Candidates {
                 continue;
             }
             let same_word = item.folded == folded;
-            // The distance is at least the difference in length: skip the rest.
-            if !same_word && item.length.abs_diff(length) > edits {
-                continue;
-            }
-            // Nor fewer than the characters one has that the other lacks,
-            // the same over the whole spellings as over what lies between
-            // their shared prefix and suffix: measured first, as most
-            // candidates of a near length stop here, before the distance
-            // (most of what an unknown name cost).
-            let bag = match &value_bag {
-                Some(value) => value.distance(&item.lower),
-                None => bag_distance(&lower, &item.lower),
+            // The same word qualifies whatever its distance; any other only
+            // within the bound (`screen`).
+            let distance = if same_word {
+                measure(&lower, &item.lower)
+            } else {
+                let Some(distance) = screen(
+                    &lower,
+                    length,
+                    value_bag.as_ref(),
+                    &item.lower,
+                    item.length,
+                    edits,
+                ) else {
+                    continue;
+                };
+                distance
             };
-            if !same_word && bag.is_some_and(|d| d > edits) {
-                continue;
-            }
-            // A common prefix and suffix cost no edit: measure what lies
-            // between, against a third of the words it falls in.
-            let (a, b) = middles(&lower, &item.lower);
-            let (wa, wb) = words(&lower, &item.lower);
-            let differing = wa.chars().count().max(wb.chars().count());
-            let bound = edits.min(max_edits(differing));
-            if !same_word && a.chars().count().abs_diff(b.chars().count()) > bound {
-                continue;
-            }
-            if !same_word && bag.is_some_and(|d| d > bound) {
-                continue;
-            }
-            #[cfg(test)]
-            tests::DISTANCES.with(|n| n.set(n.get() + 1));
-            let distance = osa_distance(a, b);
-            if !same_word && distance > bound {
-                continue;
-            }
             scored.push(Scored {
                 candidate: &item.text,
                 index: item.index,
@@ -540,17 +525,117 @@ fn osa_distance(a: &str, b: &str) -> (r: usize)
 
 /// What `chars` has not read yet (`Chars::as_str`).
 #[verifier::external_body]
-fn rest<'s>(chars: &Chars<'s>) -> (r: &'s str)
+pub(crate) fn rest<'s>(chars: &Chars<'s>) -> (r: &'s str)
     ensures
         r@ == chars.remaining(),
 {
     chars.as_str()
 }
 
+/// How many characters `a` and `b` share at their start.
+pub open spec fn prefix_len(a: Seq<char>, b: Seq<char>) -> nat
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a[0] == b[0] {
+        1 + prefix_len(a.drop_first(), b.drop_first())
+    } else {
+        0
+    }
+}
+
+/// How many characters `a` and `b` share at their end.
+pub open spec fn suffix_len(a: Seq<char>, b: Seq<char>) -> nat
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a.last() == b.last() {
+        1 + suffix_len(a.drop_last(), b.drop_last())
+    } else {
+        0
+    }
+}
+
+/// What is left of `a` and `b` once the longest prefix they share, then the
+/// longest suffix what remains shares, are set aside.
+pub open spec fn mid(a: Seq<char>, b: Seq<char>) -> (Seq<char>, Seq<char>) {
+    let n = prefix_len(a, b) as int;
+    let (x, y) = (a.skip(n), b.skip(n));
+    let m = suffix_len(x, y) as int;
+    (x.take(x.len() - m), y.take(y.len() - m))
+}
+
+proof fn lemma_prefix(a: Seq<char>, b: Seq<char>)
+    ensures
+        prefix_len(a, b) <= a.len(),
+        prefix_len(a, b) <= b.len(),
+        a.take(prefix_len(a, b) as int) == b.take(prefix_len(a, b) as int),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a[0] == b[0] {
+        lemma_prefix(a.drop_first(), b.drop_first());
+        let n = prefix_len(a, b) as int;
+        assert(a.take(n) =~= seq![a[0]] + a.drop_first().take(n - 1));
+        assert(b.take(n) =~= seq![b[0]] + b.drop_first().take(n - 1));
+    } else {
+        assert(a.take(0) =~= b.take(0));
+    }
+}
+
+proof fn lemma_suffix(a: Seq<char>, b: Seq<char>)
+    ensures
+        suffix_len(a, b) <= a.len(),
+        suffix_len(a, b) <= b.len(),
+        a.skip(a.len() - suffix_len(a, b)) == b.skip(b.len() - suffix_len(a, b)),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a.last() == b.last() {
+        lemma_suffix(a.drop_last(), b.drop_last());
+        let m = suffix_len(a, b) as int;
+        assert(a.skip(a.len() - m) =~= a.drop_last().skip(a.len() - m).push(a.last()));
+        assert(b.skip(b.len() - m) =~= b.drop_last().skip(b.len() - m).push(b.last()));
+    } else {
+        assert(a.skip(a.len() as int) =~= b.skip(b.len() as int));
+    }
+}
+
+/// `mid` sets aside a prefix and a suffix both share.
+proof fn lemma_mid(a: Seq<char>, b: Seq<char>)
+    ensures
+        ends(a, b, mid(a, b).0, mid(a, b).1),
+{
+    let n = prefix_len(a, b) as int;
+    lemma_prefix(a, b);
+    let (x, y) = (a.skip(n), b.skip(n));
+    lemma_suffix(x, y);
+    let m = suffix_len(x, y) as int;
+    let (p, s) = (a.take(n), x.skip(x.len() - m));
+    assert(a =~= p + mid(a, b).0 + s);
+    assert(b =~= p + mid(a, b).1 + s);
+}
+
+/// The optimal string alignment distance is at least the difference in
+/// length: each edit changes the length by at most one.
+proof fn lemma_osa_gap(a: Seq<char>, b: Seq<char>)
+    ensures
+        osa(a, b) >= a.len() - b.len(),
+        osa(a, b) >= b.len() - a.len(),
+    decreases a.len() + b.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        let (x, y) = (a.drop_last(), b.drop_last());
+        lemma_osa_gap(x, b);
+        lemma_osa_gap(a, y);
+        lemma_osa_gap(x, y);
+        if a.len() >= 2 && b.len() >= 2 {
+            lemma_osa_gap(x.drop_last(), y.drop_last());
+        }
+    }
+}
+
 /// `a` and `b` after the prefix they share.
 fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
     ensures
-        exists|p: Seq<char>| a@ == p + r.0@ && b@ == p + r.1@,
+        r.0@ == a@.skip(prefix_len(a@, b@) as int),
+        r.1@ == b@.skip(prefix_len(a@, b@) as int),
 {
     let mut left = a.chars();
     let mut right = b.chars();
@@ -560,6 +645,7 @@ fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
         invariant
             a@ == p + left.remaining(),
             b@ == p + right.remaining(),
+            prefix_len(a@, b@) == p.len() + prefix_len(left.remaining(), right.remaining()),
         decreases left.remaining().len(),
     {
         let (rx, ry) = (rest(&left), rest(&right));
@@ -567,19 +653,25 @@ fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
         match (left.next(), right.next()) {
             (Some(one), Some(other)) => {
                 if one != other {
-                    assert(a@ == p + rx@ && b@ == p + ry@);
+                    assert(prefix_len(before_x, before_y) == 0);
+                    assert(a@.skip(p.len() as int) =~= rx@);
+                    assert(b@.skip(p.len() as int) =~= ry@);
                     return (rx, ry);
                 }
                 proof {
                     assert(before_x =~= seq![one] + left.remaining());
                     assert(before_y =~= seq![one] + right.remaining());
+                    assert(before_x.drop_first() =~= left.remaining());
+                    assert(before_y.drop_first() =~= right.remaining());
                     assert(p + before_x =~= p.push(one) + left.remaining());
                     assert(p + before_y =~= p.push(one) + right.remaining());
                     p = p.push(one);
                 };
             },
             _ => {
-                assert(a@ == p + rx@ && b@ == p + ry@);
+                assert(prefix_len(before_x, before_y) == 0);
+                assert(a@.skip(p.len() as int) =~= rx@);
+                assert(b@.skip(p.len() as int) =~= ry@);
                 return (rx, ry);
             },
         }
@@ -589,7 +681,8 @@ fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
 /// `a` and `b` before the suffix they share.
 fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
     ensures
-        exists|s: Seq<char>| a@ == r.0@ + s && b@ == r.1@ + s,
+        r.0@ == a@.take(a@.len() - suffix_len(a@, b@)),
+        r.1@ == b@.take(b@.len() - suffix_len(a@, b@)),
 {
     let mut left = a.chars();
     let mut right = b.chars();
@@ -599,6 +692,7 @@ fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
         invariant
             a@ == left.remaining() + s,
             b@ == right.remaining() + s,
+            suffix_len(a@, b@) == s.len() + suffix_len(left.remaining(), right.remaining()),
         decreases left.remaining().len(),
     {
         let (rx, ry) = (rest(&left), rest(&right));
@@ -606,19 +700,25 @@ fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
         match (left.next_back(), right.next_back()) {
             (Some(one), Some(other)) => {
                 if one != other {
-                    assert(a@ == rx@ + s && b@ == ry@ + s);
+                    assert(suffix_len(before_x, before_y) == 0);
+                    assert(a@.take(a@.len() - s.len()) =~= rx@);
+                    assert(b@.take(b@.len() - s.len()) =~= ry@);
                     return (rx, ry);
                 }
                 proof {
                     assert(before_x =~= left.remaining().push(one));
                     assert(before_y =~= right.remaining().push(one));
+                    assert(before_x.drop_last() =~= left.remaining());
+                    assert(before_y.drop_last() =~= right.remaining());
                     assert(before_x + s =~= left.remaining() + (seq![one] + s));
                     assert(before_y + s =~= right.remaining() + (seq![one] + s));
                     s = seq![one] + s;
                 };
             },
             _ => {
-                assert(a@ == rx@ + s && b@ == ry@ + s);
+                assert(suffix_len(before_x, before_y) == 0);
+                assert(a@.take(a@.len() - s.len()) =~= rx@);
+                assert(b@.take(b@.len() - s.len()) =~= ry@);
                 return (rx, ry);
             },
         }
@@ -629,17 +729,156 @@ fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
 /// set aside: the part an edit has to change.
 fn middles<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
     ensures
+        (r.0@, r.1@) == mid(a@, b@),
         ends(a@, b@, r.0@, r.1@),
 {
     let (after_a, after_b) = skip_prefix(a, b);
     let r = skip_suffix(after_a, after_b);
     proof {
-        let p = choose|p: Seq<char>| a@ == p + after_a@ && b@ == p + after_b@;
-        let s = choose|s: Seq<char>| after_a@ == r.0@ + s && after_b@ == r.1@ + s;
-        assert(a@ =~= p + r.0@ + s);
-        assert(b@ =~= p + r.1@ + s);
+        lemma_mid(a@, b@);
     }
     r
+}
+
+/// The number of characters of `s`.
+fn char_count(s: &str) -> (r: usize)
+    ensures
+        r == s@.len(),
+{
+    let mut chars = s.chars();
+    let mut count = 0usize;
+    #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+    loop
+        invariant
+            count + chars.remaining().len() == s@.len(),
+            s@.len() <= s.len(),
+        ensures
+            count == s@.len(),
+        decreases chars.remaining().len(),
+    {
+        match chars.next() {
+            Some(_) => count += 1,
+            None => break,
+        }
+    }
+    count
+}
+
+/// The bound a typo in the words holding the middles may take
+/// (`max_edits` of the longer of those words, `words`); not proved.
+pub uninterp spec fn word_limit(value: Seq<char>, other: Seq<char>) -> int;
+
+/// `max_edits` of the whole words of `value` and `other` that hold their
+/// middles (`words`).
+#[verifier::external_body]
+fn word_bound(value: &str, other: &str) -> (r: usize)
+    ensures
+        r as int == word_limit(value@, other@),
+{
+    let (wa, wb) = words(value, other);
+    max_edits(wa.chars().count().max(wb.chars().count()))
+}
+
+/// The bound `screen` measures the middles of `value` and `other` against:
+/// `edits`, and no more than a third of the words they fall in.
+pub open spec fn screen_bound(value: Seq<char>, other: Seq<char>, edits: int) -> int {
+    least(edits, word_limit(value, other))
+}
+
+/// The distance between `value` and `other` (lower-cased spellings), when it
+/// is within the bound: the optimal string alignment distance between their
+/// middles, `None` past `screen_bound`. The cheap cuts come first (the
+/// difference in length, the bag distance), and each only drops a candidate
+/// whose distance is past the bound (`lemma_osa_gap`, `lemma_bag_cut`).
+fn screen(
+    value: &str,
+    value_len: usize,
+    value_bag: Option<&Bag>,
+    other: &str,
+    other_len: usize,
+    edits: usize,
+) -> (r: Option<usize>)
+    requires
+        value_len == value@.len(),
+        other_len == other@.len(),
+        value_bag matches Some(bag) ==> bag.wf() && bag.spelling@ == value@,
+    ensures
+        r is None ==> osa(mid(value@, other@).0, mid(value@, other@).1) > screen_bound(
+            value@,
+            other@,
+            edits as int,
+        ),
+        r matches Some(d) ==> d == osa(mid(value@, other@).0, mid(value@, other@).1) && d
+            <= screen_bound(value@, other@, edits as int),
+{
+    let ghost (ma, mb) = mid(value@, other@);
+    proof {
+        lemma_mid(value@, other@);
+        lemma_bag_cut(value@, other@, ma, mb);
+        lemma_osa_gap(ma, mb);
+        let (p, s) = choose|p: Seq<char>, s: Seq<char>| value@ == p + ma + s && other@ == p + mb
+            + s;
+        assert(value@.len() == p.len() + ma.len() + s.len());
+        assert(other@.len() == p.len() + mb.len() + s.len());
+    }
+    // The distance is at least the difference in length: skip the rest.
+    #[expect(clippy::manual_abs_diff, reason = "vstd has no specification of `abs_diff`")]
+    let gap = if value_len >= other_len { value_len - other_len } else { other_len - value_len };
+    if gap > edits {
+        return None;
+    }
+    // Nor fewer than the characters one has that the other lacks, the same
+    // over the whole spellings as over what lies between their shared prefix
+    // and suffix: measured first, as most candidates of a near length stop
+    // here, before the distance (most of what an unknown name cost).
+    let bag = match value_bag {
+        Some(counted) => counted.distance(other),
+        None => bag_distance(value, other),
+    };
+    let past_edits = match bag {
+        Some(d) => d > edits,
+        None => false,
+    };
+    if past_edits {
+        return None;
+    }
+    // A common prefix and suffix cost no edit: measure what lies between,
+    // against a third of the words it falls in.
+    let (a, b) = middles(value, other);
+    let words = word_bound(value, other);
+    let bound = if edits <= words { edits } else { words };
+    let (len_a, len_b) = (char_count(a), char_count(b));
+    #[expect(clippy::manual_abs_diff, reason = "vstd has no specification of `abs_diff`")]
+    let middle_gap = if len_a >= len_b { len_a - len_b } else { len_b - len_a };
+    if middle_gap > bound {
+        return None;
+    }
+    let past_bound = match bag {
+        Some(d) => d > bound,
+        None => false,
+    };
+    if past_bound {
+        return None;
+    }
+    #[cfg(test)]
+    tests::DISTANCES.with(|n| n.set(n.get() + 1));
+    let distance = osa_distance(a, b);
+    if distance > bound {
+        return None;
+    }
+    Some(distance)
+}
+
+/// The distance between the middles of `value` and `other`, with no bound:
+/// for a candidate that is the same word.
+fn measure(value: &str, other: &str) -> (r: usize)
+    ensures
+        r == osa(mid(value@, other@).0, mid(value@, other@).1),
+{
+    let (a, b) = middles(value, other);
+    #[cfg(test)]
+    tests::DISTANCES.with(|n| n.set(n.get() + 1));
+    osa_distance(a, b)
 }
 
 /// Nothing counted yet: no character of an empty prefix.
