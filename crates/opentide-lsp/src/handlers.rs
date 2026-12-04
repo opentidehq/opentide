@@ -984,22 +984,27 @@ fn mark_configuration(session: &Session) {
     }
 }
 
+/// The text after the editor's changes, in order (`didChange`): a change with
+/// a range replaces it, one without replaces the whole text. Proved
+/// (`crate::edit`, #2634): the result is the editor's text for every text and
+/// every sequence of changes, and no position can fall off a char boundary,
+/// since the edit counts chars and never slices bytes.
 fn apply_content_changes(
     text: impl Into<String>,
     changes: impl IntoIterator<Item = lsp::TextDocumentContentChangeEvent>,
 ) -> String {
-    let mut current = text.into();
-    for change in changes {
-        match change.range {
-            Some(range) => {
-                let start = offset(&current, range.start);
-                let end = offset(&current, range.end).max(start);
-                current.replace_range(start..end, &change.text);
-            }
-            None => current = change.text,
-        }
-    }
-    current
+    let position = |p: lsp::Position| crate::edit::Pos {
+        line: p.line,
+        character: p.character,
+    };
+    let changes: Vec<crate::edit::Change> = changes
+        .into_iter()
+        .map(|change| crate::edit::Change {
+            range: change.range.map(|r| (position(r.start), position(r.end))),
+            text: change.text,
+        })
+        .collect();
+    crate::edit::apply_changes(text.into(), &changes)
 }
 
 /// Read again the files a watcher reports: an object file re-indexes its
