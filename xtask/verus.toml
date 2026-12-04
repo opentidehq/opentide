@@ -35,6 +35,9 @@ verified = [
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
+  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
+  # character it takes (#2647).
+  "opentide-exabeam",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",

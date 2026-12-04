@@ -2875,6 +2875,7 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
