@@ -57,6 +57,9 @@ verified = [
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642).
   "opentide-yaral",
+  # `replay`: a replay matches a recording exactly when its alignment says
+  # so, and a `Sequence` serves each interaction in turn, cycling (#2636).
+  "opentide-cassette",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans) the other proofs use.
   "opentide-spec",
