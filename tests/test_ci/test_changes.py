@@ -485,6 +485,8 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # The pin, the command and the script that installs Verus.
         ("xtask/verus.toml", True),
         ("xtask/src/verify.rs", True),
+        ("xtask/src/lib.rs", True),
+        ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
         # A verified crate above opentide-parse: its own proofs run.
         ("crates/opentide-kql/src/check.rs", True),

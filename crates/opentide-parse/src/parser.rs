@@ -588,9 +588,9 @@ mod tests {
         let root = p.start();
         stuck(&mut p);
         root.complete(&mut p, ROOT);
-        let before = crate::repairs();
+        let before = crate::tree::thread_repairs();
         let events = p.finish();
-        assert_eq!(crate::repairs(), before + 1);
+        assert_eq!(crate::tree::thread_repairs(), before + 1);
         let parse = build(&input, events);
         assert_eq!(parse.green.to_string(), source);
     }
@@ -618,13 +618,17 @@ mod tests {
         let (source, lexemes) = words(2);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::new(&input);
-        let before = crate::repairs();
+        let before = crate::tree::thread_repairs();
         let root = p.start();
         p.bump();
         drop(p.start());
         p.bump();
         root.complete(&mut p, ROOT);
-        assert!(crate::repairs() >= before + 2, "the drop and the close");
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            before + 2,
+            "the drop and the close"
+        );
         let parse = build(&input, p.finish());
         let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(parse.green);
         assert_eq!(
@@ -640,7 +644,7 @@ mod tests {
         let (source, lexemes) = words(2);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::new(&input);
-        let before = crate::repairs();
+        let before = crate::tree::thread_repairs();
         let root = p.start();
         let outer = p.start();
         p.bump();
@@ -652,13 +656,17 @@ mod tests {
         assert_eq!(outer.kind(), ERROR);
         assert_eq!(inner.kind(), ERROR);
         assert_eq!(
-            crate::repairs(),
+            crate::tree::thread_repairs(),
             before + 2,
             "the close above, and the dead close"
         );
-        let mid = crate::repairs();
+        let mid = crate::tree::thread_repairs();
         let parse = build(&input, p.finish());
-        assert_eq!(crate::repairs(), mid, "the events need no repair");
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            mid,
+            "the events need no repair"
+        );
         let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(parse.green);
         assert_eq!(
             crate::debug_tree(&tree, |k| k.0),
@@ -673,19 +681,23 @@ mod tests {
         let (source, lexemes) = words(3);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::new(&input);
-        let before = crate::repairs();
+        let before = crate::tree::thread_repairs();
         let mut open = Vec::new();
         for _ in 0..crate::record::START_CAP {
             open.push(p.start());
         }
         p.bump();
         let refused = p.start();
-        assert_eq!(crate::repairs(), before + 1);
+        assert_eq!(crate::tree::thread_repairs(), before + 1);
         refused.complete(&mut p, ERROR);
         while let Some(m) = open.pop() {
             m.complete(&mut p, ROOT);
         }
-        assert_eq!(crate::repairs(), before + 1, "the rest closes cleanly");
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            before + 1,
+            "the rest closes cleanly"
+        );
         let parse = build(&input, p.finish());
         assert_eq!(parse.green.to_string(), source, "lossless");
         assert_eq!(parse.errors.len(), 1, "{:?}", parse.errors);
