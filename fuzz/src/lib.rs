@@ -8,7 +8,8 @@ use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
 /// Everything an editor asks of a document: analysis, hover, completion and
 /// signature help at a few offsets, and for Tide its index, outline, links,
 /// lens and inlay hints. A panic or a run past the fuzzer's `-timeout` is
-/// the failure.
+/// the failure, and so is a parse whose events took a repair
+/// (`opentide_parse::repairs`): a grammar's bug, which `build` survives.
 pub fn exercise(language: LanguageId, text: &str) {
     let path = match language {
         LanguageId::TideYaml => "/w/objects/rules/fuzz.yaml",
@@ -17,6 +18,7 @@ pub fn exercise(language: LanguageId, text: &str) {
     let host = MemoryWorkspace {
         files: vec![(path.to_string(), text.to_string())],
     };
+    let repairs = opentide_parse::repairs();
     let response = opentide_analysis::analyze(
         &host,
         AnalyzeRequest {
@@ -43,6 +45,7 @@ pub fn exercise(language: LanguageId, text: &str) {
         let _ = opentide_analysis::tide::reference_lens(text, &index);
         let _ = opentide_analysis::tide::inlay_hints(text, &index);
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "{language:?}: a parse took a repair");
 }
 
 /// Run a session of LSP messages against the host: each `\0`-separated
