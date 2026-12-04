@@ -144,16 +144,16 @@ fn injected(
     if lead + trail >= text.len() || text.trim().is_empty() {
         return None;
     }
-    let inner = text
-        .trim_start_matches(['\n', '\r'])
-        .trim_end_matches(['\n', '\r'])
-        .to_string();
-    // The query's map, escapes and span: well formed (`span_map::query_map`, proved).
-    let QueryMap {
-        map: host_map,
-        escapes,
-        span,
-    } = scalar.query_map(lead, trail)?;
+    // The query's text, map, escapes and span, cut together: a map entry per
+    // byte of the text, and well formed (`span_map::query_text`, proved).
+    let (
+        inner,
+        QueryMap {
+            map: host_map,
+            escapes,
+            span,
+        },
+    ) = scalar.query(lead, trail)?;
     Some(InjectedQuery {
         language,
         platform,

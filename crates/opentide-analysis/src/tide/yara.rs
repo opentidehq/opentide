@@ -613,6 +613,8 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     rule.meta_scoring();
     rule.bodies(&[(&strings, &strings_map), (&condition, &condition_map)]);
     let Builder { core, items } = rule.b;
+    // `inner` and `host_map`: one map entry per byte of the text
+    // (`parts::Builder::into_parts`, proved).
     let (text, map, parts) = core.into_parts();
     // The assembled text covers the bodies' scalars and what lies between:
     // the block's own fields. The meta lines deploy writes from the object

@@ -1212,6 +1212,46 @@ pub fn query_map(buf: &ScalarBuf, lead: usize, trail: usize) -> (r: Option<Query
     Some(QueryMap { map, escapes, span })
 }
 
+/// `text`'s bytes from `from` to `to`, as a `String`: `None` when the range
+/// is not inside the text or does not fall on character boundaries.
+/// Trusted (docs/internal/proofs.md): `str::get` with a byte range returns
+/// exactly those bytes, as `str` documents.
+#[verifier::external_body]
+fn byte_range(text: &str, from: usize, to: usize) -> (r: Option<String>)
+    ensures
+        r matches Some(s) ==> from <= to <= encode_utf8(text@).len() && encode_utf8(s@)
+            == encode_utf8(text@).subrange(from as int, to as int),
+{
+    text.get(from..to).map(str::to_owned)
+}
+
+/// The query inside `buf`'s text once `lead` bytes at its start and `trail`
+/// at its end are cut off: its text and its [`query_map`]. `None` when
+/// nothing is left (or, never for a decoder's cut, the cut is not on
+/// character boundaries).
+///
+/// Proved: the text is the scalar's bytes from `lead` to `len - trail`, the
+/// same range as the map, so it has one map entry per byte: an
+/// `InjectedQuery`'s `inner` and `host_map` are made here, together.
+pub fn query_text(buf: &ScalarBuf, lead: usize, trail: usize) -> (r: Option<(String, QueryMap)>)
+    ensures
+        r matches Some(p) ==> {
+            &&& encode_utf8(p.0@).len() == p.1.map@.len()
+            &&& encode_utf8(p.0@) == encode_utf8(buf.text_view()).subrange(
+                lead as int,
+                buf.map_view().len() - trail,
+            )
+        },
+{
+    proof {
+        use_type_invariant(buf);
+    }
+    let q = query_map(buf, lead, trail)?;
+    let n = buf.map().len();
+    let text = byte_range(buf.text(), lead, n - trail)?;
+    Some((text, q))
+}
+
 /// `clamp_pos`, in a contract.
 pub open spec fn clamp_spec(at: usize) -> usize {
     if at > MAX_POS { MAX_POS } else { at }

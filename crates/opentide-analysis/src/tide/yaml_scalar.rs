@@ -17,7 +17,7 @@
 //! byte they come from, so a position inside the value lands on the source
 //! character that produced it.
 
-use crate::tide::span_map::{QueryMap, ScalarBuf, host_end, query_map};
+use crate::tide::span_map::{QueryMap, ScalarBuf, host_end, query_text};
 use crate::tide::yaml_path::mapping_key;
 use opentide_core::ByteSpan;
 
@@ -110,9 +110,10 @@ impl Scalar {
     }
 
     /// The query inside the text, once `lead` bytes at its start and `trail`
-    /// at its end are cut off ([`query_map`]).
-    pub(crate) fn query_map(&self, lead: usize, trail: usize) -> Option<QueryMap> {
-        query_map(&self.buf, lead, trail)
+    /// at its end are cut off: its text and its map, cut from the same range
+    /// ([`query_text`], proved: a map entry per byte of the text).
+    pub(crate) fn query(&self, lead: usize, trail: usize) -> Option<(String, QueryMap)> {
+        query_text(&self.buf, lead, trail)
     }
 
     /// The source byte right after what produced byte `i` of `text`.
