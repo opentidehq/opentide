@@ -16,6 +16,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_white_space;
 
+// opentide-core's proved UUID specs (#2681), ghost code a normal build erases.
+#[cfg(verus_keep_ghost)]
+use opentide_core::ids::{canonical_of, lemma_canonical_idempotent};
+
 use super::{SCHEMA_ID, id_kind, stores_ids};
 use crate::fs::FileSystem;
 
@@ -2044,6 +2048,29 @@ pub(crate) fn shard_file_name(canonical: &str) -> (r: String)
     name
 }
 
+/// The canonical UUID `object_uuid` spells and the name of its shard's file
+/// (`Shard::load`), `None` when it spells no UUID: the name is the canonical
+/// form, which is its own canonical form, and `.json` (over opentide-core's
+/// proved `ids::canonical`, #2681).
+pub(crate) fn shard_name(object_uuid: &str) -> (r: Option<(String, String)>)
+    ensures
+        (r is Some) == (canonical_of(object_uuid@) is Some),
+        r is Some ==> r->Some_0.0@ == canonical_of(object_uuid@)->Some_0,
+        r is Some ==> canonical_of(r->Some_0.0@) == Some(r->Some_0.0@),
+        r is Some ==> r->Some_0.1@ == r->Some_0.0@ + json_suffix(),
+{
+    match opentide_core::ids::canonical(object_uuid) {
+        Some(uuid) => {
+            proof {
+                lemma_canonical_idempotent(object_uuid@);
+            }
+            let name = shard_file_name(&uuid);
+            Some((uuid, name))
+        },
+        None => None,
+    }
+}
+
 /// The length of the stem of `name`, when it ends with `.json`
 /// (`shard_stem`).
 pub(crate) fn json_stem_len(name: &[char]) -> (r: Option<usize>)
@@ -2175,12 +2202,15 @@ pub fn canonical(value: &str) -> Option<String> {
 ///
 /// *value* is not a UUID.
 pub fn canonical_uuid(value: &str) -> Result<String, StateError> {
-    canonical(value).ok_or_else(|| {
-        StateError::new(
-            "deployment_state_shape",
-            format!("{value:?} is not a UUID, so it cannot name a deployment state shard"),
-        )
-    })
+    canonical(value).ok_or_else(|| not_a_uuid(value))
+}
+
+/// `deployment_state_shape`: *value* names no shard.
+fn not_a_uuid(value: &str) -> StateError {
+    StateError::new(
+        "deployment_state_shape",
+        format!("{value:?} is not a UUID, so it cannot name a deployment state shard"),
+    )
 }
 
 impl ExternalId {
@@ -2395,9 +2425,8 @@ impl Shard {
         workspace: &Path,
         object_uuid: &str,
     ) -> Result<Self, StateError> {
-        let canonical = canonical_uuid(object_uuid)?;
+        let (canonical, name) = shard_name(object_uuid).ok_or_else(|| not_a_uuid(object_uuid))?;
         let dir = state_dir(workspace);
-        let name = shard_file_name(&canonical);
         let path = dir.join(&name);
         let entries = shard_entries(fs, &dir);
         let mut variants: Vec<&String> = entries
