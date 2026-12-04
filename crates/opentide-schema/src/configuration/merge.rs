@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 use vstd::prelude::*;
 
 use crate::from_node::Visits;
-use crate::tree::{Builder, Entry, Node, NodeRef, Value};
+use crate::tree::{BuildError, Builder, Entry, Node, NodeRef, Value};
 verus! {
 
 /// Whether `a` and `b` are the same bytes.
@@ -413,19 +413,10 @@ pub fn run_start(table: &[bool]) -> (r: Option<usize>)
 pub fn empty() -> NodeRef {
     let mut builder = Builder::new();
     builder.map().end();
-    finish(builder)
-}
-
-/// The tree a merge built. The merge drives the builder as a tree, so it does
-/// not fail; were it to, the result is an empty table, never a panic.
-fn finish(builder: Builder) -> NodeRef {
-    builder.finish().unwrap_or_else(|_| {
-        let mut builder = Builder::new();
-        builder.map().end();
-        builder
-            .finish()
-            .unwrap_or_else(|_| NodeRef::null_at(crate::node::Mark::default()))
-    })
+    // One empty mapping, opened and ended: a build that cannot fail.
+    builder
+        .finish()
+        .unwrap_or_else(|_| NodeRef::null_at(crate::node::Mark::default()))
 }
 
 /// Merges `layers` in order onto an empty table, in one pass: a key that
@@ -437,7 +428,13 @@ fn finish(builder: Builder) -> NodeRef {
 /// merges others sits where the first of them does (the empty table at
 /// [`crate::node::Mark::default`] at the top), a key keeps the node of the
 /// first layer that holds it, and everything else is the layer's own node.
-pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> NodeRef {
+///
+/// # Errors
+///
+/// The [`BuildError`] of a tree the builder cannot make: more nodes,
+/// children or text than a tree's `u32` indexes hold
+/// ([`BuildError::TooLarge`]). It was an empty table, silently (#2626).
+pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> Result<NodeRef, BuildError> {
     let mut scratch = Scratch::default();
     scratch.values.extend(layers);
     let count = scratch.values.len();
@@ -446,7 +443,7 @@ pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> NodeRef {
         if let Some(last) = scratch.values.last() {
             builder.graft(*last);
         }
-        return finish(builder);
+        return builder.finish();
     };
     match scratch.values.get(start).copied() {
         // A layer that is not a table came before the run: the run's first
@@ -461,7 +458,7 @@ pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> NodeRef {
             builder.at(crate::node::Mark::default()).end();
         }
     }
-    finish(builder)
+    builder.finish()
 }
 
 /// The bookkeeping of one merge, on the heap and shared by every level of
@@ -742,7 +739,7 @@ mod tests {
     fn tables_merge_and_everything_else_replaces() {
         let base = parse("a = 1\nlist = [1, 2]\n[t]\nx = 1\ny = 2\n").unwrap();
         let over = parse("list = [3]\nb = 2\n[t]\ny = 3\nz = 4\n").unwrap();
-        let merged = merge_layers([base.node(), over.node()]);
+        let merged = merge_layers([base.node(), over.node()]).unwrap();
         assert_eq!(
             to_json(merged.node()),
             serde_json::json!({"a": 1, "list": [3], "b": 2, "t": {"x": 1, "y": 3, "z": 4}})
@@ -758,7 +755,7 @@ mod tests {
     fn a_table_replaces_a_scalar_and_a_scalar_replaces_a_table() {
         let base = parse("a = 1\n[b]\nx = 1\n").unwrap();
         let over = parse("b = 2\n[a]\ny = 1\n").unwrap();
-        let merged = merge_layers([base.node(), over.node()]);
+        let merged = merge_layers([base.node(), over.node()]).unwrap();
         assert_eq!(
             to_json(merged.node()),
             serde_json::json!({"a": {"y": 1}, "b": 2})
@@ -773,7 +770,7 @@ mod tests {
     fn the_merge_keeps_the_first_layers_positions() {
         let base = parse("a = 1\n[t]\nx = 1\n").unwrap();
         let over = parse("\n\na = 2\n[t]\ny = 2\n[u]\nz = 3\n").unwrap();
-        let merged = merge_layers([base.node(), over.node()]);
+        let merged = merge_layers([base.node(), over.node()]).unwrap();
         let root = merged.node();
         assert_eq!(
             (root.start(), root.end()),
@@ -806,12 +803,15 @@ mod tests {
         let two = parse("b = 2\n").unwrap();
         let three = parse("c = 3\n").unwrap();
         let scalar = two.node().get("b").unwrap();
-        let merged = merge_layers([one.node(), scalar]);
+        let merged = merge_layers([one.node(), scalar]).unwrap();
         assert_eq!(merged.node(), scalar);
-        let merged = merge_layers([one.node(), scalar, two.node(), three.node()]);
+        let merged = merge_layers([one.node(), scalar, two.node(), three.node()]).unwrap();
         assert_eq!(to_json(merged.node()), serde_json::json!({"b": 2, "c": 3}));
         assert_eq!(merged.node().start(), two.node().start());
-        assert_eq!(to_json(merge_layers([]).node()), serde_json::json!({}));
+        assert_eq!(
+            to_json(merge_layers([]).unwrap().node()),
+            serde_json::json!({})
+        );
         assert_eq!(to_json(empty().node()), serde_json::json!({}));
     }
 
@@ -913,7 +913,7 @@ mod tests {
         for round in 0..400 {
             let texts: Vec<String> = (0..=round % 4).map(|_| document(&mut dice)).collect();
             let parsed: Vec<_> = texts.iter().map(|text| parse(text).unwrap()).collect();
-            let merged = merge_layers(parsed.iter().map(NodeRef::node));
+            let merged = merge_layers(parsed.iter().map(NodeRef::node)).unwrap();
             let layers: Vec<Doc> = parsed.iter().map(|tree| doc_of(tree.node())).collect();
             assert_eq!(doc_of(merged.node()), merge_all(&layers), "{texts:#?}");
         }
@@ -921,7 +921,7 @@ mod tests {
         let one = parse("a = 1\n[t]\nx = 1\n").unwrap();
         let two = parse("[t]\ny = 2\n[u]\nz = 3\n").unwrap();
         let scalar = one.node().get("a").unwrap();
-        let merged = merge_layers([one.node(), scalar, two.node()]);
+        let merged = merge_layers([one.node(), scalar, two.node()]).unwrap();
         assert_eq!(
             doc_of(merged.node()),
             merge_all(&[doc_of(one.node()), doc_of(scalar), doc_of(two.node())])
@@ -950,7 +950,7 @@ mod tests {
             std::thread::Builder::new()
                 .stack_size(1 << 20)
                 .spawn_scoped(scope, || {
-                    let merged = merge_layers([one.node(), two.node()]);
+                    let merged = merge_layers([one.node(), two.node()]).unwrap();
                     let mut node = merged.node();
                     let mut levels = 0;
                     while let Some(inner) = node.get("a") {
@@ -995,6 +995,25 @@ mod tests {
         assert_eq!(run_start(&[true, true]), Some(0));
         assert_eq!(run_start(&[true, false]), None);
         assert_eq!(run_start(&[]), Some(0));
+    }
+
+    /// A build that fails is an error for the caller, not an empty table
+    /// (#2626: the merge's `finish` swallowed it). No loaded tree makes one
+    /// fail but a merge past a tree's `u32` indexes (`TooLarge`); the
+    /// builder's own misuse stands in for it here.
+    #[test]
+    fn a_failed_build_is_an_error_not_an_empty_table() {
+        let mut builder = Builder::new();
+        builder.end();
+        assert_eq!(builder.finish(), Err(BuildError::NothingOpen));
+        assert!(merge_layers([]).is_ok());
+        let error = crate::configuration::resolve::merge_error(BuildError::TooLarge);
+        assert_eq!(error.code(), None);
+        assert!(
+            error.message().contains("could not be merged"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]

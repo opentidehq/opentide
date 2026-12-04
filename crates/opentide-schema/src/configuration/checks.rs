@@ -271,7 +271,18 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             Some(path),
         );
     }
-    let merged = merge_layers(all);
+    let merged = match merge_layers(all) {
+        Ok(merged) => merged,
+        Err(error) => {
+            return vec![finding(
+                codes::SCHEMA_VALIDATION,
+                Severity::Error,
+                Vec::new(),
+                format!("The configuration layers could not be merged: {error}."),
+                path,
+            )];
+        }
+    };
     let mut issues = Vec::new();
     for issue in validate(&key, merged.node()) {
         if layers.partial && issue.code == codes::MISSING_FIELD {
@@ -579,7 +590,8 @@ pub fn buffer_issues(path: &str, text: &str, context: &BufferContext) -> Vec<Fin
         layers.status_names = context.deployment.as_deref().and_then(|text| {
             let layer = toml::parse(text).ok()?;
             let bundled = bundled::layer("deployment.toml");
-            let merged = merge_layers([bundled.node(), layer.node()]);
+            // A merge that fails gives no names, as a layer that is not TOML.
+            let merged = merge_layers([bundled.node(), layer.node()]).ok()?;
             let names = status_names(merged.node());
             (!names.is_empty()).then_some(names)
         });
