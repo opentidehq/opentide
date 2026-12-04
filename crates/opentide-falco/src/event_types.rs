@@ -5,6 +5,7 @@
 
 use crate::loader::expand_lists;
 use crate::{Catalog, Context, expr};
+use vstd::prelude::*;
 
 /// A set of event codes, one bit per code of `Catalog::all_codes` (in its
 /// order): the sets [`EventCodes`] intersects, unites and inverts at every
@@ -263,8 +264,78 @@ thread_local! {
     pub(crate) static MACRO_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// What a comparison of `evt.num`, which starts at 1, with a constant says
+// for every event, proved with Verus (#2641). The field and operator match
+// stays in `evt_num_invariant`. A normal build erases the specs and proofs.
+verus! {
+
+/// A comparison operator on `evt.num`.
+#[derive(Clone, Copy)]
+enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+
+/// `a op b`, over the integers.
+spec fn holds(op: Cmp, a: int, b: int) -> bool {
+    match op {
+        Cmp::Eq => a == b,
+        Cmp::Ne => a != b,
+        Cmp::Lt => a < b,
+        Cmp::Gt => a > b,
+        Cmp::Le => a <= b,
+        Cmp::Ge => a >= b,
+    }
+}
+
+/// Whether `r` tells `x op c` for every `x` at or above `min`: `Some(b)`
+/// when the comparison is `b` for every one of them, `None` when it holds
+/// for one and fails for another.
+spec fn decides(op: Cmp, min: int, c: int, r: Option<bool>) -> bool {
+    match r {
+        Some(b) => forall|x: int| x >= min ==> #[trigger] holds(op, x, c) == b,
+        None => exists|x: int, y: int|
+            x >= min && y >= min && #[trigger] holds(op, x, c) != #[trigger] holds(op, y, c),
+    }
+}
+
+/// `evt.num op n` for every event number (1 and up): `Some(b)` when it is
+/// `b` whatever the event, `None` when it depends on the event.
+fn evt_num_decides(op: Cmp, n: u64) -> (r: Option<bool>)
+    ensures
+        decides(op, 1, n as int, r),
+{
+    let r = match op {
+        Cmp::Eq if n == 0 => Some(false),
+        Cmp::Ne if n == 0 => Some(true),
+        Cmp::Lt if n <= 1 => Some(false),
+        Cmp::Le if n == 0 => Some(false),
+        Cmp::Gt if n == 0 => Some(true),
+        Cmp::Ge if n <= 1 => Some(true),
+        _ => None,
+    };
+    proof {
+        let n = n as int;
+        if r is None {
+            match op {
+                Cmp::Eq | Cmp::Ne => assert(holds(op, n, n) != holds(op, n + 1, n)),
+                Cmp::Lt | Cmp::Ge => assert(holds(op, 1, n) != holds(op, n, n)),
+                Cmp::Le | Cmp::Gt => assert(holds(op, 1, n) != holds(op, n + 1, n)),
+            }
+        }
+    }
+    r
+}
+
+} // verus!
+
 /// `evaluate_field_invariant`: `evt.num` starts at 1. `Some(true)` for a
-/// tautology, `Some(false)` for an unsatisfiable check.
+/// tautology, `Some(false)` for an unsatisfiable check (`evt_num_decides`;
+/// `in` is false for every event when each listed value's `=` is).
 pub(crate) fn evt_num_invariant(left: &expr::Expr, op: &str, right: &expr::Expr) -> Option<bool> {
     use expr::Expr;
     if !matches!(left, Expr::Field { name, arg: None, .. } if name == "evt.num") {
@@ -277,20 +348,20 @@ pub(crate) fn evt_num_invariant(left: &expr::Expr, op: &str, right: &expr::Expr)
         };
         return values
             .iter()
-            .all(|(v, _)| num(v) == Some(0))
+            .all(|(v, _)| num(v).and_then(|n| evt_num_decides(Cmp::Eq, n)) == Some(false))
             .then_some(false);
     }
     let Expr::Value(v, _) = right else {
         return None;
     };
-    let n = num(v)?;
-    match op {
-        "=" | "==" if n == 0 => Some(false),
-        "!=" if n == 0 => Some(true),
-        "<" if n <= 1 => Some(false),
-        "<=" if n == 0 => Some(false),
-        ">" if n == 0 => Some(true),
-        ">=" if n <= 1 => Some(true),
-        _ => None,
-    }
+    let cmp = match op {
+        "=" | "==" => Cmp::Eq,
+        "!=" => Cmp::Ne,
+        "<" => Cmp::Lt,
+        "<=" => Cmp::Le,
+        ">" => Cmp::Gt,
+        ">=" => Cmp::Ge,
+        _ => return None,
+    };
+    evt_num_decides(cmp, num(v)?)
 }
