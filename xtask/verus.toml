@@ -77,6 +77,8 @@ verified = [
   # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
   # over i128, and the filesize comparisons it decides.
   "opentide-yara",
+  # `lexer`: the quote scan's memo answers as the scan without it does,
+  # within three reads per byte (#2639);
   # `expr`: libsinsp's unescaping, and escaping it reads back;
   # `event_types`: the evt.num comparisons decided for every event, and
   # code sets are sets of the universe, `len` their count; `loader`: list

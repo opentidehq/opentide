@@ -8,7 +8,14 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
 use std::cell::Cell;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
 /// The transformers libsinsp lexes together with their `(`.
 const TRANSFORMERS: [&str; 9] = [
@@ -72,11 +79,266 @@ fn word(lex: &mut logos::Lexer<'_, Token>) {
     }
 }
 
+verus! {
+
+// The quote scan and its memo are proved with Verus (#2639,
+// `.agents/skills/verus/SKILL.md`), over the lexer's text as bytes: the scan
+// with the memo returns the closing quote the scan without it finds
+// (`first_close`), for every memo `memo_ok` holds of, and leaves a memo it
+// holds of. logos is modelled at the edge: the callback below hands the
+// kernel the text, the offset after the opening quote and the memo, and bumps
+// by what it returns. The delimiters are ASCII, which never occurs inside a
+// longer character, so a byte at a time reads what a character at a time did.
+
+/// Whether the delimiter at `i` closes a string: no backslash comes right
+/// before it (libsinsp's `prev`, which starts as the delimiter, so `""` is a
+/// string and `"\"` is not).
+pub open spec fn closes(b: Seq<u8>, d: u8, i: int) -> bool {
+    b[i] == d && (i == 0 || b[i - 1] != 0x5Cu8)
+}
+
+/// The first delimiter at or after `j` that closes a string: the reference
+/// scan, with no memo.
+pub open spec fn first_close(b: Seq<u8>, d: u8, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        None
+    } else if closes(b, d, j) {
+        Some(j)
+    } else {
+        first_close(b, d, j + 1)
+    }
+}
+
+/// A scan that finds no closing delimiter from `j` finds none from a later
+/// start either: `closes` depends on the text alone.
+proof fn lemma_none_from(b: Seq<u8>, d: u8, j: int, k: int)
+    requires
+        0 <= j <= k,
+        first_close(b, d, j) is None,
+    ensures
+        first_close(b, d, k) is None,
+    decreases k - j,
+{
+    if j < k && j < b.len() {
+        lemma_none_from(b, d, j + 1, k);
+    }
+}
+
+/// What the memo says of the text `b`: `left` is a count of bytes left to the
+/// end, and every scan that starts after a `d` within the last `left` bytes
+/// finds no closing delimiter. A scan starts right after a `d`, which is no
+/// backslash, so it reads what the failed scan read from there. Lengths to
+/// the end, because opentide-parse restarts logos on the rest of the text
+/// after an error: the offset of a fresh lexer is not the source's.
+pub open spec fn memo_ok(b: Seq<u8>, d: u8, left: usize) -> bool {
+    forall|k: int|
+        1 <= k <= b.len() && b.len() - k <= left && #[trigger] b[k - 1] == d ==> first_close(
+            b,
+            d,
+            k,
+        ) is None
+}
+
+/// A fresh lexer restarts on the text after an error: the memo's facts are
+/// true of the text from `base` on as they were of the whole.
+proof fn lemma_memo_restart(b: Seq<u8>, d: u8, left: usize, base: int)
+    requires
+        0 <= base <= b.len(),
+        memo_ok(b, d, left),
+    ensures
+        memo_ok(b.subrange(base, b.len() as int), d, left),
+{
+    let t = b.subrange(base, b.len() as int);
+    assert forall|k: int|
+        1 <= k <= t.len() && t.len() - k <= left && #[trigger] t[k - 1] == d implies first_close(
+        t,
+        d,
+        k,
+    ) is None by {
+        assert(t[k - 1] == b[base + k - 1]);
+        lemma_restart_close(b, d, base, k);
+    }
+}
+
+/// From `k` (at least 1) the scan reads the same bytes in the text from `base`
+/// on as in the whole.
+proof fn lemma_restart_close(b: Seq<u8>, d: u8, base: int, k: int)
+    requires
+        0 <= base <= b.len(),
+        1 <= k <= b.len() - base,
+    ensures
+        first_close(b.subrange(base, b.len() as int), d, k) == match first_close(b, d, base + k) {
+            Some(e) => Some(e - base),
+            None => None,
+        },
+    decreases b.len() - base - k,
+{
+    let t = b.subrange(base, b.len() as int);
+    if k < t.len() {
+        assert(t[k] == b[base + k]);
+        assert(t[k - 1] == b[base + k - 1]);
+        if !closes(t, d, k) {
+            lemma_restart_close(b, d, base, k + 1);
+        }
+    }
+}
+
+/// What a scan answers: where the string ends (after its closing delimiter),
+/// how many bytes it read, and the memo after it.
+pub struct Scan {
+    /// The index after the closing delimiter, or none.
+    pub end: Option<usize>,
+    /// The bytes the scan read.
+    pub read: usize,
+    /// The memo after the scan.
+    pub left: usize,
+}
+
+/// The scan of the string whose body starts at `m`, after its opening `d` (a
+/// quote), in the lexer's text, through the memo `left`. Unclosed, it reads to
+/// the end once and remembers where from; a scan from a delimiter inside that
+/// range sees the same bytes with the same `prev`, and fails too. So
+/// `"\"\"\"…` without a closing quote, an error at each quote, is read once
+/// rather than once per quote.
+pub fn quote_end(text: &str, m: usize, d: u8, left: usize) -> (r: Scan)
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == d,
+        d == 0x22u8 || d == 0x27u8,
+        memo_ok(text.spec_bytes(), d, left),
+    ensures
+        memo_ok(text.spec_bytes(), d, r.left),
+        r.end matches Some(e) ==> first_close(text.spec_bytes(), d, m as int) == Some(e as int - 1)
+            && m < e <= text.spec_bytes().len() && is_char_boundary(text.spec_bytes(), e as int)
+            && r.read == e - m,
+        r.end is None ==> first_close(text.spec_bytes(), d, m as int) is None,
+        // A scan that reads is the first of its memo: from nothing it remembers
+        // where it started, and one the memo covers reads nothing.
+        r.end is None ==> if text.spec_bytes().len() - m <= left {
+            r.read == 0 && r.left == left
+        } else {
+            r.read == text.spec_bytes().len() - m && r.left == text.spec_bytes().len() - m
+        },
+        r.end is Some ==> r.left == left,
+{
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= left {
+        proof {
+            // The memo's fact at `m`.
+            assert(b@[m as int - 1] == d);
+        }
+        return Scan { end: None, read: 0, left };
+    }
+    let mut i = m;
+    while i < len
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            d == 0x22u8 || d == 0x27u8,
+            memo_ok(b@, d, left),
+            1 <= m,
+            b@[m as int - 1] == d,
+            first_close(b@, d, i as int) == first_close(b@, d, m as int),
+            i > m ==> !closes(b@, d, i as int - 1),
+        decreases len - i,
+    {
+        // `b[i - 1]` is the byte before: `prev`, which is the delimiter at `m`.
+        if b[i] == d && b[i - 1] != b'\\' {
+            proof {
+                encode_utf8_valid_utf8(text@);
+                assert(b@[i as int] == d);
+                assert(b@[i as int] < 0x80u8);
+                lemma_ascii_char(b@, i as int);
+            }
+            return Scan { end: Some(i + 1), read: i + 1 - m, left };
+        }
+        i += 1;
+    }
+    proof {
+        lemma_none_from(b@, d, m as int, m as int);
+        assert forall|k: int|
+            1 <= k <= b@.len() && b@.len() - k <= (len - m) as usize && #[trigger] b@[k - 1]
+                == d implies first_close(b@, d, k) is None by {
+            lemma_none_from(b@, d, m as int, k);
+        }
+    }
+    Scan { end: None, read: len - m, left: len - m }
+}
+
+/// The memo's potential and the reads it pays for (#1231). `left0 + left1`
+/// is what the two delimiters' memos hold; `pos` is where the lexer is.
+/// Every memo is zero or reaches the end from `pos` on (`wf`), so a scan
+/// that reads from the end of an unclosed string is the first of its
+/// delimiter: every read is paid by a byte the lexer moves over or by the
+/// memo it writes.
+pub open spec fn wf(reads: int, left0: usize, left1: usize, pos: int, len: int) -> bool {
+    &&& 0 <= pos <= len
+    &&& left0 == 0 || len - pos <= left0 <= len
+    &&& left1 == 0 || len - pos <= left1 <= len
+    &&& reads <= pos + left0 + left1
+}
+
+/// A scan keeps `wf` (the lexer moves to the end of the string it took, or
+/// past the quote it did not): all the reads of a lex are at most three
+/// times the text's length, and the first count of the final state is it.
+proof fn lemma_reads_step(
+    reads: int,
+    left0: usize,
+    left1: usize,
+    pos: int,
+    len: int,
+    slot: int,
+    r_end: Option<int>,
+    read: int,
+    left_after: usize,
+    pos_after: int,
+)
+    requires
+        wf(reads, left0, left1, pos, len),
+        0 <= pos < len,
+        slot == 0 || slot == 1,
+        // The scan's answer, as `quote_end` gives it, for `m == pos + 1`.
+        match r_end {
+            Some(e) => read == e - (pos + 1) && pos + 1 < e <= len && pos_after == e,
+            None => (if len - (pos + 1) <= (if slot == 0 { left0 } else { left1 }) {
+                read == 0 && left_after == (if slot == 0 { left0 } else { left1 })
+            } else {
+                read == len - (pos + 1) && left_after == len - (pos + 1)
+            }) && pos_after == pos + 1,
+        },
+        r_end is Some ==> left_after == (if slot == 0 { left0 } else { left1 }),
+    ensures
+        wf(
+            reads + read,
+            if slot == 0 { left_after } else { left0 },
+            if slot == 1 { left_after } else { left1 },
+            pos_after,
+            len,
+        ),
+{
+}
+
+/// At the end of the text the reads are at most three per byte.
+proof fn lemma_reads_total(reads: int, left0: usize, left1: usize, len: int)
+    requires
+        wf(reads, left0, left1, len, len),
+    ensures
+        reads <= 3 * len,
+{
+}
+
+} // verus!
+
 thread_local! {
     /// Per delimiter (`"`, `'`), the bytes left after the opening quote of the
-    /// last scan that found no closing quote. Lengths to the end, because
-    /// opentide-parse restarts logos on the rest of the text after an error:
-    /// the offset of a fresh lexer is not the source's.
+    /// last scan that found no closing quote: the kernel's memo (`quote_end`,
+    /// `memo_ok`). Lengths to the end, because opentide-parse restarts logos
+    /// on the rest of the text after an error: the offset of a fresh lexer is
+    /// not the source's.
     static UNCLOSED: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     /// The bytes [`quoted`] read on this thread: [`quoted_bytes_scanned`].
     static SCANNED: Cell<usize> = const { Cell::new(0) };
@@ -90,40 +352,26 @@ pub(crate) fn quoted_bytes_scanned() -> usize {
     SCANNED.with(Cell::get)
 }
 
-/// The rest of a quoted string after its opening `delimiter`: a delimiter
-/// closes it unless a backslash comes right before it (libsinsp's `prev`,
-/// which starts as a backslash, so `""` is a string and `"\"` is not).
-/// Scanned by a loop for the reason of [`word`]. Unclosed, the quote alone is
-/// an error.
-///
-/// Whether a delimiter closes depends on the byte before it alone, and a
-/// scan starts right after a delimiter, which is no backslash: a scan from a
-/// delimiter inside a failed scan's range sees the same bytes with the same
-/// `prev`, and fails too. So a failure is remembered, and `"\"\"\"…`
-/// without a closing quote, an error at each quote, is read once rather than
-/// once per quote.
+/// The rest of a quoted string after its opening `delimiter`: the verified
+/// kernel `quote_end` over the lexer's text, on the memo of this thread. logos
+/// is the edge: it gives the text and where the opening quote ended, and moves
+/// on by what this bumps. Unclosed, the quote alone is an error.
 fn quoted(lex: &mut logos::Lexer<'_, Token>, delimiter: u8) -> bool {
-    let rest = lex.remainder().as_bytes();
+    let text = lex.source();
+    let after = text.len() - lex.remainder().len();
     let slot = usize::from(delimiter == b'\'');
-    if rest.len() <= UNCLOSED.with(Cell::get)[slot] {
-        return false;
-    }
-    let mut prev = delimiter;
-    for (i, &b) in rest.iter().enumerate() {
-        if b == delimiter && prev != b'\\' {
-            SCANNED.with(|n| n.set(n.get() + i + 1));
-            lex.bump(i + 1);
-            return true;
+    let mut all = UNCLOSED.with(Cell::get);
+    let scan = quote_end(text, after, delimiter, all[slot]);
+    all[slot] = scan.left;
+    UNCLOSED.with(|u| u.set(all));
+    SCANNED.with(|n| n.set(n.get() + scan.read));
+    match scan.end {
+        Some(end) => {
+            lex.bump(end - after);
+            true
         }
-        prev = b;
+        None => false,
     }
-    SCANNED.with(|n| n.set(n.get() + rest.len()));
-    UNCLOSED.with(|u| {
-        let mut all = u.get();
-        all[slot] = rest.len();
-        u.set(all);
-    });
-    false
 }
 
 /// Lexes `source`.
