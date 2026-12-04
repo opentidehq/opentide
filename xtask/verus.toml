@@ -40,6 +40,12 @@ verified = [
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
   # back, the line table and the converters (#2604).
   "opentide-core",
-  # `token_set`: TokenSet is a set of kinds below CAPACITY.
+  # `Encoder`: LSP semantic tokens read back to their starts, five u32
+  # each, every length at least 1.
+  "opentide-highlight",
+  # `token_set`: TokenSet is a set of kinds below CAPACITY; `green`: the
+  # interning builder builds the plain builder's tree, within its cap;
+  # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
+  # replay is lossless whatever the events.
   "opentide-parse",
 ]
