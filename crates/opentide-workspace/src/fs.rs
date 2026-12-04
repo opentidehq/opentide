@@ -15,6 +15,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
 
+use vstd::prelude::*;
+
 /// What a path names, after following symbolic links.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -556,16 +558,227 @@ fn settled<T>(mut look: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     look()
 }
 
-/// `path` with `.` and `..` folded away, lexically.
-pub fn normalise(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
+verus! {
+
+/// What a path component is, as `normalise` folds it (`Component`, without
+/// the text of a name).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A Windows prefix (`C:`): the start of the path, never folded away.
+    Prefix,
+    /// The root `/`: never folded away.
+    Root,
+    /// `.`: always dropped.
+    Cur,
+    /// `..`: drops the name before it, or nothing when none is.
+    Parent,
+    /// A file or folder name.
+    Normal,
+}
+
+/// The components kept of the first `n` of `kinds`, as indexes: a `.` is
+/// dropped, a `..` drops the last kept name (and nothing else: not a root or
+/// prefix, not when nothing is kept), anything else is kept.
+pub(crate) open spec fn kept(kinds: Seq<Kind>, n: int) -> Seq<int>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        let before = kept(kinds, n - 1);
+        match kinds[n - 1] {
+            Kind::Cur => before,
+            Kind::Parent => if before.len() > 0 && kinds[before.last()] == Kind::Normal {
+                before.drop_last()
+            } else {
+                before
+            },
+            _ => before.push(n - 1),
+        }
+    }
+}
+
+/// Every index kept is of a prefix, a root or a name, and is below `n`, in
+/// order: the result has no `.` or `..`.
+proof fn lemma_kept_shape(kinds: Seq<Kind>, n: int)
+    requires
+        0 <= n <= kinds.len(),
+    ensures
+        forall|j: int|
+            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n
+                && kinds[kept(kinds, n)[j]] != Kind::Cur
+                && kinds[kept(kinds, n)[j]] != Kind::Parent,
+        forall|j: int, k: int|
+            0 <= j < k < kept(kinds, n).len() ==> #[trigger] kept(kinds, n)[j] < #[trigger] kept(
+                kinds,
+                n,
+            )[k],
+    decreases n,
+{
+    if n > 0 {
+        lemma_kept_shape(kinds, n - 1);
+    }
+}
+
+/// Folding a list that has no `.` and no `..` keeps all of it: every index.
+proof fn lemma_kept_all(kinds: Seq<Kind>, n: int)
+    requires
+        0 <= n <= kinds.len(),
+        forall|i: int| 0 <= i < kinds.len() ==> kinds[i] != Kind::Cur && kinds[i] != Kind::Parent,
+    ensures
+        kept(kinds, n) == Seq::new(n as nat, |i: int| i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_kept_all(kinds, n - 1);
+        assert(kept(kinds, n) =~= Seq::new(n as nat, |i: int| i));
+    }
+}
+
+/// The components `normalise` keeps, as indexes into its components.
+///
+/// A `.` is dropped and a `..` drops the last name kept, and nothing else.
+pub(crate) fn kept_components(kinds: &[Kind]) -> (r: Vec<usize>)
+    ensures
+        r.len() == kept(kinds@, kinds.len() as int).len(),
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] as int == kept(kinds@, kinds.len() as int)[j],
+        // No `.` and no `..`, each index once and in order.
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] < kinds.len() && kinds@[r@[j] as int] != Kind::Cur
+                && kinds@[r@[j] as int] != Kind::Parent,
+        forall|j: int, k: int| 0 <= j < k < r.len() ==> #[trigger] r@[j] < #[trigger] r@[k],
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < kinds.len()
+        invariant
+            i <= kinds.len(),
+            out.len() == kept(kinds@, i as int).len(),
+            forall|j: int|
+                0 <= j < out.len() ==> #[trigger] out@[j] as int == kept(kinds@, i as int)[j],
+            forall|j: int| 0 <= j < out.len() ==> #[trigger] out@[j] < i,
+        decreases kinds.len() - i,
+    {
+        let ghost before = kept(kinds@, i as int);
+        let ghost old_out = out@;
+        let kind = kinds[i];
+        proof {
+            assert(kept(kinds@, i as int + 1) == match kinds@[i as int] {
+                Kind::Cur => before,
+                Kind::Parent => if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                    before.drop_last()
+                } else {
+                    before
+                },
+                _ => before.push(i as int),
+            });
+        }
+        match kind {
+            Kind::Cur => {},
+            Kind::Parent => {
+                if out.is_empty() {
+                    proof {
+                        assert(before.len() == 0);
+                    };
+                } else {
+                    let top = out[out.len() - 1];
+                    proof {
+                        assert(top as int == before[before.len() - 1]);
+                        assert(before.last() == before[before.len() - 1]);
+                    }
+                    let top_is_name = matches!(kinds[top], Kind::Normal);
+                    if top_is_name {
+                        out.pop();
+                        proof {
+                            assert(out@ =~= old_out.drop_last());
+                            assert(before.drop_last().len() == out.len());
+                        };
+                    } else {
+                        proof {
+                            assert(!(before.len() > 0 && kinds@[before.last()] == Kind::Normal));
+                        };
+                    }
+                                }
+            },
+            _ => {
+                out.push(i);
+                proof {
+                    assert(out@ =~= old_out.push(i));
+                };
+            },
+        }
+        proof {
+            let after = kept(kinds@, i as int + 1);
+            assert(after.len() == out.len());
+            assert forall|j: int| 0 <= j < out.len() implies #[trigger] out@[j] as int
+                == after[j] by {
+                match kinds@[i as int] {
+                    Kind::Cur => {},
+                    Kind::Parent => {
+                        if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                            assert(after =~= before.drop_last());
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                    _ => {
+                        if j < old_out.len() {
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                }
             }
-            other => out.push(other),
+        }
+        i += 1;
+    }
+    proof {
+        lemma_kept_shape(kinds@, kinds.len() as int);
+    }
+    out
+}
+
+/// What `normalise` leaves has no `.` and no `..`, and normalising it again
+/// keeps all of it: the fold is idempotent.
+pub(crate) proof fn lemma_normalise_idempotent(kinds: Seq<Kind>)
+    ensures
+        ({
+            let out = kept(kinds, kinds.len() as int).map_values(|i: int| kinds[i]);
+            &&& forall|j: int| 0 <= j < out.len() ==> out[j] != Kind::Cur && out[j] != Kind::Parent
+            &&& kept(out, out.len() as int) == Seq::new(out.len(), |i: int| i)
+        }),
+{
+    lemma_kept_shape(kinds, kinds.len() as int);
+    let out = kept(kinds, kinds.len() as int).map_values(|i: int| kinds[i]);
+    assert forall|j: int| 0 <= j < out.len() implies out[j] != Kind::Cur && out[j]
+        != Kind::Parent by {
+        assert(out[j] == kinds[kept(kinds, kinds.len() as int)[j]]);
+    }
+    lemma_kept_all(out, out.len() as int);
+}
+
+} // verus!
+
+fn kind_of(component: Component<'_>) -> Kind {
+    match component {
+        Component::Prefix(_) => Kind::Prefix,
+        Component::RootDir => Kind::Root,
+        Component::CurDir => Kind::Cur,
+        Component::ParentDir => Kind::Parent,
+        Component::Normal(_) => Kind::Normal,
+    }
+}
+
+/// `path` with `.` and `..` folded away, lexically.
+///
+/// Proved (#2621, `kept_components`): the result has no `.` or `..`
+/// component, and normalising it again keeps every component.
+pub fn normalise(path: &Path) -> PathBuf {
+    let components: Vec<Component<'_>> = path.components().collect();
+    let kinds: Vec<Kind> = components.iter().copied().map(kind_of).collect();
+    let mut out = PathBuf::new();
+    for index in kept_components(&kinds) {
+        if let Some(component) = components.get(index) {
+            out.push(component);
         }
     }
     out
@@ -832,7 +1045,68 @@ impl FileSystem for MemoryFs {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    /// `normalise` as it was written before its core became the proved
+    /// [`kept_components`]: pushes and pops on the path.
+    fn normalise_by_popping(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn normalise_folds_dots_and_never_leaves_one() {
+        for (path, expected) in [
+            ("a/./b", "a/b"),
+            ("a/../b", "b"),
+            ("../a", "a"),
+            ("a/b/../..", ""),
+            ("a/../..", ""),
+            ("/..", "/"),
+            ("/a/../..", "/"),
+            ("./a/", "a"),
+            (".", ""),
+            ("", ""),
+            ("/a//b/./c/..", "/a/b"),
+        ] {
+            assert_eq!(
+                normalise(Path::new(path)),
+                PathBuf::from(expected),
+                "{path}"
+            );
+        }
+    }
+
+    proptest! {
+        /// The same answer as the pops, no `.` or `..` left, and normalising
+        /// again changes nothing.
+        #[test]
+        fn normalise_is_what_it_was_and_idempotent(
+            segments in prop::collection::vec(
+                prop::sample::select(vec!["a", "b", "..", ".", "", "c.yaml", "/"]),
+                0..9,
+            ),
+        ) {
+            let path = PathBuf::from(segments.join("/"));
+            let once = normalise(&path);
+            prop_assert_eq!(&once, &normalise_by_popping(&path));
+            prop_assert!(once
+                .components()
+                .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)));
+            prop_assert_eq!(normalise(&once), once);
+        }
+    }
 
     #[test]
     fn memory_fs_writes_lists_renames_and_removes() {
@@ -1382,9 +1656,9 @@ mod tests {
             let walked = resolve_by_component(&std::path::absolute(&path).unwrap());
             assert_eq!(fs.resolve(&path), walked, "{}", path.display());
         }
-        let real = dunce::canonicalize(root.join("real/rules/r.yaml")).unwrap();
-        assert_eq!(fs.resolve(&root.join("twice/rules/l.yaml")), real);
-        assert_eq!(fs.resolve(&root.join("real/up/r.yaml")), real);
+        let target = dunce::canonicalize(root.join("real/rules/r.yaml")).unwrap();
+        assert_eq!(fs.resolve(&root.join("twice/rules/l.yaml")), target);
+        assert_eq!(fs.resolve(&root.join("real/up/r.yaml")), target);
     }
 
     /// A folder's entries say what each is without a call per entry, as
