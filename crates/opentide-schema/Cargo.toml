@@ -17,6 +17,8 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [build-dependencies]
+# `src/vocab/version.rs`'s proofs (#2650), erased from the build script as from the crate.
+vstd.workspace = true
 opentide-dataset = { workspace = true, features = ["encode"] }
 opentide-core = { workspace = true, features = ["markdown"] }
 # The offers of the bundled vocabularies are worked out by build.rs from the same modules the crate
