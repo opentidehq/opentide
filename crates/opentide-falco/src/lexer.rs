@@ -457,12 +457,6 @@ verus! {
 // and which word is a transformer only choose between cuts that each tile:
 // the proof holds whatever they answer.
 
-// A lexeme, as it is: its span is read through `span`.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExLexeme(Lexeme);
-
 /// The bytes lexeme `l` covers. Trusted, with `span` and the constructors
 /// below (docs/internal/proofs.md).
 pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
