@@ -1169,6 +1169,7 @@ mod tests {
             &[
                 ("opentide-core", None),
                 ("opentide-schema", None),
+                ("opentide-spec", None),
                 ("opentide-workspace", None),
                 ("vstd", None),
             ],

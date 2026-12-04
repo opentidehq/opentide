@@ -117,6 +117,8 @@ verified = [
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
+  # the deploy gates and routing; status promotion's splices; the link and
+  # folder walks end and visit each once; Splunk's schedules and lookbacks;
   # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
   # `path`: `seg`, the one encoder of a name or id written into a request's
   # path, is one segment of it; the transport's dot-segment refusal.
