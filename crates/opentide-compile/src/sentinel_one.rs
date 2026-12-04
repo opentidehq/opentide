@@ -29,30 +29,18 @@ fn bare() -> CompileError {
 
 /// A duration in minutes: `30m`, or `2h`. A count that is not positive
 /// (`-5m`, `0h`) is refused: the model takes any text, and SentinelOne's
-/// window and renotify minutes are lengths of time (#2594).
+/// window and renotify minutes are lengths of time (#2594). The count is
+/// read by `window_minutes`, whose kernel is proved never to give a window
+/// of zero or fewer minutes (#2649).
 pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
-    let refused = || {
+    opentide_schema::objects::platform::sentinel_one::window_minutes(timespan).ok_or_else(|| {
         CompileError::failed(
             DISPLAY,
             &format!(
                 "SentinelOne expects a duration in minutes (30m) or hours (2h), got {timespan:?}"
             ),
         )
-    };
-    let (count, factor) = if let Some(count) = timespan.strip_suffix('m') {
-        (count, 1)
-    } else if let Some(count) = timespan.strip_suffix('h') {
-        (count, 60)
-    } else {
-        return Err(refused());
-    };
-    count
-        .trim()
-        .parse::<i64>()
-        .ok()
-        .filter(|count| *count > 0)
-        .and_then(|count| count.checked_mul(factor))
-        .ok_or_else(refused)
+    })
 }
 
 /// SentinelOne's severity of an opentide severity:

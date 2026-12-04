@@ -49,6 +49,7 @@ pub mod sysdig;
 mod table;
 #[cfg(test)]
 mod tests;
+pub(crate) mod window;
 
 use std::collections::BTreeSet;
 
