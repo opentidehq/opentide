@@ -1309,3 +1309,37 @@ mod from_cli_tests {
         assert!(body.contains("+ created"), "{body}");
     }
 }
+
+#[cfg(test)]
+mod mask_tests {
+    use super::{REDACTION_MARKER, mask_secrets};
+
+    fn secrets(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn secrets_that_overlap_are_masked_whole() {
+        // The sequential replace left `CDEFGH` of `ABCDEFGH` once
+        // `12345678AB` was replaced first (#2632).
+        let masked = mask_secrets("12345678ABCDEFGH", &secrets(&["12345678AB", "ABCDEFGH"]));
+        assert_eq!(masked, REDACTION_MARKER);
+    }
+
+    #[test]
+    fn secrets_in_any_order_are_masked_whole() {
+        // The configuration lists secrets in no order: a shorter one first
+        // left the longer one's tail in clear.
+        let masked = mask_secrets("x abcdef y", &secrets(&["abc", "abcdef"]));
+        assert_eq!(masked, format!("x {REDACTION_MARKER} y"));
+        let masked = mask_secrets("abcdef", &secrets(&["cdef", "abcd"]));
+        assert_eq!(masked, REDACTION_MARKER);
+    }
+
+    #[test]
+    fn a_mask_never_re_forms_a_secret() {
+        // `zz` masked after `tok` made `tok[RED`, a secret.
+        let masked = mask_secrets("tokzz", &secrets(&["tok[RED", "zz"]));
+        assert!(!masked.contains("tok[RED"), "{masked}");
+    }
+}

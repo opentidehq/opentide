@@ -261,6 +261,15 @@ mod tests {
     use super::{REDACTED, Redaction};
 
     #[test]
+    fn a_mask_never_re_forms_a_secret() {
+        // `zzz` masked as `REDACTED` after `ok-key-` made `ok-key-RED`, a
+        // secret, which the one pass the cassettes ran left in clear.
+        let redaction = Redaction::new(["ok-key-RED".to_owned(), "zzz".to_owned()]);
+        let text = redaction.text("ok-key-zzz");
+        assert!(!text.contains("ok-key-RED"), "{text}");
+    }
+
+    #[test]
     fn secrets_that_overlap_are_replaced_whole() {
         // Longest first, the sequential replace left `CDEFGH` of the second
         // in clear once the first was replaced (#2632).
