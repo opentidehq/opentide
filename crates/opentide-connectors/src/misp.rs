@@ -8,13 +8,14 @@
 //! ([`MispCallError`]).
 
 use opentide_compile::path::seg;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use opentide_compile::json::{Json, Object};
 use tokio_util::sync::CancellationToken;
 
+use crate::paging::{Pages, Seen, Unique};
 use crate::{Environment, HttpClient, HttpSettings, TenantLabel};
 
 /// How long a request to the MISP instance may take.
@@ -22,7 +23,7 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The events one search page asks for (`limit`); a shorter page is the last.
 pub const SEARCH_PAGE_SIZE: i64 = 100;
 /// The pages a search reads at most.
-const PAGE_CAP: i64 = 1000;
+const PAGE_CAP: usize = 1000;
 /// The `opentide` object template's UUID.
 pub const OPENTIDE_TEMPLATE_UUID: &str = "892fd46a-f69e-455c-8c4f-843a4b8f4295";
 /// The ATT&CK patterns' galaxy.
@@ -353,11 +354,13 @@ impl MispClient {
     }
 
     fn load_clusters(&self, galaxy: &str) -> Result<Vec<GalaxyCluster>, MispCallError> {
-        let mut collected = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
+        // The pager's steps are proved (`paging`): at most `PAGE_CAP` pages,
+        // and each cluster held once by its uuid.
+        let mut collected = Unique::new();
         let mut previous: Option<Vec<String>> = None;
-        let mut page = 1;
-        while page <= PAGE_CAP {
+        let mut pages = Pages::new(PAGE_CAP);
+        while pages.take() {
+            let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
             let body = Json::Object(
                 [
                     ("returnFormat", Json::Str("json".into())),
@@ -387,17 +390,14 @@ impl MispClient {
                 break;
             }
             for found in found {
-                if seen.insert(found.uuid.clone()) {
-                    collected.push(found);
-                }
+                (collected, _) = collected.keep(found.uuid.clone(), found);
             }
             if i64::try_from(batch.len()).unwrap_or(i64::MAX) < SEARCH_PAGE_SIZE {
                 break;
             }
             previous = Some(identities);
-            page += 1;
         }
-        Ok(collected)
+        Ok(collected.into_items())
     }
 }
 
@@ -434,10 +434,13 @@ impl Misp for MispClient {
 
     fn search_opentide_events(&self, object_uuid: &str) -> Result<Vec<RemoteEvent>, MispCallError> {
         let mut found = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
+        // At most `PAGE_CAP` pages, each event viewed once by its uuid
+        // (`paging`, proved).
+        let mut seen = Seen::new();
         let mut previous: Option<Vec<String>> = None;
-        let mut page = 1;
-        while page <= PAGE_CAP {
+        let mut pages = Pages::new(PAGE_CAP);
+        while pages.take() {
+            let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
             let body = Json::Object(
                 [
                     ("returnFormat", Json::Str("json".into())),
@@ -462,10 +465,11 @@ impl Misp for MispClient {
                     continue;
                 };
                 identities.push(remote.event_uuid.clone());
-                if seen.contains(&remote.event_uuid) {
+                let fresh;
+                (seen, fresh) = seen.first_time(remote.event_uuid.clone());
+                if !fresh {
                     continue;
                 }
-                seen.push(remote.event_uuid.clone());
                 if let Some(full) = self.view(&remote)? {
                     found.push(full);
                 }
@@ -476,7 +480,6 @@ impl Misp for MispClient {
                 break;
             }
             previous = Some(identities);
-            page += 1;
         }
         Ok(found)
     }

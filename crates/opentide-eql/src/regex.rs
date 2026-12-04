@@ -19,6 +19,10 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
         let (content, extra) = body.split_once("\"\"\"")?;
         return Some(format!("{content}{extra}"));
     }
+    // The check's reading decides (#2670): no value where it reports an escape.
+    if crate::builder::bad_escape(raw.as_bytes()).is_some() {
+        return None;
+    }
     let body = raw.strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();
@@ -37,9 +41,13 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
             '\'' => out.push('\''),
             '\\' => out.push('\\'),
             'u' => {
-                let rest: String = chars.by_ref().take_while(|c| *c != '}').collect();
-                let hex = rest.strip_prefix('{')?;
-                out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                // `\u{` and 2 to 8 hex digits naming a character and `}`, read by the
+                // check's own proved reading (#2670). The `\` is before the `u`, before
+                // what is left of the body, which ends before the closing quote.
+                let at = raw.len().checked_sub(3 + chars.as_str().len())?;
+                let (close, c) = crate::builder::unicode_escape(raw.as_bytes(), at)?;
+                out.push(c);
+                chars = raw.get(close + 1..raw.len() - 1)?.chars();
             }
             _ => return None,
         }

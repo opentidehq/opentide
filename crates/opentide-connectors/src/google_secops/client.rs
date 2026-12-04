@@ -20,9 +20,10 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{CodedError, TenantContext};
+use crate::deadline::{duration, nanos};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
-use crate::retry::{MAX_BACKOFF, parse_retry_after};
+use crate::retry::{Ended, MAX_BACKOFF, Resends, Step, honour, parse_retry_after};
 
 use super::PLATFORM;
 use super::auth::{Authorizer, TENANT_UNAUTHORIZED};
@@ -39,6 +40,10 @@ pub const BACKOFF: [Duration; 3] = [
     Duration::from_secs(15),
     Duration::from_secs(60),
 ];
+
+/// [`BACKOFF`]`.len()`, the resends of one request.
+const RESENDS: u32 = 3;
+const _: () = assert!(BACKOFF.len() == RESENDS as usize);
 
 /// `error.details` entry that names how long to wait.
 pub const RETRY_INFO: &str = "type.googleapis.com/google.rpc.RetryInfo";
@@ -102,12 +107,13 @@ impl ApiError {
 }
 
 /// A protobuf `Duration` (`"1800s"`) in seconds.
-fn duration(value: Option<&Json>) -> Option<f64> {
+fn seconds(value: Option<&Json>) -> Option<f64> {
     compile::protobuf_seconds(value)
 }
 
 /// The wait an answer names: `Retry-After` ([`parse_retry_after`]), else
-/// `RetryInfo.retryDelay` of its body; at most [`MAX_BACKOFF`].
+/// `RetryInfo.retryDelay` of its body; either honoured at most
+/// [`MAX_BACKOFF`] ([`honour`], proved).
 pub fn retry_after(
     header: Option<&str>,
     answer: &Answer,
@@ -122,8 +128,15 @@ pub fn retry_after(
         .iter()
         .filter_map(|detail| detail.0.as_ref())
         .filter(|detail| detail.0.kind.as_deref() == Some(RETRY_INFO))
-        .find_map(|detail| duration(detail.0.delay.get()))
-        .map(|seconds| Duration::from_secs_f64(seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64())))
+        .find_map(|detail| self::seconds(detail.0.delay.get()))
+        .map(|seconds| duration(honour(seconds_nanos(seconds))))
+}
+
+/// `seconds` in nanoseconds, rounded as `Duration::from_secs_f64` rounds:
+/// none below zero, and `u128::MAX` (more than any wait honoured) past the
+/// longest `Duration`.
+fn seconds_nanos(seconds: f64) -> u128 {
+    Duration::try_from_secs_f64(seconds.max(0.0)).map_or(u128::MAX, nanos)
 }
 
 /// What a refused call may carry besides its message: `error.details`.
@@ -211,16 +224,16 @@ pub struct Reply {
 }
 
 /// Sends a request with `send` until it is answered with a status other
-/// than one of `resent`, at most [`BACKOFF`]`.len()` resends, waiting
-/// between them as the answer names or as [`BACKOFF`] says. The waits run on
-/// tokio's clock and stop at cancellation.
+/// than 429 (or 503, when `resend_unavailable`), at most [`BACKOFF`]`.len()`
+/// resends, waiting between them as the answer names or as [`BACKOFF`] says.
+/// The waits run on tokio's clock and stop at cancellation.
 ///
 /// # Errors
 ///
 /// What `send` returns, or [`ConnectorError::Cancelled`].
 pub async fn with_waits<F, Fut, E>(
     cancel: &tokio_util::sync::CancellationToken,
-    resent: &[u16],
+    resend_unavailable: bool,
     mut send: F,
 ) -> Result<Reply, E>
 where
@@ -228,25 +241,46 @@ where
     Fut: Future<Output = Result<Reply, E>>,
     E: From<ConnectorError>,
 {
-    let mut retries = 0;
+    // The sends are `Resends::next`'s, proved: at most `BACKOFF.len()`
+    // resends, a 429 resent as a rate limit's refusal (not executed), a 503
+    // only when the caller says the request may be repeated. A Retry-After
+    // counts against the same budget: a tenant that keeps naming a wait
+    // must not hold the run forever.
+    let mut sends = Resends::new(RESENDS, 0, resend_unavailable);
+    let mut last = None;
     loop {
-        let reply = send().await?;
-        if !resent.contains(&reply.answer.status) || retries >= BACKOFF.len() {
-            return Ok(reply);
+        match sends.next(last.take()) {
+            Step::Send { last: true } => return send().await,
+            Step::Send { last: false } => {
+                let reply = send().await?;
+                let status = reply.answer.status;
+                if status != 429 && !(resend_unavailable && status == 503) {
+                    return Ok(reply);
+                }
+                let wait = retry_after(
+                    reply.retry_after.as_deref(),
+                    &reply.answer,
+                    jiff::Timestamp::now(),
+                )
+                .or_else(|| BACKOFF.get(sends.retried() as usize).copied())
+                .unwrap_or(MAX_BACKOFF);
+                let asked = Some(nanos(wait));
+                let ended = if status == 429 {
+                    Ended::RateLimited { retry_after: asked }
+                } else {
+                    Ended::Answer {
+                        status,
+                        retry_after: asked,
+                    }
+                };
+                last = Some((ended, reply));
+            }
+            Step::Wait(wait) => tokio::select! {
+                () = cancel.cancelled() => return Err(ConnectorError::Cancelled.into()),
+                () = tokio::time::sleep(duration(wait)) => {}
+            },
+            Step::Stop(reply) => return Ok(reply),
         }
-        // Retry-After counts against the same budget: a tenant that keeps
-        // naming a wait must not hold the run forever.
-        let wait = retry_after(
-            reply.retry_after.as_deref(),
-            &reply.answer,
-            jiff::Timestamp::now(),
-        )
-        .unwrap_or(BACKOFF[retries]);
-        tokio::select! {
-            () = cancel.cancelled() => return Err(ConnectorError::Cancelled.into()),
-            () = tokio::time::sleep(wait) => {}
-        }
-        retries += 1;
     }
 }
 
@@ -412,12 +446,7 @@ impl<'a> Client<'a> {
                 tenant: self.tenant().to_owned(),
                 message: error.to_string(),
             })?;
-        let resent: &[u16] = if resend_unavailable {
-            &[429, 503]
-        } else {
-            &[429]
-        };
-        let reply = with_waits(self.cx.cancel, resent, || {
+        let reply = with_waits(self.cx.cancel, resend_unavailable, || {
             self.send_once(request, body.as_deref())
         })
         .await?;
@@ -713,12 +742,12 @@ mod tests {
     /// Sends the answers in order, counting the sends.
     async fn run(
         answers: Vec<Reply>,
-        resent: &[u16],
+        resend_unavailable: bool,
     ) -> (Result<Reply, ConnectorError>, usize, Duration) {
         let sent = Arc::new(AtomicUsize::new(0));
         let cancel = CancellationToken::new();
         let started = tokio::time::Instant::now();
-        let outcome = with_waits(&cancel, resent, || {
+        let outcome = with_waits(&cancel, resend_unavailable, || {
             let index = sent.fetch_add(1, Ordering::SeqCst);
             let answer = answers[index.min(answers.len() - 1)].clone();
             async move { Ok(answer) }
@@ -729,7 +758,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn without_a_named_wait_the_backoff_is_5_15_60_then_the_answer() {
-        let (outcome, sent, waited) = run(vec![reply(429, None, "{}")], &[429]).await;
+        let (outcome, sent, waited) = run(vec![reply(429, None, "{}")], false).await;
         assert_eq!(outcome.unwrap().answer.status, 429);
         assert_eq!(sent, 4);
         assert_eq!(waited, Duration::from_secs(80));
@@ -747,7 +776,7 @@ mod tests {
                 reply(429, Some("999"), "{}"),
                 reply(200, None, "{}"),
             ],
-            &[429, 503],
+            true,
         )
         .await;
         assert_eq!(outcome.unwrap().answer.status, 200);
@@ -757,7 +786,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_create_is_not_resent_after_a_503() {
-        let (outcome, sent, waited) = run(vec![reply(503, None, "{}")], &[429]).await;
+        let (outcome, sent, waited) = run(vec![reply(503, None, "{}")], false).await;
         assert_eq!(outcome.unwrap().answer.status, 503);
         assert_eq!(sent, 1);
         assert_eq!(waited, Duration::ZERO);
@@ -767,7 +796,7 @@ mod tests {
     async fn cancellation_stops_a_wait() {
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
-        let waiting = with_waits(&cancel, &[429], || async {
+        let waiting = with_waits(&cancel, false, || async {
             Ok(reply(429, Some("60"), "{}"))
         });
         let canceller = async move {

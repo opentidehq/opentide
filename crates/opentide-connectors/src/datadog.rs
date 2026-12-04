@@ -46,6 +46,7 @@ use opentide_compile::Json;
 use opentide_compile::datadog::{LOGS_SEARCH_PATH, RULES_PATH, VALIDATION_PATH, search_body};
 use opentide_compile::json::Object;
 use serde::Deserialize;
+use vstd::prelude::*;
 
 use crate::Secret;
 use crate::answer::Answer;
@@ -58,17 +59,70 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
-use crate::retry::{Outcome, RetryPolicy};
+use crate::retry::{Ended, RetryPolicy, Step};
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "datadog";
 
-/// Rate-limited resends of one request before it fails.
-pub const MAX_RATE_LIMITED: u32 = 3;
 /// The longest `X-RateLimit-Reset` waited for.
 pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
 /// The wait when a `429` names no reset.
 pub const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
+
+verus! {
+
+/// Resends of one request before it fails, whatever their reason (a
+/// rate limit, a gateway, a connection): the standard policy's.
+pub const MAX_RATE_LIMITED: u32 = 3;
+
+/// [`MAX_RATE_LIMIT_WAIT`] in nanoseconds.
+pub const MAX_RATE_LIMIT_WAIT_NANOS: u128 = 120_000_000_000;
+
+/// [`DEFAULT_RATE_LIMIT_WAIT`] in nanoseconds.
+pub const DEFAULT_RATE_LIMIT_WAIT_NANOS: u128 = 10_000_000_000;
+
+/// What a `429` leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RateLimited {
+    /// Wait this many nanoseconds, then send the request again (when a
+    /// resend is left).
+    Wait(u128),
+    /// The reset is this many nanoseconds away, more than a deploy waits.
+    TooLong(u128),
+}
+
+/// What a `429` whose `X-RateLimit-Reset` asked `reset` nanoseconds (when
+/// it read) leads to: a wait is at most [`MAX_RATE_LIMIT_WAIT_NANOS`].
+pub(crate) fn rate_limited(reset: Option<u128>) -> (r: RateLimited)
+    ensures
+        ({
+            let wait = match reset {
+                Some(asked) => asked,
+                None => DEFAULT_RATE_LIMIT_WAIT_NANOS,
+            };
+            &&& wait <= MAX_RATE_LIMIT_WAIT_NANOS ==> r == RateLimited::Wait(wait)
+            &&& wait > MAX_RATE_LIMIT_WAIT_NANOS ==> r == RateLimited::TooLong(wait)
+        }),
+        r matches RateLimited::Wait(w) ==> w <= MAX_RATE_LIMIT_WAIT_NANOS,
+{
+    let wait = match reset {
+        Some(asked) => asked,
+        None => DEFAULT_RATE_LIMIT_WAIT_NANOS,
+    };
+    if wait > MAX_RATE_LIMIT_WAIT_NANOS {
+        RateLimited::TooLong(wait)
+    } else {
+        RateLimited::Wait(wait)
+    }
+}
+
+} // verus!
+
+// The kernel's nanoseconds are the constants it names, and one request's
+// resends are the standard policy's.
+const _: () = assert!(RetryPolicy::standard().max_retries == MAX_RATE_LIMITED);
+const _: () = assert!(MAX_RATE_LIMIT_WAIT.as_nanos() == MAX_RATE_LIMIT_WAIT_NANOS);
+const _: () = assert!(DEFAULT_RATE_LIMIT_WAIT.as_nanos() == DEFAULT_RATE_LIMIT_WAIT_NANOS);
 /// The most events a search returns, over its pages.
 pub const MAX_ROWS: usize = 10_000;
 
@@ -375,72 +429,83 @@ impl<'a> Session<'a> {
             *method,
             crate::transport::Method::GET | crate::transport::Method::DELETE
         );
-        let standard = RetryPolicy::standard();
-        let mut rate_limited = 0;
-        let mut failed = 0;
+        // The sends are `Resends::next`'s, proved: at most
+        // `MAX_RATE_LIMITED + 1`, whatever answers come, a rate limit's
+        // refusal resent whatever the method, a connection that was never
+        // made or a gateway's answer only for a `GET` or a `DELETE`; and
+        // every wait is at most `MAX_RATE_LIMIT_WAIT`.
+        let mut sends = RetryPolicy::standard().resends(retried_on_failure);
+        let mut last = None;
         loop {
-            let builder = self.builder(method, path, &url, bytes.as_deref(), timeout);
-            let reply = match self.fetch(builder).await {
-                Ok(reply) => reply,
-                Err(error @ ConnectorError::Unreachable { .. }) if retried_on_failure => {
-                    let Some(wait) =
-                        standard.wait_for(true, Outcome::NotSent, failed, jiff::Timestamp::now())
-                    else {
-                        return Err(error.into());
+            match sends.next(last.take()) {
+                Step::Send { .. } => {
+                    let builder = self.builder(method, path, &url, bytes.as_deref(), timeout);
+                    let reply = match self.fetch(builder).await {
+                        Ok(reply) => reply,
+                        Err(error @ ConnectorError::Unreachable { .. }) if retried_on_failure => {
+                            last = Some((Ended::NotSent, Err(error)));
+                            continue;
+                        }
+                        Err(error) => return Err(error.into()),
                     };
-                    self.clock.sleep(wait, self.cx.cancel).await?;
-                    failed += 1;
-                    continue;
+                    let status = reply.answer.status;
+                    let ended = if status == 429 {
+                        let reset = reply.reset.as_deref().and_then(rate_limit_reset);
+                        // The decision is `self::rate_limited`'s, proved.
+                        match self::rate_limited(reset.map(crate::deadline::nanos)) {
+                            RateLimited::TooLong(wait) => {
+                                return Err(Failure::RateLimited(format!(
+                                    "{action}: Datadog's rate limit resets in {}s, more than the \
+                                     {}s a deploy waits",
+                                    crate::deadline::duration(wait).as_secs(),
+                                    MAX_RATE_LIMIT_WAIT.as_secs()
+                                )));
+                            }
+                            RateLimited::Wait(wait) => Ended::RateLimited {
+                                retry_after: Some(wait),
+                            },
+                        }
+                    } else if retried_on_failure && matches!(status, 502..=504) {
+                        Ended::Answer {
+                            status,
+                            retry_after: None,
+                        }
+                    } else {
+                        return self.judged(reply, method, &action);
+                    };
+                    last = Some((ended, Ok(reply)));
                 }
-                Err(error) => return Err(error.into()),
-            };
-            let status = reply.answer.status;
-            if status == 429 {
-                let wait = reply
-                    .reset
-                    .as_deref()
-                    .and_then(rate_limit_reset)
-                    .unwrap_or(DEFAULT_RATE_LIMIT_WAIT);
-                if wait > MAX_RATE_LIMIT_WAIT {
+                Step::Wait(wait) => {
+                    self.clock
+                        .sleep(crate::deadline::duration(wait), self.cx.cancel)
+                        .await?;
+                }
+                Step::Stop(Err(error)) => return Err(error.into()),
+                Step::Stop(Ok(reply)) if reply.answer.status == 429 => {
                     return Err(Failure::RateLimited(format!(
-                        "{action}: Datadog's rate limit resets in {}s, more than the {}s a deploy \
-                         waits",
-                        wait.as_secs(),
-                        MAX_RATE_LIMIT_WAIT.as_secs()
+                        "{action}: still rate limited after {} resends",
+                        sends.retried()
                     )));
                 }
-                if rate_limited >= MAX_RATE_LIMITED {
-                    return Err(Failure::RateLimited(format!(
-                        "{action}: still rate limited after {MAX_RATE_LIMITED} waits"
-                    )));
-                }
-                self.clock.sleep(wait, self.cx.cancel).await?;
-                rate_limited += 1;
-                continue;
+                Step::Stop(Ok(reply)) => return self.judged(reply, method, &action),
             }
-            if retried_on_failure
-                && matches!(status, 502..=504)
-                && let Some(wait) = standard.wait_for(
-                    true,
-                    Outcome::Answer {
-                        status: crate::transport::StatusCode::from_u16(status)
-                            .unwrap_or(crate::transport::StatusCode::BAD_GATEWAY),
-                        retry_after: None,
-                    },
-                    failed,
-                    jiff::Timestamp::now(),
-                )
-            {
-                self.clock.sleep(wait, self.cx.cancel).await?;
-                failed += 1;
-                continue;
-            }
-            let put = *method == crate::transport::Method::PUT;
-            if status == 403 || (status == 401 && !put) {
-                return Err(self.refused(&reply, &action).into());
-            }
-            return Ok(reply);
         }
+    }
+
+    /// The answer to a request, judged: a `403` and a `401` (but a `PUT`'s)
+    /// stop the tenant; every other answer is the caller's to judge.
+    fn judged(
+        &self,
+        reply: Reply,
+        method: &crate::transport::Method,
+        action: &str,
+    ) -> Result<Reply, Failure> {
+        let status = reply.answer.status;
+        let put = *method == crate::transport::Method::PUT;
+        if status == 403 || (status == 401 && !put) {
+            return Err(self.refused(&reply, action).into());
+        }
+        Ok(reply)
     }
 
     /// One attempt's request: the keys, the body, and whether it writes.
@@ -1340,21 +1405,41 @@ pub async fn run_query(
 ) -> Result<QueryOutcome, ConnectorError> {
     let wanted = request.limit.saturating_add(1).min(MAX_ROWS);
     let mut rows: Vec<Row> = Vec::new();
+    // Read on only after a page that brought rows, while fewer than `wanted`
+    // are held (`paging::Rows`, proved): at most `wanted` pages, whatever
+    // the cursor says.
+    let mut pager = crate::paging::Rows::new(wanted);
+    let mut seen = crate::paging::Seen::new();
     let mut cursor: Option<String> = None;
     loop {
         let body = search_body(
             &request.text,
             request.window.start,
             request.window.end,
-            wanted - rows.len(),
+            pager.left(),
             &request.index,
             cursor.as_deref(),
         );
         let (page, next) = page_rows(&search(session, &body, request.timeout).await?);
-        let empty = page.is_empty();
-        rows.extend(page);
+        // An event is held once by its `id` (`paging::Seen`, proved: an id
+        // is new once): one the cursor brings again is dropped.
+        let mut brought = 0;
+        for row in page {
+            let fresh = match row.get("id") {
+                Some(Json::Str(id)) => {
+                    let fresh;
+                    (seen, fresh) = seen.first_time(id.clone());
+                    fresh
+                }
+                _ => true,
+            };
+            if fresh {
+                rows.push(row);
+                brought += 1;
+            }
+        }
         match next {
-            Some(next) if !empty && rows.len() < wanted => cursor = Some(next),
+            Some(next) if pager.page(brought, true, false).1 => cursor = Some(next),
             _ => break,
         }
     }

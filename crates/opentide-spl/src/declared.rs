@@ -17,8 +17,8 @@
 
 use super::Catalog;
 use super::scan::{
-    Order, base_search, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment,
-    skip_hidden, skip_ws, walk_pipelines,
+    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_of_macro, end_quoted,
+    skip_comment, skip_ws, walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -116,7 +116,7 @@ fn walk(source: &str, start: usize, end: usize, catalog: &Catalog, out: &mut Vec
     walk_pipelines(
         source,
         (start, end),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::SubsearchesFirst,
         // The stage that reads the index, as the wildcard lints see it (perf.rs).
         |segments| base_search(source, segments, catalog),

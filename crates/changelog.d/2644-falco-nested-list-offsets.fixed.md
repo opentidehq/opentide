@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **List expansion's offsets never run backwards** ([#2644](https://github.com/opentidehq/opentide/issues/2644)). A list expanded among another list's items gave the space before its items the start of the outer name as its end, behind the end of the byte before it; `Expanded::original` of a span ending there ended before the name. That space now ends where the byte before it does when that is further.

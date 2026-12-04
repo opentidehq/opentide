@@ -18,8 +18,6 @@ workspace = true
 # The log events a client writes as the Python one does (Splunk's urllib handler):
 # the CLI's log layer prints them.
 tracing.workspace = true
-# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
-vstd.workspace = true
 # `$NAME` and `${NAME}` placeholders: the one parser the workspace's `info` uses.
 opentide-workspace.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
@@ -63,6 +61,8 @@ uuid = { workspace = true, features = ["v4", "v5"] }
 # rustls-pki-types reads (src/google_secops/auth/rs256.rs).
 ring = "0.17"
 rustls-pki-types = { version = "1.9", default-features = false, features = ["alloc"] }
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 # The native transport (src/transport.rs, `ReqwestTransport`): reqwest on rustls
 # and the system's certificates, on tokio's multi-thread runtime. Not on WASI,

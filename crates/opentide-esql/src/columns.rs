@@ -13,7 +13,15 @@ use crate::SyntaxNode;
 use crate::check::gates::{SyntaxElement, first_token, nodes_after, parts, text_of};
 use crate::check::string_value;
 use crate::syntax::SyntaxKind as K;
+use opentide_core::datasets::texts_match;
+#[cfg(verus_keep_ghost)]
+use opentide_core::datasets::{lemma_starred_push, lit, starred, views, wild};
 use rowan::NodeOrToken;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
 
 /// Column names a query outputs, in order, when they can be known without the
 /// index mappings; `None` otherwise.
@@ -452,10 +460,17 @@ fn unquote(t: &str) -> String {
         .replace("``", "`")
 }
 
-/// A `KEEP`/`DROP`/`RENAME` name pattern: literal pieces and `*`.
-#[derive(Debug, Clone)]
+verus! {
+
+/// A `KEEP`/`DROP`/`RENAME` name pattern: literal pieces and `*`, and the
+/// texts around the stars as bytes, built once in [`Pattern::new`] so a match
+/// allocates only the list of their slices.
+#[derive(Debug)]
 struct Pattern {
     pieces: Vec<Piece>,
+    /// `a*b*c` is `a`, `b`, `c`: the pieces' texts between the stars, as
+    /// UTF-8 bytes; consecutive stars leave an empty text between them.
+    texts: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -463,6 +478,147 @@ enum Piece {
     Text(String),
     Star,
 }
+
+/// The glob tokens of `pieces` ([`opentide_core::datasets::wild`]): a
+/// text's UTF-8 bytes, each itself (a `*` in a quoted name too), and a star.
+spec fn tokens(pieces: Seq<Piece>) -> Seq<Option<u8>>
+    decreases pieces.len(),
+{
+    if pieces.len() == 0 {
+        Seq::empty()
+    } else {
+        tokens(pieces.drop_last()) + match pieces.last() {
+            Piece::Text(s) => lit(encode_utf8(s@)),
+            Piece::Star => seq![None::<u8>],
+        }
+    }
+}
+
+impl Pattern {
+    /// KEEP precedence: a full name beats a partial wildcard beats `*`.
+    /// Elasticsearch reads only a lone `*` as the star
+    /// (`ExpressionBuilder.qualifiedNamePattern`: the pattern's whole text
+    /// equals `*`), so `**` and `a*` are partial wildcards.
+    fn rank(&self) -> (r: u8)
+        ensures
+            r == 1 <==> self.pieces@ == seq![Piece::Star],
+            r == 3 <==> (self.pieces@.len() == 1 && self.pieces@[0] is Text),
+            r == 2 <==> (self.pieces@.len() != 1),
+    {
+        if self.pieces.len() == 1 {
+            match &self.pieces[0] {
+                Piece::Text(_) => 3,
+                Piece::Star => {
+                    proof {
+                        assert(self.pieces@ =~= seq![Piece::Star]);
+                    }
+                    1
+                },
+            }
+        } else {
+            2
+        }
+    }
+
+    /// The texts are the pieces' tokens joined by stars.
+    #[verifier::type_invariant]
+    spec fn texts_hold(self) -> bool {
+        &&& self.texts@.len() >= 1
+        &&& tokens(self.pieces@) == starred(self.texts@.map_values(|v: Vec<u8>| v@))
+    }
+
+    /// The pattern of `pieces`, with its texts between the stars.
+    fn new(pieces: Vec<Piece>) -> (r: Self)
+        ensures
+            r.pieces@ == pieces@,
+    {
+        let mut texts: Vec<Vec<u8>> = Vec::new();
+        let mut current: Vec<u8> = Vec::new();
+        let mut i = 0;
+        while i < pieces.len()
+            invariant
+                0 <= i <= pieces@.len(),
+                tokens(pieces@.take(i as int)) == (if texts@.len() == 0 {
+                    lit(current@)
+                } else {
+                    starred(texts@.map_values(|v: Vec<u8>| v@)) + seq![None::<u8>] + lit(current@)
+                }),
+            decreases pieces@.len() - i,
+        {
+            let ghost before = texts@.map_values(|v: Vec<u8>| v@);
+            let ghost cur = current@;
+            proof {
+                assert(pieces@.take(i + 1).drop_last() =~= pieces@.take(i as int));
+                assert(pieces@.take(i + 1).last() == pieces@[i as int]);
+            }
+            match &pieces[i] {
+                Piece::Text(t) => {
+                    let bytes = t.as_str().as_bytes();
+                    current.extend_from_slice(bytes);
+                    proof {
+                        assert(current@ =~= cur + bytes@);
+                        assert(lit(current@) =~= lit(cur) + lit(bytes@));
+                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before);
+                    };
+                },
+                Piece::Star => {
+                    texts.push(current);
+                    current = Vec::new();
+                    proof {
+                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
+                        lemma_starred_push(before, cur);
+                        assert(lit(current@) =~= Seq::<Option<u8>>::empty());
+                    };
+                },
+            }
+            i += 1;
+        }
+        let ghost before = texts@.map_values(|v: Vec<u8>| v@);
+        let ghost cur = current@;
+        texts.push(current);
+        proof {
+            assert(pieces@.take(pieces@.len() as int) =~= pieces@);
+            assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
+            lemma_starred_push(before, cur);
+        }
+        Self { pieces, texts }
+    }
+
+    /// Whether `name` matches, in one pass ([`opentide_core::datasets::texts_match`],
+    /// as `glob_matches`): the text before the first star is a prefix, each
+    /// text between stars is found leftmost, and the text after the last star
+    /// ends the name. Trying every split for each star took exponential time
+    /// (`KEEP ************z`, #2589). Proved (#2635): the reference match of
+    /// the pattern's tokens, in `texts × (len + 1)` steps (`texts_match`).
+    /// It allocates one list, of the texts' slices.
+    fn matches(&self, name: &str) -> (r: bool)
+        ensures
+            r == wild(tokens(self.pieces@), name.spec_bytes()),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let mut refs: Vec<&[u8]> = Vec::with_capacity(self.texts.len());
+        let mut j = 0;
+        while j < self.texts.len()
+            invariant
+                0 <= j <= self.texts@.len(),
+                refs@.len() == j,
+                forall|k: int| 0 <= k < j ==> #[trigger] refs@[k]@ == self.texts@[k]@,
+            decreases self.texts@.len() - j,
+        {
+            refs.push(self.texts[j].as_slice());
+            j += 1;
+        }
+        proof {
+            assert(views(refs@) =~= self.texts@.map_values(|v: Vec<u8>| v@));
+        }
+        let mut steps: Ghost<nat> = Ghost(0);
+        texts_match(refs.as_slice(), name.as_bytes(), &mut steps)
+    }
+}
+
+} // verus!
 
 impl Pattern {
     fn of(node: &SyntaxNode, source: &str) -> Option<Self> {
@@ -500,7 +656,7 @@ impl Pattern {
                 (_, p) => merged.push(p),
             }
         }
-        (!merged.is_empty()).then_some(Self { pieces: merged })
+        (!merged.is_empty()).then(|| Self::new(merged))
     }
 
     fn literal(&self) -> Option<String> {
@@ -508,53 +664,6 @@ impl Pattern {
             [Piece::Text(t)] => Some(t.clone()),
             _ => None,
         }
-    }
-
-    /// KEEP precedence: a full name beats a partial wildcard beats `*`.
-    fn rank(&self) -> u8 {
-        match self.pieces.as_slice() {
-            [Piece::Text(_)] => 3,
-            [Piece::Star] => 1,
-            _ => 2,
-        }
-    }
-
-    /// Whether `name` matches, in one pass as `opentide_core::datasets::glob_matches`
-    /// does: the text before the first star is a prefix, each text between stars is
-    /// found leftmost, and the text after the last star ends the name. Trying every
-    /// split for each star took exponential time (`KEEP ************z`, #2589).
-    fn matches(&self, name: &str) -> bool {
-        // The texts around the stars: `a*b*c` is `a`, `b`, `c`. Text pieces are
-        // merged in `of`, so each star starts the next one; consecutive stars
-        // leave an empty text between them, which matches anywhere.
-        let mut texts: Vec<&str> = vec![""];
-        for piece in &self.pieces {
-            match piece {
-                Piece::Text(t) => {
-                    if let Some(last) = texts.last_mut() {
-                        *last = t.as_str();
-                    }
-                }
-                Piece::Star => texts.push(""),
-            }
-        }
-        let Some((first, after_first)) = texts.split_first() else {
-            return false;
-        };
-        let Some(mut rest) = name.strip_prefix(first) else {
-            return false;
-        };
-        let Some((last, middle)) = after_first.split_last() else {
-            // No star: the pattern is a plain name.
-            return rest.is_empty();
-        };
-        for text in middle {
-            match rest.split_once(text) {
-                Some((_, after)) => rest = after,
-                None => return false,
-            }
-        }
-        rest.ends_with(last)
     }
 }
 
@@ -937,11 +1046,26 @@ mod tests {
             v(&["aba", "ab"])
         );
         // Text is matched on character boundaries.
-        let pattern = Pattern {
-            pieces: vec![Piece::Star, Piece::Text("😀".into()), Piece::Star],
-        };
+        let pattern = Pattern::new(vec![Piece::Star, Piece::Text("😀".into()), Piece::Star]);
         assert!(pattern.matches("é😀é"));
         assert!(!pattern.matches("éé"));
+    }
+
+    /// Elasticsearch reads only the text `*` as the star (`UnresolvedStar`,
+    /// `ExpressionBuilder.qualifiedNamePattern`); `**` is a name pattern, ranked
+    /// with the partial wildcards (#2635).
+    #[test]
+    fn only_a_lone_star_ranks_as_the_star() {
+        let rank = |pieces: Vec<Piece>| Pattern::new(pieces).rank();
+        assert_eq!(rank(vec![Piece::Star]), 1);
+        assert_eq!(rank(vec![Piece::Star, Piece::Star]), 2);
+        assert_eq!(rank(vec![Piece::Text("a".into()), Piece::Star]), 2);
+        assert_eq!(rank(vec![Piece::Text("*".into())]), 3);
+        assert_eq!(
+            cols("ROW a = 1, b = 2 | KEEP b, **, a"),
+            v(&["b", "a"]),
+            "`**` ranks above `*`, below a name"
+        );
     }
 
     #[test]

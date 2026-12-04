@@ -689,16 +689,8 @@ pub fn body_too_large(size: impl fmt::Display, max_body: usize) -> TransportFail
 /// (#1936), with [`TransportFailure::Deadline`].
 pub const DEADLINE_READ_TIMEOUTS: u32 = 4;
 
-/// The instant *limit* from now. A limit too long for the clock (a
-/// `--timeout 1e300`, an SDK caller's `Duration::MAX`) has no deadline but
-/// the far future (tokio's own, 30 years), never a panic on the overflow.
-#[must_use]
-pub fn deadline_after(limit: Duration) -> tokio::time::Instant {
-    let now = tokio::time::Instant::now();
-    now.checked_add(limit)
-        .or_else(|| now.checked_add(Duration::from_hours(24 * 365 * 30)))
-        .unwrap_or(now)
-}
+// The deadlines' arithmetic: total for every timeout, proved (#2663).
+pub use crate::deadline::{deadline_after, deadline_from};
 
 /// The native transport: reqwest on rustls.
 #[cfg(not(target_os = "wasi"))]
@@ -776,7 +768,7 @@ impl ReqwestTransport {
             // timeout has run, so a tenant that cannot be reached is reported
             // as one (a connect failure), never as a slow answer. The body's
             // reads are held to `timeout` each below.
-            .read_timeout(connect_timeout.saturating_add(settings.timeout))
+            .read_timeout(crate::deadline::sum(connect_timeout, settings.timeout))
             .redirect(redirect_policy())
             .no_proxy();
         for proxy in spec.proxies.proxies()? {
@@ -799,8 +791,10 @@ impl ReqwestTransport {
         let read = request
             .timeout()
             .map_or(self.read_timeout, |own| own.max(self.read_timeout));
-        self.connect_timeout
-            .saturating_add(read.saturating_mul(DEADLINE_READ_TIMEOUTS))
+        crate::deadline::sum(
+            self.connect_timeout,
+            crate::deadline::times(read, DEADLINE_READ_TIMEOUTS),
+        )
     }
 
     /// Which way *error* failed, as `HttpClient` used to read reqwest's.

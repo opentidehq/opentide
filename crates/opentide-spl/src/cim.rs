@@ -20,8 +20,8 @@
 //! checked.
 
 use super::scan::{
-    Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment, skip_hidden,
-    skip_ws, split_segments, walk_pipelines,
+    HiddenRule, Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment,
+    skip_hidden, skip_ws, split_segments, walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -207,7 +207,7 @@ pub(crate) fn collect(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnos
     walk_pipelines(
         source,
         (0, source.len()),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::SubsearchesFirst,
         |_| Vec::new(),
         |prefixes, _, (seg_start, seg_end)| {
