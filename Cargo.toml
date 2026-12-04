@@ -52,11 +52,11 @@ homepage = "https://opentide.org"
 authors = ["opentide"]
 
 [workspace.dependencies]
+opentide-spec = { path = "crates/opentide-spec", version = "=1.2.0" }
 opentide-core = { path = "crates/opentide-core", version = "=1.2.0" }
 opentide-dataset = { path = "crates/opentide-dataset", version = "=1.2.0" }
 opentide-highlight = { path = "crates/opentide-highlight", version = "=1.2.0" }
 opentide-parse = { path = "crates/opentide-parse", version = "=1.2.0" }
-opentide-spec = { path = "crates/opentide-spec", version = "=1.2.0" }
 opentide-kql = { path = "crates/opentide-kql", version = "=1.2.0" }
 opentide-spl = { path = "crates/opentide-spl", version = "=1.2.0" }
 opentide-esql = { path = "crates/opentide-esql", version = "=1.2.0" }

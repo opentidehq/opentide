@@ -21,8 +21,15 @@
 //! counted; fewer than [`MIN_CHECKED`] counted rows fails, so a spec layout
 //! change cannot pass for "no drift".
 //!
-//! Exit status: 0 no drift, 1 drift or too few rows, 2 no specifications
-//! checkout (the check never passes by not running).
+//! Every platform of the registry (`opentide_schema::platforms::PLATFORMS`)
+//! must have a current spec, `specs/platforms/<id>-<major>.<minor>.md` (`_`
+//! written `-`), with at least one row that matches a model field: a
+//! platform that ships without its spec fails, as `datadog` did in 1.2.0
+//! (opentidehq/specifications#115).
+//!
+//! Exit status: 0 no drift, 1 drift, too few rows or a platform without a
+//! spec, 2 no specifications checkout (the check never passes by not
+//! running).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -264,6 +271,8 @@ pub struct Outcome {
     pub rows: Vec<String>,
     /// Each difference: `Model.key (source): spec "…" != model "…"`.
     pub drift: Vec<String>,
+    /// The spec files at least one matched row came from.
+    pub sources: BTreeSet<String>,
 }
 
 /// Holds `rows` to `models`.
@@ -300,10 +309,37 @@ pub fn check(rows: &[Row], models: &Models) -> Outcome {
         if matched {
             outcome.checked += 1;
             outcome.rows.push(format!("{} {}", row.model, row.key));
+            outcome.sources.insert(row.source.clone());
         }
     }
     outcome.drift.dedup();
     outcome
+}
+
+/// The platforms of `ids` with no spec in `sources`: none of the files a
+/// matched row came from is `platforms/<id>-<major>.<minor>.md`, the id's
+/// `_` written `-` (`sentinel_one` is `platforms/sentinel-one-1.0.md`).
+pub fn platforms_without_spec<'a>(ids: &[&'a str], sources: &BTreeSet<String>) -> Vec<&'a str> {
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            let prefix = format!("platforms/{}-", id.replace('_', "-"));
+            !sources.iter().any(|source| {
+                source
+                    .strip_prefix(&prefix)
+                    .and_then(|rest| rest.strip_suffix(".md"))
+                    .and_then(|version| version.split_once('.'))
+                    .is_some_and(|(major, minor)| {
+                        !major.is_empty()
+                            && !minor.is_empty()
+                            && major
+                                .bytes()
+                                .chain(minor.bytes())
+                                .all(|b| b.is_ascii_digit())
+                    })
+            })
+        })
+        .collect()
 }
 
 /// Whether a spec's front matter marks it `status: deprecated`: a spec kept
@@ -369,12 +405,28 @@ pub fn run(specifications: &Path, list: bool, out: &mut String) -> Result<bool> 
     for drift in &outcome.drift {
         out.push_str(&format!("drift: {drift}\n"));
     }
+    let ids: Vec<&str> = opentide_schema::platforms::PLATFORMS
+        .iter()
+        .map(|platform| platform.id)
+        .collect();
+    let missing = platforms_without_spec(&ids, &outcome.sources);
+    for id in &missing {
+        out.push_str(&format!(
+            "error: platform `{id}` has no spec: opentidehq/specifications needs \
+             specs/platforms/{}-1.0.md, with a field table that matches its model \
+             (RFC phase 0, the platform-rfc skill there)\n",
+            id.replace('_', "-")
+        ));
+    }
     if outcome.checked < MIN_CHECKED {
         out.push_str(&format!(
             "error: only {} spec rows matched a model field (at least {MIN_CHECKED} expected): \
              has the specifications' table layout changed?\n",
             outcome.checked
         ));
+        return Ok(false);
+    }
+    if !missing.is_empty() {
         return Ok(false);
     }
     if outcome.drift.is_empty() {
@@ -397,8 +449,9 @@ pub fn run(specifications: &Path, list: bool, out: &mut String) -> Result<bool> 
 /// The arguments of `cargo xtask spec-fields`: checks every model field's
 /// description against its row in the field tables of the specifications
 /// checkout (specs/platforms/*.md, specs/objects/*-1.0.md and
-/// specs/metadata.md). Exit status: 0 no drift, 1 drift (or fewer rows matched
-/// than the floor), 2 usage error or no checkout.
+/// specs/metadata.md), and that every platform has a spec there. Exit status:
+/// 0 no drift, 1 drift (or fewer rows matched than the floor, or a platform
+/// without a spec), 2 usage error or no checkout.
 #[derive(Args)]
 pub struct SpecFieldsArgs {
     /// The checkout: DIR, else $OPENTIDE_SPECIFICATIONS_ROOT, else
@@ -609,6 +662,24 @@ mod tests {
             "{:?}",
             platform_blocks(&models)
         );
+    }
+
+    #[test]
+    fn a_platform_needs_a_versioned_spec_with_a_matched_row() {
+        let sources: BTreeSet<String> = [
+            "platforms/sentinel-one-1.0.md",
+            "platforms/splunk-index.md",
+            "platforms/elastic-1.md",
+            "objects/rule-1.0.md",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            platforms_without_spec(&["sentinel_one", "sentinel", "splunk", "elastic"], &sources),
+            ["sentinel", "splunk", "elastic"]
+        );
+        let sources: BTreeSet<String> = ["platforms/sentinel-2.10.md".to_owned()].into();
+        assert!(platforms_without_spec(&["sentinel"], &sources).is_empty());
     }
 
     #[test]

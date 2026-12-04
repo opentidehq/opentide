@@ -260,9 +260,11 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "data/specifications.lock.json",
         "xtask/src/vocab/sync.rs",
     ),
-    # xtask spec-fields: the models' field descriptions against its tables.
+    # xtask spec-fields: the models' field descriptions against its tables,
+    # and a spec for every platform of the registry.
     "fields": (
         "crates/opentide-schema/src/objects/*",
+        "crates/opentide-schema/src/platforms.rs",
         "xtask/src/spec_fields.rs",
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
@@ -311,13 +313,16 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
     "website": ("docs/*", "crates/*/Cargo.toml"),
-    # `cargo xtask verify` (the `verify` job): the pin, the command and the
-    # script that installs Verus. A change to a verified crate, or to a
+    # `cargo xtask verify` (the `verify` job): the pin, the command (its
+    # module, the library and binary that declare it, xtask's manifest) and
+    # the script that installs Verus. A change to a verified crate, or to a
     # workspace crate below it, runs it too (`plan_for_paths`, VERIFIED).
     "verify": (
         "xtask/verus.toml",
         "xtask/src/verify.rs",
+        "xtask/src/lib.rs",
         "xtask/src/main.rs",
+        "xtask/Cargo.toml",
         "scripts/verus-install.sh",
     ),
 }

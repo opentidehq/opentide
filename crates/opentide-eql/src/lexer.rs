@@ -469,13 +469,9 @@ const MAX_STATES: usize = 96;
 /// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None` means no `*/` follows
 /// it at all (the plain reading, which closes at the first one, is never dropped); when the
 /// second value is `true`, the end is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the
-/// depth, the paths or the work; each character costs the fuel its states take, and the fuel
-/// never grows.
-#[expect(
-    clippy::too_many_lines,
-    clippy::vec_init_then_push,
-    reason = "the loop invariants are the proof (#2667); Verus reads `vec![x]` only as clones of `x`"
-)]
+/// depth, the paths or the work; each character costs the fuel its states take, the fuel
+/// never grows, and the work (a state stepped over a character) is at most the fuel spent
+/// (`comment_scan`).
 pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Option<usize>, bool))
     requires
         start + 2 <= bytes@.len(),
@@ -486,6 +482,34 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
         },
         r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
         *final(fuel) <= *old(fuel),
+{
+    let mut steps: Ghost<nat> = Ghost(0);
+    comment_scan(bytes, start, fuel, &mut steps)
+}
+
+/// [`es_comment_end`] with its work counted in `steps`: one per state stepped over one
+/// character. Each step spends a unit of the fuel, so the steps taken are at most the fuel
+/// spent (#2667): one call never works past the fuel it is given, and a source's calls share
+/// one fuel. A character read is at least one step (a state is always left while the scan
+/// goes on).
+#[expect(
+    clippy::too_many_lines,
+    clippy::vec_init_then_push,
+    reason = "the loop invariants are the proof (#2667); Verus reads `vec![x]` only as clones of `x`"
+)]
+fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<nat>) -> (r: (
+    Option<usize>,
+    bool,
+))
+    requires
+        start + 2 <= bytes@.len(),
+    ensures
+        match r.0 {
+            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
+            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+        r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
+        final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
 {
     // The fuel spent: one unit per state per character.
     let ghost mut spent: nat = 0;
@@ -504,6 +528,7 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
             start + 2 <= pos <= bytes@.len(),
             states@.len() <= MAX_STATES,
             spent + *fuel == *old(fuel),
+            steps@ <= old(steps)@ + spent,
             states_hold(states@, bytes@, start, pos),
             best_holds(best, states@, bytes@, start, pos),
             comment_end(bytes@, start as int) == comment_run(
@@ -530,6 +555,7 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
         let mut next: Vec<(u32, u8)> = Vec::with_capacity(states.len() + 2);
         let mut closed = false;
         let mut k = 0;
+        let ghost base = steps@;
         proof {
             assert(readings(next@) =~= Seq::<CommentReading>::empty());
         }
@@ -538,6 +564,14 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
                 0 <= k <= states@.len(),
                 states@.len() <= MAX_STATES,
                 spent + *fuel == *old(fuel),
+                base + states@.len() <= old(steps)@ + spent,
+                // One step per state stepped over this character.
+                steps@ <= base + k + if closed {
+                    1int
+                } else {
+                    0int
+                },
+                closed ==> k < states@.len(),
                 len == bytes@.len(),
                 start + 2 <= pos < bytes@.len(),
                 c == bytes@[pos as int],
@@ -572,6 +606,7 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
                 1int
             },
         {
+            *steps = Ghost(steps@ + 1);
             let (depth, phase) = states[k];
             let ghost taken = states@.take(k as int);
             let ghost was = next@;

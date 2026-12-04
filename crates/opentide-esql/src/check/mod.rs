@@ -9,7 +9,7 @@ use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow};
 use crate::highlight::highlight_leaves;
 use crate::syntax::SyntaxKind as K;
 use crate::version::{Availability, StackTarget};
-use crate::{AnalyzeResult, SyntaxNode, cut, ecs, tree};
+use crate::{AnalyzeResult, SyntaxNode, ecs, tree};
 use gates::{
     SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
 };
@@ -1152,89 +1152,38 @@ fn parse_problem(tree: &tree::Tree, source: &str) -> Option<Diagnostic> {
     ))
 }
 
-/// The line and UTF-16 column of `span` in `source`: from the line table of
-/// [`with_lines`] when one is installed for this very `source`, else by
-/// [`span_to_range`]'s scan from the start (one scan per finding made a
-/// query with many findings quadratic).
+/// The line and UTF-16 column of `span` in `source`: [`span_to_range`],
+/// which searches the line table [`with_lines`] installs for this very
+/// `source` instead of scanning from the start (one scan per finding made a
+/// query with many findings quadratic). The table is opentide-core's
+/// `LineTable`, proved with Verus to answer as the scan does (#2604).
 pub(crate) fn range(source: &str, span: ByteSpan) -> Range {
-    LINES.with(|lines| match &*lines.borrow() {
-        Some(table) if table.source == (source.as_ptr() as usize, source.len()) => Range {
-            start: table.position(source, span.start),
-            end: table.position(source, span.end),
-        },
-        _ => span_to_range(source, span),
-    })
+    span_to_range(source, span)
 }
 
-/// The line starts of the source an entry point is analyzing.
-pub(crate) struct Lines {
-    /// The source's address and length: the table is used for it only.
-    source: (usize, usize),
-    starts: Vec<usize>,
-    /// Lines that are pure ASCII, where a column is a byte distance.
-    ascii: Vec<bool>,
-}
+/// The line table of a source: opentide-core's [`opentide_core::LineIndex`],
+/// the one [`with_lines`] installs.
+#[cfg(test)]
+pub(crate) struct Lines<'s>(opentide_core::LineIndex<'s>);
 
-impl Lines {
-    pub(crate) fn new(source: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
-        let ascii = starts
-            .iter()
-            .enumerate()
-            .map(|(i, &start)| {
-                let end = starts.get(i + 1).copied().unwrap_or(source.len());
-                source.as_bytes()[start..end].is_ascii()
-            })
-            .collect();
-        Lines {
-            source: (source.as_ptr() as usize, source.len()),
-            starts,
-            ascii,
-        }
+#[cfg(test)]
+impl<'s> Lines<'s> {
+    pub(crate) fn new(source: &'s str) -> Self {
+        Self(opentide_core::LineIndex::new(source))
     }
 
-    /// What [`opentide_core::offset_to_position`] answers, by a binary search.
-    pub(crate) fn position(&self, source: &str, offset: usize) -> opentide_core::Position {
-        let offset = source.floor_char_boundary(offset);
-        let line = self
-            .starts
-            .partition_point(|&s| s <= offset)
-            .saturating_sub(1);
-        let start = self.starts.get(line).copied().unwrap_or(0);
-        let character = if self.ascii.get(line).copied().unwrap_or(false) {
-            offset - start
-        } else {
-            // A line's start follows a `\n`; `offset` is floored to a char.
-            cut(source, start, offset)
-                .chars()
-                .map(char::len_utf16)
-                .sum()
-        };
-        opentide_core::Position {
-            line: u32::try_from(line).unwrap_or(u32::MAX),
-            character: u32::try_from(character).unwrap_or(u32::MAX),
-        }
+    /// What [`opentide_core::offset_to_position`] answers, by a binary
+    /// search in the table of `source`, the text it was built from.
+    pub(crate) fn position(&self, _source: &str, offset: usize) -> opentide_core::Position {
+        self.0.position(offset)
     }
 }
 
-thread_local! {
-    static LINES: std::cell::RefCell<Option<Lines>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `run` with the line table of `source` installed for [`range`], and
-/// puts back whatever was installed before, even on a panic.
+/// Runs `run` with the line table of `source` installed for [`range`]
+/// ([`opentide_core::with_line_index`]), and puts back whatever was
+/// installed before, even on a panic.
 pub(crate) fn with_lines<T>(source: &str, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Lines>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            LINES.with(|lines| *lines.borrow_mut() = previous);
-        }
-    }
-    let previous = LINES.with(|lines| lines.replace(Some(Lines::new(source))));
-    let _restore = Restore(previous);
-    run()
+    opentide_core::with_line_index(source, run)
 }
 
 /// The text of a node or token.
