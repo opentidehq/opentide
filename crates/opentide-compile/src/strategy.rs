@@ -9,13 +9,6 @@ pub use opentide_schema::configuration::types::StatusStrategy;
 use opentide_schema::tree::{Node, Value};
 use vstd::prelude::*;
 
-/// What a run deploys, and what a tenant accepts: `--strategy` and a tenant's
-/// `strategies` take only these, in this order.
-pub const DEPLOYABLE: [StatusStrategy; 2] = [StatusStrategy::Preview, StatusStrategy::Release];
-
-/// The strategies a `RELEASE` run retires.
-pub const RETIRING: [StatusStrategy; 2] = [StatusStrategy::Disablement, StatusStrategy::Deletion];
-
 /// The strategies a run deploys, in [`DEPLOYABLE`] order.
 pub type RunStrategies = Vec<StatusStrategy>;
 
@@ -26,6 +19,27 @@ verus! {
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExStatusStrategy(StatusStrategy);
+
+/// What a run deploys, and what a tenant accepts: `--strategy` and a tenant's
+/// `strategies` take only these, in this order.
+pub exec const DEPLOYABLE: [StatusStrategy; 2]
+    ensures
+        DEPLOYABLE@ == seq![StatusStrategy::Preview, StatusStrategy::Release],
+{
+    let deployable = [StatusStrategy::Preview, StatusStrategy::Release];
+    assert(deployable@ =~= seq![StatusStrategy::Preview, StatusStrategy::Release]);
+    deployable
+}
+
+/// The strategies a `RELEASE` run retires.
+pub exec const RETIRING: [StatusStrategy; 2]
+    ensures
+        RETIRING@ == seq![StatusStrategy::Disablement, StatusStrategy::Deletion],
+{
+    let retiring = [StatusStrategy::Disablement, StatusStrategy::Deletion];
+    assert(retiring@ =~= seq![StatusStrategy::Disablement, StatusStrategy::Deletion]);
+    retiring
+}
 
 /// Which runs act on which rules, as `deployment.toml`'s statuses mean them:
 /// a `PREVIEW` run deploys `PREVIEW` and `UNIVERSAL` rules; a `RELEASE` run
@@ -42,23 +56,41 @@ pub open spec fn deploys_spec(rule: StatusStrategy, run: StatusStrategy) -> bool
     }
 }
 
+/// Whether one of two strategies is `strategy`.
+proof fn lemma_pair_holds(a: StatusStrategy, b: StatusStrategy, strategy: StatusStrategy)
+    ensures
+        holds(seq![a, b], strategy) <==> (strategy == a || strategy == b),
+{
+    let pair = seq![a, b];
+    if strategy == a {
+        assert(pair[0] == a);
+    }
+    if strategy == b {
+        assert(pair[1] == b);
+    }
+}
+
 /// Whether a run with `run` acts on a rule whose status maps to `rule`
-/// (`deploys`): `PREVIEW` deploys `PREVIEW` and `UNIVERSAL`; `RELEASE` deploys
-/// `RELEASE` and `UNIVERSAL` and retires `DISABLEMENT` and `DELETION`;
-/// nothing deploys `INERT`. Proved to be `deploys_spec` (#2618).
+/// (`deploys`): a rule of the run's own strategy, or `UNIVERSAL`, when the
+/// run is one that deploys ([`DEPLOYABLE`]); else a `RETIRING` rule, when the
+/// run is `RELEASE`.
+///
+/// Proved (#2618): it is `deploys_spec`, the table of what each run acts on:
+/// `PREVIEW` deploys `PREVIEW` and `UNIVERSAL`; `RELEASE` deploys `RELEASE`
+/// and `UNIVERSAL` and retires `DISABLEMENT` and `DELETION`; nothing deploys
+/// `INERT`.
 pub fn deploys(rule: StatusStrategy, run: StatusStrategy) -> (r: bool)
     ensures
         r == deploys_spec(rule, run),
 {
-    match run {
-        StatusStrategy::Preview => matches!(rule, StatusStrategy::Preview | StatusStrategy::Universal),
-        StatusStrategy::Release => matches!(
-            rule,
-            StatusStrategy::Release | StatusStrategy::Universal | StatusStrategy::Disablement
-                | StatusStrategy::Deletion
-        ),
-        _ => false,
+    proof {
+        lemma_pair_holds(StatusStrategy::Preview, StatusStrategy::Release, run);
+        lemma_pair_holds(StatusStrategy::Disablement, StatusStrategy::Deletion, rule);
     }
+    if same(rule, run) || same(rule, StatusStrategy::Universal) {
+        return contains(DEPLOYABLE.as_slice(), run);
+    }
+    same(run, StatusStrategy::Release) && contains(RETIRING.as_slice(), rule)
 }
 
 /// Whether `a` and `b` are the same strategy.
