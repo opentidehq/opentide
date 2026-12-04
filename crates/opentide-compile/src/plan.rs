@@ -17,6 +17,7 @@ use crate::strategy::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::strategy::{deploys_spec, holds};
+use vstd::hash_map::StringHashMap;
 use vstd::hash_set::StringHashSet;
 use vstd::prelude::*;
 
@@ -2140,21 +2141,28 @@ fn same_tenant(a: &Change, b: &Change) -> (r: bool)
 }
 
 /// The tenant of `firsts` that `changes[i]` is on, if any: `keys` are their
-/// platforms and tenants.
+/// platforms and tenants, and `candidates` every one of them whose tenant
+/// has `changes[i]`'s name (those of other names are not looked at).
 fn find_tenant(
     changes: &[Change],
     firsts: &[usize],
+    candidates: &[usize],
     i: usize,
     Ghost(keys): Ghost<Seq<(Seq<char>, Seq<char>)>>,
 ) -> (r: Option<usize>)
     requires
         i < changes@.len(),
+        changes@[i as int].tenant is Some,
         keys.len() == firsts@.len(),
         forall|h: int|
             0 <= h < firsts@.len() ==> #[trigger] firsts@[h] < changes@.len()
                 && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
                 changes@[firsts@[h] as int],
             ),
+        forall|m: int| 0 <= m < candidates@.len() ==> #[trigger] candidates@[m] < firsts@.len(),
+        forall|h: int|
+            0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                ==> candidates@.contains(h as usize),
     ensures
         r matches Some(g) ==> g < firsts@.len() && on(
             changes@[i as int],
@@ -2164,10 +2172,12 @@ fn find_tenant(
         r is None ==> forall|h: int|
             0 <= h < firsts@.len() ==> !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1),
 {
-    let mut g = 0;
-    while g < firsts.len()
+    // A position in `firsts` fits a `usize`.
+    let _tenants = firsts.len();
+    let mut m = 0;
+    while m < candidates.len()
         invariant
-            0 <= g <= firsts@.len(),
+            0 <= m <= candidates@.len(),
             i < changes@.len(),
             keys.len() == firsts@.len(),
             forall|h: int|
@@ -2175,15 +2185,110 @@ fn find_tenant(
                     && changes@[firsts@[h] as int].tenant is Some && keys[h] == key_of(
                     changes@[firsts@[h] as int],
                 ),
-            forall|h: int| 0 <= h < g ==> !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1),
-        decreases firsts@.len() - g,
+            firsts@.len() == _tenants,
+            forall|n: int| 0 <= n < candidates@.len() ==> #[trigger] candidates@[n] < firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                    ==> candidates@.contains(h as usize),
+            forall|n: int|
+                0 <= n < m ==> !on(
+                    changes@[i as int],
+                    keys[(#[trigger] candidates@[n]) as int].0,
+                    keys[candidates@[n] as int].1,
+                ),
+        decreases candidates@.len() - m,
     {
+        let g = candidates[m];
         if same_tenant(&changes[i], &changes[firsts[g]]) {
             return Some(g);
         }
-        g += 1;
+        m += 1;
+    }
+    proof {
+        assert forall|h: int| 0 <= h < firsts@.len() implies !on(changes@[i as int], (#[trigger] keys[h]).0, keys[h].1) by {
+            if on(changes@[i as int], keys[h].0, keys[h].1) {
+                assert(candidates@.contains(h as usize));
+                let n = choose|n: int| 0 <= n < candidates@.len() && candidates@[n] == h as usize;
+                assert(!on(changes@[i as int], keys[candidates@[n] as int].0, keys[candidates@[n] as int].1));
+            }
+        }
     }
     None
+}
+
+/// `named` with the tenant `h` of `firsts`, named `tenant`, noted: each
+/// name to the tenants of `firsts[..h + 1]` that have it.
+#[expect(clippy::ptr_arg, reason = "Verus specifies `String::clone`, which the key needs")]
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "with `unwrap_or_default` the folder walk's proof went past its rlimit"
+)]
+fn note_tenant(
+    named: &mut StringHashMap<Vec<usize>>,
+    tenant: &String,
+    h: usize,
+    Ghost(keys): Ghost<Seq<(Seq<char>, Seq<char>)>>,
+)
+    requires
+        old(named).well_formed(),
+        keys.len() == h + 1,
+        keys[h as int].1 == tenant@,
+        forall|t: Seq<char>, m: int|
+            old(named)@.contains_key(t) && 0 <= m < old(named)@[t]@.len() ==> #[trigger] old(named)@[t]@[m] < h,
+        forall|g: int|
+            0 <= g < h ==> old(named)@.contains_key((#[trigger] keys[g]).1) && old(named)@[keys[g].1]@.contains(
+                g as usize,
+            ),
+    ensures
+        final(named).well_formed(),
+        forall|t: Seq<char>, m: int|
+            final(named)@.contains_key(t) && 0 <= m < final(named)@[t]@.len() ==> #[trigger] final(named)@[t]@[m] < h
+                + 1,
+        forall|g: int|
+            0 <= g < h + 1 ==> final(named)@.contains_key((#[trigger] keys[g]).1) && final(named)@[keys[g].1]@.contains(
+                g as usize,
+            ),
+{
+    let ghost before = named@;
+    let mut list = match named.insert(tenant.clone(), Vec::new()) {
+        Some(list) => list,
+        None => Vec::new(),
+    };
+    let ghost old_list = list@;
+    list.push(h);
+    named.insert(tenant.clone(), list);
+    proof {
+        let t = tenant@;
+        assert(named@ =~= before.insert(t, list));
+        assert(before.contains_key(t) ==> old_list == before[t]@);
+        assert(!before.contains_key(t) ==> old_list.len() == 0);
+        assert(list@ == old_list.push(h));
+        assert forall|t2: Seq<char>, m: int|
+            named@.contains_key(t2) && 0 <= m < named@[t2]@.len() implies #[trigger] named@[t2]@[m] < h + 1 by {
+            if t2 == t {
+                if m < old_list.len() {
+                    assert(named@[t2]@[m] == before[t]@[m]);
+                }
+            } else {
+                assert(named@[t2] == before[t2]);
+            }
+        }
+        assert forall|g: int| 0 <= g < h + 1 implies named@.contains_key((#[trigger] keys[g]).1)
+            && named@[keys[g].1]@.contains(g as usize) by {
+            if g == h {
+                assert(list@[old_list.len() as int] == g as usize);
+            } else {
+                assert(before.contains_key(keys[g].1));
+                assert(before[keys[g].1]@.contains(g as usize));
+                if keys[g].1 == t {
+                    let m = choose|m: int| 0 <= m < old_list.len() && old_list[m] == g as usize;
+                    assert(list@[m] == g as usize);
+                } else {
+                    assert(named@[keys[g].1] == before[keys[g].1]);
+                }
+            }
+        }
+    };
 }
 
 /// The tenants `changes` changes more than `limit` rules on, in the order the
@@ -2221,6 +2326,10 @@ pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
     let mut firsts: Vec<usize> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
     let ghost mut keys: Seq<(Seq<char>, Seq<char>)> = Seq::empty();
+    // Each tenant's name, to the tenants of `firsts` that have it (one per
+    // platform with a tenant of that name): a change is compared with
+    // those only, not with every tenant.
+    let mut named: StringHashMap<Vec<usize>> = StringHashMap::new();
     let mut i = 0;
     while i < changes.len()
         invariant
@@ -2242,12 +2351,37 @@ pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
             forall|j: int|
                 0 <= j < i && (#[trigger] changes@[j]).tenant is Some ==> exists|h: int|
                     0 <= h < keys.len() && #[trigger] keys[h] == key_of(changes@[j]),
+            named.well_formed(),
+            forall|t: Seq<char>, m: int|
+                named@.contains_key(t) && 0 <= m < named@[t]@.len() ==> #[trigger] named@[t]@[m] < firsts@.len(),
+            forall|h: int|
+                0 <= h < firsts@.len() ==> named@.contains_key((#[trigger] keys[h]).1) && named@[keys[h].1]@.contains(
+                    h as usize,
+                ),
         decreases changes@.len() - i,
     {
         let ghost old_counts = counts@;
         let ghost old_keys = keys;
-        if changes[i].tenant.is_some() {
-            match find_tenant(changes, firsts.as_slice(), i, Ghost(keys)) {
+        if let Some(tenant) = &changes[i].tenant {
+            let found = {
+                let none: Vec<usize> = Vec::new();
+                let candidates = match named.get(tenant.as_str()) {
+                    Some(candidates) => candidates,
+                    None => &none,
+                };
+                proof {
+                    assert forall|h: int|
+                        0 <= h < firsts@.len() && (#[trigger] keys[h]).1 == changes@[i as int].tenant->Some_0@
+                            implies candidates@.contains(h as usize) by {
+                        assert(named@.contains_key(keys[h].1));
+                    }
+                    assert forall|m: int| 0 <= m < candidates@.len() implies #[trigger] candidates@[m] < firsts@.len() by {
+                        assert(named@.contains_key(tenant@));
+                    }
+                }
+                find_tenant(changes, firsts.as_slice(), candidates.as_slice(), i, Ghost(keys))
+            };
+            match found {
                 Some(g) => {
                     proof {
                         lemma_changes_on(changes@.take(i as int), keys[g as int].0, keys[g as int].1);
@@ -2266,11 +2400,13 @@ pub fn bulk(changes: &[Change], limit: usize) -> (r: Vec<Bulk>)
                             assert(on(changes@[i as int], keys[h].0, keys[h].1));
                         }
                     }
+                    let h = firsts.len();
                     firsts.push(i);
                     counts.push(1);
                     proof {
                         keys = keys.push(key_of(changes@[i as int]));
                     };
+                    note_tenant(&mut named, tenant, h, Ghost(keys));
                 },
             }
         }
