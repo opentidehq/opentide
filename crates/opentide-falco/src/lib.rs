@@ -43,6 +43,7 @@ mod lower;
 mod syntax;
 #[cfg(test)]
 mod tests;
+mod utf8;
 
 /// The typed AST `cargo xtask codegen` writes from `falco.ungram`: what the
 /// analysis reads the tree through (`lower`). Public but hidden, for the
@@ -308,11 +309,11 @@ pub fn debug_expansion(
     };
     let ast = lower::parse_plain(source).ok()?;
     let expanded = loader::expand_lists(source, &ctx);
-    if expanded.text == source {
+    if expanded.text() == source {
         return None;
     }
     let in_place = loader::expand_in_ast(&ast, source, &expanded, &ctx);
-    let parsed = lower::parse_plain(&expanded.text)
+    let parsed = lower::parse_plain(expanded.text())
         .map(|e| {
             e.map_spans(&|s| {
                 let (start, end) = expanded.original(s);
