@@ -125,6 +125,7 @@ VERIFIED = (
     "opentide-schema",
     "opentide-compile",
     "opentide-connectors",
+    "opentide-analysis",
 )
 # The pin's own list, read before the fixture below replaces it.
 PINNED: tuple[str, ...] = changes.VERIFIED
@@ -497,7 +498,7 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate (one no proof covers), another xtask
         # command.
-        ("crates/opentide-kuery/src/lib.rs", set()),
+        ("crates/opentide-cli/src/lib.rs", set()),
         # A verified crate, below opentide-connectors (verified) too: the
         # proofs, none of `build`'s checks.
         ("crates/opentide-kql/src/lib.rs", {"verify"}),
@@ -568,7 +569,10 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate above opentide-parse: its own proofs run.
         ("crates/opentide-kql/src/check.rs", True),
         # An unverified crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kuery/src/parse.rs", False),
+        ("crates/opentide-cli/src/lib.rs", False),
+        # An unverified crate below a verified one (opentide-analysis): its
+        # proofs run.
+        ("crates/opentide-kuery/src/parse.rs", True),
         # A verified crate below another (opentide-connectors): both run.
         ("crates/opentide-schema/src/lib.rs", True),
         # A verified crate's own proofs: the retry policy and its send loops.
@@ -576,7 +580,8 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("crates/opentide-connectors/src/lib.rs", True),
         # A crate no verified crate depends on.
         ("crates/opentide-wasm/src/lib.rs", False),
-        ("crates/opentide-analysis/src/lib.rs", False),
+        # A verified crate (opentide-analysis, #2617).
+        ("crates/opentide-analysis/src/lib.rs", True),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),

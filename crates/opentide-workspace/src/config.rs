@@ -57,7 +57,9 @@ pub enum ConfigError {
 fn resolve_message(error: &ResolveError) -> String {
     match error {
         ResolveError::Parse { path, message, .. } => format!("{path}: {message}"),
-        ResolveError::Retired { message, .. } | ResolveError::Proxy(message) => message.clone(),
+        ResolveError::Retired { message, .. }
+        | ResolveError::Proxy(message)
+        | ResolveError::Merge(message) => message.clone(),
     }
 }
 

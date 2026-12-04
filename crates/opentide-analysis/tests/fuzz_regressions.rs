@@ -20,6 +20,7 @@ fn exercise(language: LanguageId, text: &str) {
         files: vec![(path.to_string(), text.to_string())],
     };
     let repairs = opentide_parse::repairs();
+    let mended = opentide_analysis::tide::repairs();
     opentide_analysis::analyze(
         &host,
         AnalyzeRequest {
@@ -39,6 +40,13 @@ fn exercise(language: LanguageId, text: &str) {
         opentide_parse::repairs(),
         repairs,
         "{language:?}: a parse took a repair"
+    );
+    // No scalar decoder or assembly took one: a position out of order or
+    // past its scalar, a map of the wrong length.
+    assert_eq!(
+        opentide_analysis::tide::repairs(),
+        mended,
+        "{language:?}: a scalar map took a repair"
     );
 }
 

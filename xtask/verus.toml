@@ -112,10 +112,17 @@ verified = [
   # code sets are sets of the universe, `len` their count; `loader`: list
   # expansion is core's resolve_list, its offset maps in order and in range.
   "opentide-falco",
+  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
+  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
+  # bytes need; an assembled query's parts are disjoint and cover its text.
+  "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
-  # versions order by number and read back, and migration moves forward and ends.
+  # versions order by number and read back, and migration moves forward and ends;
+  # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
+  # the configuration merge's run of tables, its keys in first-appearance order and their
+  # chains, and its plan is the documented pairwise merge folded left.
   "opentide-schema",
   # the deploy gates and routing; status promotion's splices; the link and
   # folder walks end and visit each once; Splunk's schedules and lookbacks;

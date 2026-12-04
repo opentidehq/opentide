@@ -17,6 +17,7 @@
 //! byte they come from, so a position inside the value lands on the source
 //! character that produced it.
 
+use crate::tide::span_map::{QueryMap, ScalarBuf, host_end, query_text};
 use crate::tide::yaml_path::mapping_key;
 use opentide_core::ByteSpan;
 
@@ -54,52 +55,74 @@ impl YamlKey {
 }
 
 /// A scalar's value, and for each byte of it the source byte it comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Made only by a decoder through its [`ScalarBuf`], whose map is proved well
+/// formed (`span_map`): a byte for each byte of the text, never mapped before
+/// an earlier one, inside the scalar, and the escapes in order, inside it.
+#[derive(Debug)]
 pub(crate) struct Scalar {
-    pub text: String,
-    /// `map[i]` is the source byte of `text`'s byte `i`.
-    pub map: Vec<usize>,
-    /// Where the scalar ends in the source: after the line break of a block
-    /// scalar's last line, else after its last character.
-    pub end: usize,
-    /// The source text of each escape the value decodes, in source order:
-    /// `map` puts the bytes of a decoded character on the escape's first
-    /// bytes, so where the escape stops is only here ([`escape_end`]).
-    pub escapes: Vec<ByteSpan>,
-}
-
-/// The source byte right after what produced the text byte read from `at`:
-/// the end of the escape `at` is in, else the one byte `at` is. `escapes` is
-/// sorted by start.
-pub(crate) fn escape_end(escapes: &[ByteSpan], at: usize) -> usize {
-    let before = escapes.partition_point(|e| e.start <= at);
-    before
-        .checked_sub(1)
-        .map(|i| escapes[i])
-        .filter(|e| at < e.end)
-        .map_or(at + 1, |e| e.end)
+    buf: ScalarBuf,
 }
 
 impl Scalar {
-    fn new() -> Self {
+    /// The buffer of the scalar that starts at source byte `at`, `tail`
+    /// being the source from there: the scalar ends at `at + tail.len()` at
+    /// the latest (`ScalarBuf`'s limit), so its map, escapes and end are
+    /// proved inside the source the decoder reads.
+    fn new(at: usize, tail: &str) -> Self {
         Scalar {
-            text: String::new(),
-            map: Vec::new(),
-            end: 0,
-            escapes: Vec::new(),
+            buf: ScalarBuf::new(at, at.saturating_add(tail.len())),
         }
+    }
+
+    /// The decoded text.
+    pub(crate) fn text(&self) -> &str {
+        self.buf.text()
+    }
+
+    /// The decoded text, by value.
+    pub(crate) fn into_text(self) -> String {
+        self.buf.into_text()
+    }
+
+    /// The text, its map and its escapes, by value.
+    pub(crate) fn into_parts(self) -> (String, Vec<usize>, Vec<ByteSpan>) {
+        self.buf.into_parts()
+    }
+
+    /// `map()[i]` is the source byte of the text's byte `i`.
+    pub(crate) fn map(&self) -> &[usize] {
+        self.buf.map()
+    }
+
+    /// Where the scalar ends in the source: after the line break of a block
+    /// scalar's last line, else after its last character; never past the
+    /// end of the source it was read from (proved, `ScalarBuf::end`).
+    pub(crate) fn end(&self) -> usize {
+        self.buf.end()
+    }
+
+    /// The source text of each escape the value decodes, in source order:
+    /// `map` puts the bytes of a decoded character on the escape's first
+    /// bytes, so where the escape stops is only here ([`escape_end`]).
+    pub(crate) fn escapes(&self) -> &[ByteSpan] {
+        self.buf.escapes()
+    }
+
+    /// The query inside the text, once `lead` bytes at its start and `trail`
+    /// at its end are cut off: its text and its map, cut from the same range
+    /// ([`query_text`], proved: a map entry per byte of the text).
+    pub(crate) fn query(&self, lead: usize, trail: usize) -> Option<(String, QueryMap)> {
+        query_text(&self.buf, lead, trail)
     }
 
     /// The source byte right after what produced byte `i` of `text`.
     pub(crate) fn host_end(&self, i: usize) -> Option<usize> {
-        Some(escape_end(&self.escapes, *self.map.get(i)?))
+        host_end(self.map(), self.escapes(), i)
     }
 
     fn push(&mut self, c: char, at: usize) {
-        self.text.push(c);
-        for k in 0..c.len_utf8() {
-            self.map.push(at + k);
-        }
+        self.buf = std::mem::take(&mut self.buf).push(c, at);
     }
 
     /// A decoded escape `len` bytes long at `at`: each byte of `c` maps onto
@@ -107,16 +130,24 @@ impl Scalar {
     /// to three bytes from two), so no byte maps onto the next character.
     /// The escape's span is kept in `escapes`.
     fn push_escape(&mut self, c: char, at: usize, len: usize) {
-        self.text.push(c);
-        for k in 0..c.len_utf8() {
-            self.map.push(at + k.min(len.saturating_sub(1)));
-        }
-        self.escapes.push(ByteSpan::new(at, at + len));
+        self.buf = std::mem::take(&mut self.buf).push_escape(c, at, len);
     }
 
     fn push_str(&mut self, s: &str, at: usize) {
-        self.text.push_str(s);
-        self.map.extend(at..at + s.len());
+        self.buf = std::mem::take(&mut self.buf).push_str(s, at);
+    }
+
+    /// Drops the last `count` characters (blanks a line break drops).
+    fn pop(&mut self, count: usize) {
+        for _ in 0..count {
+            let (_, buf) = std::mem::take(&mut self.buf).pop();
+            self.buf = buf;
+        }
+    }
+
+    /// The scalar ends at source byte `end`, or after its last byte.
+    fn finish(&mut self, end: usize) {
+        self.buf = std::mem::take(&mut self.buf).finish(end);
     }
 }
 
@@ -341,7 +372,7 @@ pub(crate) fn scalar_at(source: &str, at: usize, indent: usize) -> Option<Scalar
 /// The value of `key` as a string, for a scalar key.
 pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
     let scalar = scalar_at(source, key.scalar?, key.column)?;
-    Some(scalar.text)
+    Some(scalar.into_text())
 }
 
 /// The style and the explicit indentation indicator of a block scalar's
@@ -436,7 +467,7 @@ fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
     while rows.last().is_some_and(|(_, text)| text.is_none()) {
         rows.pop();
     }
-    let mut scalar = Scalar::new();
+    let mut scalar = Scalar::new(at, tail);
     // The line break before the next content line, and the empty lines since.
     let mut pending: Option<usize> = None;
     let mut empties: Vec<usize> = Vec::new();
@@ -476,7 +507,7 @@ fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
         previous_spaced = spaced;
         end = line.next;
     }
-    scalar.end = end;
+    scalar.finish(end);
     Some(scalar)
 }
 
@@ -505,7 +536,7 @@ fn plain_line(text: &str) -> (&str, bool) {
 fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
     let lines = lines_from(tail, at);
     let first = lines.first()?;
-    let mut scalar = Scalar::new();
+    let mut scalar = Scalar::new(at, tail);
     let (text, mut done) = plain_line(first.text);
     scalar.push_str(text, at);
     let mut pending = first.break_at();
@@ -530,7 +561,8 @@ fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
         scalar.push_str(text, line.start + (line.text.len() - body.len()));
         pending = line.break_at();
     }
-    scalar.end = scalar.map.last().map_or(at, |b| b + 1);
+    let end = scalar.map().last().map_or(at, |b| b + 1);
+    scalar.finish(end);
     Some(scalar)
 }
 
@@ -549,10 +581,9 @@ fn fold_break(scalar: &mut Scalar, at: usize, empties: &[usize]) {
 /// The quoted scalar `tail` starts with (at its opening quote), `tail` being
 /// the source from byte `at`.
 fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
-    let mut scalar = Scalar::new();
-    // Text length before the blanks that end the current line, which a line
-    // break drops.
-    let mut blanks_from: Option<usize> = None;
+    let mut scalar = Scalar::new(at, tail);
+    // The blanks that end the current line, which a line break drops.
+    let mut blanks: usize = 0;
     let mut chars = tail
         .char_indices()
         .skip(1)
@@ -564,17 +595,14 @@ fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
                 if quote == '\'' && chars.peek().map(|(_, n)| *n) == Some('\'') {
                     chars.next();
                     scalar.push('\'', i);
-                    blanks_from = None;
+                    blanks = 0;
                     continue;
                 }
-                scalar.end = i + 1;
+                scalar.finish(i + 1);
                 return Some(scalar);
             }
             '\r' | '\n' => {
-                if let Some(len) = blanks_from.take() {
-                    scalar.text.truncate(len);
-                    scalar.map.truncate(len);
-                }
+                scalar.pop(std::mem::take(&mut blanks));
                 if c == '\r' && chars.peek().map(|(_, n)| *n) == Some('\n') {
                     chars.next();
                 }
@@ -591,7 +619,7 @@ fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
                     for at in skip_folded_lines(&mut chars)? {
                         scalar.push('\n', at);
                     }
-                    blanks_from = None;
+                    blanks = 0;
                     continue;
                 }
                 let decoded = match e {
@@ -625,17 +653,15 @@ fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
                     _ => 2,
                 };
                 scalar.push_escape(decoded, i, len);
-                blanks_from = None;
+                blanks = 0;
             }
             ' ' | '\t' => {
-                if blanks_from.is_none() {
-                    blanks_from = Some(scalar.text.len());
-                }
+                blanks += 1;
                 scalar.push(c, i);
             }
             _ => {
                 scalar.push(c, i);
-                blanks_from = None;
+                blanks = 0;
             }
         }
     }
@@ -758,29 +784,44 @@ mod tests {
     #[test]
     fn scalars_decode_as_yaml_loads_them() {
         for (source, path, expected) in CASES {
+            let repairs = crate::tide::repair::thread_repairs();
             let scalar = value_at(source, path).unwrap_or_else(|| panic!("{source:?}"));
+            // The decoder pushed in source order and inside the scalar: the
+            // buffer moved nothing (a moved position is mended, not failed,
+            // so this is where a decoder's bug shows).
             assert_eq!(
-                scalar.text.trim_end_matches('\n'),
+                crate::tide::repair::thread_repairs(),
+                repairs,
+                "a repair: {source:?}"
+            );
+            assert_eq!(
+                scalar.text().trim_end_matches('\n'),
                 expected.trim_end_matches('\n'),
                 "{source:?}"
             );
-            assert_eq!(scalar.map.len(), scalar.text.len(), "{source:?}");
+            assert_eq!(scalar.map().len(), scalar.text().len(), "{source:?}");
             // The map runs forward; only the bytes of one character longer
             // than its escape (`\L`) share a source byte.
             assert!(
-                (1..scalar.map.len()).all(|i| scalar.map[i - 1] < scalar.map[i]
-                    || (scalar.map[i - 1] == scalar.map[i] && !scalar.text.is_char_boundary(i))),
+                (1..scalar.map().len()).all(|i| scalar.map()[i - 1] < scalar.map()[i]
+                    || (scalar.map()[i - 1] == scalar.map()[i]
+                        && !scalar.text().is_char_boundary(i))),
                 "the map runs forward: {source:?} {:?}",
-                scalar.map
+                scalar.map()
             );
             // Every character the source spells out maps onto itself.
-            for (i, c) in scalar.text.char_indices() {
-                let from = source.get(scalar.map[i]..).unwrap().chars().next().unwrap();
+            for (i, c) in scalar.text().char_indices() {
+                let from = source
+                    .get(scalar.map()[i]..)
+                    .unwrap()
+                    .chars()
+                    .next()
+                    .unwrap();
                 if !matches!(c, ' ' | '\n') && from != '\\' {
                     assert_eq!(from, c, "{source:?} at {i}");
                 }
             }
-            assert!(scalar.end <= source.len(), "{source:?}");
+            assert!(scalar.end() <= source.len(), "{source:?}");
         }
     }
 
@@ -791,7 +832,7 @@ mod tests {
             let at = source.find(": ").unwrap() + 2;
             let key = mapping_keys(source).into_iter().next().unwrap();
             assert_eq!(key.scalar, Some(at), "{source:?}");
-            scalar_at(source, at, 0).map(|s| s.text)
+            scalar_at(source, at, 0).map(Scalar::into_text)
         };
         assert_eq!(value("k: |2- # é😀\n   é😀\n").as_deref(), Some(" é😀"));
         assert_eq!(value("k: >+ é\n  é😀\n").as_deref(), None);
