@@ -18,6 +18,7 @@ use opentide_schema::objects::platform::microsoft_defender::{
     MicrosoftDefenderConfig, PLATFORM,
     required_columns::{DEFENDER_XDR_LOOKBACKS, reads_defender_xdr},
 };
+use opentide_schema::vocab::technique;
 
 use crate::Context;
 use crate::attack;
@@ -122,10 +123,8 @@ pub fn tactics(cx: &Context<'_>, rule: &Rule, ids: &[String]) -> (Option<Json>, 
             ));
             continue;
         }
-        let (parent, sub) = match id.split_once('.') {
-            Some((parent, _)) => (parent.to_owned(), Some(id.clone())),
-            None => (id.clone(), None),
-        };
+        let parent = technique::parent(id);
+        let sub = technique::is_sub_technique(id).then(|| id.clone());
         for stage in cx.attack.stages(id) {
             let Some(rank) = tactic_rank(&stage) else {
                 continue;
@@ -550,6 +549,33 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Vec<Write>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tactics` files a sub-technique under the parent `technique::parent`
+    /// reads, exactly as `split_once('.')` did (#2656).
+    #[test]
+    fn the_parent_is_the_shared_reading() {
+        for id in [
+            "T1059",
+            "T1059.001",
+            "",
+            ".",
+            ".001",
+            "T1059.",
+            "T1.2.3",
+            "é.é",
+        ] {
+            let (parent, sub) = match id.split_once('.') {
+                Some((parent, _)) => (parent.to_owned(), Some(id.to_owned())),
+                None => (id.to_owned(), None),
+            };
+            assert_eq!(technique::parent(id), parent, "{id:?}");
+            assert_eq!(
+                technique::is_sub_technique(id).then(|| id.to_owned()),
+                sub,
+                "{id:?}"
+            );
+        }
+    }
 
     #[test]
     fn critical_is_high() {

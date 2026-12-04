@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use opentide_connectors::connector::BoxFuture;
+use opentide_connectors::deadline;
 use opentide_connectors::transport::{
     HeaderMap, HeaderName, HeaderValue, MAX_BODY_BYTES, Request, Response, SetupError, StatusCode,
     Transport, TransportFactory, TransportFailure, TransportSpec, body_too_large,
@@ -505,7 +506,7 @@ impl Transport for ClientTransport {
             }
             // A timeout too long to add (`Duration::MAX`) waits for ever,
             // never a panic on the overflow.
-            let limit = self.timeout.saturating_add(read).saturating_add(GRACE);
+            let limit = deadline::sum(deadline::sum(self.timeout, read), GRACE);
             let outcome = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(TransportFailure::Cancelled),

@@ -1153,7 +1153,10 @@ mod tests {
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[]),
         ("opentide-cassette", &[]),
-        ("opentide-connectors", &[("opentide-workspace", None)]),
+        (
+            "opentide-connectors",
+            &[("opentide-workspace", None), ("vstd", None)],
+        ),
         (
             "opentide-workspace",
             &[
@@ -1168,6 +1171,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-schema", None),
                 ("opentide-workspace", None),
+                ("vstd", None),
             ],
         ),
         (
