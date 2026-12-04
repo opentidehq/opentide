@@ -228,8 +228,38 @@ pub struct RequestBuilder {
     request: Result<Request, String>,
 }
 
+/// Whether *url*, as written, has a `.` or `..` segment in its path. Parsing
+/// drops it (with the segment before, for `..`), so a name or id written
+/// into a path (`..`, or `a\..\..\x`, `\` separating too) would send the
+/// request, with the tenant's credentials, to another path (#2602). `%2e`
+/// is a dot there, as the URL standard reads it; the query and fragment
+/// are not the path.
+fn has_dot_segment(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    // The authority ends at the first separator; the path is what follows.
+    let Some((_, path)) = rest.split_once(['/', '\\']) else {
+        return false;
+    };
+    path.split(['/', '\\']).any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".."
+    })
+}
+
 impl RequestBuilder {
     pub(crate) fn new(method: Method, url: &str) -> Self {
+        if has_dot_segment(url) {
+            return Self {
+                request: Err(
+                    "builder error: the URL's path has a `.` or `..` segment, which \
+                               would send the request to another path"
+                        .to_owned(),
+                ),
+            };
+        }
         Self {
             request: url::Url::parse(url)
                 .map_err(|error| format!("builder error: {error}"))
@@ -1143,6 +1173,52 @@ mod tests {
             let error = builder.timeout(Duration::from_secs(1)).build().unwrap_err();
             assert_eq!(error.to_string(), format!("builder error: {reason}"));
             assert_eq!(error.describe(), format!("builder error: {reason}"));
+        }
+    }
+
+    /// #2602: a `.` or `..` segment written into a path (a Splunk saved
+    /// search named `..`, an Elastic `--index ..`, a Kibana space `soc/..`,
+    /// `\` separating as `/` does) would reach another path once parsed: the
+    /// request is refused, whatever spelling of the dot, and nothing else is.
+    #[test]
+    fn a_dot_segment_in_the_path_is_refused() {
+        let base = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches";
+        for url in [
+            format!("{base}/.."),
+            format!("{base}/."),
+            format!("{base}/../x"),
+            format!("{base}/%2e%2E"),
+            format!("{base}/.%2e/x"),
+            format!("{base}/a\\..\\..\\x"),
+            "https://kibana.invalid/s/soc/../api/detection_engine/rules".to_owned(),
+            "https://es.invalid:9200/../_search".to_owned(),
+        ] {
+            // Parsed, it would have gone elsewhere: the reason the check exists.
+            let written = url.split_once(".invalid").unwrap().1;
+            let written = written.trim_start_matches(|c: char| c == ':' || c.is_ascii_digit());
+            assert_ne!(url::Url::parse(&url).unwrap().path(), written, "{url}");
+            let error = RequestBuilder::new(Method::GET, &url).build().unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "builder error: the URL's path has a `.` or `..` segment, which would send \
+                 the request to another path",
+                "{url}"
+            );
+        }
+        for url in [
+            format!("{base}/..."),
+            format!("{base}/a..b"),
+            format!("{base}/a.b"),
+            format!("{base}/a%5C..%5Cx"),
+            format!("{base}/%252e%252e"),
+            format!("{base}?search=../x#.."),
+            "https://es.invalid:9200/logs-*,.alerts-*/_search".to_owned(),
+            "https://es.invalid".to_owned(),
+        ] {
+            assert!(
+                RequestBuilder::new(Method::GET, &url).build().is_ok(),
+                "{url}"
+            );
         }
     }
 
