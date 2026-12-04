@@ -55,20 +55,22 @@ pub mod ast;
 pub mod conformance;
 
 mod debug;
+mod fuel;
 mod green;
 mod input;
 mod memo;
 mod parser;
+mod record;
 mod token_set;
 mod tree;
-mod walk;
+pub mod walk;
 
 pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, describe_expected};
 pub use input::{Grammar, Input, Lexeme, lex};
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
 pub use token_set::{TokenKind, TokenSet};
-pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build};
+pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
 pub use walk::{Ancestors, walk_once};
 
 pub use logos;

@@ -1767,15 +1767,6 @@ jobs:
         working-directory: highlights/test
         run: npm ci && npm test
 
-  # The supply-chain gate (#843, deny.toml): licences of what we ship,
-  # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
-  # version of a shipped crate, OpenSSL, and any source but crates.io. fuzz/
-  # (its own lock, never shipped) is checked for advisories, bans and
-  # sources with the same deny.toml; the publishing/ placeholder crate (its
-  # own lock, published) for everything. The advisory database is fetched fresh,
-  # so a new advisory fails the next pull request until it is fixed or
-  # excepted with a reason in deny.toml. cargo-deny is the prebuilt release,
-  # checksum-checked, at the version pinned here.
   # The Verus proofs (#2588, .agents/skills/verus/SKILL.md): `cargo xtask
   # verify` on the crates xtask/verus.toml lists, with the Verus release it
   # pins, installed as Verus documents it (the release's prebuilt zip,
@@ -1825,6 +1816,15 @@ jobs:
       - name: cargo xtask verify
         run: cargo xtask verify
 
+  # The supply-chain gate (#843, deny.toml): licences of what we ship,
+  # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
+  # version of a shipped crate, OpenSSL, and any source but crates.io. fuzz/
+  # (its own lock, never shipped) is checked for advisories, bans and
+  # sources with the same deny.toml; the publishing/ placeholder crate (its
+  # own lock, published) for everything. The advisory database is fetched fresh,
+  # so a new advisory fails the next pull request until it is fixed or
+  # excepted with a reason in deny.toml. cargo-deny is the prebuilt release,
+  # checksum-checked, at the version pinned here.
   deny:
     name: Supply chain (cargo deny)
     needs: changes

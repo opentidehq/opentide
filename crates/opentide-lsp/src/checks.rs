@@ -1271,16 +1271,14 @@ fn validate_changed(workspace: &Workspace, files: &[PathBuf]) -> HashMap<PathBuf
 }
 
 /// The UTF-16 column of the code-point column `column` (from 0) of `line`,
-/// clamped to the line's end.
+/// clamped to the line's end (`opentide_core::utf16_prefix`, proved with
+/// Verus, #2604).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "LSP positions are u32: a line of more than 4 GiB of UTF-16 is not a document an editor holds"
 )]
 fn utf16_column(line: &str, column: usize) -> u32 {
-    line.chars()
-        .take(column)
-        .map(char::len_utf16)
-        .sum::<usize>() as u32
+    opentide_core::utf16_prefix(line, column) as u32
 }
 
 /// The range of a finding in `text` (its file, without a byte-order mark),
