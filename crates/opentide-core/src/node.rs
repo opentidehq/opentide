@@ -6,10 +6,11 @@
 //!
 //! The text is read as **YAML 1.2** with the core schema, by the saphyr
 //! project's crates: [`saphyr_parser`] turns the text into events, each with
-//! its span, and [`saphyr::Scalar`] resolves each plain scalar (`true`, `null`,
-//! `0x1f`, `.inf`, `1.5`; everything else is a string). This module only
-//! assembles the events into a tree that keeps every node's position, and
-//! refuses what an object file must not hold:
+//! its span. This module resolves each plain scalar by the core schema (`true`,
+//! `null`, `0x1f`, `.inf`, `1.5`; everything else is a string), with a
+//! classifier proved against its grammar, assembles the events into a tree
+//! that keeps every node's position, and refuses what an object file must not
+//! hold:
 //!
 //! - a key written twice in one mapping (the YAML specification requires
 //!   unique keys; equal means the same resolved scalar, so `true` and `True`
@@ -37,6 +38,7 @@
 //! Positions are the CLI's: lines and columns from 1, columns in Unicode code
 //! points. [`Document::span`] and [`Document::yaml_line`] place a field path.
 
+mod accounts;
 mod locate;
 
 use std::borrow::Cow;
@@ -45,14 +47,18 @@ use std::sync::Arc;
 
 use saphyr::{Scalar, ScalarStyle, Tag};
 use saphyr_parser::{Event, Parser, ScanError};
+use vstd::prelude::*;
 
 use crate::tree::{KeyRef, NodeRef, Scalar as TreeScalar, Tree, Writer};
+use accounts::Accounts;
 
 /// A `String` that keeps up to 24 bytes inline ([`compact_str`]): what a mapping key is
 /// compared by while a document is read.
 pub use compact_str::CompactString;
 pub(crate) use locate::split_lines;
 pub use locate::{Locator, Span};
+
+verus! {
 
 /// How deeply collections may nest. A Tide object nests a dozen levels; the
 /// bound keeps every walk over a tree (comparison, cloning, writing) far from
@@ -69,6 +75,8 @@ pub const MAX_EXPANDED_NODES: u64 = 100_000;
 /// How many times its written size a document past [`MAX_EXPANDED_NODES`]
 /// may expand to, so a large file without nested aliases still loads.
 pub const EXPANSION_FACTOR: u64 = 10;
+
+} // verus!
 
 pub use mark::Mark;
 
@@ -546,12 +554,11 @@ fn build(text: &str, mut builder: Builder) -> Result<Document, LoadError> {
     })
 }
 
-/// A collection being built: its anchor, where it starts, where its children start on the
-/// writer's stack, and, for a mapping, the keys so far, each with the line it is first written
-/// on, so a repeated key is found in constant time.
-#[derive(Debug)]
+/// A collection being built: where it starts, where its children start on the writer's
+/// stack, and, for a mapping, the keys so far, each with the line it is first written on, so a
+/// repeated key is found in constant time. Its anchor and sizes are in [`Accounts`].
+#[derive(Debug, Default)]
 struct Frame {
-    anchor: usize,
     start: Mark,
     base: usize,
     map: Option<HashMap<KeyId, usize>>,
@@ -586,23 +593,12 @@ impl KeyId {
 #[derive(Default)]
 struct Builder {
     writer: Writer,
-    frames: Vec<Frame>,
-    /// Finished anchored nodes, by the parser's anchor id. An anchor is registered only when
-    /// its node is finished, so a tree has no cycle.
-    anchors: HashMap<usize, u32>,
+    /// The collections open, the anchors finished, and the nodes written and
+    /// expanded (#2611). An anchor is registered only when its node is
+    /// finished, so a tree has no cycle.
+    accounts: Accounts<Frame>,
     documents: usize,
     root: Option<u32>,
-    /// The expanded size (nodes, every alias counted in full) of each open
-    /// frame's children so far, one per frame.
-    sizes: Vec<u64>,
-    /// The expanded size of each finished anchored node.
-    anchor_sizes: HashMap<usize, u64>,
-    /// The expanded size of the root.
-    root_size: u64,
-    /// The nodes the text writes, an alias counted once.
-    written: u64,
-    /// The alias that expands to the most nodes, and where it is.
-    heaviest_alias: Option<(u64, Mark)>,
     /// Keep every entry of a mapping that repeats a key, instead of failing
     /// with [`LoadErrorKind::DuplicateKey`].
     keep_repeated_keys: bool,
@@ -712,7 +708,8 @@ enum Parsed<'t> {
 
 /// A scalar's value under the core schema, or why its tag refuses it.
 ///
-/// Untagged, saphyr's [`Scalar`] resolves it (a quoted scalar is a string).
+/// Untagged, a plain scalar is resolved by the core schema (`plain_value`),
+/// and saphyr's [`Scalar`] resolves the others (a quoted scalar is a string).
 /// With a core tag, the text is resolved as a plain scalar would be and must
 /// give the tag's type (`!!int "42"` is 42, `!!int abc` is refused); an
 /// integer is a valid `!!float`.
@@ -761,73 +758,49 @@ fn scalar_value<'t>(
     }
 }
 
-/// An untagged plain scalar's value under the core schema, as
-/// [`integer::typed`] decides it from saphyr's reading: a core integer is an
-/// `i64` or refused (never a rounded float), text that saphyr reads as an
-/// integer but the core schema does not write as one (`0x-A`) is a string,
-/// and saphyr's null, boolean or float is kept. An empty scalar is `null`.
+/// An untagged plain scalar's value under the core schema
+/// (`core_schema::resolve`): a core integer is an `i64` or refused (never a
+/// rounded float), text the core schema does not write as an integer
+/// (`0x-A`) is never one, and an empty scalar is `null`.
 fn plain_value(text: Cow<'_, str>) -> Result<Parsed<'_>, TagRefusal> {
-    if text.is_empty() {
-        return Ok(Parsed::Null);
-    }
-    let core = is_core_integer(&text);
-    let read = from_scalar(Scalar::parse_from_cow(Cow::Borrowed(text.as_ref())));
-    let kind = match read {
-        Parsed::Null => integer::Read::Null,
-        Parsed::Bool(_) => integer::Read::Bool,
-        Parsed::Int(_) => integer::Read::Int,
-        Parsed::Float(_) => integer::Read::Float,
-        Parsed::Str(_) => integer::Read::Str,
-    };
-    match (integer::typed(core, kind), read) {
-        (integer::Typed::OutOfRange, _) => Err(TagRefusal::OutOfRange),
-        (integer::Typed::Read, Parsed::Null) => Ok(Parsed::Null),
-        (integer::Typed::Read, Parsed::Bool(flag)) => Ok(Parsed::Bool(flag)),
-        (integer::Typed::Read, Parsed::Int(integer)) => Ok(Parsed::Int(integer)),
-        (integer::Typed::Read, Parsed::Float(float)) => Ok(Parsed::Float(float)),
-        // `typed` keeps no string of saphyr's: a string is the text itself.
-        (integer::Typed::Text | integer::Typed::Read, _) => Ok(Parsed::Str(text)),
-    }
+    Ok(match core_schema::resolve(text.as_bytes()) {
+        core_schema::Resolved::Null => Parsed::Null,
+        core_schema::Resolved::Bool(flag) => Parsed::Bool(flag),
+        core_schema::Resolved::Int(integer) => Parsed::Int(integer),
+        core_schema::Resolved::Float(float) => Parsed::Float(float),
+        core_schema::Resolved::Str => Parsed::Str(text),
+        core_schema::Resolved::OutOfRange => return Err(TagRefusal::OutOfRange),
+    })
 }
 
-/// A plain scalar's value under the core schema: saphyr's resolution, except
-/// that an integer must be written as the core schema writes one. saphyr
-/// parses `0x`/`0o` digits with Rust's `from_str_radix`, which takes a sign
-/// after the prefix (`0x-A`, `0o+7`); the core schema does not, so that text
-/// is a string. An empty scalar is `null`.
+/// A plain scalar's value under the core schema, as a core tag reads it: as
+/// [`plain_value`], except that a core integer past 64 bits is the float
+/// it writes, where it writes one (`!!float 99999999999999999999`), and a
+/// string otherwise.
 fn resolve_plain(text: Cow<'_, str>) -> Parsed<'_> {
-    if text.is_empty() {
-        return Parsed::Null;
-    }
-    if is_core_integer(&text) {
-        return from_scalar(Scalar::parse_from_cow(text));
-    }
-    match from_scalar(Scalar::parse_from_cow(Cow::Borrowed(text.as_ref()))) {
-        Parsed::Int(_) | Parsed::Str(_) => Parsed::Str(text),
-        Parsed::Null => Parsed::Null,
-        Parsed::Bool(flag) => Parsed::Bool(flag),
-        Parsed::Float(float) => Parsed::Float(float),
+    match core_schema::resolve(text.as_bytes()) {
+        core_schema::Resolved::Null => Parsed::Null,
+        core_schema::Resolved::Bool(flag) => Parsed::Bool(flag),
+        core_schema::Resolved::Int(integer) => Parsed::Int(integer),
+        core_schema::Resolved::Float(float) => Parsed::Float(float),
+        core_schema::Resolved::Str => Parsed::Str(text),
+        core_schema::Resolved::OutOfRange => match core_schema::float_of(text.as_bytes()) {
+            Some(float) => Parsed::Float(float),
+            None => Parsed::Str(text),
+        },
     }
 }
 
-/// Whether `text` is an integer of the core schema (`[-+]?[0-9]+`,
-/// `0o[0-7]+`, `0x[0-9a-fA-F]+`). saphyr reads one beyond 64 bits as an
-/// approximate float, or as a string; the loader refuses it instead.
-///
-/// Proved (`integer::core_integer`): exactly the grammar of
-/// `integer::is_core_integer`, so `0x-A` and `0o+7` are strings.
-fn is_core_integer(text: &str) -> bool {
-    integer::core_integer(text.as_bytes())
-}
-
-/// The core schema's integers, as bytes: the grammar and its proof (#2611).
-mod integer {
+/// The core schema's plain scalars, as bytes: the grammar of each type
+/// (YAML 1.2.2, 10.3.2), the classifier and its proof (#2611). Only a
+/// float's value is read outside the proof, by `float_of`.
+mod core_schema {
     use vstd::prelude::*;
 
     verus! {
 
     /// A digit of `base` (8, 10 or 16; hex digits in either case).
-    pub open spec fn is_digit(base: u8, c: u8) -> bool {
+    pub(crate) open spec fn is_digit(base: u8, c: u8) -> bool {
         if base == 8 {
             0x30 <= c <= 0x37
         } else if base == 10 {
@@ -838,14 +811,40 @@ mod integer {
     }
 
     /// One digit of `base` or more, and nothing else.
-    pub open spec fn all_digits(base: u8, b: Seq<u8>) -> bool {
+    pub(crate) open spec fn all_digits(base: u8, b: Seq<u8>) -> bool {
         b.len() > 0 && forall|i: int| 0 <= i < b.len() ==> #[trigger] is_digit(base, b[i])
     }
 
+    /// `null | Null | NULL | ~`, or no text at all.
+    pub(crate) open spec fn is_null(b: Seq<u8>) -> bool {
+        b.len() == 0 || b == seq![b'~'] || b == seq![b'n', b'u', b'l', b'l'] || b == seq![
+            b'N',
+            b'u',
+            b'l',
+            b'l',
+        ] || b == seq![b'N', b'U', b'L', b'L']
+    }
+
+    /// `true | True | TRUE`.
+    pub(crate) open spec fn is_true(b: Seq<u8>) -> bool {
+        b == seq![b't', b'r', b'u', b'e'] || b == seq![b'T', b'r', b'u', b'e'] || b == seq![
+            b'T',
+            b'R',
+            b'U',
+            b'E',
+        ]
+    }
+
+    /// `false | False | FALSE`.
+    pub(crate) open spec fn is_false(b: Seq<u8>) -> bool {
+        b == seq![b'f', b'a', b'l', b's', b'e'] || b == seq![b'F', b'a', b'l', b's', b'e'] || b
+            == seq![b'F', b'A', b'L', b'S', b'E']
+    }
+
     /// The core schema's integer grammar: `0o[0-7]+`, `0x[0-9a-fA-F]+`, or
-    /// `[-+]?[0-9]+` (YAML 1.2.2, 10.3.2). Text that starts `0o` or `0x` is
-    /// only ever the octal or hexadecimal form.
-    pub open spec fn is_core_integer(b: Seq<u8>) -> bool {
+    /// `[-+]?[0-9]+`. Text that starts `0o` or `0x` is only ever the octal or
+    /// hexadecimal form.
+    pub(crate) open spec fn is_core_integer(b: Seq<u8>) -> bool {
         if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x6F {
             all_digits(8, b.skip(2))
         } else if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x78 {
@@ -857,20 +856,208 @@ mod integer {
         }
     }
 
-    /// `0x-A` and `0o+7`, which Rust's `from_str_radix` reads after the
-    /// prefix, are not core integers: the loader keeps them as strings.
-    pub proof fn lemma_signed_radix_is_text()
-        ensures
-            !is_core_integer(seq![0x30u8, 0x78, 0x2D, 0x41]),
-            !is_core_integer(seq![0x30u8, 0x6F, 0x2B, 0x37]),
-    {
-        assert(!is_digit(16, 0x2D));
-        assert(seq![0x30u8, 0x78, 0x2D, 0x41].skip(2)[0] == 0x2D);
-        assert(!is_digit(8, 0x2B));
-        assert(seq![0x30u8, 0x6F, 0x2B, 0x37].skip(2)[0] == 0x2B);
+    /// The value of a digit of base 8, 10 or 16.
+    pub(crate) open spec fn digit_value(c: u8) -> int {
+        if 0x30 <= c <= 0x39 {
+            c - 0x30
+        } else if 0x61 <= c <= 0x66 {
+            c - 0x61 + 10
+        } else {
+            c - 0x41 + 10
+        }
     }
 
-    /// [`is_digit`].
+    /// The number the digits `b` write in `base`, most significant first.
+    pub(crate) open spec fn value(base: int, b: Seq<u8>) -> int
+        decreases b.len(),
+    {
+        if b.len() == 0 {
+            0
+        } else {
+            value(base, b.drop_last()) * base + digit_value(b.last())
+        }
+    }
+
+    /// The integer a core integer writes.
+    pub(crate) open spec fn integer_value(b: Seq<u8>) -> int {
+        if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x6F {
+            value(8, b.skip(2))
+        } else if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x78 {
+            value(16, b.skip(2))
+        } else if b.len() >= 1 && b[0] == 0x2D {
+            -value(10, b.skip(1))
+        } else if b.len() >= 1 && b[0] == 0x2B {
+            value(10, b.skip(1))
+        } else {
+            value(10, b)
+        }
+    }
+
+    /// How many decimal digits start at `i`.
+    pub(crate) open spec fn run(b: Seq<u8>, i: int) -> int
+        decreases b.len() - i,
+    {
+        if 0 <= i < b.len() && is_digit(10, b[i]) {
+            1 + run(b, i + 1)
+        } else {
+            0
+        }
+    }
+
+    /// Whether `b` is `+` or `-` at `i`.
+    pub(crate) open spec fn is_sign(b: Seq<u8>, i: int) -> bool {
+        0 <= i < b.len() && (b[i] == 0x2B || b[i] == 0x2D)
+    }
+
+    /// From `i`, `([eE][-+]?[0-9]+)?` and the end of the text.
+    pub(crate) open spec fn exponent_ends(b: Seq<u8>, i: int) -> bool {
+        i == b.len() || (0 <= i < b.len() && (b[i] == 0x65 || b[i] == 0x45) && {
+            let j = if is_sign(b, i + 1) {
+                i + 2
+            } else {
+                i + 1
+            };
+            run(b, j) > 0 && j + run(b, j) == b.len()
+        })
+    }
+
+    /// `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?`, each run of
+    /// digits read whole.
+    pub(crate) open spec fn is_float_number(b: Seq<u8>) -> bool {
+        let s = if is_sign(b, 0) {
+            1int
+        } else {
+            0int
+        };
+        let a = run(b, s);
+        let p = s + a;
+        if p < b.len() && b[p] == 0x2E {
+            let f = run(b, p + 1);
+            a + f > 0 && exponent_ends(b, p + 1 + f)
+        } else {
+            a > 0 && exponent_ends(b, p)
+        }
+    }
+
+    /// `.inf | .Inf | .INF`.
+    pub(crate) open spec fn is_inf(b: Seq<u8>) -> bool {
+        b == seq![b'.', b'i', b'n', b'f'] || b == seq![b'.', b'I', b'n', b'f'] || b == seq![
+            b'.',
+            b'I',
+            b'N',
+            b'F',
+        ]
+    }
+
+    /// `[-+]?\.(inf|Inf|INF)` or `\.(nan|NaN|NAN)`.
+    pub(crate) open spec fn is_float_word(b: Seq<u8>) -> bool {
+        is_inf(b) || (is_sign(b, 0) && is_inf(b.skip(1))) || b == seq![b'.', b'n', b'a', b'n']
+            || b == seq![b'.', b'N', b'a', b'N'] || b == seq![b'.', b'N', b'A', b'N']
+    }
+
+    /// The core schema's float grammar.
+    pub(crate) open spec fn is_core_float(b: Seq<u8>) -> bool {
+        is_float_word(b) || is_float_number(b)
+    }
+
+    /// The type the core schema gives a plain scalar.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Class {
+        Null,
+        Bool(bool),
+        /// A core integer that fits 64 bits.
+        Int(i64),
+        /// A core integer past 64 bits.
+        OutOfRange,
+        Float,
+        Str,
+    }
+
+    /// The core integer `b`'s class.
+    pub(crate) open spec fn int_class(b: Seq<u8>) -> Class {
+        let v = integer_value(b);
+        if i64::MIN <= v <= i64::MAX {
+            Class::Int(v as i64)
+        } else {
+            Class::OutOfRange
+        }
+    }
+
+    /// The core schema's resolution of a plain scalar (10.3.2): null, then
+    /// boolean, integer and float, and a string otherwise.
+    pub(crate) open spec fn class(b: Seq<u8>) -> Class {
+        if is_null(b) {
+            Class::Null
+        } else if is_true(b) {
+            Class::Bool(true)
+        } else if is_false(b) {
+            Class::Bool(false)
+        } else if is_core_integer(b) {
+            int_class(b)
+        } else if is_core_float(b) {
+            Class::Float
+        } else {
+            Class::Str
+        }
+    }
+
+    /// `0x-A` and `0o+7`, which Rust's `from_str_radix` reads after the
+    /// prefix, are not core integers, nor core floats: the loader keeps them
+    /// as strings.
+    pub(crate) proof fn lemma_signed_radix_is_text()
+        ensures
+            class(seq![b'0', b'x', b'-', b'A']) == Class::Str,
+            class(seq![b'0', b'o', b'+', b'7']) == Class::Str,
+    {
+        let hex = seq![b'0', b'x', b'-', b'A'];
+        let oct = seq![b'0', b'o', b'+', b'7'];
+        assert(hex[0] == b'0' && hex[1] == b'x' && hex.skip(2)[0] == b'-');
+        assert(!is_digit(16, hex.skip(2)[0]));
+        assert(!all_digits(16, hex.skip(2)));
+        assert(oct[0] == b'0' && oct[1] == b'o' && oct.skip(2)[0] == b'+');
+        assert(!is_digit(8, oct.skip(2)[0]));
+        assert(!all_digits(8, oct.skip(2)));
+        assert(!is_inf(hex.skip(1)) && !is_inf(oct.skip(1)));
+        assert(run(hex, 0) == 1 + run(hex, 1));
+        assert(run(oct, 0) == 1 + run(oct, 1));
+    }
+
+    /// `b` is the four bytes `w0 w1 w2 w3`.
+    fn word4(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8) -> (r: bool)
+        ensures
+            r == (b@ == seq![w0, w1, w2, w3]),
+    {
+        let r = b.len() == 4 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3;
+        proof {
+            if r {
+                assert(b@ =~= seq![w0, w1, w2, w3]);
+            }
+            if b@ == seq![w0, w1, w2, w3] {
+                assert(b@[3] == w3);
+            }
+        }
+        r
+    }
+
+    /// `b` is the five bytes `w0 w1 w2 w3 w4`.
+    fn word5(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8, w4: u8) -> (r: bool)
+        ensures
+            r == (b@ == seq![w0, w1, w2, w3, w4]),
+    {
+        let r = b.len() == 5 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3 && b[4]
+            == w4;
+        proof {
+            if r {
+                assert(b@ =~= seq![w0, w1, w2, w3, w4]);
+            }
+            if b@ == seq![w0, w1, w2, w3, w4] {
+                assert(b@[4] == w4);
+            }
+        }
+        r
+    }
+
+    /// `is_digit`.
     #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
     fn digit(base: u8, c: u8) -> (r: bool)
         ensures
@@ -885,98 +1072,378 @@ mod integer {
         }
     }
 
-    /// [`all_digits`] of `b` from `from`.
-    fn digits_from(base: u8, b: &[u8], from: usize) -> (r: bool)
+    /// `digit_value`.
+    fn digit_of(c: u8) -> (r: u8)
+        requires
+            is_digit(16, c),
+        ensures
+            r == digit_value(c),
+    {
+        if c <= b'9' {
+            c - b'0'
+        } else if c >= b'a' {
+            c - b'a' + 10
+        } else {
+            c - b'A' + 10
+        }
+    }
+
+    /// What the digits of a core integer give.
+    enum Digits {
+        /// Not one digit of the base or more.
+        Not,
+        /// Digits whose value passes the limit.
+        Over,
+        /// Digits, and their value.
+        Value(u64),
+    }
+
+    /// The digits of `base` that `b` holds from `from`, and their value up
+    /// to `limit`, in one pass.
+    fn digits(base: u8, b: &[u8], from: usize, limit: u64) -> (r: Digits)
         requires
             from <= b@.len(),
+            base == 8 || base == 10 || base == 16,
+            limit <= 0x8000_0000_0000_0000u64,
         ensures
-            r == all_digits(base, b@.skip(from as int)),
+            (r is Not) == !all_digits(base, b@.skip(from as int)),
+            r is Over ==> value(base as int, b@.skip(from as int)) > limit,
+            r matches Digits::Value(v) ==> v == value(base as int, b@.skip(from as int)) && v
+                <= limit,
     {
-        if from >= b.len() {
-            return false;
+        let len = b.len();
+        if from >= len {
+            return Digits::Not;
         }
-        let mut i = from;
-        while i < b.len()
+        let mut acc: u64 = 0;
+        let mut over = false;
+        let mut at = from;
+        proof {
+            assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
+        }
+        while at < len
             invariant
-                from <= i <= b@.len(),
-                forall|k: int| from <= k < i ==> #[trigger] is_digit(base, b@[k]),
-            decreases b.len() - i,
+                from <= at <= len,
+                len == b@.len(),
+                acc <= limit,
+                limit <= 0x8000_0000_0000_0000u64,
+                base == 8 || base == 10 || base == 16,
+                forall|k: int| from <= k < at ==> #[trigger] is_digit(base, b@[k]),
+                !over ==> acc == value(base as int, b@.subrange(from as int, at as int)),
+                over ==> value(base as int, b@.subrange(from as int, at as int)) > limit,
+            decreases len - at,
         {
-            if !digit(base, b[i]) {
-                assert(b@.skip(from as int)[i - from] == b@[i as int]);
-                return false;
+            let byte = b[at];
+            if !digit(base, byte) {
+                assert(b@.skip(from as int)[at - from] == b@[at as int]);
+                return Digits::Not;
             }
-            i += 1;
+            let unit = digit_of(byte);
+            let ghost before = value(base as int, b@.subrange(from as int, at as int));
+            proof {
+                let s = b@.subrange(from as int, at + 1);
+                assert(s.drop_last() =~= b@.subrange(from as int, at as int));
+                assert(s.last() == byte);
+                assert(value(base as int, s) == before * base + unit);
+            }
+            if over {
+                proof {
+                    assert(before * base + unit > limit) by (nonlinear_arith)
+                        requires
+                            before > limit,
+                            limit >= 0,
+                            base >= 1,
+                            unit >= 0,
+                    ;
+                };
+            } else {
+                let scale = u64::from(base);
+                if acc > limit / scale {
+                    proof {
+                        assert(acc * scale > limit) by (nonlinear_arith)
+                            requires
+                                acc > limit / scale,
+                                scale > 0,
+                                limit >= 0,
+                        ;
+                    }
+                    over = true;
+                } else {
+                    proof {
+                        assert(acc * scale <= limit) by (nonlinear_arith)
+                            requires
+                                acc <= limit / scale,
+                                scale > 0,
+                                limit >= 0,
+                        ;
+                    }
+                    let next = acc * scale + u64::from(unit);
+                    if next > limit {
+                        over = true;
+                    } else {
+                        acc = next;
+                    }
+                }
+            }
+            at += 1;
         }
-        assert forall|k: int| 0 <= k < b@.skip(from as int).len() implies #[trigger] is_digit(
-            base,
-            b@.skip(from as int)[k],
-        ) by {
-            assert(b@.skip(from as int)[k] == b@[from + k]);
+        proof {
+            assert(b@.subrange(from as int, len as int) =~= b@.skip(from as int));
+            assert forall|k: int| 0 <= k < b@.skip(from as int).len() implies #[trigger] is_digit(
+                base,
+                b@.skip(from as int)[k],
+            ) by {
+                assert(b@.skip(from as int)[k] == b@[from + k]);
+            }
         }
-        true
+        if over {
+            Digits::Over
+        } else {
+            Digits::Value(acc)
+        }
     }
 
-    /// How saphyr reads a plain scalar: the kind of the value it gives.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) enum Read {
-        Null,
-        Bool,
-        Int,
-        Float,
-        Str,
-    }
-
-    /// What the loader keeps of an untagged plain scalar.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) enum Typed {
-        /// saphyr's value.
-        Read,
-        /// The text, as a string.
-        Text,
-        /// Refused: a core integer past 64 bits.
-        OutOfRange,
-    }
-
-    /// What the loader keeps of an untagged plain scalar saphyr reads as
-    /// `read`, `core` when its text is a core integer ([`is_core_integer`]).
-    ///
-    /// Proved: an integer is only ever a core integer's; a core integer is an
-    /// integer or refused, never a float or a string; other text keeps saphyr's
-    /// null, boolean or float, and is a string otherwise.
-    pub(crate) fn typed(core: bool, read: Read) -> (r: Typed)
+    /// `b`'s class if it is a core integer (`is_core_integer`).
+    #[expect(clippy::cast_possible_wrap, reason = "proved: `v` is at most `i64::MAX` where it is cast")]
+    fn integer(b: &[u8]) -> (r: Option<Class>)
         ensures
-            r == Typed::Read && read == Read::Int ==> core,
-            core ==> (r == Typed::Read && read == Read::Int) || r == Typed::OutOfRange,
-            !core ==> r != Typed::OutOfRange,
-            !core && r == Typed::Read ==> read != Read::Int && read != Read::Str,
-            !core && read != Read::Int && read != Read::Str ==> r == Typed::Read,
-    {
-        match (core, read) {
-            (true, Read::Int) => Typed::Read,
-            (true, _) => Typed::OutOfRange,
-            (false, Read::Int | Read::Str) => Typed::Text,
-            (false, Read::Null | Read::Bool | Read::Float) => Typed::Read,
-        }
-    }
-
-    /// Whether `b` is a core integer ([`is_core_integer`]).
-    pub(crate) fn core_integer(b: &[u8]) -> (r: bool)
-        ensures
-            r == is_core_integer(b@),
+            r is None == !is_core_integer(b@),
+            r matches Some(c) ==> c == int_class(b@),
     {
         let n = b.len();
-        if n >= 2 && b[0] == b'0' && b[1] == b'o' {
-            digits_from(8, b, 2)
+        let (base, from, negative) = if n >= 2 && b[0] == b'0' && b[1] == b'o' {
+            (8u8, 2usize, false)
         } else if n >= 2 && b[0] == b'0' && b[1] == b'x' {
-            digits_from(16, b, 2)
-        } else if n >= 1 && (b[0] == b'-' || b[0] == b'+') {
-            digits_from(10, b, 1)
+            (16, 2, false)
+        } else if n >= 1 && b[0] == b'-' {
+            (10, 1, true)
+        } else if n >= 1 && b[0] == b'+' {
+            (10, 1, false)
         } else {
             proof {
                 assert(b@.skip(0) =~= b@);
             }
-            digits_from(10, b, 0)
+            (10, 0, false)
+        };
+        let limit = if negative {
+            0x8000_0000_0000_0000u64
+        } else {
+            0x7FFF_FFFF_FFFF_FFFFu64
+        };
+        match digits(base, b, from, limit) {
+            Digits::Not => None,
+            Digits::Over => Some(Class::OutOfRange),
+            Digits::Value(v) => {
+                if !negative {
+                    Some(Class::Int(v as i64))
+                } else if v == limit {
+                    Some(Class::Int(i64::MIN))
+                } else {
+                    Some(Class::Int(-(v as i64)))
+                }
+            },
+        }
+    }
+
+    /// How many decimal digits `b` holds from `i` (`run`).
+    fn run_from(b: &[u8], i: usize) -> (r: usize)
+        requires
+            i <= b@.len(),
+        ensures
+            r == run(b@, i as int),
+            i + r <= b@.len(),
+    {
+        let mut j = i;
+        while j < b.len()
+            invariant
+                i <= j <= b@.len(),
+                run(b@, i as int) == (j - i) + run(b@, j as int),
+            decreases b.len() - j,
+        {
+            if !digit(10, b[j]) {
+                return j - i;
+            }
+            j += 1;
+        }
+        j - i
+    }
+
+    /// Whether `b`, from `i`, is `([eE][-+]?[0-9]+)?` and nothing more
+    /// (`exponent_ends`).
+    fn exponent(b: &[u8], i: usize) -> (r: bool)
+        requires
+            i <= b@.len(),
+        ensures
+            r == exponent_ends(b@, i as int),
+    {
+        let n = b.len();
+        if i == n {
+            return true;
+        }
+        if b[i] != b'e' && b[i] != b'E' {
+            return false;
+        }
+        let j = if i + 1 < n && (b[i + 1] == b'+' || b[i + 1] == b'-') {
+            i + 2
+        } else {
+            i + 1
+        };
+        let digits = run_from(b, j);
+        digits > 0 && j + digits == n
+    }
+
+    /// Whether `b` is a core float (`is_core_float`).
+    #[expect(clippy::bool_to_int_with_if, reason = "Verus has no specification of `usize::from(bool)`")]
+    fn core_float(b: &[u8]) -> (r: bool)
+        ensures
+            r == is_core_float(b@),
+    {
+        let len = b.len();
+        if len == 4 && (word4(b, b'.', b'i', b'n', b'f') || word4(b, b'.', b'I', b'n', b'f') || word4(
+            b,
+            b'.',
+            b'I',
+            b'N',
+            b'F',
+        ) || word4(b, b'.', b'n', b'a', b'n') || word4(b, b'.', b'N', b'a', b'N') || word4(
+            b,
+            b'.',
+            b'N',
+            b'A',
+            b'N',
+        )) {
+            return true;
+        }
+        if len == 5 && (b[0] == b'+' || b[0] == b'-') {
+            let tail = b.split_at(1).1;
+            proof {
+                assert(tail@ =~= b@.skip(1));
+            }
+            if word4(tail, b'.', b'i', b'n', b'f') || word4(tail, b'.', b'I', b'n', b'f') || word4(
+                tail,
+                b'.',
+                b'I',
+                b'N',
+                b'F',
+            ) {
+                return true;
+            }
+        }
+        proof {
+            if is_sign(b@, 0) && is_inf(b@.skip(1)) {
+                assert(b@.skip(1).len() == 4);
+                assert(len == 5);
+            }
+            assert(!is_float_word(b@));
+        }
+        let sign: usize = if len > 0 && (b[0] == b'+' || b[0] == b'-') {
+            1
+        } else {
+            0
+        };
+        let whole = run_from(b, sign);
+        let point = sign + whole;
+        if point < len && b[point] == b'.' {
+            let fraction = run_from(b, point + 1);
+            whole + fraction > 0 && exponent(b, point + 1 + fraction)
+        } else {
+            whole > 0 && exponent(b, point)
+        }
+    }
+
+    /// The class of the plain scalar `b` (`class`).
+    fn classify(b: &[u8]) -> (r: Class)
+        ensures
+            r == class(b@),
+    {
+        let n = b.len();
+        let null = n == 0 || (n == 1 && b[0] == b'~') || (n == 4 && (word4(b, b'n', b'u', b'l', b'l')
+            || word4(b, b'N', b'u', b'l', b'l') || word4(b, b'N', b'U', b'L', b'L')));
+        proof {
+            if n == 1 && b[0] == b'~' {
+                assert(b@ =~= seq![b'~']);
+            }
+            if b@ == seq![b'~'] {
+                assert(b@[0] == b'~');
+            }
+        }
+        if null {
+            return Class::Null;
+        }
+        if n == 4 && (word4(b, b't', b'r', b'u', b'e') || word4(b, b'T', b'r', b'u', b'e') || word4(
+            b,
+            b'T',
+            b'R',
+            b'U',
+            b'E',
+        )) {
+            return Class::Bool(true);
+        }
+        if n == 5 && (word5(b, b'f', b'a', b'l', b's', b'e') || word5(b, b'F', b'a', b'l', b's', b'e')
+            || word5(b, b'F', b'A', b'L', b'S', b'E')) {
+            return Class::Bool(false);
+        }
+        if let Some(class) = integer(b) {
+            return class;
+        }
+        if core_float(b) {
+            Class::Float
+        } else {
+            Class::Str
+        }
+    }
+
+    /// The value of a core float, read by saphyr's `parse_core_schema_fp`
+    /// (Rust's `f64` parser, and the named infinities and NaN). Trusted: it
+    /// reads every text of the core schema's float grammar.
+    #[verifier::external_body]
+    pub(crate) fn float_of(b: &[u8]) -> (r: Option<f64>)
+        ensures
+            is_core_float(b@) ==> r is Some,
+    {
+        core::str::from_utf8(b).ok().and_then(saphyr::parse_core_schema_fp)
+    }
+
+    /// A plain scalar's value under the core schema.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(crate) enum Resolved {
+        Null,
+        Bool(bool),
+        Int(i64),
+        /// A core integer past 64 bits.
+        OutOfRange,
+        Float(f64),
+        /// The text itself.
+        Str,
+    }
+
+    /// The plain scalar `b`'s value under the core schema.
+    ///
+    /// Proved: the type taken is exactly the core schema's (`class`): null,
+    /// boolean and integer values are the ones the text writes, an integer
+    /// past 64 bits is refused rather than rounded, and only a core float is
+    /// a float.
+    pub(crate) fn resolve(b: &[u8]) -> (r: Resolved)
+        ensures
+            match class(b@) {
+                Class::Null => r == Resolved::Null,
+                Class::Bool(flag) => r == Resolved::Bool(flag),
+                Class::Int(integer) => r == Resolved::Int(integer),
+                Class::OutOfRange => r == Resolved::OutOfRange,
+                Class::Float => r is Float,
+                Class::Str => r == Resolved::Str,
+            },
+    {
+        match classify(b) {
+            Class::Null => Resolved::Null,
+            Class::Bool(flag) => Resolved::Bool(flag),
+            Class::Int(integer) => Resolved::Int(integer),
+            Class::OutOfRange => Resolved::OutOfRange,
+            Class::Float => match float_of(b) {
+                Some(float) => Resolved::Float(float),
+                None => Resolved::Str,
+            },
+            Class::Str => Resolved::Str,
         }
     }
 
@@ -1128,7 +1595,7 @@ impl Builder {
         {
             found.mark = Some(tab);
         }
-        let open = self.frames.iter().rev().find_map(|frame| {
+        let open = self.accounts.innermost_first().find_map(|frame| {
             let start = frame.start;
             let opener = source.chars().nth(start.index())?;
             (matches!(opener, '[' | '{') && never_closes(source, start.index()))
@@ -1199,15 +1666,14 @@ impl Builder {
                 Event::SequenceEnd | Event::MappingEnd => self.close(end)?,
             }
         }
-        let limit = MAX_EXPANDED_NODES.max(self.written.saturating_mul(EXPANSION_FACTOR));
-        if self.root_size > limit {
+        if let Some((limit, heaviest)) = self.accounts.expanded_past() {
             return Err(LoadError::new(
                 LoadErrorKind::AliasExpansion,
                 format!(
                     "the aliases expand to more than {limit} nodes; write the repeated \
                      content once, or nest fewer aliases"
                 ),
-                self.heaviest_alias.map(|(_, mark)| mark),
+                heaviest.map(|(_, mark)| mark),
             ));
         }
         Ok(self.writer.finish(self.root))
@@ -1259,91 +1725,64 @@ impl Builder {
             }
         };
         let id = made.map_err(|_| too_large(start))?;
-        self.finish(id, start, anchor, 1)
+        self.accounts.scalar(id, anchor);
+        self.attach(id, start)
     }
 
     /// An alias event: the anchored node again, shared, and counted at its
     /// expanded size.
     fn alias(&mut self, id: usize, start: Mark) -> Result<(), LoadError> {
-        let Some(&node) = self.anchors.get(&id) else {
+        let Some(node) = self.accounts.alias(id, start) else {
             return Err(LoadError::at(
                 LoadErrorKind::RecursiveAlias,
                 "an alias cannot refer to the node that contains it",
                 start,
             ));
         };
-        let size = self.anchor_sizes.get(&id).copied().unwrap_or(1);
-        if self
-            .heaviest_alias
-            .is_none_or(|(heaviest, _)| size > heaviest)
-        {
-            self.heaviest_alias = Some((size, start));
-        }
-        self.written += 1;
         self.writer.share(node);
-        self.attach(node, start, size)
+        self.attach(node, start)
     }
 
     /// The end of a sequence or a mapping: the collection is written and
     /// finished.
     fn close(&mut self, end: Mark) -> Result<(), LoadError> {
         // The parser pairs every end with its start.
-        let Some(frame) = self.frames.pop() else {
+        let Some((frame, closing)) = self.accounts.close() else {
             return Ok(());
         };
         let id = self
             .writer
             .close(frame.map.is_some(), frame.base, frame.start, end)
             .map_err(|_| too_large(frame.start))?;
-        let children = self.sizes.pop().unwrap_or_default();
-        self.finish(id, frame.start, frame.anchor, children.saturating_add(1))
+        self.accounts.finish(id, closing);
+        self.attach(id, frame.start)
     }
 
     fn open(&mut self, anchor: usize, start: Mark, map: bool) -> Result<(), LoadError> {
-        if self.frames.len() >= MAX_DEPTH {
+        let frame = Frame {
+            start,
+            base: self.writer.begin(),
+            map: map.then(HashMap::new),
+        };
+        if !self.accounts.open(anchor, frame) {
             return Err(LoadError::at(
                 LoadErrorKind::TooDeep,
                 format!("collections nest deeper than {MAX_DEPTH} levels"),
                 start,
             ));
         }
-        self.frames.push(Frame {
-            anchor,
-            start,
-            base: self.writer.begin(),
-            map: map.then(HashMap::new),
-        });
-        self.sizes.push(0);
         Ok(())
     }
 
-    /// Finishes the node `id`, which starts at `start` and whose expanded size is `size`
-    /// (itself and its children, every alias in full).
-    fn finish(&mut self, id: u32, start: Mark, anchor: usize, size: u64) -> Result<(), LoadError> {
-        self.written += 1;
-        // Anchor ids start at 1; 0 is no anchor. A later anchor of the same
-        // name gets a new id from the parser.
-        if anchor > 0 {
-            self.anchors.insert(anchor, id);
-            self.anchor_sizes.insert(anchor, size);
-        }
-        self.attach(id, start, size)
-    }
-
-    /// Attaches the node `id` to the collection open, or as the root; `start` is where the
-    /// text that names it starts (an alias's own position).
-    fn attach(&mut self, id: u32, start: Mark, size: u64) -> Result<(), LoadError> {
-        match self.sizes.last_mut() {
-            Some(total) => *total = total.saturating_add(size),
-            None => self.root_size = size,
-        }
-        let Some(frame) = self.frames.last_mut() else {
+    /// Attaches the node `id`, counted already, to the collection open, or as
+    /// the root; `start` is where the text that names it starts (an alias's
+    /// own position).
+    fn attach(&mut self, id: u32, start: Mark) -> Result<(), LoadError> {
+        let Some(frame) = self.accounts.top() else {
             self.root = Some(id);
             return Ok(());
         };
-        if let Some(seen) = &mut frame.map
-            && self.writer.pending(frame.base).is_multiple_of(2)
-        {
+        if frame.map.is_some() && self.writer.pending(frame.base).is_multiple_of(2) {
             let Some(key) = self.writer.key(id) else {
                 return Err(LoadError::at(
                     LoadErrorKind::ComplexKey,
@@ -1351,21 +1790,24 @@ impl Builder {
                     start,
                 ));
             };
-            if !self.keep_repeated_keys {
-                match seen.entry(KeyId::of(key)) {
-                    std::collections::hash_map::Entry::Occupied(first) => {
-                        return Err(LoadError::at(
-                            LoadErrorKind::DuplicateKey,
-                            format!(
-                                "the key '{key}' is repeated (first written on line {})",
-                                first.get()
-                            ),
-                            start,
-                        ));
-                    }
-                    std::collections::hash_map::Entry::Vacant(slot) => {
+            if !self.keep_repeated_keys
+                && let Some(mut frame) = self.accounts.replace_top(Frame::default())
+            {
+                let first = match frame.map.as_mut().map(|seen| seen.entry(KeyId::of(key))) {
+                    Some(std::collections::hash_map::Entry::Occupied(first)) => Some(*first.get()),
+                    Some(std::collections::hash_map::Entry::Vacant(slot)) => {
                         slot.insert(self.writer.start(id).line());
+                        None
                     }
+                    None => None,
+                };
+                self.accounts.replace_top(frame);
+                if let Some(line) = first {
+                    return Err(LoadError::at(
+                        LoadErrorKind::DuplicateKey,
+                        format!("the key '{key}' is repeated (first written on line {line})"),
+                        start,
+                    ));
                 }
             }
         }
@@ -1513,6 +1955,17 @@ mod tests {
     fn a_recursive_alias_is_refused() {
         let error = load("a: &x [*x]\n").unwrap_err();
         assert_eq!(error.kind, LoadErrorKind::RecursiveAlias);
+        // To an anchor still open further out, and to a name defined again
+        // by the collection still open (saphyr gives it a new id).
+        for text in ["a: &x {b: [c, *x]}\n", "a: &x 1\nb: &x [*x]\n"] {
+            let error = load(text).unwrap_err();
+            assert_eq!(error.kind, LoadErrorKind::RecursiveAlias, "{text}");
+        }
+        // The name's earlier, finished node is still an alias's once the
+        // collection that defines it again is finished.
+        let document = load("a: &x 1\nb: [*x]\nc: &x [2]\nd: *x\n").unwrap();
+        let root = document.root_node().unwrap();
+        assert!(root.get("c").unwrap().is_same(root.get("d").unwrap()));
     }
 
     #[test]
@@ -1743,6 +2196,138 @@ mod tests {
                 (kind, words),
                 "{text}"
             );
+        }
+    }
+
+    /// saphyr's reading of a plain scalar, with the core integer grammar on
+    /// top: the loader's resolution before its classifier was proved (#2611).
+    fn saphyr_plain(text: &str, tagged: bool) -> Result<Parsed<'_>, TagRefusal> {
+        fn digits(text: &str, radix: u32) -> bool {
+            !text.is_empty() && text.chars().all(|c| c.is_digit(radix))
+        }
+        if text.is_empty() {
+            return Ok(Parsed::Null);
+        }
+        let core = if let Some(rest) = text.strip_prefix("0o") {
+            digits(rest, 8)
+        } else if let Some(rest) = text.strip_prefix("0x") {
+            digits(rest, 16)
+        } else {
+            digits(text.strip_prefix(['-', '+']).unwrap_or(text), 10)
+        };
+        let read = from_scalar(Scalar::parse_from_cow(Cow::Borrowed(text)));
+        Ok(match (core, read) {
+            (true, value @ Parsed::Int(_)) => value,
+            (true, value) if tagged => match value {
+                Parsed::Str(_) => Parsed::Str(Cow::Borrowed(text)),
+                value => value,
+            },
+            (true, _) => return Err(TagRefusal::OutOfRange),
+            (false, Parsed::Int(_) | Parsed::Str(_)) => Parsed::Str(Cow::Borrowed(text)),
+            (false, value) => value,
+        })
+    }
+
+    /// The same value, a NaN equal to a NaN.
+    fn same(left: &Result<Parsed<'_>, TagRefusal>, right: &Result<Parsed<'_>, TagRefusal>) -> bool {
+        match (left, right) {
+            (Ok(Parsed::Float(a)), Ok(Parsed::Float(b))) => a.to_bits() == b.to_bits(),
+            _ => left == right,
+        }
+    }
+
+    #[test]
+    fn the_core_schema_classifier_agrees_with_saphyr_on_core_text() {
+        // Every text of up to four characters over an alphabet that writes
+        // each form, then longer ones: the proved classifier types a plain
+        // scalar as saphyr's reading did, except where saphyr leaves the
+        // core schema.
+        let alphabet = [
+            '0', '1', '7', '9', 'a', 'A', 'e', 'E', 'f', 'F', 'x', 'o', '.', '+', '-', 'i', 'n',
+            'N', '~', ' ', '_',
+        ];
+        let mut texts: Vec<String> = vec![String::new()];
+        let mut frontier = texts.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for text in &frontier {
+                for c in alphabet {
+                    next.push(format!("{text}{c}"));
+                }
+            }
+            texts.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for word in [
+            "null",
+            "Null",
+            "NULL",
+            "nULL",
+            "true",
+            "True",
+            "TRUE",
+            "tRUE",
+            "false",
+            "False",
+            "FALSE",
+            "fALSE",
+            ".inf",
+            ".Inf",
+            ".INF",
+            "+.inf",
+            "-.Inf",
+            "+.INF",
+            ".iNF",
+            ".nan",
+            ".NaN",
+            ".NAN",
+            "-.nan",
+            "+.nan",
+            "inf",
+            "nan",
+            "infinity",
+            "1e10",
+            "-1.5E-3",
+            "+.5",
+            "1.",
+            ".5e+7",
+            "1e",
+            "1e+",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "+9223372036854775807",
+            "0x7FFFFFFFFFFFFFFF",
+            "0x8000000000000000",
+            "0o777777777777777777777",
+            "0o1000000000000000000000",
+            "12345678901234567890",
+            "0xFFFFFFFFFFFFFFFFFFFF",
+            "0x-A",
+            "0o+7",
+            "+-5",
+            "-+5",
+            "0b101",
+            "1_000",
+            "١٢",
+            "1.5.5",
+        ] {
+            texts.push(word.to_owned());
+        }
+        for text in &texts {
+            for tagged in [false, true] {
+                let ours = if tagged {
+                    Ok(resolve_plain(Cow::Borrowed(text)))
+                } else {
+                    plain_value(Cow::Borrowed(text))
+                };
+                let theirs = saphyr_plain(text, tagged);
+                assert!(
+                    same(&ours, &theirs),
+                    "{text:?} tagged={tagged}: {ours:?} != {theirs:?}"
+                );
+            }
         }
     }
 
