@@ -17,26 +17,778 @@
 //! every YAML line break as `\n`, or that keeps CRLF only when every line
 //! ends in it says so where it does, with a one-line pointer here: those
 //! are different rules, not copies of these.
+//!
+//! Proved with Verus (#2606, `.agents/skills/verus/SKILL.md`): [`hex`] writes
+//! `hex_spec`; [`universal_newlines`] writes `universal` and leaves no
+//! `\r`; [`with_newlines_of`] writes `crlf` (every `\n` after a `\r`) when
+//! the original has a CRLF (`has_crlf`, what [`newline_of`] reads) and the
+//! text as it is otherwise; [`fill`] is `fill_spec`, one pass from the left
+//! in which a value is never read again (`cargo xtask verify`). A normal build
+//! erases the specs and proofs.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
 use std::hash::Hash;
 
 use indexmap::IndexSet;
-
 #[cfg(feature = "digest")]
 use sha2::{Digest as _, Sha256};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
+
+verus! {
+
+/// The lowercase hex digit of `n`, a nibble.
+pub open spec fn hex_digit(n: u8) -> char {
+    if n < 10 {
+        ((48 + n) as u8) as char
+    } else {
+        ((87 + n) as u8) as char
+    }
+}
+
+/// The lowercase hex digit of the nibble `n`.
+pub(crate) fn hex_digit_exec(n: u8) -> (c: char)
+    requires
+        n < 16,
+    ensures
+        c == hex_digit(n),
+{
+    if n < 10 {
+        (48 + n) as char
+    } else {
+        (87 + n) as char
+    }
+}
+
+/// `b` in hex: each byte as its high and its low nibble's digit.
+pub open spec fn hex_spec(b: Seq<u8>) -> Seq<char>
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        seq![]
+    } else {
+        hex_spec(b.drop_last()) + seq![hex_digit(b.last() / 16), hex_digit(b.last() % 16)]
+    }
+}
 
 /// `bytes` as lowercase hex digits, two per byte.
 #[must_use]
-pub fn hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+pub fn hex(bytes: &[u8]) -> (out: String)
+    ensures
+        out@ == hex_spec(bytes@),
+        out@.len() == 2 * bytes@.len(),
+{
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            0 <= i <= bytes@.len(),
+            out@ == hex_spec(bytes@.take(i as int)),
+            out@.len() == 2 * i,
+        decreases bytes@.len() - i,
+    {
+        let byte = bytes[i];
+        out.push(hex_digit_exec(byte / 16));
+        out.push(hex_digit_exec(byte % 16));
+        proof {
+            assert(bytes@.take(i + 1).drop_last() =~= bytes@.take(i as int));
+        }
+        i += 1;
+        assert(out@ =~= hex_spec(bytes@.take(i as int)));
+    }
+    assert(bytes@.take(i as int) =~= bytes@);
+    out
 }
+
+/// `t` read with universal newlines: `\r\n` and a lone `\r` as `\n`, from the
+/// left.
+pub open spec fn universal(t: Seq<char>) -> Seq<char>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        seq![]
+    } else if t[0] == '\r' && t.len() >= 2 && t[1] == '\n' {
+        seq!['\n'] + universal(t.skip(2))
+    } else if t[0] == '\r' {
+        seq!['\n'] + universal(t.skip(1))
+    } else {
+        seq![t[0]] + universal(t.skip(1))
+    }
+}
+
+/// What [`universal`] reads of `t` just after a `\r` it read as `\n`: a
+/// `\n` there is that line break's.
+pub open spec fn universal_after_cr(t: Seq<char>) -> Seq<char> {
+    if t.len() > 0 && t[0] == '\n' {
+        universal(t.skip(1))
+    } else {
+        universal(t)
+    }
+}
+
+/// Text without a `\r` reads as itself.
+proof fn lemma_universal_without_cr(t: Seq<char>)
+    requires
+        !t.contains('\r'),
+    ensures
+        universal(t) == t,
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        assert(t[0] != '\r');
+        assert(!t.skip(1).contains('\r')) by {
+            if t.skip(1).contains('\r') {
+                let j = choose|j: int| 0 <= j < t.skip(1).len() && t.skip(1)[j] == '\r';
+                assert(t[j + 1] == '\r');
+            }
+        }
+        lemma_universal_without_cr(t.skip(1));
+        assert(t =~= seq![t[0]] + t.skip(1));
+    }
+}
+
+/// Whether `text` has a `\r`.
+fn contains_cr(text: &str) -> (r: bool)
+    ensures
+        r == text@.contains('\r'),
+{
+    let ghost t = text@;
+    let mut chars = text.chars();
+    let ghost mut i: int = 0;
+    loop
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            forall|j: int| 0 <= j < i ==> t[j] != '\r',
+        decreases t.len() - i,
+    {
+        let Some(c) = chars.next() else {
+            assert(!t.contains('\r')) by {
+                if t.contains('\r') {
+                    let j = choose|j: int| 0 <= j < t.len() && t[j] == '\r';
+                    assert(j < i);
+                }
+            }
+            return false;
+        };
+        if c == '\r' {
+            assert(t[i] == '\r');
+            assert(t.contains('\r'));
+            return true;
+        }
+        proof {
+            i = i + 1;
+        };
+    }
+}
+
+/// `text` with `\r\n` and a lone `\r` read as `\n` ([`universal`]): `None`
+/// when `text` has no `\r`, which reads as itself.
+fn universal_newlines_owned(text: &str) -> (r: Option<String>)
+    ensures
+        match r {
+            Some(s) => s@ == universal(text@) && !s@.contains('\r'),
+            None => universal(text@) == text@ && !text@.contains('\r'),
+        },
+{
+    let ghost t = text@;
+    if !contains_cr(text) {
+        proof {
+            lemma_universal_without_cr(t);
+        }
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = text.chars();
+    let mut after_cr = false;
+    let ghost mut i: int = 0;
+    loop
+        invariant
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            out@ + (if after_cr {
+                universal_after_cr(t.skip(i))
+            } else {
+                universal(t.skip(i))
+            }) == universal(t),
+            !out@.contains('\r'),
+        ensures
+            out@ == universal(t),
+            !out@.contains('\r'),
+        decreases t.len() - i,
+    {
+        let ghost r = t.skip(i);
+        let ghost before = out@;
+        let Some(c) = chars.next() else {
+            assert(r.len() == 0);
+            assert(universal(r) =~= seq![]);
+            assert(universal_after_cr(r) =~= seq![]);
+            assert(out@ + seq![] =~= out@);
+            break;
+        };
+        proof {
+            assert(c == r[0]);
+            assert(r.skip(1) =~= t.skip(i + 1));
+            if r.len() >= 2 {
+                assert(r.skip(2) =~= t.skip(i + 1).skip(1));
+            }
+        }
+        if c == '\r' {
+            out.push('\n');
+            after_cr = true;
+            proof {
+                assert(out@ + universal_after_cr(t.skip(i + 1)) =~= before + universal(r));
+            };
+        } else if c == '\n' && after_cr {
+            after_cr = false;
+        } else {
+            out.push(c);
+            after_cr = false;
+            proof {
+                assert(out@ + universal(t.skip(i + 1)) =~= before + universal(r));
+            };
+        }
+        proof {
+            assert(!out@.contains('\r')) by {
+                if out@.contains('\r') {
+                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == '\r';
+                    assert(j < before.len() ==> before[j] == '\r');
+                }
+            }
+            i = i + 1;
+        };
+    }
+    Some(out)
+}
+
+/// Whether `t` has a CRLF.
+pub open spec fn has_crlf(t: Seq<char>) -> bool {
+    exists|i: int| 0 < i < t.len() && #[trigger] t[i] == '\n' && t[i - 1] == '\r'
+}
+
+/// Whether `text` has a CRLF ([`has_crlf`]).
+fn contains_crlf(text: &str) -> (r: bool)
+    ensures
+        r == has_crlf(text@),
+{
+    let ghost t = text@;
+    let mut chars = text.chars();
+    let ghost mut i: int = 0;
+    let mut after_cr = false;
+    loop
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            after_cr == (i > 0 && t[i - 1] == '\r'),
+            forall|j: int| 0 < j < i ==> !(#[trigger] t[j] == '\n' && t[j - 1] == '\r'),
+        decreases t.len() - i,
+    {
+        let Some(c) = chars.next() else {
+            assert(!has_crlf(t)) by {
+                if has_crlf(t) {
+                    let j = choose|j: int| 0 < j < t.len() && #[trigger] t[j] == '\n' && t[j - 1] == '\r';
+                    assert(j < i);
+                }
+            }
+            return false;
+        };
+        proof {
+            assert(c == t[i]);
+        }
+        if after_cr && c == '\n' {
+            assert(t[i] == '\n' && t[i - 1] == '\r');
+            assert(has_crlf(t));
+            return true;
+        }
+        after_cr = c == '\r';
+        proof {
+            i = i + 1;
+        };
+    }
+}
+
+/// `t` with every `\n` that does not follow a `\r` written as `\r\n`: every
+/// line break (`\n` or `\r\n`) a CRLF, a lone `\r` kept.
+pub open spec fn crlf(t: Seq<char>) -> Seq<char>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        seq![]
+    } else if t.last() == '\n' && !(t.len() >= 2 && t[t.len() - 2] == '\r') {
+        crlf(t.drop_last()) + seq!['\r', '\n']
+    } else {
+        crlf(t.drop_last()).push(t.last())
+    }
+}
+
+/// `text` in CRLF ([`crlf`]).
+#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+fn with_crlf(text: &str) -> (out: String)
+    ensures
+        out@ == crlf(text@),
+        forall|j: int|
+            0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
+{
+    let ghost t = text@;
+    let mut out = String::new();
+    let mut chars = text.chars();
+    let ghost mut i: int = 0;
+    let mut after_cr = false;
+    loop
+        invariant
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            after_cr == (i > 0 && t[i - 1] == '\r'),
+            out@ == crlf(t.take(i)),
+            i > 0 ==> out@.len() > 0 && out@.last() == t[i - 1],
+            forall|j: int|
+                0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    {
+        let ghost before = out@;
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof {
+            assert(c == t[i]);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            assert(t.take(i + 1).last() == c);
+            if i > 0 {
+                assert(t.take(i + 1)[i - 1] == t[i - 1]);
+            }
+        }
+        if c == '\n' && !after_cr {
+            out.push('\r');
+            out.push('\n');
+            assert(out@ =~= before + seq!['\r', '\n']);
+        } else {
+            out.push(c);
+        }
+        after_cr = c == '\r';
+        proof {
+            i = i + 1;
+        };
+    }
+    assert(t.take(i) =~= t);
+    out
+}
+
+/// The line ending a file uses: `"\r\n"` when it has one CRLF, else
+/// `"\n"`.
+#[must_use]
+pub fn newline_of(text: &str) -> (r: &'static str)
+    ensures
+        r@ == (if has_crlf(text@) {
+            seq!['\r', '\n']
+        } else {
+            seq!['\n']
+        }),
+{
+    proof {
+        reveal_strlit("\r\n");
+        reveal_strlit("\n");
+    }
+    if contains_crlf(text) { "\r\n" } else { "\n" }
+}
+
+/// `written`, text an editor produced from `original`, in `original`'s line
+/// ending: when `original` has a CRLF, every line break of `written` (`\n`
+/// or `\r\n`) becomes `\r\n`; otherwise `written` as it is.
+#[must_use]
+pub fn with_newlines_of(written: String, original: &str) -> (out: String)
+    ensures
+        out@ == (if has_crlf(original@) {
+            crlf(written@)
+        } else {
+            written@
+        }),
+{
+    if contains_crlf(original) {
+        with_crlf(written.as_str())
+    } else {
+        written
+    }
+}
+
+/// The index in `s` of its first `}`.
+pub open spec fn find_close(s: Seq<char>) -> Option<int>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        None
+    } else if s[0] == '}' {
+        Some(0)
+    } else {
+        match find_close(s.skip(1)) {
+            Some(j) => Some(j + 1),
+            None => None,
+        }
+    }
+}
+
+/// The value of the first entry of `values` named `name`.
+pub open spec fn lookup(values: Seq<(&str, &str)>, name: Seq<char>) -> Option<Seq<char>>
+    decreases values.len(),
+{
+    if values.len() == 0 {
+        None
+    } else if values[0].0@ == name {
+        Some(values[0].1@)
+    } else {
+        lookup(values.skip(1), name)
+    }
+}
+
+/// What a placeholder `{name}` is filled with: its value, or itself when
+/// `values` does not name it.
+pub open spec fn replacement(name: Seq<char>, values: Seq<(&str, &str)>) -> Seq<char> {
+    match lookup(values, name) {
+        Some(v) => v,
+        None => seq!['{'] + name + seq!['}'],
+    }
+}
+
+/// `t` filled from the left: each `{name}` (up to the first `}` after its
+/// `{`) is its [`replacement`], written as it is and never read again; a
+/// `{` with no `}` after it is kept, with the rest of the text.
+pub open spec fn fill_spec(t: Seq<char>, values: Seq<(&str, &str)>) -> Seq<char>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        seq![]
+    } else if t[0] != '{' {
+        seq![t[0]] + fill_spec(t.skip(1), values)
+    } else {
+        match find_close(t.skip(1)) {
+            Some(j) if 0 <= j && j + 2 <= t.len() => replacement(t.subrange(1, j + 1), values)
+                + fill_spec(t.skip(j + 2), values),
+            _ => t,
+        }
+    }
+}
+
+/// The first `}` of a text is in it, and is a `}`.
+proof fn lemma_find_close_bound(s: Seq<char>)
+    ensures
+        match find_close(s) {
+            Some(j) => 0 <= j < s.len() && s[j] == '}' && !s.take(j).contains('}'),
+            None => !s.contains('}'),
+        },
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_find_close_bound(s.skip(1));
+        if s[0] != '}' {
+            match find_close(s.skip(1)) {
+                Some(j) => {
+                    assert(s.take(j + 1) =~= seq![s[0]] + s.skip(1).take(j));
+                    assert(!s.take(j + 1).contains('}')) by {
+                        if s.take(j + 1).contains('}') {
+                            let k = choose|k: int| 0 <= k < j + 1 && #[trigger] s.take(j + 1)[k] == '}';
+                            if k > 0 {
+                                assert(s.skip(1).take(j)[k - 1] == '}');
+                            }
+                        }
+                    }
+                },
+                None => {
+                    assert(!s.contains('}')) by {
+                        if s.contains('}') {
+                            let k = choose|k: int| 0 <= k < s.len() && s[k] == '}';
+                            assert(s.skip(1)[k - 1] == '}');
+                        }
+                    }
+                },
+            }
+        } else {
+            assert(s.take(0) =~= Seq::<char>::empty());
+        }
+    }
+}
+
+/// A plain char is written as itself.
+proof fn lemma_fill_plain(t: Seq<char>, vs: Seq<(&str, &str)>, i: int)
+    requires
+        0 <= i < t.len(),
+        t[i] != '{',
+    ensures
+        fill_spec(t.skip(i), vs) == seq![t[i]] + fill_spec(t.skip(i + 1), vs),
+{
+    assert(t.skip(i).skip(1) =~= t.skip(i + 1));
+}
+
+/// A placeholder from the `{` at `p` to the `}` at `i` is its replacement.
+proof fn lemma_fill_close(t: Seq<char>, vs: Seq<(&str, &str)>, p: int, i: int)
+    requires
+        0 <= p < i < t.len(),
+        t[p] == '{',
+        t[i] == '}',
+        !t.subrange(p + 1, i).contains('}'),
+    ensures
+        fill_spec(t.skip(p), vs) == replacement(t.subrange(p + 1, i), vs) + fill_spec(
+            t.skip(i + 1),
+            vs,
+        ),
+{
+    let s = t.skip(p);
+    let name = t.subrange(p + 1, i);
+    let r = t.skip(i);
+    assert(s.skip(1) =~= name + r);
+    lemma_find_close_after(name, r);
+    assert(find_close(r) == Some(0int));
+    assert(s.subrange(1, name.len() as int + 1) =~= name);
+    assert(s.skip(name.len() as int + 2) =~= t.skip(i + 1));
+}
+
+/// A `{` with no `}` after it keeps the rest of the text.
+proof fn lemma_fill_unclosed(t: Seq<char>, vs: Seq<(&str, &str)>, p: int)
+    requires
+        0 <= p < t.len(),
+        t[p] == '{',
+        !t.skip(p + 1).contains('}'),
+    ensures
+        fill_spec(t.skip(p), vs) == t.skip(p),
+{
+    let s = t.skip(p);
+    assert(s.skip(1) =~= t.skip(p + 1));
+    lemma_find_close_bound(s.skip(1));
+}
+
+/// Where [`fill`] stands after reading `t[..i]`: outside a placeholder,
+/// what it wrote and the rest filled make the whole; inside one opened at
+/// `p`, the name read so far has no `}` and the rest from `p` filled makes
+/// the whole.
+pub open spec fn fill_state(
+    t: Seq<char>,
+    vs: Seq<(&str, &str)>,
+    out: Seq<char>,
+    i: int,
+    open: bool,
+    p: int,
+    name: Seq<char>,
+) -> bool {
+    &&& 0 <= i <= t.len()
+    &&& if open {
+        &&& 0 <= p < i
+        &&& t[p] == '{'
+        &&& name == t.subrange(p + 1, i)
+        &&& !name.contains('}')
+        &&& out + fill_spec(t.skip(p), vs) == fill_spec(t, vs)
+    } else {
+        &&& name.len() == 0
+        &&& out + fill_spec(t.skip(i), vs) == fill_spec(t, vs)
+    }
+}
+
+/// A name with no `}` before the rest: the first `}` is the rest's.
+proof fn lemma_find_close_after(name: Seq<char>, r: Seq<char>)
+    requires
+        !name.contains('}'),
+    ensures
+        find_close(name + r) == (match find_close(r) {
+            Some(j) => Some(j + name.len()),
+            None => None::<int>,
+        }),
+    decreases name.len(),
+{
+    if name.len() == 0 {
+        assert(name + r =~= r);
+    } else {
+        assert(name[0] != '}');
+        assert(!name.skip(1).contains('}')) by {
+            if name.skip(1).contains('}') {
+                let j = choose|j: int| 0 <= j < name.skip(1).len() && name.skip(1)[j] == '}';
+                assert(name[j + 1] == '}');
+            }
+        }
+        assert((name + r).skip(1) =~= name.skip(1) + r);
+        assert((name + r)[0] == name[0]);
+        lemma_find_close_after(name.skip(1), r);
+    }
+}
+
+/// Whether `a` and `b` are the same text.
+fn str_eq(left: &str, right: &str) -> (r: bool)
+    ensures
+        r == (left@ == right@),
+{
+    let mut lefts = left.chars();
+    let mut rights = right.chars();
+    let ghost mut i: int = 0;
+    loop
+        invariant
+            0 <= i <= left@.len(),
+            i <= right@.len(),
+            lefts.remaining() == left@.skip(i),
+            rights.remaining() == right@.skip(i),
+            left@.take(i) == right@.take(i),
+        decreases left@.len() - i,
+    {
+        match (lefts.next(), rights.next()) {
+            (None, None) => {
+                assert(left@ =~= left@.take(i));
+                assert(right@ =~= right@.take(i));
+                return true;
+            },
+            (Some(lc), Some(rc)) => {
+                if lc != rc {
+                    assert(left@[i] != right@[i]);
+                    return false;
+                }
+                proof {
+                    assert(left@.take(i + 1) =~= left@.take(i).push(lc));
+                    assert(right@.take(i + 1) =~= right@.take(i).push(rc));
+                    i = i + 1;
+                };
+            },
+            _ => {
+                assert(left@.len() != right@.len());
+                return false;
+            },
+        }
+    }
+}
+
+/// The value `values` gives `name`: [`lookup`].
+fn find_value<'v>(values: &[(&str, &'v str)], name: &str) -> (r: Option<&'v str>)
+    ensures
+        match r {
+            Some(v) => lookup(values@, name@) == Some(v@),
+            None => lookup(values@, name@) is None,
+        },
+{
+    let mut k = 0;
+    assert(values@.skip(0) =~= values@);
+    while k < values.len()
+        invariant
+            0 <= k <= values@.len(),
+            lookup(values@, name@) == lookup(values@.skip(k as int), name@),
+        decreases values@.len() - k,
+    {
+        let (key, value) = values[k];
+        assert(values@.skip(k as int)[0] == values@[k as int]);
+        if str_eq(key, name) {
+            return Some(value);
+        }
+        assert(values@.skip(k as int).skip(1) =~= values@.skip(k + 1));
+        k += 1;
+    }
+    None
+}
+
+/// `template` with each `{name}` placeholder that `values` names replaced by
+/// its value, in one pass: a value is never read as a placeholder, and a
+/// placeholder `values` does not name is kept as it is.
+#[must_use]
+pub fn fill(template: &str, values: &[(&str, &str)]) -> (out: String)
+    ensures
+        out@ == fill_spec(template@, values@),
+{
+    let ghost t = template@;
+    let ghost vs = values@;
+    let mut out = String::new();
+    // The name read since an unclosed `{`, while there is one.
+    let mut name = String::new();
+    let mut open = false;
+    let mut chars = template.chars();
+    let ghost mut i: int = 0;
+    let ghost mut p: int = 0;
+    proof {
+        assert(t.skip(0) =~= t);
+        assert(out@ + fill_spec(t, vs) =~= fill_spec(t, vs));
+    }
+    loop
+        invariant_except_break
+            t == template@,
+            vs == values@,
+            chars.remaining() == t.skip(i),
+            fill_state(t, vs, out@, i, open, p, name@),
+        ensures
+            out@ == fill_spec(t, vs),
+        decreases t.len() - i,
+    {
+        let ghost before = out@;
+        let ghost name0 = name@;
+        let Some(c) = chars.next() else {
+            if open {
+                proof {
+                    assert(t.skip(p + 1) =~= name@);
+                    lemma_fill_unclosed(t, vs, p);
+                    assert(t.skip(p) =~= seq!['{'] + name@);
+                }
+                out.push('{');
+                out.push_str(name.as_str());
+                assert(out@ =~= before + seq!['{'] + name@);
+            } else {
+                assert(t.skip(i) =~= Seq::<char>::empty());
+                assert(out@ + seq![] =~= out@);
+            }
+            break;
+        };
+        proof {
+            assert(c == t[i]);
+        }
+        if open {
+            if c == '}' {
+                proof {
+                    lemma_fill_close(t, vs, p, i);
+                }
+                match find_value(values, name.as_str()) {
+                    Some(value) => out.push_str(value),
+                    None => {
+                        out.push('{');
+                        out.push_str(name.as_str());
+                        out.push('}');
+                    },
+                }
+                proof {
+                    assert(out@ =~= before + replacement(name0, vs));
+                    assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(
+                        t.skip(p),
+                        vs,
+                    ));
+                }
+                name = String::new();
+                open = false;
+            } else {
+                name.push(c);
+                proof {
+                    assert(t.subrange(p + 1, i + 1) =~= name0.push(c));
+                    assert(!name@.contains('}')) by {
+                        if name@.contains('}') {
+                            let j = choose|j: int| 0 <= j < name@.len() && name@[j] == '}';
+                            assert(j < name0.len() ==> name0[j] == '}');
+                        }
+                    }
+                };
+            }
+        } else if c == '{' {
+            open = true;
+            proof {
+                p = i;
+                assert(t.subrange(i + 1, i + 1) =~= name@);
+            };
+        } else {
+            out.push(c);
+            proof {
+                lemma_fill_plain(t, vs, i);
+                assert(out@ =~= before + seq![c]);
+                assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(t.skip(i), vs));
+            };
+        }
+        proof {
+            i = i + 1;
+        };
+    }
+    out
+}
+
+} // verus!
 
 /// The SHA-256 of `bytes`: 64 lowercase hex digits.
 #[cfg(feature = "digest")]
@@ -47,32 +799,12 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// `text` with `\r\n` and a lone `\r` read as `\n`, as a text-mode read
 /// reads a file (universal newlines). Borrowed when `text` has no
-/// `\r`.
+/// `\r`. Proved: the text is `universal`'s, and has no `\r`.
 #[must_use]
 pub fn universal_newlines(text: &str) -> Cow<'_, str> {
-    if text.contains('\r') {
-        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
-/// The line ending a file uses: `"\r\n"` when it has one CRLF, else
-/// `"\n"`.
-#[must_use]
-pub fn newline_of(text: &str) -> &'static str {
-    if text.contains("\r\n") { "\r\n" } else { "\n" }
-}
-
-/// `written`, text an editor produced from `original`, in `original`'s line
-/// ending: when `original` has a CRLF, every line break of `written` (`\n`
-/// or `\r\n`) becomes `\r\n`; otherwise `written` as it is.
-#[must_use]
-pub fn with_newlines_of(written: String, original: &str) -> String {
-    if original.contains("\r\n") {
-        written.replace("\r\n", "\n").replace('\n', "\r\n")
-    } else {
-        written
+    match universal_newlines_owned(text) {
+        Some(text) => Cow::Owned(text),
+        None => Cow::Borrowed(text),
     }
 }
 
@@ -108,35 +840,6 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
         line.push_str(&shell_word(word));
     }
     line
-}
-
-/// `template` with each `{name}` placeholder that `values` names replaced by
-/// its value, in one pass: a value is never read as a placeholder, and a
-/// placeholder `values` does not name is kept as it is.
-#[must_use]
-pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some((head, after)) = rest.split_once('{') {
-        out.push_str(head);
-        let Some((name, tail)) = after.split_once('}') else {
-            out.push('{');
-            out.push_str(after);
-            rest = "";
-            break;
-        };
-        match values.iter().find(|(key, _)| *key == name) {
-            Some((_, value)) => out.push_str(value),
-            None => {
-                out.push('{');
-                out.push_str(name);
-                out.push('}');
-            }
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

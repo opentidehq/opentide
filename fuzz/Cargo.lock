@@ -2764,6 +2764,7 @@ dependencies = [
  "compact_str",
  "indexmap",
  "memchr",
+ "opentide-spec",
  "pulldown-cmark",
  "regex",
  "saphyr",
@@ -2776,6 +2777,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]
