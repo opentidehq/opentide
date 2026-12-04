@@ -770,7 +770,8 @@ fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Opt
         r is Some <==> in_order(spans@, s@.len() as int, 0),
         r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
 {
-    let mut out: Vec<u8> = Vec::new();
+    // The text's length: a status's replacement is about as long as it.
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
     let mut from: usize = 0;
     let mut i = 0;
     assert(spans@.skip(0) =~= spans@);
