@@ -936,6 +936,66 @@ async fn a_query_pages_through_logs_search() {
     assert_eq!(outcome.language.as_deref(), Some("datadog"));
 }
 
+/// A cursor that brings an event again (a page that overlaps the one
+/// before) has it held once, by its `id` (#2659).
+#[tokio::test]
+async fn an_event_a_cursor_brings_again_is_held_once() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(serde_json::json!({"page": {"limit": 4}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e1"), event("e2")],
+            "meta": {"page": {"after": "cursor-2"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 2, "cursor": "cursor-2"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e2"), event("e3")],
+            "meta": {"page": {"after": "cursor-3"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 1, "cursor": "cursor-3"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e4")],
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest {
+        limit: 3,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = Datadog::new()
+        .query_runner()
+        .unwrap()
+        .run(stand.cx(), &request)
+        .await
+        .unwrap();
+    let ids: Vec<&Json> = outcome.rows.iter().map(|row| &row["id"]).collect();
+    assert_eq!(
+        ids,
+        [
+            &Json::Str("e1".into()),
+            &Json::Str("e2".into()),
+            &Json::Str("e3".into())
+        ]
+    );
+    assert!(outcome.truncated);
+}
+
 #[tokio::test]
 async fn the_live_check_of_a_search_reads_200_and_400() {
     let stand = Stand::start().await;

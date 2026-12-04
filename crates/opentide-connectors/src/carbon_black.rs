@@ -590,9 +590,12 @@ impl Search<'_> {
 /// offset, the page's total and items) until it has them or the server has
 /// no more. The rows to keep and whether to read on are the pager's proved
 /// step (`paging::Rows`): at most `wanted` pages are read, whatever the
-/// server answers, and a page identical to the one before (a server that
-/// ignores `start`) is not kept and ends the listing, so no row is held
-/// twice for it.
+/// server answers. A row is held once by its `process_guid` (`paging::Seen`,
+/// proved: an id is new once): a process search answers one aggregated
+/// document per process, so a row whose process is already held is one the
+/// server repeated, and is dropped. A page identical to the one before (a
+/// server that ignores `start`) is not kept and ends the listing, as does a
+/// page that brings no new row.
 async fn read_pages<F, Fut>(wanted: usize, mut fetch: F) -> Result<Vec<Row>, ConnectorError>
 where
     F: FnMut(usize) -> Fut,
@@ -600,26 +603,55 @@ where
 {
     let mut found: Vec<Row> = Vec::new();
     let mut rows = paging::Rows::new(wanted);
+    let mut seen = paging::Seen::new();
     let mut previous: Option<Vec<Json>> = None;
     let mut current: usize = 0;
     loop {
         let (total, items) = fetch(current).await?;
         let repeated = previous.as_ref() == Some(&items);
-        let next = current.saturating_add(items.len().min(rows.left())) < total;
-        let (kept, more) = rows.page(items.len(), next, repeated);
-        for item in items.iter().take(kept) {
-            found.push(match item {
-                Json::Object(document) => flatten(document),
-                _ => Row::new(),
-            });
+        let left = rows.left();
+        let mut kept = 0;
+        if !repeated {
+            for item in &items {
+                if kept == left {
+                    break;
+                }
+                current = current.saturating_add(1);
+                let fresh = match process_guid(item) {
+                    Some(guid) => {
+                        let fresh;
+                        (seen, fresh) = seen.first_time(guid.to_owned());
+                        fresh
+                    }
+                    None => true,
+                };
+                if fresh {
+                    found.push(match item {
+                        Json::Object(document) => flatten(document),
+                        _ => Row::new(),
+                    });
+                    kept += 1;
+                }
+            }
         }
-        current += kept;
+        let (_, more) = rows.page(kept, current < total, repeated);
         if !more {
             break;
         }
         previous = Some(items);
     }
     Ok(found)
+}
+
+/// A process search result's `process_guid`, when it has one as text.
+fn process_guid(item: &Json) -> Option<&str> {
+    match item {
+        Json::Object(document) => match document.get("process_guid") {
+            Some(Json::Str(guid)) => Some(guid),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// One report deploy: the tenant, the plan and the paths its calls share.
@@ -1125,6 +1157,33 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(found.len(), 5);
+    }
+
+    /// A server whose pages overlap repeats rows across pages: each process
+    /// is held once by its `process_guid` (#2659), and the positions read
+    /// still advance past the repeats.
+    #[test]
+    fn a_row_repeated_across_pages_is_held_once() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let row = |n: usize| {
+            Json::Object(
+                [("process_guid".to_owned(), Json::Str(format!("guid-{n}")))]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        // Each page starts one row before the offset asked for.
+        let found = crate::runtime::block_on(read_pages(4, |start| {
+            asked.borrow_mut().push(start);
+            let page: Vec<Json> = (start.saturating_sub(1)..6).take(2).map(row).collect();
+            async move { Ok((6, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        let guids: Vec<&Json> = found.iter().map(|row| &row["process_guid"]).collect();
+        let expected: Vec<Json> = (0..4).map(|n| Json::Str(format!("guid-{n}"))).collect();
+        assert_eq!(guids, expected.iter().collect::<Vec<_>>());
+        assert_eq!(*asked.borrow(), [0, 2, 4]);
     }
 
     /// An answer read as the object type `T`, as a process search reads it.

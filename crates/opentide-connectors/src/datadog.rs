@@ -1408,6 +1408,7 @@ pub async fn run_query(
     // are held (`paging::Rows`, proved): at most `wanted` pages, whatever
     // the cursor says.
     let mut pager = crate::paging::Rows::new(wanted);
+    let mut seen = crate::paging::Seen::new();
     let mut cursor: Option<String> = None;
     loop {
         let body = search_body(
@@ -1419,8 +1420,23 @@ pub async fn run_query(
             cursor.as_deref(),
         );
         let (page, next) = page_rows(&search(session, &body, request.timeout).await?);
-        let brought = page.len();
-        rows.extend(page);
+        // An event is held once by its `id` (`paging::Seen`, proved: an id
+        // is new once): one the cursor brings again is dropped.
+        let mut brought = 0;
+        for row in page {
+            let fresh = match row.get("id") {
+                Some(Json::Str(id)) => {
+                    let fresh;
+                    (seen, fresh) = seen.first_time(id.clone());
+                    fresh
+                }
+                _ => true,
+            };
+            if fresh {
+                rows.push(row);
+                brought += 1;
+            }
+        }
         match next {
             Some(next) if pager.page(brought, true, false).1 => cursor = Some(next),
             _ => break,
