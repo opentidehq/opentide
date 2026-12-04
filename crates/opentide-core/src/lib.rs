@@ -869,17 +869,21 @@ impl LineTable {
         &&& self.ascii@.len() == self.line_chars@.len()
     }
 
-    /// The table of `source`, in one pass over its chars.
+    /// The table of `source`, in one pass over its chars. `lines` is only a
+    /// capacity for the per-line vectors (its lines, from [`LineTable::new`]),
+    /// so that each is one allocation: any value builds the same table.
     #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-    fn build(source: &str) -> (r: Self)
+    fn build(source: &str, lines: usize) -> (r: Self)
         ensures
             r.wf(source@),
     {
         let ghost t = source@;
         let _len = byte_len(source);
-        let mut starts: Vec<usize> = Vec::new();
+        // One allocation each for the per-line vectors; `wide` grows as
+        // its characters come.
+        let mut starts: Vec<usize> = Vec::with_capacity(lines);
         starts.push(0);
-        let mut ascii: Vec<bool> = Vec::new();
+        let mut ascii: Vec<bool> = Vec::with_capacity(lines);
         let mut wide: Vec<(usize, usize)> = Vec::new();
         let ghost mut ls: Seq<int> = seq![0];
         let ghost mut wc: Seq<int> = seq![];
@@ -2353,7 +2357,10 @@ pub struct LineIndex<'a> {
 impl LineTable {
     fn new(source: &str) -> Self {
         scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
-        Self::build(source)
+        // The lines, one more than the `\n` bytes, counted ahead of the
+        // build (vectorised) so that its per-line vectors are reserved once.
+        let lines = memchr::memchr_iter(b'\n', source.as_bytes()).count() + 1;
+        Self::build(source, lines)
     }
 
     /// The position of `offset` in `source`, the text the table was built
