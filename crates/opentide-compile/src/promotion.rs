@@ -24,6 +24,7 @@ use regex::Regex;
 
 use crate::Json;
 use crate::strategy::{StatusStrategy, Statuses};
+use vstd::prelude::*;
 
 /// The advice of a rule a promotion leaves as it is (`rule_not_promoted`).
 pub const NOT_PROMOTED_ADVICE: &str =
@@ -206,48 +207,340 @@ fn span<'s>(source: &'s str, offsets: &[usize], node: Node<'_>) -> &'s str {
 /// at `end`, the parser's, without trailing blanks.
 fn scalar_end(source: &str, start: usize, end: usize) -> usize {
     let end = end.max(start);
-    let mut rest = source.get(start..).unwrap_or_default();
-    let mut at = start;
-    // A tag (`!!str`) before the value, and the blanks after it.
-    if rest.starts_with('!') {
-        let after_tag = rest.trim_start_matches(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n'));
-        let tag = rest.len() - after_tag.len();
-        let blanks = after_tag
-            .find(|c: char| !matches!(c, ' ' | '\t'))
-            .unwrap_or(after_tag.len());
-        at += tag + blanks;
-        rest = source.get(at..).unwrap_or_default();
-    }
-    let mut chars = rest.char_indices();
-    match chars.next() {
-        Some((_, '"')) => {
-            while let Some((index, ch)) = chars.next() {
-                match ch {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => return at + index + 1,
-                    _ => {}
-                }
-            }
-            end
-        }
-        Some((_, '\'')) => {
-            let mut chars = rest.char_indices().skip(1).peekable();
-            while let Some((index, ch)) = chars.next() {
-                if ch == '\'' {
-                    if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                        chars.next();
-                    } else {
-                        return at + index + 1;
-                    }
-                }
-            }
-            end
-        }
-        _ => start + source.get(start..end).unwrap_or_default().trim_end().len(),
+    let plain = start + source.get(start..end).unwrap_or_default().trim_end().len();
+    scalar_end_at(source.as_bytes(), start, end, plain)
+}
+
+verus! {
+
+/// Whether `b` ends a tag: a blank or a line break.
+pub open spec fn ends_tag(b: u8) -> bool {
+    b == 0x20 || b == 0x09 || b == 0x0d || b == 0x0a
+}
+
+/// The bytes of the tag (`!!str`) that starts at `i`: up to a blank or a
+/// line break, or the end.
+pub open spec fn tag_len(s: Seq<u8>, i: int) -> int
+    decreases s.len() - i,
+{
+    if i < 0 || i >= s.len() || ends_tag(s[i]) {
+        0
+    } else {
+        1 + tag_len(s, i + 1)
     }
 }
+
+/// The spaces and tabs from `i`.
+pub open spec fn blanks_len(s: Seq<u8>, i: int) -> int
+    decreases s.len() - i,
+{
+    if i < 0 || i >= s.len() || !(s[i] == 0x20 || s[i] == 0x09) {
+        0
+    } else {
+        1 + blanks_len(s, i + 1)
+    }
+}
+
+/// Where a double-quoted scalar whose text starts at `i` ends: after the
+/// first `"` no backslash escapes; `None` when none does.
+pub open spec fn double_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x5c {
+        double_close(s, i + 2)
+    } else if s[i] == 0x22 {
+        Some(i + 1)
+    } else {
+        double_close(s, i + 1)
+    }
+}
+
+/// Where a single-quoted scalar whose text starts at `i` ends: after the
+/// first `'` that is not doubled (`''` is a quote in the text).
+pub open spec fn single_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x27 {
+        if i + 1 < s.len() && s[i + 1] == 0x27 {
+            single_close(s, i + 2)
+        } else {
+            Some(i + 1)
+        }
+    } else {
+        single_close(s, i + 1)
+    }
+}
+
+/// Where the value written from `start` starts once a tag and the blanks
+/// after it are passed.
+pub open spec fn value_start(s: Seq<u8>, start: int) -> int {
+    if 0 <= start < s.len() && s[start] == 0x21 {
+        start + tag_len(s, start) + blanks_len(s, start + tag_len(s, start))
+    } else {
+        start
+    }
+}
+
+/// Where the scalar written from `start` ends (`scalar_end`): past its tag,
+/// a double-quoted one after its closing `"`, a single-quoted one after its
+/// closing `'`, either `end` when it never closes; a plain one at `plain`
+/// (the parser's end without trailing blanks).
+pub open spec fn scalar_end_spec(s: Seq<u8>, start: int, end: int, plain: int) -> int {
+    let at = value_start(s, start);
+    if 0 <= at < s.len() && s[at] == 0x22 {
+        match double_close(s, at + 1) {
+            Some(close) => close,
+            None => end,
+        }
+    } else if 0 <= at < s.len() && s[at] == 0x27 {
+        match single_close(s, at + 1) {
+            Some(close) => close,
+            None => end,
+        }
+    } else {
+        plain
+    }
+}
+
+/// A closing quote is in the text, at the byte before where it ends.
+proof fn lemma_double_close(s: Seq<u8>, i: int)
+    ensures
+        double_close(s, i) matches Some(close) ==> i < close <= s.len() && s[close - 1] == 0x22,
+    decreases s.len() + 1 - i,
+{
+    if 0 <= i < s.len() {
+        if s[i] == 0x5c {
+            lemma_double_close(s, i + 2);
+        } else if s[i] != 0x22 {
+            lemma_double_close(s, i + 1);
+        }
+    }
+}
+
+/// A closing quote is in the text, at the byte before where it ends.
+proof fn lemma_single_close(s: Seq<u8>, i: int)
+    ensures
+        single_close(s, i) matches Some(close) ==> i < close <= s.len() && s[close - 1] == 0x27,
+    decreases s.len() + 1 - i,
+{
+    if 0 <= i < s.len() {
+        if s[i] == 0x27 {
+            if i + 1 < s.len() && s[i + 1] == 0x27 {
+                lemma_single_close(s, i + 2);
+            }
+        } else {
+            lemma_single_close(s, i + 1);
+        }
+    }
+}
+
+/// `scalar_end` over the source's bytes, `plain` the parser's end without
+/// trailing blanks.
+///
+/// Proved (#2620): it is `scalar_end_spec`, the reference scan, so the
+/// replacement covers the whole scalar, tag and quotes included: a quoted
+/// one up to its closing quote (the byte before the end), which is the
+/// first that closes it, and nothing past it. A byte scan finds what the
+/// character scan found: no byte of a multi-byte character is a quote, a
+/// backslash, a blank or `!`.
+pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> (r: usize)
+    ensures
+        r == scalar_end_spec(s@, start as int, end as int, plain as int),
+        (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
+{
+    let mut at = start;
+    if start < s.len() && s[start] == b'!' {
+        let mut i = start;
+        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n')
+            invariant
+                start <= i <= s@.len(),
+                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
+            decreases s@.len() - i,
+        {
+            i += 1;
+        }
+        let mut j = i;
+        while j < s.len() && (s[j] == b' ' || s[j] == b'\t')
+            invariant
+                i <= j <= s@.len(),
+                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
+            decreases s@.len() - j,
+        {
+            j += 1;
+        }
+        at = j;
+    }
+    assert(at == value_start(s@, start as int));
+    if at < s.len() && s[at] == b'"' {
+        proof {
+            lemma_double_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        while i < s.len()
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x22,
+                double_close(s@, at + 1) == double_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        {
+            if s[i] == b'\\' {
+                if i + 1 < s.len() {
+                    i += 2;
+                } else {
+                    assert(double_close(s@, i as int + 2) is None);
+                    assert(double_close(s@, s@.len() as int) is None);
+                    i = s.len();
+                }
+            } else if s[i] == b'"' {
+                assert(double_close(s@, i as int) == Some(i as int + 1));
+                return i + 1;
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else if at < s.len() && s[at] == b'\'' {
+        proof {
+            lemma_single_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        while i < s.len()
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x27,
+                s@[at as int] != 0x22,
+                single_close(s@, at + 1) == single_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        {
+            if s[i] == b'\'' {
+                if i + 1 < s.len() && s[i + 1] == b'\'' {
+                    i += 2;
+                } else {
+                    assert(single_close(s@, i as int) == Some(i as int + 1));
+                    return i + 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else {
+        plain
+    }
+}
+
+/// `s` with each span `[start, end)` of `spans` (in order, from `from`)
+/// replaced by `insert`, and every other byte as it was: the gaps between
+/// the spans, in order.
+pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<u8>
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        s.subrange(from, s.len() as int)
+    } else {
+        s.subrange(from, spans[0].0 as int) + insert + rebuilt(s, spans.skip(1), insert, spans[0].1 as int)
+    }
+}
+
+/// Whether `spans` are in order from `from`, none overlapping the next,
+/// within `len` bytes.
+pub open spec fn in_order(spans: Seq<(usize, usize)>, len: int, from: int) -> bool
+    decreases spans.len(),
+{
+    spans.len() == 0 || (from <= spans[0].0 <= spans[0].1 <= len && in_order(
+        spans.skip(1),
+        len,
+        spans[0].1 as int,
+    ))
+}
+
+/// `s` with each of `spans` replaced by `insert` (`promote_block_statuses`);
+/// `None` when the spans are not in order or overlap.
+///
+/// Proved (#2620): `Some` exactly for spans `in_order` within `s`, and then
+/// it is `rebuilt`: every byte outside the spans kept, in order, and each
+/// span replaced by `insert`. None can panic.
+pub fn splice_spans(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r is Some <==> in_order(spans@, s@.len() as int, 0),
+        r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut from: usize = 0;
+    let mut i = 0;
+    assert(spans@.skip(0) =~= spans@);
+    assert(out@ + rebuilt(s@, spans@, insert@, 0) =~= rebuilt(s@, spans@, insert@, 0));
+    while i < spans.len()
+        invariant
+            0 <= i <= spans@.len(),
+            from <= s@.len(),
+            in_order(spans@, s@.len() as int, 0) == in_order(spans@.skip(i as int), s@.len() as int, from as int),
+            in_order(spans@.skip(i as int), s@.len() as int, from as int) ==> rebuilt(s@, spans@, insert@, 0)
+                == out@ + rebuilt(s@, spans@.skip(i as int), insert@, from as int),
+        decreases spans@.len() - i,
+    {
+        let (start, end) = spans[i];
+        let ghost rest = spans@.skip(i as int);
+        assert(rest[0] == spans@[i as int]);
+        assert(rest.skip(1) =~= spans@.skip(i + 1));
+        if !(from <= start && start <= end && end <= s.len()) {
+            return None;
+        }
+        let ghost before = out@;
+        let mut k = from;
+        while k < start
+            invariant
+                from <= k <= start,
+                start <= s@.len(),
+                out@ == before + s@.subrange(from as int, k as int),
+            decreases start - k,
+        {
+            out.push(s[k]);
+            k += 1;
+            assert(out@ =~= before + s@.subrange(from as int, k as int));
+        }
+        let mut m = 0;
+        let ghost middle = out@;
+        while m < insert.len()
+            invariant
+                0 <= m <= insert@.len(),
+                out@ == middle + insert@.subrange(0, m as int),
+            decreases insert@.len() - m,
+        {
+            out.push(insert[m]);
+            m += 1;
+            assert(out@ =~= middle + insert@.subrange(0, m as int));
+        }
+        assert(insert@.subrange(0, insert@.len() as int) =~= insert@);
+        assert(out@ =~= before + (s@.subrange(from as int, start as int) + insert@));
+        from = end;
+        i += 1;
+    }
+    assert(spans@.skip(i as int).len() == 0);
+    let ghost before = out@;
+    let mut k = from;
+    while k < s.len()
+        invariant
+            from <= k <= s@.len(),
+            out@ == before + s@.subrange(from as int, k as int),
+        decreases s@.len() - k,
+    {
+        out.push(s[k]);
+        k += 1;
+        assert(out@ =~= before + s@.subrange(from as int, k as int));
+    }
+    Some(out)
+}
+
+} // verus!
 
 /// `text` (the source of `document`, without its byte order mark) with each
 /// platform block `status` that is one of `statuses` set to `target`
@@ -296,12 +589,14 @@ pub fn promote_block_statuses(
         return Ok(None);
     }
     let replacement = replacement(target)?;
-    let mut promoted = source.to_owned();
-    let mut ordered = spans.clone();
-    ordered.sort_by_key(|span| std::cmp::Reverse(span.0));
-    for (start, end, _, _) in &ordered {
-        promoted.replace_range(*start..*end, &replacement);
-    }
+    let mut ordered: Vec<(usize, usize)> = spans.iter().map(|span| (span.0, span.1)).collect();
+    ordered.sort_unstable();
+    // Proved: every byte outside the statuses is kept (`splice_spans`).
+    let promoted = splice_spans(source.as_bytes(), &ordered, replacement.as_bytes())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| {
+            Error::Refused("promotion would change more than the platform statuses".to_owned())
+        })?;
     let expected = expected_after(document, &spans, target)?;
     let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
     let actual = after.root_node().map_or(serde_json::Value::Null, to_json);
@@ -475,6 +770,34 @@ fn yaml11_non_string(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2620: the byte scan (`scalar_end_at`) ends a scalar where the
+    /// character scan did, multi-byte characters and escapes included.
+    #[test]
+    fn a_scalar_ends_after_its_closing_quote() {
+        let source =
+            "status: !!str \"\u{e9}\\\"\u{fc}\" # note\nother: 'a''\u{e9}' # c\nplain: x  # c\n";
+        let at = source.find('!').unwrap();
+        let end = scalar_end(source, at, source.len());
+        assert_eq!(source.get(at..end).unwrap(), "!!str \"\u{e9}\\\"\u{fc}\"");
+        let at = source.find('\'').unwrap();
+        let end = scalar_end(source, at, source.len());
+        assert_eq!(source.get(at..end).unwrap(), "'a''\u{e9}'");
+        let at = source.find("x ").unwrap();
+        assert_eq!(scalar_end(source, at, at + 3), at + 1);
+    }
+
+    /// #2620: spans that overlap or run past the text are refused; others
+    /// are replaced and every other byte kept.
+    #[test]
+    fn a_splice_keeps_every_byte_outside_the_spans() {
+        assert_eq!(splice_spans(b"abcdef", &[(1, 3), (2, 4)], b"X"), None);
+        assert_eq!(splice_spans(b"abcdef", &[(1, 7)], b"X"), None);
+        assert_eq!(
+            splice_spans(b"abcdef", &[(1, 3), (4, 5)], b"XY").unwrap(),
+            b"aXYdXYf"
+        );
+    }
 
     fn promote(text: &str, statuses: &[&str], target: &str) -> Result<Option<String>, Error> {
         let document = node::load(text).unwrap();
