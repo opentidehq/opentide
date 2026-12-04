@@ -5,7 +5,228 @@
 
 use serde_json::{Map, Value as Json};
 
-use crate::tree::{Builder, Node, NodeRef, Value};
+use vstd::prelude::*;
+
+use crate::tree::{Builder, Entries, Entry, Node, NodeRef, Value};
+verus! {
+
+/// Whether `a` and `b` are the same bytes.
+fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a@.len() == b@.len(),
+            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(a@ =~= b@);
+    }
+    true
+}
+
+/// The group of an entry that no group holds: it is left out.
+pub const SKIP: usize = usize::MAX;
+
+/// The name of entry `i`, as bytes: `None` for a key that is not a string.
+pub open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
+    match names[i] {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
+/// The first of the `count` groups whose name is `name`: `SKIP` when none is.
+/// `lead[g]` is the entry that opens group `g`.
+fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]) -> (r: usize)
+    requires
+        count <= lead@.len(),
+        forall|h: int| 0 <= h < count ==> lead@[h] < names@.len(),
+    ensures
+        r == SKIP ==> forall|h: int|
+            0 <= h < count ==> name_at(names@, lead@[h] as int) != Some(name@),
+        r != SKIP ==> r < count && name_at(names@, lead@[r as int] as int) == Some(name@),
+        r != SKIP ==> forall|h: int|
+            0 <= h < r ==> name_at(names@, lead@[h] as int) != Some(name@),
+{
+    let mut g = 0;
+    while g < count
+        invariant
+            g <= count,
+            count <= lead@.len(),
+            forall|h: int| 0 <= h < count ==> lead@[h] < names@.len(),
+            forall|h: int| 0 <= h < g ==> name_at(names@, lead@[h] as int) != Some(name@),
+        decreases count - g,
+    {
+        let same = match names[lead[g]] {
+            Some(other) => bytes_eq(name, other),
+            None => false,
+        };
+        if same {
+            return g;
+        }
+        g += 1;
+    }
+    SKIP
+}
+
+/// Which key each entry belongs to: the first `base_len` entries are the base
+/// table's, every one a key of its own (a duplicate or a key that is not a
+/// string too), then the entries of the layers merged onto it; one of those
+/// joins the first key with its name, or is a new key, and is left out
+/// ([`SKIP`]) when its key is not a string.
+///
+/// Writes each entry's group into `group_of`, and, for each group in order,
+/// the entry that opened it into `lead`; returns the number of groups. Both
+/// slices have a place for every entry (the caller's: on the stack for a small
+/// table, so that a merge allocates nothing for it).
+///
+/// Proved (the documented order of a merge: "a key new to the table is added
+/// after the others, a replaced key keeps its place"):
+///
+/// - the groups are in first-appearance order: `lead` is strictly increasing,
+///   and an entry's group is opened by it or an entry before it;
+/// - every entry of the base opens a group of its own;
+/// - an entry after the base without a name is left out, and one with a name
+///   joins the first group whose name it is, so its key keeps that group's
+///   place; it opens a new group only when no group has its name.
+#[verifier::rlimit(200)]
+pub fn group_keys(
+    names: &[Option<&[u8]>],
+    base_len: usize,
+    group_of: &mut [usize],
+    lead: &mut [usize],
+) -> (count: usize)
+    requires
+        old(group_of)@.len() == names@.len(),
+        old(lead)@.len() == names@.len(),
+    ensures
+        final(group_of)@.len() == names@.len(),
+        final(lead)@.len() == names@.len(),
+        count <= names@.len(),
+        forall|g: int| 0 <= g < count ==> final(lead)@[g] < names@.len(),
+        forall|g: int, h: int| 0 <= g < h < count ==> final(lead)@[g] < final(lead)@[h],
+        forall|g: int| 0 <= g < count ==> final(group_of)@[final(lead)@[g] as int] == g,
+        forall|j: int|
+            0 <= j < names@.len() ==> final(group_of)@[j] == SKIP || (final(group_of)@[j] < count
+                && final(lead)@[final(group_of)@[j] as int] <= j),
+        forall|j: int|
+            0 <= j < names@.len() && j < base_len ==> final(group_of)@[j] == j && final(lead)@[j]
+                == j,
+        forall|j: int|
+            base_len <= j < names@.len() && name_at(names@, j) is None ==> final(group_of)@[j]
+                == SKIP,
+        forall|j: int|
+            base_len <= j < names@.len() && name_at(names@, j) is Some ==> final(group_of)@[j]
+                != SKIP && name_at(names@, final(lead)@[final(group_of)@[j] as int] as int)
+                == name_at(names@, j) && forall|g: int|
+                0 <= g < final(group_of)@[j] ==> name_at(names@, final(lead)@[g] as int)
+                    != name_at(names@, j),
+{
+    let n = names.len();
+    let mut count: usize = 0;
+    let mut i = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == names@.len(),
+            group_of@.len() == n,
+            lead@.len() == n,
+            count <= i,
+            i <= base_len ==> count == i,
+            forall|g: int| 0 <= g < count ==> lead@[g] < i,
+            forall|g: int, h: int| 0 <= g < h < count ==> lead@[g] < lead@[h],
+            forall|g: int| 0 <= g < count ==> group_of@[lead@[g] as int] == g,
+            forall|j: int|
+                0 <= j < i ==> group_of@[j] == SKIP || (group_of@[j] < count && lead@[group_of@[j] as int]
+                    <= j),
+            forall|j: int| 0 <= j < i && j < base_len ==> group_of@[j] == j && lead@[j] == j,
+            forall|j: int|
+                base_len <= j < i && name_at(names@, j) is None ==> group_of@[j] == SKIP,
+            forall|j: int|
+                base_len <= j < i && name_at(names@, j) is Some ==> group_of@[j] != SKIP
+                    && group_of@[j] < count && name_at(names@, lead@[group_of@[j] as int] as int)
+                    == name_at(names@, j) && forall|g: int|
+                    0 <= g < group_of@[j] ==> name_at(names@, lead@[g] as int) != name_at(
+                        names@,
+                        j,
+                    ),
+        decreases n - i,
+    {
+        if i < base_len {
+            // a base entry: a key of its own
+            lead[count] = i;
+            group_of[i] = count;
+            count += 1;
+        } else {
+            match names[i] {
+                None => group_of[i] = SKIP,
+                Some(name) => {
+                    let found = find_group(names, lead, count, name);
+                    if found == SKIP {
+                        // a name no group has: a new key
+                        lead[count] = i;
+                        group_of[i] = count;
+                        count += 1;
+                    } else {
+                        group_of[i] = found;
+                    }
+                },
+            }
+        }
+        i += 1;
+    }
+    count
+}
+
+/// Where the run of tables that ends `table` starts: the layers after the
+/// last one that is not a table, or `None` when the last one is not.
+/// `table[i]` says whether layer `i` is a table.
+///
+/// Proved: `None` exactly when the last layer is not a table; `Some(start)` is
+/// a run: every layer from `start` is a table, and the one before it is not
+/// (none, when it starts at the first layer). A layer that is not a table
+/// replaces what the layers before it gave, so this is where a merge starts
+/// again, and a table after it merges onto it.
+pub fn run_start(table: &[bool]) -> (r: Option<usize>)
+    ensures
+        (table@.len() > 0 && !table@[table@.len() - 1]) == (r is None),
+        r matches Some(start) ==> {
+            &&& start <= table@.len()
+            &&& forall|i: int| start <= i < table@.len() ==> #[trigger] table@[i]
+            &&& start == 0 || !table@[start - 1]
+        },
+{
+    let n = table.len();
+    if n > 0 && !table[n - 1] {
+        return None;
+    }
+    let mut start = n;
+    while start > 0 && table[start - 1]
+        invariant
+            start <= n,
+            n == table@.len(),
+            forall|i: int| start <= i < n ==> #[trigger] table@[i],
+        decreases start,
+    {
+        start -= 1;
+    }
+    Some(start)
+}
+
+} // verus!
 
 /// An empty table.
 #[must_use]
@@ -60,17 +281,25 @@ pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> NodeRef {
     finish(builder)
 }
 
+/// How many entries or layers a merge keeps on the stack: a configuration's
+/// tables are small, so a merge of them allocates nothing for its bookkeeping.
+const STACK: usize = 24;
+
 /// The tables after the last value that is not one, or `None` when the last
-/// value is not a table.
+/// value is not a table ([`run_start`], proved).
 fn run_of_tables<'a, 'n>(values: &'a [Node<'n>]) -> Option<&'a [Node<'n>]> {
-    if values.last().is_some_and(|last| !is_table(*last)) {
-        return None;
-    }
-    let first = values
-        .iter()
-        .rposition(|value| !is_table(*value))
-        .map_or(0, |index| index + 1);
-    values.get(first..)
+    let count = values.len();
+    let mut small = [false; STACK];
+    let start = if count <= STACK {
+        for (flag, value) in small.iter_mut().zip(values) {
+            *flag = is_table(*value);
+        }
+        run_start(&small[..count])?
+    } else {
+        let tables: Vec<bool> = values.iter().map(|value| is_table(*value)).collect();
+        run_start(&tables)?
+    };
+    values.get(start..)
 }
 
 fn is_table(node: Node<'_>) -> bool {
@@ -96,31 +325,82 @@ fn merge_tables(builder: &mut Builder, base: Node<'_>, rest: &[Node<'_>]) {
     builder.at(base.end()).end();
 }
 
+/// The places a merge of one table keeps its entries, their names and their
+/// groups in: arrays on the stack for a small table, vectors for a large one.
+struct Places<'a, 'n> {
+    entries: &'a mut [Option<Entry<'n>>],
+    names: &'a mut [Option<&'n [u8]>],
+    group_of: &'a mut [usize],
+    lead: &'a mut [usize],
+}
+
 /// The entries of `base` (every one of them), then the string-keyed entries
-/// of `rest`, merged key by key.
+/// of `rest`, merged key by key: the keys in order of first appearance, a
+/// replaced key at the place of its first holder ([`group_keys`], proved).
 fn merge_entries<'n>(builder: &mut Builder, base: Option<Node<'n>>, rest: &[Node<'n>]) {
-    // The keys in order of first appearance: the key's node, the name a later
-    // layer matches it by, and every value it holds.
-    let mut keys: Vec<(Node<'n>, Option<&'n str>, Vec<Node<'n>>)> = Vec::new();
-    if let Some(entries) = base.and_then(Node::entries) {
-        for entry in entries {
-            keys.push((entry.key, entry.key.as_str(), vec![entry.value]));
+    let base_entries = base.and_then(Node::entries);
+    let base_len = base_entries.map_or(0, Entries::len);
+    let layers = rest.iter().filter_map(|layer| layer.entries());
+    let total = base_len + layers.clone().map(Entries::len).sum::<usize>();
+    let all = base_entries.into_iter().chain(layers).flatten();
+    if total <= STACK {
+        let (mut entries, mut names) = ([None; STACK], [None; STACK]);
+        let (mut group_of, mut lead) = ([0; STACK], [0; STACK]);
+        for (slot, entry) in entries.iter_mut().zip(all) {
+            *slot = Some(entry);
         }
+        let places = Places {
+            entries: &mut entries[..total],
+            names: &mut names[..total],
+            group_of: &mut group_of[..total],
+            lead: &mut lead[..total],
+        };
+        merge_grouped(builder, places, base_len, rest.len() + 1);
+    } else {
+        let mut entries: Vec<Option<Entry<'n>>> = all.map(Some).collect();
+        let (mut names, mut group_of, mut lead) =
+            (vec![None; total], vec![0; total], vec![0; total]);
+        let places = Places {
+            entries: &mut entries,
+            names: &mut names,
+            group_of: &mut group_of,
+            lead: &mut lead,
+        };
+        merge_grouped(builder, places, base_len, rest.len() + 1);
     }
-    for entries in rest.iter().filter_map(|layer| layer.entries()) {
-        for entry in entries {
-            let Some(name) = entry.key.as_str() else {
-                continue;
-            };
-            match keys.iter_mut().find(|(_, seen, _)| *seen == Some(name)) {
-                Some((_, _, values)) => values.push(entry.value),
-                None => keys.push((entry.key, Some(name), vec![entry.value])),
+}
+
+/// Groups the entries by key and merges each key's values, in the order the
+/// keys first appear.
+fn merge_grouped<'n>(
+    builder: &mut Builder,
+    places: Places<'_, 'n>,
+    base_len: usize,
+    layers: usize,
+) {
+    let Places {
+        entries,
+        names,
+        group_of,
+        lead,
+    } = places;
+    for (name, entry) in names.iter_mut().zip(entries.iter()) {
+        *name = entry.and_then(|entry| entry.key.as_str().map(str::as_bytes));
+    }
+    let groups = group_keys(names, base_len, group_of, lead);
+    // Each key's values, in layer order, collected in one vector.
+    let mut values: Vec<Node<'n>> = Vec::with_capacity(layers);
+    for (group, first) in lead.iter().take(groups).enumerate() {
+        values.clear();
+        for (entry, of) in entries.iter().zip(group_of.iter()) {
+            if let (Some(entry), true) = (entry, *of == group) {
+                values.push(entry.value);
             }
         }
-    }
-    for (key, _, values) in keys {
-        builder.graft(key);
-        merge_values(builder, &values);
+        if let Some(Some(entry)) = entries.get(*first) {
+            builder.graft(entry.key);
+            merge_values(builder, &values);
+        }
     }
 }
 
@@ -245,6 +525,150 @@ mod tests {
         assert_eq!(merged.node().start(), two.node().start());
         assert_eq!(to_json(merge_layers([]).node()), serde_json::json!({}));
         assert_eq!(to_json(empty().node()), serde_json::json!({}));
+    }
+
+    /// A table as the documented pairwise merge reads it, and a value that
+    /// replaces what was there.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Doc {
+        Table(Vec<(String, Doc)>),
+        Leaf(String),
+    }
+
+    fn doc_of(node: Node<'_>) -> Doc {
+        match node.value() {
+            Value::Map(entries) => Doc::Table(
+                entries
+                    .into_iter()
+                    .map(|entry| (entry.key.to_string(), doc_of(entry.value)))
+                    .collect(),
+            ),
+            _ => Doc::Leaf(to_json(node).to_string()),
+        }
+    }
+
+    /// The documented semantics, pairwise: a table merges into a table key by
+    /// key (new keys after the others, a replaced key keeps its place);
+    /// anything else replaces what was there.
+    fn merge(a: Doc, b: Doc) -> Doc {
+        match (a, b) {
+            (Doc::Table(mut x), Doc::Table(y)) => {
+                for (key, value) in y {
+                    match x.iter().position(|(seen, _)| *seen == key) {
+                        Some(at) => {
+                            let old = std::mem::replace(&mut x[at].1, Doc::Leaf(String::new()));
+                            x[at].1 = merge(old, value);
+                        }
+                        None => x.push((key, value)),
+                    }
+                }
+                Doc::Table(x)
+            }
+            (_, b) => b,
+        }
+    }
+
+    /// The layers folded left from the empty table (`merge_all`).
+    fn merge_all(layers: &[Doc]) -> Doc {
+        layers.iter().cloned().fold(Doc::Table(Vec::new()), merge)
+    }
+
+    /// A small configuration: scalars, arrays and tables of them, in a random
+    /// order from a few names, so that layers overlap.
+    fn document(dice: &mut u64) -> String {
+        let mut next = |below: u64| {
+            *dice ^= *dice << 13;
+            *dice ^= *dice >> 7;
+            *dice ^= *dice << 17;
+            *dice % below
+        };
+        let mut names = ["a", "b", "c", "d"];
+        for i in (1..names.len()).rev() {
+            names.swap(i, usize::try_from(next(i as u64 + 1)).unwrap());
+        }
+        let keep = usize::try_from(next(5)).unwrap();
+        let value = |n: u64| match n % 3 {
+            0 => format!("{n}"),
+            1 => format!("[{n}, 1]"),
+            _ => format!("\"s{n}\""),
+        };
+        let mut scalars = String::new();
+        let mut tables = String::new();
+        for name in &names[..keep] {
+            if next(2) == 0 {
+                scalars.push_str(&format!("{name} = {}\n", value(next(9))));
+                continue;
+            }
+            tables.push_str(&format!("[{name}]\n"));
+            let mut subs = String::new();
+            for sub in ["x", "y", "z"]
+                .iter()
+                .take(usize::try_from(next(4)).unwrap())
+            {
+                if next(2) == 0 {
+                    tables.push_str(&format!("{sub} = {}\n", value(next(9))));
+                } else {
+                    subs.push_str(&format!("[{name}.{sub}]\np = {}\nq = 1\n", value(next(9))));
+                }
+            }
+            tables.push_str(&subs);
+        }
+        scalars + &tables
+    }
+
+    /// The one-pass merge is the documented pairwise merge folded left over
+    /// the layers, key order included (#2626: `group_keys` and `run_start`,
+    /// proved, are its decisions; this holds the whole against the spec).
+    #[test]
+    fn the_one_pass_merge_is_the_pairwise_merge_folded_left() {
+        let mut dice = 0x2545_f491_4f6c_dd1d_u64;
+        for round in 0..400 {
+            let texts: Vec<String> = (0..=round % 4).map(|_| document(&mut dice)).collect();
+            let parsed: Vec<_> = texts.iter().map(|text| parse(text).unwrap()).collect();
+            let merged = merge_layers(parsed.iter().map(NodeRef::node));
+            let layers: Vec<Doc> = parsed.iter().map(|tree| doc_of(tree.node())).collect();
+            assert_eq!(doc_of(merged.node()), merge_all(&layers), "{texts:#?}");
+        }
+        // A layer that is not a table starts again, and the tables after it merge onto it.
+        let one = parse("a = 1\n[t]\nx = 1\n").unwrap();
+        let two = parse("[t]\ny = 2\n[u]\nz = 3\n").unwrap();
+        let scalar = one.node().get("a").unwrap();
+        let merged = merge_layers([one.node(), scalar, two.node()]);
+        assert_eq!(
+            doc_of(merged.node()),
+            merge_all(&[doc_of(one.node()), doc_of(scalar), doc_of(two.node())])
+        );
+    }
+
+    /// `group_keys` on entries that repeat a name, have none, and open in the base.
+    #[test]
+    fn keys_are_grouped_in_first_appearance_order() {
+        let names: [Option<&[u8]>; 7] = [
+            Some(b"a"),
+            Some(b"b"),
+            Some(b"a"),
+            None,
+            Some(b"b"),
+            Some(b"c"),
+            Some(b"a"),
+        ];
+        // Two base entries (`a`, `b`), then entries of later layers.
+        let grouped = |base_len: usize| {
+            let (mut group_of, mut lead) = ([0; 7], [0; 7]);
+            let count = group_keys(&names, base_len, &mut group_of, &mut lead);
+            (group_of, lead[..count].to_vec())
+        };
+        let (group_of, lead) = grouped(2);
+        assert_eq!(group_of, [0, 1, 0, SKIP, 1, 2, 0]);
+        assert_eq!(lead, [0, 1, 5]);
+        // Base entries are one key each, even when they repeat a name.
+        let (group_of, lead) = grouped(3);
+        assert_eq!(group_of, [0, 1, 2, SKIP, 1, 3, 0]);
+        assert_eq!(lead, [0, 1, 2, 5]);
+        assert_eq!(run_start(&[true, false, true, true]), Some(2));
+        assert_eq!(run_start(&[true, true]), Some(0));
+        assert_eq!(run_start(&[true, false]), None);
+        assert_eq!(run_start(&[]), Some(0));
     }
 
     #[test]
