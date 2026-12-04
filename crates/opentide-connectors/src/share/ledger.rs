@@ -21,8 +21,9 @@ pub fn path(workspace: &Path) -> PathBuf {
 enum Line {
     /// A JSON object.
     Record(Object),
-    /// Anything else, kept as written.
-    Opaque(String),
+    /// Anything else, kept as written: byte for byte, so a line that is not
+    /// UTF-8 is not rewritten.
+    Opaque(Vec<u8>),
 }
 
 /// The ledger in memory; [`Ledger::save`] rewrites the file.
@@ -83,15 +84,15 @@ impl Ledger {
         let Ok(bytes) = std::fs::read(path) else {
             return ledger;
         };
-        let text = String::from_utf8_lossy(&bytes);
         let mut entries = Vec::new();
-        for line in text.lines() {
-            if line.trim().is_empty() {
+        for line in bytes.split(|&byte| byte == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if std::str::from_utf8(line).is_ok_and(|text| text.trim().is_empty()) {
                 continue;
             }
-            entries.push(match serde_json::from_str::<Json>(line) {
+            entries.push(match serde_json::from_slice::<Json>(line) {
                 Ok(Json::Object(record)) => Line::Record(record),
-                _ => Line::Opaque(line.to_owned()),
+                _ => Line::Opaque(line.to_vec()),
             });
         }
         ledger.entries = collapse(entries);
@@ -165,22 +166,17 @@ impl Ledger {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut payload = String::new();
+        let mut payload: Vec<u8> = Vec::new();
         for entry in &self.entries {
             match entry {
-                Line::Opaque(line) => {
-                    payload.push_str(line);
-                    if !line.ends_with('\n') {
-                        payload.push('\n');
-                    }
-                }
+                Line::Opaque(line) => payload.extend_from_slice(line),
                 Line::Record(record) => {
-                    payload.push_str(&Json::Object(record.clone()).to_compact());
-                    payload.push('\n');
+                    payload.extend_from_slice(Json::Object(record.clone()).to_compact().as_bytes());
                 }
             }
+            payload.push(b'\n');
         }
-        opentide_workspace::fs::write_atomically(&self.path, payload.as_bytes())
+        opentide_workspace::fs::write_atomically(&self.path, &payload)
     }
 }
 
@@ -233,6 +229,28 @@ mod tests {
         assert_eq!(Ledger::load(&file).records().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(Ledger::load(&file).records().is_empty());
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_kept_byte_for_byte() {
+        // #2664: the ledger read its lines lossily, so saving rewrote
+        // `\xff` as U+FFFD.
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let old: &[u8] = b"caf\xe9 \xff\xfe\n\
+            {\"object_uuid\":\"a\",\"integration\":\"misp\",\"target\":\"t\",\"note\":\"\xff\"}\n";
+        std::fs::write(&file, old).unwrap();
+        let mut ledger = Ledger::load(&file);
+        ledger.put(record("b", "synced"));
+        ledger.save().unwrap();
+        let saved = std::fs::read(&file).unwrap();
+        assert!(
+            saved.starts_with(old),
+            "{:?}",
+            String::from_utf8_lossy(&saved)
+        );
+        assert!(Ledger::load(&file).get("b", "misp", "t").is_some());
     }
 
     #[test]

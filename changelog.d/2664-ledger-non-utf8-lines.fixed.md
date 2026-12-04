@@ -1,0 +1,1 @@
+- **A sharing ledger line that is not UTF-8 is no longer rewritten** ([#2664](https://github.com/opentidehq/opentide/issues/2664)). The ledger (`.opentide/states/sharing.jsonl`) read its lines as lossy text, so saving it replaced every invalid byte of a line it keeps as written with U+FFFD; such a line is now read and written back byte for byte.
