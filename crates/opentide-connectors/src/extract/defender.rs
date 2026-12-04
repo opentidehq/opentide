@@ -22,39 +22,14 @@ fn defender_namespace() -> uuid::Uuid {
     )
 }
 
-/// A positive whole number without a leading zero, as written.
-fn count(text: &str) -> Option<u64> {
-    (!text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
-}
-
 /// Graph's ISO 8601 schedule duration as the block writes it
 /// (microsoft-defender-1.0, `schedule`): a zero duration is `NRT`, `PT<n>H`
 /// is `<n>H`, `P<n>D` is `<n>D`, and whole hours in minutes are hours.
-/// `None` for a duration the block cannot write.
+/// `None` for a duration the block cannot write. The proved kernel
+/// (`opentide_core::duration::short_duration`, #2607): total on any text,
+/// and what it writes reads back as the same length of time.
 fn short_duration(iso: &str) -> Option<String> {
-    let zero = |text: &str| !text.is_empty() && text.bytes().all(|b| b == b'0');
-    if let Some(time) = iso.strip_prefix("PT") {
-        // `None` when the last character is not one byte, so not a unit
-        // (#1926).
-        let (number, unit) = time.split_at_checked(time.len().checked_sub(1)?)?;
-        if zero(number) && matches!(unit, "S" | "M" | "H") {
-            return Some("NRT".to_owned());
-        }
-        return match unit {
-            "H" => count(number).map(|hours| format!("{hours}H")),
-            "M" => count(number)
-                .filter(|minutes| minutes % 60 == 0)
-                .map(|minutes| format!("{}H", minutes / 60)),
-            _ => None,
-        };
-    }
-    let days = iso.strip_prefix('P')?.strip_suffix('D')?;
-    if zero(days) {
-        return Some("NRT".to_owned());
-    }
-    count(days).map(|days| format!("{days}D"))
+    opentide_core::duration::short_duration(iso)
 }
 
 /// A list of strings.

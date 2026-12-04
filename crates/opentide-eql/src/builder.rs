@@ -7,9 +7,7 @@ use crate::ast;
 use crate::check::range;
 use crate::nav::{first_child_span, span, text};
 use crate::syntax::SyntaxNode;
-use crate::{
-    Catalog, KEYWORD_WORDS, MAX_RUNS, MAX_SAMPLE_QUERIES, MAX_SEQUENCE_QUERIES, MAXSPAN_UNITS,
-};
+use crate::{Catalog, KEYWORD_WORDS, MAX_RUNS, MAX_SAMPLE_QUERIES, MAX_SEQUENCE_QUERIES};
 use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
 
@@ -457,14 +455,16 @@ fn check_maxspan(unit: &ast::TimeUnit, source: &str, out: &mut Vec<Diagnostic>) 
     let value = unit.value().map_or("", |v| text(v.syntax(), source));
     let suffix = unit.unit().map(|u| text(u.syntax(), source));
     let at = range(source, span(unit.syntax()));
-    match value.parse::<u64>() {
-        Ok(0) => out.push(Diagnostic::error(
+    // The proved reader (`opentide_core::duration`, #2607): what
+    // `maxspan_millis` accepts is exactly what reports nothing here.
+    match opentide_core::duration::decimal_u64(value) {
+        Some(0) => out.push(Diagnostic::error(
             codes::EQL_MAXSPAN_UNIT,
             "a positive `maxspan` value is required; found [0]",
             at,
         )),
-        Ok(_) => {}
-        Err(_) => out.push(Diagnostic::error(
+        Some(_) => {}
+        None => out.push(Diagnostic::error(
             codes::EQL_MAXSPAN_UNIT,
             format!("decimal time interval [{value}] is not supported; use a positive integer"),
             at,
@@ -479,7 +479,7 @@ fn check_maxspan(unit: &ast::TimeUnit, source: &str, out: &mut Vec<Diagnostic>) 
             )
             .with_suggestion(format!("{value}s")),
         ),
-        Some(u) if !MAXSPAN_UNITS.iter().any(|(name, _)| *name == u) => {
+        Some(u) if opentide_core::duration::maxspan_factor(u).is_none() => {
             out.push(Diagnostic::error(
                 codes::EQL_MAXSPAN_UNIT,
                 format!("unrecognized time unit [{u}] in `maxspan`; use one of ms, s, m, h, d"),

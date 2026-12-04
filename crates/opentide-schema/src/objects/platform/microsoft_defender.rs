@@ -631,24 +631,13 @@ impl Duration {
     /// Reads `NRT`, `<n>H` or `<n>D`, `n` a positive integer without a
     /// leading zero; `None` for anything else (`0H`, `01H`, `1h`, `PT1H`).
     pub fn parse(text: &str) -> Option<Self> {
-        if text == "NRT" {
-            return Some(Self::NearRealTime);
-        }
-        // `None` when the last character is not one byte, so not a unit
-        // (#1926).
-        let (count, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
-        if count.is_empty()
-            || count.starts_with('0')
-            || !count.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        let count: u64 = count.parse().ok()?;
-        match unit {
-            "H" => Some(Self::Hours(count)),
-            "D" => Some(Self::Days(count)),
-            _ => None,
-        }
+        // The proved reader (`opentide_core::duration::read_schedule`,
+        // #2607), which reads back what the Defender import writes.
+        Some(match opentide_core::duration::read_schedule(text)? {
+            opentide_core::duration::Schedule::NearRealTime => Self::NearRealTime,
+            opentide_core::duration::Schedule::Hours(hours) => Self::Hours(hours),
+            opentide_core::duration::Schedule::Days(days) => Self::Days(days),
+        })
     }
 
     /// The duration in hours (`1D` is `24`), `0` for `NRT`; `None` past
