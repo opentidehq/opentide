@@ -416,6 +416,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`missing_field`](#missing_field) | A configuration file is missing a required key, once it is merged with the bundled file and the parent instance. |
 | [`missing_organisation`](#missing_organisation) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
 | [`missing_uuid`](#missing_uuid) | An object file has no UUID, so it cannot be indexed. |
+| [`modifier_invalid`](#modifier_invalid) | A platform file's `[[modifiers]]` entry cannot apply as written. The message says which part and why. |
+| [`modifier_invalid_block`](#modifier_invalid_block) | A rule's block is invalid as a tenant receives it: a `[[modifiers]]` entry of the platform's file changes it into a block its model refuses, though the rule as written and the modifier on its own are both valid. The message ends with the tenants and the modifiers. |
+| [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
 | [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
 | [`needs_human_decision`](#needs_human_decision) | `migrate vocab-scope` left values that only a person can place. |
@@ -7708,6 +7711,109 @@ metadata:
 ### How to fix
 
 Add `metadata.uuid` with a fresh UUID v4 from any UUID v4 generator (`uuidgen`; PowerShell `[guid]::NewGuid()`). Never reuse the UUID of another object: references and deployment state follow it.
+
+## modifier_invalid
+
+A platform file's `[[modifiers]]` entry cannot apply as written. The message says which part and why.
+
+Severity: error. Reported by `opentide validate` (check `configuration`) and the language server. `opentide deploy`, its dry run and `validate query --live` refuse to run on an enabled platform whose file has one, so no modifier is ever applied in part, and none is ever silently skipped.
+
+A modifier is refused when:
+
+- **A field is not in the platform's block.** Every key under `set`, `fill`, `prefix`, `suffix` and `unset` is a field of the rule's block for that platform, nested as the block nests it. The message lists the fields at that level.
+- **A value has the wrong type,** or is not one of a field's closed set of values.
+- **A `prefix` or `suffix` targets a field that is not free text,** or its value is not a string.
+- **An `unset` entry is not `<field> = true`,** or it names a field the block requires.
+- **It edits `status`, `enabled`, `flags`, `tenants` or `schema`.** A modifier is chosen by these fields, and they decide where and whether the rule is sent.
+- **Two of its edits reach one field,** for example `set` and `prefix` on `query`, or `scheduling` and `scheduling.frequency`.
+- **Its operation tables are missing or empty.** A modifier with none, or with an empty table, changes nothing.
+- **Its `conditions` are wrong:**
+  - they are missing, or set nothing;
+  - a list is empty;
+  - `default` is not `true` alone;
+  - a `status` is not a `deployment.toml` status;
+  - a `tenants` entry is not one of the file's `[[tenants]]`.
+
+### Example
+
+```toml
+[[modifiers]]
+conditions = { status = ["STAGNG"] }      # no such status
+[modifiers.prefix]
+alert.title = "Staging "                  # CrowdStrike's block has no `alert`
+```
+
+### How to fix
+
+Follow the message: name a field of the block (`details.description` on CrowdStrike), use the field's type, give each field one edit, and name statuses and tenants that exist. The block's fields are listed in the platform's page of the docs and completed by the language server.
+
+## modifier_invalid_block
+
+A rule's block is invalid as a tenant receives it: a `[[modifiers]]` entry of the platform's file changes it into a block its model refuses, though the rule as written and the modifier on its own are both valid. The message ends with the tenants and the modifiers.
+
+Severity: error. Reported by `opentide validate` (check `schema`) and the language server, on the field the model refuses. `opentide validate` reads each rule's block as each tenant of an enabled platform receives it (a `manual` tenant only when the block names it), so the error is found before `opentide deploy` sends the block.
+
+What a modifier writes is checked against its field when the configuration loads ([`modifier_invalid`](#modifier_invalid)). This code is what only the rule and the modifier make together: a value that contradicts another field of the rule, a `prefix` or `suffix` that makes a value too long or malformed, or an `unset` the rest of the block needs.
+
+### Example
+
+```toml
+# .opentide/configurations/platforms/sentinel.toml
+[[modifiers]]
+name = "slow lab"
+[modifiers.conditions]
+tenants = ["lab"]
+[modifiers.set]
+scheduling.frequency = "2h"   # the rule's lookback is 1h
+```
+
+### How to fix
+
+Change the rule or the modifier so the block is valid on that tenant: here, set the lookback in the same modifier (`scheduling.lookback = "2h"`), or narrow its `conditions` to the rules it suits.
+
+## modifier_legacy_syntax
+
+A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied.
+
+Severity: error. Reported by `opentide validate` (check `configuration`) and the language server. `opentide deploy`, its dry run and `validate query --live` refuse to run on an enabled platform whose file has one.
+
+`modifications` mixed the operation into the value: `"prefix::Staging "`, or `"NONE"` to remove a field. So a value that held `::`, like an ES|QL cast `x::long` or an IPv6 address, was read as an operation, and the word `NONE` could not be written. Each operation is now a table of its own.
+
+### Example
+
+```toml
+[[modifiers]]
+conditions = { status = ["STAGING"] }
+[modifiers.modifications]
+alert.severity = "Informational"
+alert.title = "prefix::Staging "
+template = "NONE"
+```
+
+### How to fix
+
+Move each value to the table of its operation. Write the value as it should be sent, with no `prefix::`, `suffix::` or `NONE`:
+
+```toml
+[[modifiers]]
+conditions = { status = ["STAGING"] }
+[modifiers.set]
+alert.severity = "Informational"
+[modifiers.prefix]
+alert.title = "Staging "
+[modifiers.unset]
+template = true
+```
+
+| Was | Now |
+|---|---|
+| `key = "value"` | `[modifiers.set]` `key = "value"` |
+| `key = "prefix::text"` | `[modifiers.prefix]` `key = "text"` |
+| `key = "suffix::text"` | `[modifiers.suffix]` `key = "text"` |
+| `key = "NONE"` or `"NULL"` | `[modifiers.unset]` `key = true` |
+| Splunk `"dispatch.latest_time" = "now"` | `[modifiers.set]` `advanced."dispatch.latest_time" = "now"` |
+| Splunk `allowed_actions = ["notable"]`, `false` | `[modifiers.set]` `actions.allowed = ["notable"]`, `[]` |
+| A `default = true` modifier's values on Splunk | `[modifiers.fill]`, which sets a field only where the rule leaves it unset |
 
 ## name_invalid
 

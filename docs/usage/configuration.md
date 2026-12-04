@@ -216,6 +216,77 @@ name = "Primary"
 strategies = ["RELEASE"]
 ```
 
+## Modifiers
+
+A platform file's `[[modifiers]]` change a rule's block for the tenants a deploy sends it to, without editing the rule: a lower severity in staging, a title prefix on a test tenant, no Splunk actions for a noisy rule. Each modifier has a guard, `conditions`, and one or more tables of edits.
+
+```toml
+# .opentide/configurations/platforms/sentinel.toml
+[[modifiers]]
+name = "Staging"
+description = "Staging rules raise informational alerts, marked in their title"
+[modifiers.conditions]
+status = ["STAGING"]
+[modifiers.set]
+alert.severity = "Informational"
+[modifiers.prefix]
+alert.title = "[Staging] "
+```
+
+**Conditions.** `status` (the rule's status), `tenants` (the tenant's name) and `flags` (one of the rule's block `flags`) are lists, and a modifier applies when every condition it gives holds. `default = true`, alone, applies the modifier to every rule on every tenant. A status or tenant the configuration does not define, an empty list, `default` beside another condition, and a modifier with no `conditions` are errors.
+
+**Edits.** Each table's keys are paths into the platform's block, written as TOML nests them: `alert.title` is the `title` of the block's `alert`.
+
+| Table | What it does |
+|-------|--------------|
+| `set` | Writes the value. |
+| `fill` | Writes the value only where the block has none: the field is absent or `null`. An empty string is a value. |
+| `prefix`, `suffix` | Adds text before or after a free-text field; an unset field reads as empty. |
+| `unset` | Removes the field: `<field> = true`. A field the block requires cannot be unset. |
+
+A value is written as given: the text `x::long` is that text, `NONE` is the word NONE. Every path and value is checked against the block's model when the configuration loads, by `opentide validate`, `opentide deploy`, the language server, and every other command that reads it. An unknown field (the message lists the block's fields), a value of the wrong type or outside its choices, a `prefix` on a field that is not free text, two edits of one field in one modifier, an empty table, and a modifier with no edit are errors. `status`, `enabled`, `flags`, `tenants` and `schema` decide where a rule goes and cannot be edited. Modifiers apply in file order, each one's edits to what the ones before it left.
+
+A plugin platform's block has no model for opentide to read, so its paths are not checked; the guard and the operations' rules still are.
+
+### Splunk's modifiers
+
+Splunk's own settings are block fields like any other: `scheduling.timerange.latest`, `trigger.severity`. A `savedsearches.conf` key that no field sets goes under [`advanced`](./concepts/platforms.md#splunks-advanced-table), quoted, and `actions.allowed` narrows the tenant's `actions_enabled` (`[]` for none):
+
+```toml
+# .opentide/configurations/platforms/splunk.toml
+[[modifiers]]
+name = "Defaults"
+[modifiers.conditions]
+default = true
+[modifiers.fill]
+scheduling.expires = "2h"
+advanced."request.ui_dispatch_app" = "SplunkEnterpriseSecuritySuite"
+
+[[modifiers]]
+name = "Development"
+[modifiers.conditions]
+status = ["DEVELOPMENT"]
+[modifiers.set]
+actions.allowed = []
+trigger.severity = 1
+```
+
+### The `modifications` table (removed)
+
+Through 1.2.0 a modifier held one `modifications` table of dotted keys, with `prefix::` and `suffix::` markers in the value. It is refused with [`modifier_legacy_syntax`](../cli/diagnostics.md#modifier_legacy_syntax), which names the rewrite; nothing deploys until the file is rewritten:
+
+| Before | Now |
+|--------|-----|
+| `[modifiers.modifications]` `alert.severity = "Low"` | `[modifiers.set]` `alert.severity = "Low"` |
+| `alert.title = "prefix::[Staging] "` | `[modifiers.prefix]` `alert.title = "[Staging] "` |
+| `name = "suffix:: (test)"` | `[modifiers.suffix]` `name = " (test)"` |
+| `field = "NONE"`, or a `null` | `[modifiers.unset]` `field = true` |
+| Splunk: `"alert.expires" = "7d"` | `[modifiers.set]` `advanced."alert.expires" = "7d"`, or the field that sets the key: `scheduling.expires = "7d"` |
+| Splunk: a `default = true` modifier, which filled the keys the rule left unset | `[modifiers.fill]` on the same paths |
+| Splunk: `allowed_actions = ["notable"]`, or `false` | `[modifiers.set]` `actions.allowed = ["notable"]`, or `[]` |
+
+Any other mistake in a modifier is reported as [`modifier_invalid`](../cli/diagnostics.md#modifier_invalid).
+
 ## Bulk changes
 
 `[deployment]` holds what a deploy does on its own. Today that is one key, `max_changed_rules`: the most rules one deploy may create, update, disable or delete on one tenant. A deploy over it stops before it sends anything, so a migration or reformat that changes every rule file does not reach a tenant unnoticed. The default is 50, and `0` turns the guard off.

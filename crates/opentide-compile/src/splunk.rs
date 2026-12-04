@@ -264,14 +264,6 @@ pub fn enterprise_security(tenant: &Tenant) -> Result<bool, CompileError> {
         .map_err(|error| invalid(&error.to_string()))
 }
 
-/// A value the block sets: not `null` and not an empty string, list or
-/// mapping.
-fn filled<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j Json> {
-    value
-        .and_then(|value| value.get(key))
-        .filter(|value| value.is_filled())
-}
-
 /// A switch as Splunk's `1` or `0`.
 fn flag(on: bool) -> Json {
     Json::Int(i64::from(on))
@@ -620,75 +612,6 @@ fn saved_search_value(value: Option<&SavedSearchValue>) -> String {
     }
 }
 
-/// Applies the platform's `[[modifiers]]`: a
-/// default modifier fills gaps, any other overrides; `allowed_actions`
-/// narrows the actions. The actions left allowed.
-fn apply_modifiers(
-    modifiers: &[Json],
-    config: &mut Object,
-    status: &str,
-    tenant: &str,
-    flags: &[String],
-    actions: &[String],
-) -> Vec<String> {
-    let mut allowed: Vec<String> = actions.to_vec();
-    let mut defaults = Object::new();
-    let mut overrides = Object::new();
-    for modifier in modifiers {
-        let conditions = modifier.get("conditions");
-        let default = matches!(
-            conditions.and_then(|conditions| conditions.get("default")),
-            Some(Json::Bool(true))
-        );
-        let mut matched = default;
-        if let Some(statuses) = filled(conditions, "status")
-            && deploy::texts(Some(statuses))
-                .iter()
-                .any(|name| name == status)
-        {
-            matched = true;
-        }
-        if let Some(tenants) = filled(conditions, "tenants") {
-            matched = deploy::texts(Some(tenants))
-                .iter()
-                .any(|name| name == tenant);
-        }
-        if let Some(wanted) = filled(conditions, "flags") {
-            let wanted = deploy::texts(Some(wanted));
-            matched = flags.iter().any(|flag| wanted.contains(flag));
-        }
-        if !matched {
-            continue;
-        }
-        if let Some(Json::Object(modifications)) = modifier.get("modifications") {
-            let target = if default {
-                &mut defaults
-            } else {
-                &mut overrides
-            };
-            for (key, value) in modifications {
-                target.insert(key.clone(), value.clone());
-            }
-        }
-    }
-    for attributes in [&mut defaults, &mut overrides] {
-        if let Some(value) = attributes.shift_remove("allowed_actions") {
-            match value {
-                Json::Bool(false) | Json::Null => allowed = Vec::new(),
-                Json::Array(_) => allowed = deploy::texts(Some(&value)),
-                _ => {}
-            }
-        }
-    }
-    for (key, value) in defaults {
-        config.entry(key).or_insert(value);
-    }
-    for (key, value) in overrides {
-        config.insert(key, value);
-    }
-    allowed
-}
-
 /// The actions the saved search runs.
 fn actions_config(
     config: &mut Object,
@@ -783,16 +706,13 @@ pub fn compile(
     if correlation {
         name.push_str(" - Rule");
     }
-    let modifiers: Vec<Json> = cx.config.modifiers(PLATFORM).to_vec();
-    let flags = block.flags.clone().unwrap_or_default();
-    let allowed = apply_modifiers(
-        &modifiers,
-        &mut config,
-        &status,
-        deploy::tenant_name(tenant),
-        &flags,
-        &settings.actions,
-    );
+    // The block's `actions.allowed`, which a `[[modifiers]]` entry may have
+    // set for this tenant, narrows the tenant's actions.
+    let allowed: Vec<String> = block
+        .actions
+        .as_ref()
+        .and_then(|actions| actions.allowed.clone())
+        .unwrap_or_else(|| settings.actions.clone());
     let actions = actions_config(&mut config, &settings, &name, rule, &allowed);
     if deploy::strategy(cx, DISPLAY, &status)? == StatusStrategy::Deletion {
         return Ok(Vec::new());
@@ -1066,36 +986,6 @@ mod tests {
         assert_eq!(timerange_mode(None), "random");
         assert_eq!(timerange_mode(Some(&Json::Str("custom".into()))), "custom");
         assert_eq!(timerange_mode(Some(&Json::Str("hourly".into()))), "current");
-    }
-
-    #[test]
-    fn modifiers_fill_gaps_override_and_narrow_actions() {
-        let modifiers: Vec<Json> = serde_json::from_str(
-            r#"[{"conditions":{"default":true},"modifications":{"a":"default","b":"default"}},
-                {"conditions":{"status":["STAGING"]},"modifications":{"b":"staging","allowed_actions":["notable"]}},
-                {"conditions":{"status":["STAGING"],"tenants":["other"]},"modifications":{"c":"x"}},
-                {"conditions":{"flags":["noisy"]},"modifications":{"allowed_actions":false}}]"#,
-        )
-        .unwrap();
-        let mut config = Object::new();
-        config.insert("a".into(), "rule".into());
-        let actions = vec!["notable".to_owned(), "risk".to_owned()];
-        let allowed = apply_modifiers(&modifiers, &mut config, "STAGING", "es", &[], &actions);
-        assert_eq!(allowed, ["notable"]);
-        assert_eq!(
-            Json::Object(config).to_compact(),
-            r#"{"a":"rule","b":"staging"}"#
-        );
-        let mut config = Object::new();
-        let allowed = apply_modifiers(
-            &modifiers,
-            &mut config,
-            "PRODUCTION",
-            "es",
-            &["noisy".to_owned()],
-            &actions,
-        );
-        assert!(allowed.is_empty());
     }
 
     /// A rule's `random` schedule comes from all 16 bytes of its UUID

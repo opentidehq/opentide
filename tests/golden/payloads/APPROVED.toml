@@ -56,6 +56,13 @@ reason = "A Splunk saved search is the author's SPL: opentide 0.23.0's search en
 issue = "https://github.com/opentidehq/opentide/issues/1657"
 changelog = "**A Splunk saved search is the query as written**"
 
+[[rewrite]]
+rule = "splunk_settings_unordered"
+platforms = ["splunk"]
+reason = "A Splunk saved search's settings are the form fields of a POST: their order means nothing to Splunk. The platform's [[modifiers]] edit the rule's block before it compiles (#2672), so a modifier's setting is written where the compile writes that field, or with the block's `advanced` keys, where opentide 0.23.0 appended its overrides after the computed settings. The test compares Splunk's writes and previews with every object's keys sorted; every key and value is opentide 0.23.0's."
+issue = "https://github.com/opentidehq/opentide/issues/2672"
+changelog = "**Modifiers are typed edits of the rule's block**"
+
 [[diff]]
 corpus = "payloads"
 uuid = "00000000-0000-4000-8005-000000000106"

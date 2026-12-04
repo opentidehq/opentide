@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use opentide_compile::compiler::{Compiler, Splunk, SplunkTarget};
-use opentide_compile::{CompileCode, CompileError, Owned, Rule, deploy, splunk};
+use opentide_compile::{CompileCode, CompileError, Owned, Rule, deploy, modifiers, splunk};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
 const UUID: &str = "00000000-0000-4000-8005-000000000902";
 
-/// A modifier that fills gaps, one that overrides on PRODUCTION, a tenant
+/// A modifier that fills a gap, one that overrides on PRODUCTION, a tenant
 /// with Enterprise Security and every action, and a plain one.
 const SPLUNK_TOML: &str = r#"[platform]
 enabled = true
@@ -27,16 +27,15 @@ enabled = true
 name = "defaults"
 [modifiers.conditions]
 default = true
-[modifiers.modifications]
-"alert.track" = "default"
-"dispatch.latest_time" = "now"
+[modifiers.fill]
+advanced."alert.track" = "default"
 
 [[modifiers]]
 name = "production"
 [modifiers.conditions]
 status = ["PRODUCTION"]
-[modifiers.modifications]
-"alert.digest_mode" = "modifier"
+[modifiers.set]
+advanced."alert.digest_mode" = "modifier"
 
 [[tenants]]
 name = "es"
@@ -105,6 +104,13 @@ fn compile(block: &str, tenant: usize) -> Result<String, CompileError> {
         random: (7, 7),
         now: (4, 3),
     });
+    // The rule as a deploy to the tenant sends it: its modifiers applied.
+    let rule = modifiers::rule_for_tenant(
+        modifiers::of_platform(cx.config, &PlatformKey::new(splunk::PLATFORM)),
+        &PlatformKey::new(splunk::PLATFORM),
+        &rule,
+        &tenant.name,
+    )?;
     let writes = Splunk::compile(
         &cx,
         &rule,

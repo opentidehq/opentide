@@ -39,7 +39,7 @@ anything_else = { nested = [1, 2] }
 [[platforms.splunk.modifiers]]
 name = "tag"
 conditions = { default = true }
-modifications = { "alert.severity" = "5" }
+set = { advanced = { "alert.severity" = "5" } }
 
 [platforms.elastic.platform]
 enabled = false
@@ -72,7 +72,7 @@ fn a_configuration_is_read_once_into_its_typed_parts() {
         Some("https://splunk.example:8089")
     );
     assert!(tenant.setup_value("anything_else").is_some());
-    assert_eq!(config.modifiers("splunk").len(), 1);
+    assert_eq!(config.modifiers("splunk").as_slice().len(), 1);
     assert!(config.modifiers("elastic").is_empty());
     assert!(config.tenants("elastic").is_empty());
 }
@@ -206,6 +206,49 @@ fn a_key_of_the_wrong_type_is_refused_with_its_file_and_key() {
     ] {
         assert_eq!(refused(text), (file.to_owned(), key.to_owned()), "{text}");
     }
+}
+
+/// A platform file's `[[modifiers]]` are read and checked when the
+/// configuration loads: an enabled platform with a modifier that cannot
+/// apply, or one in the old `modifications` syntax, does not load, under the
+/// modifier's own code; a disabled one is left out.
+#[test]
+fn a_modifier_that_cannot_apply_stops_the_load() {
+    let enabled = "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"core\"\n";
+    let cases = [
+        (
+            "[[platforms.splunk.modifiers]]\nconditions = { default = true }\nmodifications = { query = \"prefix::x\" }\n",
+            "modifier_legacy_syntax",
+            "modifiers.0.modifications",
+        ),
+        (
+            "[[platforms.splunk.modifiers]]\nconditions = { tenants = [\"es\"] }\nset = { query = \"x\" }\n",
+            "modifier_invalid",
+            "modifiers.0.conditions.tenants.0",
+        ),
+        (
+            "[[platforms.splunk.modifiers]]\nconditions = { default = true }\nprefix = { scheduling = \"x\" }\n",
+            "modifier_invalid",
+            "modifiers.0.prefix.scheduling",
+        ),
+    ];
+    for (modifier, code, key) in cases {
+        let error = load(&format!("{enabled}{modifier}")).unwrap_err();
+        assert_eq!(
+            (error.code(), error.key.as_str()),
+            (code, key),
+            "{modifier}"
+        );
+        assert_eq!(error.file, "platforms/splunk.toml");
+        let disabled = load(&format!(
+            "[platforms.splunk.platform]\nenabled = false\n{modifier}"
+        ))
+        .unwrap();
+        assert!(disabled.platform("splunk").is_none());
+    }
+    let error = load("[[deployment.statuses]]\nname = \"STAGING\"\nstrategy = \"PREVIEW\"\n[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.modifiers]]\nconditions = { status = [\"STAGNG\"] }\nset = { query = \"x\" }\n")
+        .unwrap_err();
+    assert_eq!(error.key, "modifiers.0.conditions.status.0");
 }
 
 #[test]

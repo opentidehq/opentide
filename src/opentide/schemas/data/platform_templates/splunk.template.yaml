@@ -69,4 +69,6 @@
         #search_string: false
         #trigger_condition: false
         #trigger_time: false
+    #allowed:
+      #- 
   #correlation_search: false

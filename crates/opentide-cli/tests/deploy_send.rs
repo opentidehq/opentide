@@ -2901,8 +2901,8 @@ fn a_sentinel_deploy_sends_the_body_its_dry_run_shows() {
             "\n[[tenants]]\nname = \"{second}\"\nstrategies = [\"PREVIEW\", \
              \"RELEASE\"]\n[tenants.setup]\n{SENTINEL_SETUP}\n[[modifiers]]\nname = \"soc \
              every two hours\"\n[modifiers.conditions]\ntenants = [\"soc\"]\n\
-             [modifiers.modifications]\n\"scheduling.frequency\" = \"PT2H\"\n\
-             \"scheduling.lookback\" = \"PT2H\"\n"
+             [modifiers.set]\nscheduling.frequency = \"PT2H\"\n\
+             scheduling.lookback = \"PT2H\"\n"
         ));
         std::fs::write(&config, toml).unwrap();
         let shown = dry_run_requests(ws.path(), "sentinel");
@@ -3152,7 +3152,7 @@ fn a_datadog_deploy_sends_the_body_its_dry_run_shows() {
 /// `lab`'s `[[modifiers]]` for [`a_sysdig_deploy_sends_the_body_its_dry_run_shows`]:
 /// one on each of `macros`, `lists` and `exceptions`, in non-ASCII text.
 const SYSDIG_MODIFIERS: &str = "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = \
-     [\"lab\"]\n[modifiers.modifications]\nmacros = [{ name = \"m\", condition = \
+     [\"lab\"]\n[modifiers.set]\nmacros = [{ name = \"m\", condition = \
      \"proc.exe = \\\"/ü/😀\\\"\" }]\nlists = [{ name = \"l\", items = [\"é😀\", \"ünï\"] }]\n\
      exceptions = [{ name = \"e\", fields = \"proc.name\", values = [\"ß😀\"] }]\n";
 
@@ -3528,8 +3528,8 @@ fn an_elastic_deploy_sends_the_body_its_dry_run_shows() {
     let setup = format!(
         "url = \"{0}\"\nelasticsearch_url = \"{0}\"\napi_key = \"$ELASTIC_API_KEY\"\ntags = \
          [\"équipe 😀\"]\nindex = [\"soc-*\"]\n\n[[modifiers]]\nname = \"lab hourly\"\n\
-         [modifiers.conditions]\ntenants = [\"lab\"]\n[modifiers.modifications]\n\
-         \"scheduling.interval\" = \"1h\"\n",
+         [modifiers.conditions]\ntenants = [\"lab\"]\n[modifiers.set]\n\
+         scheduling.interval = \"1h\"\n",
         server.uri()
     );
     let ws = workspace("elastic", "lab", &setup, &[("a.yaml", text)]);

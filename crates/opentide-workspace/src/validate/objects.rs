@@ -53,6 +53,9 @@ pub struct Graph<'a> {
     pub platform_files: HashMap<String, String>,
     /// The configuration's Graylog tenants, which the Graylog advisories read.
     pub graylog_tenants: Vec<opentide_schema::objects::platform::graylog::ConfiguredTenant>,
+    /// The enabled platforms' `[[modifiers]]`, which a rule's blocks are
+    /// checked under as each tenant receives them ([`super::modified`]).
+    pub modifiers: Vec<super::modified::PlatformModifiers>,
     /// What each vocabulary selector accepts, resolved once per run
     /// ([`Graph::resolve`]): every object's fields ask the same few.
     resolved: std::sync::Mutex<HashMap<Selector, std::sync::Arc<Resolved>>>,
@@ -98,6 +101,7 @@ impl<'a> Graph<'a> {
             misspelled_enabled: HashMap::new(),
             platform_files: HashMap::new(),
             graylog_tenants: Vec::new(),
+            modifiers: Vec::new(),
             resolved: std::sync::Mutex::default(),
         }
     }
@@ -544,6 +548,11 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
         found
             .warnings
             .extend(deprecated_warnings(subject, root, schema));
+    }
+    if subject.family == "rule" {
+        found
+            .issues
+            .extend(super::modified::issues(subject, root, &graph.modifiers));
     }
     if subject.family == "rule"
         && let Some(enabled) = &graph.enabled

@@ -149,7 +149,13 @@ impl Inputs {
 
 /// What a deploy sends for `rule` on `platform` to the tenant named
 /// `tenant`: the body (Sentinel, Elastic, Sysdig) or the writes, in order
-/// (the deployers).
+/// (the deployers), the platform's `[[modifiers]]` for that tenant applied
+/// ([`sent_to`]).
+///
+/// # Errors
+///
+/// The rule does not compile for the tenant, or a modifier cannot apply to
+/// it.
 pub fn compile_tenant(
     cx: &Context<'_>,
     platform: PlatformId,
@@ -157,13 +163,14 @@ pub fn compile_tenant(
     tenant: &str,
     inputs: &Inputs,
 ) -> Result<Json, CompileError> {
+    let sent = sent_to(cx, platform, rule, tenant)?;
     let known = deploy::tenant(cx, &platform.into(), tenant);
     let view = TenantView {
         name: tenant,
         table: known,
         inputs,
     };
-    compiler::request(cx, platform, rule, Some(view))
+    compiler::request(cx, platform, &sent, Some(view))
 }
 
 /// The writes a deploy sends for `rule` on one of the [`deployers`] to the
@@ -314,7 +321,10 @@ fn requests_preview(
     for (name, table) in reached {
         let inputs = Inputs::dry_run(known(name));
         let (placeholders, variables) = with_placeholders(table);
-        let sent = sent_to(cx, platform, rule, name);
+        let sent = match sent_to(cx, platform, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         let compiled =
             tenant_writes(cx, platform, &sent, name, &placeholders, &inputs).or_else(|error| {
                 // A setting the deploy reads as it is in the table (Splunk's
@@ -580,7 +590,17 @@ pub fn preview_planned(
 /// platform's `[[modifiers]]` for that tenant applied
 /// ([`crate::modifiers::rule_for_tenant`]), as the deploy's batches hold it.
 /// Every entry a dry run compiles for a tenant compiles this rule.
-fn sent_to(cx: &Context<'_>, platform: PlatformId, rule: &Rule, tenant: &str) -> Rule {
+///
+/// # Errors
+///
+/// A modifier that cannot apply to this rule
+/// ([`crate::modifiers::rule_for_tenant`]).
+fn sent_to<'r>(
+    cx: &Context<'_>,
+    platform: PlatformId,
+    rule: &'r Rule,
+    tenant: &str,
+) -> Result<std::borrow::Cow<'r, Rule>, CompileError> {
     let key = PlatformKey::from(platform);
     crate::modifiers::rule_for_tenant(
         crate::modifiers::of_platform(cx.config, &key),
@@ -699,7 +719,10 @@ fn google_secops_preview(
     }
     let mut bodies = Vec::new();
     for name in reached {
-        let sent = sent_to(cx, PlatformId::GoogleSecops, rule, name);
+        let sent = match sent_to(cx, PlatformId::GoogleSecops, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::GoogleSecops, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -741,7 +764,10 @@ fn sentinel_preview(
     let mut bodies = Vec::new();
     let mut warnings = Vec::new();
     for name in reached {
-        let sent = sent_to(cx, PlatformId::Sentinel, rule, name);
+        let sent = match sent_to(cx, PlatformId::Sentinel, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Sentinel, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -845,7 +871,10 @@ fn bitdefender_preview(
     let mut bodies = Vec::new();
     for table in configured {
         let name = deploy::tenant_name(table);
-        let sent = sent_to(cx, PlatformId::Bitdefender, rule, name);
+        let sent = match sent_to(cx, PlatformId::Bitdefender, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Bitdefender, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -890,7 +919,10 @@ fn exabeam_preview(
     }
     let mut bodies = Vec::new();
     for (name, table) in reached {
-        let sent = sent_to(cx, PlatformId::Exabeam, rule, name);
+        let sent = match sent_to(cx, PlatformId::Exabeam, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Exabeam, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -942,7 +974,10 @@ fn sysdig_preview(
     let mut bodies = Vec::new();
     let mut policies = None;
     for (name, table) in reached {
-        let sent = sent_to(cx, PlatformId::Sysdig, rule, name);
+        let sent = match sent_to(cx, PlatformId::Sysdig, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Sysdig, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -1013,7 +1048,10 @@ fn datadog_preview(
     }
     let mut bodies = Vec::new();
     for (name, table) in reached {
-        let sent = sent_to(cx, PlatformId::Datadog, rule, name);
+        let sent = match sent_to(cx, PlatformId::Datadog, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Datadog, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -1098,7 +1136,10 @@ fn elastic_preview(
     for (name, table) in reached {
         // The rule as the deploy sends it to that tenant: its modifiers
         // applied.
-        let sent = sent_to(cx, PlatformId::Elastic, rule, name);
+        let sent = match sent_to(cx, PlatformId::Elastic, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Elastic, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;
@@ -1166,7 +1207,10 @@ fn graylog_preview(
     let mut bodies = Vec::new();
     for table in found {
         let name = deploy::tenant_name(table);
-        let sent = sent_to(cx, PlatformId::Graylog, rule, name);
+        let sent = match sent_to(cx, PlatformId::Graylog, rule, name) {
+            Ok(sent) => sent,
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        };
         if no_body(cx, PlatformId::Graylog, &sent, known(name).as_deref()) {
             bodies.push((name.to_owned(), Json::Null));
             continue;

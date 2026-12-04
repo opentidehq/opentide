@@ -581,12 +581,12 @@ fn entries(block: &str, modifiers: &str, tenants: &[&str]) -> (Json, Json) {
     )
 }
 
-/// A `[[modifiers]]` table for the tenant `lab` with `modifications` (TOML
+/// A `[[modifiers]]` table for the tenant `lab` that sets `fields` (TOML
 /// lines).
-fn modifier(modifications: &str) -> String {
+fn modifier(fields: &str) -> String {
     format!(
         "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = [\"lab\"]\n\
-         [modifiers.modifications]\n{modifications}\n"
+         [modifiers.set]\n{fields}\n"
     )
 }
 

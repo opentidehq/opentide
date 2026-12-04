@@ -82,11 +82,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"*/5 * * * *","dispatch.earliest_time":"-1440m@m","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","action.notable.param.rule_title":"T","action.email.to":"a@example.org","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","alert.digest_mode":"modifier","action.notable":1,"action.email":1}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"*/5 * * * *","dispatch.earliest_time":"-1440m@m","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","action.notable.param.rule_title":"T","action.email.to":"a@example.org","alert.managedBy":"","alert.track":"default","alert.digest_mode":"modifier","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable":1,"action.email":1}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","is_scheduled":1,"actions":"notable, email"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"*/5 * * * *","dispatch.earliest_time":"-1440m@m","alert.severity":5,"action.email.to":"a@example.org","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","alert.digest_mode":"modifier","action.email":1}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"*/5 * * * *","dispatch.earliest_time":"-1440m@m","alert.severity":5,"action.email.to":"a@example.org","alert.managedBy":"","alert.track":"default","alert.digest_mode":"modifier","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.email":1}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","is_scheduled":1,"actions":"email"}"####,
     ),
     (
@@ -98,11 +98,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","dispatch.earliest_time":"rt","dispatch.latest_time":"rt","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","dispatch.earliest_time":"rt","dispatch.latest_time":"rt","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","dispatch.earliest_time":"rt","dispatch.latest_time":"rt","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","dispatch.earliest_time":"rt","dispatch.latest_time":"rt","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -114,11 +114,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"*/15 * * * *","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"*/15 * * * *","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","is_scheduled":1,"actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"*/15 * * * *","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"*/15 * * * *","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","is_scheduled":1,"actions":""}"####,
     ),
     (
@@ -130,11 +130,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","is_scheduled":1,"actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","is_scheduled":1,"actions":""}"####,
     ),
     (
@@ -146,11 +146,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -163,11 +163,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -179,11 +179,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"30 03 */1 * *","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","cron_schedule":"30 03 */1 * *","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","is_scheduled":1,"actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"30 03 */1 * *","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","cron_schedule":"30 03 */1 * *","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","is_scheduled":1,"actions":""}"####,
     ),
     (
@@ -194,11 +194,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert_type":"number of events","alert_comparator":"less than","alert_threshold":0,"alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert_type":"number of events","alert_comparator":"less than","alert_threshold":0,"alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert_type":"number of events","alert_comparator":"less than","alert_threshold":0,"alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert_type":"number of events","alert_comparator":"less than","alert_threshold":0,"alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -209,11 +209,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"disabled":"true","action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"soc","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"disabled":"true","action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"soc","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"disabled":"true","alert.managedBy":"soc","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"disabled":"true","alert.managedBy":"soc","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -236,11 +236,11 @@ plain
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"action.notable.param.security_domain":"network","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable":1,"action.notable.param.rule_title":"Typed rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"action.notable.param.security_domain":"network","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable":1,"action.notable.param.rule_title":"Typed rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -254,11 +254,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
     (
@@ -269,11 +269,11 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
 "####,
         r####"es
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule - Rule","search":"index=main"}
-POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
+POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","alert.severity":5,"action.correlationsearch.enabled":"true","action.correlationsearch.label":"Typed rule - Rule","action.correlationsearch.annotations.mitre_attack":"T1059.001, T1003","alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","action.notable.param.rule_title":"Typed rule - Rule","action.notable.param.rule_description":"A rule.","action.notable.param.severity":"high"}
 POST https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule%20-%20Rule {"search":"index=main","actions":"notable"}
 plain
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/ {"name":"Typed rule","search":"index=main"}
-POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902","alert.track":"default","dispatch.latest_time":"now"}
+POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","alert.severity":5,"alert.managedBy":"","alert.track":"default","description":"A rule.\n\nopentide rule 00000000-0000-4000-8005-000000000902"}
 POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed%20rule {"search":"index=main","actions":""}"####,
     ),
 ];
