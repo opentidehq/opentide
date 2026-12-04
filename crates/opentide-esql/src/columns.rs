@@ -519,19 +519,42 @@ impl Pattern {
         }
     }
 
+    /// Whether `name` matches, in one pass as `opentide_core::datasets::glob_matches`
+    /// does: the text before the first star is a prefix, each text between stars is
+    /// found leftmost, and the text after the last star ends the name. Trying every
+    /// split for each star took exponential time (`KEEP ************z`, #2589).
     fn matches(&self, name: &str) -> bool {
-        fn go(pieces: &[Piece], s: &str) -> bool {
-            match pieces.split_first() {
-                None => s.is_empty(),
-                Some((Piece::Text(t), rest)) => {
-                    s.strip_prefix(t.as_str()).is_some_and(|r| go(rest, r))
+        // The texts around the stars: `a*b*c` is `a`, `b`, `c`. Text pieces are
+        // merged in `of`, so each star starts the next one; consecutive stars
+        // leave an empty text between them, which matches anywhere.
+        let mut texts: Vec<&str> = vec![""];
+        for piece in &self.pieces {
+            match piece {
+                Piece::Text(t) => {
+                    if let Some(last) = texts.last_mut() {
+                        *last = t.as_str();
+                    }
                 }
-                Some((Piece::Star, rest)) => {
-                    (0..=s.len()).any(|i| s.get(i..).is_some_and(|tail| go(rest, tail)))
-                }
+                Piece::Star => texts.push(""),
             }
         }
-        go(&self.pieces, name)
+        let Some((first, after_first)) = texts.split_first() else {
+            return false;
+        };
+        let Some(mut rest) = name.strip_prefix(first) else {
+            return false;
+        };
+        let Some((last, middle)) = after_first.split_last() else {
+            // No star: the pattern is a plain name.
+            return rest.is_empty();
+        };
+        for text in middle {
+            match rest.split_once(text) {
+                Some((_, after)) => rest = after,
+                None => return false,
+            }
+        }
+        rest.ends_with(last)
     }
 }
 
@@ -886,6 +909,39 @@ mod tests {
             cols("ROW a = 1 | CHANGE_POINT a ON a AS t, p"),
             v(&["a", "t", "p"])
         );
+    }
+
+    /// A pattern matches in one pass (#2589): `KEEP ************z` against a
+    /// 30-character column tried about 10^10 splits, and never finished.
+    #[test]
+    fn keep_patterns_match_in_one_pass() {
+        let column = "a".repeat(30);
+        assert_eq!(
+            cols(&format!("ROW {column} = 1, z = 2 | KEEP ************z")),
+            v(&["z"])
+        );
+        assert_eq!(
+            cols(&format!(
+                "ROW {column} = 1 | KEEP {}a, ****",
+                "*".repeat(40)
+            )),
+            v(&[column.as_str()])
+        );
+        // The texts between stars are found in order, and the last ends the name.
+        assert_eq!(
+            cols("ROW abc = 1, acb = 2, abcb = 3, xabc = 4 | KEEP a*b*c"),
+            v(&["abc"])
+        );
+        assert_eq!(
+            cols("ROW aba = 1, ab = 2, a = 3 | KEEP a*a, a**b"),
+            v(&["aba", "ab"])
+        );
+        // Text is matched on character boundaries.
+        let pattern = Pattern {
+            pieces: vec![Piece::Star, Piece::Text("😀".into()), Piece::Star],
+        };
+        assert!(pattern.matches("é😀é"));
+        assert!(!pattern.matches("éé"));
     }
 
     #[test]
