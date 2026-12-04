@@ -6,13 +6,25 @@ use std::path::{Path, PathBuf};
 
 use opentide_schema::configuration::lint::FilenameConfig;
 
+// The specs and lemmas are ghost code, which a normal build erases.
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    char_utf8_len, lemma_lengths_bounded, lemma_prefix_monotonic, lemma_utf8_len_concat, utf8_len,
+};
 use vstd::prelude::*;
 
 use crate::discover::{DEBUG_SUFFIXES, OBJECT_SUFFIXES};
 
+// A stem and the longest suffix an object file takes fit a file name.
+const _: () = assert!(MAX_STEM_BYTES + ".debug.yaml".len() == 255);
+
 // The proofs of the file names an object gets (#2651): the kernels the functions
 // below call, over chars.
 verus! {
+
+/// The most UTF-8 bytes a stem holds: with the longest suffix an object file
+/// takes (`.debug.yaml`) it fits the 255 bytes a file name may hold (#2651).
+pub const MAX_STEM_BYTES: usize = 244;
 
 // ---- The specs: what a stem may hold, in terms of chars. ----
 
@@ -613,6 +625,101 @@ proof fn lemma_device_safe_valid(s: Seq<char>)
     }
 }
 
+/// The UTF-8 length of `c` ([`char::len_utf8`]).
+fn char_len(c: char) -> (r: usize)
+    ensures
+        r == char_utf8_len(c),
+{
+    let v = c as u32;
+    if v < 0x80 {
+        1
+    } else if v < 0x800 {
+        2
+    } else if v < 0x1_0000 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The end of the longest run of `s` from `lo` (to `hi` at most) whose UTF-8
+/// length is at most `max`: a cut on a char boundary.
+fn cap_end(s: &[char], lo: usize, hi: usize, max: usize) -> (r: usize)
+    requires
+        lo <= hi <= s.len(),
+    ensures
+        lo <= r <= hi,
+        utf8_len(s@.subrange(lo as int, r as int)) <= max,
+        r < hi ==> utf8_len(s@.subrange(lo as int, r + 1)) > max,
+{
+    let mut i = lo;
+    let mut total: usize = 0;
+    proof {
+        assert(s@.subrange(lo as int, lo as int) =~= Seq::<char>::empty());
+    }
+    while i < hi
+        invariant
+            lo <= i <= hi <= s.len(),
+            total == utf8_len(s@.subrange(lo as int, i as int)),
+            total <= max,
+        decreases hi - i,
+    {
+        let n = char_len(s[i]);
+        proof {
+            let next = s@.subrange(lo as int, i + 1);
+            assert(next.drop_last() =~= s@.subrange(lo as int, i as int));
+            assert(next.last() == s@[i as int]);
+        }
+        if n > max - total {
+            return i;
+        }
+        total += n;
+        i += 1;
+    }
+    i
+}
+
+/// A run of `s` no longer than `t`'s, `t` starting where it does, is no
+/// longer in bytes either.
+proof fn lemma_subrange_bytes(s: Seq<char>, lo: int, a: int, b: int)
+    requires
+        0 <= lo <= a <= b <= s.len(),
+    ensures
+        utf8_len(s.subrange(lo, a)) <= utf8_len(s.subrange(lo, b)),
+{
+    let t = s.subrange(lo, b);
+    lemma_prefix_monotonic(t, a - lo, b - lo);
+    assert(t.take(a - lo) =~= s.subrange(lo, a));
+    assert(t.take(b - lo) =~= t);
+}
+
+/// `_` and `s` is one byte longer than `s`.
+proof fn lemma_device_safe_bytes(s: Seq<char>)
+    ensures
+        utf8_len(device_safe_spec(s)) <= utf8_len(s) + 1,
+{
+    if device(s) {
+        lemma_utf8_len_concat(seq!['_'], s);
+        assert(seq!['_'].drop_last() =~= Seq::<char>::empty());
+        assert(utf8_len(seq!['_']) == utf8_len(seq!['_'].drop_last()) + char_utf8_len('_'));
+        assert(utf8_len(Seq::<char>::empty()) == 0);
+    }
+}
+
+/// ASCII text is a byte a char.
+proof fn lemma_ascii_bytes(s: Seq<char>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 0x80,
+    ensures
+        utf8_len(s) == s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_ascii_bytes(s.drop_last());
+        assert(s.last() as u32 == s[s.len() - 1] as u32);
+    }
+}
+
 /// `slug`'s run of chars: each lower-case ASCII letter or digit of `name`, and one `-`
 /// for each run of the others, trimmed of `-` at both ends.
 #[expect(
@@ -718,8 +825,53 @@ pub fn slugify_chars(name: &[char]) -> (r: Vec<char>)
         } else {
             name.len() + 1
         }),
+        utf8_len(r@) <= MAX_STEM_BYTES,
 {
-    let body = slug_chars(name);
+    let mut body = slug_chars(name);
+    if !body.is_empty() {
+        // At most a byte fewer than the cap: `_` may go in front.
+        let mut hi = cap_end(&body, 0, body.len(), MAX_STEM_BYTES - 1);
+        let ghost cap = hi;
+        proof {
+            // A slug is ASCII: its first char is one byte, under the cap.
+            assert(hi > 0) by {
+                let first = body@.subrange(0, 1);
+                assert(first.drop_last() =~= Seq::<char>::empty());
+                assert(first.last() == body@[0]);
+                assert(lower_alnum(body@[0]));
+                assert(utf8_len(first) == utf8_len(first.drop_last()) + char_utf8_len(
+                    first.last(),
+                ));
+                assert(utf8_len(Seq::<char>::empty()) == 0);
+            }
+        }
+        while hi > 0 && body[hi - 1] == '-'
+            invariant
+                1 <= hi <= cap <= body.len(),
+                body.len() > 0,
+                is_slug(body@),
+            decreases hi,
+        {
+            hi -= 1;
+        }
+        let ghost whole = body@;
+        proof {
+            lemma_subrange_bytes(whole, 0, hi as int, cap as int);
+            assert(whole.subrange(0, hi as int) =~= whole.take(hi as int));
+            let t = whole.take(hi as int);
+            assert(t[t.len() - 1] == whole[hi - 1]);
+            assert forall|i: int| 0 <= i < t.len() implies lower_alnum(#[trigger] t[i]) || t[i]
+                == '-' by {
+                assert(t[i] == whole[i]);
+            }
+            assert forall|i: int| 0 <= i < t.len() - 1 implies !(#[trigger] t[i] == '-' && t[i
+                + 1] == '-') by {
+                assert(t[i] == whole[i] && t[i + 1] == whole[i + 1]);
+            }
+            assert(is_slug(t));
+        }
+        body.truncate(hi);
+    }
     let mut stem: Vec<char> = Vec::new();
     if body.is_empty() {
         stem.push('o');
@@ -747,9 +899,17 @@ pub fn slugify_chars(name: &[char]) -> (r: Vec<char>)
                 assert(stem@ =~= object_text());
             }
         }
+        assert(utf8_len(stem@) <= MAX_STEM_BYTES - 1) by {
+            if body.len() == 0 {
+                assert(stem@ =~= object_text());
+                lemma_lengths_bounded(stem@);
+                lemma_ascii_bytes(stem@);
+            }
+        }
     }
     let r = device_safe_chars(&stem);
     proof {
+        lemma_device_safe_bytes(stem@);
         let s = stem@;
         assert((is_slug(s) || s == object_text()) && r@ == device_safe_spec(s));
     }
@@ -789,6 +949,7 @@ pub fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
         r is Some ==> valid_stem(r->Some_0@),
         r is Some ==> !ends_with_spec(r->Some_0@, debug_infix()),
         r is Some ==> r->Some_0@.len() <= name.len() + 1,
+        r is Some ==> utf8_len(r->Some_0@) <= MAX_STEM_BYTES,
 {
     let mut cleaned: Vec<char> = Vec::new();
     let mut i: usize = 0;
@@ -814,17 +975,20 @@ pub fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
     {
         lo += 1;
     }
-    let mut hi: usize = cleaned.len();
+    // At most a byte fewer than the cap: `_` may go in front. What the cut
+    // leaves is trimmed below like the whole name.
+    let mut hi: usize = cap_end(&cleaned, lo, cleaned.len(), MAX_STEM_BYTES - 1);
+    let ghost cap = hi;
     while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.')
         invariant
-            lo <= hi <= cleaned.len(),
+            lo <= hi <= cap <= cleaned.len(),
         decreases hi - lo,
     {
         hi -= 1;
     }
     while ends_debug(&cleaned, lo, hi)
         invariant
-            lo <= hi <= cleaned.len(),
+            lo <= hi <= cap <= cleaned.len(),
             lo == cleaned.len() || (cleaned@[lo as int] != ' ' && cleaned@[lo as int] != '.'),
             hi == lo || (cleaned@[hi as int - 1] != ' ' && cleaned@[hi as int - 1] != '.'),
         decreases hi,
@@ -834,7 +998,7 @@ pub fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
         while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.')
             invariant
                 lo <= hi <= hi0,
-                hi0 <= cleaned.len(),
+                hi0 <= cap <= cleaned.len(),
             decreases hi - lo,
         {
             hi -= 1;
@@ -869,6 +1033,8 @@ pub fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
             assert(stem@[j] == cleaned@[lo as int + j]);
         }
         lemma_device_safe_valid(stem@);
+        lemma_subrange_bytes(cleaned@, lo as int, hi as int, cap as int);
+        lemma_device_safe_bytes(stem@);
     }
     Some(device_safe_chars(&stem))
 }
@@ -1404,6 +1570,51 @@ mod tests {
         assert_eq!(slugify("  --Été 2026!--  "), "t-2026");
         assert_eq!(slugify("!!!"), "object");
         assert_eq!(slugify("a__b"), "a-b");
+    }
+
+    #[test]
+    fn a_stem_and_its_longest_suffix_fit_a_file_name() {
+        // #2651: a name of any length gives a stem a filesystem accepts with
+        // `.debug.yaml` after it: at most 255 bytes, cut on a char boundary.
+        let fits = |stem: &str| stem.len() + ".debug.yaml".len() <= 255;
+        let long = "a".repeat(300);
+        let wide = "é".repeat(200);
+        for name in [
+            &long,
+            &wide,
+            &format!("CON.{long}"),
+            &format!("{wide} {long}"),
+        ] {
+            let slug = slugify(name);
+            assert!(fits(&slug), "{} bytes", slug.len());
+            let stem = expected_stem(name, "name").unwrap();
+            assert!(fits(&stem), "{} bytes", stem.len());
+        }
+        assert_eq!(slugify(&long), "a".repeat(MAX_STEM_BYTES - 1));
+        assert_eq!(slugify(&format!("CON.{long}")).len(), MAX_STEM_BYTES - 1);
+        assert!(slugify(&format!("CON.{long}")).starts_with("con-a"));
+        assert_eq!(
+            expected_stem(&wide, "name").unwrap(),
+            "é".repeat((MAX_STEM_BYTES - 1) / 2)
+        );
+        // The cut is trimmed again: no trailing space, dot, dash or `.debug`.
+        let spaced = format!("{} {}", "a".repeat(MAX_STEM_BYTES - 2), "b".repeat(9));
+        assert_eq!(
+            expected_stem(&spaced, "name").unwrap(),
+            "a".repeat(MAX_STEM_BYTES - 2)
+        );
+        assert_eq!(slugify(&spaced), "a".repeat(MAX_STEM_BYTES - 2));
+        let debug = format!("{}.debug{}", "a".repeat(MAX_STEM_BYTES - 7), "b".repeat(9));
+        assert_eq!(
+            expected_stem(&debug, "name").unwrap(),
+            "a".repeat(MAX_STEM_BYTES - 7)
+        );
+        // `CON` and a long tail: still a device, so `_` goes in front.
+        assert!(
+            expected_stem(&format!("CON.{long}"), "name")
+                .unwrap()
+                .starts_with("_CON.")
+        );
     }
 
     #[test]
