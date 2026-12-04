@@ -7,15 +7,20 @@ description: "Proposal for a fourteenth platform, datadog: Datadog Cloud SIEM de
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Implemented in 1.2.0; accepted as opentidehq/specifications RFC 0022 |
 | **Date** | 2026-11-26 |
 | **Platform** | `datadog`, Datadog Cloud SIEM, model `platform::datadog::1.0` |
 | **Language** | `datadog`, the Datadog search syntax, crate `opentide-datadog` |
 | **Specs it calls for** | opentidehq/specifications `specs/platforms/datadog-1.0.md` (sections 5 and 8 are its draft) and `specs/languages/datadog-1.0.md` (section 6) |
 | **Related** | The language-versus-dialect review (a proposed ADR, 0015) states the general rule that section 6.2 applies to Datadog |
 
-RFCs normally live in opentidehq/specifications `rfcs/`. This one is written here, beside the code
-it plans, and moves there with a number when the specifications are drafted (phase 0).
+RFCs normally live in opentidehq/specifications `rfcs/`. This one was written here, beside the code
+it plans, to move there with a number when the specifications were drafted (phase 0). Phase 0 was
+tracked only by its tenant probes (#1918), so 1.2.0 shipped before the specs existed. They now do:
+opentidehq/specifications RFC 0022 (`rfcs/0022-datadog-cloud-siem-platform.md`),
+`specs/platforms/datadog-1.0.md` and `specs/languages/datadog-1.0.md`, written from what 1.2.0
+does (specifications#115). Those specs are normative; where this draft differs from them (RFC 0022
+section 13), the specs win. This page is kept as the design record.
 
 Research was done on 2026-11-26 against these sources:
 

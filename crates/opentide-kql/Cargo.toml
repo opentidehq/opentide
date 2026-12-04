@@ -26,6 +26,8 @@ logos.workspace = true
 rowan.workspace = true
 serde = { workspace = true, features = ["rc"] }
 regex.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
@@ -36,3 +38,7 @@ opentide-dataset = { workspace = true, features = ["encode"] }
 # The Azure Monitor reference and the ASIM schemas are parsed once at build time (`build.rs`, #1743).
 serde = { workspace = true, features = ["rc"] }
 toml.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

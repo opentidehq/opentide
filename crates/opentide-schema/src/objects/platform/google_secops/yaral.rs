@@ -11,13 +11,23 @@
 //!
 //! The scanner keeps line numbers and columns: a label or a keyword inside a
 //! comment or a string, raw-string or regex literal never counts.
+//!
+//! Proved with Verus (#2649): [`window_minutes`] accepts exactly a positive
+//! count and a unit (`m`, `h`, `d`), and is the true number of minutes or
+//! `u64::MAX`, without a panic or an overflow.
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 
 use crate::configuration::repr;
+use crate::objects::platform::window::positive_count;
+#[cfg(verus_keep_ghost)]
+use crate::objects::platform::window::{decimal, lemma_scale, scaled};
 use crate::tree::{Node, Value};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Case-insensitive keywords (yara-l-1.0, Lexical structure), section names
 /// included.
@@ -400,27 +410,51 @@ pub fn section_findings(block: Node<'_>) -> Vec<Finding> {
 
 // --- YaraLMatch ------------------------------------------------------------
 
-/// A `<n>m`, `<n>h` or `<n>d` duration in minutes, or `None`.
-pub fn window_minutes(window: &str) -> Option<u64> {
-    let unit = window.chars().last()?;
-    let factor = match unit {
-        'm' => 1,
-        'h' => 60,
-        'd' => 1440,
-        _ => return None,
-    };
-    positive_number(window.strip_suffix(unit)?).map(|count| count.saturating_mul(factor))
+verus! {
+
+/// `text` as `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in minutes:
+/// the true value, or `u64::MAX` past it.
+pub open spec fn minutes_of(text: Seq<u8>) -> Option<u64> {
+    if text.len() == 0 {
+        None
+    } else if text.last() == b'm' {
+        scaled(text.drop_last(), 1)
+    } else if text.last() == b'h' {
+        scaled(text.drop_last(), 60)
+    } else if text.last() == b'd' {
+        scaled(text.drop_last(), 1440)
+    } else {
+        None
+    }
 }
 
-/// `[1-9][0-9]*`, as a number.
-pub(crate) fn positive_number(digits: &str) -> Option<u64> {
-    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|ch| ch.is_ascii_digit())
-    {
+/// A `<n>m`, `<n>h` or `<n>d` duration in minutes, or `None`. Digits past
+/// `u64` are still a duration: they exceed every bound (`u64::MAX`).
+pub fn window_minutes(window: &str) -> (r: Option<u64>)
+    ensures
+        r == minutes_of(window.spec_bytes()),
+{
+    let bytes = window.as_bytes();
+    if bytes.is_empty() {
         return None;
     }
-    // Digits past u64 are still a duration; they exceed every bound.
-    Some(digits.parse().unwrap_or(u64::MAX))
+    let last = bytes.len() - 1;
+    let factor: u64 = match bytes[last] {
+        b'm' => 1,
+        b'h' => 60,
+        b'd' => 1440,
+        _ => return None,
+    };
+    let digits = &bytes[..last];
+    assert(digits@ == bytes@.drop_last());
+    let (count, _) = positive_count(digits)?;
+    proof {
+        lemma_scale(decimal(digits@), factor);
+    }
+    Some(count.saturating_mul(factor))
 }
+
+} // verus!
 
 /// `match.type` and the keyword it renders.
 pub fn match_keyword(kind: &str) -> Option<&'static str> {

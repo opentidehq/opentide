@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::from_node::Visits;
 use crate::node;
 use crate::tree::{Node, Value};
 use crate::vocab::{KeyKind, Vocabulary, quote};
@@ -280,13 +281,33 @@ pub struct Scalar {
 
 /// Every scalar at `path` in `document`, in document order. A sequence at
 /// the end of the path gives its items.
+///
+/// The walk enters each node through [`Visits`], with the tree's
+/// [`crate::tree::Node::expansion_bound`] as its budget (#2625): at least
+/// every node it meets, so nothing the loader read is cut short; past it, the
+/// walk stops with the scalars found so far.
 pub fn scalars(document: &node::Document, path: &[&str]) -> Vec<Scalar> {
-    let mut found = Vec::new();
-    if let Some(root) = document.root_node() {
-        let offsets = ByteOffsets::new(document.source());
-        walk(root, path, document.source(), &offsets, &mut found);
-    }
-    found
+    let Some(root) = document.root_node() else {
+        return Vec::new();
+    };
+    scalars_within(document, root, path, Visits::for_node(root))
+}
+
+/// [`scalars`] from `root`, entering at most `visits`' limit of nodes.
+fn scalars_within(
+    document: &node::Document,
+    root: Node<'_>,
+    path: &[&str],
+    visits: Visits,
+) -> Vec<Scalar> {
+    let mut scan = Scan {
+        source: document.source(),
+        offsets: ByteOffsets::new(document.source()),
+        found: Vec::new(),
+        visits,
+    };
+    scan.walk(root, path);
+    scan.found
 }
 
 /// Code-point offsets as byte offsets in one text.
@@ -310,60 +331,78 @@ impl ByteOffsets {
     }
 }
 
-fn walk(
-    node: Node<'_>,
-    path: &[&str],
-    source: &str,
-    offsets: &ByteOffsets,
-    found: &mut Vec<Scalar>,
-) {
-    let Some((head, tail)) = path.split_first() else {
-        emit(node, source, offsets, found);
-        return;
-    };
-    match node.value() {
-        Value::Map(entries) => {
-            for entry in entries {
-                if entry.key.as_str() == Some(head) {
-                    walk(entry.value, tail, source, offsets, found);
-                }
-            }
-        }
-        Value::Seq(items) if *head == ANY => {
-            for item in items {
-                walk(item, tail, source, offsets, found);
-            }
-        }
-        _ => {}
-    }
+/// One walk of [`scalars`]: the document's text, and what it found.
+struct Scan<'s> {
+    source: &'s str,
+    offsets: ByteOffsets,
+    found: Vec<Scalar>,
+    visits: Visits,
 }
 
-fn emit(node: Node<'_>, source: &str, offsets: &ByteOffsets, found: &mut Vec<Scalar>) {
-    match node.value() {
-        Value::Seq(items) => {
-            for item in items {
-                emit(item, source, offsets, found);
+impl Scan<'_> {
+    /// Walks `path` down from `node`; `false` once the budget is spent, so
+    /// the caller enters no further sibling.
+    fn walk(&mut self, node: Node<'_>, path: &[&str]) -> bool {
+        if !self.visits.enter() {
+            return false;
+        }
+        let Some((head, tail)) = path.split_first() else {
+            return self.emit(node);
+        };
+        match node.value() {
+            Value::Map(entries) => {
+                for entry in entries {
+                    if entry.key.as_str() == Some(head) && !self.walk(entry.value, tail) {
+                        return false;
+                    }
+                }
+            }
+            Value::Seq(items) if *head == ANY => {
+                for item in items {
+                    if !self.walk(item, tail) {
+                        return false;
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// The scalars of `node`, entered already: itself, or a sequence's
+    /// items; `false` once the budget is spent.
+    fn emit(&mut self, node: Node<'_>) -> bool {
+        match node.value() {
+            Value::Seq(items) => {
+                for item in items {
+                    if !self.visits.enter() || !self.emit(item) {
+                        return false;
+                    }
+                }
+            }
+            Value::Map(_) => {}
+            value => {
+                let (source, offsets) = (self.source, &self.offsets);
+                let start = offsets.byte(node.start().index());
+                // A quoted value ends at its closing quote: the parser's end
+                // runs on over a comment after it, which the rewrite would drop.
+                let end =
+                    node::scalar_end(source, start, offsets.byte(node.end().index()).max(start));
+                let text = source.get(start..end).unwrap_or_default();
+                // A string is its value; another scalar (`null`, `12`, an empty
+                // value) is the text it is written as.
+                let value = match value {
+                    Value::Str(text) => text,
+                    _ => text.trim(),
+                };
+                self.found.push(Scalar {
+                    value: value.to_owned(),
+                    start,
+                    end,
+                });
             }
         }
-        Value::Map(_) => {}
-        value => {
-            let start = offsets.byte(node.start().index());
-            // A quoted value ends at its closing quote: the parser's end
-            // runs on over a comment after it, which the rewrite would drop.
-            let end = node::scalar_end(source, start, offsets.byte(node.end().index()).max(start));
-            let text = source.get(start..end).unwrap_or_default();
-            // A string is its value; another scalar (`null`, `12`, an empty
-            // value) is the text it is written as.
-            let value = match value {
-                Value::Str(text) => text,
-                _ => text.trim(),
-            };
-            found.push(Scalar {
-                value: value.to_owned(),
-                start,
-                end,
-            });
-        }
+        true
     }
 }
 
@@ -650,6 +689,24 @@ platforms:
 
     fn plan_of(mapping: &BTreeMap<String, String>) -> Plan<'_> {
         vec![(SCOPED_FIELDS[0].path, mapping)]
+    }
+
+    #[test]
+    fn a_walk_past_its_budget_stops_at_the_budget() {
+        // A list of lists of aliases at the end of a path.
+        let document = node::load(
+            "a: &a [x, x, x, x, x, x, x, x, x, x]\n\
+             b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
+             c: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n",
+        )
+        .unwrap();
+        let root = document.root_node().unwrap();
+        let found = scalars_within(&document, root, &["c"], Visits::new(50));
+        // The root, `c`, one `b` and five `a`s, then the 42 strings they
+        // reach first.
+        assert_eq!(found.len(), 50 - 8);
+        // Within the tree's own bound, every scalar is found.
+        assert_eq!(scalars(&document, &["c"]).len(), 1000);
     }
 
     #[test]

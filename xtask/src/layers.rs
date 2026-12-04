@@ -1134,7 +1134,11 @@ mod tests {
         ),
         (
             "opentide-schema",
-            &[("opentide-core", None), ("opentide-schema-derive", None)],
+            &[
+                ("opentide-core", None),
+                ("opentide-schema-derive", None),
+                ("vstd", None),
+            ],
         ),
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[]),

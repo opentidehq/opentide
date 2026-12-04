@@ -3157,6 +3157,7 @@ dependencies = [
  "opentide-kql",
  "opentide-kuery",
  "opentide-lucene",
+ "opentide-parse",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -3436,10 +3437,12 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3454,9 +3457,11 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3506,6 +3511,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3525,6 +3531,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3654,6 +3661,7 @@ dependencies = [
  "titlecase",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]

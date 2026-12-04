@@ -41,6 +41,10 @@ pub(crate) struct Tree {
     /// Each line as characters, made the first time a span reads it, so many errors on one
     /// long line (a flow mapping) read it once.
     pub(crate) line_chars: Vec<crate::node::LineCell>,
+    /// At least the nodes a walk from any node of the tree meets, every alias expanded
+    /// ([`Node::expansion_bound`]): the loader's cap for a loaded document; for a tree built by
+    /// hand, its records plus the bounds of the subtrees grafted into it.
+    pub(crate) expansion: u64,
 }
 
 impl Tree {
@@ -66,6 +70,7 @@ impl Tree {
         Self {
             nodes: self.nodes.duplicate(),
             root: Some(root),
+            expansion: self.expansion,
             ..Self::default()
         }
     }
@@ -154,10 +159,13 @@ impl Writer {
         self.rec(id).start
     }
 
-    /// The tree, its buffers cut to what they hold.
+    /// The tree, its buffers cut to what they hold; its expansion bound is the records written,
+    /// every one of which the arena keeps.
     pub(crate) fn finish(self, root: Option<NodeId>) -> Tree {
+        let nodes = self.into_nodes();
         Tree {
-            nodes: self.into_nodes(),
+            expansion: nodes.len() as u64,
+            nodes,
             root,
             ..Tree::default()
         }
@@ -526,6 +534,17 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn is_same(self, other: Node<'_>) -> bool {
         Arc::ptr_eq(self.tree, other.tree) && self.id == other.id
+    }
+
+    /// At least the nodes a walk from this node can meet, every alias expanded in full: what a
+    /// walk over the tree may spend. For a loaded document it is the loader's cap,
+    /// [`crate::node::MAX_EXPANDED_NODES`] or [`crate::node::EXPANSION_FACTOR`] times the nodes
+    /// written if that is more; for a tree built by hand ([`Builder`]), its nodes plus the
+    /// bounds of the subtrees grafted into it. A walk bounded by it never stops early on a tree
+    /// the loader or a builder made.
+    #[must_use]
+    pub fn expansion_bound(self) -> u64 {
+        self.tree.expansion
     }
 
     /// An owning handle on this node: it keeps the whole document alive.
@@ -933,6 +952,9 @@ pub struct Builder {
     /// Every tree `copies` holds a node of: kept alive so that no other tree takes its address
     /// while the builder lives, which would make `copies` answer for the wrong node.
     sources: Vec<Arc<Tree>>,
+    /// The expansion bounds of the subtrees grafted so far, each counted per graft: added to
+    /// the records written for the tree's [`Node::expansion_bound`].
+    grafted: u64,
 }
 
 impl Builder {
@@ -976,6 +998,9 @@ impl Builder {
     pub fn graft(&mut self, node: Node<'_>) -> &mut Self {
         let memoised = self.copies.len();
         let made = self.writer.copy(node, &mut self.copies);
+        // The copy expands to what the subtree did, at most its tree's bound, whether its nodes
+        // are new or memoised.
+        self.grafted = self.grafted.saturating_add(node.tree.expansion);
         if self.copies.len() > memoised
             && !self
                 .sources
@@ -1036,8 +1061,10 @@ impl Builder {
             return Err(BuildError::Unfinished);
         }
         let root = self.root.ok_or(BuildError::Empty)?;
+        let mut tree = self.writer.finish(Some(root));
+        tree.expansion = tree.expansion.saturating_add(self.grafted);
         Ok(NodeRef {
-            tree: Arc::new(self.writer.finish(Some(root))),
+            tree: Arc::new(tree),
             id: root,
         })
     }
@@ -1146,6 +1173,56 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         );
         assert!(text.contains("value: Seq([Node { value: Int(1)"), "{text}");
         assert!(text.contains("text: Some(\"1\") }"), "{text}");
+    }
+
+    /// The nodes a walk meets from `node`, every alias expanded.
+    fn expanded(node: Node<'_>) -> u64 {
+        match node.value() {
+            Value::Seq(items) => 1 + items.iter().map(expanded).sum::<u64>(),
+            Value::Map(entries) => {
+                1 + entries
+                    .iter()
+                    .map(|e| expanded(e.key) + expanded(e.value))
+                    .sum::<u64>()
+            }
+            _ => 1,
+        }
+    }
+
+    #[test]
+    fn the_expansion_bound_is_the_loaders_cap_and_covers_every_graft() {
+        use crate::node::{EXPANSION_FACTOR, MAX_EXPANDED_NODES};
+        let document = load(TEXT).unwrap();
+        let root = document.root_node().unwrap();
+        assert_eq!(root.expansion_bound(), MAX_EXPANDED_NODES);
+        // Four levels of ten aliases: 11 111 nodes from 41 written.
+        let bomb = "a: &a [x, x, x, x, x, x, x, x, x, x]\n\
+                    b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
+                    c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n\
+                    d: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]\n";
+        let document = load(bomb).unwrap();
+        let root = document.root_node().unwrap();
+        assert!(expanded(root) <= root.expansion_bound());
+        // A large file's cap is ten times its nodes, and so is its bound.
+        let large = (0..20_000).fold(String::new(), |mut text, i| {
+            text.push_str(&format!("k{i}: {i}\n"));
+            text
+        });
+        let document = load(&large).unwrap();
+        let root = document.root_node().unwrap();
+        assert_eq!(root.expansion_bound(), 40_001 * EXPANSION_FACTOR);
+        // Grafted twice, a subtree of aliases counts twice, however small its copy.
+        let shared = load(bomb).unwrap();
+        let d = shared.root_node().unwrap().get("d").unwrap();
+        let mut b = Builder::new();
+        b.seq().graft(d).graft(d).end();
+        let built = b.finish().unwrap();
+        assert_eq!(expanded(built.node()), 1 + 2 * expanded(d));
+        assert!(expanded(built.node()) <= built.node().expansion_bound());
+        // A tree built by hand, with no graft, is bounded by its nodes.
+        let mut b = Builder::new();
+        b.seq().scalar(Scalar::Int(1)).scalar(Scalar::Int(2)).end();
+        assert_eq!(b.finish().unwrap().node().expansion_bound(), 3);
     }
 
     #[test]

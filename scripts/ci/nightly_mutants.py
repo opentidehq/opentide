@@ -93,6 +93,15 @@ def run(*argv: str, cwd: Path | None = None, stdin: str | None = None) -> str:
     ).stdout
 
 
+def gh(*argv: str, cwd: Path | None = None, stdin: str | None = None) -> str:
+    """Run `gh` with `argv` (`api ...`, `run download ...`) and return its standard output.
+
+    The callers name the subcommand, not the program: `run` alone would look
+    for an executable called `api`.
+    """
+    return run("gh", *argv, cwd=cwd, stdin=stdin)
+
+
 # --- Mutants -------------------------------------------------------------------
 
 
@@ -592,7 +601,7 @@ def summarise(text: str) -> None:
             handle.write(text)
 
 
-def plan(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run = run) -> int:
+def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run = run) -> int:
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     head = git("git", "rev-parse", "HEAD").strip()
@@ -856,7 +865,7 @@ def next_pending(
     return {m.file: bases.get(m.file, base) for m in sorted(unreached, key=lambda m: m.file)}
 
 
-def report(args: argparse.Namespace, run_gh: Run = run, git: Run = run, cargo: Run = run) -> int:
+def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run = run) -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"

@@ -10,6 +10,18 @@
 //! are tables: the checks, the compiler's request body and the tests read
 //! them, so a field is named once. The typed models below give the JSON
 //! Schema and the SDK's Python classes the same fields.
+//!
+//! Proved with Verus (#2649): [`Duration::parse`] accepts exactly `NRT` or a
+//! positive count that fits in a `u64` and `H` or `D`, and
+//! [`Duration::hours`] is the true number of hours or `None` past `u64`;
+//! neither can panic or overflow.
+#![cfg_attr(
+    verus_keep_ghost,
+    expect(
+        missing_docs,
+        reason = "Verus adds an undocumented accessor for each enum variant's field"
+    )
+)]
 
 pub mod checks;
 pub mod required_columns;
@@ -23,9 +35,15 @@ use crate::FromNode;
 use crate::error::ErrorKind;
 use crate::from_node::Context;
 use crate::objects::any::Any;
+use crate::objects::platform::window::positive_count;
+#[cfg(verus_keep_ghost)]
+use crate::objects::platform::window::{decimal, positive_digits};
 use crate::objects::platform::{literal_enum, optional_literal, platform_block};
 use crate::pins::Pins;
 use crate::tree::{Node, Value};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 pub use checks::{CONSTRAINT_CODES, Finding, block_codes, block_findings};
 
@@ -616,6 +634,8 @@ pub const NOT_MODELLED: [(&str, NotModelled); 26] = [
     ("organizationalScope.scopeType", NotModelled::Deprecated),
 ];
 
+verus! {
+
 /// A `schedule` duration: its count and unit (`H` or `D`), or `NRT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Duration {
@@ -627,29 +647,86 @@ pub enum Duration {
     Days(u64),
 }
 
+/// `text` as a duration: `NRT`, or a positive count that fits in a `u64`
+/// and the unit `H` or `D`; `None` for anything else.
+pub open spec fn duration_of(text: Seq<u8>) -> Option<Duration> {
+    if text == seq![b'N', b'R', b'T'] {
+        Some(Duration::NearRealTime)
+    } else if text.len() > 0 && positive_digits(text.drop_last()) && decimal(text.drop_last())
+        <= u64::MAX {
+        if text.last() == b'H' {
+            Some(Duration::Hours(decimal(text.drop_last()) as u64))
+        } else if text.last() == b'D' {
+            Some(Duration::Days(decimal(text.drop_last()) as u64))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 impl Duration {
     /// Reads `NRT`, `<n>H` or `<n>D`, `n` a positive integer without a
-    /// leading zero; `None` for anything else (`0H`, `01H`, `1h`, `PT1H`).
-    pub fn parse(text: &str) -> Option<Self> {
-        // The proved reader (`opentide_core::duration::read_schedule`,
-        // #2607), which reads back what the Defender import writes.
-        Some(match opentide_core::duration::read_schedule(text)? {
-            opentide_core::duration::Schedule::NearRealTime => Self::NearRealTime,
-            opentide_core::duration::Schedule::Hours(hours) => Self::Hours(hours),
-            opentide_core::duration::Schedule::Days(days) => Self::Days(days),
-        })
+    /// leading zero; `None` for anything else (`0H`, `01H`, `1h`, `PT1H`),
+    /// a count past `u64` included.
+    pub fn parse(text: &str) -> (r: Option<Self>)
+        ensures
+            r == duration_of(text.spec_bytes()),
+    {
+        let bytes = text.as_bytes();
+        if bytes.len() == 3 && bytes[0] == b'N' && bytes[1] == b'R' && bytes[2] == b'T' {
+            assert(bytes@ == seq![b'N', b'R', b'T']);
+            return Some(Self::NearRealTime);
+        }
+        assert(bytes@ != seq![b'N', b'R', b'T']);
+        if bytes.is_empty() {
+            return None;
+        }
+        // The unit is the last byte: a last character of more than one byte
+        // is no unit (#1926).
+        let last = bytes.len() - 1;
+        let unit = bytes[last];
+        let digits = &bytes[..last];
+        assert(digits@ == bytes@.drop_last());
+        let (count, fits) = positive_count(digits)?;
+        if !fits {
+            return None;
+        }
+        if unit == b'H' {
+            Some(Self::Hours(count))
+        } else if unit == b'D' {
+            Some(Self::Days(count))
+        } else {
+            None
+        }
     }
 
     /// The duration in hours (`1D` is `24`), `0` for `NRT`; `None` past
     /// `u64`.
-    pub fn hours(self) -> Option<u64> {
+    pub fn hours(self) -> (r: Option<u64>)
+        ensures
+            r == (match self {
+                Self::NearRealTime => Some(0u64),
+                Self::Hours(hours) => Some(hours),
+                Self::Days(days) => if days * 24 <= u64::MAX {
+                    Some((days * 24) as u64)
+                } else {
+                    None
+                },
+            }),
+    {
         match self {
             Self::NearRealTime => Some(0),
             Self::Hours(hours) => Some(hours),
             Self::Days(days) => days.checked_mul(24),
         }
     }
+}
 
+} // verus!
+
+impl Duration {
     /// The ISO 8601 duration Graph takes: `PT0S` for `NRT`, `PT<n>H`,
     /// `P<n>D`.
     pub fn iso8601(self) -> String {

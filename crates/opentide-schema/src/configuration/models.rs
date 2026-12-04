@@ -2156,7 +2156,14 @@ fn columns(node: Node<'_>, cx: &mut Context) -> Option<Vec<(String, VisibilityCo
     let mut ok = true;
     for entry in entries {
         let key = entry.key.to_string();
-        let column = cx.at_key(&key, |cx| VisibilityColumn::from_node(entry.value, cx));
+        // A child, read through the budget as every conversion reads one (#2625).
+        let column = cx
+            .child(
+                PathSegment::Key(key.clone()),
+                entry.value,
+                VisibilityColumn::from_node,
+            )
+            .flatten();
         match column {
             Some(column) => out.push((key, column)),
             None => ok = false,
@@ -2524,4 +2531,26 @@ fn only_connector_arrays(node: Node<'_>, cx: &mut Context) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::toml::parse;
+
+    /// #2625: a log source's columns are children of the conversion, each
+    /// read through the budget.
+    #[test]
+    fn each_column_is_read_through_the_budget() {
+        let doc = parse(
+            "TimeGenerated = { type = \"datetime\" }\nActor_s = { type = \"string\" }\n\
+             ResultCode_d = { type = \"real\" }\n",
+        )
+        .unwrap();
+        let mut cx = Context::new();
+        let read = columns(doc.node(), &mut cx).unwrap();
+        assert_eq!(read.len(), 3);
+        // Each column, then its `type` field.
+        assert_eq!(cx.children(), 6);
+    }
 }
