@@ -687,6 +687,43 @@ async fn a_long_or_endless_rate_limit_fails_the_rule() {
     assert_eq!(stand.slept(), vec![Duration::from_secs(1); 3]);
 }
 
+/// One request is sent at most four times, whatever mix of gateway
+/// failures and rate limits answers it (#2629): the resends share one
+/// budget of three, so a 502 then three 429s fail the rule, where seven
+/// sends were made before.
+#[tokio::test]
+async fn gateway_failures_and_rate_limits_share_one_budget_of_resends() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "1"))
+        .up_to_n_times(3)
+        .expect(3)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(7)))
+        .expect(0)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_rate_limited"));
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(1)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_gateway_failure_of_a_read_is_retried_on_the_shared_policy() {
     let stand = Stand::start().await;
