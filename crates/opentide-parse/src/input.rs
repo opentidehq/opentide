@@ -4,6 +4,10 @@
 use crate::TokenSet;
 use rowan::{SyntaxKind, TextRange, TextSize};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
 
 /// The kinds a language gives the toolkit.
 #[derive(Clone, Copy, Debug)]
@@ -43,43 +47,62 @@ pub struct Lexeme {
 /// failed) outlives the error (#2639). A language with lexer modes (`morph`,
 /// or a sub-lexer for strings) drives logos itself and builds the lexemes the
 /// same way.
+///
+/// The loop is [`lex_tokens`], proved: the lexemes tile the source.
 pub fn lex<'s, T>(
     source: &'s str,
-    mut kind: impl FnMut(Result<T, T::Error>, &'s str) -> SyntaxKind,
+    kind: impl FnMut(Result<T, T::Error>, &'s str) -> SyntaxKind,
 ) -> Vec<Lexeme>
 where
     T: logos::Logos<'s, Source = str>,
     T::Extras: Default,
 {
-    let mut out = Vec::new();
-    let mut lexer = T::lexer(source);
-    while let Some(token) = lexer.next() {
-        let span = lexer.span();
-        let start = span.start;
+    let mut tokens = LogosTokens {
+        source,
+        lexer: T::lexer(source),
+        token: None,
+        kind,
+    };
+    lex_tokens(source, &mut tokens)
+}
+
+/// A logos lexer and the function that names its tokens, as [`lex_tokens`]
+/// reads them ([`TokenStream`]): trusted, docs/internal/proofs.md.
+struct LogosTokens<'s, T: logos::Logos<'s>, F> {
+    source: &'s str,
+    lexer: logos::Lexer<'s, T>,
+    /// The token `next_token` read last, for `kind`.
+    token: Option<Result<T, T::Error>>,
+    kind: F,
+}
+
+impl<'s, T, F> TokenStream for LogosTokens<'s, T, F>
+where
+    T: logos::Logos<'s, Source = str>,
+    T::Extras: Default,
+    F: FnMut(Result<T, T::Error>, &'s str) -> SyntaxKind,
+{
+    fn next_token(&mut self) -> Option<(bool, usize)> {
+        let token = self.lexer.next()?;
         let error = token.is_err();
-        let end = if error {
-            // One character: the next character boundary after `start`.
-            source.ceil_char_boundary(start + 1)
-        } else {
-            span.end
-        };
-        debug_assert!(
-            out.last()
-                .is_none_or(|l: &Lexeme| l.range.end() == offset(start)),
-            "the lexer skipped bytes before {start}: a lossless lexer has no `skip`"
-        );
-        out.push(Lexeme {
-            kind: kind(token, source.get(start..end).unwrap_or("")),
-            range: range(start, end),
-        });
-        if error && span.end != end {
-            // Resume after the character, with what the callbacks remember.
-            let extras = std::mem::take(&mut lexer.extras);
-            lexer = T::lexer_with_extras(source, extras);
-            lexer.bump(end);
+        self.token = Some(token);
+        Some((error, self.lexer.span().end))
+    }
+
+    fn resume(&mut self, at: usize) {
+        let extras = std::mem::take(&mut self.lexer.extras);
+        self.lexer = T::lexer_with_extras(self.source, extras);
+        self.lexer.bump(at);
+    }
+
+    fn kind(&mut self, start: usize, end: usize) -> SyntaxKind {
+        let text = self.source.get(start..end).unwrap_or("");
+        match self.token.take() {
+            Some(token) => (self.kind)(token, text),
+            // Not reached: `lex_tokens` names each token once, after reading it.
+            None => SyntaxKind(0),
         }
     }
-    out
 }
 
 /// A byte offset as a [`TextSize`]; rowan's sizes are `u32`, and a source
@@ -94,7 +117,7 @@ pub(crate) fn range(start: usize, end: usize) -> TextRange {
 }
 
 /// Whether `lexemes` tile `source` ([`Input::new`]).
-fn tiles(source: &str, lexemes: &[Lexeme]) -> bool {
+fn lexemes_tile(source: &str, lexemes: &[Lexeme]) -> bool {
     let mut end = 0usize;
     for l in lexemes {
         let (start, stop) = (usize::from(l.range.start()), usize::from(l.range.end()));
@@ -204,6 +227,233 @@ impl<'s> Input<'s> {
     }
 }
 
+
+// `lex`'s loop, proved (#2639): whatever a logos lexer returns within what
+// it promises (`TokenStream`), the lexemes tile the source.
+
+/// The source bytes of the token source `s`, as [`lex_tokens`] reads it.
+/// Uninterpreted: the proof holds for every meaning, and the logos adapter
+/// is trusted to mean the source it lexes (docs/internal/proofs.md).
+pub uninterp spec fn stream_text<S>(s: S) -> Seq<u8>;
+
+/// Where the next token of the token source `s` starts: the end of the last
+/// one, as logos starts each token where the last ended.
+pub uninterp spec fn stream_at<S>(s: S) -> int;
+
+/// A token source as [`lex_tokens`] reads it: what logos promises of its
+/// lexer, trusted (docs/internal/proofs.md).
+pub trait TokenStream: Sized {
+    /// The next token: whether it is an error, and where logos ended it.
+    /// None exactly at the end of the source; a token ends inside it, and one
+    /// that is not an error is not empty and ends on a char boundary.
+    fn next_token(&mut self) -> (r: Option<(bool, usize)>)
+        ensures
+            stream_text(*final(self)) == stream_text(*old(self)),
+            r is None <==> stream_at(*old(self)) == stream_text(*old(self)).len(),
+            r matches Some((error, end)) ==> {
+                &&& stream_at(*old(self)) <= end <= stream_text(*old(self)).len()
+                &&& stream_at(*final(self)) == end
+                &&& !error ==> stream_at(*old(self)) < end && is_char_boundary(
+                    stream_text(*old(self)),
+                    end as int,
+                )
+            },
+    ;
+
+    /// Starts the next token at `at`, a char boundary of the source.
+    fn resume(&mut self, at: usize)
+        requires
+            at <= stream_text(*old(self)).len(),
+            is_char_boundary(stream_text(*old(self)), at as int),
+        ensures
+            stream_text(*final(self)) == stream_text(*old(self)),
+            stream_at(*final(self)) == at,
+    ;
+
+    /// The kind of the token just read, whose lexeme is `start..end`.
+    fn kind(&mut self, start: usize, end: usize) -> (r: SyntaxKind)
+        ensures
+            stream_text(*final(self)) == stream_text(*old(self)),
+            stream_at(*final(self)) == stream_at(*old(self)),
+    ;
+}
+
+// rowan's text range, opaque: `emit` makes it, `lexeme_span` reads it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExTextRange(TextRange);
+
+// A lexeme, opaque: the proof reads only the span `emit` gave it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExLexeme(Lexeme);
+
+/// The bytes lexeme `l` covers, as `emit` made it. Trusted, with `emit`
+/// (docs/internal/proofs.md).
+pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
+
+/// Pushes a lexeme of `kind` over `start..end` of the source. Trusted:
+/// rowan's `TextRange` is outside the proof (docs/internal/proofs.md).
+#[verifier::external_body]
+fn emit(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: usize)
+    ensures
+        final(out)@.len() == old(out)@.len() + 1,
+        final(out)@.drop_last() == old(out)@,
+        lexeme_span(final(out)@.last()) == (start as int, end as int),
+{
+    out.push(Lexeme { kind, range: range(start, end) });
+}
+
+/// The lexemes' spans tile `b` up to `pos`: in order, each non-empty, the
+/// first from 0, each from where the last ended, each ending on a char
+/// boundary, and the last at `pos`.
+pub open spec fn tiles(spans: Seq<(int, int)>, b: Seq<u8>, pos: int) -> bool {
+    &&& spans.len() == 0 ==> pos == 0
+    &&& spans.len() > 0 ==> spans[0].0 == 0 && spans.last().1 == pos
+    &&& forall|k: int|
+        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
+            b,
+            spans[k].1,
+        )
+    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
+}
+
+/// `lexemes` tile the source `b` (`tiles`, to its end).
+pub open spec fn tiled(lexemes: Seq<Lexeme>, b: Seq<u8>) -> bool {
+    tiles(lexemes.map_values(|l: Lexeme| lexeme_span(l)), b, b.len() as int)
+}
+
+/// One more span from where the last ended keeps the tiling.
+pub proof fn lemma_tiles_push(spans: Seq<(int, int)>, b: Seq<u8>, pos: int, end: int)
+    requires
+        tiles(spans, b, pos),
+        pos < end,
+        is_char_boundary(b, end),
+    ensures
+        tiles(spans.push((pos, end)), b, end),
+{
+    let t = spans.push((pos, end));
+    assert forall|k: int| 0 <= k < t.len() - 1 implies #[trigger] t[k].1 == t[k + 1].0 by {
+        if k == spans.len() - 1 {
+            assert(t[k] == spans.last());
+        }
+    }
+    assert forall|k: int| 0 <= k < t.len() implies #[trigger] t[k].0 < t[k].1 && is_char_boundary(
+        b,
+        t[k].1,
+    ) by {
+        if k < spans.len() {
+            assert(t[k] == spans[k]);
+        }
+    }
+}
+
+/// The length of `s` in bytes.
+#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
+fn text_len(s: &str) -> (r: usize)
+    ensures
+        r == s.spec_bytes().len(),
+{
+    s.as_bytes().len()
+}
+
+/// The first char boundary after `start`: where one character from `start`
+/// ends (`str::ceil_char_boundary(start + 1)`).
+fn next_boundary(s: &str, start: usize) -> (end: usize)
+    requires
+        start < s.spec_bytes().len(),
+    ensures
+        start < end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+{
+    let n = text_len(s);
+    proof {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+    }
+    let mut end = start + 1;
+    while end < n && !s.is_char_boundary(end)
+        invariant
+            n == s.spec_bytes().len(),
+            start < end <= n,
+            is_char_boundary(s.spec_bytes(), n as int),
+        decreases n - end,
+    {
+        end += 1;
+    }
+    end
+}
+
+/// `lex`'s loop over `tokens`, a lexer of `source` at its start: each token
+/// becomes a lexeme from where the last ended, an error one character, after
+/// which the lexer resumes. The lexemes tile the source, whatever the lexer
+/// returns within what it promises (`TokenStream`).
+#[expect(clippy::while_let_loop, reason = "Verus states the loop's exit (`ensures`) on a `loop`")]
+pub fn lex_tokens<S: TokenStream>(source: &str, tokens: &mut S) -> (r: Vec<Lexeme>)
+    requires
+        stream_text(*old(tokens)) == source.spec_bytes(),
+        stream_at(*old(tokens)) == 0,
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    let ghost n = source.spec_bytes().len();
+    let mut out: Vec<Lexeme> = Vec::new();
+    let mut pos: usize = 0;
+    let ghost mut spans: Seq<(int, int)> = Seq::empty();
+    proof {
+        encode_utf8_valid_utf8(source@);
+        is_char_boundary_start_end_of_seq(source.spec_bytes());
+    }
+    loop
+        invariant_except_break
+            stream_at(*tokens) == pos,
+        invariant
+            n == source.spec_bytes().len(),
+            stream_text(*tokens) == source.spec_bytes(),
+            pos <= n,
+            is_char_boundary(source.spec_bytes(), pos as int),
+            out@.len() == spans.len(),
+            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
+            tiles(spans, source.spec_bytes(), pos as int),
+        ensures
+            pos == n,
+        decreases n - pos,
+    {
+        let Some((error, logos_end)) = tokens.next_token() else {
+            break;
+        };
+        let end = if error {
+            next_boundary(source, pos)
+        } else {
+            logos_end
+        };
+        let kind = tokens.kind(pos, end);
+        let ghost before = out@;
+        emit(&mut out, kind, pos, end);
+        proof {
+            lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
+            spans = spans.push((pos as int, end as int));
+            assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(#[trigger] out@[k])
+                == spans[k] by {
+                if k < before.len() {
+                    assert(out@[k] == before[k]);
+                }
+            }
+        }
+        if error && logos_end != end {
+            // Resume after the character, with what the callbacks remember.
+            tokens.resume(end);
+        }
+        pos = end;
+    }
+    proof {
+        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
+    }
+    out
+}
+
 } // verus!
 
 impl<'s> Input<'s> {
@@ -213,7 +463,7 @@ impl<'s> Input<'s> {
     /// the source builds a tree that misses bytes.
     pub fn new(source: &'s str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Self {
         debug_assert!(
-            tiles(source, &lexemes),
+            lexemes_tile(source, &lexemes),
             "the lexemes do not tile the source (in order, contiguous, 0 to its length, on char boundaries)"
         );
         let significant = (0..lexemes.len())
