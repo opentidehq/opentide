@@ -45,6 +45,7 @@ use opentide_compile::Json;
 use opentide_compile::datadog::{LOGS_SEARCH_PATH, RULES_PATH, VALIDATION_PATH, search_body};
 use opentide_compile::json::Object;
 use serde::Deserialize;
+use vstd::prelude::*;
 
 use crate::Secret;
 use crate::answer::Answer;
@@ -58,7 +59,6 @@ use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Ended, RetryPolicy, Step};
-use vstd::prelude::*;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "datadog";

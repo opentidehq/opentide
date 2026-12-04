@@ -68,9 +68,10 @@ impl Followed {
         self.limit as nat
     }
 
-    /// At least the first page, at most `limit`.
-    #[verifier::type_invariant]
-    spec fn bounded(self) -> bool {
+    /// At least the first page, at most `limit`, and a usable set: what
+    /// `new` makes and every `follow` keeps (the step mutates the set in
+    /// place, which a type invariant would refuse).
+    pub closed spec fn wf(self) -> bool {
         &&& 1 <= self.pages <= self.limit
         &&& self.seen.well_formed()
     }
@@ -79,6 +80,7 @@ impl Followed {
     /// when 0).
     pub fn new(first: String, limit: usize) -> (r: Self)
         ensures
+            r.wf(),
             r.seen() == Set::<Seq<char>>::empty().insert(first@),
             r.pages() == 1,
             r.limit() == if limit == 0 {
@@ -95,20 +97,6 @@ impl Followed {
         Self { seen, pages: 1, limit: if limit == 0 { 1 } else { limit } }
     }
 
-    /// A listing of one page with no link recorded: what
-    /// [`NextLinks`] holds while it steps.
-    pub fn stand_in() -> (r: Self)
-        ensures
-            r.seen() == Set::<Seq<char>>::empty(),
-            r.pages() == 1,
-            r.limit() == 1,
-    {
-        proof {
-            reveal(vstd::laws_eq::obeys_view_eq);
-        }
-        Self { seen: HashSetWithView::new(), pages: 1, limit: 1 }
-    }
-
     /// The pages taken.
     pub fn pages_taken(&self) -> (r: usize)
         ensures
@@ -121,36 +109,38 @@ impl Followed {
     /// (`same_origin`), was never followed, and the listing has a page
     /// left: the page counted and the link recorded. Else nothing changes,
     /// and the refusal says why, in that order.
-    pub fn follow(self, same_origin: bool, next: String) -> (r: (Self, Result<(), Refusal>))
+    pub fn follow(&mut self, same_origin: bool, next: String) -> (r: Result<(), Refusal>)
+        requires
+            old(self).wf(),
         ensures
-            r.0.limit() == self.limit(),
-            r.0.pages() <= r.0.limit(),
-            r.1 is Ok ==> same_origin && !self.seen().contains(next@) && r.0.seen()
-                == self.seen().insert(next@) && r.0.pages() == self.pages() + 1,
-            r.1 is Err ==> r.0.seen() == self.seen() && r.0.pages() == self.pages(),
-            (r.1 == Err::<(), Refusal>(Refusal::OtherOrigin)) == !same_origin,
-            (r.1 == Err::<(), Refusal>(Refusal::Repeated)) == (same_origin
-                && self.seen().contains(next@)),
-            (r.1 == Err::<(), Refusal>(Refusal::TooManyPages)) == (same_origin
-                && !self.seen().contains(next@) && self.pages() >= self.limit()),
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+            final(self).pages() <= final(self).limit(),
+            r is Ok ==> same_origin && !old(self).seen().contains(next@) && final(self).seen()
+                == old(self).seen().insert(next@) && final(self).pages() == old(self).pages() + 1,
+            r is Err ==> final(self).seen() == old(self).seen() && final(self).pages() == old(
+                self,
+            ).pages(),
+            (r == Err::<(), Refusal>(Refusal::OtherOrigin)) == !same_origin,
+            (r == Err::<(), Refusal>(Refusal::Repeated)) == (same_origin && old(self).seen().contains(
+                next@,
+            )),
+            (r == Err::<(), Refusal>(Refusal::TooManyPages)) == (same_origin && !old(
+                self,
+            ).seen().contains(next@) && old(self).pages() >= old(self).limit()),
     {
-        proof {
-            use_type_invariant(&self);
-        }
         if !same_origin {
-            return (self, Err(Refusal::OtherOrigin));
+            return Err(Refusal::OtherOrigin);
         }
         if self.seen.contains(&next) {
-            return (self, Err(Refusal::Repeated));
+            return Err(Refusal::Repeated);
         }
         if self.pages >= self.limit {
-            return (self, Err(Refusal::TooManyPages));
+            return Err(Refusal::TooManyPages);
         }
-        let pages = self.pages;
-        let limit = self.limit;
-        let mut seen = self.seen;
-        seen.insert(next);
-        (Followed { seen, pages: pages + 1, limit }, Ok(()))
+        self.seen.insert(next);
+        self.pages += 1;
+        Ok(())
     }
 }
 
@@ -650,10 +640,7 @@ impl NextLinks {
     pub fn follow(&mut self, link: &str) -> Result<String, LinkError> {
         let next = self.current.join(link).map_err(|_| LinkError::NotAUrl)?;
         let same_origin = next.origin() == self.first.origin();
-        let followed = std::mem::replace(&mut self.followed, Followed::stand_in());
-        let (followed, step) = followed.follow(same_origin, next.as_str().to_owned());
-        self.followed = followed;
-        match step {
+        match self.followed.follow(same_origin, next.as_str().to_owned()) {
             Ok(()) => {
                 self.current = next;
                 Ok(self.current.as_str().to_owned())

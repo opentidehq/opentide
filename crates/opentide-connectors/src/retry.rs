@@ -40,18 +40,19 @@
 //! it is sent again whatever its method.
 //!
 //! Proved with Verus (#2629, `.agents/skills/verus/SKILL.md`): the policy is
-//! [`wait_nanos`], over the kernel's view of an attempt ([`Ended`]), and every
+//! `wait_nanos`, over the kernel's view of an attempt (`Ended`), and every
 //! send loop ([`HttpClient::send`](crate::HttpClient::send),
 //! [`RetryPolicy::wait_out`], Datadog's and Google SecOps' own) is a driver
-//! of [`Resends::next`], a state machine that says send, wait or stop, with
+//! of `Resends::next`, a state machine that says send, wait or stop, with
 //! a ghost count of its sends. A wait is given only after a send
 //! `may_resend` allows (one that never left, one refused for a rate limit,
 //! or an idempotent request answered with a transient status), and only
 //! while fewer than `max_retries` resends were made, so a request is sent at
 //! most `max_retries + 1` times and a `POST` or `PATCH` the tenant answered,
 //! a 502 included, is sent once. Every backoff ([`backoff_nanos`]:
-//! `base_delay * 2^retry`, at most [`MAX_BACKOFF`], no overflow) and every
-//! wait given is at most [`MAX_BACKOFF`] (`cargo xtask verify`). Reading the header (a number, an HTTP-date) and the HTTP stack
+//! `base_delay * 2^retry`, at most [`MAX_BACKOFF`], no overflow, never
+//! shorter for a later retry: `lemma_backoff_monotone`) and every wait given
+//! is at most [`MAX_BACKOFF`] (`cargo xtask verify`). Reading the header (a number, an HTTP-date) and the HTTP stack
 //! are the edge, outside the proof. A normal build erases the specs and
 //! proofs.
 
@@ -80,7 +81,7 @@ pub const MAX_BACKOFF_NANOS: u128 = 120_000_000_000;
 /// How an attempt ended, as the policy reads it: the kernel's view of an
 /// [`Outcome`], or of an [`Attempt::RateLimited`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ended {
+pub(crate) enum Ended {
     /// No connection was made: the request was not sent.
     NotSent,
     /// An answer: its status, and the wait its `Retry-After` asks, in
@@ -119,7 +120,7 @@ pub open spec fn transient(status: u16) -> bool {
 /// refused for its rate limit (it was not executed), or an idempotent one
 /// it answered with a transient status. Nothing else: a `POST` or `PATCH`
 /// that got any answer, a 502 included, reached the tenant.
-pub open spec fn may_resend(idempotent: bool, ended: Ended) -> bool {
+pub(crate) open spec fn may_resend(idempotent: bool, ended: Ended) -> bool {
     match ended {
         Ended::NotSent => true,
         Ended::Answer { status, .. } => idempotent && transient(status),
@@ -151,9 +152,9 @@ pub open spec fn honoured(asked: int) -> int {
     min(asked, MAX_BACKOFF_NANOS as int)
 }
 
-/// Whether [`wait_nanos`] gives a wait: `may_resend` allows the end, and
+/// Whether `wait_nanos` gives a wait: `may_resend` allows the end, and
 /// fewer than `max_retries` resends were made.
-pub open spec fn wait_nanos_spec(max_retries: nat, idempotent: bool, ended: Ended, retried: nat) -> bool {
+pub(crate) open spec fn wait_nanos_spec(max_retries: nat, idempotent: bool, ended: Ended, retried: nat) -> bool {
     may_resend(idempotent, ended) && retried < max_retries
 }
 
@@ -170,6 +171,23 @@ proof fn lemma_pow2_grows(m: nat, n: nat)
     } else if n > 0 {
         lemma_pow2_grows(0, (n - 1) as nat);
     }
+}
+
+/// The backoff never shrinks as the retries grow: `backoff_of(base, m) <=
+/// backoff_of(base, n)` for `m <= n`.
+pub proof fn lemma_backoff_monotone(base: int, m: nat, n: nat)
+    requires
+        base >= 0,
+        m <= n,
+    ensures
+        backoff_of(base, m) <= backoff_of(base, n),
+{
+    lemma_pow2_grows(m, n);
+    assert(base * pow2(m) <= base * pow2(n)) by (nonlinear_arith)
+        requires
+            base >= 0,
+            pow2(m) <= pow2(n),
+    ;
 }
 
 /// Once the backoff is zero or capped, it stays so: a zero base never
@@ -277,7 +295,7 @@ pub fn backoff_nanos(base: u128, retry: u32) -> (r: u128)
 /// `max_retries` resends were made; it is the backoff, a `Retry-After`
 /// honoured (on 429 and 503, and on a rate limit), or a rate limit's
 /// `base` honoured; every one is at most [`MAX_BACKOFF_NANOS`].
-pub fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, retried: u32) -> (w:
+pub(crate) fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, retried: u32) -> (w:
     Option<u128>)
     ensures
         w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
@@ -312,9 +330,9 @@ pub fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, 
     }
 }
 
-/// What a send loop does next ([`Resends::next`]).
+/// What a send loop does next (`Resends::next`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step<T> {
+pub(crate) enum Step<T> {
     /// Send the request; `last` when no other send can follow it, so the
     /// loop may move the request into it.
     Send {
@@ -328,10 +346,10 @@ pub enum Step<T> {
 }
 
 /// The sends of one request, as a send loop drives them: it asks
-/// [`Resends::next`] what to do, sends on [`Step::Send`], hands the next
-/// call how that send ended and what it brought, waits on [`Step::Wait`],
-/// and returns what [`Step::Stop`] gives back.
-pub struct Resends {
+/// `Resends::next` what to do, sends on `Step::Send`, hands the next
+/// call how that send ended and what it brought, waits on `Step::Wait`,
+/// and returns what `Step::Stop` gives back.
+pub(crate) struct Resends {
     max_retries: u32,
     base: u128,
     idempotent: bool,
@@ -357,22 +375,22 @@ pub struct Resends {
 impl Resends {
     /// How each send that was followed by another ended: every send but
     /// the last.
-    pub closed spec fn resent(self) -> Seq<Ended> {
+    pub(crate) closed spec fn resent(self) -> Seq<Ended> {
         self.resent@
     }
 
-    /// The [`Step::Send`]s given so far.
-    pub closed spec fn sends(self) -> nat {
+    /// The `Step::Send`s given so far.
+    pub(crate) closed spec fn sends(self) -> nat {
         self.sends@
     }
 
     /// The resends the policy allows.
-    pub closed spec fn max_retries(self) -> nat {
+    pub(crate) closed spec fn max_retries(self) -> nat {
         self.max_retries as nat
     }
 
     /// Whether the request is idempotent.
-    pub closed spec fn idempotent(self) -> bool {
+    pub(crate) closed spec fn idempotent(self) -> bool {
         self.idempotent
     }
 
@@ -394,7 +412,7 @@ impl Resends {
 
     /// No send yet, on a policy of `max_retries` resends from a base of
     /// `base` nanoseconds, for a request that is `idempotent` or not.
-    pub fn new(max_retries: u32, base: u128, idempotent: bool) -> (r: Self)
+    pub(crate) fn new(max_retries: u32, base: u128, idempotent: bool) -> (r: Self)
         ensures
             r.resent() == Seq::<Ended>::empty(),
             r.sends() == 0,
@@ -414,7 +432,7 @@ impl Resends {
     }
 
     /// The resends made so far.
-    pub fn retried(&self) -> (r: u32)
+    pub(crate) fn retried(&self) -> (r: u32)
         ensures
             r == self.resent().len(),
     {
@@ -429,14 +447,14 @@ impl Resends {
     ///
     /// A send is given first and after each wait, flagged `last` when no
     /// other can follow it. The send out is followed by a wait exactly when
-    /// [`wait_nanos`] gives one (`may_resend` allows its end, and fewer than
+    /// `wait_nanos` gives one (`may_resend` allows its end, and fewer than
     /// `max_retries` resends were made), and else by a stop, which hands
     /// back what it brought. So at most `max_retries + 1` sends, every one
     /// but the first after a send `may_resend` allows: a `POST` or `PATCH`
     /// the tenant answered, a 502 included, is never sent again. A call
     /// that reports nothing while a send is out (no loop makes one) changes
     /// nothing and waits nothing.
-    pub fn next<T>(&mut self, last: Option<(Ended, T)>) -> (r: Step<T>)
+    pub(crate) fn next<T>(&mut self, last: Option<(Ended, T)>) -> (r: Step<T>)
         ensures
             final(self).max_retries() == old(self).max_retries(),
             final(self).idempotent() == old(self).idempotent(),
@@ -595,9 +613,9 @@ pub enum Outcome<'a> {
 }
 
 impl Outcome<'_> {
-    /// The kernel's view of the outcome ([`Ended`]): *now* reads a
+    /// The kernel's view of the outcome (`Ended`): *now* reads a
     /// `Retry-After` given as a date.
-    pub fn ended(self, now: jiff::Timestamp) -> Ended {
+    pub(crate) fn ended(self, now: jiff::Timestamp) -> Ended {
         match self {
             Outcome::Answer {
                 status,
@@ -629,8 +647,8 @@ impl RetryPolicy {
         }
     }
 
-    /// The sends of one request on this policy ([`Resends`]).
-    pub fn resends(&self, idempotent: bool) -> Resends {
+    /// The sends of one request on this policy (`Resends`).
+    pub(crate) fn resends(&self, idempotent: bool) -> Resends {
         Resends::new(self.max_retries, nanos(self.base_delay), idempotent)
     }
 
@@ -672,7 +690,7 @@ impl RetryPolicy {
 
     /// [`wait`](Self::wait) for a request whose idempotency is known
     /// ([`Request::is_idempotent`](crate::transport::Request::is_idempotent)):
-    /// a transient answer is retried only when *idempotent* ([`wait_nanos`]).
+    /// a transient answer is retried only when *idempotent* (`wait_nanos`).
     pub fn wait_for(
         &self,
         idempotent: bool,
@@ -715,7 +733,7 @@ impl RetryPolicy {
     /// The wait before resending a rate-limited request after *retried*
     /// resends, or `None` when they are spent: the `Retry-After` it was
     /// answered with ([`parse_retry_after`]), else `base_delay`, at most
-    /// [`MAX_BACKOFF`] ([`wait_nanos`] on [`Ended::RateLimited`]).
+    /// [`MAX_BACKOFF`] (`wait_nanos` on `Ended::RateLimited`).
     pub fn rate_limit_wait(
         &self,
         retry_after: Option<&str>,
