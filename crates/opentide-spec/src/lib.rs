@@ -679,4 +679,44 @@ pub proof fn lemma_char_end(bytes: Seq<u8>, at: int)
     }
 }
 
+/// No char boundary falls inside a character: the character that starts at
+/// char boundary `at` ends at or before any later boundary `end`.
+pub proof fn lemma_char_within(bytes: Seq<u8>, at: int, end: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < end <= bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, end),
+    ensures
+        at + lead_width(bytes[at]) <= end,
+{
+    use vstd::utf8::*;
+    lemma_char_end(bytes, at);
+    if end < at + lead_width(bytes[at]) {
+        let s = bytes.subrange(at, bytes.len() as int);
+        valid_utf8_split(bytes, at);
+        assert(bytes[at..] =~= s);
+        reveal_with_fuel(valid_utf8, 1);
+        assert(valid_first_scalar(s));
+        assert(s[end - at] == bytes[end]);
+        assert(is_continuation_byte(bytes[end]));
+        is_char_boundary_iff_not_is_continuation_byte(bytes, end);
+    }
+}
+
+/// An ASCII byte of valid UTF-8 is a character of its own: char boundaries
+/// fall before and after it.
+pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < bytes.len(),
+        bytes[at] < 0x80u8,
+    ensures
+        vstd::utf8::is_char_boundary(bytes, at),
+        vstd::utf8::is_char_boundary(bytes, at + 1),
+{
+    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(bytes, at);
+    lemma_char_end(bytes, at);
+}
+
 } // verus!
