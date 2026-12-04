@@ -206,6 +206,27 @@ pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, Co
         }
     }
     .ok_or_else(too_long)?;
+    let stretched = stretch(minutes, skew).ok_or_else(too_long)?;
+    let total = offset.checked_add(stretched).ok_or_else(too_long)?;
+    // A negative `schedule_offset` or `allow_skew` can take the minutes
+    // below 0, which would write `--40m@m` (#2595).
+    if total < 0 {
+        return Err(invalid(&format!(
+            "lookback {time:?} is {total} minutes once allow_skew and schedule_offset apply: \
+             the earliest time cannot be after the search runs"
+        )));
+    }
+    Ok(format!("-{total}m@m"))
+}
+
+/// `minutes` stretched by `skew` (0.1 for 10 %), rounded half to even;
+/// `None` past `i64`. Without a skew (`0`), the minutes as they are: a
+/// lookback validation accepts is written exactly, `i64::MAX` minutes
+/// included, where the float step rounds a count past 2^53.
+fn stretch(minutes: i64, skew: f64) -> Option<i64> {
+    if skew == 0.0 {
+        return Some(minutes);
+    }
     #[expect(
         clippy::cast_precision_loss,
         reason = "a lookback past 2^53 minutes (17 billion years) may round; it cannot wrap"
@@ -218,24 +239,11 @@ pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, Co
     )]
     let in_range =
         stretched.is_finite() && stretched >= i64::MIN as f64 && stretched < i64::MAX as f64;
-    if !in_range {
-        return Err(too_long());
-    }
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "checked above: a whole number inside i64's range"
+        reason = "checked: a whole number inside i64's range"
     )]
-    let stretched = stretched as i64;
-    let total = offset.checked_add(stretched).ok_or_else(too_long)?;
-    // A negative `schedule_offset` or `allow_skew` can take the minutes
-    // below 0, which would write `--40m@m` (#2595).
-    if total < 0 {
-        return Err(invalid(&format!(
-            "lookback {time:?} is {total} minutes once allow_skew and schedule_offset apply: \
-             the earliest time cannot be after the search runs"
-        )));
-    }
-    Ok(format!("-{total}m@m"))
+    in_range.then_some(stretched as i64)
 }
 
 /// The tenant's settings.
@@ -1051,6 +1059,53 @@ mod tests {
             splunk_timerange("1000000000d", 0.0, 0).unwrap(),
             "-1440000000000m@m"
         );
+    }
+
+    /// #2654: without a skew, a lookback is written in exactly its minutes,
+    /// where the float step once rounded a count past 2^53 and refused
+    /// `i64::MAX` minutes, which validation accepts; and validation accepts
+    /// exactly the lookbacks deploy writes for a tenant without a skew or an
+    /// offset, and the empty one it leaves out.
+    #[test]
+    fn validation_and_deploy_accept_the_same_lookbacks() {
+        assert_eq!(
+            splunk_timerange("9223372036854775807m", 0.0, 0).unwrap(),
+            "-9223372036854775807m@m"
+        );
+        assert_eq!(
+            splunk_timerange("9007199254740993m", 0.0, 0).unwrap(),
+            "-9007199254740993m@m"
+        );
+        for text in [
+            "",
+            "90m",
+            " 5m",
+            "5 m",
+            "007h",
+            "0d",
+            "9223372036854775807m",
+            "9223372036854775808m",
+            "153722867280912930h",
+            "153722867280912931h",
+            "6405119470038038d",
+            "6405119470038039d",
+            "99999999999999999999999d",
+            "-5m",
+            "+5m",
+            "1w",
+            "hourly",
+            "1é",
+            "😀",
+            "m",
+            "5m ",
+            "1.5h",
+            "٣m",
+        ] {
+            let validated =
+                opentide_schema::objects::platform::splunk::check_lookback(text).is_ok();
+            let deployed = text.is_empty() || splunk_timerange(text, 0.0, 0).is_ok();
+            assert_eq!(validated, deployed, "{text:?}");
+        }
     }
 
     /// #2595: a signed count is refused, not written as `--5m@m` or

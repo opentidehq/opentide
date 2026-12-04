@@ -55,34 +55,41 @@ optional_model! {
 }
 
 /// A Splunk `lookback` (`Nm`, `Nh`, `Nd`): deploy writes it as an earliest
-/// time in whole minutes (`splunk_timerange`), an `i64`. Validation refuses
-/// a count whose minutes do not fit ([`MAX_LOOKBACK_MINUTES`]:
-/// `9999999999999999d`), which deploy refuses too (#1928), and a signed
-/// count (`-5m`, `+5m`), which deploy once wrote as `--5m@m` and now refuses
-/// (#2595); any other shape stays deploy's to judge, as before.
+/// time in whole minutes (`splunk_timerange`), an `i64`. Validation accepts
+/// exactly the lookbacks deploy writes for a tenant without `allow_skew` or
+/// `schedule_offset`, and the empty one deploy leaves out: it refuses a count
+/// whose minutes do not fit ([`MAX_LOOKBACK_MINUTES`]: `9999999999999999d`,
+/// #1928), a signed count (`-5m`, `+5m`), which deploy once wrote as
+/// `--5m@m` (#2595), and any other shape (`1w`, `hourly`), which deploy
+/// refuses (#2654).
 pub fn check_lookback(value: &str) -> Result<(), Violation> {
+    if value.is_empty() {
+        return Ok(());
+    }
     let mut chars = value.chars();
     let minutes_per_unit: i64 = match chars.next_back() {
         Some('m') => 1,
         Some('h') => 60,
         Some('d') => 1_440,
-        _ => return Ok(()),
+        _ => return Err(not_a_lookback(value)),
     };
     let count = chars.as_str().trim();
-    if let Some(digits) = count.strip_prefix(['-', '+'])
-        && !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(Violation::value_error(format!(
-            "Lookback {} must be a whole number of minutes, hours or days without a sign",
-            repr::quote(value)
-        )));
+    if count.is_empty() || !count.bytes().all(|byte| byte.is_ascii_digit()) {
+        if let Some(digits) = count.strip_prefix(['-', '+'])
+            && !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(Violation::value_error(format!(
+                "Lookback {} must be a whole number of minutes, hours or days without a sign",
+                repr::quote(value)
+            )));
+        }
+        return Err(not_a_lookback(value));
     }
-    let fits = match count.parse::<i64>() {
-        Ok(count) => count.checked_mul(minutes_per_unit).is_some(),
-        // A run of digits too long for an `i64`; any other text is not a count.
-        Err(_) => count.is_empty() || !count.bytes().all(|byte| byte.is_ascii_digit()),
-    };
+    // A run of digits too long for an `i64` is too long too.
+    let fits = count
+        .parse::<i64>()
+        .is_ok_and(|count| count.checked_mul(minutes_per_unit).is_some());
     if fits {
         Ok(())
     } else {
@@ -92,6 +99,14 @@ pub fn check_lookback(value: &str) -> Result<(), Violation> {
             repr::quote(value)
         )))
     }
+}
+
+/// A lookback that is not a whole number and a unit, which deploy refuses.
+fn not_a_lookback(value: &str) -> Violation {
+    Violation::value_error(format!(
+        "Lookback {} must be a whole number followed by m, h or d (90m, 1h, 30d)",
+        repr::quote(value)
+    ))
 }
 
 /// The longest lookback deploy writes, in minutes: `i64::MAX`.
@@ -460,10 +475,9 @@ mod tests {
             "153722867280912930h",
             "6405119470038038d",
             "",
-            "1w",
-            "hourly",
-            "1é",
-            "😀",
+            " 5m",
+            "5 m",
+            "007h",
         ] {
             assert_eq!(check_lookback(text), Ok(()), "{text:?}");
         }
@@ -498,5 +512,25 @@ mod tests {
             "Lookback \"-5m\" must be a whole number of minutes, hours or days without a sign"
         );
         assert_eq!(check_lookback("0m"), Ok(()));
+    }
+
+    /// #2654: a lookback deploy refuses for its shape is refused at
+    /// validation too, where it once passed and failed only at deploy.
+    #[test]
+    fn a_lookback_deploy_cannot_write_is_refused() {
+        for text in [
+            "1w", "hourly", "1é", "😀", "m", " m", "5m ", "1.5h", "x5d", "٣m",
+        ] {
+            let violation = check_lookback(text).unwrap_err();
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text:?}");
+            assert!(
+                violation.message.contains("whole number followed by"),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            check_lookback("1w").unwrap_err().message,
+            "Lookback \"1w\" must be a whole number followed by m, h or d (90m, 1h, 30d)"
+        );
     }
 }
