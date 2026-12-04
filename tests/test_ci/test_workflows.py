@@ -45,6 +45,9 @@ WRITES = {
     ("publish.yml", "pypi"): {"id-token"},
     ("publish.yml", "crates"): {"id-token"},
     ("publish.yml", "npm"): {"id-token"},
+    # Moves npm's `next` with trusted publishing (npm-dist-tags.yml).
+    ("publish.yml", "npm-dist-tags"): {"id-token"},
+    ("npm-dist-tags.yml", "next"): {"id-token"},
 }
 
 #: The Python oracle's byte-level comparisons run by hand only. `corpus
@@ -286,7 +289,7 @@ def test_permissions_are_least_privilege_and_checkouts_keep_no_credentials(path:
             for job_id, job in workflow["jobs"].items()
             if (job.get("permissions") or {}).get("id-token") == "write"
         }
-        assert holders == {"attest", "pypi", "crates", "npm"}
+        assert holders == {"attest", "pypi", "crates", "npm", "npm-dist-tags"}
         assert top == {"contents": "read"}
     if path.name == "vocab-upstream.yml":
         return
