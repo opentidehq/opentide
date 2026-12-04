@@ -769,7 +769,6 @@ pub mod json;
 #[cfg(feature = "markdown")]
 pub mod markdown;
 pub mod node;
-pub mod spec;
 pub mod suggest;
 pub mod text;
 pub mod tree;

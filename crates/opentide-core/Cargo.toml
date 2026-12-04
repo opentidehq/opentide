@@ -39,8 +39,6 @@ indexmap.workspace = true
 memchr = "2"
 # `node`: a string scalar of up to 24 bytes kept inline (`Value::Str`).
 compact_str = "0.9"
-# The Verus proofs (#2588, xtask/verus.toml): erased from a normal build.
-vstd.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 # `ids`: every crate's UUID reading and recognising (#1938).
@@ -58,7 +56,3 @@ shlex = { workspace = true, optional = true }
 # saphyr-parser's events with their spans and saphyr's core-schema scalars.
 saphyr.workspace = true
 saphyr-parser.workspace = true
-
-# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
-[package.metadata.verus]
-verify = true

@@ -1,11 +1,14 @@
-//! Ghost specifications and lemmas the workspace's Verus proofs share (#2588,
+//! The ghost specifications and lemmas opentide's Verus proofs share (#2588,
 //! `.agents/skills/verus/SKILL.md`): the UTF-8 and UTF-16 lengths of text as
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
 //! edit: a range replaced by new text), and sorted disjoint spans.
 //!
-//! Ghost code only: a normal build erases the whole module. A proof elsewhere
-//! states its contract in these terms (`utf16_len(s.take(i))` is the column
-//! of char `i`), so that two crates' contracts about one text compose.
+//! Ghost code only: a normal build erases the whole crate, so depending on it
+//! costs a build nothing but `vstd`. A proof in any crate states its contract
+//! in these terms (`utf16_len(s.take(i))` is the column of char `i`), so that
+//! two crates' contracts about one text compose. It sits below every other
+//! crate (`xtask/layers.toml`): a parser's proof uses it without depending on
+//! `opentide-core`.
 
 use vstd::prelude::*;
 

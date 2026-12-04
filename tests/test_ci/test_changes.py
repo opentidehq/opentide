@@ -28,6 +28,8 @@ ROOT = "/repo"
 # name -> (directory, [(dependency, kind)]); a dependency outside the
 # workspace (serde) has no path and never counts.
 CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
+    # The Verus proofs' ghost specs (xtask/verus.toml): no workspace dependency.
+    "opentide-spec": ("crates/opentide-spec", [("vstd", None)]),
     "opentide-parse": ("crates/opentide-parse", [("serde", None)]),
     "opentide-kql": ("crates/opentide-kql", [("opentide-parse", None)]),
     "opentide-kuery": ("crates/opentide-kuery", [("opentide-parse", None)]),
@@ -477,12 +479,16 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate's own file (xtask/verus.toml lists opentide-parse).
         ("crates/opentide-parse/src/token_set.rs", True),
         ("crates/opentide-parse/Cargo.toml", True),
+        # The shared ghost specs, a crate of their own below every other.
+        ("crates/opentide-spec/src/lib.rs", True),
         # The pin, the command and the script that installs Verus.
         ("xtask/verus.toml", True),
         ("xtask/src/verify.rs", True),
         ("scripts/verus-install.sh", True),
         # A crate above a verified one: its proofs cannot change.
         ("crates/opentide-kql/src/parse.rs", False),
+        # A crate no verified crate depends on.
+        ("crates/opentide-schema/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),

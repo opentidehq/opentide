@@ -10,6 +10,7 @@ exclude = ["fuzz", "vendor"]
 members = [
     "crates/opentide-core",
     "crates/opentide-dataset",
+    "crates/opentide-spec",
     "crates/opentide-highlight",
     "crates/opentide-parse",
     "crates/opentide-kql",
