@@ -433,11 +433,11 @@ fn schedule_of(block: &ElasticConfig) -> Result<Schedule, CompileError> {
     );
     let interval = bounded(interval, "scheduling.interval")?.to_owned();
     let lookback = bounded(lookback, "scheduling.lookback")?;
-    let window = duration::elastic_format(
-        duration::elastic_seconds(&interval, false)
-            .map_err(failed)?
-            .saturating_add(duration::elastic_seconds(lookback, true).map_err(failed)?),
-    );
+    // Exact: both are at most `ELASTIC_MAX_SECONDS` (#1982, proved in opentide-core).
+    let window = duration::elastic_format(opentide_core::duration::elastic_window(
+        duration::elastic_seconds(&interval, false).map_err(failed)?,
+        duration::elastic_seconds(lookback, true).map_err(failed)?,
+    ));
     Ok(Schedule {
         max_alerts,
         interval,
