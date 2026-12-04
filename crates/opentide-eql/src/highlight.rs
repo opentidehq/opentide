@@ -537,6 +537,16 @@ impl DepthScan {
         !(self.idle || self.broken)
     }
 
+    /// Whether a token failed the scan's checks (out of order, empty, past the source, or an
+    /// opener or prefix that does not start with one): the scan then stops, and
+    /// [`DepthScan::finish`] reports nothing.
+    pub(crate) fn is_stopped(&self) -> (r: bool)
+        ensures
+            r == self.stopped(),
+    {
+        self.broken
+    }
+
     /// Reads the next visible token: its class, and its span `[start, end)` in `source`.
     pub(crate) fn feed(&mut self, source: &[u8], class: DepthToken, start: usize, end: usize)
         requires
