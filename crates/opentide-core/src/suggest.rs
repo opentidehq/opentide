@@ -324,8 +324,9 @@ pub fn bag_distance(a: &str, b: &str) -> Option<usize> {
     // The characters both share, counting repeats: `a` has `a.len() -
     // shared` the other lacks, and `b` has `b.len() - shared`. One pass over
     // each spelling, where summing all 128 counts cost more than the
-    // spellings themselves on the short names it measures (ADR 0014).
-    let mut counts = [0u32; 128];
+    // spellings themselves on the short names it measures (ADR 0014). A
+    // count is a `usize`, as no spelling holds more bytes than that.
+    let mut counts = [0usize; 128];
     for byte in a.bytes() {
         counts[usize::from(byte)] += 1;
     }
@@ -741,6 +742,18 @@ mod tests {
         assert_eq!(Candidates::new(["xöüßéy"]).closest("äöüßé"), None);
         assert_eq!(Candidates::new(["xöüßé"]).closest("äöüßé"), Some(0));
         assert_eq!(fold("Straße-Nord"), "straßenord");
+    }
+
+    /// More than `u32::MAX` copies of one byte: their count overflowed a
+    /// `u32` (#2609), a panic in a debug build and, in a release one, a bag
+    /// distance too large, which could cut a candidate the edit distance
+    /// keeps. Ignored by default: the spelling takes 4 GiB.
+    #[test]
+    #[ignore = "allocates 4 GiB"]
+    fn a_count_past_u32_max_does_not_overflow() {
+        let long = "a".repeat(usize::try_from(u32::MAX).unwrap().saturating_add(1));
+        assert_eq!(bag_distance(&long, ""), Some(long.len()));
+        assert_eq!(bag_distance(&long, "b"), Some(long.len()));
     }
 
     /// The bag distance as first written: the 128 counts summed each way.
