@@ -23,6 +23,7 @@ pub mod brand;
 pub mod ci;
 pub mod codeframe;
 pub mod diagnostic;
+mod fit;
 pub mod glyphs;
 pub mod outcome;
 pub mod progress;

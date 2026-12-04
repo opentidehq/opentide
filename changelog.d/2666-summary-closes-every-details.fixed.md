@@ -1,0 +1,1 @@
+- **A cut job summary closes every `<details>` it leaves open** ([#2666](https://github.com/opentidehq/opentide/issues/2666)). A summary over the size limit is cut at a line and a `</details>` is added for the block it left open; with two blocks open it added one, so the rest of the job page rendered inside the other. It adds one for each, and still fits the limit.

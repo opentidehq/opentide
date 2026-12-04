@@ -236,24 +236,19 @@ pub fn fit(markdown: &str, limit: usize) -> String {
         return markdown.to_owned();
     }
     let note = "\n… summary truncated; the job log has everything.\n";
-    let budget = limit
-        .saturating_sub(note.len())
-        .saturating_sub("\n</details>\n".len());
-    let mut kept: Vec<&str> = Vec::new();
-    let mut used = 0;
-    for line in markdown.lines() {
-        let size = line.len() + 1;
-        if used + size > budget {
-            break;
+    let lines: Vec<&[u8]> = markdown.lines().map(str::as_bytes).collect();
+    // Proved (`super::fit`, #2666): at most `limit` bytes once the limit holds
+    // the note, whole lines, a `</details>` for every `<details>` left open.
+    match super::fit::plan(&lines, markdown.len(), limit, note.len()) {
+        super::fit::Plan::Whole => markdown.to_owned(),
+        super::fit::Plan::Cut { kept, closers } => {
+            let mut text = markdown.lines().take(kept).collect::<Vec<_>>().join("\n");
+            for _ in 0..closers {
+                text.push_str("\n</details>");
+            }
+            text + "\n" + note
         }
-        kept.push(line);
-        used += size;
     }
-    let mut text = kept.join("\n");
-    if text.matches("<details>").count() > text.matches("</details>").count() {
-        text.push_str("\n</details>");
-    }
-    text + "\n" + note
 }
 
 fn strategies_line(result: &Json, lines: &mut Vec<String>) {
@@ -595,6 +590,40 @@ mod tests {
         assert_eq!(shorten(" a\r\nb\r\nc\n", 2, 300), "a\nb …");
         assert_eq!(shorten("abcdef", 2, 4), "abc …");
         assert_eq!(fit("short\n", 10), "short\n");
+    }
+
+    #[test]
+    fn a_cut_summary_fits_its_limit_and_closes_every_open_details() {
+        let note = "\n… summary truncated; the job log has everything.\n";
+        let markdown = "<details><summary>a</summary>\n".to_owned()
+            + &"line one\n".repeat(20)
+            + "</details>\n";
+        let limit = note.len() + 60;
+        let cut = fit(&markdown, limit);
+        assert!(cut.len() <= limit, "{cut:?}");
+        assert!(cut.ends_with(note), "{cut:?}");
+        assert_eq!(
+            cut.matches("<details>").count(),
+            cut.matches("</details>").count()
+        );
+        assert!(
+            cut.starts_with("<details><summary>a</summary>\nline one"),
+            "{cut:?}"
+        );
+        // Nested blocks: each one is closed, not only the last (#2666).
+        let nested = "<details>\n<details>\n".to_owned() + &"x\n".repeat(100);
+        let limit = note.len() + 60;
+        let cut = fit(&nested, limit);
+        assert!(cut.len() <= limit, "{cut:?}");
+        assert_eq!(cut.matches("<details>").count(), 2);
+        assert_eq!(cut.matches("</details>").count(), 2, "{cut:?}");
+        // A text that fits is itself, and a limit that holds only the note
+        // keeps no line.
+        assert_eq!(fit("short\n", 10), "short\n");
+        assert_eq!(
+            fit(&"abc\n".repeat(100), note.len() + 1),
+            format!("\n{note}")
+        );
     }
 
     #[test]
