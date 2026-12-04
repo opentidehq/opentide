@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use opentide_schema::vocab::Vocabularies;
 
 use rayon::prelude::*;
+use vstd::prelude::*;
 
 use crate::config::{self, ConfigError, Configuration};
 use crate::discover;
@@ -214,6 +215,187 @@ fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<P
         })
         .collect()
 }
+
+// Which cached files a change names (#2630). A path is its components
+// (`components_of`, abstract: `Path::components`), and a path is at or under
+// another when the other's components start its own (`Path::starts_with`).
+// The predicates `stale` and `stale_under` test each cached file with are
+// proved; the sets they gather (`named`) are proved equal, the fast path
+// included, given that no cached file is under another (`no_nesting`: the
+// listing holds files only, `discover`). Trusted: docs/internal/proofs.md.
+verus! {
+
+/// A path's components, `Path::components`.
+pub uninterp spec fn components_of(path: PathBuf) -> Seq<Seq<u8>>;
+
+/// `path` is `base` or under it: `base`'s components start `path`'s
+/// (`Path::starts_with`).
+pub open spec fn under(path: PathBuf, base: PathBuf) -> bool {
+    components_of(base).is_prefix_of(components_of(path))
+}
+
+/// `Path::starts_with`, as `under`.
+#[verifier::external_body]
+#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what the cache keys")]
+fn starts_with(path: &PathBuf, base: &PathBuf) -> (r: bool)
+    ensures
+        r == under(*path, *base),
+{
+    path.starts_with(base)
+}
+
+/// `path` is under one of `paths`.
+pub open spec fn under_any(path: PathBuf, paths: Seq<&PathBuf>) -> bool {
+    exists|i: int| 0 <= i < paths.len() && under(path, *#[trigger] paths[i])
+}
+
+/// The cached file `cached` (a symbolic link to `target`, when it is one) is
+/// named by `paths`: it, or what it points at, is at or under one of them.
+pub open spec fn named_by(cached: PathBuf, target: Option<PathBuf>, paths: Seq<&PathBuf>) -> bool {
+    under_any(cached, paths) || (target is Some && under_any(target->Some_0, paths))
+}
+
+/// Whether `path` is under one of `paths`.
+fn is_under_any(path: &PathBuf, paths: &[&PathBuf]) -> (r: bool)
+    ensures
+        r == under_any(*path, paths@),
+{
+    let mut i: usize = 0;
+    while i < paths.len()
+        invariant
+            i <= paths.len(),
+            forall|j: int| 0 <= j < i ==> !under(*path, *#[trigger] paths@[j]),
+        decreases paths.len() - i,
+    {
+        if starts_with(path, paths[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the cached file `cached`, a symbolic link to `target` when it is
+/// one, is named by `paths`: `stale_under`'s test of each cached file, each
+/// path asked of the file, then of its target.
+#[expect(clippy::collapsible_if, reason = "Verus reads no `if let` chain")]
+fn is_named_by(cached: &PathBuf, target: Option<&PathBuf>, paths: &[&PathBuf]) -> (r: bool)
+    ensures
+        r == named_by(
+            *cached,
+            match target {
+                Some(t) => Some(*t),
+                None => None,
+            },
+            paths@,
+        ),
+{
+    let mut i: usize = 0;
+    while i < paths.len()
+        invariant
+            i <= paths.len(),
+            forall|j: int|
+                0 <= j < i ==> !under(*cached, *#[trigger] paths@[j]) && (target is None || !under(
+                    *target->Some_0,
+                    *paths@[j],
+                )),
+        decreases paths.len() - i,
+    {
+        if starts_with(cached, paths[i]) {
+            return true;
+        }
+        if let Some(target) = target {
+            if starts_with(target, paths[i]) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+// ---- The sets: the cached files a change names. ----
+
+/// The cached files `forms` name: each at or under a form, and each symbolic
+/// link whose target is (`links` maps a link to its target).
+pub open spec fn named(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
+    PathBuf,
+> {
+    cached.filter(
+        |c: PathBuf|
+            exists|f: PathBuf|
+                #![trigger forms.contains(f)]
+                forms.contains(f) && (under(c, f) || (links.contains_key(c) && under(links[c], f))),
+    )
+}
+
+/// What `stale` gathers: the forms the cache holds and the cached links to
+/// a path under one of them; then, for the other forms, every cached file
+/// `stale_under` finds.
+pub open spec fn gathered(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
+    PathBuf,
+> {
+    let held = forms.intersect(cached);
+    let other = forms.difference(cached);
+    held.union(
+        cached.filter(
+            |l: PathBuf|
+                links.contains_key(l) && exists|f: PathBuf|
+                    #![trigger held.contains(f)]
+                    held.contains(f) && under(links[l], f),
+        ),
+    ).union(named(cached, links, other))
+}
+
+/// No cached file is under another: the listing holds files only, and
+/// nothing is under a file but itself.
+pub open spec fn no_nesting(cached: Set<PathBuf>) -> bool {
+    forall|a: PathBuf, b: PathBuf|
+        #![trigger cached.contains(a), cached.contains(b)]
+        cached.contains(a) && cached.contains(b) && under(a, b) ==> a == b
+}
+
+/// `stale`'s fast path is exact: a form the cache holds names itself and
+/// the links to a path under it, and no other cached file, so what `stale`
+/// gathers is every cached file the forms name.
+pub proof fn lemma_gathered_is_named(
+    cached: Set<PathBuf>,
+    links: Map<PathBuf, PathBuf>,
+    forms: Set<PathBuf>,
+)
+    requires
+        no_nesting(cached),
+    ensures
+        gathered(cached, links, forms) == named(cached, links, forms),
+{
+    let held = forms.intersect(cached);
+    let other = forms.difference(cached);
+    assert forall|c: PathBuf| #[trigger]
+        gathered(cached, links, forms).contains(c) == named(cached, links, forms).contains(c) by {
+        if held.contains(c) {
+            // A form is at itself.
+            assert(components_of(c).is_prefix_of(components_of(c)));
+            assert(under(c, c));
+            assert(forms.contains(c));
+        }
+        if named(cached, links, forms).contains(c) {
+            let f = choose|f: PathBuf|
+                #![trigger forms.contains(f)]
+                forms.contains(f) && (under(c, f) || (links.contains_key(c) && under(links[c], f)));
+            if cached.contains(f) {
+                assert(held.contains(f));
+                if under(c, f) {
+                    assert(c == f);
+                }
+            } else {
+                assert(other.contains(f));
+            }
+        }
+    }
+    assert(gathered(cached, links, forms) =~= named(cached, links, forms));
+}
+
+} // verus!
 
 impl Workspace {
     /// Opens the workspace `options` place, reading through `fs`.
@@ -834,7 +1016,9 @@ impl Workspace {
     /// A form the cache holds is a file of the last listing, which lists
     /// files only (`discover`), so no other cached file is under it: it names
     /// itself and the links to it, and only the other forms are compared with
-    /// every cached file. An edit names the file it edits, and comparing it
+    /// every cached file (`lemma_gathered_is_named`: what this gathers is
+    /// every cached file the forms name, given that no cached file is under
+    /// another; each file's test is `is_named_by`, proved). An edit names the file it edits, and comparing it
     /// with each of 5,000 cached paths was a tenth of what was left of a
     /// keystroke's bookkeeping (#2122).
     fn stale(&self, forms: &[Vec<PathBuf>]) -> HashSet<PathBuf> {
@@ -847,8 +1031,7 @@ impl Workspace {
             self.links
                 .iter()
                 .filter(|(link, target)| {
-                    cached.iter().any(|path| target.starts_with(path))
-                        && self.parsed.contains_key(*link)
+                    is_under_any(target, &cached) && self.parsed.contains_key(*link)
                 })
                 .map(|(link, _)| link.clone()),
         );
@@ -864,13 +1047,7 @@ impl Workspace {
         stale_scan_steps(self.parsed.len());
         self.parsed
             .keys()
-            .filter(|cached| {
-                let target = self.links.get(*cached);
-                paths.iter().any(|path| {
-                    cached.starts_with(path)
-                        || target.is_some_and(|target| target.starts_with(path))
-                })
-            })
+            .filter(|cached| is_named_by(cached, self.links.get(*cached), paths))
             .cloned()
             .collect()
     }
