@@ -25,6 +25,7 @@
 
 use crate::tide::InjectedQuery;
 use crate::tide::parts;
+use crate::tide::repair::note_repair;
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
 use opentide_core::tree::{Node, NodeRef, Value};
@@ -467,7 +468,20 @@ fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan
 fn stripped(text: &str, map: &[usize]) -> (String, Vec<usize>) {
     let body = text.trim();
     let start = text.len() - text.trim_start().len();
-    (body.to_string(), map[start..start + body.len()].to_vec())
+    (body.to_string(), map_range(map, start, body.len()).to_vec())
+}
+
+/// The `len` entries of `map` from `offset`, or as many as it has there: a
+/// decoder's map has an entry per byte of its text, so a short one is a
+/// repair (counted), and the builder fills it up, never a panic.
+fn map_range(map: &[usize], offset: usize, len: usize) -> &[usize] {
+    match map.get(offset..offset.saturating_add(len)) {
+        Some(range) => range,
+        None => {
+            note_repair();
+            map.get(offset.min(map.len())..).unwrap_or_default()
+        }
+    }
 }
 
 /// A section header deploy writes itself, if a fragment has one: the byte
@@ -898,7 +912,7 @@ impl Assembly<'_> {
             for line in text.split('\n') {
                 self.b.synthetic("        ", at, field);
                 self.b
-                    .push(line, &map[offset..offset + line.len()], field, false);
+                    .push(line, map_range(&map, offset, line.len()), field, false);
                 self.b.synthetic("\n", at, field);
                 offset += line.len() + 1;
             }
@@ -971,6 +985,27 @@ pub(crate) fn on_assembled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A body's map shorter than its text (no decoder makes one) is cut where
+    /// it ends, never sliced past it (#2617, #2652: `stripped` and `bodies`
+    /// indexed `map[a..b]`), and the cut is a counted repair.
+    #[test]
+    fn a_short_map_is_cut_not_sliced_past() {
+        let count = crate::tide::repair::thread_repairs;
+        let before = count();
+        assert_eq!(map_range(&[1, 2, 3], 1, 2), [2, 3]);
+        assert_eq!(count(), before);
+        assert_eq!(map_range(&[1, 2, 3], 2, 5), [3]);
+        assert_eq!(map_range(&[1, 2, 3], 7, 1), [] as [usize; 0]);
+        assert_eq!(map_range(&[1, 2, 3], usize::MAX, 2), [] as [usize; 0]);
+        assert_eq!(count(), before + 3);
+        let (body, map) = stripped("  ab  ", &[0, 1, 2]);
+        assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2][..]));
+        assert_eq!(count(), before + 4);
+        let (body, map) = stripped("  ab  ", &[0, 1, 2, 3, 4, 5]);
+        assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2, 3][..]));
+        assert_eq!(count(), before + 4);
+    }
 
     #[test]
     fn rule_names_follow_deploy() {
