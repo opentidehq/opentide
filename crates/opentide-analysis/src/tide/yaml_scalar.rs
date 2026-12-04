@@ -65,10 +65,13 @@ pub(crate) struct Scalar {
 }
 
 impl Scalar {
-    /// The buffer of the scalar that starts at source byte `at`.
-    fn new(at: usize) -> Self {
+    /// The buffer of the scalar that starts at source byte `at`, `tail`
+    /// being the source from there: the scalar ends at `at + tail.len()` at
+    /// the latest (`ScalarBuf`'s limit), so its map, escapes and end are
+    /// proved inside the source the decoder reads.
+    fn new(at: usize, tail: &str) -> Self {
         Scalar {
-            buf: ScalarBuf::new(at),
+            buf: ScalarBuf::new(at, at.saturating_add(tail.len())),
         }
     }
 
@@ -93,7 +96,8 @@ impl Scalar {
     }
 
     /// Where the scalar ends in the source: after the line break of a block
-    /// scalar's last line, else after its last character.
+    /// scalar's last line, else after its last character; never past the
+    /// end of the source it was read from (proved, `ScalarBuf::end`).
     pub(crate) fn end(&self) -> usize {
         self.buf.end()
     }
@@ -462,7 +466,7 @@ fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
     while rows.last().is_some_and(|(_, text)| text.is_none()) {
         rows.pop();
     }
-    let mut scalar = Scalar::new(at);
+    let mut scalar = Scalar::new(at, tail);
     // The line break before the next content line, and the empty lines since.
     let mut pending: Option<usize> = None;
     let mut empties: Vec<usize> = Vec::new();
@@ -531,7 +535,7 @@ fn plain_line(text: &str) -> (&str, bool) {
 fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
     let lines = lines_from(tail, at);
     let first = lines.first()?;
-    let mut scalar = Scalar::new(at);
+    let mut scalar = Scalar::new(at, tail);
     let (text, mut done) = plain_line(first.text);
     scalar.push_str(text, at);
     let mut pending = first.break_at();
@@ -576,7 +580,7 @@ fn fold_break(scalar: &mut Scalar, at: usize, empties: &[usize]) {
 /// The quoted scalar `tail` starts with (at its opening quote), `tail` being
 /// the source from byte `at`.
 fn quoted_scalar(tail: &str, at: usize, quote: char) -> Option<Scalar> {
-    let mut scalar = Scalar::new(at);
+    let mut scalar = Scalar::new(at, tail);
     // The blanks that end the current line, which a line break drops.
     let mut blanks: usize = 0;
     let mut chars = tail

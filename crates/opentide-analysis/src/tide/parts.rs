@@ -153,11 +153,12 @@ impl Builder {
         Self { text: String::new(), map: Vec::new(), parts: Vec::new() }
     }
 
-    /// The text, its map and its parts.
+    /// The text, its map (one entry per byte of the text) and its parts.
     #[must_use]
     pub fn into_parts(self) -> (r: (String, Vec<usize>, Vec<InjectionPart>))
         ensures
             r.1@ == self.map_view(),
+            r.1@.len() == encode_utf8(r.0@).len(),
             r.2@ == self.parts_view(),
             parts_wf(r.2@, r.1@.len() as int),
     {
