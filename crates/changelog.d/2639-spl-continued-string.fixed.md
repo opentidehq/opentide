@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **A `'` string a word continues is read once** ([#2639](https://github.com/opentidehq/opentide/issues/2639)). In a command that takes names, a word stops at each quote, so the token after it started at an escaped quote inside the string, whose scan read to the same closing quote again: `'a\'a\'…a'c` was quadratic. The memo now remembers where such a string closes, and a scan from a quote inside it answers without reading.
