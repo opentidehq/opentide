@@ -22,6 +22,7 @@ foldhash.workspace = true
 hashbrown = { version = "0.17", default-features = false }
 opentide-highlight.workspace = true
 opentide-parse.workspace = true
+opentide-spec.workspace = true
 logos.workspace = true
 rowan.workspace = true
 serde = { workspace = true, features = ["rc"] }

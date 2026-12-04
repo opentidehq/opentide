@@ -15,7 +15,14 @@ use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
 use opentide_parse::{Lexeme, lex};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
 use rowan::{TextRange, TextSize};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
 
 /// What logos reads, before a word is looked up.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,27 +135,12 @@ enum Token {
 /// next character (not a line feed), and the quote ends it. Scanned by a loop:
 /// a regex with a repeated group makes logos' generated code recurse per
 /// repetition, which a long string turns into a stack overflow. An unclosed
-/// string takes the rest of the input (`false`).
+/// string takes the rest of the input (`false`). The scan is [`quoted_end`],
+/// proved (#2639); this is logos's side of it.
 fn quoted(lex: &mut logos::Lexer<'_, Token>, quote: u8) -> bool {
-    let bytes = lex.remainder().as_bytes();
-    let mut i = 0;
-    while let Some(&byte) = bytes.get(i) {
-        if byte == quote {
-            lex.bump(i + 1);
-            return true;
-        }
-        // An escaped character is skipped whole: the bytes of a multi-byte one
-        // are never a quote or a backslash. `\` before a line feed ends the string.
-        if byte == b'\\' && bytes.get(i + 1).is_some_and(|&b| b != b'\n') {
-            i += 2;
-        } else if byte == b'\\' {
-            break;
-        } else {
-            i += 1;
-        }
-    }
-    lex.bump(bytes.len());
-    false
+    let (bump, closed) = quoted_end(lex.remainder(), quote);
+    lex.bump(bump);
+    closed
 }
 
 /// The rest of `@"..."` or `@'...'`: a doubled quote is one quote.
@@ -192,41 +184,347 @@ const TYPED_LITERAL_TYPES: [&str; 13] = [
     "real", "time", "timespan",
 ];
 
-/// Where the scan for a typed literal's `)` last found the end of a line
-/// first: a later `datetime(` before it cannot close either, so each line is
-/// scanned once, however many unclosed literals it holds.
-#[derive(Default)]
-struct TypedMiss(usize);
-
 /// After a word: a typed literal when it is a type name and `(`, raw text
 /// and `)` follow on the same line (the word and the literal become one
-/// token), else a word.
+/// token), else a word. The scan is [`typed_scan`], proved (#2639); this is
+/// logos's side of it: the word's end is where the scan starts, and a literal
+/// is bumped over up to its `)`.
 fn typed_literal(lex: &mut logos::Lexer<'_, Token>) -> bool {
     if !TYPED_LITERAL_TYPES.contains(&lex.slice()) || !lex.remainder().starts_with('(') {
         return false;
     }
     let at = lex.span().end;
-    if at < lex.extras.0 {
-        return false;
+    let (end, read) = typed_scan(lex.source(), at, &mut lex.extras);
+    if read > 0 {
+        crate::inspect::count_typed_literal_scan(read);
     }
-    let rest = lex.remainder().as_bytes();
-    let found = rest.iter().position(|&b| matches!(b, b')' | b'\r' | b'\n'));
-    crate::inspect::count_typed_literal_scan(found.map_or(rest.len(), |end| end + 1));
-    match found {
-        Some(end) if rest[end] == b')' => {
-            lex.bump(end + 1);
+    match end {
+        Some(end) => {
+            lex.bump(end - at);
             true
         }
-        Some(end) => {
-            lex.extras.0 = at + end;
-            false
-        }
-        None => {
-            lex.extras.0 = at + rest.len();
-            false
-        }
+        None => false,
     }
 }
+
+impl Default for TypedMiss {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+verus! {
+
+// The scans that keep a broken string or typed literal from costing more than
+// one pass are proved with Verus (#2639, `.agents/skills/verus/SKILL.md`),
+// over the remainder's bytes: `quoted_end` is the reference scan `quoted_ref`,
+// `typed_scan` is `typed_ref` for every memo `memo_ok` holds of, and leaves
+// one. logos's callbacks above are the edge: they hand the scans the
+// remainder, the word's end and the lexer's `extras`, and bump by what the
+// scans return.
+
+/// An index the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// Where the scan of `"..."` or `'...'` from `i`, after its opening quote,
+/// ends, and whether the quote closed it: a backslash takes the byte after
+/// it (not a line feed), the quote ends it, and a string that never closes,
+/// or a backslash before a line feed or the end, takes the rest.
+pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        (b.len() as int, false)
+    } else if i >= 0 && b[i] == quote {
+        (i + 1, true)
+    } else if i >= 0 && b[i] == 0x5Cu8 {
+        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+            quoted_ref(b, quote, i + 2)
+        } else {
+            (b.len() as int, false)
+        }
+    } else {
+        quoted_ref(b, quote, i + 1)
+    }
+}
+
+/// The bytes `quoted` bumps over in `rest` (the text after the opening quote)
+/// and whether the string closed: `quoted_ref` from 0. A closing quote is
+/// ASCII, so the end, which is after it or at the end of `rest`, is a char
+/// boundary (`Lexer::bump` refuses any other); one pass, a byte or an
+/// escaped pair at a time.
+fn quoted_end(rest: &str, quote: u8) -> (r: (usize, bool))
+    requires
+        quote < 0x80u8,
+    ensures
+        (r.0 as int, r.1) == quoted_ref(rest.spec_bytes(), quote, 0),
+        r.0 <= rest.spec_bytes().len(),
+        is_char_boundary(rest.spec_bytes(), r.0 as int),
+{
+    let bytes = rest.as_bytes();
+    let len = bytes.len();
+    proof {
+        encode_utf8_valid_utf8(rest@);
+        is_char_boundary_start_end_of_seq(rest.spec_bytes());
+    }
+    let mut i = 0;
+    while i < len
+        invariant
+            quote < 0x80u8,
+            len == bytes@.len(),
+            bytes@ == rest.spec_bytes(),
+            0 <= i <= len,
+            quoted_ref(bytes@, quote, i as int) == quoted_ref(bytes@, quote, 0),
+        decreases len - i,
+    {
+        let byte = bytes[i];
+        if byte == quote {
+            proof {
+                encode_utf8_valid_utf8(rest@);
+                assert(byte == bytes@[i as int]);
+                assert(bytes@[i as int] < 0x80u8);
+                lemma_ascii_char(bytes@, i as int);
+            }
+            return (i + 1, true);
+        }
+        if byte == b'\\' {
+            if i + 1 < len && bytes[i + 1] != b'\n' {
+                i += 2;
+            } else {
+                proof {
+                    encode_utf8_valid_utf8(rest@);
+                    is_char_boundary_start_end_of_seq(bytes@);
+                }
+                return (len, false);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    proof {
+        encode_utf8_valid_utf8(rest@);
+        is_char_boundary_start_end_of_seq(bytes@);
+    }
+    (len, false)
+}
+
+/// Whether `c` ends the scan for a typed literal's `)`: the `)`, or the end
+/// of the line.
+pub open spec fn stops(c: u8) -> bool {
+    c == 0x29u8 || c == 0x0Du8 || c == 0x0Au8
+}
+
+/// The first byte at or after `j` that stops the scan, or the end.
+pub open spec fn stop_at(b: Seq<u8>, j: int) -> int
+    decreases b.len() - j,
+{
+    if j >= b.len() {
+        b.len() as int
+    } else if j >= 0 && stops(b[j]) {
+        j
+    } else {
+        stop_at(b, j + 1)
+    }
+}
+
+/// The reference scan of a typed literal from the `(` at `at`, without a
+/// memo: the index after the first `)` that comes before any line break,
+/// `None` when a line break or the end comes first.
+pub open spec fn typed_ref(b: Seq<u8>, at: int) -> Option<int> {
+    let e = stop_at(b, at);
+    if e < b.len() && b[e] == 0x29u8 {
+        Some(e + 1)
+    } else {
+        None
+    }
+}
+
+/// Where the scan for a typed literal's `)` last found the end of a line
+/// first: a later `datetime(` before it cannot close either, so each line is
+/// scanned once, however many unclosed literals it holds. The memo is the
+/// interval `lo..miss`, whose every start the scan fails from (`misses`); the
+/// ghosts count the bytes the scans read (`reads`), where the last scan's text
+/// ended (`front`) and where the last word ended (`last`).
+struct TypedMiss {
+    lo: usize,
+    miss: usize,
+    reads: Ghost<int>,
+    front: Ghost<int>,
+    last: Ghost<int>,
+}
+
+/// No typed-literal scan from a start in `lo..hi` finds a `)`.
+#[verifier::opaque]
+spec fn misses(b: Seq<u8>, lo: int, hi: int) -> bool {
+    forall|k: int| lo <= k < hi ==> #[trigger] typed_ref(b, k) is None
+}
+
+/// What the memo says of the source is true, and its counts are in step:
+/// every scan from a start in `lo..miss` fails; the memo lies inside the
+/// source; the bytes read are at most where the reading has got to, which is
+/// inside the source; and that is either no further than the last word's end
+/// or no further than one past `miss`, where the failed scan stopped.
+spec fn memo_ok(m: TypedMiss, b: Seq<u8>) -> bool {
+    &&& m.lo <= m.miss <= b.len()
+    &&& misses(b, m.lo as int, m.miss as int)
+    &&& m.lo <= m.last@ <= b.len()
+    &&& 0 <= m.reads@ <= m.front@ <= b.len()
+    &&& m.front@ <= m.last@ || m.front@ <= m.miss + 1
+    // `miss` is where a failed scan stopped, at a line break or the end; with
+    // no failed scan, the reading is no further than the last word.
+    &&& m.lo < m.miss ==> m.miss == b.len() || stops(b[m.miss as int])
+    &&& m.lo == m.miss ==> m.front@ <= m.last@
+}
+
+impl TypedMiss {
+    /// The memo that says nothing: true of every source.
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] memo_ok(r, b),
+    {
+        let r = TypedMiss { lo: 0, miss: 0, reads: Ghost(0), front: Ghost(0), last: Ghost(0) };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] memo_ok(r, b) by {
+                reveal(misses);
+            }
+        }
+        r
+    }
+}
+
+/// Every scan from a start between `at` and the first stop fails to find a
+/// `)` when the one from `at` does: they read the same bytes up to it.
+proof fn lemma_stop_from(b: Seq<u8>, at: int, k: int)
+    requires
+        0 <= at <= k <= stop_at(b, at),
+    ensures
+        stop_at(b, k) == stop_at(b, at),
+    decreases k - at,
+{
+    if at < k {
+        lemma_stop_from(b, at + 1, k);
+    }
+}
+
+/// `stop_at` is at or after its start and inside the source, at a stop
+/// unless it is the end.
+proof fn lemma_stop_at(b: Seq<u8>, j: int)
+    requires
+        0 <= j,
+    ensures
+        j <= stop_at(b, j) || j > b.len(),
+        stop_at(b, j) <= b.len() || j > b.len(),
+        stop_at(b, j) < b.len() ==> stops(b[stop_at(b, j)]),
+        forall|k: int| j <= k < stop_at(b, j) ==> !stops(#[trigger] b[k]),
+    decreases b.len() - j,
+{
+    if j < b.len() && !stops(b[j]) {
+        lemma_stop_at(b, j + 1);
+    }
+}
+
+/// The scan for a typed literal's `)` from the `(` at `at` of `s`: the index
+/// after the `)` and the bytes read. It is `typed_ref` whatever the memo says
+/// of the source, and the memo stays true: a scan that fails records the
+/// line it stopped at, so a later start before it is not scanned again, each
+/// byte being read once (the bytes read, `reads`, never pass `front`, which
+/// stays inside the source). logos calls it at increasing word ends (`last`),
+/// which the callback above cannot state: it is trusted
+/// (docs/internal/proofs.md). The end is after a `)`, which is ASCII, so a
+/// char boundary.
+fn typed_scan(s: &str, at: usize, memo: &mut TypedMiss) -> (r: (Option<usize>, usize))
+    requires
+        memo_ok(*old(memo), s.spec_bytes()),
+        at < s.spec_bytes().len(),
+        s.spec_bytes()[at as int] == 0x28u8,
+        old(memo).last@ <= at,
+    ensures
+        memo_ok(*final(memo), s.spec_bytes()),
+        opt(r.0) == typed_ref(s.spec_bytes(), at as int),
+        r.0 matches Some(e) ==> at < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).reads@ == old(memo).reads@ + r.1,
+        final(memo).last@ == match r.0 {
+            Some(e) => e as int,
+            None => at as int,
+        },
+{
+    let b = s.as_bytes();
+    let len = b.len();
+    if memo.lo <= at && at < memo.miss {
+        proof {
+            reveal(misses);
+        }
+        memo.last = Ghost(at as int);
+        return (None, 0);
+    }
+    // Not skipped: `at` is past what the last scan read. Either that was no
+    // further than the last word's end, or it stopped at `miss`, which is not
+    // the `(` at `at`.
+    proof {
+        reveal(misses);
+        assert(memo.front@ <= at as int) by {
+            if !(memo.front@ <= memo.last@) {
+                assert(memo.lo < memo.miss);
+                assert(at >= memo.miss);
+                assert(at != memo.miss);
+            }
+        }
+    }
+    let mut j = at;
+    while j < len && b[j] != b')' && b[j] != b'\r' && b[j] != b'\n'
+        invariant
+            len == b@.len(),
+            at <= j <= len,
+            stop_at(b@, j as int) == stop_at(b@, at as int),
+        decreases len - j,
+    {
+        j += 1;
+    }
+    proof {
+        lemma_stop_at(b@, at as int);
+        assert(stop_at(b@, at as int) == j);
+    }
+    // What the scan read: the text up to the stop, the stop included.
+    let read = if j < len {
+        j + 1 - at
+    } else {
+        len - at
+    };
+    if j < len && b[j] == b')' {
+        proof {
+            encode_utf8_valid_utf8(s@);
+            lemma_ascii_char(b@, j as int);
+        }
+        memo.reads = Ghost(memo.reads@ + read);
+        memo.front = Ghost((j + 1) as int);
+        memo.last = Ghost((j + 1) as int);
+        return (Some(j + 1), read);
+    }
+    // No `)` first: every start up to the stop fails the same way.
+    proof {
+        reveal(misses);
+        lemma_stop_at(b@, at as int);
+        assert forall|k: int| at <= k < j implies #[trigger] typed_ref(b@, k) is None by {
+            lemma_stop_from(b@, at as int, k);
+        }
+    }
+    memo.lo = at;
+    memo.miss = j;
+    memo.reads = Ghost(memo.reads@ + read);
+    memo.front = Ghost(at + read as int);
+    memo.last = Ghost(at as int);
+    (None, read)
+}
+
+} // verus!
 
 /// Whether `c` is white space as the `Whitespace` token reads it (`\s`).
 fn is_white_space(c: char) -> bool {
