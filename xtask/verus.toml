@@ -80,9 +80,6 @@ verified = [
   # ledger's collapse and lookups, a mask of the same length and still
   # UTF-8, a unique stem and a run's names each once.
   "opentide-connectors",
-  # `path`: `seg`, the one encoder of a name or id written into a request's
-  # path, is one segment of it; the transport's dot-segment refusal.
-  "opentide-compile",
   # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
   # over i128, and the filesize comparisons it decides.
   "opentide-yara",
@@ -96,4 +93,8 @@ verified = [
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
+  # `path`: `seg`, the one encoder of a name or id written into a request's
+  # path, is one segment of it; the transport's dot-segment refusal.
+  "opentide-compile",
 ]

@@ -42,6 +42,7 @@ pub mod platforms;
 mod revision;
 pub mod revisions;
 pub mod sample;
+pub mod std_specs;
 pub mod vocab;
 
 /// The SDK's error names, which the tests against the recorded reference tables

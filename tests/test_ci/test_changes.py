@@ -526,7 +526,11 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate's own file (xtask/verus.toml lists opentide-parse).
         ("crates/opentide-parse/src/token_set.rs", True),
         ("crates/opentide-parse/Cargo.toml", True),
+        # opentide-compile's own proofs (#2655-#2658, #2662), and a crate below
+        # it whose change the compile proofs build against.
+        ("crates/opentide-compile/src/graylog.rs", True),
         ("crates/opentide-compile/src/path.rs", True),
+        ("crates/opentide-workspace/src/coverage.rs", True),
         # The shared ghost specs, a crate of their own below every other.
         ("crates/opentide-spec/src/lib.rs", True),
         # The pin, the command and the script that installs Verus.
