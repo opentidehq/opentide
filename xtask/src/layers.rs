@@ -977,10 +977,10 @@ mod tests {
         ("opentide-spec", &[("vstd", None)]),
         ("opentide-core", &[("opentide-spec", None), ("vstd", None)]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.
-        ("opentide-dataset", &[]),
+        ("opentide-dataset", &[("vstd", None)]),
         ("opentide-parse", &[]),
         ("opentide-highlight", &[("opentide-core", None)]),
-        ("opentide-ecs", &[("opentide-core", None)]),
+        ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
         (
             "opentide-kql",
             &[
@@ -1005,6 +1005,8 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1015,6 +1017,7 @@ mod tests {
                 ("opentide-kuery", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1117,6 +1120,7 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-schema", None),
                 ("opentide-dataset", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1155,17 +1159,25 @@ mod tests {
         ),
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[]),
-        ("opentide-cassette", &[]),
+        ("opentide-cassette", &[("vstd", None)]),
         (
             "opentide-connectors",
             &[("opentide-workspace", None), ("vstd", None)],
         ),
-        ("opentide-workspace", &[("opentide-schema", None)]),
+        (
+            "opentide-workspace",
+            &[
+                ("opentide-schema", None),
+                ("opentide-spec", None),
+                ("vstd", None),
+            ],
+        ),
         (
             "opentide-compile",
             &[
                 ("opentide-core", None),
                 ("opentide-schema", None),
+                ("opentide-spec", None),
                 ("opentide-workspace", None),
                 ("vstd", None),
             ],

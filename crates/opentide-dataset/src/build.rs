@@ -12,7 +12,7 @@
 //! Every blob is decoded again before the build goes on, and compared with its
 //! input, so a blob that does not round-trip fails the build and never ships.
 
-use crate::{HEADER_LEN, Kind, MAGIC, VERSION};
+use crate::{HEADER_LEN, Kind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -280,10 +280,8 @@ pub fn encode(name: &str, kind: Kind, bytes: &[u8]) -> Result<Vec<u8>, BuildErro
         .map_err(io)?;
     let frame = compressor.compress(bytes).map_err(io)?;
     let mut blob = Vec::with_capacity(HEADER_LEN + frame.len());
-    blob.extend_from_slice(&MAGIC);
-    blob.push(VERSION);
-    blob.push(kind.byte());
-    blob.extend_from_slice(&len.to_le_bytes());
+    // The header `header` reads back as `kind` and `len` (proved: `lemma_header_round_trip`).
+    blob.extend_from_slice(&crate::header_bytes(kind, len));
     blob.extend_from_slice(&frame);
     Ok(blob)
 }

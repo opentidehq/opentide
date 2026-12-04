@@ -50,13 +50,34 @@ verified = [
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
-  # character it takes (#2647);
-  # `lexer`: the quote scan's memo answers as the scan without it does,
-  # within one read per byte (#2639).
+  # character it takes (#2647); datetimes and epochs: Hinnant's day count
+  # is the plain one, the instant is increasing, the zone taken off once,
+  # no overflow (#2646); `lexer`: the quote scan's memo answers as the scan
+  # without it does, within one read per byte per delimiter (#2639).
   "opentide-exabeam",
   # `scan`: `skip_hidden` skips only from a quote or a backtick, always
   # forward, and no scan of hidden text panics (#2668).
   "opentide-spl",
+  # `lib`: the sorted catalog's search and prefix block; `check`: `merge`
+  # is the pairwise merge, the errors added disjoint with rising ends (#2638).
+  "opentide-ecs",
+  # `ecs`: `\uXXXX` decodes only four hex digits (#2640); `check`: the
+  # error spans are sorted and disjoint, found by start and by end (#2638).
+  "opentide-kuery",
+  # `check::support`: windows and counts saturate at u64::MAX, never a
+  # fallback; `format_minutes` reads back through `duration` (#2642); the
+  # RE2 rewrite of a pattern panics on none, and keeps every character it
+  # takes (#2647); `lexer`: the string, regular expression and block comment
+  # scans' memo answers as the scans without it do, within one read per
+  # byte per scanner (#2639).
+  "opentide-yaral",
+  # `replay`: a replay matches a recording exactly when its alignment says
+  # so, and a `Sequence` serves each interaction in turn, cycling (#2636).
+  "opentide-cassette",
+  # `regexp`: every automaton is well formed, `determinize` gives a
+  # deterministic one and `totalize` a total one, so `minimize_9` indexes
+  # nothing out of range and its refinement ends within `n` rounds (#2648).
+  "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",
@@ -66,8 +87,14 @@ verified = [
   # back, the line table and the converters (#2604); `datasets`: glob_matches
   # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
   # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
-  # JSON number classes, and the loader's plain scalars and accounting.
+  # JSON number classes, and the loader's plain scalars and accounting;
+  # `duration`: the Elastic and ISO 8601 duration arithmetic (#2607);
+  # `falco`: the list expansion (#2608); `suggest`: the bag distance below
+  # the edit distance, and the total tie order (#2609).
   "opentide-core",
+  # The dataset container: the header `header` reads is the one the build
+  # writes, from any input, and a decode is the header's length (#2610).
+  "opentide-dataset",
   # `Encoder`: LSP semantic tokens read back to their starts, five u32
   # each, every length at least 1.
   "opentide-highlight",
@@ -92,18 +119,25 @@ verified = [
   # code sets are sets of the universe, `len` their count; `loader`: list
   # expansion is core's resolve_list, its offset maps in order and in range.
   "opentide-falco",
+  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
+  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
+  # bytes need; an assembled query's parts are disjoint and cover its text.
+  "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
-  # versions order by number and read back, and migration moves forward and ends.
+  # versions order by number and read back, and migration moves forward and ends;
+  # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
+  # the configuration merge's run of tables, its keys in first-appearance order and their
+  # chains, and its plan is the documented pairwise merge folded left.
   "opentide-schema",
-  # `lexer`: the string, regular expression and block comment scans' memo
-  # answers as the scans without it do, within one read per byte (#2639);
-  # `check::support`: the RE2 rewrite of a pattern panics on none, and keeps
-  # every character it takes (#2647).
-  "opentide-yaral",
+  # the deploy gates and routing; status promotion's splices; the link and
+  # folder walks end and visit each once; Splunk's schedules and lookbacks;
   # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
   # `path`: `seg`, the one encoder of a name or id written into a request's
   # path, is one segment of it; the transport's dot-segment refusal.
   "opentide-compile",
+  # `fix` (the --fix splice), `paths`, `fs::normalise`, `state::shard`,
+  # `workspace::index` (the incremental index) and `lint::stems`.
+  "opentide-workspace",
 ]

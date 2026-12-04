@@ -25,6 +25,11 @@ use regex::Regex;
 
 use crate::Json;
 use crate::strategy::{StatusStrategy, Statuses};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    lemma_sorted_disjoint_from_neighbours, lemma_splice_undo, sorted_disjoint, splice,
+};
+use vstd::prelude::*;
 
 /// The advice of a rule a promotion leaves as it is (`rule_not_promoted`).
 pub const NOT_PROMOTED_ADVICE: &str =
@@ -192,50 +197,770 @@ fn span<'s>(source: &'s str, offsets: &CharOffsets, node: Node<'_>) -> &'s str {
 /// Where the scalar written from byte `start` ends: after its closing quote
 /// for a quoted one (the parser's end runs on over a comment after it), else
 /// at `end`, the parser's, without trailing blanks.
+#[cfg(test)]
 fn scalar_end(source: &str, start: usize, end: usize) -> usize {
     let end = end.max(start);
-    let mut rest = source.get(start..).unwrap_or_default();
-    let mut at = start;
-    // A tag (`!!str`) before the value, and the blanks after it.
-    if rest.starts_with('!') {
-        let after_tag = rest.trim_start_matches(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n'));
-        let tag = rest.len() - after_tag.len();
-        let blanks = after_tag
-            .find(|c: char| !matches!(c, ' ' | '\t'))
-            .unwrap_or(after_tag.len());
-        at += tag + blanks;
-        rest = source.get(at..).unwrap_or_default();
-    }
-    let mut chars = rest.char_indices();
-    match chars.next() {
-        Some((_, '"')) => {
-            while let Some((index, ch)) = chars.next() {
-                match ch {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => return at + index + 1,
-                    _ => {}
-                }
-            }
-            end
-        }
-        Some((_, '\'')) => {
-            let mut chars = rest.char_indices().skip(1).peekable();
-            while let Some((index, ch)) = chars.next() {
-                if ch == '\'' {
-                    if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                        chars.next();
-                    } else {
-                        return at + index + 1;
-                    }
-                }
-            }
-            end
-        }
-        _ => start + source.get(start..end).unwrap_or_default().trim_end().len(),
+    scalar_end_at(source.as_bytes(), start, end, plain_end(source, start, end))
+}
+
+/// Where the text from `start` to `end` ends without trailing blanks.
+fn plain_end(source: &str, start: usize, end: usize) -> usize {
+    start + source.get(start..end).unwrap_or_default().trim_end().len()
+}
+
+verus! {
+
+/// Whether `b` ends a tag: a blank or a line break.
+pub open spec fn ends_tag(b: u8) -> bool {
+    b == 0x20 || b == 0x09 || b == 0x0d || b == 0x0a
+}
+
+/// The bytes of the tag (`!!str`) that starts at `i`: up to a blank or a
+/// line break, or the end.
+pub open spec fn tag_len(s: Seq<u8>, i: int) -> int
+    decreases s.len() - i,
+{
+    if i < 0 || i >= s.len() || ends_tag(s[i]) {
+        0
+    } else {
+        1 + tag_len(s, i + 1)
     }
 }
+
+/// The spaces and tabs from `i`.
+pub open spec fn blanks_len(s: Seq<u8>, i: int) -> int
+    decreases s.len() - i,
+{
+    if i < 0 || i >= s.len() || !(s[i] == 0x20 || s[i] == 0x09) {
+        0
+    } else {
+        1 + blanks_len(s, i + 1)
+    }
+}
+
+/// Where a double-quoted scalar whose text starts at `i` ends: after the
+/// first `"` no backslash escapes; `None` when none does.
+pub open spec fn double_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x5c {
+        double_close(s, i + 2)
+    } else if s[i] == 0x22 {
+        Some(i + 1)
+    } else {
+        double_close(s, i + 1)
+    }
+}
+
+/// Where a single-quoted scalar whose text starts at `i` ends: after the
+/// first `'` that is not doubled (`''` is a quote in the text).
+pub open spec fn single_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x27 {
+        if i + 1 < s.len() && s[i + 1] == 0x27 {
+            single_close(s, i + 2)
+        } else {
+            Some(i + 1)
+        }
+    } else {
+        single_close(s, i + 1)
+    }
+}
+
+/// Where the value written from `start` starts once a tag and the blanks
+/// after it are passed.
+pub open spec fn value_start(s: Seq<u8>, start: int) -> int {
+    if 0 <= start < s.len() && s[start] == 0x21 {
+        start + tag_len(s, start) + blanks_len(s, start + tag_len(s, start))
+    } else {
+        start
+    }
+}
+
+/// Whether the node written from `start` is an anchor or an alias: past
+/// its tag and the blanks after it (`!!str &a STAGING`), a `&` or a `*`.
+pub open spec fn anchored_at(s: Seq<u8>, start: int) -> bool {
+    let at = value_start(s, start);
+    0 <= at < s.len() && (s[at] == 0x26 || s[at] == 0x2a)
+}
+
+/// Where the value written from `start` starts (`value_start`): past a tag
+/// and the blanks after it.
+fn value_start_at(s: &[u8], start: usize) -> (r: usize)
+    ensures
+        r == value_start(s@, start as int),
+        start <= r,
+{
+    if start < s.len() && s[start] == b'!' {
+        let mut i = start;
+        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n')
+            invariant
+                start <= i <= s@.len(),
+                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
+            decreases s@.len() - i,
+        {
+            i += 1;
+        }
+        let mut j = i;
+        while j < s.len() && (s[j] == b' ' || s[j] == b'\t')
+            invariant
+                i <= j <= s@.len(),
+                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
+            decreases s@.len() - j,
+        {
+            j += 1;
+        }
+        j
+    } else {
+        start
+    }
+}
+
+/// Whether the node written from `start` is an anchor or an alias
+/// (`anchored_at`): a `&` or a `*` once a tag is passed (#2620).
+pub fn anchored(s: &[u8], start: usize) -> (r: bool)
+    ensures
+        r == anchored_at(s@, start as int),
+{
+    let at = value_start_at(s, start);
+    at < s.len() && (s[at] == b'&' || s[at] == b'*')
+}
+
+/// Where the scalar written from `start` ends (`scalar_end`): past its tag,
+/// a double-quoted one after its closing `"`, a single-quoted one after its
+/// closing `'`, either `end` when it never closes; a plain one at `plain`
+/// (the parser's end without trailing blanks).
+pub open spec fn scalar_end_spec(s: Seq<u8>, start: int, end: int, plain: int) -> int {
+    let at = value_start(s, start);
+    if 0 <= at < s.len() && s[at] == 0x22 {
+        match double_close(s, at + 1) {
+            Some(close) => close,
+            None => end,
+        }
+    } else if 0 <= at < s.len() && s[at] == 0x27 {
+        match single_close(s, at + 1) {
+            Some(close) => close,
+            None => end,
+        }
+    } else {
+        plain
+    }
+}
+
+/// A closing quote is in the text, at the byte before where it ends.
+proof fn lemma_double_close(s: Seq<u8>, i: int)
+    ensures
+        double_close(s, i) matches Some(close) ==> i < close <= s.len() && s[close - 1] == 0x22,
+    decreases s.len() + 1 - i,
+{
+    if 0 <= i < s.len() {
+        if s[i] == 0x5c {
+            lemma_double_close(s, i + 2);
+        } else if s[i] != 0x22 {
+            lemma_double_close(s, i + 1);
+        }
+    }
+}
+
+/// A closing quote is in the text, at the byte before where it ends.
+proof fn lemma_single_close(s: Seq<u8>, i: int)
+    ensures
+        single_close(s, i) matches Some(close) ==> i < close <= s.len() && s[close - 1] == 0x27,
+    decreases s.len() + 1 - i,
+{
+    if 0 <= i < s.len() {
+        if s[i] == 0x27 {
+            if i + 1 < s.len() && s[i + 1] == 0x27 {
+                lemma_single_close(s, i + 2);
+            }
+        } else {
+            lemma_single_close(s, i + 1);
+        }
+    }
+}
+
+/// `scalar_end` over the source's bytes, `plain` the parser's end without
+/// trailing blanks.
+///
+/// Proved (#2620): it is `scalar_end_spec`, the reference scan, so the
+/// replacement covers the whole scalar, tag and quotes included: a quoted
+/// one up to its closing quote (the byte before the end), which is the
+/// first that closes it, and nothing past it. A byte scan finds what the
+/// character scan found: no byte of a multi-byte character is a quote, a
+/// backslash, a blank or `!`.
+pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> (r: usize)
+    ensures
+        r == scalar_end_spec(s@, start as int, end as int, plain as int),
+        (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
+{
+    let at = value_start_at(s, start);
+    if at < s.len() && s[at] == b'"' {
+        proof {
+            lemma_double_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        while i < s.len()
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x22,
+                double_close(s@, at + 1) == double_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        {
+            if s[i] == b'\\' {
+                if i + 1 < s.len() {
+                    i += 2;
+                } else {
+                    assert(double_close(s@, i as int + 2) is None);
+                    assert(double_close(s@, s@.len() as int) is None);
+                    i = s.len();
+                }
+            } else if s[i] == b'"' {
+                assert(double_close(s@, i as int) == Some(i as int + 1));
+                return i + 1;
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else if at < s.len() && s[at] == b'\'' {
+        proof {
+            lemma_single_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        while i < s.len()
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x27,
+                s@[at as int] != 0x22,
+                single_close(s@, at + 1) == single_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        {
+            if s[i] == b'\'' {
+                if i + 1 < s.len() && s[i + 1] == b'\'' {
+                    i += 2;
+                } else {
+                    assert(single_close(s@, i as int) == Some(i as int + 1));
+                    return i + 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else {
+        plain
+    }
+}
+
+/// `s` with each span `[start, end)` of `spans` (in order, from `from`)
+/// replaced by `insert`, and every other byte as it was: the gaps between
+/// the spans, in order.
+pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<u8>
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        s.subrange(from, s.len() as int)
+    } else {
+        s.subrange(from, spans[0].0 as int) + insert + rebuilt(s, spans.skip(1), insert, spans[0].1 as int)
+    }
+}
+
+/// Whether `spans` are in order from `from`, none overlapping the next,
+/// within `len` bytes.
+pub open spec fn in_order(spans: Seq<(usize, usize)>, len: int, from: int) -> bool
+    decreases spans.len(),
+{
+    spans.len() == 0 || (from <= spans[0].0 <= spans[0].1 <= len && in_order(
+        spans.skip(1),
+        len,
+        spans[0].1 as int,
+    ))
+}
+
+/// `spans` as the shared specs write spans: pairs of naturals.
+pub open spec fn nat_spans(spans: Seq<(usize, usize)>) -> Seq<(nat, nat)> {
+    spans.map_values(|span: (usize, usize)| (span.0 as nat, span.1 as nat))
+}
+
+/// Whether `spans` are sorted and disjoint (`opentide_spec::sorted_disjoint`)
+/// and end within `len` bytes.
+pub open spec fn spans_within(spans: Seq<(usize, usize)>, len: int) -> bool {
+    &&& sorted_disjoint(nat_spans(spans))
+    &&& spans.len() > 0 ==> spans.last().1 <= len
+}
+
+/// `s` with each of `spans` replaced by `insert`, one `opentide_spec::splice`
+/// at a time from the last, so each splice's offsets are still `s`'s.
+pub open spec fn spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>) -> Seq<u8>
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        s
+    } else {
+        spliced(
+            splice(s, spans.last().0 as int, spans.last().1 as int, insert),
+            spans.drop_last(),
+            insert,
+        )
+    }
+}
+
+/// Whether each of `spans` is well formed and ends where the next may
+/// start, the first starting from `from` and the last ending within `len`.
+pub open spec fn chained(spans: Seq<(usize, usize)>, len: int, from: int) -> bool {
+    &&& forall|i: int| 0 <= i < spans.len() ==> #[trigger] spans[i].0 <= spans[i].1
+    &&& forall|i: int| 0 <= i < spans.len() - 1 ==> #[trigger] spans[i].1 <= spans[i + 1].0
+    &&& spans.len() > 0 ==> from <= spans[0].0 && spans.last().1 <= len
+}
+
+/// `in_order` is `chained`: each span checked against its neighbours.
+proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: int)
+    ensures
+        in_order(spans, len, from) <==> chained(spans, len, from),
+    decreases spans.len(),
+{
+    if spans.len() > 0 {
+        let rest = spans.skip(1);
+        let next = spans[0].1 as int;
+        lemma_in_order_neighbours(rest, len, next);
+        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] == spans[i + 1] by {}
+        if rest.len() > 0 {
+            assert(rest.last() == spans.last());
+            assert(rest[0] == spans[1]);
+        }
+        if in_order(spans, len, from) {
+            assert(chained(rest, len, next));
+            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+                if i > 0 {
+                    assert(rest[i - 1] == spans[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+                if i > 0 {
+                    assert(rest[i - 1] == spans[i]);
+                    assert(rest[i] == spans[i + 1]);
+                }
+            }
+        }
+        if chained(spans, len, from) {
+            assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i].0 <= rest[i].1 by {
+                assert(rest[i] == spans[i + 1]);
+            }
+            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i + 1].0 by {
+                assert(rest[i] == spans[i + 1]);
+                assert(rest[i + 1] == spans[i + 2]);
+            }
+            if spans.len() > 1 {
+                assert(spans[0].1 <= spans[1].0);
+            }
+            assert(chained(rest, len, next));
+        }
+    }
+}
+
+/// Spans in order up to `len` are in order up to any longer length.
+proof fn lemma_in_order_longer(spans: Seq<(usize, usize)>, len: int, longer: int, from: int)
+    requires
+        in_order(spans, len, from),
+        len <= longer,
+    ensures
+        in_order(spans, longer, from),
+    decreases spans.len(),
+{
+    if spans.len() > 0 {
+        lemma_in_order_longer(spans.skip(1), len, longer, spans[0].1 as int);
+    }
+}
+
+/// The spans before the last are in order up to where the last starts.
+proof fn lemma_in_order_init(spans: Seq<(usize, usize)>, len: int, from: int)
+    requires
+        in_order(spans, len, from),
+        spans.len() > 0,
+    ensures
+        in_order(spans.drop_last(), spans.last().0 as int, from),
+        from <= spans[0].0,
+        spans[0].0 <= spans.last().0 <= spans.last().1 <= len,
+{
+    let init = spans.drop_last();
+    lemma_in_order_neighbours(spans, len, from);
+    lemma_in_order_neighbours(init, spans.last().0 as int, from);
+    assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i] == spans[i] by {}
+    assert forall|i: int| 0 <= i < spans.len() implies spans[0].0 <= #[trigger] spans[i].0 by {
+        lemma_starts_rise(spans, i);
+    }
+    assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i].0 <= init[i].1 by {
+        assert(spans[i].0 <= spans[i].1);
+    }
+    assert forall|i: int| 0 <= i < init.len() - 1 implies #[trigger] init[i].1 <= init[i + 1].0 by {
+        assert(spans[i].1 <= spans[i + 1].0);
+    }
+    if init.len() > 0 {
+        let k = init.len() - 1;
+        assert(init.last() == spans[k]);
+        assert(spans[k].1 <= spans[k + 1].0);
+        assert(spans[k + 1] == spans.last());
+    }
+    assert(chained(init, spans.last().0 as int, from));
+}
+
+/// In chained spans, starts rise: none starts before the first.
+proof fn lemma_starts_rise(spans: Seq<(usize, usize)>, i: int)
+    requires
+        forall|j: int| 0 <= j < spans.len() ==> #[trigger] spans[j].0 <= spans[j].1,
+        forall|j: int| 0 <= j < spans.len() - 1 ==> #[trigger] spans[j].1 <= spans[j + 1].0,
+        0 <= i < spans.len(),
+    ensures
+        spans[0].0 <= spans[i].0,
+    decreases i,
+{
+    if i > 0 {
+        lemma_starts_rise(spans, i - 1);
+        assert(spans[i - 1].0 <= spans[i - 1].1);
+        assert(spans[i - 1].1 <= spans[i].0);
+    }
+}
+
+/// Rebuilding with the last span already spliced in is rebuilding with it.
+proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int)
+    requires
+        in_order(spans, s.len() as int, from),
+        spans.len() > 0,
+        0 <= from,
+    ensures
+        rebuilt(s, spans, insert, from) == rebuilt(
+            splice(s, spans.last().0 as int, spans.last().1 as int, insert),
+            spans.drop_last(),
+            insert,
+            from,
+        ),
+    decreases spans.len(),
+{
+    let last = spans.last();
+    let t = splice(s, last.0 as int, last.1 as int, insert);
+    lemma_in_order_init(spans, s.len() as int, from);
+    lemma_splice_undo(s, last.0 as int, last.1 as int, insert);
+    if spans.len() == 1 {
+        assert(spans[0] == last);
+        assert(spans.skip(1).len() == 0);
+        assert(spans.drop_last().len() == 0);
+        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(last.1 as int, s.len() as int));
+        assert(rebuilt(t, spans.drop_last(), insert, from) == t.subrange(from, t.len() as int));
+        assert(t.subrange(from, t.len() as int) =~= s.subrange(from, last.0 as int) + insert
+            + s.subrange(last.1 as int, s.len() as int));
+    } else {
+        let first = spans[0];
+        let rest = spans.skip(1);
+        let init = spans.drop_last();
+        assert(in_order(rest, s.len() as int, first.1 as int));
+        lemma_rebuilt_last(s, rest, insert, first.1 as int);
+        assert(rest.last() == last);
+        assert(rest.drop_last() =~= init.skip(1));
+        assert(init[0] == first);
+        assert(first.0 <= last.0);
+        assert(t.subrange(from, first.0 as int) =~= s.subrange(from, first.0 as int));
+        assert(init.len() > 0);
+        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert + rebuilt(
+            t,
+            init.skip(1),
+            insert,
+            first.1 as int,
+        ));
+        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert + rebuilt(
+            s,
+            rest,
+            insert,
+            first.1 as int,
+        ));
+    }
+}
+
+/// The bridge to the shared specs: spans `in_order` within `len` are
+/// exactly spans sorted and disjoint (`sorted_disjoint`) whose last ends
+/// within `len`.
+pub proof fn lemma_in_order_sorted_disjoint(spans: Seq<(usize, usize)>, len: int)
+    ensures
+        in_order(spans, len, 0) <==> spans_within(spans, len),
+{
+    let n = nat_spans(spans);
+    lemma_in_order_neighbours(spans, len, 0);
+    assert forall|i: int| 0 <= i < spans.len() implies #[trigger] n[i] == (
+        spans[i].0 as nat,
+        spans[i].1 as nat,
+    ) by {}
+    if in_order(spans, len, 0) {
+        assert forall|i: int| 0 <= i < n.len() implies #[trigger] n[i].0 <= n[i].1 by {
+            assert(spans[i].0 <= spans[i].1);
+        }
+        assert forall|i: int| 0 <= i < n.len() - 1 implies #[trigger] n[i].1 <= n[i + 1].0 by {
+            assert(spans[i].1 <= spans[i + 1].0);
+        }
+        lemma_sorted_disjoint_from_neighbours(n);
+    }
+    if spans_within(spans, len) {
+        assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+            assert(n[i].0 <= n[i].1);
+        }
+        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+            assert(n[i].1 <= n[i + 1].0);
+        }
+    }
+}
+
+/// The bridge to the shared specs: `rebuilt` from the start is the spans
+/// spliced one at a time (`spliced`, over `opentide_spec::splice`).
+pub proof fn lemma_rebuilt_spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>)
+    requires
+        in_order(spans, s.len() as int, 0),
+    ensures
+        rebuilt(s, spans, insert, 0) == spliced(s, spans, insert),
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        assert(s.subrange(0, s.len() as int) =~= s);
+    } else {
+        let last = spans.last();
+        let t = splice(s, last.0 as int, last.1 as int, insert);
+        lemma_rebuilt_last(s, spans, insert, 0);
+        lemma_in_order_init(spans, s.len() as int, 0);
+        assert(t.len() >= last.0) by {
+            lemma_splice_undo(s, last.0 as int, last.1 as int, insert);
+        }
+        lemma_in_order_longer(spans.drop_last(), last.0 as int, t.len() as int, 0);
+        lemma_rebuilt_spliced(t, spans.drop_last(), insert);
+    }
+}
+
+/// `s` with each of `spans` replaced by `insert` (`promote_block_statuses`);
+/// `None` when the spans are not in order or overlap.
+///
+/// Proved (#2620), over the shared specs of `opentide-spec`: `Some` exactly
+/// for spans sorted and disjoint (`sorted_disjoint`) whose last ends within
+/// `s` (`spans_within`), and then it is `spliced`: each span replaced by
+/// `insert` with `splice`, every other byte kept, in order. None can panic.
+pub fn splice_spans(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r is Some <==> spans_within(spans@, s@.len() as int),
+        r matches Some(out) ==> out@ == spliced(s@, spans@, insert@),
+{
+    let r = splice_in_order(s, spans, insert);
+    proof {
+        lemma_in_order_sorted_disjoint(spans@, s@.len() as int);
+        if r is Some {
+            lemma_rebuilt_spliced(s@, spans@, insert@);
+        }
+    }
+    r
+}
+
+/// `splice_spans` as one pass: `Some` exactly for spans `in_order` within
+/// `s`, and then `rebuilt`, every byte outside the spans kept, in order, and
+/// each span replaced by `insert`.
+fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r is Some <==> in_order(spans@, s@.len() as int, 0),
+        r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
+{
+    // The text's length: a status's replacement is about as long as it.
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
+    let mut from: usize = 0;
+    let mut i = 0;
+    assert(spans@.skip(0) =~= spans@);
+    assert(out@ + rebuilt(s@, spans@, insert@, 0) =~= rebuilt(s@, spans@, insert@, 0));
+    while i < spans.len()
+        invariant
+            0 <= i <= spans@.len(),
+            from <= s@.len(),
+            in_order(spans@, s@.len() as int, 0) == in_order(spans@.skip(i as int), s@.len() as int, from as int),
+            in_order(spans@.skip(i as int), s@.len() as int, from as int) ==> rebuilt(s@, spans@, insert@, 0)
+                == out@ + rebuilt(s@, spans@.skip(i as int), insert@, from as int),
+        decreases spans@.len() - i,
+    {
+        let (start, end) = spans[i];
+        let ghost rest = spans@.skip(i as int);
+        assert(rest[0] == spans@[i as int]);
+        assert(rest.skip(1) =~= spans@.skip(i + 1));
+        if !(from <= start && start <= end && end <= s.len()) {
+            return None;
+        }
+        let ghost before = out@;
+        let mut k = from;
+        while k < start
+            invariant
+                from <= k <= start,
+                start <= s@.len(),
+                out@ == before + s@.subrange(from as int, k as int),
+            decreases start - k,
+        {
+            out.push(s[k]);
+            k += 1;
+            assert(out@ =~= before + s@.subrange(from as int, k as int));
+        }
+        let mut m = 0;
+        let ghost middle = out@;
+        while m < insert.len()
+            invariant
+                0 <= m <= insert@.len(),
+                out@ == middle + insert@.subrange(0, m as int),
+            decreases insert@.len() - m,
+        {
+            out.push(insert[m]);
+            m += 1;
+            assert(out@ =~= middle + insert@.subrange(0, m as int));
+        }
+        assert(insert@.subrange(0, insert@.len() as int) =~= insert@);
+        assert(out@ =~= before + (s@.subrange(from as int, start as int) + insert@));
+        from = end;
+        i += 1;
+    }
+    assert(spans@.skip(i as int).len() == 0);
+    let ghost before = out@;
+    let mut k = from;
+    while k < s.len()
+        invariant
+            from <= k <= s@.len(),
+            out@ == before + s@.subrange(from as int, k as int),
+        decreases s@.len() - k,
+    {
+        out.push(s[k]);
+        k += 1;
+        assert(out@ =~= before + s@.subrange(from as int, k as int));
+    }
+    Some(out)
+}
+
+/// What the scan reads of one field of a platform block (the YAML node
+/// tree is out of Verus's reach; reading it is trusted, see
+/// docs/internal/proofs.md): its value's bytes and whether it is a status
+/// to promote, met before as the same node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusFacts {
+    /// Where the value's node starts.
+    pub start: usize,
+    /// Where the parser's node ends.
+    pub node_end: usize,
+    /// That end without trailing blanks.
+    pub plain: usize,
+    /// Whether the field is a `status` to promote.
+    pub promoted: bool,
+    /// Whether a status promoted before is this same node (an alias).
+    pub repeated: bool,
+}
+
+/// Why a platform block's statuses are not rewritten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The block uses a merge key (`<<`).
+    Merge,
+    /// A status to promote is an anchor or an alias.
+    AnchorOrAlias,
+}
+
+/// The bytes a promoted status's rewrite replaces: from its start to the
+/// end of its scalar (`scalar_end_spec`), tag and quotes included.
+pub open spec fn span_of(src: Seq<u8>, fact: StatusFacts) -> (usize, usize) {
+    let end = if fact.node_end < fact.start {
+        fact.start
+    } else {
+        fact.node_end
+    };
+    (fact.start, scalar_end_spec(src, fact.start as int, end as int, fact.plain as int) as usize)
+}
+
+/// The spans of the promoted statuses among `facts`, in order.
+pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(usize, usize)>
+    decreases facts.len(),
+{
+    if facts.len() == 0 {
+        Seq::empty()
+    } else if facts.last().promoted {
+        promoted_spans(src, facts.drop_last()).push(span_of(src, facts.last()))
+    } else {
+        promoted_spans(src, facts.drop_last())
+    }
+}
+
+/// Whether no status to promote among `facts` is an alias (`repeated`) or
+/// an anchor (`anchored_at`, past a tag).
+pub open spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
+    forall|i: int|
+        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated && !anchored_at(
+            src,
+            facts[i].start as int,
+        )
+}
+
+/// The spans to rewrite in one platform block whose fields are `facts`
+/// (`merge` when it uses a merge key).
+///
+/// Proved (#2620): `Err(Merge)` exactly when the block uses a merge key;
+/// else `Err(AnchorOrAlias)` exactly when a status to promote is an alias
+/// or an anchor (past its tag: `!!str &a STAGING`); else the spans are
+/// exactly the promoted statuses', in order, each to the end of its scalar
+/// (`promoted_spans`). An anchor, an alias or a merge key is never
+/// rewritten.
+pub fn plan_spans(src: &[u8], facts: &[StatusFacts], merge: bool) -> (r: Result<Vec<(usize, usize)>, Refusal>)
+    ensures
+        match r {
+            Ok(spans) => !merge && admitted(src@, facts@) && spans@ == promoted_spans(src@, facts@),
+            Err(Refusal::Merge) => merge,
+            Err(Refusal::AnchorOrAlias) => !merge && !admitted(src@, facts@),
+        },
+{
+    if merge {
+        return Err(Refusal::Merge);
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < facts.len()
+        invariant
+            0 <= i <= facts@.len(),
+            !merge,
+            spans@ == promoted_spans(src@, facts@.take(i as int)),
+            admitted(src@, facts@.take(i as int)),
+        decreases facts@.len() - i,
+    {
+        let fact = facts[i];
+        let ghost before = facts@.take(i as int);
+        let ghost after = facts@.take(i + 1);
+        assert(after.drop_last() =~= before);
+        assert(after.last() == fact);
+        if fact.promoted {
+            if fact.repeated || anchored(src, fact.start) {
+                assert(!admitted(src@, facts@)) by {
+                    assert(facts@[i as int] == fact);
+                }
+                return Err(Refusal::AnchorOrAlias);
+            }
+            let end = if fact.node_end < fact.start {
+                fact.start
+            } else {
+                fact.node_end
+            };
+            spans.push((fact.start, scalar_end_at(src, fact.start, end, fact.plain)));
+        }
+        assert forall|j: int| 0 <= j < after.len() && (#[trigger] after[j]).promoted implies !after[j].repeated
+            && !anchored_at(src@, after[j].start as int) by {
+            if j < i {
+                assert(after[j] == before[j]);
+            }
+        }
+        i += 1;
+    }
+    assert(facts@.take(facts@.len() as int) =~= facts@);
+    Ok(spans)
+}
+
+} // verus!
 
 /// `text` (the source of `document`, without its byte order mark) with each
 /// platform block `status` that is one of `statuses` set to `target`
@@ -284,13 +1009,15 @@ pub fn promote_block_statuses(
         return Ok(None);
     }
     let replacement = replacement(target)?;
-    let mut promoted = source.to_owned();
-    let mut ordered = spans.clone();
-    ordered.sort_by_key(|span| std::cmp::Reverse(span.0));
-    for (start, end, _, _) in &ordered {
-        promoted.replace_range(*start..*end, &replacement);
-    }
     let expected = expected_after(document, &spans, target)?;
+    let mut ordered: Vec<(usize, usize)> = spans.iter().map(|span| (span.0, span.1)).collect();
+    ordered.sort_unstable();
+    // Proved: every byte outside the statuses is kept (`splice_spans`).
+    let promoted = splice_spans(source.as_bytes(), &ordered, replacement.as_bytes())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| {
+            Error::Refused("promotion would change more than the platform statuses".to_owned())
+        })?;
     let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
     let actual = after.root_node().map_or(serde_json::Value::Null, to_json);
     if actual != expected {
@@ -343,41 +1070,57 @@ fn platform_status_spans<'d>(
         Value::Str(name) if !(plain && yaml11_non_string(name)) => (name.to_string(), true),
         _ => (span(source, offsets, key).trim().to_owned(), false),
     };
-    if fields
+    // What each field reads (trusted: the node tree is out of Verus's
+    // reach); which spans to rewrite, and whether to refuse, is
+    // `plan_spans`' (proved).
+    let merge = fields
         .iter()
-        .any(|field| is_merge(field.key, source, offsets))
-    {
-        return Err(Error::Refused(format!(
+        .any(|field| is_merge(field.key, source, offsets));
+    let mut facts: Vec<StatusFacts> = Vec::new();
+    if !merge {
+        for field in fields {
+            let value = field.value;
+            let promoted = field.key.as_str() == Some("status")
+                && value
+                    .as_str()
+                    .is_some_and(|status| statuses.iter().any(|s| s == status));
+            let start = offsets.byte(value.start().index());
+            let (node_end, plain, repeated) = if promoted {
+                // An alias is its anchor's node: the same node met twice.
+                let repeated = seen.iter().any(|taken| taken.is_same(value));
+                seen.push(value);
+                let node_end = offsets.byte(value.end().index());
+                (
+                    node_end,
+                    plain_end(source, start, node_end.max(start)),
+                    repeated,
+                )
+            } else {
+                (start, start, false)
+            };
+            facts.push(StatusFacts {
+                start,
+                node_end,
+                plain,
+                promoted,
+                repeated,
+            });
+        }
+    }
+    match plan_spans(source.as_bytes(), &facts, merge) {
+        Err(Refusal::Merge) => Err(Error::Refused(format!(
             "configurations.{name} uses a merge key (<<)"
-        )));
-    }
-    for field in fields {
-        let value = field.value;
-        let promoted = field.key.as_str() == Some("status")
-            && value
-                .as_str()
-                .is_some_and(|status| statuses.iter().any(|s| s == status));
-        if !promoted {
-            continue;
+        ))),
+        Err(Refusal::AnchorOrAlias) => Err(Error::Refused(format!(
+            "configurations.{name}.status is an anchor or an alias"
+        ))),
+        Ok(found) => {
+            for (start, end) in found {
+                spans.push((start, end, name.clone(), string_key));
+            }
+            Ok(())
         }
-        // An alias is its anchor's node, and an anchored scalar
-        // starts at its `&name`: rewriting either changes another
-        // value or breaks the alias.
-        let first = source
-            .get(offsets.byte(value.start().index())..)
-            .and_then(|rest| rest.chars().next());
-        let repeated = seen.iter().any(|taken| taken.is_same(value));
-        seen.push(value);
-        if repeated || matches!(first, Some('&' | '*')) {
-            return Err(Error::Refused(format!(
-                "configurations.{name}.status is an anchor or an alias"
-            )));
-        }
-        let start = offsets.byte(value.start().index());
-        let end = scalar_end(source, start, offsets.byte(value.end().index()));
-        spans.push((start, end, name.clone(), string_key));
     }
-    Ok(())
 }
 
 /// The document as JSON with each promoted block's status set to `target`;
@@ -463,6 +1206,34 @@ fn yaml11_non_string(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2620: the byte scan (`scalar_end_at`) ends a scalar where the
+    /// character scan did, multi-byte characters and escapes included.
+    #[test]
+    fn a_scalar_ends_after_its_closing_quote() {
+        let source =
+            "status: !!str \"\u{e9}\\\"\u{fc}\" # note\nother: 'a''\u{e9}' # c\nplain: x  # c\n";
+        let at = source.find('!').unwrap();
+        let end = scalar_end(source, at, source.len());
+        assert_eq!(source.get(at..end).unwrap(), "!!str \"\u{e9}\\\"\u{fc}\"");
+        let at = source.find('\'').unwrap();
+        let end = scalar_end(source, at, source.len());
+        assert_eq!(source.get(at..end).unwrap(), "'a''\u{e9}'");
+        let at = source.find("x ").unwrap();
+        assert_eq!(scalar_end(source, at, at + 3), at + 1);
+    }
+
+    /// #2620: spans that overlap or run past the text are refused; others
+    /// are replaced and every other byte kept.
+    #[test]
+    fn a_splice_keeps_every_byte_outside_the_spans() {
+        assert_eq!(splice_spans(b"abcdef", &[(1, 3), (2, 4)], b"X"), None);
+        assert_eq!(splice_spans(b"abcdef", &[(1, 7)], b"X"), None);
+        assert_eq!(
+            splice_spans(b"abcdef", &[(1, 3), (4, 5)], b"XY").unwrap(),
+            b"aXYdXYf"
+        );
+    }
 
     fn promote(text: &str, statuses: &[&str], target: &str) -> Result<Option<String>, Error> {
         let document = node::load(text).unwrap();
@@ -568,6 +1339,34 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    /// #2620: an anchor after a tag (`!!str &s STAGING`) is an anchor too:
+    /// the rewrite would drop it (and break an alias to it), so it is
+    /// refused, as an anchor before the tag is.
+    #[test]
+    fn a_tagged_anchor_is_refused() {
+        let refused = Err(Error::Refused(
+            "configurations.splunk.status is an anchor or an alias".into(),
+        ));
+        for status in [
+            "!!str &s STAGING",
+            "!!str  &s 'STAGING'",
+            "&s !!str STAGING",
+        ] {
+            let alone = format!("name: R\nconfigurations:\n  splunk:\n    status: {status}\n");
+            assert_eq!(
+                promote(&alone, &["STAGING"], "PRODUCTION"),
+                refused,
+                "{status}"
+            );
+            let aliased = format!("{alone}other: *s\n");
+            assert_eq!(
+                promote(&aliased, &["STAGING"], "PRODUCTION"),
+                refused,
+                "{status}"
+            );
+        }
     }
 
     #[test]

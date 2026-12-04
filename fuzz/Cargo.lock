@@ -2618,6 +2618,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]
@@ -2709,6 +2710,7 @@ dependencies = [
  "minijinja",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -2822,6 +2824,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "thiserror 2.0.21",
+ "vstd",
  "zstd",
 ]
 
@@ -2834,6 +2837,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -2964,8 +2968,10 @@ dependencies = [
  "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
+ "vstd",
 ]
 
 [[package]]
@@ -3003,6 +3009,7 @@ dependencies = [
  "rowan",
  "serde",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -3084,6 +3091,7 @@ dependencies = [
  "notify",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "rayon",
  "regex",
  "schemars",
@@ -3092,6 +3100,7 @@ dependencies = [
  "similar",
  "tempfile",
  "thiserror 2.0.21",
+ "vstd",
 ]
 
 [[package]]

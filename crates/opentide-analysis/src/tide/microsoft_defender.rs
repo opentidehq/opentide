@@ -355,7 +355,7 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
         let Some(scalar) = scalar_at(source, at, key.column) else {
             continue;
         };
-        if scalar.text != *text {
+        if scalar.text() != text {
             continue;
         }
         let field_path = key.path.clone();
@@ -412,7 +412,7 @@ fn whole(
     label: String,
     textual: bool,
 ) -> Option<Named> {
-    let text = &scalar.text;
+    let text = scalar.text();
     let start = text.len() - text.trim_start().len();
     let end = text.trim_end().len();
     if start >= end {
@@ -427,9 +427,9 @@ fn placeholders(
     field_path: &[String],
     field: &str,
 ) -> Vec<Named> {
-    let text = &scalar.text;
+    let text = scalar.text();
     let mut out = Vec::new();
-    let mut rest = text.as_str();
+    let mut rest = text;
     while let Some((_, opened)) = rest.split_once("{{") {
         let inner_start = text.len() - opened.len();
         let Some((inner, after)) = opened.split_once("}}") else {
@@ -458,17 +458,17 @@ fn named(
     label: String,
     textual: bool,
 ) -> Option<Named> {
-    let first = *scalar.map.get(start)?;
+    let first = *scalar.map().get(start)?;
     let after = scalar.host_end(end.checked_sub(1)?)?;
     let span = ByteSpan::new(first, after);
     // Each byte of the name is the source byte after the one before.
     let replaceable = scalar
-        .map
+        .map()
         .get(start..end)?
         .windows(2)
         .all(|pair| pair[1] == pair[0] + 1);
     Some(Named {
-        column: scalar.text.get(start..end)?.to_owned(),
+        column: scalar.text().get(start..end)?.to_owned(),
         span,
         field_path,
         label,
