@@ -88,10 +88,12 @@ pub trait Objects {
     /// What the object at `at` holds: a function of `at`.
     spec fn object(&self, at: usize) -> Read;
 
-    /// What the object at `at` holds and links to.
-    fn read(&self, at: usize) -> (r: Read)
+    /// What the object at `at` holds and links to; `log` (ghost, erased
+    /// from builds) records the read.
+    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>) -> (r: Read)
         ensures
             r == self.object(at),
+            *final(log) == old(log).push(at),
     ;
 }
 
@@ -338,10 +340,21 @@ proof fn lemma_names_step(read: Read, q: int, technique: Seq<char>)
 /// so the techniques are exactly those the objects reachable from `root`
 /// name, each once. It ends on any links (`decreases`: the objects not
 /// entered, then the links waiting).
+///
+/// The work bound (#2653): the reads, in order, are `entered` (`log`, a
+/// ghost record of each `Objects::read`), which has no duplicates and
+/// at most `count` entries: each object is read at most once.
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
-pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Vec<String>, String>)
+pub fn walk_logged<O: Objects>(
+    objects: &O,
+    count: usize,
+    root: usize,
+    Tracked(log): Tracked<&mut Seq<usize>>,
+) -> (r: Result<Vec<String>, String>)
     ensures
-        exists|entered: Seq<usize>| result_of(root, count, entered, #[trigger] reads_of(objects, entered), r),
+        exists|entered: Seq<usize>|
+            #[trigger] result_of(root, count, entered, reads_of(objects, entered), r) && *final(log)
+                == *old(log) + entered,
 {
     // The objects entered: a set, so a walk costs what it reads, not the
     // index's size (a `Vec<bool>` of `count` made `generate` quadratic).
@@ -357,6 +370,7 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
             marks.well_formed(),
             walked(root, count, entered, reads),
             reads == reads_of(objects, entered),
+            *log == *old(log) + entered,
             forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p),
             forall|k: int| 0 <= k < reads.len() ==> (#[trigger] reads[k]).missing is None,
             forall|i: int| 0 <= i < stack@.len() ==> waits(root, reads, #[trigger] stack@[i]),
@@ -387,13 +401,14 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
         assert(stack@ == before.drop_last());
         if at < count && !marks.contains(&at) {
             marks.insert(at);
-            let read = objects.read(at);
+            let read = objects.read(at, Tracked(&mut *log));
             let ghost old_entered = entered;
             let ghost old_reads = reads;
             proof {
                 assert(waits(root, reads, before[before.len() - 1]));
                 lemma_enter(root, count, entered, reads, at, read);
                 assert(reads_of(objects, entered.push(at)) =~= reads.push(read));
+                assert(*old(log) + entered.push(at) =~= (*old(log) + entered).push(at));
                 entered = entered.push(at);
                 reads = reads.push(read);
                 assert forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p) by {
@@ -570,6 +585,16 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
     r
 }
 
+/// The techniques of the objects `root` reaches through their links
+/// (`walk_logged`, its log of reads dropped).
+pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Vec<String>, String>)
+    ensures
+        exists|entered: Seq<usize>| #[trigger] result_of(root, count, entered, reads_of(objects, entered), r),
+{
+    let tracked mut log: Seq<usize> = Seq::tracked_empty();
+    walk_logged(objects, count, root, Tracked(&mut log))
+}
+
 /// The index's objects by position: each family's, in order, then the
 /// signals. What it reads is out of Verus's reach (`Node`, `IndexMap`):
 /// trusted, docs/internal/proofs.md.
@@ -592,7 +617,7 @@ impl Objects for Indexed<'_> {
     /// Trusted: a function of `at` (it reads the index, which nothing
     /// changes during a walk).
     #[verifier::external_body]
-    fn read(&self, at: usize) -> (r: Read) {
+    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>) -> (r: Read) {
         self.read_object(at)
     }
 }
@@ -924,7 +949,7 @@ mod tests {
     struct Two;
 
     impl Objects for Two {
-        fn read(&self, at: usize) -> Read {
+        fn read(&self, at: usize, _log: Tracked<&mut Seq<usize>>) -> Read {
             Read {
                 techniques: vec![format!("T{at}")],
                 links: vec![1 - at],

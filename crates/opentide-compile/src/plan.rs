@@ -157,7 +157,9 @@ impl Folders for Disk<'_> {
     /// Trusted: a function of the path (nothing changes the folders during
     /// a walk; a folder changed meanwhile is read as it is then).
     #[verifier::external_body]
-    fn list(&self, parts: &[String]) -> (r: Option<Vec<Listed>>) {
+    fn list(&self, parts: &[String], Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>) -> (r: Option<
+        Vec<Listed>,
+    >) {
         self.entries(parts)
     }
 }
@@ -169,10 +171,14 @@ pub trait Folders {
     spec fn listing(&self, path: Seq<Seq<char>>) -> Option<Seq<Listed>>;
 
     /// The entries of the folder at `parts` (`listing`); `None` when it
-    /// cannot be listed.
-    fn list(&self, parts: &[String]) -> (r: Option<Vec<Listed>>)
+    /// cannot be listed. `log` (ghost, erased from builds) records the
+    /// folder listed.
+    fn list(&self, parts: &[String], Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>) -> (r: Option<
+        Vec<Listed>,
+    >)
         ensures
             listed_as(r, self.listing(path(parts@))),
+            *final(log) == old(log).push(path(parts@)),
     ;
 }
 
@@ -450,15 +456,21 @@ proof fn lemma_walked_shift(
 /// (`complete_from`): of each listing's entries, the first of each name,
 /// every `Folder` within `MAX_DEPTH` names is listed and every `Yaml` file
 /// found. It ends (`decreases` the depth left).
+///
+/// The work bound (#2653): the folders it lists, in order, are the folders
+/// of the walk (`log`, a ghost record of each `Folders::list`), which has
+/// no duplicates: each folder is listed at most once.
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
-pub fn walk_folders<F: Folders>(
+pub fn walk_folders_logged<F: Folders>(
     folders: &F,
     parts: &mut Vec<String>,
     found: &mut Vec<Vec<String>>,
+    Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>,
 ) -> (walked: Ghost<FolderWalk>)
     requires
         old(parts)@.len() <= MAX_DEPTH,
     ensures
+        *final(log) == *old(log) + walked@.0,
         final(parts)@ == old(parts)@,
         final(found)@.len() >= old(found)@.len(),
         final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
@@ -481,7 +493,7 @@ pub fn walk_folders<F: Folders>(
     let ghost start = path(parts@);
     let ghost base = found@.len() as int;
     let ghost first = found@;
-    let Some(entries) = folders.list(parts.as_slice()) else {
+    let Some(entries) = folders.list(parts.as_slice(), Tracked(&mut *log)) else {
         let ghost listed: Seq<Seq<Seq<char>>> = seq![start];
         let ghost listings: Seq<Seq<Listed>> = seq![Seq::empty()];
         proof {
@@ -490,6 +502,7 @@ pub fn walk_folders<F: Folders>(
             assert(start.subrange(0, start.len() as int) =~= start);
             assert(listed.no_duplicates());
             assert(listings =~= listings_of(folders, listed));
+            assert(*log =~= *old(log) + listed);
         }
         return Ghost((listed, listings));
     };
@@ -503,6 +516,7 @@ pub fn walk_folders<F: Folders>(
         assert(start.subrange(0, start.len() as int) =~= start);
         assert(listed.no_duplicates());
         assert(listings =~= listings_of(folders, listed));
+        assert(*log =~= *old(log) + listed);
     }
     while k < entries.len()
         invariant
@@ -526,6 +540,7 @@ pub fn walk_folders<F: Folders>(
                 #![trigger found@[i]]
                 base <= i < found@.len() ==> path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]),
             listings == listings_of(folders, listed),
+            *log == *old(log) + listed,
             forall|t: Seq<char>| #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t,
             complete_from(listed, listings, paths(found@.subrange(base, found@.len() as int)), 1),
             forall|j: int|
@@ -610,7 +625,8 @@ pub fn walk_folders<F: Folders>(
                 proof {
                     lemma_path_push(old_parts, entry.name);
                 }
-                let _child = walk_folders(folders, parts, found);
+                let ghost before_log = *log;
+                let _child = walk_folders_logged(folders, parts, found, Tracked(&mut *log));
                 parts.pop();
                 proof {
                     assert(parts@ =~= old_parts);
@@ -733,6 +749,8 @@ pub fn walk_folders<F: Folders>(
                             assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
                         }
                     }
+                    // Each folder listed is in the log.
+                    assert(*log =~= *old(log) + listed);
                     // What `folders` list, and nothing left out.
                     assert(listings_of(folders, listed) =~= listings_of(folders, old_listed) + listings_of(folders, sub));
                     assert forall|i: int, j: int|
@@ -891,6 +909,38 @@ pub fn walk_folders<F: Folders>(
         }
     }
     Ghost((listed, listings))
+}
+
+/// The files under `parts` (`walk_folders_logged`, its log of the folders
+/// listed dropped).
+pub fn walk_folders<F: Folders>(
+    folders: &F,
+    parts: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+) -> (walked: Ghost<FolderWalk>)
+    requires
+        old(parts)@.len() <= MAX_DEPTH,
+    ensures
+        final(parts)@ == old(parts)@,
+        final(found)@.len() >= old(found)@.len(),
+        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
+        walked_from(
+            path(old(parts)@),
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+        ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
+{
+    let tracked mut log: Seq<Seq<Seq<char>>> = Seq::tracked_empty();
+    walk_folders_logged(folders, parts, found, Tracked(&mut log))
 }
 
 } // verus!
