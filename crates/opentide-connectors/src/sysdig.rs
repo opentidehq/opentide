@@ -16,6 +16,7 @@
 //! with its block's macros and lists expanded into the condition, as Falco's
 //! loader expands them.
 
+use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
 use serde::Deserialize;
@@ -315,7 +316,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::GET,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 None,
             )
             .await?;
@@ -335,7 +336,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 Some(bytes),
             )
             .await?;
@@ -348,7 +349,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::DELETE,
-                &format!("{RULES}/{rule_id}"),
+                &format!("{RULES}/{}", seg(&self.cx.tenant.label, rule_id)?),
                 None,
             )
             .await?;
@@ -389,7 +390,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{POLICIES}/{id}"),
+                &format!("{POLICIES}/{}", seg(&self.cx.tenant.label, &id)?),
                 Some(bytes),
             )
             .await?;

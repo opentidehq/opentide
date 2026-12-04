@@ -285,7 +285,7 @@ fn recorded_urls(
         let mut write = write.clone();
         let url = write.get("url").and_then(Json::as_str)?.to_owned();
         let recorded = if platform == "splunk" {
-            let searches = splunk::saved_searches(tenant);
+            let searches = splunk::saved_searches(tenant).ok()?;
             let name = url.strip_prefix(&searches)?;
             let name = percent_encoding::percent_decode_str(name)
                 .decode_utf8()

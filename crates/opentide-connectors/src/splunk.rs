@@ -26,9 +26,8 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
+use crate::segment::seg;
 use crate::{HttpSettings, TenantLabel};
-use opentide_compile::deploy::PATH_SEGMENT;
-use percent_encoding::utf8_percent_encode;
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.
@@ -285,6 +284,9 @@ fn entity_name(name: &str) -> String {
     byte_serialize(name.as_bytes()).collect()
 }
 
+/// The path of the saved searches under a namespace.
+const SAVED_SEARCHES: &str = "saved/searches/";
+
 /// A saved search the tenant holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSearch {
@@ -519,7 +521,7 @@ impl Splunk {
     fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
         Ok(format!(
             "/servicesNS/nobody/{}/",
-            utf8_percent_encode(&Self::app(cx)?, PATH_SEGMENT)
+            seg(&cx.tenant.label, &Self::app(cx)?)?
         ))
     }
 
@@ -715,12 +717,17 @@ impl Splunk {
                 .filter(|(key, _)| key.as_str() != "search")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        let path = saved
-            .path
-            .split('/')
-            .map(|segment| utf8_percent_encode(segment, PATH_SEGMENT).to_string())
-            .collect::<Vec<_>>()
-            .join("/");
+        // The path is percent-decoded (`entity_path`): the name after
+        // `saved/searches/` is one segment whatever it holds, a `/` included.
+        let path = match saved.path.strip_prefix(SAVED_SEARCHES) {
+            Some(name) => format!("{SAVED_SEARCHES}{}", seg(&cx.tenant.label, name)?),
+            None => saved
+                .path
+                .split('/')
+                .map(|segment| seg(&cx.tenant.label, segment).map(|segment| segment.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/"),
+        };
         let path = format!("{}{path}", Self::namespace(cx)?);
         let reply = Self::send(
             cx,
@@ -827,7 +834,7 @@ impl Splunk {
             .filter(|entry| entry.key("app").is_none_or(|found| found == app))
             .filter_map(|entry| {
                 let saved = SavedSearch::from_entry(entry)?;
-                let name = saved.path.strip_prefix("saved/searches/")?.to_owned();
+                let name = saved.path.strip_prefix(SAVED_SEARCHES)?.to_owned();
                 Some((name, entry.key("owner")))
             })
             .filter(|(name, _)| name != keep)

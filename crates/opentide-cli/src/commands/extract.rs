@@ -412,7 +412,7 @@ fn elastic_run(
     let connector = opentide_connectors::elastic::Elastic;
     let per_page: i64 = 100;
     let mut total = 0usize;
-    let mut written: Vec<String> = Vec::new();
+    let mut written = plan::Names::default();
     let mut skipped = Skipped::new("elastic_import_rule_skipped");
     // The rules already planned, by Kibana id: a server that ignores `page`
     // answers the first page again, which would write each rule again under
