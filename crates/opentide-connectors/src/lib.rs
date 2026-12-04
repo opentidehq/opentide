@@ -57,6 +57,7 @@ pub mod proxy;
 mod reply;
 pub mod retry;
 pub mod runtime;
+mod segment;
 pub mod sentinel;
 pub mod sentinel_one;
 pub mod share;

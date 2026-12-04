@@ -26,8 +26,8 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
+use crate::segment::seg;
 use crate::{HttpSettings, TenantLabel};
-use opentide_compile::path::seg;
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.
@@ -519,7 +519,10 @@ impl Splunk {
 
     /// The app's namespace (`/servicesNS/nobody/<app>/`).
     fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
-        Ok(format!("/servicesNS/nobody/{}/", seg(&Self::app(cx)?)))
+        Ok(format!(
+            "/servicesNS/nobody/{}/",
+            seg(&cx.tenant.label, &Self::app(cx)?)?
+        ))
     }
 
     /// One request: the answer, or the error an HTML page in its place is.
@@ -717,12 +720,12 @@ impl Splunk {
         // The path is percent-decoded (`entity_path`): the name after
         // `saved/searches/` is one segment whatever it holds, a `/` included.
         let path = match saved.path.strip_prefix(SAVED_SEARCHES) {
-            Some(name) => format!("{SAVED_SEARCHES}{}", seg(name)),
+            Some(name) => format!("{SAVED_SEARCHES}{}", seg(&cx.tenant.label, name)?),
             None => saved
                 .path
                 .split('/')
-                .map(|segment| seg(segment).to_string())
-                .collect::<Vec<_>>()
+                .map(|segment| seg(&cx.tenant.label, segment).map(|segment| segment.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
                 .join("/"),
         };
         let path = format!("{}{path}", Self::namespace(cx)?);

@@ -20,9 +20,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
-use opentide_compile::path::seg;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
@@ -470,7 +470,7 @@ impl<'a> Session<'a> {
         let jobs = format!(
             "{}/humio/api/v1/repositories/{}/queryjobs",
             self.base,
-            seg(repository)
+            seg(&self.cx.tenant.label, repository)?
         );
         let sent = cql_with_limit(&request.text, request.limit);
         let start = JobStart {
@@ -499,7 +499,7 @@ impl<'a> Session<'a> {
                 None,
             ));
         }
-        let status_url = format!("{jobs}/{}", seg(&job_id));
+        let status_url = format!("{jobs}/{}", seg(&self.cx.tenant.label, &job_id)?);
         let status = match self.wait(&status_url, request).await {
             Ok(status) => status,
             Err(error) => {

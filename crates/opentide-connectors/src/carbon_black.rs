@@ -10,7 +10,7 @@
 //! too) is an [`SdkError`] whose text names the status, the method and the
 //! URI, then the body's text.
 
-use opentide_compile::path::seg;
+use crate::segment::seg;
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;
@@ -332,11 +332,11 @@ impl CarbonBlack {
             plan,
             watchlists_path: format!(
                 "/threathunter/watchlistmgr/v3/orgs/{}/watchlists",
-                seg(&org.key)
+                seg(&cx.tenant.label, &org.key)?
             ),
             reports_path: format!(
                 "/threathunter/watchlistmgr/v3/orgs/{}/reports",
-                seg(&org.key)
+                seg(&cx.tenant.label, &org.key)?
             ),
         };
         let (watchlist, report_ids, report) = run.lookup().await?;
@@ -402,7 +402,7 @@ impl CarbonBlack {
             crate::transport::Method::POST,
             &format!(
                 "/api/investigate/v2/orgs/{}/processes/search_validation",
-                seg(&org.key)
+                seg(&cx.tenant.label, &org.key)?
             ),
             Some(&SearchValidation {
                 query: &request.text,
@@ -472,7 +472,10 @@ impl Search<'_> {
     /// Validates the query and starts the job: the path of the job's results.
     async fn start(&self) -> Result<String, ConnectorError> {
         let (cx, org, request) = (self.cx, self.org, self.request);
-        let processes = format!("/api/investigate/v2/orgs/{}/processes", seg(&org.key));
+        let processes = format!(
+            "/api/investigate/v2/orgs/{}/processes",
+            seg(&cx.tenant.label, &org.key)?
+        );
         let start = utc_z(request.window.start);
         let end = utc_z(request.window.end);
         let validated: Validation = CarbonBlack::read(
@@ -513,7 +516,10 @@ impl Search<'_> {
         .await?
         .map_err(|error| self.refused(error))?;
         let job_id = job_id_of(&started);
-        Ok(format!("{processes}/search_jobs/{}/results", seg(&job_id)))
+        Ok(format!(
+            "{processes}/search_jobs/{}/results",
+            seg(&cx.tenant.label, &job_id)?
+        ))
     }
 
     /// Polls the job at *results*, submitted at *submitted*, until it
@@ -662,8 +668,12 @@ impl ReportRun<'_> {
             .map(str::to_owned)
             .collect();
         for id in &report_ids {
-            let found =
-                CarbonBlack::get(cx, org, &format!("{}/{}", self.reports_path, seg(id))).await?;
+            let found = CarbonBlack::get(
+                cx,
+                org,
+                &format!("{}/{}", self.reports_path, seg(&cx.tenant.label, id)?),
+            )
+            .await?;
             if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str())
                 && let Some(object) = found.as_object()
             {
@@ -747,7 +757,7 @@ impl ReportRun<'_> {
             .unwrap_or_default()
             .to_owned();
         self.put(
-            &format!("{}/{}", self.watchlists_path, seg(&id)),
+            &format!("{}/{}", self.watchlists_path, seg(&cx.tenant.label, &id)?),
             &Value::Object(watchlist),
         )
         .await?;
@@ -786,7 +796,11 @@ impl ReportRun<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let report_path = format!("{}/{}", self.reports_path, seg(&report_id));
+        let report_path = format!(
+            "{}/{}",
+            self.reports_path,
+            seg(&cx.tenant.label, &report_id)?
+        );
         let mut iocs: Vec<Value> = existing
             .get("iocs_v2")
             .and_then(Value::as_array)
@@ -949,7 +963,7 @@ impl Prober for CarbonBlack {
             let org = Org::of(cx)?;
             let path = format!(
                 "/threathunter/watchlistmgr/v3/orgs/{}/watchlists",
-                seg(&org.key)
+                seg(&cx.tenant.label, &org.key)?
             );
             Self::get(cx, &org, &path).await.map(|_| ())
         })

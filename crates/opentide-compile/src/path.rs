@@ -8,8 +8,8 @@
 //! every `s`: the segment is ASCII with no `/`, `?`, `#` or `\` in it, it
 //! percent-decodes to `s`, it is never `.` or `..`, and, unless `s` is `.`
 //! or `..`, appending it to a path adds exactly one segment, the segment
-//! itself (`lemma_segment`). [`seg`] writes `.` and `..`, which no segment
-//! can carry, as `%2E` and `%2E%2E`. [`has_dot_segment`], the
+//! itself (`lemma_segment`). [`seg`] refuses an empty text, `.` and `..`
+//! (`segment_bytes`): no segment can carry them. [`has_dot_segment`], the
 //! transport's check, is `refused`: some segment of the URL's path, as
 //! written, is a `.` or `..` (`%2e` too). So a URL with a path, then `/` and
 //! a segment, has exactly that one segment more, and is refused exactly
@@ -1130,13 +1130,27 @@ impl fmt::Display for Segment {
     }
 }
 
+/// A name or an id no segment of a request's path can carry: empty (the
+/// path would name the collection above it), `.` or `..` (the path itself,
+/// or its parent).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0:?} cannot be one segment of a request's path: an empty name, `.` or `..` would ask for \
+     another path"
+)]
+pub struct NotASegment(pub String);
+
 /// `text` as one segment of a request's path, to be written after a `/`:
 /// percent-encoded so it holds no `/`, `?`, `#` or `\`, and decodes to
-/// `text`. `.` and `..` cannot be one: they are written `%2E` and
-/// `%2E%2E`, which the transport refuses as dot segments
-/// ([`has_dot_segment`]).
-pub fn seg(text: &str) -> Segment {
-    Segment(encode_bytes(text.as_bytes()))
+/// `text`. An empty text, `.` and `..` are [`NotASegment`].
+///
+/// # Errors
+///
+/// `text` is empty, `.` or `..`.
+pub fn seg(text: &str) -> Result<Segment, NotASegment> {
+    segment_bytes(text.as_bytes())
+        .map(Segment)
+        .ok_or_else(|| NotASegment(text.to_owned()))
 }
 
 #[cfg(test)]
@@ -1185,17 +1199,16 @@ mod tests {
         texts
     }
 
-    /// The segment is the one `PATH_SEGMENT` percent-encodes, but for `.`
-    /// and `..`.
+    /// The segment is the one `PATH_SEGMENT` percent-encodes; an empty
+    /// text, `.` and `..` are refused.
     #[test]
     fn the_proved_encoder_writes_what_path_segment_writes() {
         for text in texts() {
             let expected = match text.as_str() {
-                "." => "%2E".to_owned(),
-                ".." => "%2E%2E".to_owned(),
-                _ => utf8_percent_encode(&text, PATH_SEGMENT).to_string(),
+                "" | "." | ".." => Err(NotASegment(text.clone())),
+                _ => Ok(utf8_percent_encode(&text, PATH_SEGMENT).to_string()),
             };
-            assert_eq!(seg(&text).to_string(), expected, "{text:?}");
+            assert_eq!(seg(&text).map(|s| s.to_string()), expected, "{text:?}");
         }
     }
 
@@ -1243,7 +1256,10 @@ mod tests {
     #[test]
     fn a_segment_holds_no_separator_and_decodes_to_the_text() {
         for text in texts() {
-            let written = seg(&text).to_string();
+            let Ok(written) = seg(&text).map(|s| s.to_string()) else {
+                assert!(matches!(text.as_str(), "" | "." | ".."), "{text:?}");
+                continue;
+            };
             assert!(!written.contains(['/', '\\', '?', '#']), "{text:?}");
             assert_eq!(
                 percent_decode_str(&written).decode_utf8().unwrap(),

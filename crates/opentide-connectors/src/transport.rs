@@ -904,8 +904,9 @@ mod tests {
     use super::*;
 
     /// The model of `opentide_compile::path`'s proof against the `url`
-    /// crate: a segment appended to a path is one more segment of it; a dot
-    /// is the segment a URL cannot hold, which the transport refuses.
+    /// crate: a segment appended to a path is one more segment of it; an
+    /// empty text, `.` and `..` are no segment, and the dots the transport
+    /// refuses.
     #[test]
     fn a_segment_is_one_more_segment_of_the_url_the_request_goes_to() {
         use opentide_compile::path::seg;
@@ -925,13 +926,18 @@ mod tests {
             texts.push((0..next(8)).map(|_| PIECES[next(PIECES.len())]).collect());
         }
         for text in texts {
-            let written = seg(&text).to_string();
+            let Ok(written) = seg(&text).map(|segment| segment.to_string()) else {
+                // No segment carries them; written as their dots, the
+                // transport refuses them.
+                assert!(matches!(text.as_str(), "" | "." | ".."), "{text:?}");
+                for dots in ["%2E", "%2E%2E"] {
+                    let url = format!("https://tenant.invalid/api/v1/{dots}");
+                    assert!(RequestBuilder::new(Method::GET, &url).build().is_err());
+                }
+                continue;
+            };
             let url = format!("https://tenant.invalid/api/v1/{written}");
             let built = RequestBuilder::new(Method::GET, &url).build();
-            if text == "." || text == ".." {
-                assert!(built.is_err(), "{text:?}");
-                continue;
-            }
             let parsed = url::Url::parse(&url).unwrap();
             let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
             assert_eq!(segments, ["api", "v1", written.as_str()], "{text:?}");

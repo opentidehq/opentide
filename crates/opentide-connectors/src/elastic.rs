@@ -17,10 +17,10 @@
 //! The tenant's `index` (a list) is not a [`crate::Tenant`] setup value:
 //! the calls that fall back on it take it as an argument.
 
+use crate::segment::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
-use opentide_compile::path::seg;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -341,7 +341,7 @@ fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
     let kibana_base = if space == "default" {
         kibana
     } else {
-        format!("{kibana}/s/{}", seg(&space))
+        format!("{kibana}/s/{}", seg(&cx.tenant.label, &space)?)
     };
     Ok(Client {
         kibana_base,
@@ -489,7 +489,11 @@ impl Client {
 
     /// The data view *id* from Kibana.
     async fn data_view(&self, cx: TenantContext<'_>, id: &str) -> Result<Answer, ConnectorError> {
-        let url = format!("{}/api/data_views/data_view/{}", self.kibana_base, seg(id));
+        let url = format!(
+            "{}/api/data_views/data_view/{}",
+            self.kibana_base,
+            seg(&cx.tenant.label, id)?
+        );
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
     }
@@ -525,7 +529,7 @@ impl Client {
     ) -> Result<Answer, ConnectorError> {
         let url = self.es(&format!(
             "/_resolve/index/{}?ignore_unavailable=true&allow_no_indices=true",
-            seg(pattern)
+            seg(&cx.tenant.label, pattern)?
         ));
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
@@ -544,7 +548,10 @@ impl Client {
             .append_pair("ignore_unavailable", "true")
             .append_pair("allow_no_indices", "true")
             .finish();
-        let url = self.es(&format!("/{}/_field_caps?{query}", seg(sources)));
+        let url = self.es(&format!(
+            "/{}/_field_caps?{query}",
+            seg(&cx.tenant.label, sources)?
+        ));
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
     }
@@ -2413,7 +2420,7 @@ async fn eql(
         ("size", int(request.limit.saturating_add(1))),
         ("filter", range(&request.window)),
     ]);
-    let url = client.es(&format!("/{}/_eql/search", seg(indices)));
+    let url = client.es(&format!("/{}/_eql/search", seg(&cx.tenant.label, indices)?));
     let answer = client
         .call(
             cx,
@@ -2484,7 +2491,7 @@ async fn lucene(
         ),
         ("sort", newest_first()),
     ]);
-    let url = client.es(&format!("/{}/_search", seg(indices)));
+    let url = client.es(&format!("/{}/_search", seg(&cx.tenant.label, indices)?));
     let answer = client
         .call(
             cx,
@@ -2627,7 +2634,7 @@ async fn kuery_preview(
     ]);
     let url = client.es(&format!(
         "/.preview.alerts-security.alerts-{}/_search",
-        seg(&client.space)
+        seg(&cx.tenant.label, &client.space)?
     ));
     let found = client
         .call(

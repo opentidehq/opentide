@@ -75,6 +75,15 @@ pub struct MispCallError {
     pub detail: Option<String>,
 }
 
+/// An event address no path segment can carry (empty, `.` or `..`): the
+/// request is refused and never sent.
+fn unsendable(error: opentide_compile::path::NotASegment) -> MispCallError {
+    MispCallError {
+        detail: Some(error.to_string()),
+        ..MispCallError::new(Kind::Rejected, "remote_rejected", None)
+    }
+}
+
 impl MispCallError {
     /// A failure of `kind` for `reason`.
     pub fn new(kind: Kind, reason: &str, status: Option<u16>) -> Self {
@@ -331,7 +340,10 @@ impl MispClient {
     fn view(&self, remote: &RemoteEvent) -> Result<Option<RemoteEvent>, MispCallError> {
         match self.request(
             crate::transport::Method::GET,
-            &format!("events/view/{}", seg(&remote.address())),
+            &format!(
+                "events/view/{}",
+                seg(&remote.address()).map_err(unsendable)?
+            ),
             None,
         ) {
             Ok(payload) => Ok(remote_event(&payload)),
@@ -478,7 +490,7 @@ impl Misp for MispClient {
     fn edit_event(&self, event_id: &str, event: &Json) -> Result<RemoteEvent, MispCallError> {
         let payload = self.request(
             crate::transport::Method::POST,
-            &format!("events/edit/{}", seg(event_id)),
+            &format!("events/edit/{}", seg(event_id).map_err(unsendable)?),
             Some(event),
         )?;
         remote_event(&payload)
@@ -488,7 +500,7 @@ impl Misp for MispClient {
     fn publish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/publish/{}", seg(event_id)),
+            &format!("events/publish/{}", seg(event_id).map_err(unsendable)?),
             None,
         )
         .map(|_| ())
@@ -497,7 +509,7 @@ impl Misp for MispClient {
     fn unpublish_event(&self, event_id: &str) -> Result<(), MispCallError> {
         self.request(
             crate::transport::Method::POST,
-            &format!("events/unpublish/{}", seg(event_id)),
+            &format!("events/unpublish/{}", seg(event_id).map_err(unsendable)?),
             None,
         )
         .map(|_| ())
@@ -506,7 +518,7 @@ impl Misp for MispClient {
     fn delete_event(&self, event_id: &str) -> Result<(), MispCallError> {
         match self.request(
             crate::transport::Method::DELETE,
-            &format!("events/{}", seg(event_id)),
+            &format!("events/{}", seg(event_id).map_err(unsendable)?),
             None,
         ) {
             Ok(_) => Ok(()),

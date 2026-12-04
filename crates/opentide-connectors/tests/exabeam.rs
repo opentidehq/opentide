@@ -1244,3 +1244,25 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     assert_eq!(deleted[0].url.path(), format!("{RULES}/a%2Fb%3Fc%23d"));
     assert_eq!(deleted[0].url.query(), None);
 }
+
+/// #2662: an empty rule id is no segment: `DELETE /rules/` would ask for
+/// the collection. The request is refused and never sent.
+#[tokio::test]
+async fn an_empty_rule_id_is_refused_and_not_sent() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&stand.server)
+        .await;
+    for id in ["", ".", ".."] {
+        assert!(stand.session().delete_rule(id).await.is_err(), "{id:?}");
+    }
+    let received = stand.server.received_requests().await.unwrap();
+    assert!(
+        received
+            .iter()
+            .all(|request| request.method.as_str() != "DELETE"),
+        "{received:?}"
+    );
+}

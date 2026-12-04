@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_path_segment_escapes_separators_and_keeps_index_patterns() {
-        let encoded = |value: &str| crate::path::seg(value).to_string();
+        let encoded = |value: &str| crate::path::seg(value).unwrap().to_string();
         assert_eq!(encoded("logs-*,x_y.z~"), "logs-*,x_y.z~");
         assert_eq!(encoded("a b/c?d#e%"), "a%20b%2Fc%3Fd%23e%25");
         assert_eq!(encoded("é"), "%C3%A9");
