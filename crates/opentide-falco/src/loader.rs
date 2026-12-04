@@ -106,7 +106,9 @@ pub(crate) fn resolve_list(t: &mut Expanded, name: &str, items: &[String]) {
             if s > 0 {
                 text.push(' ');
                 map.push(origin.0);
-                map_end.push(origin.0);
+                // Never behind the byte before it: in a list's items, that
+                // byte stands in the list's name too.
+                map_end.push(origin.0.max(t.map_end[s - 1]));
             }
             let inserted = sub.len() + 1;
             text.push_str(&sub);

@@ -871,3 +871,22 @@ mod event_code_tests {
         assert_eq!(check::visits() - before, elements);
     }
 }
+
+/// Found proving the expansion's offsets (#2644): a list among another
+/// list's items expands after it, and the space Falco puts before its items
+/// took the start of the outer list's name as its end, behind the end of the
+/// byte before it. A span that ended there ended before the name it stands
+/// in.
+#[test]
+fn a_nested_list_keeps_its_offsets_in_order() {
+    let mut t = Expanded::new("x in (L1)");
+    resolve_list(&mut t, "L1", &["p".to_owned(), "L2".to_owned()]);
+    resolve_list(&mut t, "L2", &["q".to_owned()]);
+    assert_eq!(t.text, "x in ( p, q )");
+    let at = |start: usize, end: usize| t.original(crate::expr::Span { start, end });
+    let ends: Vec<usize> = (0..t.text.len()).map(|i| at(i, i + 1).1).collect();
+    assert!(ends.is_sorted(), "{ends:?}");
+    // The space before `q` stands in `L1`, as the comma before it does.
+    assert_eq!(at(9, 10), (6, 8));
+    assert_eq!(at(0, 10), (0, 8));
+}
