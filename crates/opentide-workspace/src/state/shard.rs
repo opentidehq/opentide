@@ -85,11 +85,8 @@ pub struct ExJsonMap<K, V>(serde_json::Map<K, V>);
 #[verifier::external_body]
 pub struct ExJsonValue(serde_json::Value);
 
-/// `PathBuf`, opaque.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExPathBuf(PathBuf);
+// `PathBuf` is opaque to the proofs: its specification is `index.rs`'s
+// (Verus takes one per crate).
 
 /// The kind of ids a platform takes, opaque.
 #[cfg(verus_keep_ghost)]
