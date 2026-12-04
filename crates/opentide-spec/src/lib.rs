@@ -1,7 +1,8 @@
 //! The ghost specifications and lemmas opentide's Verus proofs share (#2588,
 //! `.agents/skills/verus/SKILL.md`): the UTF-8 and UTF-16 lengths of text as
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
-//! edit: a range replaced by new text), and sorted disjoint spans.
+//! edit: a range replaced by new text), sorted disjoint spans, and where a
+//! nested block comment ends as Elasticsearch's lexer reads it.
 //!
 //! Ghost code only: a normal build erases the whole crate, so depending on it
 //! costs a build nothing but `vstd`. A proof in any crate states its contract
@@ -145,6 +146,101 @@ pub proof fn lemma_splice_undo<T>(s: Seq<T>, start: int, end: int, insert: Seq<T
     assert(t.take(start) =~= s.take(start));
     assert(t.skip(start + insert.len()) =~= s.skip(end));
     assert(splice(t, start, start + insert.len(), s.subrange(start, end)) =~= s);
+}
+
+/// One reading of a block comment's text, as Elasticsearch's ANTLR lexer
+/// explores it: a nesting depth, and a phase (`0` plain text, `1` a `*` just
+/// seen, `2` a `/` just seen). Depths are unbounded here.
+pub type CommentReading = (int, u8);
+
+/// `next` with `r` added, unless a reading of higher preference holds it.
+pub open spec fn push_reading(next: Seq<CommentReading>, r: CommentReading) -> Seq<
+    CommentReading,
+> {
+    if next.contains(r) {
+        next
+    } else {
+        next.push(r)
+    }
+}
+
+/// The readings after byte `c`, from reading `k` of `readings` on, in order
+/// of preference (close, then open a nested comment, then plain text), and
+/// whether one of them closed the outermost comment. The first to close
+/// drops the readings of lower preference.
+pub open spec fn comment_step(
+    readings: Seq<CommentReading>,
+    c: u8,
+    k: int,
+    next: Seq<CommentReading>,
+) -> (Seq<CommentReading>, bool)
+    decreases readings.len() - k,
+{
+    if k < 0 || k >= readings.len() {
+        (next, false)
+    } else {
+        let (depth, phase) = readings[k];
+        if phase == 0u8 {
+            let half = if c == 42u8 {
+                push_reading(next, (depth, 1u8))
+            } else if c == 47u8 {
+                push_reading(next, (depth, 2u8))
+            } else {
+                next
+            };
+            comment_step(readings, c, k + 1, push_reading(half, (depth, 0u8)))
+        } else if phase == 1u8 && c == 47u8 {
+            if depth == 1 {
+                (next, true)
+            } else {
+                comment_step(readings, c, k + 1, push_reading(next, (depth - 1, 0u8)))
+            }
+        } else if phase == 2u8 && c == 42u8 {
+            comment_step(readings, c, k + 1, push_reading(next, (depth + 1, 0u8)))
+        } else {
+            comment_step(readings, c, k + 1, next)
+        }
+    }
+}
+
+/// The comment's end read from byte `pos` on, with `readings` alive and
+/// `best` the end found so far: each close records its end, and the readings
+/// of higher preference read on for a longer comment.
+pub open spec fn comment_run(
+    bytes: Seq<u8>,
+    pos: int,
+    readings: Seq<CommentReading>,
+    best: Option<int>,
+) -> Option<int>
+    decreases bytes.len() - pos,
+{
+    if pos < 0 || pos >= bytes.len() || readings.len() == 0 {
+        best
+    } else {
+        let (next, closed) = comment_step(readings, bytes[pos], 0, Seq::empty());
+        comment_run(
+            bytes,
+            pos + 1,
+            next,
+            if closed {
+                Some(pos + 1)
+            } else {
+                best
+            },
+        )
+    }
+}
+
+/// Where Elasticsearch's lexer ends the block comment that opens (`/*`) at
+/// `start`: the rule `'/*' (BLOCK_COMMENT | .)*? '*/'` read as ANTLR reads
+/// it, with no bound on the depth, the number of readings or the work
+/// (#2667). `None` when no reading closes it.
+///
+/// Not the count of `/*` and `*/`: `/* x /* y */ b` is a comment up to its
+/// `*/` (the reading that took the inner `/*` as text closes there), where a
+/// count leaves it open; ANTLR's own lexer agrees (the EQL lexer's tests).
+pub open spec fn comment_end(bytes: Seq<u8>, start: int) -> Option<int> {
+    comment_run(bytes, start + 2, seq![(1int, 0u8)], None)
 }
 
 /// Spans `[start, end)` in order, none overlapping the next.

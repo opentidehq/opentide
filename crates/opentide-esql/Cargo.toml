@@ -20,6 +20,8 @@ opentide-ecs.workspace = true
 opentide-lucene.workspace = true
 opentide-highlight.workspace = true
 opentide-parse.workspace = true
+# The Verus proofs' shared ghost specifications: erased from a normal build.
+opentide-spec.workspace = true
 serde.workspace = true
 logos.workspace = true
 rowan.workspace = true

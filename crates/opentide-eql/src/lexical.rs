@@ -84,7 +84,8 @@ pub fn prepare(source: &str) -> Prepared {
                     i = first;
                     continue;
                 }
-                match crate::lexer::es_comment_end(bytes, i, &mut fuel) {
+                // Past the fuel, the first `*/`'s end: no finding.
+                match crate::lexer::es_comment_end(bytes, i, &mut fuel).0 {
                     Some(end) if end == first => i = first,
                     Some(end) => {
                         comments.push(CommentFinding::Nested(ByteSpan::new(i, end)));
@@ -138,7 +139,7 @@ fn quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
 /// comment.
 #[cfg(test)]
 fn es_comment_end(bytes: &[u8], start: usize) -> Option<usize> {
-    crate::lexer::es_comment_end(bytes, start, &mut crate::lexer::comment_fuel(bytes.len()))
+    crate::lexer::es_comment_end(bytes, start, &mut crate::lexer::comment_fuel(bytes.len())).0
 }
 
 #[cfg(test)]
@@ -163,6 +164,21 @@ mod tests {
         assert_eq!(end("a /*/**y/*/*y*/*/"), Some("/*/**y/*/*y*/"));
         assert_eq!(end("a /*xx /**//*/"), Some("/*xx /**//*/"));
         assert_eq!(end("a /* never closed"), None);
+    }
+
+    /// The second value says whether the end is Elasticsearch's (#2667):
+    /// `false` past the fuel, where the end is the first `*/`.
+    #[test]
+    fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
+        let text = b"/* a /* b */ c */";
+        let end = |fuel: usize| crate::lexer::es_comment_end(text, 0, &mut { fuel });
+        assert_eq!(end(1_000), (Some(text.len()), true));
+        assert_eq!(end(0), (Some(12), false));
+        let open = b"/* a";
+        assert_eq!(
+            crate::lexer::es_comment_end(open, 0, &mut 1_000),
+            (None, true)
+        );
     }
 
     #[test]
