@@ -76,7 +76,10 @@ verified = [
   "opentide-cassette",
   # `regexp`: every automaton is well formed, `determinize` gives a
   # deterministic one and `totalize` a total one, so `minimize_9` indexes
-  # nothing out of range and its refinement ends within `n` rounds (#2648).
+  # nothing out of range and its refinement ends within `n` rounds (#2648);
+  # `graylog`: a regex body's scan panics on none, its findings are whole
+  # characters at their byte offsets, and the masked copy keeps every
+  # character's byte offset (#2647).
   "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.

@@ -3602,6 +3602,7 @@ dependencies = [
  "opentide-highlight",
  "opentide-kuery",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
