@@ -7,7 +7,7 @@
 //! `SyntaxKind`, `Lang` and `T!` of this module.
 
 use foldhash::HashMap;
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 use std::sync::OnceLock;
 
 /// A token or node kind of the KQL tree, spelled as rust-analyzer spells
@@ -374,14 +374,20 @@ impl SyntaxKind {
     }
 
     /// A set of kinds, for the parser's expected and recovery sets.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub const fn set(kinds: &[SyntaxKind]) -> TokenSet {
-        let mut raw = [rowan::SyntaxKind(0); 32];
+        let mut set = TokenSet::EMPTY;
         let mut i = 0;
-        while i < kinds.len() && i < raw.len() {
-            raw[i] = kinds[i].raw();
+        while i < kinds.len() {
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
-        TokenSet::new(raw.split_at(i).0)
+        set
     }
 
     /// How an error message spells the token the parser expected: its text,

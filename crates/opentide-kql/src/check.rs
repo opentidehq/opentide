@@ -1268,12 +1268,12 @@ mod tests {
     /// gets the expected set.
     #[test]
     fn a_syntax_error_adds_the_expected_set_by_its_flag_not_its_wording() {
-        use opentide_parse::{ErrorKind, TokenSet};
+        use opentide_parse::ErrorKind;
         let lines = LineIndex::new("T | where");
         let error = |message: &str, says_expected: bool| SyntaxError {
             kind: ErrorKind::Syntax,
             message: message.to_owned(),
-            expected: TokenSet::new(&[K::IDENT.raw()]),
+            expected: opentide_parse::token_set![K::IDENT.raw()],
             says_expected,
             gap: rowan::TextRange::new(9.into(), 9.into()),
             within: Vec::new(),

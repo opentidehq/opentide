@@ -3,7 +3,7 @@
 //! The kinds are the names of `grammars/tree-sitter-opentide-falco`'s rules, so
 //! the corpus fixtures (`prod:<rule>`) keep naming what they exercise.
 
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 
 /// A token or node of the Falco tree. Token kinds come first, so every one
 /// fits a [`TokenSet`].
@@ -112,11 +112,17 @@ impl SyntaxKind {
     }
 
     /// A set of token kinds.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub(crate) const fn set(kinds: &[SyntaxKind]) -> TokenSet {
         let mut set = TokenSet::EMPTY;
         let mut i = 0;
         while i < kinds.len() {
-            set = set.with(kinds[i].raw());
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
         set

@@ -39,8 +39,8 @@ re-run and whatever the new `vstd` renamed fixed.
 
 | Crate | Module | Contract |
 |-------|--------|----------|
-| `opentide-parse` | `token_set` | `TokenSet`'s view is the kinds below `CAPACITY` whose bit is set; `insert` (behind `with`'s capacity check), `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
-| `opentide-core` | `spec` | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
+| `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
 

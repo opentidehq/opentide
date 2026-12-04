@@ -732,7 +732,7 @@ fn check(p: &mut P<'_>) {
         _ => {
             let here = p.cursor();
             p.refuse(here, says::CHECK);
-            p.err_recover("expected a condition", K::set(&[K::RParen]));
+            p.err_recover("expected a condition", const { K::set(&[K::RParen]) });
         }
     }
     p.leave();
@@ -767,7 +767,7 @@ fn close(p: &mut P<'_>) {
     } else {
         let end = p.end;
         p.stray(end);
-        p.err_until(UNEXPECTED, K::set(&[K::RParen]));
+        p.err_until(UNEXPECTED, const { K::set(&[K::RParen]) });
         if p.eat(K::RParen) {
             return;
         }
@@ -1282,7 +1282,7 @@ fn list_item_rest(p: &mut P<'_>, first: bool, here: usize) {
                 says::STRING_ITEM
             },
         );
-        p.err_recover("expected a value", K::set(&[K::Comma, K::RParen]));
+        p.err_recover("expected a value", const { K::set(&[K::Comma, K::RParen]) });
     }
 }
 
@@ -1304,7 +1304,10 @@ enum Call {
 /// `val(` takes one field and makes a value transformer.
 fn call(p: &mut P<'_>, place: Call) {
     if !at(p, K::TransformerName) {
-        p.err_recover("expected a transformer", K::set(&[K::Comma, K::RParen]));
+        p.err_recover(
+            "expected a transformer",
+            const { K::set(&[K::Comma, K::RParen]) },
+        );
         return;
     }
     if !p.enter() {
@@ -1398,7 +1401,7 @@ fn transformer_argument(p: &mut P<'_>) {
             p.refuse(here, says::TRANSFORMER_ARGUMENT);
             p.err_recover(
                 "expected a transformer argument",
-                K::set(&[K::Comma, K::RParen]),
+                const { K::set(&[K::Comma, K::RParen]) },
             );
         }
     }
@@ -1428,7 +1431,10 @@ fn transformer_list(p: &mut P<'_>) {
                 _ => {
                     let here = p.cursor();
                     p.refuse(here, says::LIST_ARGUMENT);
-                    p.err_recover("expected a list item", K::set(&[K::Comma, K::RParen]));
+                    p.err_recover(
+                        "expected a list item",
+                        const { K::set(&[K::Comma, K::RParen]) },
+                    );
                 }
             }
             p.gate(says::CLOSE_LIST);

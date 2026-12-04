@@ -668,12 +668,12 @@ pub(crate) mod tests {
     #[test]
     fn the_lexemes_build_a_lossless_tree() {
         use crate::syntax::{SyntaxNode, SyntaxToken};
-        use opentide_parse::{Grammar, Input, Parser, TokenSet, build};
+        use opentide_parse::{Grammar, Input, Parser, build};
         let source = "T | where a == 1 // c\n| take 5";
         let grammar = Grammar {
             eof: K::EOF.raw(),
             error: K::ERROR.raw(),
-            trivia: TokenSet::new(&[K::WHITESPACE.raw(), K::COMMENT.raw()]),
+            trivia: opentide_parse::token_set![K::WHITESPACE.raw(), K::COMMENT.raw()],
             max_depth: 64,
         };
         let input = Input::new(source, lex_kql(source), grammar);
