@@ -2764,6 +2764,7 @@ dependencies = [
  "compact_str",
  "indexmap",
  "memchr",
+ "opentide-spec",
  "pulldown-cmark",
  "regex",
  "saphyr",
@@ -2776,6 +2777,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]
@@ -2900,6 +2902,7 @@ dependencies = [
  "opentide-compile",
  "opentide-core",
  "opentide-lsp",
+ "opentide-parse",
  "opentide-schema",
  "opentide-workspace",
  "serde",
@@ -2916,6 +2919,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]
