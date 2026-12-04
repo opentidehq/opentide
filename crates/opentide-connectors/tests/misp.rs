@@ -145,3 +145,72 @@ fn an_unreachable_instance_is_a_connectivity_failure() {
     assert_eq!(failed.to_string(), "connectivity_failed");
     assert!(client.delete_event("1").is_err());
 }
+
+/// A galaxy's clusters, answered by *page*: `pages(page)` names the clusters
+/// of that page, by number.
+struct Clusters(fn(i64) -> std::ops::Range<usize>);
+
+impl wiremock::Respond for Clusters {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let page = body["page"].as_i64().unwrap();
+        let clusters: Vec<serde_json::Value> = (self.0)(page)
+            .map(|number| {
+                serde_json::json!({
+                    "GalaxyCluster": {
+                        "uuid": format!("00000000-0000-4000-8000-{number:012}"),
+                        "value": format!("Technique {number}"),
+                        "meta": {"external_id": [format!("T{number}")]},
+                    },
+                    "Galaxy": {"type": GALAXY_ATTACK},
+                })
+            })
+            .collect();
+        wiremock::ResponseTemplate::new(200).set_body_json(clusters)
+    }
+}
+
+/// Loads the ATT&CK galaxy from a server that answers each page with
+/// *pages*; the clusters loaded and the number of pages asked for.
+fn load_from(pages: fn(i64) -> std::ops::Range<usize>) -> (Vec<String>, usize) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(wiremock::matchers::path("/galaxy_clusters/restSearch"))
+            .respond_with(Clusters(pages))
+            .mount(&server),
+    );
+    let env = opentide_connectors::Environment::from_pairs([("NO_PROXY", "*")]);
+    let client = MispClient::new("misp", &server.uri(), "key", false, &env, None, "0.0.0").unwrap();
+    let uuids = client
+        .galaxy_clusters(GALAXY_ATTACK)
+        .unwrap()
+        .into_iter()
+        .map(|cluster| cluster.uuid)
+        .collect();
+    let asked = runtime.block_on(server.received_requests()).unwrap().len();
+    (uuids, asked)
+}
+
+#[test]
+fn a_server_that_ignores_the_page_holds_each_cluster_once() {
+    // #2598: every page is the first; the repeat ends the read before it is
+    // kept, so no technique is held twice (two make its tag ambiguous).
+    let (uuids, asked) = load_from(|_| 0..100);
+    assert_eq!(uuids.len(), 100);
+    assert_eq!(asked, 2);
+}
+
+#[test]
+fn pages_that_overlap_keep_each_cluster_once() {
+    // #2598: a page that repeats part of the one before adds only what is new.
+    let (uuids, asked) = load_from(|page| match page {
+        1 => 0..100,
+        2 => 50..150,
+        _ => 150..160,
+    });
+    let unique: std::collections::BTreeSet<&String> = uuids.iter().collect();
+    assert_eq!(uuids.len(), 160);
+    assert_eq!(unique.len(), 160);
+    assert_eq!(asked, 3);
+}
