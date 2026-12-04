@@ -14,6 +14,13 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
+use vstd::prelude::*;
+// The proofs read `opentide_spec` in ghost code alone, which a build erases.
+use opentide_spec as _;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The version a build of opentide reports, in SemVer (`1.0.0`, `1.0.0-rc.1`):
 /// `OPENTIDE_BUILD_VERSION` when the build sets it, otherwise the crate's own.
@@ -262,58 +269,2068 @@ pub fn strip_bom_at(text: &str, offset: usize) -> (&str, usize) {
     (stripped, offset.saturating_sub(shift))
 }
 
-/// Convert a UTF-8 byte offset to an LSP position. An offset inside a
-/// multi-byte character counts from that character's start: a span that ends
-/// mid-character gives a slightly short range, never a panic.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a char is one or two UTF-16 units"
-)]
-pub fn offset_to_position(source: &str, offset: usize) -> Position {
-    if let Some(position) = scoped::position(source, offset) {
-        return position;
+verus! {
+
+/// The UTF-16 length of `c` ([`char::len_utf16`]).
+pub(crate) fn char_len_utf16(c: char) -> (n: usize)
+    ensures
+        n == opentide_spec::char_utf16_len(c),
+{
+    if (c as u32) < 0x1_0000 {
+        1
+    } else {
+        2
     }
-    let mut line = 0u32;
-    // The line's UTF-16 length up to `offset`, counted while reading: a
-    // character that `offset` falls inside is not counted.
-    let mut character = 0u32;
-    for (idx, ch) in source.char_indices() {
-        if idx + ch.len_utf8() > offset {
+}
+
+/// The UTF-8 length of `c` ([`char::len_utf8`]), as [`opentide_spec::char_utf8_len`].
+pub(crate) fn char_len_utf8(c: char) -> (n: usize)
+    ensures
+        n == opentide_spec::char_utf8_len(c),
+{
+    proof {
+        opentide_spec::lemma_encode_scalar(c);
+    }
+    c.len_utf8()
+}
+
+/// The byte length of `source`: [`opentide_spec::utf8_len`] of its chars.
+pub(crate) fn byte_len(source: &str) -> (n: usize)
+    ensures
+        n == opentide_spec::utf8_len(source@),
+        source.spec_bytes().len() == n,
+{
+    proof {
+        opentide_spec::lemma_encode_utf8_len(source@);
+    }
+    let bytes = source.as_bytes();
+    bytes.len()
+}
+
+/// The (line, UTF-16 column) of byte `offset` in `source`, by a scan from the
+/// start: [`opentide_spec::pos_after`] the chars that end at or before `offset`
+/// ([`opentide_spec::chars_within`]). Never more lines than chars nor more columns
+/// than bytes, so both fit a `u32` under the 4 GiB bound (#843).
+#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+fn scan_position(source: &str, offset: usize) -> (r: (usize, usize))
+    ensures
+        (r.0 as nat, r.1 as nat) == opentide_spec::pos_after(
+            source@,
+            opentide_spec::chars_within(source@, offset as nat) as int,
+        ),
+        r.0 <= source@.len(),
+        r.1 <= opentide_spec::utf8_len(source@),
+{
+    let ghost t = source@;
+    let mut line = 0usize;
+    let mut character = 0usize;
+    let mut idx = 0usize;
+    let mut chars = source.chars();
+    let ghost mut i: int = 0;
+    loop
+        invariant_except_break
+            chars.remaining() == t.skip(i),
+        invariant
+            t == source@,
+            0 <= i <= t.len(),
+            idx == opentide_spec::utf8_len(t.take(i)),
+            idx <= offset,
+            (line as nat, character as nat) == opentide_spec::pos_of(t.take(i)),
+            line <= i,
+            line <= idx,
+            character <= idx,
+        ensures
+            i == t.len() || opentide_spec::utf8_len(t.take(i + 1)) > offset,
+        decreases t.len() - i,
+    {
+        let Some(ch) = chars.next() else {
+            break;
+        };
+        let w = char_len_utf8(ch);
+        proof {
+            assert(ch == t[i]);
+            opentide_spec::lemma_encode_utf8_take(t, i);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            assert(t.take(i + 1).last() == ch);
+            opentide_spec::lemma_char_lengths(ch);
+        }
+        if w > offset - idx {
             break;
         }
         if ch == '\n' {
             line += 1;
             character = 0;
         } else {
-            character += ch.len_utf16() as u32;
+            character += char_len_utf16(ch);
+            proof {
+                opentide_spec::lemma_char_lengths(ch);
+            };
+        }
+        idx += w;
+        proof {
+            i = i + 1;
+        };
+    }
+    proof {
+        opentide_spec::lemma_chars_within_unique(t, offset as nat, i);
+        opentide_spec::lemma_prefix_monotonic(t, i, t.len() as int);
+        assert(t.take(t.len() as int) =~= t);
+    }
+    (line, character)
+}
+
+/// Whether char `j` of `t` is where [`position_to_offset`]'s scan stops for
+/// `(line, col)`: on that line, at or past the column, or at the line's end.
+pub open spec fn hits(t: Seq<char>, line: nat, col: nat, j: int) -> bool {
+    &&& opentide_spec::pos_after(t, j).0 == line
+    &&& (opentide_spec::pos_after(t, j).1 >= col || t[j] == '\n')
+}
+
+/// The first char from `j` on where the scan for `(line, col)` stops, or the
+/// text's length.
+pub open spec fn first_hit(t: Seq<char>, line: nat, col: nat, j: int) -> int
+    decreases t.len() - j,
+{
+    if j >= t.len() {
+        t.len() as int
+    } else if hits(t, line, col, j) {
+        j
+    } else {
+        first_hit(t, line, col, j + 1)
+    }
+}
+
+/// The byte offset of the LSP position `(line, col)` in `t`, the reference
+/// scan: the first char on `line` at or past `col` (a column past the line's
+/// end is its `\n`), or the text's end.
+pub open spec fn offset_at(t: Seq<char>, line: nat, col: nat) -> nat {
+    opentide_spec::utf8_len(t.take(first_hit(t, line, col, 0)))
+}
+
+/// Where the scan stops, from any `j` up to the first stop.
+proof fn lemma_first_hit_from(t: Seq<char>, line: nat, col: nat, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|j: int| a <= j < b ==> !#[trigger] hits(t, line, col, j),
+    ensures
+        first_hit(t, line, col, a) == first_hit(t, line, col, b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_first_hit_from(t, line, col, a + 1, b);
+    }
+}
+
+/// The byte offset of the LSP position `(line, character)` in `source`, by
+/// a scan from the start: [`offset_at`], a char boundary.
+#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+fn scan_offset(source: &str, line: u32, character: u32) -> (r: usize)
+    ensures
+        r == offset_at(source@, line as nat, character as nat),
+{
+    let ghost t = source@;
+    let _len = byte_len(source);
+    let mut l = 0usize;
+    let mut col = 0usize;
+    let mut idx = 0usize;
+    let mut chars = source.chars();
+    let ghost mut i: int = 0;
+    loop
+        invariant
+            t == source@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            _len == opentide_spec::utf8_len(t),
+            idx == opentide_spec::utf8_len(t.take(i)),
+            (l as nat, col as nat) == opentide_spec::pos_of(t.take(i)),
+            l <= i,
+            l <= idx,
+            col <= idx,
+            first_hit(t, line as nat, character as nat, 0) == first_hit(
+                t,
+                line as nat,
+                character as nat,
+                i,
+            ),
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    {
+        let Some(ch) = chars.next() else {
+            break;
+        };
+        proof {
+            assert(ch == t[i]);
+            opentide_spec::lemma_encode_utf8_take(t, i);
+            opentide_spec::lemma_prefix_monotonic(t, i + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            assert(t.take(i + 1).last() == ch);
+        }
+        if l == line as usize && (col >= character as usize || ch == '\n') {
+            proof {
+                assert(hits(t, line as nat, character as nat, i));
+                assert(first_hit(t, line as nat, character as nat, i) == i);
+                assert(first_hit(t, line as nat, character as nat, 0) == i);
+                assert(offset_at(t, line as nat, character as nat) == opentide_spec::utf8_len(t.take(i)));
+            }
+            return idx;
+        }
+        if ch == '\n' {
+            l += 1;
+            col = 0;
+        } else {
+            col += char_len_utf16(ch);
+            proof {
+                opentide_spec::lemma_char_lengths(ch);
+            };
+        }
+        idx += char_len_utf8(ch);
+        proof {
+            i = i + 1;
+        };
+    }
+    proof {
+        assert(t.take(i) =~= t);
+    }
+    idx
+}
+
+/// Whether chars `a..b` of `t` are all ASCII.
+pub open spec fn all_ascii(t: Seq<char>, a: int, b: int) -> bool {
+    forall|c: int| a <= c < b ==> (#[trigger] t[c] as u32) < 0x80
+}
+
+/// Whether chars `a..b` of `t` hold no `\n`.
+pub open spec fn no_newline(t: Seq<char>, a: int, b: int) -> bool {
+    forall|c: int| a <= c < b ==> #[trigger] t[c] != '\n'
+}
+
+/// The bytes a text has past its UTF-16 units: what a byte distance counts
+/// beyond a column.
+pub open spec fn excess(s: Seq<char>) -> int {
+    opentide_spec::utf8_len(s) - opentide_spec::utf16_len(s)
+}
+
+/// The excess of the first `b` chars is that of the first `a` plus that of
+/// the chars between, which is never negative and nothing for ASCII.
+proof fn lemma_excess_split(t: Seq<char>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+    ensures
+        excess(t.take(b)) == excess(t.take(a)) + excess(t.subrange(a, b)),
+        excess(t.subrange(a, b)) >= 0,
+        excess(t.subrange(a, b)) <= opentide_spec::utf8_len(t.subrange(a, b)),
+        all_ascii(t, a, b) ==> excess(t.subrange(a, b)) == 0 && opentide_spec::utf8_len(t.subrange(a, b))
+            == b - a,
+{
+    opentide_spec::lemma_utf16_split(t, a, b);
+    opentide_spec::lemma_lengths_bounded(t.subrange(a, b));
+    if all_ascii(t, a, b) {
+        let s = t.subrange(a, b);
+        assert forall|i: int| 0 <= i < s.len() implies (s[i] as u32) < 0x80 by {
+            assert(s[i] == t[a + i]);
+        }
+        opentide_spec::lemma_ascii_lengths(s);
+    }
+}
+
+/// The line starts and UTF-16 corrections of a text, owned: what
+/// [`LineIndex`] and [`with_line_index`] search.
+struct LineTable {
+    /// Each line's first byte.
+    starts: Vec<usize>,
+    /// Lines that are pure ASCII, where a column is a byte distance.
+    ascii: Vec<bool>,
+    /// Each non-ASCII character's byte offset and the running sum, up to and
+    /// including it, of its UTF-8 length minus its UTF-16 length: a column
+    /// is the byte distance less that sum over the characters before it, so
+    /// a long non-ASCII line needs no scan.
+    wide: Vec<(usize, usize)>,
+    /// Each line's first char (ghost: the proofs read it).
+    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+    line_chars: Ghost<Seq<int>>,
+    /// Each non-ASCII char's index (ghost: the proofs read it).
+    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+    wide_chars: Ghost<Seq<int>>,
+}
+
+/// The char just past line `j`'s last, for lines starting at `ls` in a text
+/// that ends at char `end`: its `\n`, or the end.
+pub open spec fn line_end(ls: Seq<int>, end: int, j: int) -> int {
+    if j + 1 < ls.len() {
+        ls[j + 1] - 1
+    } else {
+        end
+    }
+}
+
+/// Chars between the non-ASCII chars `wc[k - 1]` and `wc[k]` (the start
+/// before the first, `end` after the last), all ASCII.
+pub open spec fn ascii_gap(t: Seq<char>, wc: Seq<int>, k: int, end: int) -> bool {
+    all_ascii(
+        t,
+        if k == 0 {
+            0
+        } else {
+            wc[k - 1] + 1
+        },
+        if k == wc.len() {
+            end
+        } else {
+            wc[k]
+        },
+    )
+}
+
+/// The lines of `t`'s first `end` chars start at chars `ls`: the first at
+/// 0, each other after a `\n`, in order, with no `\n` inside a line.
+pub open spec fn lines_wf(t: Seq<char>, ls: Seq<int>, end: int) -> bool {
+    &&& 0 <= end <= t.len()
+    &&& ls.len() >= 1
+    &&& ls[0] == 0
+    &&& forall|j: int| 0 <= j < ls.len() ==> 0 <= #[trigger] ls[j] <= end
+    &&& forall|j: int| 0 < j < ls.len() ==> t[#[trigger] ls[j] - 1] == '\n'
+    &&& forall|i: int, j: int| 0 <= i < j < ls.len() ==> #[trigger] ls[i] < #[trigger] ls[j]
+    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] no_newline(t, ls[j], line_end(ls, end, j))
+}
+
+/// `wide` lists the non-ASCII chars of `t`'s first `end` (at `wc`), in
+/// order, with their byte offset and the [`excess`] up to and including
+/// each.
+pub open spec fn wide_wf(t: Seq<char>, wc: Seq<int>, wide: Seq<(usize, usize)>, end: int) -> bool {
+    &&& wide.len() == wc.len()
+    &&& forall|k: int|
+        0 <= k < wc.len() ==> {
+            &&& 0 <= #[trigger] wc[k] < end
+            &&& (t[wc[k]] as u32) >= 0x80
+            &&& wide[k].0 == opentide_spec::utf8_len(t.take(wc[k]))
+            &&& wide[k].1 == excess(t.take(wc[k] + 1))
+        }
+    &&& forall|i: int, k: int| 0 <= i < k < wc.len() ==> #[trigger] wc[i] < #[trigger] wc[k]
+    &&& forall|k: int| 0 <= k <= wc.len() ==> #[trigger] ascii_gap(t, wc, k, end)
+}
+
+/// The table's vectors describe `t`'s first `end` chars, lines `ls` and
+/// non-ASCII chars `wc`: each line's first byte, whether each line but the
+/// last open one (`ascii` one shorter while building) is ASCII, the wide
+/// chars.
+pub open spec fn table_upto(
+    t: Seq<char>,
+    end: int,
+    ls: Seq<int>,
+    wc: Seq<int>,
+    starts: Seq<usize>,
+    ascii: Seq<bool>,
+    wide: Seq<(usize, usize)>,
+) -> bool {
+    &&& lines_wf(t, ls, end)
+    &&& starts.len() == ls.len()
+    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] starts[j] == opentide_spec::utf8_len(t.take(ls[j]))
+    &&& ascii.len() <= ls.len()
+    &&& forall|j: int|
+        0 <= j < ascii.len() ==> #[trigger] ascii[j] == all_ascii(t, ls[j], line_end(ls, end, j))
+    &&& wide_wf(t, wc, wide, end)
+}
+
+/// Lines still well formed one char further, when that char is not a `\n`.
+proof fn lemma_lines_extend(t: Seq<char>, ls: Seq<int>, i: int)
+    requires
+        0 <= i < t.len(),
+        lines_wf(t, ls, i),
+        t[i] != '\n',
+    ensures
+        lines_wf(t, ls, i + 1),
+{
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] no_newline(
+        t,
+        ls[j],
+        line_end(ls, i + 1, j),
+    ) by {
+        assert(no_newline(t, ls[j], line_end(ls, i, j)));
+    }
+}
+
+/// The ASCII gaps still hold one char further, when that char is ASCII.
+proof fn lemma_gaps_extend(t: Seq<char>, wc: Seq<int>, wide: Seq<(usize, usize)>, i: int)
+    requires
+        0 <= i < t.len(),
+        wide_wf(t, wc, wide, i),
+        (t[i] as u32) < 0x80,
+    ensures
+        wide_wf(t, wc, wide, i + 1),
+{
+    assert forall|k: int| 0 <= k <= wc.len() implies #[trigger] ascii_gap(t, wc, k, i + 1) by {
+        assert(ascii_gap(t, wc, k, i));
+    }
+}
+
+/// A `\n` read into the table: a line ends and the next starts after it.
+proof fn lemma_build_newline(
+    t: Seq<char>,
+    i: int,
+    ls: Seq<int>,
+    wc: Seq<int>,
+    starts: Seq<usize>,
+    ascii: Seq<bool>,
+    wide: Seq<(usize, usize)>,
+    line_ascii: bool,
+    next: usize,
+)
+    requires
+        0 <= i < t.len(),
+        t[i] == '\n',
+        table_upto(t, i, ls, wc, starts, ascii, wide),
+        ascii.len() == ls.len() - 1,
+        line_ascii == all_ascii(t, ls.last(), i),
+        next == opentide_spec::utf8_len(t.take(i + 1)),
+    ensures
+        table_upto(t, i + 1, ls.push(i + 1), wc, starts.push(next), ascii.push(line_ascii), wide),
+{
+    let ls2 = ls.push(i + 1);
+    let a2 = ascii.push(line_ascii);
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_newline(
+        t,
+        ls2[j],
+        line_end(ls2, i + 1, j),
+    ) by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+            assert(no_newline(t, ls[j], line_end(ls, i, j)));
+            if j + 1 < ls.len() {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
         }
     }
-    Position { line, character }
+    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
+        < #[trigger] ls2[j] by {
+        if j < ls.len() {
+            assert(ls[a] < ls[j]);
+        } else {
+            assert(ls[a] <= i);
+        }
+    }
+    assert forall|j: int| 0 < j < ls2.len() implies t[#[trigger] ls2[j] - 1] == '\n' by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+    assert(lines_wf(t, ls2, i + 1));
+    assert forall|j: int| 0 <= j < a2.len() implies #[trigger] a2[j] == all_ascii(
+        t,
+        ls2[j],
+        line_end(ls2, i + 1, j),
+    ) by {
+        assert(ls2[j] == ls[j]);
+        if j < ascii.len() {
+            assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+            assert(ls2[j + 1] == ls[j + 1]);
+        }
+    }
+    let s2 = starts.push(next);
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] s2[j] == opentide_spec::utf8_len(
+        t.take(ls2[j]),
+    ) by {
+        if j < ls.len() {
+            assert(starts[j] == opentide_spec::utf8_len(t.take(ls[j])));
+        }
+    }
+    lemma_gaps_extend(t, wc, wide, i);
+}
+
+/// A non-ASCII char read into the table: listed among the wide ones.
+proof fn lemma_build_wide(
+    t: Seq<char>,
+    i: int,
+    ls: Seq<int>,
+    wc: Seq<int>,
+    starts: Seq<usize>,
+    ascii: Seq<bool>,
+    wide: Seq<(usize, usize)>,
+    at: usize,
+    extra: usize,
+)
+    requires
+        0 <= i < t.len(),
+        (t[i] as u32) >= 0x80,
+        table_upto(t, i, ls, wc, starts, ascii, wide),
+        ascii.len() == ls.len() - 1,
+        at == opentide_spec::utf8_len(t.take(i)),
+        extra == excess(t.take(i + 1)),
+    ensures
+        table_upto(t, i + 1, ls, wc.push(i), starts, ascii, wide.push((at, extra))),
+        !all_ascii(t, ls.last(), i + 1),
+{
+    lemma_lines_extend(t, ls, i);
+    assert forall|j: int| 0 <= j < ascii.len() implies #[trigger] ascii[j] == all_ascii(
+        t,
+        ls[j],
+        line_end(ls, i + 1, j),
+    ) by {
+        assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+    }
+    let wc2 = wc.push(i);
+    let w2 = wide.push((at, extra));
+    assert forall|k: int| 0 <= k <= wc2.len() implies #[trigger] ascii_gap(t, wc2, k, i + 1) by {
+        if k < wc.len() {
+            assert(ascii_gap(t, wc, k, i));
+            assert(wc2[k] == wc[k]);
+            if k > 0 {
+                assert(wc2[k - 1] == wc[k - 1]);
+            }
+        } else if k == wc.len() {
+            assert(ascii_gap(t, wc, k, i));
+            if k > 0 {
+                assert(wc2[k - 1] == wc[k - 1]);
+            }
+        } else {
+            assert(wc2[k - 1] == i);
+        }
+    }
+    assert forall|a: int, k: int| 0 <= a < k < wc2.len() implies #[trigger] wc2[a]
+        < #[trigger] wc2[k] by {
+        if k < wc.len() {
+            assert(wc[a] < wc[k]);
+        } else {
+            assert(wc[a] < i);
+        }
+    }
+    assert forall|k: int| 0 <= k < wc2.len() implies {
+        &&& 0 <= #[trigger] wc2[k] < i + 1
+        &&& (t[wc2[k]] as u32) >= 0x80
+        &&& w2[k].0 == opentide_spec::utf8_len(t.take(wc2[k]))
+        &&& w2[k].1 == excess(t.take(wc2[k] + 1))
+    } by {
+        if k < wc.len() {
+            assert(wc2[k] == wc[k] && w2[k] == wide[k]);
+        }
+    }
+    assert(wide_wf(t, wc2, w2, i + 1));
+    assert(ls.last() <= i) by {
+        assert(ls[ls.len() - 1] <= i);
+    }
+    assert(t[i] == t[i]);
+}
+
+/// An ASCII char other than `\n` read into the table.
+proof fn lemma_build_ascii(
+    t: Seq<char>,
+    i: int,
+    ls: Seq<int>,
+    wc: Seq<int>,
+    starts: Seq<usize>,
+    ascii: Seq<bool>,
+    wide: Seq<(usize, usize)>,
+)
+    requires
+        0 <= i < t.len(),
+        t[i] != '\n',
+        (t[i] as u32) < 0x80,
+        table_upto(t, i, ls, wc, starts, ascii, wide),
+        ascii.len() == ls.len() - 1,
+    ensures
+        table_upto(t, i + 1, ls, wc, starts, ascii, wide),
+        all_ascii(t, ls.last(), i + 1) == all_ascii(t, ls.last(), i),
+{
+    lemma_lines_extend(t, ls, i);
+    lemma_gaps_extend(t, wc, wide, i);
+    assert forall|j: int| 0 <= j < ascii.len() implies #[trigger] ascii[j] == all_ascii(
+        t,
+        ls[j],
+        line_end(ls, i + 1, j),
+    ) by {
+        assert(ascii[j] == all_ascii(t, ls[j], line_end(ls, i, j)));
+    }
+    assert(ls.last() <= i) by {
+        assert(ls[ls.len() - 1] <= i);
+    }
+}
+
+impl LineTable {
+    /// The table is `t`'s: `starts` are the byte offsets of the chars that
+    /// start a line, `ascii` says which lines are, `wide` lists the non-ASCII
+    /// chars in order with their byte offset and the [`excess`] up to and
+    /// including each.
+    spec fn wf(&self, t: Seq<char>) -> bool {
+        &&& table_upto(
+            t,
+            t.len() as int,
+            self.line_chars@,
+            self.wide_chars@,
+            self.starts@,
+            self.ascii@,
+            self.wide@,
+        )
+        &&& self.ascii@.len() == self.line_chars@.len()
+    }
+
+    /// The table of `source`, in one pass over its chars. `lines` is only a
+    /// capacity for the per-line vectors (its lines, from [`LineTable::new`]),
+    /// so that each is one allocation: any value builds the same table.
+    #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+    fn build(source: &str, lines: usize) -> (r: Self)
+        ensures
+            r.wf(source@),
+    {
+        let ghost t = source@;
+        let _len = byte_len(source);
+        // One allocation each for the per-line vectors; `wide` grows as
+        // its characters come.
+        let mut starts: Vec<usize> = Vec::with_capacity(lines);
+        starts.push(0);
+        let mut ascii: Vec<bool> = Vec::with_capacity(lines);
+        let mut wide: Vec<(usize, usize)> = Vec::new();
+        let ghost mut ls: Seq<int> = seq![0];
+        let ghost mut wc: Seq<int> = seq![];
+        let mut line_ascii = true;
+        let mut idx = 0usize;
+        let mut extra = 0usize;
+        let mut chars = source.chars();
+        let ghost mut i: int = 0;
+        proof {
+            assert(t.take(0) =~= Seq::<char>::empty());
+            assert(ascii_gap(t, wc, 0, 0));
+        }
+        loop
+            invariant
+                0 <= i <= t.len(),
+                chars.remaining() == t.skip(i),
+                _len == opentide_spec::utf8_len(t),
+                idx == opentide_spec::utf8_len(t.take(i)),
+                idx <= _len,
+                extra == excess(t.take(i)),
+                extra <= idx,
+                table_upto(t, i, ls, wc, starts@, ascii@, wide@),
+                ascii@.len() == ls.len() - 1,
+                line_ascii == all_ascii(t, ls.last(), i),
+            ensures
+                i == t.len(),
+            decreases t.len() - i,
+        {
+            let Some(ch) = chars.next() else {
+                break;
+            };
+            let w = char_len_utf8(ch);
+            proof {
+                assert(ch == t[i]);
+                opentide_spec::lemma_encode_utf8_take(t, i);
+                opentide_spec::lemma_prefix_monotonic(t, i + 1, t.len() as int);
+                assert(t.take(t.len() as int) =~= t);
+                assert(t.take(i + 1).drop_last() =~= t.take(i));
+                assert(t.take(i + 1).last() == ch);
+                opentide_spec::lemma_char_lengths(ch);
+            }
+            if ch == '\n' {
+                proof {
+                    lemma_build_newline(t, i, ls, wc, starts@, ascii@, wide@, line_ascii, (idx + w) as usize);
+                    ls = ls.push(i + 1);
+                }
+                ascii.push(line_ascii);
+                starts.push(idx + w);
+                line_ascii = true;
+            } else if (ch as u32) >= 0x80 {
+                let u = char_len_utf16(ch);
+                extra += w - u;
+                proof {
+                    lemma_build_wide(t, i, ls, wc, starts@, ascii@, wide@, idx, extra);
+                    wc = wc.push(i);
+                }
+                line_ascii = false;
+                wide.push((idx, extra));
+            } else {
+                proof {
+                    lemma_build_ascii(t, i, ls, wc, starts@, ascii@, wide@);
+                };
+            }
+            idx += w;
+            proof {
+                i = i + 1;
+            };
+        }
+        let ghost a0 = ascii@;
+        ascii.push(line_ascii);
+        proof {
+            assert forall|j: int| 0 <= j < ascii@.len() implies #[trigger] ascii@[j] == all_ascii(
+                t,
+                ls[j],
+                line_end(ls, t.len() as int, j),
+            ) by {
+                if j < a0.len() {
+                    assert(ascii@[j] == a0[j]);
+                }
+            }
+        }
+        LineTable { starts, ascii, wide, line_chars: Ghost(ls), wide_chars: Ghost(wc) }
+    }
+}
+
+/// On an ASCII line from char `a` to `le`, the scan for `(gl, gc)` stops
+/// `gc` chars in, or at the line's end, and the byte offset is as far in.
+proof fn lemma_ascii_line_hit(t: Seq<char>, gl: nat, gc: nat, a: int, le: int)
+    requires
+        0 <= a <= le <= t.len(),
+        all_ascii(t, a, le),
+        no_newline(t, a, le),
+        line_cols(t, gl, a, le),
+        le < t.len() ==> hits(t, gl, gc, le),
+    ensures
+        ({
+            let target = if a + gc <= le {
+                a + gc
+            } else {
+                le
+            };
+            &&& first_hit(t, gl, gc, a) == target
+            &&& opentide_spec::utf8_len(t.take(target)) == opentide_spec::utf8_len(t.take(a)) + (target - a)
+            &&& opentide_spec::utf8_len(t.take(le)) == opentide_spec::utf8_len(t.take(a)) + (le - a)
+        }),
+{
+    reveal(line_cols);
+    let target = if a + gc <= le {
+        a + gc
+    } else {
+        le
+    };
+    assert forall|j: int| a <= j < target implies !#[trigger] hits(t, gl, gc, j) by {
+        assert(all_ascii(t, a, j));
+        lemma_excess_split(t, a, j);
+        assert(opentide_spec::pos_after(t, j) == (gl, opentide_spec::utf16_len(t.subrange(a, j))));
+    }
+    lemma_first_hit_from(t, gl, gc, a, target);
+    assert(all_ascii(t, a, target));
+    lemma_excess_split(t, a, target);
+    opentide_spec::lemma_utf16_split(t, a, target);
+    lemma_excess_split(t, a, le);
+    opentide_spec::lemma_utf16_split(t, a, le);
+    if target < le {
+        assert(opentide_spec::pos_after(t, target) == (gl, opentide_spec::utf16_len(t.subrange(a, target))));
+        assert(hits(t, gl, gc, target));
+    } else if le == t.len() {
+        assert(first_hit(t, gl, gc, le) == le);
+    }
+}
+
+/// Every char `j` from `a` to `le` is on line `gl`, at the UTF-16 length
+/// of `t[a..j]`.
+#[verifier::opaque]
+pub open spec fn line_cols(t: Seq<char>, gl: nat, a: int, le: int) -> bool {
+    forall|j: int|
+        a <= j <= le ==> #[trigger] opentide_spec::pos_after(t, j) == (
+            gl,
+            opentide_spec::utf16_len(t.subrange(a, j)),
+        )
+}
+
+/// One char along a line, short of the column: no stop there, and the
+/// column moves by its UTF-16 length.
+proof fn lemma_line_step(t: Seq<char>, gl: nat, gc: nat, a: int, le: int, j: int)
+    requires
+        0 <= a <= j < le <= t.len(),
+        line_cols(t, gl, a, le),
+        no_newline(t, a, le),
+        opentide_spec::utf16_len(t.subrange(a, j)) < gc,
+    ensures
+        first_hit(t, gl, gc, j) == first_hit(t, gl, gc, j + 1),
+        opentide_spec::utf16_len(t.subrange(a, j + 1)) == opentide_spec::utf16_len(t.subrange(a, j))
+            + opentide_spec::char_utf16_len(t[j]),
+{
+    reveal(line_cols);
+    assert(opentide_spec::pos_after(t, j) == (gl, opentide_spec::utf16_len(t.subrange(a, j))));
+    assert(t[j] != '\n');
+    assert(!hits(t, gl, gc, j));
+    assert(t.subrange(a, j + 1).drop_last() =~= t.subrange(a, j));
+}
+
+/// At the column, on the line: the scan stops there.
+proof fn lemma_line_stop(t: Seq<char>, gl: nat, gc: nat, a: int, le: int, j: int)
+    requires
+        0 <= a <= j < le <= t.len(),
+        line_cols(t, gl, a, le),
+        opentide_spec::utf16_len(t.subrange(a, j)) >= gc,
+    ensures
+        first_hit(t, gl, gc, j) == j,
+{
+    reveal(line_cols);
+    assert(opentide_spec::pos_after(t, j) == (gl, opentide_spec::utf16_len(t.subrange(a, j))));
+    assert(hits(t, gl, gc, j));
+}
+
+/// The scan for `(gl, character)` along the line of `source` from char `a`
+/// (byte `start`) to char `le` (byte `end`), a byte loop over its chars'
+/// lead bytes: the byte offset of [`first_hit`] from `a`.
+fn scan_line(
+    source: &str,
+    Ghost(gl): Ghost<nat>,
+    character: u32,
+    start: usize,
+    end: usize,
+    Ghost(a): Ghost<int>,
+    Ghost(le): Ghost<int>,
+) -> (r: usize)
+    requires
+        0 <= a <= le <= source@.len(),
+        start == opentide_spec::utf8_len(source@.take(a)),
+        end == opentide_spec::utf8_len(source@.take(le)),
+        no_newline(source@, a, le),
+        line_cols(source@, gl, a, le),
+        le < source@.len() ==> hits(source@, gl, character as nat, le),
+    ensures
+        r == opentide_spec::utf8_len(source@.take(first_hit(source@, gl, character as nat, a))),
+{
+    let ghost t = source@;
+    let ghost gc = character as nat;
+    let _len = byte_len(source);
+    let ghost n = _len as int;
+    let bytes = source.as_bytes();
+    let mut p = start;
+    let mut col = 0usize;
+    let ghost mut j = a;
+    proof {
+        assert(t.subrange(a, a) =~= Seq::<char>::empty());
+        opentide_spec::lemma_prefix_monotonic(t, le, t.len() as int);
+        assert(t.take(t.len() as int) =~= t);
+    }
+    while p < end
+        invariant
+            t == source@,
+            0 <= a <= j <= le,
+            le <= t.len(),
+            end == opentide_spec::utf8_len(t.take(le)),
+            end <= n,
+            n == opentide_spec::utf8_len(t),
+            bytes@ == vstd::utf8::encode_utf8(t),
+            bytes@.len() == n,
+            p == opentide_spec::utf8_len(t.take(j)),
+            col == opentide_spec::utf16_len(t.subrange(a, j)),
+            col <= p,
+            no_newline(t, a, le),
+            line_cols(t, gl, a, le),
+            first_hit(t, gl, gc, a) == first_hit(t, gl, gc, j),
+            gc == character as nat,
+        decreases end - p,
+    {
+        proof {
+            if j == le {
+                assert(p == end);
+            }
+            assert(j < le);
+        }
+        if col >= character as usize {
+            proof {
+                lemma_line_stop(t, gl, gc, a, le, j);
+            }
+            return p;
+        }
+        proof {
+            opentide_spec::lemma_lead_byte(t, j);
+            opentide_spec::lemma_char_lengths(t[j]);
+            lemma_line_step(t, gl, gc, a, le, j);
+            opentide_spec::lemma_prefix_monotonic(t, j + 1, le);
+        }
+        let w = lead_len_exec(bytes[p]);
+        col += if w == 4 {
+            2
+        } else {
+            1
+        };
+        p += w;
+        proof {
+            j = j + 1;
+        };
+    }
+    proof {
+        if j < le {
+            opentide_spec::lemma_prefix_strict(t, j, le);
+        }
+        if le == t.len() {
+            assert(first_hit(t, gl, gc, j) == t.len());
+        }
+    }
+    end
+}
+
+/// The bytes a UTF-8 lead byte says its char has ([`opentide_spec::lead_len`]).
+fn lead_len_exec(b: u8) -> (n: usize)
+    ensures
+        n == opentide_spec::lead_len(b),
+{
+    if b < 0x80 {
+        1
+    } else if b < 0xE0 {
+        2
+    } else if b < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// How many of `v`, ascending, are at most `x`: a binary search.
+fn count_at_most(v: &[usize], x: usize) -> (r: usize)
+    requires
+        forall|i: int, j: int| 0 <= i < j < v@.len() ==> #[trigger] v@[i] < #[trigger] v@[j],
+    ensures
+        r <= v@.len(),
+        forall|i: int| 0 <= i < r ==> #[trigger] v@[i] <= x,
+        forall|i: int| r <= i < v@.len() ==> #[trigger] v@[i] > x,
+{
+    let mut lo = 0;
+    let mut hi = v.len();
+    while lo < hi
+        invariant
+            0 <= lo <= hi <= v@.len(),
+            forall|i: int, j: int| 0 <= i < j < v@.len() ==> #[trigger] v@[i] < #[trigger] v@[j],
+            forall|i: int| 0 <= i < lo ==> #[trigger] v@[i] <= x,
+            forall|i: int| hi <= i < v@.len() ==> #[trigger] v@[i] > x,
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if v[mid] <= x {
+            proof {
+                assert forall|i: int| 0 <= i < mid + 1 implies #[trigger] v@[i] <= x by {
+                    if i < mid {
+                        assert(v@[i] < v@[mid as int]);
+                    }
+                }
+            }
+            lo = mid + 1;
+        } else {
+            proof {
+                assert forall|i: int| mid <= i < v@.len() implies #[trigger] v@[i] > x by {
+                    if i > mid {
+                        assert(v@[mid as int] < v@[i]);
+                    }
+                }
+            }
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// How many of `v`, ascending by their first, start before `x`: a binary
+/// search.
+fn count_before(v: &[(usize, usize)], x: usize) -> (r: usize)
+    requires
+        forall|i: int, j: int| 0 <= i < j < v@.len() ==> #[trigger] v@[i].0 < #[trigger] v@[j].0,
+    ensures
+        r <= v@.len(),
+        forall|i: int| 0 <= i < r ==> #[trigger] v@[i].0 < x,
+        forall|i: int| r <= i < v@.len() ==> #[trigger] v@[i].0 >= x,
+{
+    let mut lo = 0;
+    let mut hi = v.len();
+    while lo < hi
+        invariant
+            0 <= lo <= hi <= v@.len(),
+            forall|i: int, j: int| 0 <= i < j < v@.len() ==> #[trigger] v@[i].0 < #[trigger] v@[j].0,
+            forall|i: int| 0 <= i < lo ==> #[trigger] v@[i].0 < x,
+            forall|i: int| hi <= i < v@.len() ==> #[trigger] v@[i].0 >= x,
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if v[mid].0 < x {
+            proof {
+                assert forall|i: int| 0 <= i < mid + 1 implies #[trigger] v@[i].0 < x by {
+                    if i < mid {
+                        assert(v@[i].0 < v@[mid as int].0);
+                    }
+                }
+            }
+            lo = mid + 1;
+        } else {
+            proof {
+                assert forall|i: int| mid <= i < v@.len() implies #[trigger] v@[i].0 >= x by {
+                    if i > mid {
+                        assert(v@[mid as int].0 < v@[i].0);
+                    }
+                }
+            }
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// The largest char boundary at or below `offset` in `source` (the length
+/// past it): the byte offset of the chars `offset` covers whole.
+fn floor_char_boundary(source: &str, offset: usize) -> (r: usize)
+    ensures
+        r == opentide_spec::utf8_len(source@.take(opentide_spec::chars_within(source@, offset as nat) as int)),
+{
+    let ghost t = source@;
+    let n = byte_len(source);
+    let bytes = source.as_bytes();
+    proof {
+        opentide_spec::lemma_chars_within(t, offset as nat);
+        assert(t.take(t.len() as int) =~= t);
+    }
+    if offset >= n {
+        proof {
+            opentide_spec::lemma_chars_within_unique(t, offset as nat, t.len() as int);
+        }
+        return n;
+    }
+    let ghost k = opentide_spec::chars_within(t, offset as nat) as int;
+    let ghost f = opentide_spec::utf8_len(t.take(k)) as int;
+    proof {
+        if k == t.len() {
+            assert(t.take(k) =~= t);
+        }
+        assert(k < t.len());
+        opentide_spec::lemma_encode_utf8_take(t, k);
+        opentide_spec::lemma_encode_scalar(t[k]);
+        assert(bytes@ == vstd::utf8::encode_utf8(t));
+        assert(!vstd::utf8::is_continuation_byte(bytes@[f]));
+    }
+    let mut i = offset;
+    while i > 0 && bytes[i] >= 0x80 && bytes[i] < 0xC0
+        invariant
+            f <= i <= offset,
+            offset < n,
+            bytes@.len() == n,
+            bytes@ == vstd::utf8::encode_utf8(t),
+            !vstd::utf8::is_continuation_byte(bytes@[f]),
+            f + opentide_spec::char_utf8_len(t[k]) > offset,
+            k < t.len(),
+            forall|j: int|
+                0 <= j < opentide_spec::char_utf8_len(t[k]) ==> bytes@[f + j]
+                    == #[trigger] vstd::utf8::encode_scalar(t[k] as u32)[j],
+            forall|j: int|
+                1 <= j < vstd::utf8::encode_scalar(t[k] as u32).len()
+                    ==> vstd::utf8::is_continuation_byte(
+                    #[trigger] vstd::utf8::encode_scalar(t[k] as u32)[j],
+                ),
+            vstd::utf8::encode_scalar(t[k] as u32).len() == opentide_spec::char_utf8_len(t[k]),
+        decreases i,
+    {
+        assert(i != f);
+        assert(bytes@[f + (i - f)] == vstd::utf8::encode_scalar(t[k] as u32)[i - f]);
+        i -= 1;
+    }
+    proof {
+        if i > f {
+            assert(bytes@[f + (i - f)] == vstd::utf8::encode_scalar(t[k] as u32)[i - f]);
+        }
+    }
+    i
+}
+
+impl LineTable {
+    /// Line `L` of the table holds char index `k`: the line `k`'s position
+    /// is on, and its column is the UTF-16 length from the line's start.
+    proof fn lemma_line_of(&self, t: Seq<char>, k: int, l: int)
+        requires
+            self.wf(t),
+            0 <= k <= t.len(),
+            0 <= l < self.line_chars@.len(),
+            self.line_chars@[l] <= k,
+            l + 1 < self.line_chars@.len() ==> k < self.line_chars@[l + 1],
+        ensures
+            k <= line_end(self.line_chars@, t.len() as int, l),
+            opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
+                t.subrange(self.line_chars@[l], k),
+            )),
+    {
+        let ls = self.line_chars@;
+        self.lemma_line_start(t, l);
+        assert(no_newline(t, ls[l], line_end(ls, t.len() as int, l)));
+        opentide_spec::lemma_pos_of_line(t, ls[l], k);
+    }
+
+    /// Line `l` starts at (`l`, 0).
+    proof fn lemma_line_start(&self, t: Seq<char>, l: int)
+        requires
+            self.wf(t),
+            0 <= l < self.line_chars@.len(),
+        ensures
+            opentide_spec::pos_after(t, self.line_chars@[l]) == (l as nat, 0nat),
+        decreases l,
+    {
+        let ls = self.line_chars@;
+        if l > 0 {
+            self.lemma_line_start(t, l - 1);
+            assert(ls[l - 1] < ls[l]);
+            assert(no_newline(t, ls[l - 1], line_end(ls, t.len() as int, l - 1)));
+            opentide_spec::lemma_pos_of_line(t, ls[l - 1], ls[l] - 1);
+            assert(t.take(ls[l]).drop_last() =~= t.take(ls[l] - 1));
+            assert(t[ls[l] - 1] == '\n');
+        } else {
+            assert(t.take(0) =~= Seq::<char>::empty());
+        }
+    }
+
+    /// The line that holds char `k`, found from line `j` down.
+    proof fn find_line(&self, t: Seq<char>, k: int, j: int) -> (l: int)
+        requires
+            self.wf(t),
+            0 <= k <= t.len(),
+            0 <= j < self.line_chars@.len(),
+            j + 1 < self.line_chars@.len() ==> k < self.line_chars@[j + 1],
+        ensures
+            0 <= l <= j,
+            self.line_chars@[l] <= k,
+            l + 1 < self.line_chars@.len() ==> k < self.line_chars@[l + 1],
+        decreases j,
+    {
+        if self.line_chars@[j] <= k {
+            j
+        } else {
+            self.find_line(t, k, j - 1)
+        }
+    }
+
+    /// The [`excess`] of the chars before byte offset `offset`, a char
+    /// boundary: the running sum of the last non-ASCII char before it.
+    fn excess_before(&self, Ghost(t): Ghost<Seq<char>>, offset: usize, Ghost(k): Ghost<int>) -> (r:
+        usize)
+        requires
+            self.wf(t),
+            0 <= k <= t.len(),
+            offset == opentide_spec::utf8_len(t.take(k)),
+        ensures
+            r == excess(t.take(k)),
+    {
+        let ghost wc = self.wide_chars@;
+        proof {
+            assert forall|i: int, j: int| 0 <= i < j < self.wide@.len() implies #[trigger] self.wide@[i].0
+                < #[trigger] self.wide@[j].0 by {
+                assert(wc[i] < wc[j]);
+                opentide_spec::lemma_prefix_strict(t, wc[i], wc[j]);
+            }
+        }
+        let q = count_before(self.wide.as_slice(), offset);
+        proof {
+            // q counts the non-ASCII chars before char k.
+            if q > 0 {
+                let w = wc[q - 1];
+                assert(self.wide@[q - 1].0 < offset);
+                if w >= k {
+                    opentide_spec::lemma_prefix_monotonic(t, k, w);
+                }
+                assert(w < k);
+            }
+            if q < wc.len() {
+                let w = wc[q as int];
+                assert(self.wide@[q as int].0 >= offset);
+                if w < k {
+                    opentide_spec::lemma_prefix_strict(t, w, k);
+                }
+                assert(w >= k);
+            }
+            let a = if q == 0 {
+                0
+            } else {
+                wc[q - 1] + 1
+            };
+            assert(ascii_gap(t, wc, q as int, t.len() as int));
+            assert(all_ascii(t, a, k));
+            lemma_excess_split(t, a, k);
+            if q == 0 {
+                assert(t.take(0) =~= Seq::<char>::empty());
+            }
+        }
+        if q == 0 {
+            0
+        } else {
+            self.wide[q - 1].1
+        }
+    }
+
+    /// The position of byte `offset` in `source`, the text the table was
+    /// built from: [`scan_position`]'s, with a binary search for the line and
+    /// one for the column's correction.
+    fn position_of(&self, source: &str, offset: usize) -> (r: (usize, usize))
+        requires
+            self.wf(source@),
+        ensures
+            (r.0 as nat, r.1 as nat) == opentide_spec::pos_after(
+                source@,
+                opentide_spec::chars_within(source@, offset as nat) as int,
+            ),
+            r.0 <= source@.len(),
+            r.1 <= opentide_spec::utf8_len(source@),
+    {
+        let ghost t = source@;
+        let ghost ls = self.line_chars@;
+        let ghost k = opentide_spec::chars_within(t, offset as nat) as int;
+        proof {
+            opentide_spec::lemma_chars_within(t, offset as nat);
+        }
+        let offset = floor_char_boundary(source, offset);
+        proof {
+            assert forall|i: int, j: int| 0 <= i < j < self.starts@.len() implies #[trigger] self.starts@[i]
+                < #[trigger] self.starts@[j] by {
+                assert(ls[i] < ls[j]);
+                opentide_spec::lemma_prefix_strict(t, ls[i], ls[j]);
+            }
+        }
+        let m = count_at_most(self.starts.as_slice(), offset);
+        proof {
+            assert(self.starts@[0] == 0) by {
+                assert(t.take(0) =~= Seq::<char>::empty());
+            }
+            assert(m >= 1);
+        }
+        let line = m - 1;
+        let start = self.starts[line];
+        proof {
+            let l = line as int;
+            assert(self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l])));
+            assert(self.starts@[l] <= offset);
+            if ls[l] > k {
+                opentide_spec::lemma_prefix_strict(t, k, ls[l]);
+            }
+            if l + 1 < ls.len() {
+                assert(self.starts@[l + 1] == opentide_spec::utf8_len(t.take(ls[l + 1])));
+                assert(self.starts@[l + 1] > offset);
+                if ls[l + 1] <= k {
+                    opentide_spec::lemma_prefix_monotonic(t, ls[l + 1], k);
+                }
+            }
+            self.lemma_line_of(t, k, l);
+            opentide_spec::lemma_utf16_split(t, ls[l], k);
+            lemma_excess_split(t, ls[l], k);
+            opentide_spec::lemma_prefix_monotonic(t, k, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+            self.lemma_index_at_least(t, l);
+        }
+        let character = if self.ascii[line] {
+            offset - start
+        } else {
+            let to = self.excess_before(Ghost(t), offset, Ghost(k));
+            let from = self.excess_before(Ghost(t), start, Ghost(ls[line as int]));
+            offset - start - (to - from)
+        };
+        (line, character)
+    }
+
+    /// A line of the table, as the scan for `(l, gc)` sees it: no stop
+    /// before it, every char on it at column the UTF-16 length from its
+    /// start, its end a stop (or the text's end), and its end's byte offset.
+    proof fn lemma_line_span(&self, t: Seq<char>, l: int, gc: nat)
+        requires
+            self.wf(t),
+            0 <= l < self.line_chars@.len(),
+        ensures
+            ({
+                let ls = self.line_chars@;
+                let le = line_end(ls, t.len() as int, l);
+                &&& 0 <= ls[l] <= le <= t.len()
+                &&& first_hit(t, l as nat, gc, 0) == first_hit(t, l as nat, gc, ls[l])
+                &&& le < t.len() ==> hits(t, l as nat, gc, le)
+                &&& no_newline(t, ls[l], le)
+                &&& line_cols(t, l as nat, ls[l], le)
+                &&& opentide_spec::utf8_len(t.take(le)) as int == if l + 1 < ls.len() {
+                    self.starts@[l + 1] - 1
+                } else {
+                    opentide_spec::utf8_len(t) as int
+                }
+                &&& self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l]))
+                &&& self.ascii@[l] == all_ascii(t, ls[l], le)
+            }),
+    {
+        let ls = self.line_chars@;
+        let le = line_end(ls, t.len() as int, l);
+        let gl = l as nat;
+        assert(no_newline(t, ls[l], le));
+        assert forall|j: int| 0 <= j < ls[l] implies !#[trigger] hits(t, gl, gc, j) by {
+            let jl = self.find_line(t, j, ls.len() - 1);
+            self.lemma_line_of(t, j, jl);
+            if jl > l {
+                assert(ls[l] < ls[jl]);
+            }
+        }
+        lemma_first_hit_from(t, gl, gc, 0, ls[l]);
+        if l + 1 < ls.len() {
+            assert(ls[l] < ls[l + 1]);
+            assert(t[ls[l + 1] - 1] == '\n');
+            opentide_spec::lemma_encode_utf8_take(t, le);
+            opentide_spec::lemma_encode_scalar('\n');
+            assert(t.take(le + 1) =~= t.take(ls[l + 1]));
+            assert(self.starts@[l + 1] == opentide_spec::utf8_len(t.take(ls[l + 1])));
+        } else {
+            assert(t.take(t.len() as int) =~= t);
+        }
+        assert forall|j: int| ls[l] <= j <= le implies #[trigger] opentide_spec::pos_after(t, j) == (
+            l as nat,
+            opentide_spec::utf16_len(t.subrange(ls[l], j)),
+        ) by {
+            self.lemma_line_of(t, j, l);
+        }
+        reveal(line_cols);
+        if le < t.len() {
+            assert(opentide_spec::pos_after(t, le).0 == gl);
+        }
+    }
+
+    /// The byte offset of the LSP position `(line, character)` in `source`,
+    /// the text the table was built from: [`scan_offset`]'s, from the line's
+    /// start.
+    fn offset_of(&self, source: &str, line: u32, character: u32) -> (r: usize)
+        requires
+            self.wf(source@),
+        ensures
+            r == offset_at(source@, line as nat, character as nat),
+    {
+        let ghost t = source@;
+        let ghost ls = self.line_chars@;
+        let n = byte_len(source);
+        let line = line as usize;
+        if line >= self.starts.len() {
+            proof {
+                let (gl, gc) = (line as nat, character as nat);
+                assert forall|j: int| 0 <= j < t.len() implies !#[trigger] hits(t, gl, gc, j) by {
+                    let l = self.find_line(t, j, ls.len() - 1);
+                    self.lemma_line_of(t, j, l);
+                }
+                lemma_first_hit_from(t, gl, gc, 0, t.len() as int);
+                assert(t.take(t.len() as int) =~= t);
+            }
+            return n;
+        }
+        let start = self.starts[line];
+        let end = if line + 1 < self.starts.len() {
+            self.starts[line + 1] - 1
+        } else {
+            n
+        };
+        proof {
+            self.lemma_line_span(t, line as int, character as nat);
+            opentide_spec::lemma_prefix_monotonic(t, ls[line as int], line_end(ls, t.len() as int, line as int));
+            opentide_spec::lemma_prefix_monotonic(t, line_end(ls, t.len() as int, line as int), t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+        }
+        if self.ascii[line] {
+            proof {
+                lemma_ascii_line_hit(
+                    t,
+                    line as nat,
+                    character as nat,
+                    ls[line as int],
+                    line_end(ls, t.len() as int, line as int),
+                );
+            }
+            if character as usize > end - start {
+                return end;
+            }
+            return start + character as usize;
+        }
+        scan_line(
+            source,
+            Ghost(line as nat),
+            character,
+            start,
+            end,
+            Ghost(ls[line as int]),
+            Ghost(line_end(ls, t.len() as int, line as int)),
+        )
+    }
+
+    /// Line `j` starts at char `j` or later: lines are not empty but for
+    /// their `\n`.
+    proof fn lemma_index_at_least(&self, t: Seq<char>, j: int)
+        requires
+            self.wf(t),
+            0 <= j < self.line_chars@.len(),
+        ensures
+            j <= self.line_chars@[j],
+        decreases j,
+    {
+        if j > 0 {
+            self.lemma_index_at_least(t, j - 1);
+            assert(self.line_chars@[j - 1] < self.line_chars@[j]);
+        }
+    }
+}
+
+/// Lines never go back, and a `\n` between two prefixes moves the later
+/// one's line on.
+proof fn lemma_line_monotone(t: Seq<char>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+    ensures
+        opentide_spec::pos_after(t, a).0 <= opentide_spec::pos_after(t, b).0,
+        forall|m: int|
+            a <= m < b && #[trigger] t[m] == '\n' ==> opentide_spec::pos_after(t, a).0 < opentide_spec::pos_after(
+                t,
+                b,
+            ).0,
+    decreases b - a,
+{
+    if a < b {
+        lemma_line_monotone(t, a, b - 1);
+        assert(t.take(b).drop_last() =~= t.take(b - 1));
+        assert(t.take(b).last() == t[b - 1]);
+    }
+}
+
+/// Round trip on every char boundary: the offset of char `k` covers `k`
+/// chars, and [`offset_at`] its position is that offset again.
+pub proof fn lemma_round_trip(t: Seq<char>, k: int)
+    requires
+        0 <= k <= t.len(),
+    ensures
+        opentide_spec::chars_within(t, opentide_spec::utf8_len(t.take(k))) == k,
+        offset_at(t, opentide_spec::pos_after(t, k).0, opentide_spec::pos_after(t, k).1) == opentide_spec::utf8_len(
+            t.take(k),
+        ),
+{
+    if k < t.len() {
+        opentide_spec::lemma_prefix_strict(t, k, k + 1);
+    }
+    opentide_spec::lemma_chars_within_unique(t, opentide_spec::utf8_len(t.take(k)), k);
+    let (l, c) = opentide_spec::pos_after(t, k);
+    assert forall|j: int| 0 <= j < k implies !#[trigger] hits(t, l, c, j) by {
+        lemma_line_monotone(t, j, k);
+        if opentide_spec::pos_after(t, j).0 == l {
+            assert(no_newline(t, j, k));
+            opentide_spec::lemma_pos_of_line(t, j, k);
+            opentide_spec::lemma_lengths_bounded(t.subrange(j, k));
+            assert(t[j] != '\n');
+        }
+    }
+    lemma_first_hit_from(t, l, c, 0, k);
+    if k < t.len() {
+        assert(hits(t, l, c, k));
+    }
+}
+
+/// The code points of `line` that come before UTF-16 column `units`: the
+/// fewest chars whose UTF-16 length reaches it, or all of them. A column
+/// inside a char's two units counts that char.
+#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+pub fn utf16_to_points(line: &str, units: u32) -> (r: usize)
+    ensures
+        r <= line@.len(),
+        r < line@.len() ==> opentide_spec::utf16_len(line@.take(r as int)) >= units,
+        r > 0 ==> opentide_spec::utf16_len(line@.take(r - 1)) < units,
+{
+    let ghost t = line@;
+    let _len = byte_len(line);
+    let mut chars = line.chars();
+    let mut acc = 0usize;
+    let mut points = 0usize;
+    proof {
+        assert(t.take(0) =~= Seq::<char>::empty());
+        opentide_spec::lemma_lengths_bounded(t);
+    }
+    loop
+        invariant_except_break
+            t == line@,
+            _len == opentide_spec::utf8_len(t),
+            t.len() <= _len,
+            points <= t.len(),
+            chars.remaining() == t.skip(points as int),
+            acc == opentide_spec::utf16_len(t.take(points as int)),
+            points > 0 ==> opentide_spec::utf16_len(t.take(points - 1)) < units,
+        ensures
+            points <= t.len(),
+            points < t.len() ==> acc >= units,
+            acc == opentide_spec::utf16_len(t.take(points as int)),
+            points > 0 ==> opentide_spec::utf16_len(t.take(points - 1)) < units,
+        decreases t.len() - points,
+    {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        if acc >= units as usize {
+            break;
+        }
+        proof {
+            assert(c == t[points as int]);
+            assert(t.take(points + 1).drop_last() =~= t.take(points as int));
+            assert(t.take(points + 1).last() == c);
+            opentide_spec::lemma_lengths_bounded(t.take(points + 1));
+            opentide_spec::lemma_prefix_monotonic(t, points + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+        }
+        acc += char_len_utf16(c);
+        points += 1;
+    }
+    points
+}
+
+/// The byte offset in `line` of its char `n`, or of its end when it has
+/// no char `n`: a char boundary.
+pub fn char_offset(line: &str, n: usize) -> (r: usize)
+    ensures
+        r == opentide_spec::utf8_len(
+            line@.take(
+                if n < line@.len() {
+                    n as int
+                } else {
+                    line@.len() as int
+                },
+            ),
+        ),
+        opentide_spec::char_boundary(line@, r as nat),
+{
+    let ghost t = line@;
+    let _len = byte_len(line);
+    let mut chars = line.chars();
+    let mut at = 0usize;
+    let mut k = 0usize;
+    proof {
+        assert(t.take(0) =~= Seq::<char>::empty());
+        assert(t.take(t.len() as int) =~= t);
+    }
+    while k < n
+        invariant_except_break
+            t == line@,
+            _len == opentide_spec::utf8_len(t),
+            k <= n,
+            k <= t.len(),
+            chars.remaining() == t.skip(k as int),
+            at == opentide_spec::utf8_len(t.take(k as int)),
+        ensures
+            k <= t.len(),
+            k <= n,
+            k == n || k == t.len(),
+            at == opentide_spec::utf8_len(t.take(k as int)),
+        decreases n - k,
+    {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof {
+            assert(c == t[k as int]);
+            assert(t.take(k + 1).drop_last() =~= t.take(k as int));
+            assert(t.take(k + 1).last() == c);
+            opentide_spec::lemma_prefix_monotonic(t, k + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+        }
+        at += char_len_utf8(c);
+        k += 1;
+    }
+    proof {
+        opentide_spec::lemma_prefix_boundary(t, k as int);
+    }
+    at
+}
+
+/// The UTF-16 length of the first `column` chars of `line`, or of all of
+/// them: an LSP column from a code-point one.
+pub fn utf16_prefix(line: &str, column: usize) -> (r: usize)
+    ensures
+        r == opentide_spec::utf16_len(
+            line@.take(
+                if column < line@.len() {
+                    column as int
+                } else {
+                    line@.len() as int
+                },
+            ),
+        ),
+{
+    let ghost t = line@;
+    let _len = byte_len(line);
+    let mut chars = line.chars();
+    let mut units = 0usize;
+    let mut k = 0usize;
+    proof {
+        assert(t.take(0) =~= Seq::<char>::empty());
+        assert(t.take(t.len() as int) =~= t);
+    }
+    while k < column
+        invariant_except_break
+            t == line@,
+            _len == opentide_spec::utf8_len(t),
+            k <= column,
+            k <= t.len(),
+            chars.remaining() == t.skip(k as int),
+            units == opentide_spec::utf16_len(t.take(k as int)),
+        ensures
+            k <= t.len(),
+            k <= column,
+            k == column || k == t.len(),
+            units == opentide_spec::utf16_len(t.take(k as int)),
+        decreases column - k,
+    {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof {
+            assert(c == t[k as int]);
+            assert(t.take(k + 1).drop_last() =~= t.take(k as int));
+            assert(t.take(k + 1).last() == c);
+            opentide_spec::lemma_lengths_bounded(t.take(k + 1));
+            opentide_spec::lemma_prefix_monotonic(t, k + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+            assert(units + opentide_spec::char_utf16_len(c) <= _len);
+        }
+        units += char_len_utf16(c);
+        k += 1;
+    }
+    units
+}
+
+/// Whether position `(line, column)` comes after `(start_line, start_column)`.
+pub open spec fn after(line: nat, column: nat, start_line: nat, start_column: nat) -> bool {
+    line > start_line || (line == start_line && column > start_column)
+}
+
+/// A range that marks at least one character: `end` as it is when it comes
+/// after `start`, else one column after `start` on its line.
+pub fn nonempty_range(line: usize, column: usize, end_line: usize, end_column: usize) -> (r: (
+    usize,
+    usize,
+    usize,
+    usize,
+))
+    ensures
+        r.0 == line && r.1 == column,
+        after(end_line as nat, end_column as nat, line as nat, column as nat) ==> (r.2 == end_line
+            && r.3 == end_column),
+        column < usize::MAX ==> after(r.2 as nat, r.3 as nat, line as nat, column as nat),
+{
+    if end_line < line || (end_line == line && end_column <= column) {
+        (line, column, line, column.saturating_add(1))
+    } else {
+        (line, column, end_line, end_column)
+    }
+}
+
+/// The end of a span on the line of its last character: an end at column 1
+/// of a line after the start holds none of that line, so it moves to the
+/// line before, after its last character (`last_length` chars, `None` when
+/// that line is not in the text). It never moves before the start.
+pub fn end_on_last_line(
+    line: usize,
+    column: usize,
+    end_line: usize,
+    end_column: usize,
+    last_length: Option<usize>,
+) -> (r: (usize, usize))
+    ensures
+        r.0 <= end_line,
+        after(end_line as nat, end_column as nat, line as nat, column as nat) && column < usize::MAX
+            ==> after(r.0 as nat, r.1 as nat, line as nat, column as nat),
+        end_column != 1 || end_line <= line ==> r == (end_line, end_column),
+{
+    if end_column != 1 || end_line <= line {
+        return (end_line, end_column);
+    }
+    let last = end_line - 1;
+    match last_length {
+        Some(length) if last > 0 => {
+            if last == line {
+                let at = length.saturating_add(1);
+                let past = column.saturating_add(1);
+                (last, if at > past {
+                    at
+                } else {
+                    past
+                })
+            } else {
+                (last, length.saturating_add(1))
+            }
+        },
+        _ => {
+            if last == line {
+                (line, column.saturating_add(1))
+            } else {
+                (end_line, end_column)
+            }
+        },
+    }
+}
+
+/// The char where the line of the end of `s` starts: just after its last
+/// `\n`, or 0.
+pub open spec fn line_start(s: Seq<char>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else if s.last() == '\n' {
+        s.len()
+    } else {
+        line_start(s.drop_last())
+    }
+}
+
+/// Lines well formed one char further, when that char is a `\n`: a line
+/// starts after it.
+proof fn lemma_lines_newline(t: Seq<char>, ls: Seq<int>, i: int)
+    requires
+        0 <= i < t.len(),
+        t[i] == '\n',
+        lines_wf(t, ls, i),
+    ensures
+        lines_wf(t, ls.push(i + 1), i + 1),
+{
+    let ls2 = ls.push(i + 1);
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_newline(
+        t,
+        ls2[j],
+        line_end(ls2, i + 1, j),
+    ) by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+            assert(no_newline(t, ls[j], line_end(ls, i, j)));
+            if j + 1 < ls.len() {
+                assert(ls2[j + 1] == ls[j + 1]);
+            }
+        }
+    }
+    assert forall|a: int, j: int| 0 <= a < j < ls2.len() implies #[trigger] ls2[a]
+        < #[trigger] ls2[j] by {
+        if j < ls.len() {
+            assert(ls[a] < ls[j]);
+        } else {
+            assert(ls[a] <= i);
+        }
+    }
+    assert forall|j: int| 0 < j < ls2.len() implies t[#[trigger] ls2[j] - 1] == '\n' by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies 0 <= #[trigger] ls2[j] <= i + 1 by {
+        if j < ls.len() {
+            assert(ls2[j] == ls[j]);
+        }
+    }
+}
+
+/// Line `l` starts at (`l`, 0), and its first char is its line's start.
+proof fn lemma_lines_start(t: Seq<char>, ls: Seq<int>, l: int)
+    requires
+        lines_wf(t, ls, t.len() as int),
+        0 <= l < ls.len(),
+    ensures
+        opentide_spec::pos_after(t, ls[l]) == (l as nat, 0nat),
+        line_start(t.take(ls[l])) == ls[l],
+    decreases l,
+{
+    if l > 0 {
+        lemma_lines_start(t, ls, l - 1);
+        assert(ls[l - 1] < ls[l]);
+        assert(no_newline(t, ls[l - 1], line_end(ls, t.len() as int, l - 1)));
+        opentide_spec::lemma_pos_of_line(t, ls[l - 1], ls[l] - 1);
+        assert(t.take(ls[l]).drop_last() =~= t.take(ls[l] - 1));
+        assert(t[ls[l] - 1] == '\n');
+        assert(t.take(ls[l]).last() == '\n');
+    } else {
+        assert(t.take(0) =~= Seq::<char>::empty());
+    }
+}
+
+/// Along a line, its start stays where it is.
+proof fn lemma_line_start_along(t: Seq<char>, a: int, k: int)
+    requires
+        0 <= a <= k <= t.len(),
+        line_start(t.take(a)) == a,
+        no_newline(t, a, k),
+    ensures
+        line_start(t.take(k)) == a,
+    decreases k - a,
+{
+    if k > a {
+        lemma_line_start_along(t, a, k - 1);
+        assert(t.take(k).drop_last() =~= t.take(k - 1));
+        assert(t.take(k).last() == t[k - 1]);
+    }
+}
+
+/// The chars of `source` from char `a` (byte `start`) to char `b` (byte
+/// `end`), counted over their lead bytes.
+fn count_chars(
+    source: &str,
+    start: usize,
+    end: usize,
+    Ghost(a): Ghost<int>,
+    Ghost(b): Ghost<int>,
+) -> (r: usize)
+    requires
+        0 <= a <= b <= source@.len(),
+        start == opentide_spec::utf8_len(source@.take(a)),
+        end == opentide_spec::utf8_len(source@.take(b)),
+    ensures
+        r == b - a,
+{
+    let ghost t = source@;
+    let _len = byte_len(source);
+    let bytes = source.as_bytes();
+    let mut p = start;
+    let mut n = 0usize;
+    let ghost mut j = a;
+    proof {
+        opentide_spec::lemma_prefix_monotonic(t, b, t.len() as int);
+        assert(t.take(t.len() as int) =~= t);
+        opentide_spec::lemma_lengths_bounded(t);
+    }
+    while p < end
+        invariant
+            t == source@,
+            0 <= a <= j <= b,
+            b <= t.len(),
+            t.len() <= _len,
+            end == opentide_spec::utf8_len(t.take(b)),
+            end <= _len,
+            _len == opentide_spec::utf8_len(t),
+            bytes@ == vstd::utf8::encode_utf8(t),
+            bytes@.len() == _len,
+            p == opentide_spec::utf8_len(t.take(j)),
+            n == j - a,
+        decreases end - p,
+    {
+        proof {
+            if j == b {
+                assert(p == end);
+            }
+            assert(j < b);
+            opentide_spec::lemma_lead_byte(t, j);
+            opentide_spec::lemma_prefix_monotonic(t, j + 1, b);
+        }
+        let w = lead_len_exec(bytes[p]);
+        p += w;
+        n += 1;
+        proof {
+            j = j + 1;
+        };
+    }
+    proof {
+        if j < b {
+            opentide_spec::lemma_prefix_strict(t, j, b);
+        }
+    }
+    n
+}
+
+/// The line starts of a text, in bytes and in chars: the char index, line
+/// and code-point column of a byte offset by a binary search
+/// (opentide-schema's `deployment.toml` diagnostics).
+pub struct CharLines {
+    /// Each line's first byte.
+    starts: Vec<usize>,
+    /// Each line's first char.
+    chars: Vec<usize>,
+    /// `chars`, as the proofs read it.
+    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+    line_chars: Ghost<Seq<int>>,
+}
+
+impl CharLines {
+    /// The table describes `t`: its lines start at chars `line_chars` (at
+    /// 0 and after each `\n`) and at the bytes `starts`.
+    pub closed spec fn wf(&self, t: Seq<char>) -> bool {
+        &&& lines_wf(t, self.line_chars@, t.len() as int)
+        &&& self.starts@.len() == self.line_chars@.len()
+        &&& self.chars@.len() == self.line_chars@.len()
+        &&& forall|j: int|
+            0 <= j < self.line_chars@.len() ==> #[trigger] self.starts@[j] == opentide_spec::utf8_len(
+                t.take(self.line_chars@[j]),
+            )
+        &&& forall|j: int|
+            0 <= j < self.line_chars@.len() ==> #[trigger] self.chars@[j] as int
+                == self.line_chars@[j]
+    }
+
+    /// The line starts of `source`, in one pass over its chars.
+    #[must_use]
+    #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
+    pub fn new(source: &str) -> (r: Self)
+        ensures
+            r.wf(source@),
+    {
+        let ghost t = source@;
+        let _len = byte_len(source);
+        let mut starts: Vec<usize> = Vec::new();
+        starts.push(0);
+        let mut chars: Vec<usize> = Vec::new();
+        chars.push(0);
+        let ghost mut ls: Seq<int> = seq![0];
+        let mut idx = 0usize;
+        let mut count = 0usize;
+        let mut it = source.chars();
+        proof {
+            assert(t.take(0) =~= Seq::<char>::empty());
+            opentide_spec::lemma_lengths_bounded(t);
+        }
+        loop
+            invariant
+                t == source@,
+                count <= t.len(),
+                t.len() <= _len,
+                it.remaining() == t.skip(count as int),
+                _len == opentide_spec::utf8_len(t),
+                idx == opentide_spec::utf8_len(t.take(count as int)),
+                idx <= _len,
+                lines_wf(t, ls, count as int),
+                starts@.len() == ls.len(),
+                chars@.len() == ls.len(),
+                forall|j: int|
+                    0 <= j < ls.len() ==> #[trigger] starts@[j] == opentide_spec::utf8_len(
+                        t.take(ls[j]),
+                    ),
+                forall|j: int| 0 <= j < ls.len() ==> #[trigger] chars@[j] as int == ls[j],
+            ensures
+                count == t.len(),
+            decreases t.len() - count,
+        {
+            let Some(ch) = it.next() else {
+                break;
+            };
+            let w = char_len_utf8(ch);
+            proof {
+                assert(ch == t[count as int]);
+                opentide_spec::lemma_prefix_monotonic(t, count + 1, t.len() as int);
+                assert(t.take(t.len() as int) =~= t);
+                assert(t.take(count + 1).drop_last() =~= t.take(count as int));
+                assert(t.take(count + 1).last() == ch);
+            }
+            if ch == '\n' {
+                let ghost before_starts = starts@;
+                let ghost before_chars = chars@;
+                starts.push(idx + w);
+                chars.push(count + 1);
+                proof {
+                    lemma_lines_newline(t, ls, count as int);
+                    let ls2 = ls.push(count + 1);
+                    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] starts@[j]
+                        == opentide_spec::utf8_len(t.take(ls2[j])) by {
+                        if j < ls.len() {
+                            assert(starts@[j] == before_starts[j]);
+                            assert(ls2[j] == ls[j]);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] chars@[j] as int
+                        == ls2[j] by {
+                        if j < ls.len() {
+                            assert(chars@[j] == before_chars[j]);
+                            assert(ls2[j] == ls[j]);
+                        }
+                    }
+                    ls = ls2;
+                };
+            } else {
+                proof {
+                    lemma_lines_extend(t, ls, count as int);
+                };
+            }
+            idx += w;
+            count += 1;
+        }
+        CharLines { starts, chars, line_chars: Ghost(ls) }
+    }
+
+    /// The first byte of 0-based line `line`, or 0 past the last line.
+    #[must_use]
+    pub fn line_start_byte(&self, line: usize) -> usize {
+        if line < self.starts.len() {
+            self.starts[line]
+        } else {
+            0
+        }
+    }
+
+    /// The mark of byte `offset` in `source`, the text the table was built
+    /// from, floored to a char boundary: its char index, its line and its
+    /// code-point column, both from 0.
+    pub fn mark(&self, source: &str, offset: usize) -> (r: (usize, usize, usize))
+        requires
+            self.wf(source@),
+        ensures
+            r.0 == opentide_spec::chars_within(source@, offset as nat),
+            r.1 == opentide_spec::pos_after(source@, r.0 as int).0,
+            r.2 == r.0 - line_start(source@.take(r.0 as int)),
+    {
+        let ghost t = source@;
+        let ghost ls = self.line_chars@;
+        let ghost k = opentide_spec::chars_within(t, offset as nat) as int;
+        let _len = byte_len(source);
+        proof {
+            opentide_spec::lemma_chars_within(t, offset as nat);
+            opentide_spec::lemma_lengths_bounded(t);
+        }
+        let offset = floor_char_boundary(source, offset);
+        proof {
+            assert forall|i: int, j: int| 0 <= i < j < self.starts@.len() implies #[trigger] self.starts@[i]
+                < #[trigger] self.starts@[j] by {
+                assert(ls[i] < ls[j]);
+                opentide_spec::lemma_prefix_strict(t, ls[i], ls[j]);
+            }
+        }
+        let m = count_at_most(self.starts.as_slice(), offset);
+        proof {
+            assert(self.starts@[0] == 0) by {
+                assert(t.take(0) =~= Seq::<char>::empty());
+            }
+            assert(m >= 1);
+        }
+        let line = m - 1;
+        let start = self.starts[line];
+        let first = self.chars[line];
+        proof {
+            let l = line as int;
+            assert(self.starts@[l] == opentide_spec::utf8_len(t.take(ls[l])));
+            assert(self.starts@[l] <= offset);
+            if ls[l] > k {
+                opentide_spec::lemma_prefix_strict(t, k, ls[l]);
+            }
+            if l + 1 < ls.len() {
+                assert(self.starts@[l + 1] == opentide_spec::utf8_len(t.take(ls[l + 1])));
+                assert(self.starts@[l + 1] > offset);
+                if ls[l + 1] <= k {
+                    opentide_spec::lemma_prefix_monotonic(t, ls[l + 1], k);
+                }
+            }
+            assert(first as int == ls[l]);
+            lemma_lines_start(t, ls, l);
+            let le = line_end(ls, t.len() as int, l);
+            assert(k <= le);
+            assert(no_newline(t, ls[l], le));
+            assert(no_newline(t, ls[l], k));
+            opentide_spec::lemma_pos_of_line(t, ls[l], k);
+            lemma_line_start_along(t, ls[l], k);
+        }
+        let before = count_chars(source, start, offset, Ghost(ls[line as int]), Ghost(k));
+        (first + before, line, before)
+    }
+}
+
+} // verus!
+
+/// Convert a UTF-8 byte offset to an LSP position. An offset inside a
+/// multi-byte character counts from that character's start: a span that ends
+/// mid-character gives a slightly short range, never a panic.
+///
+/// Proved (`scan_position`, and `LineTable` when a table is installed):
+/// the position is `opentide_spec::pos_after` the chars that end at or before
+/// `offset` (`opentide_spec::chars_within`), whose line and column fit a `u32` for a
+/// text under 4 GiB (#843).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
+)]
+pub fn offset_to_position(source: &str, offset: usize) -> Position {
+    if let Some(position) = scoped::position(source, offset) {
+        return position;
+    }
+    let (line, character) = scan_position(source, offset);
+    Position {
+        line: line as u32,
+        character: character as u32,
+    }
 }
 
 /// Convert an LSP position (UTF-16 columns) to a UTF-8 byte offset, the
 /// inverse of [`offset_to_position`]. A column past the end of its line
 /// clamps to the line end; a line past the end of the text gives its length.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a char is one or two UTF-16 units"
-)]
+///
+/// Proved (`scan_offset`): the offset is `offset_at`, a char boundary;
+/// on every char boundary it inverts [`offset_to_position`]
+/// (`lemma_round_trip`).
 pub fn position_to_offset(source: &str, position: Position) -> usize {
     scoped::SCANS.with(|scans| scans.set(scans.get() + 1));
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (idx, ch) in source.char_indices() {
-        if line == position.line && (col >= position.character || ch == '\n') {
-            return idx;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += ch.len_utf16() as u32;
-        }
-    }
-    source.len()
+    scan_offset(source, position.line, position.character)
 }
 
 /// The LSP range of `span` in `source`. Each call scans `source` from its
@@ -332,76 +2349,31 @@ pub fn span_to_range(source: &str, span: ByteSpan) -> Range {
 /// converting every token of a large query stays linear.
 pub struct LineIndex<'a> {
     source: &'a str,
+    /// Built from `source` by [`LineIndex::new`], the only constructor: the
+    /// table's proofs require that it is `source`'s.
     table: LineTable,
-}
-
-/// The line starts and UTF-16 corrections of a text, owned: what
-/// [`LineIndex`] and [`with_line_index`] search.
-struct LineTable {
-    starts: Vec<usize>,
-    /// Lines that are pure ASCII, where a column is a byte distance.
-    ascii: Vec<bool>,
-    /// Each non-ASCII character's byte offset and the running sum, up to and
-    /// including it, of its UTF-8 length minus its UTF-16 length: a column
-    /// is the byte distance less that sum over the characters before it, so
-    /// a long non-ASCII line needs no scan.
-    wide: Vec<(usize, usize)>,
 }
 
 impl LineTable {
     fn new(source: &str) -> Self {
         scoped::TABLES.with(|tables| tables.set(tables.get() + 1));
-        let mut starts = vec![0];
-        starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
-        let ascii = (0..starts.len())
-            .map(|line| {
-                let end = starts.get(line + 1).copied().unwrap_or(source.len());
-                source.as_bytes()[starts[line]..end].is_ascii()
-            })
-            .collect();
-        let mut excess = 0;
-        let wide = source
-            .char_indices()
-            .filter(|(_, c)| !c.is_ascii())
-            .map(|(i, c)| {
-                excess += c.len_utf8() - c.len_utf16();
-                (i, excess)
-            })
-            .collect();
-        Self {
-            starts,
-            ascii,
-            wide,
-        }
-    }
-
-    /// The excess (UTF-8 minus UTF-16 length) of the characters before byte
-    /// `offset`, a char boundary.
-    fn excess_before(&self, offset: usize) -> usize {
-        match self.wide.partition_point(|&(at, _)| at < offset) {
-            0 => 0,
-            n => self.wide[n - 1].1,
-        }
+        // The lines, one more than the `\n` bytes, counted ahead of the
+        // build (vectorised) so that its per-line vectors are reserved once.
+        let lines = memchr::memchr_iter(b'\n', source.as_bytes()).count() + 1;
+        Self::build(source, lines)
     }
 
     /// The position of `offset` in `source`, the text the table was built
-    /// from: the same result as [`offset_to_position`].
+    /// from: the same result as [`offset_to_position`] ([`LineTable::position_of`]).
     #[expect(
         clippy::cast_possible_truncation,
         reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
     )]
     fn position(&self, source: &str, offset: usize) -> Position {
-        let offset = source.floor_char_boundary(offset);
-        let line = self.starts.partition_point(|&start| start <= offset) - 1;
-        let start = self.starts[line];
-        let character = if self.ascii[line] {
-            (offset - start) as u32
-        } else {
-            (offset - start - (self.excess_before(offset) - self.excess_before(start))) as u32
-        };
+        let (line, character) = self.position_of(source, offset);
         Position {
             line: line as u32,
-            character,
+            character: character as u32,
         }
     }
 }
@@ -421,38 +2393,11 @@ impl<'a> LineIndex<'a> {
 
     /// Same result as [`position_to_offset`]: the byte offset of an LSP
     /// position (UTF-16 columns), a column past its line's end clamping to
-    /// that end, a line past the text's end giving its length.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a char is one or two UTF-16 units"
-    )]
+    /// that end, a line past the text's end giving its length
+    /// (`LineTable::offset_of`, proved equal to `offset_at`).
     pub fn offset(&self, position: Position) -> usize {
-        let line = position.line as usize;
-        let Some(&start) = self.table.starts.get(line) else {
-            return self.source.len();
-        };
-        // The line's end: its `\n`, or the end of the text.
-        let end = self
-            .table
-            .starts
-            .get(line + 1)
-            .map_or(self.source.len(), |next| next - 1);
-        if self.table.ascii[line] {
-            return (start + position.character as usize).min(end);
-        }
-        #[expect(
-            clippy::string_slice,
-            reason = "the table is this source's: `start` follows a `\\n` (or is 0) and `end` is a `\\n` (or the length)"
-        )]
-        let text = &self.source[start..end];
-        let mut col = 0u32;
-        for (i, ch) in text.char_indices() {
-            if col >= position.character {
-                return start + i;
-            }
-            col += ch.len_utf16() as u32;
-        }
-        end
+        self.table
+            .offset_of(self.source, position.line, position.character)
     }
 
     /// Same result as [`span_to_range`].
@@ -1645,6 +3590,74 @@ pub enum EngineError {
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        CharLines, char_offset, end_on_last_line, nonempty_range, utf16_prefix, utf16_to_points,
+    };
+
+    const TEXTS: [&str; 6] = ["", "a", "é😀b", "a\r\nb\n", "😀😀\n\né", "x\ny😀z\n"];
+
+    /// The converter kernels answer as a walk over the chars does.
+    #[test]
+    fn the_converters_answer_as_a_char_walk_does() {
+        for text in TEXTS {
+            let count = text.chars().count();
+            for column in 0..count + 2 {
+                let units: usize = text.chars().take(column).map(char::len_utf16).sum();
+                assert_eq!(utf16_prefix(text, column), units, "{text:?} {column}");
+                let at = text
+                    .char_indices()
+                    .nth(column)
+                    .map_or(text.len(), |(at, _)| at);
+                assert_eq!(char_offset(text, column), at, "{text:?} {column}");
+            }
+            let total: usize = text.chars().map(char::len_utf16).sum();
+            for units in 0..=u32::try_from(total + 2).unwrap() {
+                let (mut seen, mut points) = (0, 0);
+                for ch in text.chars() {
+                    if seen >= units as usize {
+                        break;
+                    }
+                    seen += ch.len_utf16();
+                    points += 1;
+                }
+                assert_eq!(utf16_to_points(text, units), points, "{text:?} {units}");
+            }
+        }
+    }
+
+    /// A mark is the char count, line and code-point column of the offset
+    /// floored to a char boundary.
+    #[test]
+    fn a_mark_is_the_floored_offsets_chars_line_and_column() {
+        for text in TEXTS {
+            let lines = CharLines::new(text);
+            for offset in 0..text.len() + 3 {
+                let before = text.get(..text.floor_char_boundary(offset)).unwrap();
+                let line = before.matches('\n').count();
+                let column = before.rsplit('\n').next().unwrap_or("").chars().count();
+                assert_eq!(
+                    lines.mark(text, offset),
+                    (before.chars().count(), line, column),
+                    "{text:?} {offset}"
+                );
+            }
+        }
+    }
+
+    /// An empty or reversed range marks one character; an end at column 1
+    /// moves back onto its last line, never before the start.
+    #[test]
+    fn ranges_mark_a_character_and_ends_stay_after_their_start() {
+        assert_eq!(nonempty_range(2, 5, 2, 5), (2, 5, 2, 6));
+        assert_eq!(nonempty_range(2, 5, 1, 9), (2, 5, 2, 6));
+        assert_eq!(nonempty_range(2, 5, 3, 1), (2, 5, 3, 1));
+        assert_eq!(end_on_last_line(1, 4, 2, 1, Some(9)), (1, 10));
+        assert_eq!(end_on_last_line(1, 4, 2, 1, Some(1)), (1, 5));
+        assert_eq!(end_on_last_line(1, 4, 3, 1, Some(7)), (2, 8));
+        assert_eq!(end_on_last_line(1, 4, 2, 1, None), (1, 5));
+        assert_eq!(end_on_last_line(1, 4, 2, 3, Some(7)), (2, 3));
+    }
+
     #[test]
     fn a_build_that_sets_the_version_reports_it_and_any_other_the_crates() {
         // The candidate's binaries and wheel are built from a workspace at
