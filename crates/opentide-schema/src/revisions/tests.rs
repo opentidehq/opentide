@@ -227,6 +227,12 @@ fn every_object_revision_has_a_struct_and_every_struct_a_revision() {
             .unwrap_or_else(|errors| panic!("{identifier}: {errors:#?}"));
         assert_eq!(object.schema_identifier(), *identifier);
         assert_eq!(object.revision().identifier, *identifier);
+        // The proofs' version of the object is its identifier's.
+        let id = object.revision().id();
+        assert_eq!(
+            object.version(),
+            crate::vocab::Version::new(id.major(), id.minor())
+        );
     }
 }
 

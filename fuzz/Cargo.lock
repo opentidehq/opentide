@@ -2789,9 +2789,11 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2803,9 +2805,11 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2841,8 +2845,10 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
+ "vstd",
 ]
 
 [[package]]
@@ -2856,9 +2862,11 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2875,6 +2883,7 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2886,10 +2895,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2938,6 +2949,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3023,6 +3035,7 @@ dependencies = [
  "titlecase",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]
@@ -3055,6 +3068,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3087,8 +3101,10 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-spec",
  "serde",
  "toml",
+ "vstd",
  "yara-x-fmt",
  "yara-x-parser",
 ]

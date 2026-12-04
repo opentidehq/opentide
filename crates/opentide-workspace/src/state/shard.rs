@@ -88,17 +88,8 @@ pub struct ExJsonValue(serde_json::Value);
 // `PathBuf` is opaque to the proofs: its specification is `index.rs`'s
 // (Verus takes one per crate).
 
-/// The kind of ids a platform takes, opaque.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExIdKind(IdKind);
-
-/// The shape an id lacks, opaque.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExIdShape(IdShape);
+// The kind of ids a platform takes (`IdKind`) and the shape an id lacks
+// (`IdShape`) are Verus types of opentide-schema's own proofs.
 
 // ---- The model. ----
 

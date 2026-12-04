@@ -205,12 +205,14 @@ impl PinTable {
 
     /// The newest version any revision pins `vocabulary` at.
     pub fn newest(&self, vocabulary: &str) -> Option<crate::vocab::Version> {
-        self.revisions
+        let versions: Vec<crate::vocab::Version> = self
+            .revisions
             .values()
             .flat_map(|pins| pins.contracts.values())
             .filter(|contract| contract.field == vocabulary)
             .map(|contract| contract.version)
-            .max()
+            .collect();
+        crate::vocab::Version::newest(&versions)
     }
 }
 

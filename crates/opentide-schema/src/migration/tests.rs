@@ -384,6 +384,29 @@ fn path_lists_the_chain_as_schema_version_chain_does() {
     );
 }
 
+/// The chain is the versions within the range, each once, oldest first,
+/// whatever the order (or the repeats) of the versions it is given.
+#[test]
+fn a_chain_is_the_range_in_ascending_order() {
+    use crate::vocab::Version;
+    let v = Version::new;
+    let versions = [v(1, 1), v(0, 9), v(1, 0), v(2, 0), v(1, 0), v(1, 10)];
+    let on = |from, to| {
+        super::chain(&versions, from, to)
+            .into_iter()
+            .map(|at| versions[at])
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(v(1, 0), v(1, 10)), [v(1, 0), v(1, 1), v(1, 10)]);
+    assert_eq!(
+        on(v(0, 0), v(9, 0)),
+        [v(0, 9), v(1, 0), v(1, 1), v(1, 10), v(2, 0)]
+    );
+    assert_eq!(on(v(1, 2), v(1, 9)), []);
+    assert_eq!(on(v(2, 0), v(1, 0)), []);
+    assert_eq!(super::chain(&[], v(1, 0), v(1, 0)), Vec::<usize>::new());
+}
+
 /// `stamp_schema_identifier`'s cases, input and result written as YAML.
 #[test]
 fn stamp_schema_identifier_keeps_its_semantics() {

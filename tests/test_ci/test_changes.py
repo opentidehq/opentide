@@ -429,7 +429,6 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        # opentide-schema is below opentide-workspace, whose proofs run.
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
         ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
@@ -437,8 +436,9 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         # crate a release publishes from them.
         ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
-        # Not their inputs: another crate, another xtask command.
-        ("crates/opentide-kql/src/lib.rs", set()),
+        # Not their inputs: another crate (one no proof covers), another xtask
+        # command.
+        ("crates/opentide-kuery/src/lib.rs", set()),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
@@ -496,11 +496,12 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
         ("crates/opentide-workspace/src/fix.rs", True),
-        # A crate below a verified one (opentide-workspace depends on it).
-        ("crates/opentide-schema/src/lib.rs", True),
-        # A crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kql/src/parse.rs", False),
+        # A verified crate above opentide-parse: its own proofs run.
+        ("crates/opentide-kql/src/check.rs", True),
+        # An unverified crate above a verified one: its proofs cannot change.
+        ("crates/opentide-kuery/src/parse.rs", False),
         # A crate no verified crate depends on.
+        ("crates/opentide-connectors/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),

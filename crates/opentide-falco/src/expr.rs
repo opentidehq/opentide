@@ -5,6 +5,11 @@
 //! its parser knows.
 
 use std::fmt::Write as _;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{encode_scalar, encode_utf8, encode_utf8_concat, encode_utf8_push};
 
 /// Byte span `[start, end)` in the parsed text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -232,99 +237,560 @@ fn write_arg(out: &mut String, arg: Option<&str>) {
     }
 }
 
+// libsinsp's string escaping (`filter/escaping.cpp`), proved with Verus
+// (#2640): `unescape_str` reads two hex digits after `\x` and nothing else
+// (`u8::from_str_radix` also takes a sign), never reads past the end, and is
+// the left-to-right reading `unescaped`; `escape_str` is `escape_spec`; and
+// whenever `escape_str` quotes, `unescape_str` gives the text back
+// (`lemma_round_trip`). A normal build erases the specs and proofs.
+verus! {
+
+/// The value of hex digit `b`: `None` for any byte but `0`-`9`, `a`-`f` and
+/// `A`-`F`.
+fn hex_value(b: u8) -> (r: Option<u8>)
+    ensures
+        r == opentide_spec::hex_digit(b),
+{
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// What `escape_str` writes for `c`: a backslash escape for a backspace, a
+/// form feed, a line end, a tab, a backslash and a `"`; `c` itself otherwise.
+pub open spec fn escaped_char(c: char) -> Seq<char> {
+    if c == '\u{8}' {
+        seq!['\\', 'b']
+    } else if c == '\u{c}' {
+        seq!['\\', 'f']
+    } else if c == '\n' {
+        seq!['\\', 'n']
+    } else if c == '\r' {
+        seq!['\\', 'r']
+    } else if c == '\t' {
+        seq!['\\', 't']
+    } else if c == '\\' {
+        seq!['\\', '\\']
+    } else if c == '"' {
+        seq!['\\', '"']
+    } else {
+        seq![c]
+    }
+}
+
+/// Whether `escape_str` quotes a string that holds `c`.
+pub open spec fn needs_quotes(c: char) -> bool {
+    c == '\u{8}' || c == '\u{c}' || c == '\n' || c == '\r' || c == '\t' || c == ' ' || c == '='
+        || c == '\'' || c == '\0' || c == '\\' || c == '"'
+}
+
+/// `s` with each character escaped (`escaped_char`), in order.
+pub open spec fn escaped_text(s: Seq<char>) -> Seq<char>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        escaped_char(s[0]) + escaped_text(s.drop_first())
+    }
+}
+
+/// Whether `escape_str` quotes `s`: some character of it needs quotes.
+pub open spec fn quoted(s: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < s.len() && #[trigger] needs_quotes(s[i])
+}
+
+/// What `escape_str` writes for `s`: its escaped text, in `"` when quoted.
+pub open spec fn escape_spec(s: Seq<char>) -> Seq<char> {
+    if quoted(s) {
+        seq!['"'] + escaped_text(s) + seq!['"']
+    } else {
+        escaped_text(s)
+    }
+}
+
+/// Escaping is character by character: it distributes over concatenation.
+proof fn lemma_escaped_text_concat(a: Seq<char>, b: Seq<char>)
+    ensures
+        escaped_text(a + b) == escaped_text(a) + escaped_text(b),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+        assert(escaped_text(a) =~= Seq::<char>::empty());
+        assert(escaped_text(a) + escaped_text(b) =~= escaped_text(b));
+    } else {
+        assert((a + b).drop_first() =~= a.drop_first() + b);
+        assert((a + b)[0] == a[0]);
+        lemma_escaped_text_concat(a.drop_first(), b);
+        assert(escaped_char(a[0]) + (escaped_text(a.drop_first()) + escaped_text(b))
+            =~= (escaped_char(a[0]) + escaped_text(a.drop_first())) + escaped_text(b));
+    }
+}
+
+/// One more character escapes on its own.
+proof fn lemma_escaped_text_push(a: Seq<char>, c: char)
+    ensures
+        escaped_text(a.push(c)) == escaped_text(a) + escaped_char(c),
+{
+    assert(a.push(c) =~= a + seq![c]);
+    lemma_escaped_text_concat(a, seq![c]);
+    assert(seq![c].drop_first() =~= Seq::<char>::empty());
+    assert(escaped_text(seq![c]) =~= escaped_char(c) + escaped_text(Seq::<char>::empty()));
+    assert(escaped_char(c) + Seq::<char>::empty() =~= escaped_char(c));
+}
+
 /// libsinsp's `escape_str` (`filter/escaping.cpp`).
-pub fn escape_str(s: &str) -> String {
+pub fn escape_str(s: &str) -> (r: String)
+    ensures
+        r@ == escape_spec(s@),
+{
     let mut res = String::new();
     let mut escape = false;
-    for c in s.chars() {
-        match c {
-            '\u{8}' => res.push_str("\\b"),
-            '\u{c}' => res.push_str("\\f"),
-            '\n' => res.push_str("\\n"),
-            '\r' => res.push_str("\\r"),
-            '\t' => res.push_str("\\t"),
-            ' ' | '=' | '\'' | '\0' => res.push(c),
-            '\\' => res.push_str("\\\\"),
-            '"' => res.push_str("\\\""),
+    let mut it = s.chars();
+    let ghost all = s@;
+    let ghost mut k: int = 0;
+    loop
+        invariant
+            it.obeys_prophetic_iter_laws(),
+            0 <= k <= all.len(),
+            it.remaining() == all.subrange(k, all.len() as int),
+            res@ == escaped_text(all.take(k)),
+            escape == quoted(all.take(k)),
+        ensures
+            res@ == escaped_text(all),
+            escape == quoted(all),
+        decreases it.remaining().len(),
+    {
+        let Some(c) = it.next() else {
+            proof {
+                assert(all.take(k) =~= all);
+            }
+            break;
+        };
+        proof {
+            assert(c == all[k]);
+            assert(all.take(k + 1) =~= all.take(k).push(c));
+            lemma_escaped_text_push(all.take(k), c);
+            if needs_quotes(c) {
+                assert(all.take(k + 1)[k] == c);
+            }
+            if quoted(all.take(k)) {
+                let i = choose|i: int| 0 <= i < k && #[trigger] needs_quotes(all.take(k)[i]);
+                assert(all.take(k + 1)[i] == all.take(k)[i]);
+            }
+            if quoted(all.take(k + 1)) && !needs_quotes(c) {
+                let i = choose|i: int| 0 <= i < k + 1 && #[trigger] needs_quotes(all.take(k + 1)[i]);
+                assert(i != k);
+                assert(all.take(k)[i] == all.take(k + 1)[i]);
+            }
+        }
+        let two = match c {
+            '\u{8}' => 'b',
+            '\u{c}' => 'f',
+            '\n' => 'n',
+            '\r' => 'r',
+            '\t' => 't',
+            '\\' => '\\',
+            '"' => '"',
+            ' ' | '=' | '\'' | '\0' => {
+                res.push(c);
+                escape = true;
+                proof { k = k + 1; }
+                continue;
+            },
             _ => {
                 res.push(c);
+                proof { k = k + 1; }
                 continue;
-            }
+            },
+        };
+        res.push('\\');
+        res.push(two);
+        proof {
+            k = k + 1;
         }
         escape = true;
     }
-    if escape { format!("\"{res}\"") } else { res }
+    if escape {
+        let mut out = String::new();
+        out.push('"');
+        out.push_str(&res);
+        out.push('"');
+        out
+    } else {
+        res
+    }
 }
 
-/// libsinsp's `unescape_str`: *quoted* still carries its delimiters.
-pub fn unescape_str(quoted: &[u8]) -> Result<Vec<u8>, String> {
-    let mut res = Vec::new();
-    let len = quoted.len().saturating_sub(1);
-    let mut escaped = false;
-    let mut i = 1;
-    while i < len {
-        let c = quoted[i];
-        if !escaped {
-            if c == b'\\' {
-                escaped = true;
-            } else {
-                res.push(c);
+/// `v`, then what `rest` reads: a refusal stays a refusal.
+pub open spec fn then(v: Seq<u8>, rest: Option<Seq<u8>>) -> Option<Seq<u8>> {
+    match rest {
+        Some(r) => Some(v + r),
+        None => None,
+    }
+}
+
+/// The byte a one-character escape `\c` stands for in a string quoted with
+/// `delim`: `\b`, `\f`, `\n`, `\r`, `\t`, `\/`, `\\`, `\ ` (a backslash: a
+/// fallthrough libs keeps for old rules), and the string's own quote. `None`
+/// for the other quote and any other character: libsinsp refuses it.
+pub open spec fn simple_escape(c: u8, delim: u8) -> Option<u8> {
+    if c == 0x62 {
+        Some(8u8)
+    } else if c == 0x66 {
+        Some(12u8)
+    } else if c == 0x6e {
+        Some(10u8)
+    } else if c == 0x72 {
+        Some(13u8)
+    } else if c == 0x74 {
+        Some(9u8)
+    } else if c == 0x20 || c == 0x5c {
+        Some(0x5cu8)
+    } else if c == 0x2f {
+        Some(0x2fu8)
+    } else if (c == 0x22 || c == 0x27) && c == delim {
+        Some(c)
+    } else {
+        None
+    }
+}
+
+/// libsinsp's reading of `b`, the text between a string's quotes `delim`,
+/// from the left: a byte that is not a backslash is itself; `\x` takes the
+/// next two bytes as hex digits; a backslash last is dropped. `None` where
+/// libsinsp refuses.
+pub open spec fn unescaped(b: Seq<u8>, delim: u8) -> Option<Seq<u8>>
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        Some(Seq::empty())
+    } else if b[0] != 0x5c {
+        then(seq![b[0]], unescaped(b.drop_first(), delim))
+    } else if b.len() == 1 {
+        Some(Seq::empty())
+    } else if b[1] == 0x78 {
+        if b.len() < 4 {
+            None
+        } else {
+            match opentide_spec::hex_pair(b[2], b[3]) {
+                Some(v) => then(seq![v], unescaped(b.subrange(4, b.len() as int), delim)),
+                None => None,
             }
+        }
+    } else {
+        match simple_escape(b[1], delim) {
+            Some(v) => then(seq![v], unescaped(b.subrange(2, b.len() as int), delim)),
+            None => None,
+        }
+    }
+}
+
+/// What `unescape_str` reads from `q`, its delimiters included: the text
+/// between its first and last byte, quoted with the first.
+pub open spec fn unescape_spec(q: Seq<u8>) -> Option<Seq<u8>> {
+    if q.len() < 2 {
+        Some(Seq::empty())
+    } else {
+        unescaped(q.subrange(1, q.len() - 1), q[0])
+    }
+}
+
+/// Why `unescape` refuses a quoted string.
+enum Refusal {
+    /// `\"` in a `'`-quoted string, or `\'` in a `"`-quoted one: the quote.
+    Quote(u8),
+    /// `\x` without two bytes after it before the closing quote.
+    Truncated,
+    /// `\x` and two bytes, at this offset, that are not both hex digits.
+    Hex(usize),
+    /// An escape libsinsp does not know: the character after the backslash.
+    Unsupported(u8),
+}
+
+/// libsinsp's `unescape_str` (`unescape_spec`), with the reason it refuses.
+/// Every index is in bounds: no read past the end.
+#[verifier::spinoff_prover]
+fn unescape(quoted: &[u8]) -> (r: Result<Vec<u8>, Refusal>)
+    ensures
+        match r {
+            Ok(v) => unescape_spec(quoted@) == Some(v@),
+            Err(_) => unescape_spec(quoted@) is None,
+        },
+{
+    let mut res = Vec::new();
+    if quoted.len() < 2 {
+        return Ok(res);
+    }
+    let len = quoted.len() - 1;
+    let delim = quoted[0];
+    let ghost body = quoted@.subrange(1, len as int);
+    let mut i = 1;
+    loop
+        invariant
+            1 <= i <= len,
+            len == quoted@.len() - 1,
+            delim == quoted@[0],
+            body == quoted@.subrange(1, len as int),
+            unescaped(body, delim) == then(
+                res@,
+                unescaped(quoted@.subrange(i as int, len as int), delim),
+            ),
+        ensures
+            unescaped(body, delim) == Some(res@),
+        decreases len - i,
+    {
+        let ghost rest = quoted@.subrange(i as int, len as int);
+        if i >= len {
+            proof {
+                assert(rest.len() == 0);
+                assert(res@ + Seq::<u8>::empty() =~= res@);
+            }
+            break;
+        }
+        let c = quoted[i];
+        if c != b'\\' {
+            proof {
+                assert(rest.drop_first() =~= quoted@.subrange(i + 1, len as int));
+                assert(res@.push(c) =~= res@ + seq![c]);
+                match unescaped(rest.drop_first(), delim) {
+                    Some(t) => assert(res@ + (seq![c] + t) =~= res@.push(c) + t),
+                    None => {},
+                }
+            }
+            res.push(c);
             i += 1;
             continue;
         }
-        match c {
-            b'b' => res.push(8),
-            b'f' => res.push(12),
-            b'n' => res.push(b'\n'),
-            b'r' => res.push(b'\r'),
-            b't' => res.push(b'\t'),
-            // libs maps `\ ` to a backslash: a fallthrough kept for old rules.
-            b' ' | b'\\' => res.push(b'\\'),
-            b'/' => res.push(b'/'),
-            b'"' => {
-                if quoted[0] != c {
-                    return Err("invalid \\\" escape in '-quoted string".into());
-                }
-                res.push(b'"');
+        if len - i < 2 {
+            // A backslash last: libsinsp drops it.
+            proof {
+                assert(rest.len() == 1);
+                assert(res@ + Seq::<u8>::empty() =~= res@);
             }
-            b'\'' => {
-                if quoted[0] != c {
-                    return Err("invalid \\' escape in \"-quoted string".into());
-                }
-                res.push(b'\'');
+            break;
+        }
+        let kind = quoted[i + 1];
+        if kind == b'x' {
+            if len - i < 4 {
+                return Err(Refusal::Truncated);
             }
-            b'x' => {
-                if i + 2 >= len {
-                    return Err("truncated hex char escape sequence".into());
-                }
-                let hex = &quoted[i + 1..i + 3];
-                let parsed = std::str::from_utf8(hex)
-                    .ok()
-                    .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .and_then(|h| u8::from_str_radix(h, 16).ok());
-                match parsed {
-                    Some(b) => res.push(b),
-                    None => {
-                        return Err(format!(
-                            "invalid hex char escape sequence: {}",
-                            String::from_utf8_lossy(hex)
-                        ));
+            match (hex_value(quoted[i + 2]), hex_value(quoted[i + 3])) {
+                (Some(high), Some(low)) => {
+                    let value = high * 16 + low;
+                    proof {
+                        assert(rest.subrange(4, rest.len() as int) =~= quoted@.subrange(i + 4, len as int));
+                        match unescaped(rest.subrange(4, rest.len() as int), delim) {
+                            Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
+                            None => {},
+                        }
                     }
-                }
-                i += 2;
-            }
-            other => {
-                return Err(format!(
-                    "unsupported string escape sequence: \\{}",
-                    other as char
-                ));
+                    res.push(value);
+                    i += 4;
+                    continue;
+                },
+                _ => return Err(Refusal::Hex(i + 2)),
             }
         }
-        escaped = false;
-        i += 1;
+        let value = match kind {
+            b'b' => 8,
+            b'f' => 12,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b' ' | b'\\' => b'\\',
+            b'/' => b'/',
+            b'"' | b'\'' => {
+                if delim != kind {
+                    return Err(Refusal::Quote(kind));
+                }
+                kind
+            },
+            _ => return Err(Refusal::Unsupported(kind)),
+        };
+        proof {
+            assert(rest.subrange(2, rest.len() as int) =~= quoted@.subrange(i + 2, len as int));
+            match unescaped(rest.subrange(2, rest.len() as int), delim) {
+                Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
+                None => {},
+            }
+        }
+        res.push(value);
+        i += 2;
     }
     Ok(res)
+}
+
+/// One character's UTF-8 is its scalar's encoding.
+proof fn lemma_encode_one(c: char)
+    ensures
+        encode_utf8(seq![c]) == encode_scalar(c as u32),
+{
+    broadcast use encode_utf8_push;
+    assert(seq![c] =~= Seq::<char>::empty().push(c));
+    assert(encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+    assert(Seq::<u8>::empty() + encode_scalar(c as u32) =~= encode_scalar(c as u32));
+}
+
+/// An ASCII character's UTF-8 is its one byte.
+proof fn lemma_encode_ascii(c: char)
+    requires
+        (c as u32) < 0x80,
+    ensures
+        encode_utf8(seq![c]) == seq![(c as u32) as u8],
+{
+    lemma_encode_one(c);
+    let v = c as u32;
+    assert(v & 0x7F == v) by (bit_vector)
+        requires
+            v < 0x80,
+    ;
+    assert(encode_scalar(v) =~= seq![v as u8]);
+}
+
+/// Every byte of a non-ASCII character's UTF-8 is at or above `0x80`: none
+/// is a backslash.
+proof fn lemma_high_bytes(c: char)
+    requires
+        c as u32 >= 0x80,
+    ensures
+        forall|j: int| 0 <= j < encode_scalar(c as u32).len() ==> #[trigger] encode_scalar(c as u32)[j] >= 0x80,
+{
+    let v = c as u32;
+    assert(forall|x: u32| #[trigger] (0xC0u8 | ((x >> 6) & 0x1F) as u8) >= 0x80) by (bit_vector);
+    assert(forall|x: u32| #[trigger] (0xE0u8 | ((x >> 12) & 0x0F) as u8) >= 0x80) by (bit_vector);
+    assert(forall|x: u32| #[trigger] (0xF0u8 | ((x >> 18) & 0x7) as u8) >= 0x80) by (bit_vector);
+    assert(forall|x: u32| #[trigger] (0x80u8 | (x & 0x3F) as u8) >= 0x80) by (bit_vector);
+    assert(forall|x: u32| #[trigger] (0x80u8 | ((x >> 6) & 0x3F) as u8) >= 0x80) by (bit_vector);
+    assert(forall|x: u32| #[trigger] (0x80u8 | ((x >> 12) & 0x3F) as u8) >= 0x80) by (bit_vector);
+}
+
+/// Bytes none of which is a backslash read as themselves.
+proof fn lemma_plain_bytes(p: Seq<u8>, u: Seq<u8>, delim: u8)
+    requires
+        forall|j: int| 0 <= j < p.len() ==> #[trigger] p[j] != 0x5c,
+    ensures
+        unescaped(p + u, delim) == then(p, unescaped(u, delim)),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(p + u =~= u);
+        match unescaped(u, delim) {
+            Some(t) => assert(p + t =~= t),
+            None => {},
+        }
+    } else {
+        assert((p + u)[0] == p[0]);
+        assert((p + u).drop_first() =~= p.drop_first() + u);
+        lemma_plain_bytes(p.drop_first(), u, delim);
+        match unescaped(u, delim) {
+            Some(t) => assert(seq![p[0]] + (p.drop_first() + t) =~= p + t),
+            None => {},
+        }
+    }
+}
+
+/// One character escaped reads back as its UTF-8, whatever follows.
+proof fn lemma_char(c: char, u: Seq<u8>)
+    ensures
+        unescaped(encode_utf8(escaped_char(c)) + u, 0x22) == then(encode_utf8(seq![c]), unescaped(u, 0x22)),
+{
+    let v = c as u32;
+    lemma_encode_one(c);
+    if escaped_char(c).len() == 2 {
+        let x = escaped_char(c)[1];
+        let e = escaped_char(c);
+        assert(e =~= seq!['\\'] + seq![x]);
+        lemma_encode_ascii('\\');
+        lemma_encode_ascii(x);
+        vstd::utf8::encode_utf8_concat(seq!['\\'], seq![x]);
+        assert(encode_utf8(e) =~= seq![0x5cu8, x as u8]);
+        if (c as u32) < 0x80 {
+            lemma_encode_ascii(c);
+        }
+        let b = seq![0x5cu8, x as u8] + u;
+        assert(b.subrange(2, b.len() as int) =~= u);
+        assert(b[0] == 0x5c && b[1] == x as u8);
+        match unescaped(u, 0x22) {
+            Some(t) => assert(seq![v as u8] + t =~= encode_scalar(v) + t),
+            None => {},
+        }
+    } else {
+        assert(escaped_char(c) == seq![c]);
+        if v < 0x80 {
+            lemma_encode_ascii(c);
+        } else {
+            lemma_high_bytes(c);
+        }
+        lemma_plain_bytes(encode_scalar(v), u, 0x22);
+    }
+}
+
+/// An escaped text reads back as its UTF-8, whatever follows.
+proof fn lemma_text(s: Seq<char>, u: Seq<u8>)
+    ensures
+        unescaped(encode_utf8(escaped_text(s)) + u, 0x22) == then(encode_utf8(s), unescaped(u, 0x22)),
+    decreases s.len(),
+{
+    broadcast use encode_utf8_concat;
+    if s.len() == 0 {
+        assert(encode_utf8(escaped_text(s)) + u =~= u);
+        match unescaped(u, 0x22) {
+            Some(t) => assert(encode_utf8(s) + t =~= t),
+            None => {},
+        }
+    } else {
+        let c = s[0];
+        let t = s.drop_first();
+        assert(s =~= seq![c] + t);
+        lemma_text(t, u);
+        lemma_char(c, encode_utf8(escaped_text(t)) + u);
+        assert(encode_utf8(escaped_text(s)) + u =~= encode_utf8(escaped_char(c)) + (encode_utf8(escaped_text(t)) + u));
+        match unescaped(u, 0x22) {
+            Some(r) => assert(encode_utf8(seq![c]) + (encode_utf8(t) + r) =~= encode_utf8(s) + r),
+            None => {},
+        }
+    }
+}
+
+/// `unescape_str(escape_str(s)) == s`, as bytes, whenever `escape_str`
+/// quotes `s`.
+pub proof fn lemma_round_trip(s: Seq<char>)
+    requires
+        quoted(s),
+    ensures
+        unescape_spec(encode_utf8(escape_spec(s))) == Some(encode_utf8(s)),
+{
+    broadcast use encode_utf8_concat;
+    let e = encode_utf8(escaped_text(s));
+    lemma_encode_ascii('"');
+    let q = encode_utf8(escape_spec(s));
+    assert(q =~= seq![0x22u8] + e + seq![0x22u8]);
+    assert(q.subrange(1, q.len() - 1) =~= e + Seq::<u8>::empty());
+    lemma_text(s, Seq::empty());
+    assert(encode_utf8(s) + Seq::<u8>::empty() =~= encode_utf8(s));
+}
+
+} // verus!
+
+/// libsinsp's `unescape_str`: *quoted* still carries its delimiters.
+pub fn unescape_str(quoted: &[u8]) -> Result<Vec<u8>, String> {
+    unescape(quoted).map_err(|refusal| match refusal {
+        Refusal::Quote(b'"') => "invalid \\\" escape in '-quoted string".into(),
+        Refusal::Quote(_) => "invalid \\' escape in \"-quoted string".into(),
+        Refusal::Truncated => "truncated hex char escape sequence".into(),
+        Refusal::Hex(at) => format!(
+            "invalid hex char escape sequence: {}",
+            String::from_utf8_lossy(quoted.get(at..at + 2).unwrap_or_default())
+        ),
+        Refusal::Unsupported(c) => {
+            format!("unsupported string escape sequence: \\{}", c as char)
+        }
+    })
 }
 
 /// libsinsp's refusal of a text: its message and the cursor where it

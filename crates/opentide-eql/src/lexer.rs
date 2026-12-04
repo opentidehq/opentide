@@ -13,6 +13,9 @@
 use crate::syntax::SyntaxKind as K;
 use logos::{Lexer, Logos};
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{CommentReading, comment_end, comment_run, comment_step, push_reading};
+use vstd::prelude::*;
 
 /// The simulation of a nested comment may do this many steps for each byte of the source.
 const FUEL_PER_BYTE: usize = 6;
@@ -381,11 +384,8 @@ fn slash(lex: &mut Lexer<'_, Token>) -> K {
             // it; where it reads no comment at all, the first `*/` (the grammar's reading,
             // which the analysis reports).
             let end = if find_open(&bytes[start + 2..first - 1]) {
-                let fuel = lex
-                    .extras
-                    .fuel
-                    .get_or_insert(4_096 + FUEL_PER_BYTE * bytes.len());
-                es_comment_end(bytes, start, fuel).unwrap_or(first)
+                let fuel = lex.extras.fuel.get_or_insert(comment_fuel(bytes.len()));
+                es_comment_end(bytes, start, fuel).0.unwrap_or(first)
             } else {
                 first
             };
@@ -396,19 +396,60 @@ fn slash(lex: &mut Lexer<'_, Token>) -> K {
     }
 }
 
+/// The fuel [`es_comment_end`] has for a whole source of `len` bytes.
+pub(crate) fn comment_fuel(len: usize) -> usize {
+    FUEL_PER_BYTE.saturating_mul(len).saturating_add(4_096)
+}
+
 /// Whether `bytes` has a `/*`.
 fn find_open(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == b"/*")
 }
 
-/// The end of the first `*/` at or after `from`.
-fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(2)
-        .position(|w| w == b"*/")
-        .map(|n| from + n + 2)
+verus! {
+
+/// Whether `bytes` holds a `*/` at `j`.
+pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
 }
+
+/// The end of the first `*/` at or after `from`.
+fn find_block_end(bytes: &[u8], from: usize) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(e) => from + 2 <= e <= bytes@.len() && closes_at(bytes@, e - 2) && forall|j: int|
+                from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
+            None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+{
+    let len = bytes.len();
+    let mut i = from;
+    while i < len && len - i >= 2
+        invariant
+            len == bytes@.len(),
+            from <= i,
+            forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
+        decreases bytes@.len() - i,
+    {
+        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            return Some(i + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A path's phase: plain text, or half of a two-character delimiter seen.
+const NORMAL: u8 = 0;
+
+/// A `*` seen: a `/` next closes the innermost level.
+const STAR: u8 = 1;
+
+/// A `/` seen: a `*` next opens a nested level.
+const SLASH: u8 = 2;
+
+/// More open paths than this and the comment is left to the grammar.
+const MAX_STATES: usize = 96;
 
 /// Where Elasticsearch's lexer ends the block comment that opens at `start`.
 ///
@@ -420,60 +461,356 @@ fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
 /// too many open paths, or one that runs the `fuel` of the whole source out (the work is a
 /// state per character: a source of many openers would otherwise rescan the rest of itself for
 /// each), is left to the grammar (the first `*/`).
-pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> Option<usize> {
-    const NORMAL: u8 = 0;
-    const STAR: u8 = 1;
-    const SLASH: u8 = 2;
-    const MAX_STATES: usize = 96;
-    let mut states: Vec<(u32, u8)> = vec![(1, NORMAL)];
-    let mut best = None;
+///
+/// The second value says whether the end is Elasticsearch's: `false` when the fuel ran out, a
+/// path's depth reached `u32::MAX` or the paths passed `MAX_STATES`, and the end is then the
+/// first `*/`'s.
+///
+/// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None` means no `*/` follows
+/// it at all (the plain reading, which closes at the first one, is never dropped); when the
+/// second value is `true`, the end is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the
+/// depth, the paths or the work; each character costs the fuel its states take, the fuel
+/// never grows, and the work (a state stepped over a character) is at most the fuel spent
+/// (`comment_scan`).
+pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Option<usize>, bool))
+    requires
+        start + 2 <= bytes@.len(),
+    ensures
+        match r.0 {
+            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
+            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+        r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
+        *final(fuel) <= *old(fuel),
+{
+    let mut steps: Ghost<nat> = Ghost(0);
+    comment_scan(bytes, start, fuel, &mut steps)
+}
+
+/// [`es_comment_end`] with its work counted in `steps`: one per state stepped over one
+/// character. Each step spends a unit of the fuel, so the steps taken are at most the fuel
+/// spent (#2667): one call never works past the fuel it is given, and a source's calls share
+/// one fuel. A character read is at least one step (a state is always left while the scan
+/// goes on).
+#[expect(
+    clippy::too_many_lines,
+    clippy::vec_init_then_push,
+    reason = "the loop invariants are the proof (#2667); Verus reads `vec![x]` only as clones of `x`"
+)]
+fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<nat>) -> (r: (
+    Option<usize>,
+    bool,
+))
+    requires
+        start + 2 <= bytes@.len(),
+    ensures
+        match r.0 {
+            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
+            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+        r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
+        final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
+{
+    // The fuel spent: one unit per state per character.
+    let ghost mut spent: nat = 0;
+    let mut states: Vec<(u32, u8)> = Vec::new();
+    states.push((1, NORMAL));
+    let mut best: Option<usize> = None;
+    let len = bytes.len();
     let mut pos = start + 2;
-    while !states.is_empty() && pos < bytes.len() {
+    proof {
+        assert(states@[0] == (1u32, NORMAL));
+        assert(readings(states@) =~= seq![(1int, 0u8)]);
+    }
+    while !states.is_empty() && pos < len
+        invariant
+            len == bytes@.len(),
+            start + 2 <= pos <= bytes@.len(),
+            states@.len() <= MAX_STATES,
+            spent + *fuel == *old(fuel),
+            steps@ <= old(steps)@ + spent,
+            states_hold(states@, bytes@, start, pos),
+            best_holds(best, states@, bytes@, start, pos),
+            comment_end(bytes@, start as int) == comment_run(
+                bytes@,
+                pos as int,
+                readings(states@),
+                ends(best),
+            ),
+        decreases bytes@.len() - pos,
+    {
         let c = bytes[pos];
         let Some(left) = fuel.checked_sub(states.len()) else {
-            *fuel = 0;
-            return find_block_end(bytes, start + 2);
-        };
-        *fuel = left;
-        let mut next: Vec<(u32, u8)> = Vec::with_capacity(states.len() + 2);
-        for &(depth, phase) in &states {
-            match phase {
-                NORMAL => {
-                    if c == b'*' {
-                        push((depth, STAR), &mut next);
-                    }
-                    if c == b'/' {
-                        push((depth, SLASH), &mut next);
-                    }
-                    push((depth, NORMAL), &mut next);
-                }
-                STAR if c == b'/' => {
-                    if depth == 1 {
-                        best = Some(pos + 1);
-                        break;
-                    }
-                    push((depth - 1, NORMAL), &mut next);
-                }
-                SLASH if c == b'*' => push((depth + 1, NORMAL), &mut next),
-                _ => {}
+            proof {
+                spent = (spent + *fuel) as nat;
             }
+            *fuel = 0;
+            return (find_block_end(bytes, start + 2), false);
+        };
+        proof {
+            spent = spent + states@.len();
+        }
+        *fuel = left;
+        let ghost before = best;
+        let mut next: Vec<(u32, u8)> = Vec::with_capacity(states.len() + 2);
+        let mut closed = false;
+        let mut k = 0;
+        let ghost base = steps@;
+        proof {
+            assert(readings(next@) =~= Seq::<CommentReading>::empty());
+        }
+        while !closed && k < states.len()
+            invariant
+                0 <= k <= states@.len(),
+                states@.len() <= MAX_STATES,
+                spent + *fuel == *old(fuel),
+                base + states@.len() <= old(steps)@ + spent,
+                // One step per state stepped over this character.
+                steps@ <= base + k + if closed {
+                    1int
+                } else {
+                    0int
+                },
+                closed ==> k < states@.len(),
+                len == bytes@.len(),
+                start + 2 <= pos < bytes@.len(),
+                c == bytes@[pos as int],
+                states_hold(states@, bytes@, start, pos),
+                best_holds(before, states@, bytes@, start, pos),
+                forall|m: int|
+                    0 <= m < next@.len() ==> 1 <= (#[trigger] next@[m]).0 && (next@[m].1 == STAR
+                        ==> c == 42u8),
+                closed ==> best == Some((pos + 1) as usize) && closes_at(bytes@, pos - 1) && pos
+                    >= start + 3,
+                !closed ==> best == before,
+                // The plain reading, once read, goes on in `next`, and a `*/` would close it.
+                !closed && before is None && states@.take(k as int).contains((1u32, NORMAL))
+                    ==> next@.contains((1u32, NORMAL)) && (c == 42u8 ==> next@.contains(
+                    (1u32, STAR),
+                )),
+                !closed ==> !(states@.take(k as int).contains((1u32, STAR)) && c == 47u8),
+                // ANTLR's reading of this character, up to path `k`.
+                !closed ==> comment_step(readings(states@), c, 0, Seq::empty()) == comment_step(
+                    readings(states@),
+                    c,
+                    k as int,
+                    readings(next@),
+                ),
+                closed ==> comment_step(readings(states@), c, 0, Seq::empty()) == (
+                    readings(next@),
+                    true,
+                ),
+            decreases states@.len() - k + if closed {
+                0int
+            } else {
+                1int
+            },
+        {
+            *steps = Ghost(steps@ + 1);
+            let (depth, phase) = states[k];
+            let ghost taken = states@.take(k as int);
+            let ghost was = next@;
+            proof {
+                assert(states@.take(k + 1) =~= taken.push(states@[k as int]));
+                assert(readings(states@)[k as int] == reading(states@[k as int]));
+            }
+            if phase == NORMAL {
+                if c == b'*' {
+                    push((depth, STAR), &mut next);
+                    proof {
+                        lemma_push_reading(was, (depth, STAR));
+                    };
+                }
+                if c == b'/' {
+                    push((depth, SLASH), &mut next);
+                    proof {
+                        lemma_push_reading(was, (depth, SLASH));
+                    };
+                }
+                let ghost half = next@;
+                push((depth, NORMAL), &mut next);
+                proof {
+                    lemma_push_reading(half, (depth, NORMAL));
+                }
+                k += 1;
+            } else if phase == STAR && c == b'/' {
+                if depth == 1 {
+                    best = Some(pos + 1);
+                    closed = true;
+                } else {
+                    push((depth - 1, NORMAL), &mut next);
+                    proof {
+                        lemma_push_reading(was, ((depth - 1) as u32, NORMAL));
+                    }
+                    k += 1;
+                }
+            } else {
+                if phase == SLASH && c == b'*' {
+                    if depth == u32::MAX {
+                        // Deeper than a path can count: the grammar's reading.
+                        return (find_block_end(bytes, start + 2), false);
+                    }
+                    push((depth + 1, NORMAL), &mut next);
+                    proof {
+                        lemma_push_reading(was, ((depth + 1) as u32, NORMAL));
+                    };
+                }
+                k += 1;
+            }
+            proof {
+                if !closed {
+                    assert(states@.take(k as int) =~= taken.push(states@[k - 1]));
+                    lemma_contains_push(taken, states@[k - 1], (1u32, NORMAL));
+                    lemma_contains_push(taken, states@[k - 1], (1u32, STAR));
+                }
+            };
         }
         if next.len() > MAX_STATES {
             // Pathological input: the grammar's reading.
-            return find_block_end(bytes, start + 2);
+            return (find_block_end(bytes, start + 2), false);
+        }
+        proof {
+            if !closed && before is None {
+                assert(states@.take(states@.len() as int) =~= states@);
+                if pos >= start + 3 && bytes@[pos - 1] == 42u8 {
+                    assert(states@.contains((1u32, STAR)));
+                }
+                if pos >= start + 3 {
+                    assert(!closes_at(bytes@, pos - 1));
+                }
+            }
         }
         states = next;
         pos += 1;
     }
-    best
+    (best, true)
+}
+
+/// A path as `comment_step` reads it.
+spec fn reading(state: (u32, u8)) -> CommentReading {
+    (state.0 as int, state.1)
+}
+
+/// The paths as `comment_step` reads them.
+spec fn readings(states: Seq<(u32, u8)>) -> Seq<CommentReading> {
+    states.map_values(|state: (u32, u8)| reading(state))
+}
+
+/// An end as `opentide_spec::comment_end` reads it.
+pub open spec fn ends(end: Option<usize>) -> Option<int> {
+    match end {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// [`push`] is `push_reading` of the paths: a path's reading is the path.
+proof fn lemma_push_reading(next: Seq<(u32, u8)>, state: (u32, u8))
+    ensures
+        readings(if next.contains(state) {
+            next
+        } else {
+            next.push(state)
+        }) == push_reading(readings(next), reading(state)),
+{
+    assert(readings(next.push(state)) =~= readings(next).push(reading(state)));
+    if readings(next).contains(reading(state)) {
+        let w = choose|w: int| 0 <= w < readings(next).len() && readings(next)[w] == reading(state);
+        assert(next[w] == state);
+    }
+    if next.contains(state) {
+        let w = choose|w: int| 0 <= w < next.len() && next[w] == state;
+        assert(readings(next)[w] == reading(state));
+    }
+}
+
+/// Every path is at least one level deep, and one that saw a `*` saw it in
+/// the comment, just before `pos`.
+spec fn states_hold(states: Seq<(u32, u8)>, bytes: Seq<u8>, start: usize, pos: usize) -> bool {
+    forall|k: int|
+        0 <= k < states.len() ==> 1 <= (#[trigger] states[k]).0 && (states[k].1 == STAR ==> pos
+            >= start + 3 && bytes[pos - 1] == 42u8)
+}
+
+/// A recorded end is a `*/` after the opener; with none, the plain reading
+/// is still open: no `*/` yet, and it holds a `*` just seen.
+spec fn best_holds(
+    best: Option<usize>,
+    states: Seq<(u32, u8)>,
+    bytes: Seq<u8>,
+    start: usize,
+    pos: usize,
+) -> bool {
+    match best {
+        Some(e) => start + 4 <= e <= bytes.len() && closes_at(bytes, e - 2),
+        None => {
+            &&& states.contains((1u32, NORMAL))
+            &&& (pos >= start + 3 && bytes[pos - 1] == 42u8) ==> states.contains((1u32, STAR))
+            &&& forall|j: int| start + 2 <= j < pos - 1 ==> !#[trigger] closes_at(bytes, j)
+        },
+    }
+}
+
+/// `s` and `x` hold `y` when `s` does or `x` is `y`.
+proof fn lemma_contains_push<T>(s: Seq<T>, x: T, y: T)
+    ensures
+        s.push(x).contains(y) == (s.contains(y) || x == y),
+{
+    if s.push(x).contains(y) {
+        let w = choose|w: int| 0 <= w < s.push(x).len() && s.push(x)[w] == y;
+        if w < s.len() {
+            assert(s[w] == y);
+        }
+    }
+    if s.contains(y) {
+        let w = choose|w: int| 0 <= w < s.len() && s[w] == y;
+        assert(s.push(x)[w] == y);
+    }
+    if x == y {
+        assert(s.push(x)[s.len() as int] == y);
+    }
 }
 
 /// Adds a state unless an earlier (higher-priority) path already holds it.
-fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>) {
-    if !next.contains(&state) {
-        next.push(state);
+fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>)
+    ensures
+        final(next)@ == if old(next)@.contains(state) {
+            old(next)@
+        } else {
+            old(next)@.push(state)
+        },
+        final(next)@.contains(state),
+        forall|x: (u32, u8)| old(next)@.contains(x) ==> #[trigger] final(next)@.contains(x),
+{
+    let mut i = 0;
+    while i < next.len()
+        invariant
+            0 <= i <= next@.len(),
+            next@ == old(next)@,
+            forall|m: int| 0 <= m < i ==> #[trigger] next@[m] != state,
+        decreases next@.len() - i,
+    {
+        if next[i].0 == state.0 && next[i].1 == state.1 {
+            proof {
+                assert(next@[i as int] == state);
+            }
+            return;
+        }
+        i += 1;
     }
+    proof {
+        assert(!next@.contains(state));
+        assert forall|x: (u32, u8)| next@.contains(x) implies #[trigger] next@.push(state).contains(
+            x,
+        ) by {
+            lemma_contains_push(next@, state, x);
+        }
+        lemma_contains_push(next@, state, state);
+    }
+    next.push(state);
 }
+
+} // verus!
 
 // ---- The lexer -----------------------------------------------------------------------------
 

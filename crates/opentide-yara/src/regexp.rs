@@ -7,6 +7,47 @@
 //! The same pass collects the literal bytes every match must contain, for
 //! the atom quality behind `yara_slow_pattern`.
 
+use vstd::prelude::*;
+
+verus! {
+
+/// The value of hex digit `b`: `None` for any byte but `0`-`9`, `a`-`f` and
+/// `A`-`F`.
+fn hex_digit(b: u8) -> (r: Option<u8>)
+    ensures
+        r == opentide_spec::hex_digit(b),
+{
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The byte a `\x` escape at `pos` (just past the `x`) stands for: the two
+/// bytes there as hex digits, `16·h1 + h2`; `None` unless both are there and
+/// both are hex digits. `u8::from_str_radix` also takes a sign, and read
+/// `\x+F` as 15 (#2592).
+fn hex_escape(src: &[u8], pos: usize) -> (r: Option<u8>)
+    ensures
+        r == (if pos + 2 <= src@.len() {
+            opentide_spec::hex_pair(src@[pos as int], src@[pos + 1])
+        } else {
+            None
+        }),
+{
+    if pos >= src.len() || src.len() - pos < 2 {
+        return None;
+    }
+    match (hex_digit(src[pos]), hex_digit(src[pos + 1])) {
+        (Some(x), Some(y)) => Some(x * 16 + y),
+        _ => None,
+    }
+}
+
+} // verus!
+
 /// libyara's `RE_MAX_RANGE` (`INT16_MAX`).
 const RE_MAX_RANGE: u32 = 32767;
 
@@ -479,14 +520,8 @@ impl Parser<'_> {
                 Item::Other
             }
             b'x' => {
-                // Two hex digits: `from_str_radix` alone takes a sign, and
-                // read `\x+F` as 15 (#2592).
-                let hex = self.src.get(self.pos..self.pos + 2);
-                match hex
-                    .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
-                    .and_then(|h| std::str::from_utf8(h).ok())
-                    .and_then(|h| u8::from_str_radix(h, 16).ok())
-                {
+                // Two hex digits, and nothing else (#2592, proved).
+                match hex_escape(self.src, self.pos) {
                     Some(v) => {
                         self.pos += 2;
                         Item::Byte(v)
