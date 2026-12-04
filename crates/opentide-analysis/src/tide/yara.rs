@@ -61,6 +61,7 @@ impl Builder {
     }
 
     pub(crate) fn push(&mut self, s: &str, map: &[usize], path: &[String], synthetic: bool) {
+        debug_assert_eq!(s.len(), map.len(), "{s:?}");
         self.core = std::mem::take(&mut self.core).push(s, map, path, synthetic);
     }
 }

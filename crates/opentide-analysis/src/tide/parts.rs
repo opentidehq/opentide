@@ -21,6 +21,7 @@
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
+use crate::tide::repair::note_repair;
 use crate::tide::span_map::host_end;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -222,6 +223,10 @@ impl Builder {
             assert(text@ == before + s@);
         }
         let given = map.len();
+        if given != n {
+            // a map of another length than its text: filled up or cut
+            note_repair();
+        }
         let fill = if given > 0 {
             map[given - 1]
         } else if start > 0 {
@@ -557,6 +562,7 @@ mod tests {
     fn the_builder_keeps_the_map_and_the_parts_whole() {
         let a = paths(&["a"]);
         let b = paths(&["b"]);
+        let repairs = crate::tide::repair::thread_repairs();
         let builder = Builder::new()
             .synthetic("rule {\n", 7, &a)
             .push("x = 1", &[10, 11, 12, 13, 14], &b, false)
@@ -567,6 +573,8 @@ mod tests {
             .push("", &[], &a, false)
             .synthetic("}", 40, &a);
         let (text, map, parts) = builder.into_parts();
+        // The short map and the long one: two repairs.
+        assert_eq!(crate::tide::repair::thread_repairs(), repairs + 2);
         assert_eq!(text, "rule {\nx = 1yzw}");
         assert_eq!(map.len(), text.len());
         assert_eq!(&map[7..], [10, 11, 12, 13, 14, 20, 20, 30, 40]);

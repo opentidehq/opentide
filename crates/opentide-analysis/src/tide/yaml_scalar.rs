@@ -779,7 +779,16 @@ mod tests {
     #[test]
     fn scalars_decode_as_yaml_loads_them() {
         for (source, path, expected) in CASES {
+            let repairs = crate::tide::repair::thread_repairs();
             let scalar = value_at(source, path).unwrap_or_else(|| panic!("{source:?}"));
+            // The decoder pushed in source order and inside the scalar: the
+            // buffer moved nothing (a moved position is mended, not failed,
+            // so this is where a decoder's bug shows).
+            assert_eq!(
+                crate::tide::repair::thread_repairs(),
+                repairs,
+                "a repair: {source:?}"
+            );
             assert_eq!(
                 scalar.text().trim_end_matches('\n'),
                 expected.trim_end_matches('\n'),

@@ -24,6 +24,7 @@ mod outline;
 mod parts;
 mod placeholder;
 mod refs;
+mod repair;
 mod span_map;
 mod sysdig;
 #[expect(
@@ -64,6 +65,7 @@ pub use outline::{
 pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
 pub use refs::{ObjectRef, object_refs};
+pub use repair::repairs;
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
 pub use yaml_path::{
     YamlCursor, document_schema_id, key_span, key_span_in, uuid_span, yaml_cursor,

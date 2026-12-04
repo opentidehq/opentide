@@ -33,6 +33,8 @@
 
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
+
+use crate::tide::repair::note_repair;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
@@ -316,6 +318,10 @@ fn extend_map(map: Vec<usize>, start: usize, end: usize, at_in: usize, n: usize,
     }
     let at0 = clamp_pos(at_in);
     let at = if at0 < floor { floor } else { at0 };
+    if at != at_in {
+        // out of order, or past the largest position: moved
+        note_repair();
+    }
     let mut end = end;
     map.reserve(n);
     let mut k: usize = 0;
@@ -340,6 +346,10 @@ fn extend_map(map: Vec<usize>, start: usize, end: usize, at_in: usize, n: usize,
         decreases n - k,
     {
         let step = if k < cap { k } else { cap };
+        if step > MAX_POS - at {
+            // past the largest position: kept at it
+            note_repair();
+        }
         let v = plus(at, step);
         map.push(v);
         if end <= v {
@@ -445,6 +455,9 @@ impl ScalarBuf {
             r.text_len() == 0,
             r.span_view().start == clamp_spec(start),
     {
+        if start > MAX_POS {
+            note_repair();
+        }
         let start = clamp_pos(start);
         let r = Self {
             text: String::new(),
@@ -597,6 +610,10 @@ impl ScalarBuf {
         // Where the escape may start: not before the one before it ends.
         let seen = escapes.len();
         let esc_floor = if seen == 0 { start } else { escapes[seen - 1].end };
+        if at < esc_floor {
+            // an escape that would overlap the one before it: moved after it
+            note_repair();
+        }
         let at = if at < esc_floor { esc_floor } else { at };
         let at = clamp_pos(at);
         let old_len = map.len();
@@ -604,6 +621,9 @@ impl ScalarBuf {
         let (map, end) = extend_map(map, start, end, at, n, cap);
         // The escape starts where its first byte mapped.
         let from = if n > 0 { map[old_len] } else { at };
+        if len > MAX_POS - from {
+            note_repair();
+        }
         let to = plus(from, len);
         let mut escapes = escapes;
         let ghost old_escapes = escapes@;
@@ -713,6 +733,9 @@ impl ScalarBuf {
     {
         proof {
             use_type_invariant(&self);
+        }
+        if end > MAX_POS {
+            note_repair();
         }
         let to = clamp_pos(end);
         let text = self.text;
@@ -1058,9 +1081,10 @@ mod tests {
     }
 
     /// A decoder's pushes are in source order, so nothing is moved: the map is
-    /// the positions given.
+    /// the positions given, and no repair is counted.
     #[test]
     fn in_order_pushes_map_where_they_say() {
+        let repairs = crate::tide::repair::thread_repairs();
         let buf = ScalarBuf::new(10)
             .push('a', 10)
             .push_str("bc", 11)
@@ -1075,6 +1099,24 @@ mod tests {
         assert_eq!(escape_end(buf.escapes(), 12), 13);
         assert_eq!(escape_end(buf.escapes(), 19), 20);
         assert_eq!(escape_end(&[], usize::MAX), usize::MAX);
+        assert_eq!(crate::tide::repair::thread_repairs(), repairs);
+    }
+
+    /// A position out of order is moved, and the move is counted: what the
+    /// decoder tests and the fuzz targets hold at zero.
+    #[test]
+    fn a_moved_position_is_a_repair() {
+        let count = crate::tide::repair::thread_repairs;
+        let before = count();
+        let buf = ScalarBuf::new(10).push('a', 12).push('b', 11);
+        assert_eq!(buf.map(), [12, 12]);
+        assert_eq!(count(), before + 1);
+        let buf = buf.push_escape('c', 14, 4).push_escape('d', 15, 2);
+        assert_eq!(
+            buf.escapes(),
+            [ByteSpan::new(14, 18), ByteSpan::new(18, 20)]
+        );
+        assert_eq!(count(), before + 2);
     }
 
     /// `escape_end` is `partition_point`'s answer, which it replaces, on
