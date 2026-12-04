@@ -41,4 +41,7 @@ verified = [
   # `edit`: `didChange`'s buffer is the editor's text; `fixes`: fix all's edits
   # are a diagnostic's own, sorted and disjoint.
   "opentide-lsp",
+  # `mask`: known secrets and whole-word identifiers masked out of text (every
+  # covered byte, overlaps included; no secret left; whole words only).
+  "opentide-core",
 ]

@@ -58,3 +58,7 @@ shlex = { workspace = true, optional = true }
 # saphyr-parser's events with their spans and saphyr's core-schema scalars.
 saphyr.workspace = true
 saphyr-parser.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true
