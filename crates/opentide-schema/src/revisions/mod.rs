@@ -22,6 +22,10 @@ mod id;
 #[cfg(test)]
 mod tests;
 
+use vstd::prelude::*;
+
+use crate::vocab::Version;
+
 pub use dispatch::{Read, Rejection, Selection, TideObject, read, select};
 pub use id::{SchemaId, SchemaIdError};
 
@@ -154,11 +158,63 @@ pub fn revisions_of(family: &str) -> Vec<&'static Revision> {
     revisions
 }
 
+verus! {
+
+/// The index of the greatest of `versions`, the last one if several are
+/// equal (as a stable sort and a `pop` choose), `None` for none.
+///
+/// Proved: it is in range, nothing is greater, and nothing after it is equal.
+pub fn newest_index(versions: &[Version]) -> (r: Option<usize>)
+    ensures
+        (versions@.len() == 0) == (r is None),
+        r matches Some(i) ==> {
+            &&& i < versions@.len()
+            &&& forall|j: int| 0 <= j < versions@.len() ==> #[trigger] versions@[j].key()
+                <= versions@[i as int].key()
+            &&& forall|j: int| i < j < versions@.len() ==> #[trigger] versions@[j].key()
+                < versions@[i as int].key()
+        },
+{
+    if versions.is_empty() {
+        return None;
+    }
+    let mut best = 0;
+    let mut i = 1;
+    while i < versions.len()
+        invariant
+            0 < versions@.len(),
+            1 <= i <= versions@.len(),
+            best < i,
+            forall|j: int| 0 <= j < i ==> #[trigger] versions@[j].key() <= versions@[best as int].key(),
+            forall|j: int| best < j < i ==> #[trigger] versions@[j].key() < versions@[best as int].key(),
+        decreases versions.len() - i,
+    {
+        if versions[best] <= versions[i] {
+            best = i;
+        }
+        i += 1;
+    }
+    Some(best)
+}
+
+} // verus!
+
 /// A family's newest revision (`schema_registry.latest_identifier`): what
 /// `new` and the templates write, and what an unknown revision of the family
-/// is checked against.
+/// is checked against: the one of the greatest version, [`newest_index`]
+/// (proved).
 pub fn newest(family: &str) -> Option<&'static Revision> {
-    revisions_of(family).pop()
+    let family = family.trim().to_lowercase();
+    let mut of_family: Vec<&'static Revision> = Vec::new();
+    let mut versions: Vec<Version> = Vec::new();
+    for revision in REVISIONS {
+        let id = revision.id();
+        if id.family() == family {
+            of_family.push(revision);
+            versions.push(Version::new(id.major(), id.minor()));
+        }
+    }
+    newest_index(&versions).and_then(|index| of_family.get(index).copied())
 }
 
 /// The families, each once, sorted.
