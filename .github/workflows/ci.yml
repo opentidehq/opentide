@@ -156,7 +156,6 @@ jobs:
       wiring: ${{ steps.plan.outputs.wiring }}
       throughput: ${{ steps.plan.outputs.throughput }}
       verify: ${{ steps.plan.outputs.verify }}
-      verify_packages: ${{ steps.plan.outputs.verify_packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1773,19 +1772,13 @@ jobs:
   # pins, installed as Verus documents it (the release's prebuilt zip,
   # checked against the pinned SHA-256: scripts/verus-install.sh) and kept by
   # actions/cache under the pin. It runs when a verified crate (or a
-  # workspace crate one depends on), the pin or the command changes. A pull
-  # request proves only the verified crates its change reaches
-  # (`verify_packages`, scripts/ci/changes.py): each takes two to four
-  # minutes, and all of them near half an hour. A change to the pin or
-  # the command, and a push, prove every one; the pin check runs every time.
+  # workspace crate one depends on), the pin or the command changes.
   verify:
     name: Proofs (Verus)
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    # Every crate from a cold target took 29.5 minutes on 4 cores (#2631):
-    # a push, which proves all of them, needs the room.
-    timeout-minutes: 50
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -1821,10 +1814,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
       - name: cargo xtask verify
-        env:
-          PACKAGES: ${{ needs.changes.outputs.verify_packages }}
-        # PACKAGES is `-p` words from changes.py, split on purpose.
-        run: cargo xtask verify $PACKAGES
+        run: cargo xtask verify
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
