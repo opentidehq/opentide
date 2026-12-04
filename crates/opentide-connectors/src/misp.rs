@@ -7,7 +7,7 @@
 //! recorded, never echoed, a fixed reason for every failure
 //! ([`MispCallError`]).
 
-use crate::path::seg;
+use opentide_compile::path::seg;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;

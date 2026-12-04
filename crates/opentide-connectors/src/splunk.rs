@@ -25,9 +25,9 @@ use crate::connector::{
     probe_verdict,
 };
 use crate::error::ConnectorError;
-use crate::path::seg;
 use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::{HttpSettings, TenantLabel};
+use opentide_compile::path::seg;
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.

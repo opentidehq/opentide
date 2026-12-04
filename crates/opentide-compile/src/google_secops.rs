@@ -391,10 +391,7 @@ pub fn scope_id(scope: &str) -> &str {
 
 /// A rule id as a path segment under `rules/`.
 pub fn rule_path(rule_id: &str) -> String {
-    format!(
-        "rules/{}",
-        percent_encoding::utf8_percent_encode(rule_id, crate::deploy::PATH_SEGMENT)
-    )
+    format!("rules/{}", crate::path::seg(rule_id))
 }
 
 /// One request: method, path from the API root (`/v1/<instance>…`), query

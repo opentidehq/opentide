@@ -16,9 +16,9 @@
 //! with its block's macros and lists expanded into the condition, as Falco's
 //! loader expands them.
 
-use crate::path::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_compile::path::seg;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 

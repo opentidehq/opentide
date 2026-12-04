@@ -1,5 +1,5 @@
 //! The one encoder of a name or an id written into a request's path (#2662):
-//! [`seg`], used by every connector.
+//! [`seg`], used by every connector and by the paths a dry run writes.
 //!
 //! Proved with Verus (`.agents/skills/verus/SKILL.md`), against a model of
 //! how a URL's path is read (`segments`: the path ends at a `?` or a `#` and
@@ -699,14 +699,31 @@ pub fn seg(text: &str) -> Segment {
 
 #[cfg(test)]
 mod tests {
-    use opentide_compile::deploy::PATH_SEGMENT;
     use percent_encoding::{percent_decode_str, utf8_percent_encode};
 
     use super::*;
-    use crate::transport::{Method, RequestBuilder};
+
+    /// The WHATWG URL path-segment percent-encode set, the one
+    /// `url::Url::path_segments_mut().push` applies: controls, space,
+    /// `"#<>?`{}`, `/`, `\` and `%` escaped, every other ASCII character kept.
+    /// The oracle [`seg`] is held to; `\` separates segments of an `http(s)`
+    /// path as `/` does (#2602).
+    const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'#')
+        .add(b'<')
+        .add(b'>')
+        .add(b'?')
+        .add(b'`')
+        .add(b'{')
+        .add(b'}')
+        .add(b'/')
+        .add(b'\\')
+        .add(b'%');
 
     /// Texts built from every byte the encoder treats differently, in order.
-    fn texts() -> Vec<String> {
+    pub(crate) fn texts() -> Vec<String> {
         const PIECES: [&str; 22] = [
             "a", "Z", "0", ".", "..", "/", "\\", "?", "#", "%", "%2e", "%2E", " ", "\"", "<", "{",
             "`", "é", "日", "😀", "\u{7f}", "\n",
@@ -726,8 +743,8 @@ mod tests {
         texts
     }
 
-    /// The segment is the one `PATH_SEGMENT` percent-encodes (the set `opentide-compile`
-    /// keeps for the paths it builds), but for `.` and `..`.
+    /// The segment is the one `PATH_SEGMENT` percent-encodes, but for `.`
+    /// and `..`.
     #[test]
     fn the_proved_encoder_writes_what_path_segment_writes() {
         for text in texts() {
@@ -740,11 +757,9 @@ mod tests {
         }
     }
 
-    /// The model of the proof against the `url` crate: a segment appended
-    /// to a path is one more segment of it, and decodes to the text; a dot
-    /// is the segment a URL cannot hold, which the transport refuses.
+    /// A segment holds no separator and decodes to the text.
     #[test]
-    fn a_segment_is_one_more_segment_of_the_url_the_request_goes_to() {
+    fn a_segment_holds_no_separator_and_decodes_to_the_text() {
         for text in texts() {
             let written = seg(&text).to_string();
             assert!(!written.contains(['/', '\\', '?', '#']), "{text:?}");
@@ -753,20 +768,6 @@ mod tests {
                 text,
                 "{text:?}"
             );
-            let url = format!("https://tenant.invalid/api/v1/{written}");
-            let built = RequestBuilder::new(Method::GET, &url).build();
-            if text == "." || text == ".." {
-                assert!(built.is_err(), "{text:?}");
-                continue;
-            }
-            let parsed = url::Url::parse(&url).unwrap();
-            let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
-            assert_eq!(segments, ["api", "v1", written.as_str()], "{text:?}");
-            assert!(
-                parsed.query().is_none() && parsed.fragment().is_none(),
-                "{text:?}"
-            );
-            assert!(built.is_ok(), "{text:?}");
         }
     }
 }

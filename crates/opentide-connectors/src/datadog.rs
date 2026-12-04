@@ -38,7 +38,7 @@
 //!
 //! The bodies are `opentide-compile`'s (`datadog::compile_rule`).
 
-use crate::path::seg;
+use opentide_compile::path::seg;
 use std::sync::Arc;
 use std::time::Duration;
 

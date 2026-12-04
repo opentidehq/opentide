@@ -921,6 +921,46 @@ impl Transport for ReqwestTransport {
 mod tests {
     use super::*;
 
+    /// The model of `opentide_compile::path`'s proof against the `url`
+    /// crate: a segment appended to a path is one more segment of it; a dot
+    /// is the segment a URL cannot hold, which the transport refuses.
+    #[test]
+    fn a_segment_is_one_more_segment_of_the_url_the_request_goes_to() {
+        use opentide_compile::path::seg;
+        const PIECES: [&str; 22] = [
+            "a", "Z", "0", ".", "..", "/", "\\", "?", "#", "%", "%2e", "%2E", " ", "\"", "<", "{",
+            "`", "é", "日", "😀", "\u{7f}", "\n",
+        ];
+        let mut seed: u64 = 0x2662;
+        let mut next = move |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).unwrap() % bound
+        };
+        let mut texts: Vec<String> = PIECES.iter().map(|piece| (*piece).to_owned()).collect();
+        for _ in 0..20_000 {
+            texts.push((0..next(8)).map(|_| PIECES[next(PIECES.len())]).collect());
+        }
+        for text in texts {
+            let written = seg(&text).to_string();
+            let url = format!("https://tenant.invalid/api/v1/{written}");
+            let built = RequestBuilder::new(Method::GET, &url).build();
+            if text == "." || text == ".." {
+                assert!(built.is_err(), "{text:?}");
+                continue;
+            }
+            let parsed = url::Url::parse(&url).unwrap();
+            let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
+            assert_eq!(segments, ["api", "v1", written.as_str()], "{text:?}");
+            assert!(
+                parsed.query().is_none() && parsed.fragment().is_none(),
+                "{text:?}"
+            );
+            assert!(built.is_ok(), "{text:?}");
+        }
+    }
+
     /// A server on a free local port that answers each connection with
     /// what *answer* writes on the open socket, after reading the request.
     #[cfg(not(target_os = "wasi"))]

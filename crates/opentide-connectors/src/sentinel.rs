@@ -12,8 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::path::seg;
 use opentide_compile::json::{Json, Object};
+use opentide_compile::path::seg;
 use serde::Deserialize;
 
 use crate::answer::Answer;

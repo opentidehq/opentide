@@ -10,7 +10,7 @@
 //! too) is an [`SdkError`] whose text names the status, the method and the
 //! URI, then the body's text.
 
-use crate::path::seg;
+use opentide_compile::path::seg;
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;

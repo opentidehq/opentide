@@ -891,7 +891,7 @@ fn segment(value: &str) -> String {
     if deploy::is_tenant_value(value) {
         return value.to_owned();
     }
-    percent_encoding::utf8_percent_encode(value, deploy::PATH_SEGMENT).to_string()
+    crate::path::seg(value).to_string()
 }
 
 /// The URL of `tenant`'s saved searches, as a deploy sends to it:

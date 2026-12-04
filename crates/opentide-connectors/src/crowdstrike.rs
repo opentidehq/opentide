@@ -20,9 +20,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::path::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_compile::path::seg;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;

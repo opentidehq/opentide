@@ -17,10 +17,10 @@
 //! The tenant's `index` (a list) is not a [`crate::Tenant`] setup value:
 //! the calls that fall back on it take it as an argument.
 
-use crate::path::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
+use opentide_compile::path::seg;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 

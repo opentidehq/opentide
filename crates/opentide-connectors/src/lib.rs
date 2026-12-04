@@ -51,7 +51,6 @@ pub mod microsoft_defender;
 pub mod misp;
 pub mod pace;
 pub mod paging;
-pub mod path;
 pub mod plugin;
 pub mod progress;
 pub mod proxy;

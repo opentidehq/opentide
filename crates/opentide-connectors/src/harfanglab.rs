@@ -26,9 +26,9 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
-use crate::path::seg;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
+use opentide_compile::path::seg;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
