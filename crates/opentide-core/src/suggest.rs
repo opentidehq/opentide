@@ -682,19 +682,23 @@ pub open spec fn left_over(counts: Seq<usize>, m: Multiset<char>, n: Multiset<ch
         )
 }
 
-/// How often each ASCII character is in `a`, by code.
-fn letters(a: &str) -> (counts: [usize; 128])
+/// `counts` with each ASCII character of `a` counted once more: a count
+/// past `u32::MAX` included, as a count is as wide as a spelling's length.
+fn add_letters(counts: &mut [usize; 128], a: &str)
     requires
         a.is_ascii(),
+        forall|k: int| 0 <= k < 128 ==> old(counts)@[k] + a@.len() <= usize::MAX,
     ensures
-        counted(counts@, a@.to_multiset()),
+        forall|c: char|
+            c <= '\u{7f}' ==> final(counts)@[c as int] == old(counts)@[c as int] + #[trigger] a@.to_multiset().count(
+                c,
+            ),
 {
+    let ghost start = counts@;
     let bytes = a.as_bytes();
     proof {
         vstd::string::is_ascii_spec_bytes(a);
     }
-    let mut counts = [0usize; 128];
-    assert(counts@ =~= Seq::new(128, |k: int| 0usize));
     let mut at = 0;
     proof {
         lemma_none_counted(a@);
@@ -704,7 +708,12 @@ fn letters(a: &str) -> (counts: [usize; 128])
             at <= bytes@.len() == a@.len(),
             bytes@ == Seq::new(a@.len(), |k: int| a@[k] as u8),
             vstd::utf8::is_ascii_chars(a@),
-            counted(counts@, a@.take(at as int).to_multiset()),
+            forall|k: int| 0 <= k < 128 ==> start[k] + a@.len() <= usize::MAX,
+            counts@.len() == 128,
+            forall|c: char|
+                c <= '\u{7f}' ==> counts@[c as int] == start[c as int] + #[trigger] a@.take(
+                    at as int,
+                ).to_multiset().count(c),
         decreases bytes.len() - at,
     {
         let slot = usize::from(bytes[at]);
@@ -716,6 +725,7 @@ fn letters(a: &str) -> (counts: [usize; 128])
             assert(a@.take(at + 1) =~= a@.take(at as int).push(c));
             assert(slot == c as int);
             lemma_count_le(a@.take(at as int), c);
+            assert(counts@[c as int] == start[c as int] + a@.take(at as int).to_multiset().count(c));
         }
         counts[slot] += 1;
         at += 1;
@@ -727,7 +737,6 @@ fn letters(a: &str) -> (counts: [usize; 128])
         };
     }
     assert(a@.take(at as int) =~= a@);
-    counts
 }
 
 /// The characters `a` has that `b` lacks, or the reverse, whichever is more,
@@ -759,7 +768,11 @@ pub fn bag_distance(a: &str, b: &str) -> (r: Option<usize>)
         assert(bytes_b@.len() == b@.len());
     }
     let ghost (am, bs) = (a@.to_multiset(), b@);
-    let mut counts = letters(a);
+    let len_a = bytes_a.len();
+    let mut counts = [0usize; 128];
+    assert(counts@ =~= Seq::new(128, |k: int| 0usize));
+    add_letters(&mut counts, a);
+    assert(counted(counts@, am));
     let mut shared = 0usize;
     let mut at = 0;
     proof {
@@ -821,7 +834,7 @@ pub fn bag_distance(a: &str, b: &str) -> (r: Option<usize>)
         lemma_shared_bounded(am, bs.to_multiset());
         vstd::seq_lib::to_multiset_len(bs);
     }
-    let longer = if bytes_a.len() >= bytes_b.len() { bytes_a.len() } else { bytes_b.len() };
+    let longer = if len_a >= bytes_b.len() { len_a } else { bytes_b.len() };
     Some(longer - shared)
 }
 
@@ -1502,16 +1515,19 @@ mod tests {
         assert_eq!(fold("Straße-Nord"), "straßenord");
     }
 
-    /// More than `u32::MAX` copies of one byte: their count overflowed a
-    /// `u32` (#2609), a panic in a debug build and, in a release one, a bag
-    /// distance too large, which could cut a candidate the edit distance
-    /// keeps. Ignored by default: the spelling takes 4 GiB.
+    /// A count past `u32::MAX`: as `u32` counts, one more copy of a byte
+    /// counted `u32::MAX` times overflowed (#2609), a panic in a debug build
+    /// and, in a release one, a bag distance too large, which could cut a
+    /// candidate the edit distance keeps.
     #[test]
-    #[ignore = "allocates 4 GiB"]
     fn a_count_past_u32_max_does_not_overflow() {
-        let long = "a".repeat(usize::try_from(u32::MAX).unwrap().saturating_add(1));
-        assert_eq!(bag_distance(&long, ""), Some(long.len()));
-        assert_eq!(bag_distance(&long, "b"), Some(long.len()));
+        let full = usize::try_from(u32::MAX).unwrap();
+        let mut counts = [0usize; 128];
+        counts[usize::from(b'a')] = full;
+        add_letters(&mut counts, "aab");
+        assert_eq!(counts[usize::from(b'a')], full + 2);
+        assert_eq!(counts[usize::from(b'b')], 1);
+        assert_eq!(counts[usize::from(b'c')], 0);
     }
 
     /// The bag distance as first written: the 128 counts summed each way.
