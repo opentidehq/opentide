@@ -649,6 +649,40 @@ fn merge_entries<'n>(
     }
 }
 
+/// The groups of a keyed merge: [`group_keys`]' groups of `names` (the first
+/// `base_len` each its own) and [`chain_groups`]' chains, the plan
+/// `fold::lemma_plan_is_the_fold` proves is the documented pairwise merge.
+pub(crate) struct Plan {
+    /// How many groups (keys) there are.
+    pub(crate) count: usize,
+    /// The entry that opens each group, in first-appearance order.
+    pub(crate) lead: Vec<usize>,
+    /// Each entry's next entry in its group, [`SKIP`] after its last.
+    pub(crate) next: Vec<usize>,
+}
+
+impl Plan {
+    /// The plan of `names` (`None` for an entry left out after the base).
+    pub(crate) fn new(names: &[Option<&[u8]>], base_len: usize) -> Self {
+        let total = names.len();
+        let (mut group_of, mut lead) = (vec![SKIP; total], vec![SKIP; total]);
+        let (mut next, mut last) = (vec![SKIP; total], vec![SKIP; total]);
+        let count = group_keys(names, base_len, &mut group_of, &mut lead);
+        chain_groups(&group_of, count, &mut next, &mut last);
+        lead.truncate(count);
+        Plan { count, lead, next }
+    }
+
+    /// The entries of group `group`, in order: its chain from the entry that
+    /// opens it (`fold::lemma_chain_is_the_values`).
+    pub(crate) fn members(&self, group: usize) -> impl Iterator<Item = usize> + '_ {
+        let first = self.lead.get(group).copied().unwrap_or(SKIP);
+        std::iter::successors((first != SKIP).then_some(first), |&at| {
+            self.next.get(at).copied().filter(|&after| after != SKIP)
+        })
+    }
+}
+
 /// The value of `key` in a table node, if it is one.
 pub fn get<'n>(node: Node<'n>, key: &str) -> Option<Node<'n>> {
     node.get(key)

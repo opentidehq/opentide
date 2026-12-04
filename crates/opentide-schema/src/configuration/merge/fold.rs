@@ -20,7 +20,11 @@
 //!   entries the plan takes;
 //! - `lemma_chain_is_the_values`: following `chain_groups`' `next` from
 //!   the entry that opens a group visits that group's entries in order, so
-//!   the values `merge_entries` gathers for a key are the plan's.
+//!   the values `merge_entries` gathers for a key are the plan's;
+//! - `lemma_replace_is_the_last`: when a value replaces the one before it,
+//!   a key's values merge to the last: `sharing.toml`'s merge (`merge_named`,
+//!   through `merge::Plan`: blocks by name, a block's keys), a later layer's
+//!   key replacing the earlier one in its place.
 //!
 //! Not proved here: that `merge_entries`, `merge_values` and `merge_layers`
 //! (plain code: they read `Node` and drive `Builder`) do what the plan says,
@@ -777,6 +781,20 @@ pub(crate) proof fn lemma_chain_is_the_values<V>(
     }
     lemma_members_skip(group_of, g, 0, l, n);
     lemma_vals_members(all, group_of, g, all.len());
+}
+
+/// When a value replaces the one before it (`sharing.toml`'s blocks: a
+/// later layer's key wins), a key's values merge to the last of them.
+pub(crate) proof fn lemma_replace_is_the_last<V>(vs: Seq<V>, m: spec_fn(V, V) -> V)
+    requires
+        vs.len() >= 1,
+        forall|a: V, b: V| #[trigger] m(a, b) == b,
+    ensures
+        fold_values(vs, m) == vs.last(),
+{
+    if vs.len() > 1 {
+        assert(m(fold_values(vs.drop_last(), m), vs.last()) == vs.last());
+    }
 }
 
 } // verus!
