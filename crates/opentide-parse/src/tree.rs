@@ -377,9 +377,9 @@ impl<'s> Replay<'s> {
             return false;
         }
         flush_trivia(&mut self.builder, input, &mut self.next);
-        if self.next < input.len() {
-            self.builder.token(kind, input.text_at(self.next));
-            self.last_end = input.end_at(self.next);
+        if let Some((text, end)) = input.token_at(self.next) {
+            self.builder.token(kind, text);
+            self.last_end = end;
             self.next += 1;
         }
         true
@@ -439,9 +439,7 @@ fn replay(
                 1
             },
     {
-        let mut event = Event::Tombstone;
-        std::mem::swap(&mut events[i], &mut event);
-        match event {
+        match take(events.as_mut_slice(), i) {
             Event::Start { kind, forward_parent } => {
                 collect_parents(events.as_mut_slice(), i, kind, forward_parent, &mut parents);
                 // Outermost first.
@@ -531,8 +529,7 @@ fn collect_parents(
             at = to;
             if at < events.len() {
                 let ghost before = events@;
-                let mut event = Event::Tombstone;
-                std::mem::swap(&mut events[at], &mut event);
+                let event = take(events, at);
                 proof {
                     lemma_starts_update(before, at as int, Event::Tombstone);
                 }
@@ -556,8 +553,8 @@ fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usi
         *old(next) <= *final(next) <= lexeme_count(*input),
         token_texts(final(builder).ops()) == lexeme_texts(*input, *final(next) as nat),
 {
-    let count = input.len();
-    while *next < count && input.trivia_at(*next)
+    let ghost count = lexeme_count(*input);
+    while let Some((kind, text)) = input.trivia(*next)
         invariant
             count == lexeme_count(*input),
             builder.wf(),
@@ -565,7 +562,7 @@ fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usi
             token_texts(builder.ops()) == lexeme_texts(*input, *next as nat),
         decreases count - *next,
     {
-        builder.token(input.kind_at(*next), input.text_at(*next));
+        builder.token(kind, text);
         *next += 1;
     }
 }
@@ -644,6 +641,20 @@ fn fallback(input: &Input<'_>) -> (r: GreenNode)
         Some(green) => green,
         None => empty_node(input.error_kind()),
     }
+}
+
+/// Event `i`, a tombstone left in its place: `std::mem::replace`, which
+/// vstd does not specify (`mem::swap` with a local copies the event three
+/// times). Trusted: docs/internal/proofs.md.
+#[verifier::external_body]
+fn take(events: &mut [Event], i: usize) -> (r: Event)
+    requires
+        i < old(events)@.len(),
+    ensures
+        r == old(events)@[i as int],
+        final(events)@ == old(events)@.update(i as int, Event::Tombstone),
+{
+    std::mem::replace(&mut events[i], Event::Tombstone)
 }
 
 /// Offset 0: where the first token starts.

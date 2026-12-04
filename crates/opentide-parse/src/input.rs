@@ -179,16 +179,26 @@ impl<'s> Input<'s> {
         self.lexemes.get(i).map_or(self.grammar.error, |l| l.kind)
     }
 
-    /// Whether lexeme `i` is trivia (`false` past the last).
+    /// Lexeme `i`'s kind and text, when it is trivia (`None` past the last).
     #[verifier::external_body]
-    pub(crate) fn trivia_at(&self, i: usize) -> bool {
-        self.lexemes.get(i).is_some_and(|l| self.grammar.trivia.contains(l.kind))
+    pub(crate) fn trivia(&self, i: usize) -> (r: Option<(SyntaxKind, &'s str)>)
+        ensures
+            r is Some ==> i < lexeme_count(*self) && r->Some_0.1@ == lexeme_text(*self, i as int),
+            lexeme_count(*self) <= usize::MAX,
+    {
+        let l = self.lexemes.get(i)?;
+        self.grammar.trivia.contains(l.kind).then(|| (l.kind, self.text(l)))
     }
 
-    /// Where lexeme `i` ends (0 past the last).
+    /// Lexeme `i`'s text and where it ends, when there is one.
     #[verifier::external_body]
-    pub(crate) fn end_at(&self, i: usize) -> TextSize {
-        self.lexemes.get(i).map_or(TextSize::from(0), |l| l.range.end())
+    pub(crate) fn token_at(&self, i: usize) -> (r: Option<(&'s str, TextSize)>)
+        ensures
+            (r is Some) == (i < lexeme_count(*self)),
+            r is Some ==> r->Some_0.0@ == lexeme_text(*self, i as int),
+            lexeme_count(*self) <= usize::MAX,
+    {
+        self.lexemes.get(i).map(|l| (self.text(l), l.range.end()))
     }
 
     /// The kind of the node that wraps unexpected tokens.

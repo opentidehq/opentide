@@ -40,6 +40,7 @@
 //! and the hash table are trusted at the edge (docs/internal/proofs.md).
 
 use rowan::{GreenNode, GreenToken, NodeOrToken, SyntaxKind};
+use std::collections::hash_map::Entry;
 use vstd::prelude::*;
 
 verus! {
@@ -107,26 +108,6 @@ fn new_token(kind: SyntaxKind, text: &str) -> (r: GreenToken)
         token_view(r) == (Green::Token { kind: kind.0, text: text@ }),
 {
     GreenToken::new(kind, text)
-}
-
-/// A clone of `t`: the same token (rowan's clone shares it). Trusted, as
-/// [`new_token`].
-#[verifier::external_body]
-fn clone_token(t: &GreenToken) -> (r: GreenToken)
-    ensures
-        token_view(r) == token_view(*t),
-{
-    t.clone()
-}
-
-/// A clone of `n`: the same node (rowan's clone shares it). Trusted, as
-/// [`new_token`].
-#[verifier::external_body]
-fn clone_node(n: &GreenNode) -> (r: GreenNode)
-    ensures
-        node_view(r) == node_view(*n),
-{
-    n.clone()
 }
 
 /// One call a builder takes: what [`build`](crate::build) feeds it.
@@ -381,7 +362,7 @@ type TokenKey<'a> = (SyntaxKind, &'a str);
 type NodeKey = (SyntaxKind, usize, [u32; MAX_INTERNED_CHILDREN]);
 
 /// A hash table with foldhash's per-map seed (ADR 0014 §5b): a map, as
-/// [`Table::get`] and [`Table::insert`] state. Trusted
+/// [`intern_token`] and [`intern_node`] state. Trusted
 /// (docs/internal/proofs.md): `std::collections::HashMap` stores and finds
 /// keys by `Eq`, which is structural for these keys.
 #[verifier::external_body]
@@ -425,32 +406,97 @@ impl<K: std::hash::Hash + Eq, V> Table<K, V> {
     {
         self.map.len()
     }
+}
 
-    /// The value at `key`.
-    #[verifier::external_body]
-    fn get(&self, key: &K) -> (r: Option<&V>)
-        ensures
-            match r {
-                Some(v) => self@.contains_key(*key) && *v == self@[*key],
-                None => !self@.contains_key(*key),
-            },
-    {
-        self.map.get(key)
-    }
-
-    /// Stores `value` at `key`.
-    #[verifier::external_body]
-    fn insert(&mut self, key: K, value: V)
-        ensures
-            final(self)@ == old(self)@.insert(key, value),
-    {
-        self.map.insert(key, value);
+/// The token interned under `kind` and `text`, and its id: the one the
+/// table holds, or else a new token, stored under `id`. One lookup, with the
+/// key hashed once (the entry API).
+#[verifier::external_body]
+fn intern_token<'a>(
+    tokens: &mut Table<TokenKey<'a>, (GreenToken, u32)>,
+    kind: SyntaxKind,
+    text: &'a str,
+    id: u32,
+) -> (r: (GreenToken, u32, bool))
+    ensures
+        old(tokens)@.contains_key((kind, text)) ==> {
+            &&& !r.2
+            &&& final(tokens)@ == old(tokens)@
+            &&& token_view(r.0) == token_view(old(tokens)@[(kind, text)].0)
+            &&& r.1 == old(tokens)@[(kind, text)].1
+        },
+        !old(tokens)@.contains_key((kind, text)) ==> {
+            &&& r.2
+            &&& r.1 == id
+            &&& token_view(r.0) == (Green::Token { kind: kind.0, text: text@ })
+            &&& final(tokens)@ == old(tokens)@.insert((kind, text), final(tokens)@[(kind, text)])
+            &&& final(tokens)@[(kind, text)].1 == id
+            &&& token_view(final(tokens)@[(kind, text)].0) == token_view(r.0)
+        },
+{
+    match tokens.map.entry((kind, text)) {
+        Entry::Occupied(entry) => {
+            let (token, id) = entry.get();
+            (token.clone(), *id, false)
+        },
+        Entry::Vacant(entry) => {
+            let token = GreenToken::new(kind, text);
+            entry.insert((token.clone(), id));
+            (token, id, true)
+        },
     }
 }
 
-/// rowan's `GreenNode::new` of `kind` over the children from `first` on,
-/// which it takes out of `children`. Trusted (docs/internal/proofs.md):
-/// rowan's node holds the children it is given, in order.
+/// The node interned under `key`, and its id: the one the table holds (the
+/// children from `first` are dropped), or else a new node of `kind` made of
+/// them, stored under `id`. One lookup, with the key hashed once.
+#[verifier::external_body]
+fn intern_node(
+    nodes: &mut Table<NodeKey, (GreenNode, u32)>,
+    key: NodeKey,
+    kind: SyntaxKind,
+    children: &mut Vec<Child>,
+    first: usize,
+    id: u32,
+) -> (r: (GreenNode, u32, bool))
+    requires
+        first <= old(children).len(),
+    ensures
+        final(children)@ == old(children)@.take(first as int),
+        old(nodes)@.contains_key(key) ==> {
+            &&& !r.2
+            &&& final(nodes)@ == old(nodes)@
+            &&& node_view(r.0) == node_view(old(nodes)@[key].0)
+            &&& r.1 == old(nodes)@[key].1
+        },
+        !old(nodes)@.contains_key(key) ==> {
+            &&& r.2
+            &&& r.1 == id
+            &&& node_view(r.0) == (Green::Node {
+                kind: kind.0,
+                children: old(children)@.skip(first as int).map_values(
+                    |c: Child| element_view(c.0),
+                ),
+            })
+            &&& final(nodes)@ == old(nodes)@.insert(key, final(nodes)@[key])
+            &&& final(nodes)@[key].1 == id
+            &&& node_view(final(nodes)@[key].0) == node_view(r.0)
+        },
+{
+    match nodes.map.entry(key) {
+        Entry::Occupied(entry) => {
+            children.truncate(first);
+            let (node, id) = entry.get();
+            (node.clone(), *id, false)
+        },
+        Entry::Vacant(entry) => {
+            let node = GreenNode::new(kind, children.drain(first..).map(|(c, _)| c));
+            entry.insert((node.clone(), id));
+            (node, id, true)
+        },
+    }
+}
+
 #[verifier::external_body]
 fn make_node(kind: SyntaxKind, children: &mut Vec<Child>, first: usize) -> (r: GreenNode)
     requires
@@ -744,25 +790,22 @@ impl<'a> Builder<'a> {
                 self.probes@ = self.probes@ + self.tokens@.len();
                 self.lookups@ = self.lookups@ + 1;
             }
-            match self.tokens.get(&(kind, text)) {
-                Some(entry) => (clone_token(&entry.0), Some(entry.1)),
-                None => {
-                    let token = new_token(kind, text);
-                    let id = self.next_id;
-                    self.tokens.insert((kind, text), (clone_token(&token), id));
-                    self.next_id = id + 1;
-                    proof {
-                        let ids0 = old(self).ids@;
-                        lemma_children_grow(self.children@, plain.children, ids0, g);
-                        lemma_tables_grow(old(self).tokens@, self.nodes@, ids0, g);
-                        self.ids@ = ids0.push(g);
-                        assert(self.ids@.take(ids0.len() as int) =~= ids0);
-                        assert(token_entry_ok((kind, text), (token, id), self.ids@));
-                        assert(self.tokens@.dom() =~= old(self).tokens@.dom().insert((kind, text)));
-                    }
-                    (token, Some(id))
-                },
+            let id = self.next_id;
+            let (token, found, interned) = intern_token(&mut self.tokens, kind, text, id);
+            if interned {
+                self.next_id = id + 1;
+                proof {
+                    let ids0 = old(self).ids@;
+                    let stored = self.tokens@[(kind, text)];
+                    lemma_children_grow(self.children@, plain.children, ids0, g);
+                    lemma_tables_grow(old(self).tokens@, self.nodes@, ids0, g);
+                    self.ids@ = ids0.push(g);
+                    assert(self.ids@.take(ids0.len() as int) =~= ids0);
+                    assert(token_entry_ok((kind, text), stored, self.ids@));
+                    assert(self.tokens@.dom() =~= old(self).tokens@.dom().insert((kind, text)));
+                };
             }
+            (token, Some(found))
         };
         self.children.push((NodeOrToken::Token(child.0), child.1));
         proof {
@@ -944,43 +987,43 @@ impl<'a> Builder<'a> {
                     self.lookups@ = self.lookups@ + 1;
                 }
                 let key = (kind, n, ids);
-                match self.nodes.get(&key) {
-                    Some(entry) => {
-                        let node = clone_node(&entry.0);
-                        let id = entry.1;
-                        proof {
-                            assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
-                        }
-                        self.children.truncate(first);
-                        (NodeOrToken::Node(node), Some(id))
-                    },
-                    None => {
-                        let node = make_node(kind, &mut self.children, first);
-                        let id = self.next_id;
-                        self.nodes.insert(key, (clone_node(&node), id));
-                        self.next_id = id + 1;
-                        proof {
-                            let ids0 = old(self).ids@;
-                            let g = node_view(node);
-                            lemma_children_views(
-                                old(self).children@,
-                                plain.children,
-                                ids0,
-                                first as int,
-                            );
-                            lemma_tables_grow(self.tokens@, old(self).nodes@, ids0, g);
-                            self.ids@ = ids0.push(g);
-                            assert(self.ids@.take(ids0.len() as int) =~= ids0);
-                            let ids1 = self.ids@;
-                            assert(Seq::new(n as nat, |m: int| ids1[ids[m] as int]) =~= Seq::new(
-                                n as nat,
-                                |m: int| ids0[ids[m] as int],
-                            ));
-                            assert(node_entry_ok(key, (node, id), self.ids@));
-                            assert(self.nodes@.dom() =~= old(self).nodes@.dom().insert(key));
-                        }
-                        (NodeOrToken::Node(node), Some(id))
-                    },
+                let id = self.next_id;
+                let (node, found, interned) = intern_node(
+                    &mut self.nodes,
+                    key,
+                    kind,
+                    &mut self.children,
+                    first,
+                    id,
+                );
+                if interned {
+                    self.next_id = id + 1;
+                    proof {
+                        let ids0 = old(self).ids@;
+                        let g = node_view(node);
+                        lemma_children_views(
+                            old(self).children@,
+                            plain.children,
+                            ids0,
+                            first as int,
+                        );
+                        lemma_tables_grow(self.tokens@, old(self).nodes@, ids0, g);
+                        self.ids@ = ids0.push(g);
+                        assert(self.ids@.take(ids0.len() as int) =~= ids0);
+                        let ids1 = self.ids@;
+                        assert(Seq::new(n as nat, |m: int| ids1[ids[m] as int]) =~= Seq::new(
+                            n as nat,
+                            |m: int| ids0[ids[m] as int],
+                        ));
+                        assert(node_entry_ok(key, self.nodes@[key], self.ids@));
+                        assert(self.nodes@.dom() =~= old(self).nodes@.dom().insert(key));
+                    }
+                    (NodeOrToken::Node(node), Some(id))
+                } else {
+                    proof {
+                        assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
+                    }
+                    (NodeOrToken::Node(node), Some(found))
                 }
             },
             None => {
