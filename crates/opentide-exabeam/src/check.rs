@@ -25,10 +25,15 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::ast::AstNode;
 use opentide_parse::walk_once;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{decimal, is_digit};
 use rowan::NodeOrToken;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Which use the query is checked for (exabeam-1.0, "Profiles").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -246,9 +251,6 @@ pub fn is_reserved(word: &str) -> bool {
     RESERVED.contains(&word.to_lowercase().as_str())
 }
 
-/// Epoch milliseconds above this compare as this (the reference checker's cap).
-const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
-
 /// A field name the catalogue is asked about once the whole query is read
 /// (an `AS` name later in the query does not count).
 struct FieldUse {
@@ -281,113 +283,718 @@ fn is_time_field(field: &str) -> bool {
     TIME_FIELDS.contains(&field.to_lowercase().as_str())
 }
 
-/// Ten or more digits: epoch milliseconds on a time field.
-fn is_epoch_ms(text: &str) -> bool {
-    text.len() >= 10 && text.bytes().all(|b| b.is_ascii_digit())
-}
+verus! {
 
-/// Epoch milliseconds, capped as the reference checker caps them.
-fn epoch_ms(text: &str) -> i128 {
-    let digits = text.trim_start_matches('0');
-    if digits.len() > 38 {
-        return EPOCH_MS_CAP;
+/// Epoch milliseconds above this compare as this (the reference checker's cap).
+pub(crate) const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
+
+/// `n`, or [`EPOCH_MS_CAP`] above it.
+pub(crate) open spec fn capped(n: nat) -> int {
+    if n > EPOCH_MS_CAP {
+        EPOCH_MS_CAP as int
+    } else {
+        n as int
     }
-    digits.parse::<i128>().unwrap_or(0).min(EPOCH_MS_CAP)
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`), as the reference checker computes it.
-fn days_from_civil(y: i128, m: i128, d: i128) -> i128 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
+/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
+pub(crate) open spec fn digits_in(b: Seq<u8>, from: int, to: int) -> bool {
+    to <= b.len() && forall|j: int| from <= j < to ==> is_digit(#[trigger] b[j])
+}
+
+/// Where the run of ASCII digits from byte `i` of `b` ends.
+pub(crate) open spec fn run_end(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && is_digit(b[i]) {
+        run_end(b, i + 1)
+    } else {
+        i
+    }
+}
+
+/// Where a datetime's zone starts: past the `.` at byte 19 and the digits
+/// after it, or 19 when byte 19 is no `.`.
+pub(crate) open spec fn zone_at(b: Seq<u8>) -> int {
+    if b.len() > 19 && b[19] == 46u8 {
+        run_end(b, 20)
+    } else {
+        19
+    }
+}
+
+/// `b` is a whole `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime: the
+/// digits and separators at their places, a `.` followed by 1 to 3 digits
+/// or none, then `Z`, `+hh:mm`, `-hh:mm` or the end. The shape only, as the
+/// reference checker reads it: no field is range-checked (#2603).
+pub(crate) open spec fn datetime_shape(b: Seq<u8>) -> bool {
+    let i = zone_at(b);
+    &&& b.len() >= 19
+    &&& digits_in(b, 0, 4) && b[4] == 45u8 && digits_in(b, 5, 7) && b[7] == 45u8
+    &&& digits_in(b, 8, 10) && b[10] == 84u8 && digits_in(b, 11, 13) && b[13] == 58u8
+    &&& digits_in(b, 14, 16) && b[16] == 58u8 && digits_in(b, 17, 19)
+    &&& (b.len() > 19 && b[19] == 46u8 ==> 21 <= i <= 23)
+    &&& (i == b.len() || (b[i] == 90u8 && i + 1 == b.len()) || ((b[i] == 43u8 || b[i] == 45u8)
+        && b.len() == i + 6 && digits_in(b, i + 1, i + 3) && b[i + 3] == 58u8 && digits_in(
+        b,
+        i + 4,
+        i + 6,
+    )))
+}
+
+/// The number the digits at bytes `from..to` of `b` write.
+pub(crate) open spec fn number(b: Seq<u8>, from: int, to: int) -> int {
+    decimal(b.subrange(from, to)) as int
+}
+
+/// A datetime's milliseconds: its 1 to 3 fraction digits read as
+/// thousandths (`.5` is 500), 0 with no fraction.
+pub(crate) open spec fn millis(b: Seq<u8>) -> int {
+    if b.len() > 19 && b[19] == 46u8 {
+        let k = zone_at(b) - 20;
+        number(b, 20, zone_at(b)) * (if k == 1 {
+            100int
+        } else if k == 2 {
+            10int
+        } else {
+            1int
+        })
+    } else {
+        0
+    }
+}
+
+/// A datetime's zone offset in minutes east of UTC: `+hh:mm` and `-hh:mm`;
+/// 0 for `Z` and for none.
+pub(crate) open spec fn offset_minutes(b: Seq<u8>) -> int {
+    let i = zone_at(b);
+    if 0 <= i < b.len() && (b[i] == 43u8 || b[i] == 45u8) {
+        let m = number(b, i + 1, i + 3) * 60 + number(b, i + 4, i + 6);
+        if b[i] == 45u8 {
+            -m
+        } else {
+            m
+        }
+    } else {
+        0
+    }
+}
+
+/// Howard Hinnant's `days_from_civil` as the reference checker computes it,
+/// for any month and day (`2024-13-01` is `2025-01-01`): `/` here is
+/// Euclidean division, as `div_euclid`.
+pub(crate) open spec fn hinnant(y: int, m: int, d: int) -> int {
+    let y = if m <= 2 {
+        y - 1
+    } else {
+        y
+    };
+    let era = y / 400;
     let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2).div_euclid(5) + d - 1;
-    let doe = yoe * 365 + yoe.div_euclid(4) - yoe.div_euclid(100) + doy;
+    let doy = (153 * (m + if m > 2 {
+        -3
+    } else {
+        9
+    }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
 }
 
-/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
-/// (no zone is UTC), or `None` when `text` is not one.
-fn datetime_ms(text: &str) -> Option<i128> {
-    if !is_datetime(text) {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| {
-        text.get(r)
-            .and_then(|digits| digits.parse::<i128>().ok())
-            .unwrap_or(0)
-    };
-    let (y, mo, d, hh, mi, ss) = (
-        num(0..4),
-        num(5..7),
-        num(8..10),
-        num(11..13),
-        num(14..16),
-        num(17..19),
-    );
-    let mut i = 19;
-    let mut millis = 0;
-    if text.as_bytes().get(i) == Some(&b'.') {
-        let digits: String = text
-            .bytes()
-            .skip(i + 1)
-            .take_while(u8::is_ascii_digit)
-            .map(char::from)
-            .collect();
-        i += 1 + digits.len();
-        millis = format!("{digits:0<3}").parse::<i128>().unwrap_or(0);
-    }
-    let offset = match text.as_bytes().get(i) {
-        Some(sign @ (b'+' | b'-')) => {
-            let minutes = num(i + 1..i + 3) * 60 + num(i + 4..i + 6);
-            if *sign == b'-' { -minutes } else { minutes }
-        }
-        _ => 0,
-    };
-    Some(((((days_from_civil(y, mo, d) * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis)
+/// A leap year of the proleptic Gregorian calendar.
+pub(crate) open spec fn leap(y: int) -> bool {
+    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
 
-/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
-fn is_datetime(text: &str) -> bool {
-    let b = text.as_bytes();
-    let digits =
-        |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
-    if b.len() < 19
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
-        || b[10] != b'T'
-        || !digits(11..13)
-        || b[13] != b':'
-        || !digits(14..16)
-        || b[16] != b':'
-        || !digits(17..19)
+/// The days in year `y`.
+pub(crate) open spec fn year_days(y: int) -> int {
+    if leap(y) {
+        366
+    } else {
+        365
+    }
+}
+
+/// The days in month `m` of year `y`.
+pub(crate) open spec fn month_days(y: int, m: int) -> int {
+    if m == 2 {
+        if leap(y) {
+            29
+        } else {
+            28
+        }
+    } else if m == 4 || m == 6 || m == 9 || m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// The days from 0000-01-01 to the first day of year `y`: the years'
+/// lengths added up.
+pub(crate) open spec fn days_to_year(y: int) -> int
+    decreases y,
+{
+    if y <= 0 {
+        0
+    } else {
+        days_to_year(y - 1) + year_days(y - 1)
+    }
+}
+
+/// The days from the first day of year `y` to the first day of month `m`:
+/// the months' lengths added up.
+pub(crate) open spec fn days_to_month(y: int, m: int) -> int
+    decreases m,
+{
+    if m <= 1 {
+        0
+    } else {
+        days_to_month(y, m - 1) + month_days(y, m - 1)
+    }
+}
+
+/// The days since 1970-01-01 of `y-m-d`, counted plainly.
+pub(crate) open spec fn civil_days(y: int, m: int, d: int) -> int {
+    days_to_year(y) + days_to_month(y, m) + d - 1 - days_to_year(1970)
+}
+
+/// The instant in milliseconds since 1970 of a reading `days` after
+/// 1970-01-01 at `hh:mm:ss` and `ms` milliseconds, in a zone `offset`
+/// minutes east of UTC: the zone's offset taken off once.
+pub(crate) open spec fn instant_ms(
+    days: int,
+    hh: int,
+    mi: int,
+    ss: int,
+    ms: int,
+    offset: int,
+) -> int {
+    (((days * 24 + hh) * 60 + mi) * 60 + ss) * 1000 + ms - offset * 60_000
+}
+
+/// The value `datetime_ms` gives a datetime: its instant, its date's days
+/// counted as the reference checker counts them.
+pub(crate) open spec fn datetime_value(b: Seq<u8>) -> int {
+    instant_ms(
+        hinnant(number(b, 0, 4), number(b, 5, 7), number(b, 8, 10)),
+        number(b, 11, 13),
+        number(b, 14, 16),
+        number(b, 17, 19),
+        millis(b),
+        offset_minutes(b),
+    )
+}
+
+/// A date, a time of day and milliseconds: `(y, m, d, hh, mi, ss, ms)`.
+#[cfg(verus_keep_ghost)]
+pub(crate) type Reading = (int, int, int, int, int, int, int);
+
+/// A real UTC reading: a month 1 to 12, a day within it, a time within the
+/// day.
+pub(crate) open spec fn valid(r: Reading) -> bool {
+    &&& r.0 >= 0 && 1 <= r.1 <= 12 && 1 <= r.2 <= month_days(r.0, r.1)
+    &&& 0 <= r.3 < 24 && 0 <= r.4 < 60 && 0 <= r.5 < 60 && 0 <= r.6 < 1000
+}
+
+/// `a` comes before `b` on the calendar and the clock: field by field.
+pub(crate) open spec fn earlier(a: Reading, b: Reading) -> bool {
+    ||| a.0 < b.0
+    ||| a.0 == b.0 && a.1 < b.1
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 < b.2
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 < b.3
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 < b.4
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 < b.5
+    ||| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5 && a.6
+        < b.6
+}
+
+/// The UTC instant of a reading, its days counted plainly.
+pub(crate) open spec fn utc_ms(r: Reading) -> int {
+    instant_ms(civil_days(r.0, r.1, r.2), r.3, r.4, r.5, r.6, 0)
+}
+
+/// The leap years among years `0..y`, for `y >= 0`.
+spec fn leaps_before(y: int) -> int {
+    (y + 3) / 4 - (y + 99) / 100 + (y + 399) / 400
+}
+
+/// One more year adds one leap year when it is one.
+proof fn lemma_leaps_step(y: int)
+    requires
+        y >= 0,
+    ensures
+        leaps_before(y + 1) == leaps_before(y) + if leap(y) {
+            1int
+        } else {
+            0int
+        },
+{
+    assert((y + 4) / 4 == (y + 3) / 4 + if y % 4 == 0 {
+        1int
+    } else {
+        0int
+    });
+    assert((y + 100) / 100 == (y + 99) / 100 + if y % 100 == 0 {
+        1int
+    } else {
+        0int
+    });
+    assert((y + 400) / 400 == (y + 399) / 400 + if y % 400 == 0 {
+        1int
+    } else {
+        0int
+    });
+    if y % 400 == 0 {
+        assert(y % 100 == 0 && y % 4 == 0);
+    } else if y % 100 == 0 {
+        assert(y % 4 == 0);
+    }
+}
+
+/// The plain count of days before a year, in closed form.
+proof fn lemma_days_to_year(y: int)
+    requires
+        y >= 0,
+    ensures
+        days_to_year(y) == 365 * y + leaps_before(y),
+    decreases y,
+{
+    if y > 0 {
+        lemma_days_to_year(y - 1);
+        lemma_leaps_step(y - 1);
+    }
+}
+
+/// A later year starts no earlier.
+proof fn lemma_days_to_year_grows(y: int, z: int)
+    requires
+        0 <= y <= z,
+    ensures
+        days_to_year(y) <= days_to_year(z),
+    decreases z - y,
+{
+    if y < z {
+        lemma_days_to_year_grows(y, z - 1);
+    }
+}
+
+/// A later month of a year starts no earlier.
+proof fn lemma_days_to_month_grows(y: int, m: int, n: int)
+    requires
+        1 <= m <= n,
+    ensures
+        days_to_month(y, m) <= days_to_month(y, n),
+    decreases n - m,
+{
+    if m < n {
+        lemma_days_to_month_grows(y, m, n - 1);
+    }
+}
+
+/// The era and the year of the era, in Hinnant's formula, in closed form.
+proof fn lemma_eras(y: int)
+    requires
+        y >= -1,
+    ensures
+        ({
+            let era = y / 400;
+            let yoe = y - era * 400;
+            era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100
+        }) == 365 * y + y / 4 - y / 100 + y / 400,
+{
+    let era = y / 400;
+    let yoe = y - era * 400;
+    assert(0 <= yoe < 400);
+    assert(y / 4 == era * 100 + yoe / 4);
+    assert(y / 100 == era * 4 + yoe / 100);
+}
+
+/// Hinnant's count is the plain count for every month 1 to 12 (and any day
+/// of it: the day adds as an offset).
+pub(crate) proof fn lemma_hinnant_civil(y: int, m: int, d: int)
+    requires
+        y >= 0,
+        1 <= m <= 12,
+    ensures
+        hinnant(y, m, d) == civil_days(y, m, d),
+{
+    lemma_days_to_year(y);
+    lemma_days_to_year(1970);
+    assert(days_to_year(1970) == 719_528);
+    reveal_with_fuel(days_to_month, 13);
+    if m <= 2 {
+        lemma_eras(y - 1);
+        assert((y - 1) / 4 + 1 == (y + 3) / 4);
+        assert((y - 1) / 100 + 1 == (y + 99) / 100);
+        assert((y - 1) / 400 + 1 == (y + 399) / 400);
+    } else {
+        lemma_eras(y);
+        lemma_leaps_step(y);
+        assert(y / 4 + 1 == (y + 4) / 4);
+        assert(y / 100 + 1 == (y + 100) / 100);
+        assert(y / 400 + 1 == (y + 400) / 400);
+        if m == 3 {
+        } else if m == 4 {
+        } else if m == 5 {
+        } else if m == 6 {
+        } else if m == 7 {
+        } else if m == 8 {
+        } else if m == 9 {
+        } else if m == 10 {
+        } else if m == 11 {
+        } else {
+        }
+    }
+}
+
+/// A real date before another counts fewer days.
+proof fn lemma_civil_increasing(a: Reading, b: Reading)
+    requires
+        valid(a),
+        valid(b),
+        a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) || (a.0 == b.0 && a.1 == b.1 && a.2 < b.2),
+    ensures
+        civil_days(a.0, a.1, a.2) < civil_days(b.0, b.1, b.2),
+{
+    let (y, m, d) = (a.0, a.1, a.2);
+    if a.0 < b.0 {
+        reveal_with_fuel(days_to_month, 13);
+        lemma_days_to_month_grows(y, m + 1, 13);
+        lemma_days_to_year_grows(y + 1, b.0);
+        lemma_days_to_month_grows(b.0, 1, b.1);
+    } else if a.1 < b.1 {
+        lemma_days_to_month_grows(y, m + 1, b.1);
+    }
+}
+
+/// The UTC instant is strictly increasing in the reading: a real reading
+/// before another, field by field, is an earlier instant.
+pub(crate) proof fn lemma_utc_increasing(a: Reading, b: Reading)
+    requires
+        valid(a),
+        valid(b),
+        earlier(a, b),
+    ensures
+        utc_ms(a) < utc_ms(b),
+{
+    let da = civil_days(a.0, a.1, a.2);
+    let db = civil_days(b.0, b.1, b.2);
+    if a.0 != b.0 || a.1 != b.1 || a.2 != b.2 {
+        lemma_civil_increasing(a, b);
+    }
+}
+
+/// Decimal digits are fewer than ten to their count.
+proof fn lemma_decimal_bound(s: Seq<u8>)
+    ensures
+        s.len() <= 4 ==> decimal(s) < [1nat, 10, 100, 1000, 10000][s.len() as int],
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_decimal_bound(s.drop_last());
+    }
+}
+
+/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
+fn all_digits(b: &[u8], from: usize, to: usize) -> (r: bool)
+    requires
+        from <= to,
+    ensures
+        r == digits_in(b@, from as int, to as int),
+{
+    if to > b.len() {
+        return false;
+    }
+    let mut j = from;
+    while j < to
+        invariant
+            from <= j <= to <= b@.len(),
+            forall|k: int| from <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases to - j,
     {
+        if b[j] < b'0' || b[j] > b'9' {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Where the run of ASCII digits from byte `i` of `b` ends.
+fn run_end_at(b: &[u8], i: usize) -> (r: usize)
+    requires
+        i <= b@.len(),
+    ensures
+        r == run_end(b@, i as int),
+        i <= r <= b@.len(),
+        forall|k: int| i <= k < r ==> is_digit(#[trigger] b@[k]),
+{
+    let mut j = i;
+    while j < b.len() && b[j] >= b'0' && b[j] <= b'9'
+        invariant
+            i <= j <= b@.len(),
+            run_end(b@, j as int) == run_end(b@, i as int),
+            forall|k: int| i <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases b@.len() - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The number the 1 to 4 digits at bytes `from..to` of `b` write.
+fn number_at(b: &[u8], from: usize, to: usize) -> (r: u32)
+    requires
+        from <= to,
+        to - from <= 4,
+        digits_in(b@, from as int, to as int),
+    ensures
+        r == number(b@, from as int, to as int),
+        0 <= r < 10_000,
+        to - from <= 2 ==> r < 100,
+{
+    let mut v: u32 = 0;
+    let mut j = from;
+    proof {
+        assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
+    }
+    while j < to
+        invariant
+            from <= j <= to <= b@.len(),
+            to - from <= 4,
+            digits_in(b@, from as int, to as int),
+            v == decimal(b@.subrange(from as int, j as int)),
+        decreases to - j,
+    {
+        proof {
+            let s = b@.subrange(from as int, j as int);
+            lemma_decimal_bound(s);
+            assert(b@.subrange(from as int, j + 1) =~= s.push(b@[j as int]));
+            opentide_spec::lemma_decimal_push(s, b@[j as int]);
+        }
+        v = v * 10 + u32::from(b[j] - b'0');
+        j += 1;
+    }
+    proof {
+        lemma_decimal_bound(b@.subrange(from as int, to as int));
+    }
+    v
+}
+
+/// The shape check of [`is_datetime`], over the bytes.
+fn datetime_shape_of(b: &[u8]) -> (r: bool)
+    ensures
+        r == datetime_shape(b@),
+{
+    if b.len() < 19 || !all_digits(b, 0, 4) || b[4] != b'-' || !all_digits(b, 5, 7) || b[7]
+        != b'-' || !all_digits(b, 8, 10) || b[10] != b'T' || !all_digits(b, 11, 13) || b[13]
+        != b':' || !all_digits(b, 14, 16) || b[16] != b':' || !all_digits(b, 17, 19) {
         return false;
     }
     let mut i = 19;
-    if b.get(i) == Some(&b'.') {
-        let start = i + 1;
-        let mut j = start;
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j == start || j - start > 3 {
+    if i < b.len() && b[i] == b'.' {
+        let j = run_end_at(b, 20);
+        if j == 20 || j - 20 > 3 {
             return false;
         }
         i = j;
     }
-    match b.get(i) {
-        None => true,
-        Some(b'Z') => i + 1 == b.len(),
-        Some(b'+' | b'-') => {
-            b.len() == i + 6 && digits(i + 1..i + 3) && b[i + 3] == b':' && digits(i + 4..i + 6)
-        }
-        _ => false,
+    if i == b.len() {
+        true
+    } else if b[i] == b'Z' {
+        i + 1 == b.len()
+    } else if b[i] == b'+' || b[i] == b'-' {
+        b.len() == i + 6 && all_digits(b, i + 1, i + 3) && b[i + 3] == b':' && all_digits(
+            b,
+            i + 4,
+            i + 6,
+        )
+    } else {
+        false
     }
 }
+
+/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
+///
+/// Proved (#2646): `datetime_shape` of the text's bytes.
+fn is_datetime(text: &str) -> (r: bool)
+    ensures
+        r == datetime_shape(text.spec_bytes()),
+{
+    datetime_shape_of(text.as_bytes())
+}
+
+/// Epoch milliseconds on a time field: ten or more ASCII digits, read as a
+/// number capped as the reference checker caps them; `None` for any other
+/// text.
+///
+/// Proved (#2646): the digits' exact value, capped at [`EPOCH_MS_CAP`]; no
+/// step overflows.
+fn epoch_ms(text: &str) -> (r: Option<i128>)
+    ensures
+        r is Some <==> text.spec_bytes().len() >= 10 && digits_in(
+            text.spec_bytes(),
+            0,
+            text.spec_bytes().len() as int,
+        ),
+        r matches Some(v) ==> v == capped(decimal(text.spec_bytes())),
+{
+    let b = text.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    let mut value: i128 = 0;
+    let mut i = 0;
+    proof {
+        assert(b@.take(0) =~= Seq::<u8>::empty());
+    }
+    while i < b.len()
+        invariant
+            b@ == text.spec_bytes(),
+            i <= b@.len(),
+            b@.len() >= 10,
+            forall|k: int| 0 <= k < i ==> is_digit(#[trigger] b@[k]),
+            value == capped(decimal(b@.take(i as int))),
+        decreases b@.len() - i,
+    {
+        if b[i] < b'0' || b[i] > b'9' {
+            proof {
+                assert(!is_digit(b@[i as int]));
+            }
+            return None;
+        }
+        proof {
+            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
+            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
+        }
+        let digit = i128::from(b[i] - b'0');
+        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
+            EPOCH_MS_CAP
+        } else {
+            value * 10 + digit
+        };
+        i += 1;
+    }
+    proof {
+        assert(b@.take(b@.len() as int) =~= b@);
+    }
+    Some(value)
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`), as the reference checker computes it, for the
+/// fields a datetime writes: four digits of year, two of month and day.
+///
+/// Proved (#2646): `hinnant`, with every division of a non-negative number
+/// (the year is shifted by one era, 400 years); for a month 1 to 12 it is
+/// `civil_days`, the plain count of days since 1970.
+fn days_from_civil(y: u32, m: u32, d: u32) -> (r: i64)
+    requires
+        y < 10_000,
+        m < 100,
+        d < 100,
+    ensures
+        r == hinnant(y as int, m as int, d as int),
+        1 <= m <= 12 ==> r == civil_days(y as int, m as int, d as int),
+        -800_000 <= r <= 4_000_000,
+{
+    // One era later, so the year is never negative (`y - 1` of year 0).
+    let shifted = if m <= 2 {
+        y + 399
+    } else {
+        y + 400
+    };
+    let era = shifted / 400;
+    let yoe = shifted % 400;
+    let month = if m > 2 {
+        m - 3
+    } else {
+        m + 9
+    };
+    let doy = (153 * month + 2) / 5 + d;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    proof {
+        let yy = if m <= 2 {
+            y - 1
+        } else {
+            y as int
+        };
+        assert(era == yy / 400 + 1);
+        assert(yoe == yy - (yy / 400) * 400);
+        if 1 <= m <= 12 {
+            lemma_hinnant_civil(y as int, m as int, d as int);
+        }
+    }
+    i64::from(era) * 146_097 + i64::from(doe) - 146_097 - 1 - 719_468
+}
+
+/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
+/// (no zone is UTC), or `None` when `text` is not one.
+///
+/// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
+/// index read), and then `datetime_value`: for a month 1 to 12, the UTC
+/// instant with the days counted plainly and the zone taken off once, which
+/// `lemma_utc_increasing` shows strictly increasing in a real reading. No
+/// step overflows.
+fn datetime_ms(text: &str) -> (r: Option<i128>)
+    ensures
+        r is Some <==> datetime_shape(text.spec_bytes()),
+        r matches Some(ms) ==> ms == datetime_value(text.spec_bytes()),
+        r matches Some(ms) ==> 1 <= number(text.spec_bytes(), 5, 7) <= 12 ==> ms == utc_ms(
+            (
+                number(text.spec_bytes(), 0, 4),
+                number(text.spec_bytes(), 5, 7),
+                number(text.spec_bytes(), 8, 10),
+                number(text.spec_bytes(), 11, 13),
+                number(text.spec_bytes(), 14, 16),
+                number(text.spec_bytes(), 17, 19),
+                millis(text.spec_bytes()),
+            ),
+        ) - offset_minutes(text.spec_bytes()) * 60_000,
+{
+    if !is_datetime(text) {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (year, month, day) = (
+        number_at(bytes, 0, 4),
+        number_at(bytes, 5, 7),
+        number_at(bytes, 8, 10),
+    );
+    let hh = i64::from(number_at(bytes, 11, 13));
+    let mi = i64::from(number_at(bytes, 14, 16));
+    let ss = i64::from(number_at(bytes, 17, 19));
+    let mut zone = 19;
+    let mut millis: i64 = 0;
+    if zone < bytes.len() && bytes[zone] == b'.' {
+        let end = run_end_at(bytes, 20);
+        let scale = if end - 20 == 1 {
+            100
+        } else if end - 20 == 2 {
+            10
+        } else {
+            1
+        };
+        millis = i64::from(number_at(bytes, 20, end)) * scale;
+        zone = end;
+    }
+    let offset: i64 = if zone < bytes.len() && (bytes[zone] == b'+' || bytes[zone] == b'-') {
+        let minutes = i64::from(number_at(bytes, zone + 1, zone + 3)) * 60 + i64::from(
+            number_at(bytes, zone + 4, zone + 6),
+        );
+        if bytes[zone] == b'-' {
+            -minutes
+        } else {
+            minutes
+        }
+    } else {
+        0
+    };
+    let days = days_from_civil(year, month, day);
+    Some(i128::from(((((days * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis))
+}
+
+} // verus!
 
 /// An IP address: an IPv4 or IPv6 address, an IPv6 one with an optional,
 /// non-empty `%scope`.
@@ -991,8 +1598,8 @@ impl Findings<'_> {
         for b in [lo, hi] {
             let kind = if b == "*" {
                 Bound::Open
-            } else if time_field && is_epoch_ms(b) {
-                Bound::Datetime(epoch_ms(b))
+            } else if time_field && let Some(ms) = epoch_ms(b) {
+                Bound::Datetime(ms)
             } else if is_number(b) {
                 Bound::Number(b.parse::<f64>().unwrap_or(f64::NAN))
             } else if let Some(ms) = datetime_ms(b) {
@@ -2547,6 +3154,57 @@ mod unit {
         bare_end, first_char, hyphen_word_end, starts_with_in, statement_alias,
         strip_prefix_ignore_case, trailing_limit,
     };
+
+    /// Hinnant's `days_from_civil` as the code read before its proof
+    /// (#2646): the cross-check of the restructured kernel.
+    fn reference_days(y: i128, m: i128, d: i128) -> i128 {
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2).div_euclid(5) + d - 1;
+        let doe = yoe * 365 + yoe.div_euclid(4) - yoe.div_euclid(100) + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    #[test]
+    fn days_from_civil_is_the_reference_count() {
+        for y in [
+            0, 1, 3, 4, 99, 100, 101, 399, 400, 401, 1600, 1900, 1969, 1970, 2000, 2024, 2100, 9999,
+        ] {
+            for m in 0..100 {
+                for d in [0, 1, 15, 28, 29, 30, 31, 99] {
+                    assert_eq!(
+                        i128::from(days_from_civil(y, m, d)),
+                        reference_days(y.into(), m.into(), d.into()),
+                        "{y}-{m}-{d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn datetimes_and_epochs() {
+        assert_eq!(datetime_ms("2000-03-01T00:00:00Z"), Some(951_868_800_000));
+        assert_eq!(
+            datetime_ms("0000-01-01T00:00:00Z"),
+            Some(-62_167_219_200_000)
+        );
+        // The shape alone, as the reference checker reads it (#2603).
+        assert_eq!(
+            datetime_ms("2024-13-01T00:00:00Z"),
+            datetime_ms("2025-01-01T00:00:00Z")
+        );
+        assert_eq!(datetime_ms("1970-01-01T01:00:00+01:00"), Some(0));
+        assert_eq!(datetime_ms("1970-01-01T00:00:00.12-00:30"), Some(1_800_120));
+        assert_eq!(datetime_ms("1970-01-01T00:00:00.1234Z"), None);
+        assert_eq!(epoch_ms("0000000000"), Some(0));
+        assert_eq!(epoch_ms("1700000000000"), Some(1_700_000_000_000));
+        assert_eq!(epoch_ms(&"9".repeat(60)), Some(EPOCH_MS_CAP));
+        assert_eq!(epoch_ms(&format!("{}1", "0".repeat(60))), Some(1));
+        assert_eq!(epoch_ms("123456789"), None);
+        assert_eq!(epoch_ms("12345678901x"), None);
+    }
 
     #[test]
     fn numbers_and_datetimes() {

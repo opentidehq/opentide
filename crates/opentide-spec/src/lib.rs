@@ -2,8 +2,8 @@
 //! `.agents/skills/verus/SKILL.md`): the UTF-8 and UTF-16 lengths of text as
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
 //! edit: a range replaced by new text), sorted disjoint spans, where a
-//! nested block comment ends as Elasticsearch's lexer reads it, and where a
-//! UTF-8 character ends.
+//! nested block comment ends as Elasticsearch's lexer reads it, where a
+//! UTF-8 character ends, and the value of decimal digits.
 //!
 //! Ghost code only: a normal build erases the whole crate, so depending on it
 //! costs a build nothing but `vstd`. A proof in any crate states its contract
@@ -326,6 +326,41 @@ pub proof fn lemma_char_end(bytes: Seq<u8>, at: int)
         assert(s[w] == bytes[at + w]);
         is_char_boundary_iff_not_is_continuation_byte(bytes, at + w);
     }
+}
+
+
+/// Whether `b` is an ASCII digit, `0` to `9`.
+pub open spec fn is_digit(b: u8) -> bool {
+    48u8 <= b <= 57u8
+}
+
+/// The value of the ASCII digit `b` (0 for any other byte).
+pub open spec fn digit_value(b: u8) -> nat {
+    if is_digit(b) {
+        (b - 48u8) as nat
+    } else {
+        0
+    }
+}
+
+/// The value of the decimal digits `s`, unbounded: what a number written in
+/// the text means, before any type has to hold it.
+pub open spec fn decimal(s: Seq<u8>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        decimal(s.drop_last()) * 10 + digit_value(s.last())
+    }
+}
+
+/// One more digit: ten times the value, plus the digit's.
+pub proof fn lemma_decimal_push(s: Seq<u8>, b: u8)
+    ensures
+        decimal(s.push(b)) == decimal(s) * 10 + digit_value(b),
+{
+    assert(s.push(b).drop_last() =~= s);
 }
 
 } // verus!

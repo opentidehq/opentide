@@ -3,6 +3,8 @@
 //! it reads a tree.
 
 use crate::Profile;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{decimal, digit_value, is_digit};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -63,31 +65,6 @@ verus! {
 
 /// Minutes in a day.
 pub(crate) const DAY: u64 = 24 * 60;
-
-/// Whether `b` is an ASCII digit.
-pub(crate) open spec fn is_digit(b: u8) -> bool {
-    48u8 <= b <= 57u8
-}
-
-/// The value of the ASCII digit `b`.
-pub(crate) open spec fn digit_value(b: u8) -> nat {
-    if is_digit(b) {
-        (b - 48u8) as nat
-    } else {
-        0
-    }
-}
-
-/// The value of the decimal digits `s`, unbounded.
-pub(crate) open spec fn decimal(s: Seq<u8>) -> nat
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        0
-    } else {
-        decimal(s.drop_last()) * 10 + digit_value(s.last())
-    }
-}
 
 /// How many of `s`'s first bytes are ASCII digits.
 pub(crate) open spec fn digit_run(s: Seq<u8>) -> nat
@@ -375,7 +352,8 @@ fn leading_digits(b: &[u8]) -> (r: (usize, u128))
     {
         let k = b[i] - b'0';
         proof {
-            assert(b@.take(i + 1).drop_last() =~= b@.take(i as int));
+            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
+            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
             lemma_wide_step(decimal(b@.take(i as int)), k as nat);
         }
         value = value.saturating_mul(10).saturating_add(u128::from(k));
