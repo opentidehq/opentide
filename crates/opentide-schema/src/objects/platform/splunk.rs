@@ -67,13 +67,13 @@ optional_model! {
 /// (`-5m`, `+5m`), which deploy once wrote as `--5m@m` (#2595), and any
 /// other shape (`1w`, `hourly`), which deploy refuses.
 pub fn check_lookback(value: &str) -> Result<(), Violation> {
-    if value.is_empty() {
+    let (count, unit) = lookback_parts(value);
+    // Accepted exactly when empty or `lookback_spec` has minutes; every
+    // path below refuses.
+    if value.is_empty() || lookback_accepted(count.as_bytes(), unit) {
         return Ok(());
     }
-    let (count, unit) = lookback_parts(value);
-    let Err(error) = lookback_minutes(count.as_bytes(), unit) else {
-        return Ok(());
-    };
+    let error = lookback_minutes(count.as_bytes(), unit).err();
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     if unit_minutes(unit).is_none() {
         return Err(not_a_lookback(value));
@@ -85,7 +85,7 @@ pub fn check_lookback(value: &str) -> Result<(), Violation> {
         )));
     }
     // A run of digits too long for an `i64` is too long too.
-    if error == LookbackError::TooLong || digits(count) {
+    if error == Some(LookbackError::TooLong) || digits(count) {
         return Err(Violation::value_error(format!(
             "Lookback {} is too long to express in minutes (at most {MAX_LOOKBACK_MINUTES} \
              minutes)",
@@ -241,6 +241,16 @@ pub fn lookback_minutes(count: &[u8], unit: Option<char>) -> (r: Result<i64, Loo
         Some(minutes) => Ok(minutes),
         None => Err(LookbackError::TooLong),
     }
+}
+
+/// Whether a lookback of `count` (its digits, trimmed) and `unit` has
+/// minutes: what validation accepts ([`check_lookback`]), proved to be
+/// `lookback_spec`'s `Ok` (#2654).
+pub fn lookback_accepted(count: &[u8], unit: Option<char>) -> (r: bool)
+    ensures
+        r == lookback_spec(count@, unit) is Ok,
+{
+    lookback_minutes(count, unit).is_ok()
 }
 
 } // verus!
