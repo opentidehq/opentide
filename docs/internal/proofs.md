@@ -40,6 +40,7 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-schema` | `platforms` | The registry: `PLATFORMS` has `COUNT` rows, row `i` holds the identifier `PlatformId::ALL[i]` is written for, and no two rows share one (the `exec const`'s contract: a row moved, added or removed without the enum fails verification); `ALL` holds every variant at its own position; `spec` and `as_str` read the variant's row without a panic; `parse` gives `p` exactly for `p`'s identifier, so `parse(p.as_str()) == Some(p)`; `is_canonical_decimal` accepts exactly `0` or a digit `1`-`9` then ASCII digits; `shape_problem` is `None` exactly for an id in its platform's shape; `state_platforms` is the rows whose `ExternalId` is not `None`, in order ([#2613](https://github.com/opentidehq/opentide/issues/2613)) |
 | `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
@@ -52,7 +53,9 @@ that a proof relies on is a review finding.
 | Verus (`rust_verify`, `verus_builtin_macros`) and the Rust compiler it drives | the verifier itself: it translates the code to the solver's logic, and erases ghost code from the build | the release in `xtask/verus.toml` |
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
+| A platform's id pattern is matched by the `regex` crate (`matches_whole`), named in the proofs by the uninterpreted `whole_match(pattern, text)` and not modelled | the logic is `regex`'s, out of Verus's reach; the contract assumes only that the match is a function of the pattern and the text (the patterns are compiled once, and the tests compile and match every row's) | `#[verifier::external_body]` on `matches_whole` in `crates/opentide-schema/src/platforms.rs` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
 
-No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
-A proof that needs one adds its row here, with its reason, in the same pull request.
+No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof
+but the ones this table lists. A proof that needs one adds its row here, with its reason, in the
+same pull request.

@@ -37,4 +37,6 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
+  # `platforms`: the registry's identifiers are unique and round-trip.
+  "opentide-schema",
 ]
