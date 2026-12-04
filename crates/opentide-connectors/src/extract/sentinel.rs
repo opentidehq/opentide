@@ -723,7 +723,7 @@ pub fn file_stem(display_name: &str, tenant: &str, id: &str) -> String {
 }
 
 /// `stem`, or, when a file of this run already has that name (compared
-/// without case: display names are not unique in Sentinel), `stem` followed
+/// without case: a platform's rule names are not unique), `stem` followed
 /// by the first eight characters of the rule's id, or by a counter when the
 /// id is blank or taken too. Never ends in a space.
 pub fn unique_stem(stem: String, id: &str, taken: &[String]) -> String {
