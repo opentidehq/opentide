@@ -3292,6 +3292,7 @@ dependencies = [
  "minijinja",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",

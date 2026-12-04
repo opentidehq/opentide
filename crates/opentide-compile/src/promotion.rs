@@ -25,6 +25,10 @@ use regex::Regex;
 
 use crate::Json;
 use crate::strategy::{StatusStrategy, Statuses};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    lemma_sorted_disjoint_from_neighbours, lemma_splice_undo, sorted_disjoint, splice,
+};
 use vstd::prelude::*;
 
 /// The advice of a rule a promotion leaves as it is (`rule_not_promoted`).
@@ -450,13 +454,286 @@ pub open spec fn in_order(spans: Seq<(usize, usize)>, len: int, from: int) -> bo
     ))
 }
 
+/// `spans` as the shared specs write spans: pairs of naturals.
+pub open spec fn nat_spans(spans: Seq<(usize, usize)>) -> Seq<(nat, nat)> {
+    spans.map_values(|span: (usize, usize)| (span.0 as nat, span.1 as nat))
+}
+
+/// Whether `spans` are sorted and disjoint (`opentide_spec::sorted_disjoint`)
+/// and end within `len` bytes.
+pub open spec fn spans_within(spans: Seq<(usize, usize)>, len: int) -> bool {
+    &&& sorted_disjoint(nat_spans(spans))
+    &&& spans.len() > 0 ==> spans.last().1 <= len
+}
+
+/// `s` with each of `spans` replaced by `insert`, one `opentide_spec::splice`
+/// at a time from the last, so each splice's offsets are still `s`'s.
+pub open spec fn spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>) -> Seq<u8>
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        s
+    } else {
+        spliced(
+            splice(s, spans.last().0 as int, spans.last().1 as int, insert),
+            spans.drop_last(),
+            insert,
+        )
+    }
+}
+
+/// Whether each of `spans` is well formed and ends where the next may
+/// start, the first starting from `from` and the last ending within `len`.
+pub open spec fn chained(spans: Seq<(usize, usize)>, len: int, from: int) -> bool {
+    &&& forall|i: int| 0 <= i < spans.len() ==> #[trigger] spans[i].0 <= spans[i].1
+    &&& forall|i: int| 0 <= i < spans.len() - 1 ==> #[trigger] spans[i].1 <= spans[i + 1].0
+    &&& spans.len() > 0 ==> from <= spans[0].0 && spans.last().1 <= len
+}
+
+/// `in_order` is `chained`: each span checked against its neighbours.
+proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: int)
+    ensures
+        in_order(spans, len, from) <==> chained(spans, len, from),
+    decreases spans.len(),
+{
+    if spans.len() > 0 {
+        let rest = spans.skip(1);
+        let next = spans[0].1 as int;
+        lemma_in_order_neighbours(rest, len, next);
+        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] == spans[i + 1] by {}
+        if rest.len() > 0 {
+            assert(rest.last() == spans.last());
+            assert(rest[0] == spans[1]);
+        }
+        if in_order(spans, len, from) {
+            assert(chained(rest, len, next));
+            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+                if i > 0 {
+                    assert(rest[i - 1] == spans[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+                if i > 0 {
+                    assert(rest[i - 1] == spans[i]);
+                    assert(rest[i] == spans[i + 1]);
+                }
+            }
+        }
+        if chained(spans, len, from) {
+            assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i].0 <= rest[i].1 by {
+                assert(rest[i] == spans[i + 1]);
+            }
+            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i + 1].0 by {
+                assert(rest[i] == spans[i + 1]);
+                assert(rest[i + 1] == spans[i + 2]);
+            }
+            if spans.len() > 1 {
+                assert(spans[0].1 <= spans[1].0);
+            }
+            assert(chained(rest, len, next));
+        }
+    }
+}
+
+/// Spans in order up to `len` are in order up to any longer length.
+proof fn lemma_in_order_longer(spans: Seq<(usize, usize)>, len: int, longer: int, from: int)
+    requires
+        in_order(spans, len, from),
+        len <= longer,
+    ensures
+        in_order(spans, longer, from),
+    decreases spans.len(),
+{
+    if spans.len() > 0 {
+        lemma_in_order_longer(spans.skip(1), len, longer, spans[0].1 as int);
+    }
+}
+
+/// The spans before the last are in order up to where the last starts.
+proof fn lemma_in_order_init(spans: Seq<(usize, usize)>, len: int, from: int)
+    requires
+        in_order(spans, len, from),
+        spans.len() > 0,
+    ensures
+        in_order(spans.drop_last(), spans.last().0 as int, from),
+        from <= spans[0].0,
+        spans[0].0 <= spans.last().0 <= spans.last().1 <= len,
+{
+    let init = spans.drop_last();
+    lemma_in_order_neighbours(spans, len, from);
+    lemma_in_order_neighbours(init, spans.last().0 as int, from);
+    assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i] == spans[i] by {}
+    assert forall|i: int| 0 <= i < spans.len() implies spans[0].0 <= #[trigger] spans[i].0 by {
+        lemma_starts_rise(spans, i);
+    }
+    assert forall|i: int| 0 <= i < init.len() implies #[trigger] init[i].0 <= init[i].1 by {
+        assert(spans[i].0 <= spans[i].1);
+    }
+    assert forall|i: int| 0 <= i < init.len() - 1 implies #[trigger] init[i].1 <= init[i + 1].0 by {
+        assert(spans[i].1 <= spans[i + 1].0);
+    }
+    if init.len() > 0 {
+        let k = init.len() - 1;
+        assert(init.last() == spans[k]);
+        assert(spans[k].1 <= spans[k + 1].0);
+        assert(spans[k + 1] == spans.last());
+    }
+    assert(chained(init, spans.last().0 as int, from));
+}
+
+/// In chained spans, starts rise: none starts before the first.
+proof fn lemma_starts_rise(spans: Seq<(usize, usize)>, i: int)
+    requires
+        forall|j: int| 0 <= j < spans.len() ==> #[trigger] spans[j].0 <= spans[j].1,
+        forall|j: int| 0 <= j < spans.len() - 1 ==> #[trigger] spans[j].1 <= spans[j + 1].0,
+        0 <= i < spans.len(),
+    ensures
+        spans[0].0 <= spans[i].0,
+    decreases i,
+{
+    if i > 0 {
+        lemma_starts_rise(spans, i - 1);
+        assert(spans[i - 1].0 <= spans[i - 1].1);
+        assert(spans[i - 1].1 <= spans[i].0);
+    }
+}
+
+/// Rebuilding with the last span already spliced in is rebuilding with it.
+proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int)
+    requires
+        in_order(spans, s.len() as int, from),
+        spans.len() > 0,
+        0 <= from,
+    ensures
+        rebuilt(s, spans, insert, from) == rebuilt(
+            splice(s, spans.last().0 as int, spans.last().1 as int, insert),
+            spans.drop_last(),
+            insert,
+            from,
+        ),
+    decreases spans.len(),
+{
+    let last = spans.last();
+    let t = splice(s, last.0 as int, last.1 as int, insert);
+    lemma_in_order_init(spans, s.len() as int, from);
+    lemma_splice_undo(s, last.0 as int, last.1 as int, insert);
+    if spans.len() == 1 {
+        assert(spans[0] == last);
+        assert(spans.skip(1).len() == 0);
+        assert(spans.drop_last().len() == 0);
+        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(last.1 as int, s.len() as int));
+        assert(rebuilt(t, spans.drop_last(), insert, from) == t.subrange(from, t.len() as int));
+        assert(t.subrange(from, t.len() as int) =~= s.subrange(from, last.0 as int) + insert
+            + s.subrange(last.1 as int, s.len() as int));
+    } else {
+        let first = spans[0];
+        let rest = spans.skip(1);
+        let init = spans.drop_last();
+        assert(in_order(rest, s.len() as int, first.1 as int));
+        lemma_rebuilt_last(s, rest, insert, first.1 as int);
+        assert(rest.last() == last);
+        assert(rest.drop_last() =~= init.skip(1));
+        assert(init[0] == first);
+        assert(first.0 <= last.0);
+        assert(t.subrange(from, first.0 as int) =~= s.subrange(from, first.0 as int));
+        assert(init.len() > 0);
+        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert + rebuilt(
+            t,
+            init.skip(1),
+            insert,
+            first.1 as int,
+        ));
+        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert + rebuilt(
+            s,
+            rest,
+            insert,
+            first.1 as int,
+        ));
+    }
+}
+
+/// The bridge to the shared specs: spans `in_order` within `len` are
+/// exactly spans sorted and disjoint (`sorted_disjoint`) whose last ends
+/// within `len`.
+pub proof fn lemma_in_order_sorted_disjoint(spans: Seq<(usize, usize)>, len: int)
+    ensures
+        in_order(spans, len, 0) <==> spans_within(spans, len),
+{
+    let n = nat_spans(spans);
+    lemma_in_order_neighbours(spans, len, 0);
+    assert forall|i: int| 0 <= i < spans.len() implies #[trigger] n[i] == (
+        spans[i].0 as nat,
+        spans[i].1 as nat,
+    ) by {}
+    if in_order(spans, len, 0) {
+        assert forall|i: int| 0 <= i < n.len() implies #[trigger] n[i].0 <= n[i].1 by {
+            assert(spans[i].0 <= spans[i].1);
+        }
+        assert forall|i: int| 0 <= i < n.len() - 1 implies #[trigger] n[i].1 <= n[i + 1].0 by {
+            assert(spans[i].1 <= spans[i + 1].0);
+        }
+        lemma_sorted_disjoint_from_neighbours(n);
+    }
+    if spans_within(spans, len) {
+        assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+            assert(n[i].0 <= n[i].1);
+        }
+        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+            assert(n[i].1 <= n[i + 1].0);
+        }
+    }
+}
+
+/// The bridge to the shared specs: `rebuilt` from the start is the spans
+/// spliced one at a time (`spliced`, over `opentide_spec::splice`).
+pub proof fn lemma_rebuilt_spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>)
+    requires
+        in_order(spans, s.len() as int, 0),
+    ensures
+        rebuilt(s, spans, insert, 0) == spliced(s, spans, insert),
+    decreases spans.len(),
+{
+    if spans.len() == 0 {
+        assert(s.subrange(0, s.len() as int) =~= s);
+    } else {
+        let last = spans.last();
+        let t = splice(s, last.0 as int, last.1 as int, insert);
+        lemma_rebuilt_last(s, spans, insert, 0);
+        lemma_in_order_init(spans, s.len() as int, 0);
+        assert(t.len() >= last.0) by {
+            lemma_splice_undo(s, last.0 as int, last.1 as int, insert);
+        }
+        lemma_in_order_longer(spans.drop_last(), last.0 as int, t.len() as int, 0);
+        lemma_rebuilt_spliced(t, spans.drop_last(), insert);
+    }
+}
+
 /// `s` with each of `spans` replaced by `insert` (`promote_block_statuses`);
 /// `None` when the spans are not in order or overlap.
 ///
-/// Proved (#2620): `Some` exactly for spans `in_order` within `s`, and then
-/// it is `rebuilt`: every byte outside the spans kept, in order, and each
-/// span replaced by `insert`. None can panic.
+/// Proved (#2620), over the shared specs of `opentide-spec`: `Some` exactly
+/// for spans sorted and disjoint (`sorted_disjoint`) whose last ends within
+/// `s` (`spans_within`), and then it is `spliced`: each span replaced by
+/// `insert` with `splice`, every other byte kept, in order. None can panic.
 pub fn splice_spans(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r is Some <==> spans_within(spans@, s@.len() as int),
+        r matches Some(out) ==> out@ == spliced(s@, spans@, insert@),
+{
+    let r = splice_in_order(s, spans, insert);
+    proof {
+        lemma_in_order_sorted_disjoint(spans@, s@.len() as int);
+        if r is Some {
+            lemma_rebuilt_spliced(s@, spans@, insert@);
+        }
+    }
+    r
+}
+
+/// `splice_spans` as one pass: `Some` exactly for spans `in_order` within
+/// `s`, and then `rebuilt`, every byte outside the spans kept, in order, and
+/// each span replaced by `insert`.
+fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
     ensures
         r is Some <==> in_order(spans@, s@.len() as int, 0),
         r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
