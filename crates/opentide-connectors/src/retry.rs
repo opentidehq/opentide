@@ -118,9 +118,16 @@ impl RetryPolicy {
     /// The wait before retry number *retry* (0 for the first):
     /// `base_delay * 2^retry`, at most [`MAX_BACKOFF`].
     pub fn backoff(&self, retry: u32) -> Duration {
-        2u32.checked_pow(retry)
-            .and_then(|factor| self.base_delay.checked_mul(factor))
-            .map_or(MAX_BACKOFF, |delay| delay.min(MAX_BACKOFF))
+        // Doubled until the cap: `2^retry` itself would overflow past 31
+        // retries, where a base of a few nanoseconds is still under it.
+        let mut delay = self.base_delay.min(MAX_BACKOFF);
+        for _ in 0..retry {
+            if delay.is_zero() || delay >= MAX_BACKOFF {
+                break;
+            }
+            delay = delay.saturating_mul(2);
+        }
+        delay.min(MAX_BACKOFF)
     }
 
     /// How long to wait before sending a *method* request again after
@@ -358,6 +365,22 @@ mod tests {
         };
         assert_eq!(slow.backoff(1), MAX_BACKOFF);
         assert_eq!(slow.backoff(39), MAX_BACKOFF);
+    }
+
+    /// `base_delay * 2^retry` is zero for a zero base, however many retries
+    /// (#2629): `2^retry` past `u32` is no reason to wait the longest.
+    #[test]
+    fn a_zero_base_never_waits() {
+        let at_once = RetryPolicy::rate_limited(40, Duration::ZERO);
+        for retry in [0, 1, 31, 32, 39, u32::MAX] {
+            assert_eq!(at_once.backoff(retry), Duration::ZERO, "{retry}");
+        }
+        let tiny = RetryPolicy::rate_limited(40, Duration::from_nanos(1));
+        assert_eq!(
+            tiny.backoff(32),
+            MAX_BACKOFF.min(Duration::from_nanos(1 << 32))
+        );
+        assert_eq!(tiny.backoff(u32::MAX), MAX_BACKOFF);
     }
 
     #[test]
