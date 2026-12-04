@@ -78,6 +78,12 @@ so no diagnostic reports an escape or computes a span from one; `string_token_va
 `\x` is `x`, or a control character for `n`, `t`, `r`) and `unquote_name` reads quoted identifiers,
 which take no escapes. The two read different inputs, and neither can refuse what the other accepts.
 
+KQL has no part of #2670 to prove: it has no escape validator to agree with a decoder. Its lexer
+takes every `\x` in a plain string (a `\` before a line end ends the token, the parser's error),
+so no diagnostic reports an escape or computes a span from one; `string_token_value` is total (each
+`\x` is `x`, or a control character for `n`, `t`, `r`) and `unquote_name` reads quoted identifiers,
+which take no escapes. The two read different inputs, and neither can refuse what the other accepts.
+
 ## The trusted base
 
 A proof shows the code meets its contract **given** what is listed here. Anything not on this list
