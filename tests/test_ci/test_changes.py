@@ -64,7 +64,8 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
             ("opentide-schema", None),
         ],
     ),
-    "opentide-compile": ("crates/opentide-compile", [("opentide-schema", None)]),
+    # Verified (xtask/verus.toml): the path segment encoder.
+    "opentide-compile": ("crates/opentide-compile", [("opentide-schema", None), ("vstd", None)]),
     "opentide-cli": (
         "crates/opentide-cli",
         [("opentide-analysis", None), ("opentide-compile", None)],
@@ -81,7 +82,7 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # connectors read the workspace, which reads opentide-schema.
     "opentide-connectors": (
         "crates/opentide-connectors",
-        [("opentide-schema", None), ("opentide-workspace", None)],
+        [("opentide-schema", None), ("opentide-workspace", None), ("vstd", None)],
     ),
     "opentide-workspace": (
         "crates/opentide-workspace",
@@ -532,9 +533,10 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate's own file (xtask/verus.toml lists opentide-parse).
         ("crates/opentide-parse/src/token_set.rs", True),
         ("crates/opentide-parse/Cargo.toml", True),
-        # opentide-compile's own proofs (#2655-#2658), and a crate below it
-        # whose change the compile proofs build against.
+        # opentide-compile's own proofs (#2655-#2658, #2662), and a crate below
+        # it whose change the compile proofs build against.
         ("crates/opentide-compile/src/graylog.rs", True),
+        ("crates/opentide-compile/src/path.rs", True),
         ("crates/opentide-workspace/src/coverage.rs", True),
         # The shared ghost specs, a crate of their own below every other.
         ("crates/opentide-spec/src/lib.rs", True),

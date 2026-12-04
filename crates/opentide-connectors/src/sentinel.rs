@@ -12,9 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opentide_compile::deploy::PATH_SEGMENT;
+use crate::segment::seg;
 use opentide_compile::json::{Json, Object};
-use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -153,13 +152,13 @@ impl Sentinel {
         let workspace = cx.tenant.secret("workspace_name")?.expose();
         let mut url = format!(
             "{ARM_ENDPOINT}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.OperationalInsights/workspaces/{}/providers/Microsoft.SecurityInsights/alertRules",
-            utf8_percent_encode(subscription, PATH_SEGMENT),
-            utf8_percent_encode(group, PATH_SEGMENT),
-            utf8_percent_encode(workspace, PATH_SEGMENT)
+            seg(&cx.tenant.label, subscription)?,
+            seg(&cx.tenant.label, group)?,
+            seg(&cx.tenant.label, workspace)?
         );
         if let Some(rule_id) = rule_id {
             url.push('/');
-            url.extend(utf8_percent_encode(rule_id, PATH_SEGMENT));
+            url.push_str(&seg(&cx.tenant.label, rule_id)?.to_string());
         }
         Ok(url)
     }
@@ -370,7 +369,7 @@ impl Sentinel {
         let wait = request.timeout.min(MAX_SERVER_TIMEOUT).as_secs();
         let url = format!(
             "{LOGS_ENDPOINT}/workspaces/{}/query",
-            utf8_percent_encode(&workspace, PATH_SEGMENT)
+            seg(&cx.tenant.label, &workspace)?
         );
         let answer = self
             .send(cx, LOGS_SCOPE, |token| {
