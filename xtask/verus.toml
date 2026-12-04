@@ -96,4 +96,6 @@ verified = [
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields.
+  "opentide-compile",
 ]

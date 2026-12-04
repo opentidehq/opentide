@@ -316,11 +316,21 @@ fn detectors_and_examples() {
     );
 }
 
+/// What the pages ask of a rule's technique: the technique folded once, the
+/// rule's folded, then `technique::covers_folded`.
+fn covers_technique(detected: &str, wanted: &str) -> bool {
+    technique::covers_folded(&technique::fold(wanted), &technique::fold(detected))
+}
+
 #[test]
 fn small_helpers() {
     assert!(covers_technique("T1003", "T1003"));
     assert!(covers_technique("T1003.001", "T1003"));
     assert!(!covers_technique("T10030", "T1003"));
+    // One predicate with `info coverage`: case and surrounding blanks do not
+    // matter, and an empty technique is covered by nothing.
+    assert!(covers_technique("t1003.001", " T1003 "));
+    assert!(!covers_technique("T1003", ""));
     assert_eq!(codes(&[]), "-");
     assert_eq!(codes(&["T1".to_owned(), "T2".to_owned()]), "`T1`, `T2`");
     assert_eq!(or_dash(String::new(), "*None*"), "*None*");

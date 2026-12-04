@@ -3,26 +3,235 @@
 //! after it.
 
 use indexmap::IndexMap;
+use opentide_schema::std_specs::string_with_capacity;
+use vstd::prelude::*;
 
 use crate::json::Json;
 
-/// `value` as a double-quoted KQL string literal (`kql_string`).
-pub fn kql_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
+verus! {
+
+/// What KQL reads for the escape `\c`: the character the writer escapes
+/// with it, `None` for any other letter.
+pub open spec fn kql_unescape(c: char) -> Option<char> {
+    if c == '\\' {
+        Some('\\')
+    } else if c == '"' {
+        Some('"')
+    } else if c == 'n' {
+        Some('\n')
+    } else if c == 'r' {
+        Some('\r')
+    } else if c == 't' {
+        Some('\t')
+    } else {
+        None
+    }
+}
+
+/// How a string literal's body is read, as KQL reads it, from the text after
+/// the opening quote: the value up to the first quote that is not escaped,
+/// and how many characters that took, the closing quote included. `None`
+/// when no quote ends it or an escape is not one of the five.
+pub open spec fn kql_read(text: Seq<char>) -> Option<(Seq<char>, nat)>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        None
+    } else if text[0] == '"' {
+        Some((Seq::empty(), 1))
+    } else if text[0] == '\\' {
+        if text.len() < 2 {
+            None
+        } else {
+            match (kql_unescape(text[1]), kql_read(text.skip(2))) {
+                (Some(c), Some((rest, used))) => Some((seq![c] + rest, used + 2)),
+                _ => None,
+            }
+        }
+    } else {
+        match kql_read(text.skip(1)) {
+            Some((rest, used)) => Some((seq![text[0]] + rest, used + 1)),
+            None => None,
+        }
+    }
+}
+
+/// The characters the writer puts for `c`: `\\`, `\"`, `\n`, `\r`, `\t`, or
+/// `c` itself.
+pub open spec fn kql_escape(c: char) -> Seq<char> {
+    if c == '\\' {
+        seq!['\\', '\\']
+    } else if c == '"' {
+        seq!['\\', '"']
+    } else if c == '\n' {
+        seq!['\\', 'n']
+    } else if c == '\r' {
+        seq!['\\', 'r']
+    } else if c == '\t' {
+        seq!['\\', 't']
+    } else {
+        seq![c]
+    }
+}
+
+/// The body of the literal of `value`: each character escaped.
+pub open spec fn kql_body(value: Seq<char>) -> Seq<char>
+    decreases value.len(),
+{
+    if value.len() == 0 {
+        Seq::empty()
+    } else {
+        kql_escape(value[0]) + kql_body(value.skip(1))
+    }
+}
+
+/// One character more: its escape follows the body so far.
+proof fn lemma_kql_body_push(value: Seq<char>, c: char)
+    ensures
+        kql_body(value.push(c)) == kql_body(value) + kql_escape(c),
+    decreases value.len(),
+{
+    reveal_with_fuel(kql_body, 2);
+    if value.len() == 0 {
+        assert(value.push(c).skip(1) =~= Seq::<char>::empty());
+        assert(value.push(c)[0] == c);
+        assert(kql_body(Seq::<char>::empty()) == Seq::<char>::empty());
+        assert(kql_escape(c) + Seq::<char>::empty() =~= kql_escape(c));
+    } else {
+        assert(value.push(c).skip(1) =~= value.skip(1).push(c));
+        lemma_kql_body_push(value.skip(1), c);
+        assert(value.push(c)[0] == value[0]);
+        assert(kql_escape(value[0]) + (kql_body(value.skip(1)) + kql_escape(c)) =~= (kql_escape(
+            value[0],
+        ) + kql_body(value.skip(1))) + kql_escape(c));
+    }
+}
+
+/// The body is read back as the value, and ends where the closing quote
+/// is, whatever follows it: no quote of the body ends it early.
+proof fn lemma_kql_read_body(value: Seq<char>, rest: Seq<char>)
+    ensures
+        kql_read(kql_body(value) + seq!['"'] + rest) == Some((value, kql_body(value).len() + 1)),
+    decreases value.len(),
+{
+    reveal_with_fuel(kql_read, 2);
+    reveal_with_fuel(kql_body, 2);
+    let text = kql_body(value) + seq!['"'] + rest;
+    if value.len() == 0 {
+        assert(kql_body(value) =~= Seq::<char>::empty());
+        assert(text =~= seq!['"'] + rest);
+        assert(text[0] == '"');
+    } else {
+        let c = value[0];
+        let tail = value.skip(1);
+        lemma_kql_read_body(tail, rest);
+        let after = kql_body(tail) + seq!['"'] + rest;
+        let e = kql_escape(c);
+        assert(text =~= e + after);
+        if c == '\\' || c == '"' || c == '\n' || c == '\r' || c == '\t' {
+            assert(e.len() == 2);
+            assert(text[0] == '\\');
+            assert(text[1] == e[1]);
+            assert(text.skip(2) =~= after);
+            assert(kql_unescape(e[1]) == Some(c));
+            assert(kql_body(value) =~= e + kql_body(tail));
+            assert(seq![c] + tail =~= value);
+        } else {
+            assert(e =~= seq![c]);
+            assert(text[0] == c);
+            assert(text.skip(1) =~= after);
+            assert(kql_body(value) =~= seq![c] + kql_body(tail));
+            assert(seq![c] + tail =~= value);
+        }
+    }
+}
+
+/// The body of `value` holds no line break, whatever the value.
+proof fn lemma_kql_body_one_line(value: Seq<char>)
+    ensures
+        forall|i: int|
+            0 <= i < kql_body(value).len() ==> kql_body(value)[i] != '\n' && kql_body(value)[i]
+                != '\r',
+    decreases value.len(),
+{
+    reveal_with_fuel(kql_body, 2);
+    if value.len() > 0 {
+        lemma_kql_body_one_line(value.skip(1));
+        let e = kql_escape(value[0]);
+        let t = kql_body(value.skip(1));
+        assert forall|i: int| 0 <= i < kql_body(value).len() implies kql_body(value)[i] != '\n'
+            && kql_body(value)[i] != '\r' by {
+            assert(kql_body(value) =~= e + t);
+            if i >= e.len() {
+                assert((e + t)[i] == t[i - e.len()]);
+            } else {
+                assert((e + t)[i] == e[i]);
+            }
+        }
+    }
+}
+
+/// `value` as a double-quoted KQL string literal (`kql_string`): `"`, the
+/// body (`\\`, `\"`, `\n`, `\r` and `\t` for the characters that need them),
+/// `"`. Read as KQL reads a literal it gives `value` back and ends at its last
+/// character; it holds no line break.
+pub fn kql_string(value: &str) -> (r: String)
+    ensures
+        r@ == seq!['"'] + kql_body(value@) + seq!['"'],
+        kql_read(r@.skip(1)) == Some((value@, (r@.len() - 1) as nat)),
+        forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
+{
+    let mut out = string_with_capacity(value.len().saturating_add(2));
     out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: value.chars()
+        invariant
+            read == iter.history(),
+            out@ == seq!['"'] + kql_body(read),
+    {
+        proof {
+            lemma_kql_body_push(read, c);
+            assert(seq!['"'] + (kql_body(read) + kql_escape(c)) =~= (seq!['"'] + kql_body(read))
+                + kql_escape(c));
+            read = read.push(c);
+        }
+        if c == '\\' {
+            out.push('\\');
+            out.push('\\');
+        } else if c == '"' {
+            out.push('\\');
+            out.push('"');
+        } else if c == '\n' {
+            out.push('\\');
+            out.push('n');
+        } else if c == '\r' {
+            out.push('\\');
+            out.push('r');
+        } else if c == '\t' {
+            out.push('\\');
+            out.push('t');
+        } else {
+            out.push(c);
         }
     }
     out.push('"');
+    proof {
+        assert(read =~= value@);
+        let body = kql_body(value@);
+        assert(out@ =~= seq!['"'] + body + seq!['"']);
+        lemma_kql_read_body(value@, Seq::empty());
+        assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
+        lemma_kql_body_one_line(value@);
+        assert forall|j: int| 0 <= j < out@.len() implies out@[j] != '\n' && out@[j] != '\r' by {
+            if j > 0 && j < out@.len() - 1 {
+                assert(out@[j] == body[j - 1]);
+            }
+        }
+    }
     out
 }
+
+} // verus!
 
 /// A float as a KQL `real` literal: the shortest digits that read back, with
 /// a decimal point or an exponent so that KQL reads a real and not a long

@@ -13,6 +13,7 @@ use opentide_schema::objects::any::Any;
 use opentide_schema::objects::platform::elastic::{
     ElasticConfig, ElasticFilter, IntegrationChoice, JobId, RiskChoice, RuleType, SeverityChoice,
 };
+use opentide_schema::vocab::technique;
 use serde::Serialize;
 
 use crate::Context;
@@ -920,7 +921,7 @@ pub fn threat(cx: &Context<'_>, rule: &Rule) -> Vec<Json> {
         if non_enterprise(name) {
             continue;
         }
-        let parent = id.split('.').next().unwrap_or(id).to_owned();
+        let parent = technique::parent(id);
         for stage in cx.attack.stages(id) {
             let Some((stage, _)) = tactic(&stage) else {
                 continue;
@@ -930,7 +931,7 @@ pub fn threat(cx: &Context<'_>, rule: &Rule) -> Vec<Json> {
                 .or_default()
                 .entry(parent.clone())
                 .or_default();
-            if id.contains('.') && !subs.contains(id) {
+            if technique::is_sub_technique(id) && !subs.contains(id) {
                 subs.push(id.clone());
             }
         }
@@ -1008,6 +1009,29 @@ pub fn threat(cx: &Context<'_>, rule: &Rule) -> Vec<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `threat` array files a sub-technique under the parent
+    /// `technique::parent` reads, as `split('.')` did (#2656).
+    #[test]
+    fn the_parent_is_the_shared_reading() {
+        for id in [
+            "T1059",
+            "T1059.001",
+            "",
+            ".",
+            ".001",
+            "T1059.",
+            "T1.2.3",
+            "é.é",
+        ] {
+            assert_eq!(
+                technique::parent(id),
+                id.split('.').next().unwrap_or(id),
+                "{id:?}"
+            );
+            assert_eq!(technique::is_sub_technique(id), id.contains('.'), "{id:?}");
+        }
+    }
 
     /// A missing field and a duration past the bound are named under
     /// `configurations.elastic`, with their code and path.
