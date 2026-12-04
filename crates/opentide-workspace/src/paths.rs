@@ -197,7 +197,8 @@ proof fn lemma_name_must_end_the_text(path: Seq<u8>, name: Seq<u8>, other: Seq<u
     }
 }
 
-/// Whether `a` and `b` are the same bytes.
+/// Whether `a` and `b` are the same bytes, compared from the end: paths that
+/// differ share their start (the workspace's folder) and differ at the end.
 fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
     ensures
         r == (a@ == b@),
@@ -205,18 +206,18 @@ fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
     if a.len() != b.len() {
         return false;
     }
-    let mut i: usize = 0;
-    while i < a.len()
+    let mut i: usize = a.len();
+    while i > 0
         invariant
             i <= a.len(),
             a.len() == b.len(),
-            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
-        decreases a.len() - i,
+            forall|j: int| i <= j < a.len() ==> a@[j] == b@[j],
+        decreases i,
     {
-        if a[i] != b[i] {
+        if a[i - 1] != b[i - 1] {
             return false;
         }
-        i += 1;
+        i -= 1;
     }
     proof {
         assert(a@ =~= b@);
@@ -233,21 +234,22 @@ fn ends_with_bytes(s: &[u8], suffix: &[u8]) -> (r: bool)
         return false;
     }
     let off = s.len() - suffix.len();
-    let mut i: usize = 0;
-    while i < suffix.len()
+    // From the end, as `bytes_eq`.
+    let mut i: usize = suffix.len();
+    while i > 0
         invariant
             i <= suffix.len(),
             off + suffix.len() == s.len(),
-            forall|j: int| 0 <= j < i ==> s@[off as int + j] == suffix@[j],
-        decreases suffix.len() - i,
+            forall|j: int| i <= j < suffix.len() ==> s@[off as int + j] == suffix@[j],
+        decreases i,
     {
-        if s[off + i] != suffix[i] {
+        if s[off + i - 1] != suffix[i - 1] {
             proof {
-                assert(s@.skip(off as int)[i as int] != suffix@[i as int]);
+                assert(s@.skip(off as int)[i - 1] != suffix@[i - 1]);
             }
             return false;
         }
-        i += 1;
+        i -= 1;
     }
     proof {
         assert(s@.skip(off as int) =~= suffix@);
