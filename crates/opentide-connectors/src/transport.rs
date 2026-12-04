@@ -228,30 +228,12 @@ pub struct RequestBuilder {
     request: Result<Request, String>,
 }
 
-/// Whether *url*, as written, has a `.` or `..` segment in its path. Parsing
-/// drops it (with the segment before, for `..`), so a name or id written
-/// into a path (`..`, or `a\..\..\x`, `\` separating too) would send the
-/// request, with the tenant's credentials, to another path (#2602). `%2e`
-/// is a dot there, as the URL standard reads it; the query and fragment
-/// are not the path.
-fn has_dot_segment(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    // The authority ends at the first separator; the path is what follows.
-    let Some((_, path)) = rest.split_once(['/', '\\']) else {
-        return false;
-    };
-    path.split(['/', '\\']).any(|segment| {
-        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
-        segment == "." || segment == ".."
-    })
-}
-
 impl RequestBuilder {
     pub(crate) fn new(method: Method, url: &str) -> Self {
-        if has_dot_segment(url) {
+        // A `.` or `..` segment (`%2e` too) would send the request, with the
+        // tenant's credentials, to another path (#2602): proved in
+        // `opentide_compile::path`.
+        if opentide_compile::path::has_dot_segment(url.as_bytes()) {
             return Self {
                 request: Err(
                     "builder error: the URL's path has a `.` or `..` segment, which \
@@ -707,16 +689,8 @@ pub fn body_too_large(size: impl fmt::Display, max_body: usize) -> TransportFail
 /// (#1936), with [`TransportFailure::Deadline`].
 pub const DEADLINE_READ_TIMEOUTS: u32 = 4;
 
-/// The instant *limit* from now. A limit too long for the clock (a
-/// `--timeout 1e300`, an SDK caller's `Duration::MAX`) has no deadline but
-/// the far future (tokio's own, 30 years), never a panic on the overflow.
-#[must_use]
-pub fn deadline_after(limit: Duration) -> tokio::time::Instant {
-    let now = tokio::time::Instant::now();
-    now.checked_add(limit)
-        .or_else(|| now.checked_add(Duration::from_hours(24 * 365 * 30)))
-        .unwrap_or(now)
-}
+// The deadlines' arithmetic: total for every timeout, proved (#2663).
+pub use crate::deadline::{deadline_after, deadline_from};
 
 /// The native transport: reqwest on rustls.
 #[cfg(not(target_os = "wasi"))]
@@ -794,7 +768,7 @@ impl ReqwestTransport {
             // timeout has run, so a tenant that cannot be reached is reported
             // as one (a connect failure), never as a slow answer. The body's
             // reads are held to `timeout` each below.
-            .read_timeout(connect_timeout.saturating_add(settings.timeout))
+            .read_timeout(crate::deadline::sum(connect_timeout, settings.timeout))
             .redirect(redirect_policy())
             .no_proxy();
         for proxy in spec.proxies.proxies()? {
@@ -817,8 +791,10 @@ impl ReqwestTransport {
         let read = request
             .timeout()
             .map_or(self.read_timeout, |own| own.max(self.read_timeout));
-        self.connect_timeout
-            .saturating_add(read.saturating_mul(DEADLINE_READ_TIMEOUTS))
+        crate::deadline::sum(
+            self.connect_timeout,
+            crate::deadline::times(read, DEADLINE_READ_TIMEOUTS),
+        )
     }
 
     /// Which way *error* failed, as `HttpClient` used to read reqwest's.
@@ -920,6 +896,52 @@ impl Transport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The model of `opentide_compile::path`'s proof against the `url`
+    /// crate: a segment appended to a path is one more segment of it; an
+    /// empty text, `.` and `..` are no segment, and the dots the transport
+    /// refuses.
+    #[test]
+    fn a_segment_is_one_more_segment_of_the_url_the_request_goes_to() {
+        use opentide_compile::path::seg;
+        const PIECES: [&str; 22] = [
+            "a", "Z", "0", ".", "..", "/", "\\", "?", "#", "%", "%2e", "%2E", " ", "\"", "<", "{",
+            "`", "é", "日", "😀", "\u{7f}", "\n",
+        ];
+        let mut seed: u64 = 0x2662;
+        let mut next = move |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).unwrap() % bound
+        };
+        let mut texts: Vec<String> = PIECES.iter().map(|piece| (*piece).to_owned()).collect();
+        for _ in 0..20_000 {
+            texts.push((0..next(8)).map(|_| PIECES[next(PIECES.len())]).collect());
+        }
+        for text in texts {
+            let Ok(written) = seg(&text).map(|segment| segment.to_string()) else {
+                // No segment carries them; written as their dots, the
+                // transport refuses them.
+                assert!(matches!(text.as_str(), "" | "." | ".."), "{text:?}");
+                for dots in ["%2E", "%2E%2E"] {
+                    let url = format!("https://tenant.invalid/api/v1/{dots}");
+                    assert!(RequestBuilder::new(Method::GET, &url).build().is_err());
+                }
+                continue;
+            };
+            let url = format!("https://tenant.invalid/api/v1/{written}");
+            let built = RequestBuilder::new(Method::GET, &url).build();
+            let parsed = url::Url::parse(&url).unwrap();
+            let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
+            assert_eq!(segments, ["api", "v1", written.as_str()], "{text:?}");
+            assert!(
+                parsed.query().is_none() && parsed.fragment().is_none(),
+                "{text:?}"
+            );
+            assert!(built.is_ok(), "{text:?}");
+        }
+    }
 
     /// A server on a free local port that answers each connection with
     /// what *answer* writes on the open socket, after reading the request.

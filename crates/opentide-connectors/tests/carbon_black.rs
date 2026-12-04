@@ -352,3 +352,52 @@ fn carbon_black_refuses_a_created_report_without_an_id() {
         assert_eq!(tenant.proxy.requests().len(), 3);
     }
 }
+
+/// #2662: the organisation key is one segment of the path it is asked for
+/// by: `a/b?c#d` asked for `/orgs/a/b`, with a query, another endpoint.
+#[test]
+fn carbon_black_the_org_key_is_one_segment_of_the_path_it_is_asked_for_by() {
+    use opentide_connectors::connector::{Prober as _, TenantContext};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string(r#"{"results": []}"#),
+            )
+            .mount(&server),
+    );
+    let env = opentide_connectors::Environment::from_pairs([("CBC_TOKEN", "cbc-test-token")]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}\"\norg_key = \"a/b?c#d\"\ntoken = \"$CBC_TOKEN\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        carbon_black::PLATFORM,
+        "prod",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &carbon_black::http_settings(Duration::from_secs(5)),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    block_on(async { CarbonBlack.probe(cx).await })
+        .unwrap()
+        .unwrap();
+    let received = rt.block_on(server.received_requests()).unwrap();
+    assert_eq!(received.len(), 1, "{received:?}");
+    assert_eq!(
+        received[0].url.path(),
+        "/threathunter/watchlistmgr/v3/orgs/a%2Fb%3Fc%23d/watchlists"
+    );
+    assert_eq!(received[0].url.query(), None);
+}

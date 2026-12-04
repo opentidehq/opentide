@@ -15,7 +15,6 @@ mod sentinel;
 
 pub use sentinel::{sentinel, sentinel_with};
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,7 +24,7 @@ use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::extract::defender;
 use opentide_connectors::extract::elastic;
 use opentide_connectors::extract::plan;
-use opentide_connectors::paging::MAX_PAGES;
+use opentide_connectors::paging::{MAX_PAGES, Pages, Seen};
 use opentide_connectors::{Environment, HttpClient, Tenant};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
@@ -412,20 +411,23 @@ fn elastic_run(
     let destination = soft_canonicalize::soft_canonicalize(&destination).unwrap_or(destination);
     let connector = opentide_connectors::elastic::Elastic;
     let per_page: i64 = 100;
-    let mut page: i64 = 1;
     let mut total = 0usize;
-    let mut written: Vec<String> = Vec::new();
+    let mut written = plan::Names::default();
     let mut skipped = Skipped::new("elastic_import_rule_skipped");
     // The rules already planned, by Kibana id: a server that ignores `page`
     // answers the first page again, which would write each rule again under
     // a suffixed name, page after page.
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen = Seen::new();
+    // At most `MAX_PAGES` pages, fixed before the first request
+    // (`paging::Pages`, proved).
+    let mut pages = Pages::new(MAX_PAGES);
     loop {
-        if usize::try_from(page).unwrap_or(usize::MAX) > MAX_PAGES {
+        if !pages.take() {
             return Err(format!(
                 "Kibana still had rules after {MAX_PAGES} pages; the import is stopped there"
             ));
         }
+        let page = i64::try_from(pages.page()).unwrap_or(i64::MAX);
         let answer = block_on(async {
             let cancel = CancellationToken::new();
             let context = TenantContext {
@@ -444,15 +446,22 @@ fn elastic_run(
             break;
         }
         let full = rules.len() >= usize::try_from(per_page).unwrap_or(100);
-        // A rule without an id cannot be told from another: it is kept.
-        let fresh: Vec<CJson> = rules
-            .into_iter()
-            .filter(|rule| {
-                rule.get("id")
-                    .and_then(CJson::as_str)
-                    .is_none_or(|id| seen.insert(id.to_owned()))
-            })
-            .collect();
+        // A rule without an id cannot be told from another: it is kept. A
+        // rule whose id was seen is not planned twice (`paging::Seen`).
+        let mut fresh: Vec<CJson> = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let first = match rule.get("id").and_then(CJson::as_str) {
+                None => true,
+                Some(id) => {
+                    let first;
+                    (seen, first) = seen.first_time(id.to_owned());
+                    first
+                }
+            };
+            if first {
+                fresh.push(rule);
+            }
+        }
         if fresh.is_empty() {
             break;
         }
@@ -464,7 +473,6 @@ fn elastic_run(
         if !full {
             break;
         }
-        page += 1;
     }
     Ok(Object::from([
         ("status".into(), Json::str("success")),

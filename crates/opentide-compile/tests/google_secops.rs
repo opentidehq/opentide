@@ -310,19 +310,27 @@ fn every_request_equals_its_fixture() {
         );
         let state = run_state(&settings(&compiled.block), strategy(&compiled.status));
         assert_eq!(
-            deployment_request(&instance, RULE_ID, &state).to_json(),
+            deployment_request(&instance, RULE_ID, &state)
+                .unwrap()
+                .to_json(),
             fixture("deployment"),
             "{stem}"
         );
         assert_eq!(
-            deployment_request(&instance, RULE_ID, &RunState::disabled()).to_json(),
+            deployment_request(&instance, RULE_ID, &RunState::disabled())
+                .unwrap()
+                .to_json(),
             fixture("disable"),
             "{stem}"
         );
         assert_eq!(
             Json::Array(vec![
-                deployment_request(&instance, RULE_ID, &RunState::disabled()).to_json(),
-                archived_request(&instance, RULE_ID, true).to_json(),
+                deployment_request(&instance, RULE_ID, &RunState::disabled())
+                    .unwrap()
+                    .to_json(),
+                archived_request(&instance, RULE_ID, true)
+                    .unwrap()
+                    .to_json(),
             ]),
             fixture("archive"),
             "{stem}"

@@ -214,3 +214,65 @@ fn pages_that_overlap_keep_each_cluster_once() {
     assert_eq!(unique.len(), 160);
     assert_eq!(asked, 3);
 }
+
+/// The paths a MISP stand-in was asked for, after `calls` ran on a client of
+/// it: each answers `{"Event": {"uuid": "a/b?c#d"}}`, a search a list of one.
+fn paths_asked(calls: impl FnOnce(&MispClient)) -> Vec<(String, String, Option<String>)> {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let event = serde_json::json!({"Event": {"uuid": "a/b?c#d"}});
+    runtime.block_on(async {
+        wiremock::Mock::given(wiremock::matchers::path("/events/restSearch"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json([&event]))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(&event))
+            .mount(&server)
+            .await;
+    });
+    let env = opentide_connectors::Environment::from_pairs([("NO_PROXY", "*")]);
+    let client = MispClient::new("misp", &server.uri(), "key", false, &env, None, "0.0.0").unwrap();
+    calls(&client);
+    runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .into_iter()
+        .map(|request| {
+            (
+                request.method.to_string(),
+                request.url.path().to_owned(),
+                request.url.query().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_event_address_is_one_segment_of_the_path_it_is_asked_for_by() {
+    // #2662: the address was written into the path as it was, so an event
+    // of uuid `a/b?c#d` asked for `events/edit/a/b`, with a query.
+    let asked = paths_asked(|client| {
+        assert_eq!(client.search_opentide_events("x").unwrap().len(), 1);
+        client
+            .edit_event(
+                "a/b?c#d",
+                &Json::Object(opentide_compile::json::Object::default()),
+            )
+            .unwrap();
+        client.publish_event("a/b?c#d").unwrap();
+        client.unpublish_event("a/b?c#d").unwrap();
+        client.delete_event("a/b?c#d").unwrap();
+    });
+    let owned = |method: &str, path: &str| (method.to_owned(), path.to_owned(), None);
+    assert_eq!(
+        asked[1..],
+        [
+            owned("GET", "/events/view/a%2Fb%3Fc%23d"),
+            owned("POST", "/events/edit/a%2Fb%3Fc%23d"),
+            owned("POST", "/events/publish/a%2Fb%3Fc%23d"),
+            owned("POST", "/events/unpublish/a%2Fb%3Fc%23d"),
+            owned("DELETE", "/events/a%2Fb%3Fc%23d"),
+        ]
+    );
+}

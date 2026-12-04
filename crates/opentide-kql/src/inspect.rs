@@ -81,6 +81,20 @@ pub fn lex_spans(source: &str) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
+/// The value of `source` when the lexer reads all of it as exactly one
+/// string token (its quotes and prefixes removed, its escapes read, as the
+/// analysis reads a literal); `None` for any other text. opentide-compile's
+/// test of `kql_string` (#2658) cross-checks its writer against it.
+#[must_use]
+pub fn string_value(source: &str) -> Option<String> {
+    let lexemes = lex_kql(source);
+    let [only] = lexemes.as_slice() else {
+        return None;
+    };
+    (K::from_raw(only.kind) == K::STRING && usize::from(only.range.len()) == source.len())
+        .then(|| crate::syntax_util::string_token_value(source))
+}
+
 /// Whether the tree of `source` prints back as `source`.
 #[must_use]
 pub fn parse_is_lossless(source: &str) -> bool {

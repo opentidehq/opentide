@@ -76,6 +76,12 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
+  # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
+  # only what may be resent, pacing keeps a tenant's rate, pagers stop;
+  # `share/ledger`, `elastic` query masking, the import file names: the
+  # ledger's collapse and lookups, a mask of the same length and still
+  # UTF-8, a unique stem and a run's names each once.
+  "opentide-connectors",
   # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
   # over i128, and the filesize comparisons it decides.
   "opentide-yara",
@@ -96,4 +102,8 @@ verified = [
   # `check::support`: the RE2 rewrite of a pattern panics on none, and keeps
   # every character it takes (#2647).
   "opentide-yaral",
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
+  # `path`: `seg`, the one encoder of a name or id written into a request's
+  # path, is one segment of it; the transport's dot-segment refusal.
+  "opentide-compile",
 ]

@@ -28,6 +28,7 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
+use crate::segment::seg;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
@@ -196,7 +197,7 @@ impl<'a> Client<'a> {
             .send(
                 self.request(
                     crate::transport::Method::PUT,
-                    &format!("{endpoint}{rule_id}/"),
+                    &format!("{endpoint}{}/", seg(&self.cx.tenant.label, rule_id)?),
                 )?
                 .body(body.to_vec()),
             )
@@ -239,7 +240,11 @@ impl<'a> Client<'a> {
 
     /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
-        let url = format!("{}{rule_id}/", self.endpoint(kind)?);
+        let url = format!(
+            "{}{}/",
+            self.endpoint(kind)?,
+            seg(&self.cx.tenant.label, rule_id)?
+        );
         let answer = self
             .send(self.request(crate::transport::Method::DELETE, &url)?)
             .await?;
