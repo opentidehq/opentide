@@ -310,8 +310,11 @@ pub fn covers_folded(technique: &str, candidate: &str) -> (r: bool)
 
 } // verus!
 
-/// `text` as an id is meant: without surrounding whitespace, in lower case.
-fn folded(text: &str) -> String {
+/// `text` as an id is meant: without surrounding whitespace, in lower case,
+/// the reading [`covers_folded`] takes on both sides. A caller that asks
+/// about one id many times folds it once and calls [`covers_folded`].
+#[must_use]
+pub fn fold(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
@@ -319,9 +322,10 @@ fn folded(text: &str) -> String {
 /// same technique, or one of its sub-techniques (`T1059` covers
 /// `t1059.001`), without regard to case or surrounding blanks; an empty
 /// query covers nothing. The one predicate the coverage command, the catalog
-/// filter and the generated docs share.
+/// filter and the generated docs share. It folds both sides on every call;
+/// in a loop, [`fold`] each side once and ask [`covers_folded`].
 pub fn covers(requested: &str, candidate: &str) -> bool {
-    covers_folded(&folded(requested), &folded(candidate))
+    covers_folded(&fold(requested), &fold(candidate))
 }
 
 #[cfg(test)]

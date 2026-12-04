@@ -501,15 +501,16 @@ impl Pages<'_, '_> {
         unique(techniques)
             .into_iter()
             .map(|technique| {
+                let wanted = technique::fold(technique);
                 let rules = self
                     .catalog
                     .rules
                     .iter()
                     .filter(|record| {
                         self.catalog
-                            .rule_techniques(&record.uuid)
+                            .rule_techniques_folded(&record.uuid)
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|record| self.link_to(&record.uuid, from, false))
                     .collect();
@@ -2402,7 +2403,7 @@ impl Pages<'_, '_> {
             .catalog
             .rules
             .iter()
-            .flat_map(|record| self.catalog.rule_techniques(&record.uuid))
+            .flat_map(|record| self.catalog.rule_techniques_folded(&record.uuid))
             .collect();
         let order = self.vocab.attack_tactics();
         let mut by_tactic: Vec<(String, Vec<&String>)> = Vec::new();
@@ -2437,9 +2438,10 @@ impl Pages<'_, '_> {
                 let gaps: Vec<String> = techniques
                     .iter()
                     .filter(|technique| {
+                        let wanted = technique::fold(technique);
                         !detected
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|technique| inline_code(technique))
                     .collect();
@@ -2591,13 +2593,6 @@ fn entry_link(entry: &Enriched, fallback: &str, label: Option<&str>) -> String {
 /// `values` each once, in order.
 fn unique(values: &[String]) -> Vec<&String> {
     opentide_core::text::unique(values)
-}
-
-/// Whether detecting `detected` detects `wanted`: the same technique, or
-/// one of its sub-techniques, as `info coverage` reads them (without regard
-/// to case or surrounding blanks): [`technique::covers`], the one predicate.
-fn covers_technique(detected: &str, wanted: &str) -> bool {
-    technique::covers(wanted, detected)
 }
 
 /// Codes as code spans, comma-separated; `-` when there are none.

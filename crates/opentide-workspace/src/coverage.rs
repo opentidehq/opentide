@@ -5,6 +5,7 @@
 use indexmap::IndexMap;
 use opentide_schema::objects::FieldRole;
 use opentide_schema::tree::{Node, Value};
+use opentide_schema::vocab::technique;
 use serde::Serialize;
 
 use crate::fields::{as_list, get, mapping, role_values};
@@ -126,7 +127,7 @@ pub fn rule_technique_index(index: &Index) -> IndexMap<String, RuleTechniques> {
 /// The one predicate coverage, the catalog filter and the generated docs share
 /// ([`opentide_schema::vocab::technique::covers`], proved).
 pub fn technique_covers(requested: &str, candidate: &str) -> bool {
-    opentide_schema::vocab::technique::covers(requested, candidate)
+    technique::covers(requested, candidate)
 }
 
 /// The rules that cover one technique (`info coverage`'s document).
@@ -153,20 +154,15 @@ pub fn match_technique(
     index: &IndexMap<String, RuleTechniques>,
 ) -> TechniqueMatch {
     let needle = technique.trim();
+    let wanted = technique::fold(needle);
+    let covers =
+        |candidate: &&String| technique::covers_folded(&wanted, &technique::fold(candidate));
     let mut own = Vec::new();
     let mut inherited = Vec::new();
     let mut matched = std::collections::BTreeSet::new();
     for (uuid, techniques) in index {
-        let own_hits: Vec<&String> = techniques
-            .own
-            .iter()
-            .filter(|t| technique_covers(needle, t))
-            .collect();
-        let inherited_hits: Vec<&String> = techniques
-            .inherited
-            .iter()
-            .filter(|t| technique_covers(needle, t))
-            .collect();
+        let own_hits: Vec<&String> = techniques.own.iter().filter(covers).collect();
+        let inherited_hits: Vec<&String> = techniques.inherited.iter().filter(covers).collect();
         matched.extend(own_hits.iter().map(|t| (*t).clone()));
         matched.extend(inherited_hits.iter().map(|t| (*t).clone()));
         if !own_hits.is_empty() {
