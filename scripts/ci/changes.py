@@ -313,13 +313,16 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
     "website": ("docs/*", "crates/*/Cargo.toml"),
-    # `cargo xtask verify` (the `verify` job): the pin, the command and the
-    # script that installs Verus. A change to a verified crate, or to a
+    # `cargo xtask verify` (the `verify` job): the pin, the command (its
+    # module, the library and binary that declare it, xtask's manifest) and
+    # the script that installs Verus. A change to a verified crate, or to a
     # workspace crate below it, runs it too (`plan_for_paths`, VERIFIED).
     "verify": (
         "xtask/verus.toml",
         "xtask/src/verify.rs",
+        "xtask/src/lib.rs",
         "xtask/src/main.rs",
+        "xtask/Cargo.toml",
         "scripts/verus-install.sh",
     ),
 }
