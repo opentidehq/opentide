@@ -691,11 +691,14 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
 {
     let p = pattern.as_bytes();
+    let t = text.as_bytes();
     let mut texts: Vec<&[u8]> = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < p.len()
         invariant
+            p@ == pattern.spec_bytes(),
+            t@ == text.spec_bytes(),
             0 <= start <= i <= p@.len(),
             texts@.len() == 0 ==> start == 0,
             glob_tokens(p@.take(i as int)) == (if texts@.len() == 0 {
@@ -714,6 +717,20 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         }
         if p[i] == b'*' {
             let piece = vstd::slice::slice_subrange(p, start, i);
+            // A text that does not start with the first piece fails before
+            // the list is allocated, as the split did.
+            if texts.is_empty() && !has_at(t, 0, piece) {
+                proof {
+                    assert(piece@ =~= p@.take(i as int));
+                    assert(glob_tokens(p@) =~= glob_tokens(p@.take(i as int)) + glob_tokens(
+                        p@.skip(i as int),
+                    ));
+                    assert(lit(piece@) == glob_tokens(p@.take(i as int)));
+                    assert(glob_tokens(p@) == lit(piece@) + glob_tokens(p@.skip(i as int)));
+                    lemma_lit_prefix(piece@, glob_tokens(p@.skip(i as int)), t@);
+                }
+                return false;
+            }
             texts.push(piece);
             proof {
                 assert(views(texts@) =~= views(before).push(piece@));
@@ -735,6 +752,19 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         }
         i += 1;
     }
+    if texts.is_empty() {
+        // No `*`: the pattern is a plain name, and nothing is allocated.
+        proof {
+            assert(p@.take(p@.len() as int) =~= p@);
+            assert(p@.subrange(0, p@.len() as int) =~= p@);
+            assert(lit(p@) + Seq::<Option<u8>>::empty() =~= lit(p@));
+            lemma_lit_prefix(p@, Seq::empty(), t@);
+            if occurs_at(t@, p@, 0) && t.len() == p.len() {
+                assert(t@.skip(p@.len() as int) =~= Seq::<u8>::empty());
+            }
+        }
+        return t.len() == p.len() && has_at(t, 0, p);
+    }
     let piece = vstd::slice::slice_subrange(p, start, p.len());
     let ghost before = texts@;
     texts.push(piece);
@@ -743,7 +773,7 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
         assert(views(texts@) =~= views(before).push(piece@));
         lemma_starred_push(views(before), piece@);
     }
-    texts_match(texts.as_slice(), text.as_bytes())
+    texts_match(texts.as_slice(), t)
 }
 
 } // verus!

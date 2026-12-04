@@ -1676,9 +1676,20 @@ proof fn lemma_finish(
     reveal(scopes_ok);
 }
 
+/// Which of `n` nodes add a layer: `opens`, or none when it is empty (a
+/// query with no function definition allocates no list).
+pub(crate) open spec fn opens_of(opens: Seq<bool>, n: nat) -> Seq<bool> {
+    if opens.len() == 0 {
+        Seq::new(n, |_i: int| false)
+    } else {
+        opens
+    }
+}
+
 /// The scopes of the nodes whose depths are `depths` (a walk's, in
-/// preorder) and of which `opens` add a layer; `None` when the depths are
-/// not a preorder (no walk gives one) or the two lengths differ.
+/// preorder) and of which `opens` add a layer (none when it is empty);
+/// `None` when the depths are not a preorder (no walk gives one) or the two
+/// lengths differ.
 ///
 /// Proved (#2671): `Some` exactly for a preorder, and then [`scopes_hold`]:
 /// each node's parent is its true parent (the replaced `debug_assert`), and
@@ -1687,21 +1698,26 @@ proof fn lemma_finish(
 #[expect(clippy::too_many_lines, reason = "one loop and the proof steps between its lines")]
 pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWalk>)
     ensures
-        r is Some <==> (depths@.len() == opens@.len() && preorder(depths@)),
-        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens@,
+        r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),
+        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens_of(
+            opens@,
+            depths@.len(),
+        ),
 {
-    if depths.len() != opens.len() {
+    if !opens.is_empty() && depths.len() != opens.len() {
         return None;
     }
     let ghost ds = depths@;
-    let mut parent: Vec<Option<usize>> = Vec::new();
-    let mut scope: Vec<usize> = Vec::new();
+    let ghost os = opens_of(opens@, depths@.len());
+    // Sized once: the throughput budgets count each call into the allocator.
+    let mut parent: Vec<Option<usize>> = Vec::with_capacity(depths.len());
+    let mut scope: Vec<usize> = Vec::with_capacity(depths.len());
     let mut below: Vec<usize> = Vec::new();
     below.push(0);
     let mut node: Vec<usize> = Vec::new();
     node.push(0);
     let mut open: Vec<(usize, usize)> = Vec::new();
-    let mut path: Vec<usize> = Vec::new();
+    let mut path: Vec<usize> = Vec::with_capacity(depths.len());
     let mut index = 0;
     proof {
         reveal(layers_ok);
@@ -1715,9 +1731,11 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
     while index < depths.len()
         invariant
             ds == depths@,
-            frame(ds, opens@, index as int, parent@, scope@, below@, node@, path@),
+            os == opens_of(opens@, depths@.len()),
+            opens@.len() == 0 || opens@.len() == ds.len(),
+            frame(ds, os, index as int, parent@, scope@, below@, node@, path@),
             open_ok(ds, index as int, below@, node@, open@),
-            open_complete(ds, opens@, index as int, node@, open@, ANY_DEPTH),
+            open_complete(ds, os, index as int, node@, open@, ANY_DEPTH),
             index > 0 ==> ds[0] == 0,
             forall|h: int, i: int|
                 0 <= h && i == h + 1 && i < index ==> #[trigger] ds[i] <= #[trigger] ds[h] + 1,
@@ -1734,7 +1752,7 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
             return None;
         }
         proof {
-            lemma_complete_under(ds, opens@, index as int, node@, open@, depth as int);
+            lemma_complete_under(ds, os, index as int, node@, open@, depth as int);
         }
         // The functions over the last node that are not over this one.
         while !open.is_empty() && open[open.len() - 1].0 >= depth
@@ -1742,15 +1760,15 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
                 ds == depths@,
                 index < ds.len(),
                 depth == ds[index as int],
-                frame(ds, opens@, index as int, parent@, scope@, below@, node@, path@),
+                frame(ds, os, index as int, parent@, scope@, below@, node@, path@),
                 open_ok(ds, index as int, below@, node@, open@),
-                open_complete(ds, opens@, index as int, node@, open@, depth as int),
+                open_complete(ds, os, index as int, node@, open@, depth as int),
             decreases open@.len(),
         {
             let ghost before = open@;
             open.pop();
             proof {
-                lemma_pop(ds, opens@, index as int, below@, node@, before, depth as int);
+                lemma_pop(ds, os, index as int, below@, node@, before, depth as int);
                 assert(open@ =~= before.drop_last());
             };
         }
@@ -1778,11 +1796,15 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
                 assert(up == Some(path0[depth - 1]));
             }
             lemma_step_tree(ds, i, parent0, path0);
-            lemma_step_open(ds, opens@, i, below@, node@, open@);
+            lemma_step_open(ds, os, i, below@, node@, open@);
             lemma_step_scope(ds, i, scope0, below@, node@, here);
             reveal(open_ok);
         }
-        if opens[index] {
+        let opens_here = !opens.is_empty() && opens[index];
+        proof {
+            assert(opens_here == os[index as int]);
+        }
+        if opens_here {
             let ghost below0 = below@;
             let ghost node0 = node@;
             let ghost open0 = open@;
@@ -1791,17 +1813,17 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
             let layer = below.len() - 1;
             open.push((depth, layer));
             proof {
-                lemma_add_layer(ds, opens@, index as int, scope@, below0, node0, open0);
+                lemma_add_layer(ds, os, index as int, scope@, below0, node0, open0);
             };
         } else {
             proof {
-                lemma_no_layer(ds, opens@, index as int, below@, node@, open@);
+                lemma_no_layer(ds, os, index as int, below@, node@, open@);
             };
         }
         index += 1;
     }
     proof {
-        lemma_finish(ds, opens@, parent@, scope@, below@, node@, path@);
+        lemma_finish(ds, os, parent@, scope@, below@, node@, path@);
         assert forall|i: int| 0 <= i < ds.len() implies #[trigger] ds[i] as int <= if i == 0 {
             0
         } else {
@@ -1812,7 +1834,7 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
             }
         }
     }
-    Some(ScopeWalk { parent, scope, below, node, depths: Ghost(depths@), opens: Ghost(opens@) })
+    Some(ScopeWalk { parent, scope, below, node, depths: Ghost(depths@), opens: Ghost(os) })
 }
 
 } // verus!
@@ -1838,37 +1860,54 @@ fn tables(
     }
     let count = nodes.len().min(depths.len());
     let (nodes, depths) = (&nodes[..count], &depths[..count]);
-    // Each function definition's tabular parameters, when it has some: its layer.
-    let params: Vec<Option<BTreeSet<String>>> = nodes
+    // Each function definition's tabular parameters, when it has some: its
+    // layer. A query with no function definition allocates neither list.
+    let (params, opens): (Vec<Option<BTreeSet<String>>>, Vec<bool>) = if nodes
         .iter()
-        .map(|node| {
-            if node.kind() != K::FUNCTION_DEFINITION {
-                return None;
-            }
-            let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
-            (!names.is_empty()).then(|| names.into_iter().collect())
-        })
-        .collect();
-    let opens: Vec<bool> = params.iter().map(Option::is_some).collect();
+        .any(|node| node.kind() == K::FUNCTION_DEFINITION)
+    {
+        let params: Vec<Option<BTreeSet<String>>> = nodes
+            .iter()
+            .map(|node| {
+                if node.kind() != K::FUNCTION_DEFINITION {
+                    return None;
+                }
+                let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
+                (!names.is_empty()).then(|| names.into_iter().collect())
+            })
+            .collect();
+        let opens = params.iter().map(Option::is_some).collect();
+        (params, opens)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     // `analyze`'s walk gives a preorder: no other order has scopes to read.
     let Some(walk) = scope_walk(depths, &opens) else {
         return 0;
     };
     // Whether each `union` a leg asks about is fuzzy, by its index, read once
     // (#2402: `operator_options` walks all of the union's children, so reading
-    // it for each leg made `n` legs quadratic).
-    let is_union: Vec<bool> = nodes
+    // it for each leg made `n` legs quadratic). A query with no `union`
+    // allocates none of it.
+    let mut fuzzy: Vec<bool> = Vec::new();
+    if nodes
         .iter()
-        .map(|node| ast::UnionOperator::can_cast(node.kind()))
-        .collect();
-    let is_table: Vec<bool> = nodes
-        .iter()
-        .map(|node| node.kind() == K::TABLE_REF)
-        .collect();
-    let mut fuzzy = vec![false; count];
-    for at in walk.unions_to_read(&is_union, &is_table) {
-        if let (Some(slot), Some(union)) = (fuzzy.get_mut(at), nodes.get(at)) {
-            *slot = with_ast(union, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false);
+        .any(|node| ast::UnionOperator::can_cast(node.kind()))
+    {
+        let is_union: Vec<bool> = nodes
+            .iter()
+            .map(|node| ast::UnionOperator::can_cast(node.kind()))
+            .collect();
+        let is_table: Vec<bool> = nodes
+            .iter()
+            .map(|node| node.kind() == K::TABLE_REF)
+            .collect();
+        fuzzy = vec![false; count];
+        for at in walk.unions_to_read(&is_union, &is_table) {
+            if let (Some(slot), Some(union)) = (fuzzy.get_mut(at), nodes.get(at)) {
+                *slot =
+                    with_ast(union, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false);
+            }
         }
     }
     for (index, node) in nodes.iter().enumerate() {
