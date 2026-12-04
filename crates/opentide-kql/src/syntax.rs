@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn every_token_kind_fits_a_token_set() {
-        // A `TokenSet` panics on a kind past its capacity; the tokens are below `ERROR`.
+        // `SyntaxKind::set` takes a token kind only if it is below `TokenSet::CAPACITY`; the tokens are below `ERROR`.
         assert!((K::ERROR as usize) <= usize::from(TokenSet::CAPACITY));
         let set = SyntaxKind::set(&[K::PIPE, K::REGEX_KW]);
         assert!(set.contains(K::REGEX_KW.raw()) && !set.contains(K::EQ.raw()));

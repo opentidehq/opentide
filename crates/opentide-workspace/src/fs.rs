@@ -1090,11 +1090,27 @@ mod tests {
         let held = std::fs::File::open(&path).unwrap();
         // #1614: a regular file is replaced, not written in place: what a
         // reader holds open is the old file, whole.
-        write_atomically(&path, b"new").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        #[cfg(not(windows))]
+        {
+            write_atomically(&path, b"new").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        }
+        // Windows refuses to replace a file another handle holds open, even
+        // one shared for deletion: the write waits out its retries and
+        // fails, and the file is the old one, whole.
+        #[cfg(windows)]
+        {
+            let error = write_atomically(&path, b"new").unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        }
         let mut old = String::new();
         std::io::Read::read_to_string(&mut &held, &mut old).unwrap();
         assert_eq!(old, "old");
+        // Once the reader lets go, the file is replaced on every platform.
+        drop(held);
+        write_atomically(&path, b"newer").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
     }
 
     /// #1614: a read-only target stays denied: the write fails, and at once,
