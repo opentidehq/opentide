@@ -2901,6 +2901,7 @@ dependencies = [
  "opentide-compile",
  "opentide-core",
  "opentide-lsp",
+ "opentide-parse",
  "opentide-schema",
  "opentide-workspace",
  "serde",
@@ -2917,6 +2918,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]

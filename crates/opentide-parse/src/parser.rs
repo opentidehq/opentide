@@ -1,6 +1,9 @@
 //! The [`Parser`] a grammar drives, its [`Marker`]s and the [`Event`]s it
 //! records.
 
+use crate::fuel::Fuel;
+use crate::record::{NONE, Precede, Recorder};
+use crate::tree::note_repair;
 use crate::{Input, TokenKind, TokenSet};
 use rowan::{SyntaxKind, TextRange};
 use std::cell::Cell;
@@ -19,21 +22,23 @@ pub enum ErrorKind {
         /// The limit hit: `max_depth` levels, or [`TREE_BUDGET`] nodes.
         limit: u32,
     },
-    /// The tree went past [`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH) nodes
-    /// (a long chain of nodes each wrapped by
-    /// [`CompletedMarker::precede`]); the nodes past it are flattened into
-    /// the node at the limit, their tokens kept.
+    /// The tree went past [`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH) nodes;
+    /// the nodes past it are flattened into the node at the limit, their
+    /// tokens kept. Only events built by hand reach it: the events a
+    /// [`Parser`] records never do (proved), since [`Parser::start`] and
+    /// [`CompletedMarker::precede`] stop at their budgets first.
     TreeTooDeep {
         /// The depth at which nodes were flattened ([`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH)).
         limit: u32,
     },
     /// The grammar looked ahead without consuming until its fuel ran out: an
     /// engine bug (a loop that never advances). The rest of the input is one
-    /// error node; debug builds panic in [`Parser::finish`].
+    /// error node, and [`repairs`](crate::repairs) counts the parse.
     Stalled,
-    /// The events did not form one root node: an engine bug (a marker
-    /// completed twice, a token outside the root). The whole source is one
-    /// error node; debug builds panic in [`build`](crate::build).
+    /// Never recorded: [`build`](crate::build) is total (proved), and repairs
+    /// events that are not one root node instead of falling back with this
+    /// error ([`repairs`](crate::repairs) counts them). Kept so code that
+    /// matches on the kinds still compiles.
     Unbalanced,
 }
 
@@ -98,26 +103,16 @@ const STALLED: &str =
 pub struct Parser<'i> {
     input: &'i Input<'i>,
     pos: usize,
-    events: Vec<Event>,
+    /// The events and the open nodes (proved: the tree they make never
+    /// nests past [`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH)).
+    rec: Recorder,
     expected: TokenSet,
-    fuel: Cell<u32>,
-    full_fuel: u32,
-    stalled: Cell<bool>,
+    /// The fuel guard ([`Fuel`]): a look-up burns a unit, a token consumed
+    /// refills it. A `Cell`, since look-ups take `&self`.
+    fuel: Cell<Fuel>,
     stall_reported: bool,
-    /// Whether [`Parser::finish`] panics after a stall: in debug builds, so
-    /// tests catch the grammar bug.
-    panic_on_stall: bool,
     depth: u32,
     poisoned: bool,
-    /// One entry per open node, root first. Its length is the depth of the
-    /// next node opened. Markers close in the order they opened, so the last
-    /// entry is the marker that closes next.
-    open: Vec<Frame>,
-    /// The height of each completed node, by the position of its start
-    /// event: how deep a `precede` pushes it. Kept here, not in the markers,
-    /// so a grammar's frames do not grow (ES|QL's limit sits at the edge of
-    /// a 1 MB stack).
-    heights: Vec<u32>,
 }
 
 impl<'i> Parser<'i> {
@@ -132,29 +127,21 @@ impl<'i> Parser<'i> {
         Self {
             input,
             pos: 0,
-            events: Vec::new(),
+            rec: Recorder::new(),
             expected: TokenSet::EMPTY,
-            fuel: Cell::new(fuel),
-            full_fuel: fuel,
-            stalled: Cell::new(false),
+            fuel: Cell::new(Fuel::new(fuel)),
             stall_reported: false,
-            panic_on_stall: cfg!(debug_assertions),
             depth: 0,
             poisoned: false,
-            open: Vec::new(),
-            heights: Vec::new(),
         }
     }
 
     /// The kind of the `n`th significant token ahead; end of input past the
     /// last one, and once the parser has stalled.
     pub fn nth(&self, n: usize) -> SyntaxKind {
-        let fuel = self.fuel.get();
-        if fuel == 0 {
-            self.stalled.set(true);
+        if !self.look() {
             return self.input.grammar.eof;
         }
-        self.fuel.set(fuel - 1);
         self.input
             .significant(self.pos + n)
             .map_or(self.input.grammar.eof, |l| l.kind)
@@ -168,7 +155,7 @@ impl<'i> Parser<'i> {
     /// The text of the `n`th significant token ahead (`""` past the last):
     /// for contextual keywords, which a language lexes as words.
     pub fn nth_text(&self, n: usize) -> &'i str {
-        if self.stalled.get() {
+        if self.stalled() {
             return "";
         }
         self.input
@@ -195,13 +182,7 @@ impl<'i> Parser<'i> {
     pub fn nth_range(&self, n: usize) -> Option<TextRange> {
         // Look-ahead like `nth`: it burns fuel, so a loop that only reads
         // ranges stalls instead of hanging.
-        let fuel = self.fuel.get();
-        if fuel == 0 {
-            self.stalled.set(true);
-        } else {
-            self.fuel.set(fuel - 1);
-        }
-        if self.stalled.get() {
+        if !self.look() {
             return None;
         }
         self.input.significant(self.pos + n).map(|l| l.range)
@@ -248,13 +229,13 @@ impl<'i> Parser<'i> {
     /// Nothing at end of input, or once the parser has stalled.
     pub fn bump_as(&mut self, kind: SyntaxKind) {
         self.check_stall();
-        if self.stalled.get() || self.pos >= self.input.significant.len() {
+        if self.stalled() || self.pos >= self.input.significant.len() {
             return;
         }
-        self.events.push(Event::Token { kind });
+        self.rec.token(kind);
         self.pos += 1;
         self.expected = TokenSet::EMPTY;
-        self.fuel.set(self.full_fuel);
+        self.fuel.set(self.fuel.get().progress());
     }
 
     /// Consumes the current token if it is `kind`.
@@ -325,43 +306,16 @@ impl<'i> Parser<'i> {
     ///
     /// A level opens few nodes before its next [`Parser::enter`]; the
     /// headroom of [`TREE_BUDGET`] assumes under 64 (the grammars open at most
-    /// 9). A grammar that opens more trips this in its debug tests.
+    /// 9). Past it (a grammar's bug) nothing opens: the parse ends in one
+    /// [`ErrorKind::TooDeep`], and [`repairs`](crate::repairs) counts it.
     pub fn start(&mut self) -> Marker {
-        debug_assert!(
-            self.open.len() < crate::MAX_TREE_DEPTH - 1,
-            "opentide-parse: a level opened more nodes than TREE_BUDGET leaves room for"
-        );
         self.check_stall();
-        let pos = u32::try_from(self.events.len()).unwrap_or(u32::MAX);
-        self.events.push(Event::Tombstone);
-        self.open.push(Frame::default());
-        Marker {
-            pos,
-            child: None,
-            armed: true,
+        let pos = self.rec.start();
+        if pos == NONE && !self.poisoned {
+            note_repair();
+            self.too_many_nodes();
         }
-    }
-
-    /// Closes the innermost open node: completed (`own`), its height is its
-    /// tallest child's plus one, recorded at `pos`; abandoned, its children
-    /// go to the enclosing node. The enclosing node records the height.
-    fn close_frame(&mut self, pos: u32, own: bool) {
-        let tallest = self.open.pop().unwrap_or_default().tallest;
-        let height = if own { tallest + 1 } else { tallest };
-        if let Some(parent) = self.open.last_mut() {
-            parent.tallest = parent.tallest.max(height);
-            if own {
-                parent.last_pos = pos;
-                parent.last_height = height;
-            }
-        }
-        if own {
-            let at = pos as usize;
-            if self.heights.len() <= at {
-                self.heights.resize(at + 1, 0);
-            }
-            self.heights[at] = height;
-        }
+        Marker { pos, armed: true }
     }
 
     /// One level deeper. Past `max_depth` it records one error, wraps the
@@ -385,7 +339,7 @@ impl<'i> Parser<'i> {
             self.too_deep(limit, format!("nesting deeper than {limit} levels"));
             return false;
         }
-        if self.open.len() >= TREE_BUDGET {
+        if self.rec.open_nodes() >= TREE_BUDGET {
             self.too_many_nodes();
             return false;
         }
@@ -398,12 +352,14 @@ impl<'i> Parser<'i> {
         if self.poisoned {
             return;
         }
-        let m = self.start();
+        // The error node; past the open nodes' cap the rest goes into the
+        // node open instead.
+        let pos = self.rec.start();
         self.push_error(ErrorKind::TooDeep { limit }, message, false);
         while !self.at_eof() {
             self.bump();
         }
-        m.complete(self, self.input.grammar.error);
+        let _ = self.rec.complete(pos, self.input.grammar.error);
         self.poisoned = true;
     }
 
@@ -422,41 +378,39 @@ impl<'i> Parser<'i> {
 
     /// Whether the fuel guard has fired.
     pub fn stalled(&self) -> bool {
-        self.stalled.get()
+        self.fuel.get().stalled()
     }
 
-    /// The events, for [`build`](crate::build).
-    ///
-    /// # Panics
-    ///
-    /// In debug builds, when the parser stalled (a grammar loop that never
-    /// consumes): the diagnostic it recorded is what release builds report.
+    /// One look-up's fuel (the glue to the proved [`Fuel::look`]): `false`
+    /// once it has run out, and on every look-up after.
+    fn look(&self) -> bool {
+        let (fuel, found) = self.fuel.get().look();
+        self.fuel.set(fuel);
+        found
+    }
+
+    /// The events, for [`build`](crate::build). A parse that stalled (a
+    /// grammar loop that never consumes) is counted in
+    /// [`repairs`](crate::repairs); its diagnostic is in the events.
     pub fn finish(mut self) -> Vec<Event> {
         self.check_stall();
-        assert!(
-            !(self.stall_reported && self.panic_on_stall),
-            "opentide-parse: the grammar stopped making progress at significant token {}: a loop that never consumes",
-            self.pos
-        );
-        std::mem::take(&mut self.events)
+        if self.stall_reported {
+            note_repair();
+        }
+        self.rec.finish()
     }
 
     fn push_error(&mut self, kind: ErrorKind, message: String, says_expected: bool) {
         if self.poisoned {
             return;
         }
-        self.events.push(Event::Error {
-            kind,
-            message,
-            expected: self.expected,
-            says_expected,
-        });
+        self.rec.error(kind, message, self.expected, says_expected);
     }
 
     /// The first call that may record after the fuel ran out records the
     /// stall, once, and stops every later error.
     fn check_stall(&mut self) {
-        if self.stalled.get() && !self.stall_reported {
+        if self.stalled() && !self.stall_reported {
             self.stall_reported = true;
             self.push_error(ErrorKind::Stalled, STALLED.to_owned(), false);
             self.poisoned = true;
@@ -464,44 +418,29 @@ impl<'i> Parser<'i> {
     }
 }
 
-/// What [`Parser`] knows of an open node's completed children: how tall the
-/// tallest is, and the last one (a `precede` wraps it and every child after
-/// it).
-#[derive(Clone, Copy, Debug, Default)]
-struct Frame {
-    tallest: u32,
-    last_pos: u32,
-    last_height: u32,
-}
-
 /// An open node: [`Marker::complete`] closes it, [`Marker::abandon`] drops
-/// it. Dropping it otherwise is a grammar bug, which debug builds panic on.
+/// it. Dropping it otherwise is a grammar bug, which
+/// [`repairs`](crate::repairs) counts: the node is abandoned when a marker
+/// opened before it closes.
 #[derive(Debug)]
 #[must_use = "a node is complete()d or abandon()ed"]
 pub struct Marker {
+    /// Where its start event is ([`NONE`]: nothing opened).
     pos: u32,
-    /// The node [`CompletedMarker::precede`] opened this one around: its
-    /// `forward_parent` points here until [`Marker::abandon`] clears it.
-    child: Option<u32>,
     armed: bool,
 }
 
 impl Marker {
-    /// Closes the node as `kind`.
+    /// Closes the node as `kind`. Nodes opened after it and still open (a
+    /// grammar's bug, counted in [`repairs`](crate::repairs)) are abandoned
+    /// first.
     pub fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
         self.armed = false;
-        if let Some(event) = p.events.get_mut(self.pos as usize) {
-            *event = Event::Start {
-                kind,
-                forward_parent: None,
-            };
+        let (pos, misused) = p.rec.complete(self.pos, kind);
+        if misused {
+            note_repair();
         }
-        p.events.push(Event::Finish);
-        p.close_frame(self.pos, true);
-        CompletedMarker {
-            pos: self.pos,
-            kind,
-        }
+        CompletedMarker { pos, kind }
     }
 
     /// Drops the node; its tokens belong to the enclosing one. A node
@@ -509,25 +448,17 @@ impl Marker {
     /// enclose, which can be preceded again.
     pub fn abandon(mut self, p: &mut Parser<'_>) {
         self.armed = false;
-        // Its children belong to the enclosing node, one level up.
-        p.close_frame(self.pos, false);
-        if let Some(child) = self.child
-            && let Some(Event::Start { forward_parent, .. }) = p.events.get_mut(child as usize)
-        {
-            *forward_parent = None;
-        }
-        if self.pos as usize + 1 == p.events.len() {
-            p.events.pop();
+        if p.rec.abandon(self.pos) {
+            note_repair();
         }
     }
 }
 
 impl Drop for Marker {
     fn drop(&mut self) {
-        debug_assert!(
-            !self.armed || std::thread::panicking(),
-            "opentide-parse: a Marker was dropped without complete() or abandon()"
-        );
+        if self.armed {
+            note_repair();
+        }
     }
 }
 
@@ -542,49 +473,27 @@ impl CompletedMarker {
     /// Opens a node that starts where this one does and encloses it
     /// (`a + b` after `a` is parsed).
     ///
-    /// # Panics
-    ///
-    /// In debug builds, when this node is already preceded by a marker that
-    /// was not abandoned (a grammar bug: two nodes would claim it).
-    ///
     /// The wrap pushes this node, and any sibling completed after it, one
-    /// level down, after the levels inside them were charged: past
-    /// [`TREE_BUDGET`] it ends the parse with one [`ErrorKind::TooDeep`], and
-    /// the marker it returns wraps nothing (an empty node after the input), so
-    /// no wrap can deepen the tree past the budget.
+    /// level down: past [`TREE_BUDGET`] nodes it ends the parse with one
+    /// [`ErrorKind::TooDeep`], and the marker it returns wraps nothing (an
+    /// empty node after the input), so no wrap can deepen the tree past the
+    /// budget. A node that cannot be wrapped (already preceded, or not a
+    /// child of the innermost open node: a grammar's bug, counted in
+    /// [`repairs`](crate::repairs)) is not: the marker opens a plain node.
     pub fn precede(self, p: &mut Parser<'_>) -> Marker {
-        // The wrapper opens where this node was and encloses it and every
-        // sibling completed after it: the node itself when it is the last
-        // child (what a grammar wraps), else the tallest child bounds them.
-        let frame = p.open.last().copied().unwrap_or_default();
-        let height = if frame.last_pos == self.pos {
-            frame.last_height
-        } else {
-            frame
-                .tallest
-                .max(p.heights.get(self.pos as usize).copied().unwrap_or(1))
-        };
-        if p.open.len() + 1 + height as usize > TREE_BUDGET {
-            p.too_many_nodes();
-            return p.start();
+        match p.rec.precede(self.pos, TREE_BUDGET) {
+            Precede::Opened(pos) => Marker { pos, armed: true },
+            Precede::Full => {
+                p.too_many_nodes();
+                p.start()
+            }
+            Precede::Refused => {
+                if self.pos != NONE {
+                    note_repair();
+                }
+                p.start()
+            }
         }
-        let mut m = p.start();
-        if let Some(frame) = p.open.last_mut() {
-            *frame = Frame {
-                tallest: height,
-                last_pos: self.pos,
-                last_height: height,
-            };
-        }
-        if let Some(Event::Start { forward_parent, .. }) = p.events.get_mut(self.pos as usize) {
-            debug_assert!(
-                forward_parent.is_none(),
-                "opentide-parse: a CompletedMarker was preceded twice"
-            );
-            *forward_parent = Some(m.pos - self.pos);
-            m.child = Some(self.pos);
-        }
-        m
     }
 
     /// The node's kind.
@@ -650,7 +559,6 @@ mod tests {
         let (source, lexemes) = words(3);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::with_fuel(&input, 1_000);
-        p.panic_on_stall = false;
         let root = p.start();
         stuck(&mut p);
         assert_eq!(
@@ -670,17 +578,21 @@ mod tests {
         assert_eq!(tree.last_child().map(|n| n.kind()), Some(ERROR));
     }
 
+    /// A stall is a grammar's bug: never a panic, debug builds included,
+    /// but counted.
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "stopped making progress")]
-    fn a_stall_panics_in_debug_builds() {
+    fn a_stall_counts_as_a_repair() {
         let (source, lexemes) = words(3);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::with_fuel(&input, 1_000);
         let root = p.start();
         stuck(&mut p);
         root.complete(&mut p, ROOT);
-        let _ = p.finish();
+        let before = crate::tree::thread_repairs();
+        let events = p.finish();
+        assert_eq!(crate::tree::thread_repairs(), before + 1);
+        let parse = build(&input, events);
+        assert_eq!(parse.green.to_string(), source);
     }
 
     #[test]
@@ -699,13 +611,97 @@ mod tests {
         assert!(build(&input, p.finish()).errors.is_empty());
     }
 
+    /// A marker dropped open is counted, never a panic; the marker opened
+    /// before it closes it as abandoned, its tokens kept.
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "without complete() or abandon()")]
-    fn a_forgotten_marker_panics_in_debug_builds() {
-        let (source, lexemes) = words(1);
+    fn a_forgotten_marker_counts_as_a_repair() {
+        let (source, lexemes) = words(2);
         let input = Input::new(&source, lexemes, GRAMMAR);
         let mut p = Parser::new(&input);
-        let _forgotten = p.start();
+        let before = crate::tree::thread_repairs();
+        let root = p.start();
+        p.bump();
+        drop(p.start());
+        p.bump();
+        root.complete(&mut p, ROOT);
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            before + 2,
+            "the drop and the close"
+        );
+        let parse = build(&input, p.finish());
+        let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(parse.green);
+        assert_eq!(
+            crate::debug_tree(&tree, |k| k.0),
+            "4@0..2\n  1@0..1 \"w\"\n  1@1..2 \"w\"\n"
+        );
+    }
+
+    /// Markers completed out of order: the outer one closes the inner one
+    /// as abandoned, and the inner one's own close changes nothing. Counted.
+    #[test]
+    fn markers_closed_out_of_order_are_counted_and_stay_one_tree() {
+        let (source, lexemes) = words(2);
+        let input = Input::new(&source, lexemes, GRAMMAR);
+        let mut p = Parser::new(&input);
+        let before = crate::tree::thread_repairs();
+        let root = p.start();
+        let outer = p.start();
+        p.bump();
+        let inner = p.start();
+        p.bump();
+        let outer = outer.complete(&mut p, ERROR);
+        let inner = inner.complete(&mut p, ERROR);
+        root.complete(&mut p, ROOT);
+        assert_eq!(outer.kind(), ERROR);
+        assert_eq!(inner.kind(), ERROR);
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            before + 2,
+            "the close above, and the dead close"
+        );
+        let mid = crate::tree::thread_repairs();
+        let parse = build(&input, p.finish());
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            mid,
+            "the events need no repair"
+        );
+        let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(parse.green);
+        assert_eq!(
+            crate::debug_tree(&tree, |k| k.0),
+            "4@0..2\n  3@0..2\n    1@0..1 \"w\"\n    1@1..2 \"w\"\n"
+        );
+    }
+
+    /// Past `START_CAP` open nodes a start opens nothing: one `TooDeep`, the
+    /// rest of the input in the node open, counted, and never a panic.
+    #[test]
+    fn a_start_past_the_cap_ends_the_parse_and_is_counted() {
+        let (source, lexemes) = words(3);
+        let input = Input::new(&source, lexemes, GRAMMAR);
+        let mut p = Parser::new(&input);
+        let before = crate::tree::thread_repairs();
+        let mut open = Vec::new();
+        for _ in 0..crate::record::START_CAP {
+            open.push(p.start());
+        }
+        p.bump();
+        let refused = p.start();
+        assert_eq!(crate::tree::thread_repairs(), before + 1);
+        refused.complete(&mut p, ERROR);
+        while let Some(m) = open.pop() {
+            m.complete(&mut p, ROOT);
+        }
+        assert_eq!(
+            crate::tree::thread_repairs(),
+            before + 1,
+            "the rest closes cleanly"
+        );
+        let parse = build(&input, p.finish());
+        assert_eq!(parse.green.to_string(), source, "lossless");
+        assert_eq!(parse.errors.len(), 1, "{:?}", parse.errors);
+        assert!(matches!(parse.errors[0].kind, ErrorKind::TooDeep { .. }));
+        assert!(parse.depth <= crate::MAX_TREE_DEPTH);
     }
 }
