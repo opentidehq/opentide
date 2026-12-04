@@ -878,15 +878,6 @@ pub open spec fn lists(tags: Seq<String>, text: Seq<char>) -> bool {
     exists|i: int| 0 <= i < tags.len() && (#[trigger] tags[i])@ == text
 }
 
-/// How many of the two identity tags `tags` lacks.
-pub open spec fn lacking(tags: Seq<String>, identity: Seq<String>) -> int {
-    (if lists(tags, identity[0]@) { 0int } else { 1 }) + (if lists(tags, identity[1]@) {
-        0int
-    } else {
-        1
-    })
-}
-
 /// A valid tag no list holds, pushed, leaves a valid list.
 proof fn lemma_push_ok(tags: Seq<String>, tag: String)
     requires
@@ -956,6 +947,7 @@ fn add_tag(tags: &mut Vec<String>, tag: String)
         tag@.len() > 0 && old(tags)@.len() < MAX_TAGS ==> lists(final(tags)@, tag@),
         old(tags)@.len() <= MAX_TAGS ==> final(tags)@.len() <= MAX_TAGS,
         final(tags)@.len() == old(tags)@.len() + 1 ==> !lists(old(tags)@, tag@),
+        final(tags)@ == old(tags)@ || final(tags)@ == old(tags)@.push(tag),
 {
     let room = tags.len() < MAX_TAGS;
     let nonempty = !tag.is_empty();
@@ -984,21 +976,76 @@ fn add_tag(tags: &mut Vec<String>, tag: String)
     }
 }
 
-/// Block tags, `opentide`, `opentide.<uuid>`, tenant tags; normalised,
+/// ASCII text lower-cases to as many characters.
+proof fn lemma_lowered_ascii_len(text: Seq<char>)
+    requires
+        forall|i: int| 0 <= i < text.len() ==> text[i] <= '\u{7F}',
+    ensures
+        lowered(text).len() == text.len(),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        assert forall|i: int| 0 <= i < text.drop_last().len() implies text.drop_last()[i]
+            <= '\u{7F}' by {
+            assert(text.drop_last()[i] == text[i]);
+        }
+        lemma_lowered_ascii_len(text.drop_last());
+    }
+}
+
+/// Lower-casing goes character by character: a text's head lower-cases to
+/// the head of the result.
+proof fn lemma_lowered_concat(head: Seq<char>, tail: Seq<char>)
+    ensures
+        lowered(head + tail) == lowered(head) + lowered(tail),
+    decreases tail.len(),
+{
+    if tail.len() == 0 {
+        assert(head + tail =~= head);
+        assert(lowered(head) + lowered(tail) =~= lowered(head));
+    } else {
+        assert((head + tail).drop_last() =~= head + tail.drop_last());
+        assert((head + tail).last() == tail.last());
+        lemma_lowered_concat(head, tail.drop_last());
+        assert(lowered(head) + lowered(tail.drop_last()) + lower_chars(tail.last()) =~= lowered(
+            head,
+        ) + (lowered(tail.drop_last()) + lower_chars(tail.last())));
+    }
+}
+
+/// The two identity tags differ, whatever the UUID: `opentide` is eight
+/// characters, `opentide.<uuid>` nine or more.
+proof fn lemma_identity_differs(uuid: Seq<char>)
+    ensures
+        tag_norm("opentide"@) != tag_norm("opentide."@ + uuid),
+{
+    reveal_strlit("opentide");
+    reveal_strlit("opentide.");
+    let bare = "opentide"@;
+    let dotted = "opentide."@;
+    lemma_lowered_ascii_len(bare);
+    lemma_lowered_ascii_len(dotted);
+    lemma_lowered_concat(dotted, uuid);
+    assert(tag_norm(bare).len() == 8);
+    assert(tag_norm(dotted + uuid).len() >= 9);
+}
+
+/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
 /// unique, at most 64 (`derive_tags`). The two identity tags, which the
-/// connector finds the definition by, always have room: the block's tags
-/// stop short of them, and the tenant's fill what is left (#2596). Whatever
-/// the block and the tenant list: the list is at most [`MAX_TAGS`] long,
-/// holds no tag twice, each tag is `[a-z0-9_.-]{1,128}`, and `opentide` and
-/// `opentide.<uuid>` (as `normalise_tag` writes them) are among them.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the proof blocks are most of it"
-)]
+/// connector finds the definition by, come first, so they always have room
+/// (#2596) and a block's own `opentide` or `opentide.<other-uuid>` tag never
+/// stands where the connector reads this rule's (#2655). Whatever the block
+/// and the tenant list: the list is at most [`MAX_TAGS`] long, holds no tag
+/// twice, each tag is `[a-z0-9_.-]{1,128}`, it starts with `opentide` and,
+/// right after it, `opentide.<uuid>` (as `normalise_tag` writes them; the
+/// two always differ, `lemma_identity_differs`).
 pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) -> (tags: Vec<String>)
     ensures
         tags@.len() <= MAX_TAGS,
         tags_ok(tags@),
+        tags@.len() >= 2,
+        tags@[0]@ == tag_norm("opentide"@),
+        tags@[1]@ == tag_norm("opentide."@ + uuid@),
         lists(tags@, tag_norm("opentide"@)),
         lists(tags@, tag_norm("opentide."@ + uuid@)),
 {
@@ -1006,121 +1053,94 @@ pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) ->
     dotted.push_str(uuid);
     let first = normalise_tag("opentide");
     let second = normalise_tag(&dotted);
-    let identity: Vec<String> = vec![first, second];
     proof {
         reveal_strlit("opentide");
         reveal_strlit("opentide.");
         assert("opentide"@.len() > 0);
         assert(dotted@ == "opentide."@ + uuid@);
         assert(dotted@.len() > 0);
-        assert(identity@[0]@ == tag_norm("opentide"@));
-        assert(identity@[1]@ == tag_norm("opentide."@ + uuid@));
-        assert(identity@[0]@.len() > 0);
-        assert(identity@[1]@.len() > 0);
-        assert(tag_ok(identity@[0]@));
-        assert(tag_ok(identity@[1]@));
+        lemma_identity_differs(uuid@);
+        assert(tag_ok(first@));
+        assert(tag_ok(second@));
     }
     let mut tags: Vec<String> = Vec::new();
+    add_tag(&mut tags, first);
+    let ghost after_first = tags@;
+    add_tag(&mut tags, second);
+    proof {
+        assert(lists(after_first, tag_norm("opentide"@)));
+        assert(after_first.len() == 1);
+        assert(tags@.len() == 2) by {
+            if tags@.len() == 1 {
+                assert(lists(after_first, tag_norm("opentide."@ + uuid@)));
+                let i = choose|i: int|
+                    0 <= i < after_first.len() && (#[trigger] after_first[i])@ == tag_norm(
+                        "opentide."@ + uuid@,
+                    );
+                assert(i == 0);
+            }
+        }
+    }
+    let ghost head = tags@;
     let mut k = 0;
     while k < block_tags.len()
         invariant
             0 <= k <= block_tags@.len(),
-            identity@.len() == 2,
-            tag_ok(identity@[0]@),
-            tag_ok(identity@[1]@),
             tags_ok(tags@),
-            tags@.len() + lacking(tags@, identity@) <= MAX_TAGS,
+            tags@.len() <= MAX_TAGS,
+            tags@.len() >= 2,
+            tags@[0] == head[0],
+            tags@[1] == head[1],
         decreases block_tags.len() - k,
     {
         let tag = normalise_tag(&block_tags[k]);
-        let kept = !tag.is_empty() && !holds(&tags, &tag);
-        if kept {
-            proof {
-                assert(tag_ok(tag@));
-            }
-            let mut reserved: usize = 0;
-            if identity[0] != tag && !holds(&tags, &identity[0]) {
-                reserved += 1;
-            }
-            if identity[1] != tag && !holds(&tags, &identity[1]) {
-                reserved += 1;
-            }
-            if tags.len() + 1 + reserved <= MAX_TAGS {
-                proof {
-                    let after = tags@.push(tag);
-                    lemma_lists_push(tags@, tag, identity@[0]@);
-                    lemma_lists_push(tags@, tag, identity@[1]@);
-                    lemma_lists_push(tags@, tag, tag@);
-                    lemma_push_ok(tags@, tag);
-                }
-                tags.push(tag);
+        let ghost before = tags@;
+        add_tag(&mut tags, tag);
+        proof {
+            if tags@.len() == before.len() + 1 {
+                assert(tags@ == before.push(tag));
+            } else {
+                assert(tags@ == before);
             }
         }
         k += 1;
-    }
-    proof {
-        assert(tags@.len() + lacking(tags@, identity@) <= MAX_TAGS);
-    }
-    let mut j = 0;
-    while j < 2
-        invariant
-            0 <= j <= 2,
-            identity@.len() == 2,
-            tag_ok(identity@[0]@),
-            tag_ok(identity@[1]@),
-            tags_ok(tags@),
-            tags@.len() + lacking(tags@, identity@) <= MAX_TAGS,
-            j >= 1 ==> lists(tags@, identity@[0]@),
-            j >= 2 ==> lists(tags@, identity@[1]@),
-        decreases 2 - j,
-    {
-        let ghost before = tags@;
-        let wanted = identity[j].clone();
-        add_tag(&mut tags, wanted);
-        proof {
-            let t = identity@[j as int]@;
-            assert(lists(tags@, identity@[0]@) == (lists(before, identity@[0]@) || (identity@[0]@
-                == t && t.len() > 0 && before.len() < MAX_TAGS)));
-            assert(lists(tags@, identity@[1]@) == (lists(before, identity@[1]@) || (identity@[1]@
-                == t && t.len() > 0 && before.len() < MAX_TAGS)));
-            if lists(before, t) {
-                assert(tags@.len() == before.len());
-            } else {
-                assert(lacking(before, identity@) >= 1);
-                assert(before.len() < MAX_TAGS);
-                assert(lists(tags@, t));
-            }
-        }
-        j += 1;
     }
     let mut i = 0;
     while i < tenant_tags.len()
         invariant
             0 <= i <= tenant_tags@.len(),
-            identity@.len() == 2,
             tags_ok(tags@),
             tags@.len() <= MAX_TAGS,
-            lists(tags@, identity@[0]@),
-            lists(tags@, identity@[1]@),
+            tags@.len() >= 2,
+            tags@[0] == head[0],
+            tags@[1] == head[1],
         decreases tenant_tags.len() - i,
     {
         let tag = normalise_tag(&tenant_tags[i]);
         let ghost before = tags@;
         add_tag(&mut tags, tag);
         proof {
-            assert(lists(tags@, identity@[0]@) == (lists(before, identity@[0]@) || (identity@[0]@
-                == tag@ && tag@.len() > 0 && before.len() < MAX_TAGS)));
-            assert(lists(tags@, identity@[1]@) == (lists(before, identity@[1]@) || (identity@[1]@
-                == tag@ && tag@.len() > 0 && before.len() < MAX_TAGS)));
+            if tags@.len() == before.len() + 1 {
+                assert(tags@ == before.push(tag));
+            } else {
+                assert(tags@ == before);
+            }
         }
         i += 1;
+    }
+    proof {
+        assert(tags@[0]@ == tag_norm("opentide"@));
+        assert(lists(tags@, tag_norm("opentide"@)));
+        assert(lists(tags@, tag_norm("opentide."@ + uuid@))) by {
+            assert(tags@[1]@ == tag_norm("opentide."@ + uuid@));
+        }
     }
     tags
 }
 
 } // verus!
 
-/// Block tags, `opentide`, `opentide.<uuid>`, tenant tags; normalised,
+/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
 /// unique, at most 64 (`derive_tags`): [`tags_kernel`], proved.
 pub fn derive_tags(rule: &Rule, block: &GraylogConfig, tenant_tags: &[String]) -> Vec<String> {
     tags_kernel(&rule.uuid, &list(block.tags.as_ref()), tenant_tags)

@@ -11,10 +11,10 @@
       "remediation_steps": "Isolate the host and collect the process tree.",
       "event_summary_template": "Obfuscated PowerShell from ${source.ParentImage} on ${source.source}",
       "tags": [
-        "office",
-        "initial-access",
         "opentide",
         "opentide.00000000-0000-4000-8003-000000000060",
+        "office",
+        "initial-access",
         "managed-by-opentide"
       ],
       "tactics_techniques": [
