@@ -239,12 +239,14 @@ type Run<'a> = &'a dyn Fn(
 ) -> Result<opentide_connectors::connector::QueryOutcome, ConnectorError>;
 
 fn a_search_is_polled_until_done_and_cut_to_its_limit(run: Run<'_>) {
-    // Polled until done, cut to its limit of 1.
+    // Polled until done, cut to its limit of 1. Its timeout is too long for
+    // the clock (`--timeout 1e300`, an SDK caller's `Duration::MAX`): the
+    // wait has no deadline, and no panic adding it to the clock (#2600).
     let first = run(query(
         "#event_simpleName=ProcessRollup2",
         1,
         &[],
-        DEFAULT_QUERY_TIMEOUT,
+        Duration::MAX,
     ))
     .unwrap();
     let columns: Vec<&str> = first.columns.iter().map(|c| c.name.as_str()).collect();

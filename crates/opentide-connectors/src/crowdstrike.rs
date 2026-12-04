@@ -526,7 +526,8 @@ impl<'a> Session<'a> {
     /// Polls the job at *url* until it is done, its deadline passes, the
     /// tenant cancels it or the run is cancelled.
     async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Status, ConnectorError> {
-        let deadline = tokio::time::Instant::now() + request.timeout;
+        // A timeout too long for the clock (`Duration::MAX`) is no panic.
+        let deadline = crate::transport::deadline_after(request.timeout);
         let mut delay = FIRST_POLL_DELAY;
         let tenant = &self.cx.tenant.label.tenant;
         loop {

@@ -677,6 +677,17 @@ pub fn body_too_large(size: impl fmt::Display, max_body: usize) -> TransportFail
 /// (#1936), with [`TransportFailure::Deadline`].
 pub const DEADLINE_READ_TIMEOUTS: u32 = 4;
 
+/// The instant *limit* from now. A limit too long for the clock (a
+/// `--timeout 1e300`, an SDK caller's `Duration::MAX`) has no deadline but
+/// the far future (tokio's own, 30 years), never a panic on the overflow.
+#[must_use]
+pub fn deadline_after(limit: Duration) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    now.checked_add(limit)
+        .or_else(|| now.checked_add(Duration::from_hours(24 * 365 * 30)))
+        .unwrap_or(now)
+}
+
 /// The native transport: reqwest on rustls.
 #[cfg(not(target_os = "wasi"))]
 #[derive(Debug)]
@@ -843,13 +854,8 @@ impl Transport for ReqwestTransport {
     ) -> BoxFuture<'a, Result<Response, TransportFailure>> {
         Box::pin(async move {
             let started = Instant::now();
-            let now = tokio::time::Instant::now();
-            // A timeout too long for the clock has no deadline but the far
-            // future (tokio's own, 30 years).
             let limit = self.deadline(&request);
-            let deadline = now
-                .checked_add(limit)
-                .unwrap_or_else(|| now + Duration::from_hours(24 * 365 * 30));
+            let deadline = deadline_after(limit);
             let exchange = async {
                 let response =
                     tokio::time::timeout_at(deadline, self.client.execute(request.into_reqwest()))
