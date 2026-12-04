@@ -130,4 +130,7 @@ verified = [
   # `path`: `seg`, the one encoder of a name or id written into a request's
   # path, is one segment of it; the transport's dot-segment refusal.
   "opentide-compile",
+  # `fix` (the --fix splice), `paths`, `fs::normalise`, `state::shard`,
+  # `workspace::index` (the incremental index) and `lint::stems`.
+  "opentide-workspace",
 ]

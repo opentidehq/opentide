@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use opentide_schema::vocab::Vocabularies;
 
 use rayon::prelude::*;
+use vstd::prelude::*;
 
 use crate::config::{self, ConfigError, Configuration};
 use crate::discover;
@@ -190,16 +191,498 @@ fn scan_all(fs: &dyn FileSystem, config: &Configuration) -> Vec<FamilyScan> {
         .collect()
 }
 
-fn listed(scans: &[FamilyScan]) -> Vec<PathBuf> {
-    let mut seen = HashSet::new();
-    scans
-        .iter()
-        .filter_map(|scan| scan.scan.as_ref().ok())
-        .flat_map(|scan| scan.files.iter())
-        .filter(|path| seen.insert((*path).clone()))
-        .cloned()
-        .collect()
+// What a refresh keeps of the cache and reads again (#2630): the listing
+// (each file every scan lists, once), the cache rebuilt over it (a file the
+// cache holds that no change names keeps its parse, every other listed file
+// is read again, a file no longer listed is dropped), and the fresh parses
+// taken in. Over the cache's model (`index::parse_of`), a refresh's cache
+// agrees with a full load's on every listed file when every parse it keeps
+// is what reading its file gives now (the host contract: changes name every
+// changed file), so `index::ingest_all` folds both into one index
+// (`lemma_refresh_is_full_load`). Trusted: docs/internal/proofs.md.
+verus! {
+
+/// A set of paths (`HashSet<PathBuf>`) holds `path`.
+pub uninterp spec fn set_has(set: HashSet<PathBuf>, path: PathBuf) -> bool;
+
+/// What reading `path` gives now: the parse a full load takes in.
+pub uninterp spec fn read_now(path: PathBuf) -> Arc<Parsed>;
+
+/// An empty set.
+#[verifier::external_body]
+fn set_new() -> (r: HashSet<PathBuf>)
+    ensures
+        forall|p: PathBuf| !#[trigger] set_has(r, p),
+{
+    HashSet::new()
 }
+
+/// `HashSet::insert`: whether `path` was new.
+#[verifier::external_body]
+fn set_insert(set: &mut HashSet<PathBuf>, path: PathBuf) -> (r: bool)
+    ensures
+        r == !set_has(*old(set), path),
+        forall|q: PathBuf| #[trigger] set_has(*final(set), q) == (q == path || set_has(*old(set), q)),
+{
+    set.insert(path)
+}
+
+/// `HashSet::contains`.
+#[verifier::external_body]
+fn set_contains(set: &HashSet<PathBuf>, path: &PathBuf) -> (r: bool)
+    ensures
+        r == set_has(*set, *path),
+{
+    set.contains(path)
+}
+
+/// A copy of `path`.
+#[verifier::external_body]
+#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what a scan lists")]
+fn clone_path(path: &PathBuf) -> (r: PathBuf)
+    ensures
+        r == *path,
+{
+    path.clone()
+}
+
+/// An empty cache.
+#[verifier::external_body]
+fn cache_new(capacity: usize) -> (r: HashMap<PathBuf, Arc<Parsed>>)
+    ensures
+        forall|p: PathBuf| #[trigger] index::parse_of(r, p) is None,
+{
+    HashMap::with_capacity(capacity)
+}
+
+/// `HashMap::remove_entry`: the entry for `path`, taken out.
+#[verifier::external_body]
+fn cache_take(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: &PathBuf) -> (r: Option<(PathBuf, Arc<Parsed>)>)
+    ensures
+        r is Some == index::parse_of(*old(cache), *path) is Some,
+        r is Some ==> r->Some_0.0 == *path && r->Some_0.1 == index::parse_of(*old(cache), *path)->Some_0,
+        forall|q: PathBuf| #[trigger] index::parse_of(*final(cache), q) == if q == *path {
+            None
+        } else {
+            index::parse_of(*old(cache), q)
+        },
+{
+    cache.remove_entry(path)
+}
+
+/// `HashMap::insert`.
+#[verifier::external_body]
+fn cache_insert(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: PathBuf, parse: Arc<Parsed>)
+    ensures
+        forall|q: PathBuf| #[trigger] index::parse_of(*final(cache), q) == if q == path {
+            Some(parse)
+        } else {
+            index::parse_of(*old(cache), q)
+        },
+{
+    cache.insert(path, parse);
+}
+
+/// Every file of `scans` is in `files`.
+pub open spec fn covers(scans: Seq<FamilyScan>, files: Seq<PathBuf>) -> bool {
+    forall|s: int, i: int|
+        0 <= s < scans.len() && 0 <= i < index::scan_files(scans[s]).len() ==> files.contains(
+            #[trigger] index::scan_files(scans[s])[i],
+        )
+}
+
+/// No file is in `files` twice.
+pub open spec fn once_each(files: Seq<PathBuf>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < files.len() ==> #[trigger] files[a] != #[trigger] files[b]
+}
+
+/// The files the scans list, in discovery order, each once: every file of
+/// every scan (`covers`), none twice (`once_each`).
+fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
+    ensures
+        covers(scans@, r@),
+        once_each(r@),
+{
+    let mut seen = set_new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut s: usize = 0;
+    while s < scans.len()
+        invariant
+            s <= scans.len(),
+            covers(scans@.take(s as int), out@),
+            once_each(out@),
+            forall|q: PathBuf| #[trigger] set_has(seen, q) == out@.contains(q),
+        decreases scans.len() - s,
+    {
+        let files = index::files_of(&scans[s]);
+        let mut f: usize = 0;
+        while f < files.len()
+            invariant
+                s < scans.len(),
+                f <= files.len(),
+                files@ == index::scan_files(scans@[s as int]),
+                covers(scans@.take(s as int), out@),
+                forall|i: int| 0 <= i < f ==> out@.contains(#[trigger] files@[i]),
+                once_each(out@),
+                forall|q: PathBuf| #[trigger] set_has(seen, q) == out@.contains(q),
+            decreases files.len() - f,
+        {
+            let path = &files[f];
+            let ghost before = out@;
+            if set_insert(&mut seen, clone_path(path)) {
+                out.push(clone_path(path));
+                proof {
+                    assert(out@ == before.push(*path));
+                    assert(out@[before.len() as int] == *path);
+                    assert forall|q: PathBuf| #[trigger] out@.contains(q) == (q == *path
+                        || before.contains(q)) by {
+                        if before.contains(q) {
+                            let k = choose|k: int| 0 <= k < before.len() && before[k] == q;
+                            assert(out@[k] == q);
+                        }
+                        if out@.contains(q) {
+                            let k = choose|k: int| 0 <= k < out@.len() && out@[k] == q;
+                            if k < before.len() {
+                                assert(before[k] == q);
+                            }
+                        }
+                    }
+                };
+            } else {
+                proof {
+                    assert(set_has(seen, *path));
+                };
+            }
+            proof {
+                assert forall|t: int, i: int|
+                    0 <= t < scans@.take(s as int).len() && 0 <= i < index::scan_files(
+                        scans@.take(s as int)[t],
+                    ).len() implies out@.contains(
+                    #[trigger] index::scan_files(scans@.take(s as int)[t])[i],
+                ) by {
+                    let q = index::scan_files(scans@.take(s as int)[t])[i];
+                    assert(before.contains(q));
+                    let k = choose|k: int| 0 <= k < before.len() && before[k] == q;
+                    assert(out@[k] == q);
+                }
+                assert forall|i: int| 0 <= i < f + 1 implies out@.contains(#[trigger] files@[i]) by {
+                    if i < f {
+                        assert(before.contains(files@[i]));
+                        let k = choose|k: int| 0 <= k < before.len() && before[k] == files@[i];
+                        assert(out@[k] == files@[i]);
+                    } else {
+                        assert(set_has(seen, *path));
+                    }
+                }
+            }
+            f += 1;
+        }
+        proof {
+            assert forall|t: int, i: int|
+                0 <= t < scans@.take(s + 1).len() && 0 <= i < index::scan_files(
+                    scans@.take(s + 1)[t],
+                ).len() implies out@.contains(#[trigger] index::scan_files(scans@.take(s + 1)[t])[i]) by {
+                if t < s {
+                    assert(scans@.take(s + 1)[t] == scans@.take(s as int)[t]);
+                } else {
+                    assert(scans@.take(s + 1)[t] == scans@[s as int]);
+                }
+            }
+        }
+        s += 1;
+    }
+    proof {
+        assert(scans@.take(scans.len() as int) =~= scans@);
+    }
+    out
+}
+
+/// A refresh keeps `path`'s cached parse: the cache holds it and no change
+/// names it.
+pub open spec fn kept(old: HashMap<PathBuf, Arc<Parsed>>, stale: HashSet<PathBuf>, path: PathBuf) -> bool {
+    index::parse_of(old, path) is Some && !set_has(stale, path)
+}
+
+/// The cache of a refresh over `files` (each once), and the files it must
+/// read again, in their order: a listed file the old cache holds that no
+/// change names keeps its parse; every other listed file is to read; a file
+/// no longer listed is dropped (`retain` and the `contains_key` filter it
+/// was).
+#[expect(clippy::too_many_lines, reason = "the proof is most of the body")]
+fn keep_unnamed(
+    old: HashMap<PathBuf, Arc<Parsed>>,
+    files: &[PathBuf],
+    stale: &HashSet<PathBuf>,
+) -> (r: (HashMap<PathBuf, Arc<Parsed>>, Vec<PathBuf>))
+    requires
+        once_each(files@),
+    ensures
+        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(r.0, files@[j]) == if kept(
+            old,
+            *stale,
+            files@[j],
+        ) {
+            index::parse_of(old, files@[j])
+        } else {
+            None
+        },
+        forall|p: PathBuf| !files@.contains(p) ==> #[trigger] index::parse_of(r.0, p) is None,
+        forall|j: int| 0 <= j < files.len() ==> (r.1@.contains(#[trigger] files@[j]) == !kept(old, *stale, files@[j])),
+        forall|k: int| 0 <= k < r.1.len() ==> files@.contains(#[trigger] r.1@[k]),
+        once_each(r.1@),
+{
+    let ghost start = old;
+    let mut old = old;
+    let mut cache = cache_new(files.len());
+    let mut missing: Vec<PathBuf> = Vec::new();
+    let mut i: usize = 0;
+    while i < files.len()
+        invariant
+            i <= files.len(),
+            once_each(files@),
+            forall|j: int| i <= j < files.len() ==> #[trigger] index::parse_of(old, files@[j]) == index::parse_of(start, files@[j]),
+            forall|j: int| 0 <= j < i ==> #[trigger] index::parse_of(cache, files@[j]) == if kept(
+                start,
+                *stale,
+                files@[j],
+            ) {
+                index::parse_of(start, files@[j])
+            } else {
+                None
+            },
+            forall|p: PathBuf| !files@.take(i as int).contains(p) ==> #[trigger] index::parse_of(cache, p) is None,
+            forall|j: int| 0 <= j < i ==> (missing@.contains(#[trigger] files@[j]) == !kept(start, *stale, files@[j])),
+            forall|k: int| 0 <= k < missing.len() ==> files@.take(i as int).contains(#[trigger] missing@[k]),
+            once_each(missing@),
+        decreases files.len() - i,
+    {
+        let path = &files[i];
+        let ghost before = missing@;
+        let ghost cache_before = cache;
+        let mut keep = false;
+        #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
+        if !set_contains(stale, path) {
+            if let Some((key, parse)) = cache_take(&mut old, path) {
+                cache_insert(&mut cache, key, parse);
+                keep = true;
+            }
+        }
+        if !keep {
+            missing.push(clone_path(path));
+        }
+        proof {
+            assert(files@.take(i + 1) =~= files@.take(i as int).push(*path));
+            assert(files@[i as int] == *path);
+            // Nothing before `i` is `path`: each file once.
+            assert forall|j: int| 0 <= j < i implies #[trigger] files@[j] != *path by {}
+            assert(!files@.take(i as int).contains(*path)) by {
+                if files@.take(i as int).contains(*path) {
+                    let k = choose|k: int| 0 <= k < i && files@.take(i as int)[k] == *path;
+                    assert(files@[k] == *path);
+                }
+            }
+            assert forall|j: int| 0 <= j < i + 1 implies (missing@.contains(#[trigger] files@[j]) == !kept(
+                start,
+                *stale,
+                files@[j],
+            )) by {
+                if j < i {
+                    if keep {
+                        assert(missing@ == before);
+                    } else {
+                        assert(missing@ == before.push(*path));
+                        if before.contains(files@[j]) {
+                            let k = choose|k: int| 0 <= k < before.len() && before[k] == files@[j];
+                            assert(missing@[k] == files@[j]);
+                        }
+                        if missing@.contains(files@[j]) {
+                            let k = choose|k: int| 0 <= k < missing@.len() && missing@[k] == files@[j];
+                            if k < before.len() {
+                                assert(before[k] == files@[j]);
+                            } else {
+                                assert(files@[j] != *path);
+                            }
+                        }
+                    }
+                } else {
+                    if keep {
+                        assert(missing@ == before);
+                        assert(!before.contains(*path)) by {
+                            if before.contains(*path) {
+                                let k = choose|k: int| 0 <= k < before.len() && before[k] == *path;
+                                assert(files@.take(i as int).contains(before[k]));
+                            }
+                        }
+                    } else {
+                        assert(missing@[before.len() as int] == *path);
+                    }
+                }
+            }
+            assert forall|k: int| 0 <= k < missing.len() implies files@.take(i + 1).contains(
+                #[trigger] missing@[k],
+            ) by {
+                if k < before.len() {
+                    assert(missing@[k] == before[k]);
+                    let q = before[k];
+                    assert(files@.take(i as int).contains(q));
+                    let m = choose|m: int| 0 <= m < i && files@.take(i as int)[m] == q;
+                    assert(files@.take(i + 1)[m] == q);
+                } else {
+                    assert(files@.take(i + 1)[i as int] == *path);
+                }
+            }
+            if !keep {
+                assert forall|a: int, b: int| 0 <= a < b < missing.len() implies #[trigger] missing@[a]
+                    != #[trigger] missing@[b] by {
+                    if b == before.len() {
+                        assert(files@.take(i as int).contains(before[a]));
+                    }
+                }
+            }
+            assert forall|p: PathBuf| !files@.take(i + 1).contains(p) implies #[trigger] index::parse_of(
+                cache,
+                p,
+            ) is None by {
+                assert(files@.take(i + 1)[i as int] == *path);
+                assert(p != *path);
+                if files@.take(i as int).contains(p) {
+                    let m = choose|m: int| 0 <= m < i && files@.take(i as int)[m] == p;
+                    assert(files@.take(i + 1)[m] == p);
+                }
+            }
+            assert forall|j: int| i + 1 <= j < files.len() implies #[trigger] index::parse_of(
+                old,
+                files@[j],
+            ) == index::parse_of(start, files@[j]) by {
+                assert(files@[j] != *path);
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(files@.take(files.len() as int) =~= files@);
+    }
+    (cache, missing)
+}
+
+/// The fresh parses taken into the cache: each `(path, parse)` of `fresh`
+/// (each path once) bound, every other path as it was.
+fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf, Arc<Parsed>)>)
+    requires
+        forall|a: int, b: int| 0 <= a < b < fresh.len() ==> #[trigger] fresh@[a].0 != #[trigger] fresh@[b].0,
+    ensures
+        forall|k: int| 0 <= k < fresh.len() ==> #[trigger] index::parse_of(*final(cache), fresh@[k].0) == Some(fresh@[k].1),
+        forall|p: PathBuf| (forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh@[k].0 != p) ==> #[trigger] index::parse_of(*final(cache), p) == index::parse_of(*old(cache), p),
+{
+    let ghost all = fresh@;
+    let ghost start = *cache;
+    let mut fresh = fresh;
+    while !fresh.is_empty()
+        invariant
+            fresh@ == all.take(fresh.len() as int),
+            fresh.len() <= all.len(),
+            forall|a: int, b: int| 0 <= a < b < all.len() ==> #[trigger] all[a].0 != #[trigger] all[b].0,
+            forall|k: int| fresh.len() <= k < all.len() ==> #[trigger] index::parse_of(*cache, all[k].0) == Some(all[k].1),
+            forall|p: PathBuf| (forall|k: int| fresh.len() <= k < all.len() ==> #[trigger] all[k].0 != p) ==> #[trigger] index::parse_of(*cache, p) == index::parse_of(start, p),
+        decreases fresh.len(),
+    {
+        let ghost n = fresh.len() as int;
+        if let Some((path, parse)) = fresh.pop() {
+            proof {
+                assert(all[n - 1] == (path, parse));
+            }
+            cache_insert(cache, path, parse);
+            proof {
+                assert(fresh@ =~= all.take(n - 1));
+                assert forall|k: int| n - 1 <= k < all.len() implies #[trigger] index::parse_of(*cache, all[k].0) == Some(all[k].1) by {
+                    if k > n - 1 {
+                        assert(all[k].0 != all[n - 1].0);
+                    }
+                }
+            };
+        }
+    }
+}
+
+/// A refresh's cache agrees with a full load's on every listed file, so
+/// `index::ingest_all` folds both into the same index (the discovery order
+/// is the same). A refresh lists `files` (`listed`: `covers`, `once_each`),
+/// keeps the unnamed cached parses of `old` in `cache` and lists the rest in
+/// `missing` (`keep_unnamed`'s contract), reads `missing` (`fresh`: what
+/// reading each gives now, `read_and_parse`) and takes it in
+/// (`take_in_fresh`'s contract). A full load is the same from an empty
+/// cache: every listed file read now. The one hypothesis beyond the
+/// kernels' contracts is the host's: every parse a refresh keeps is what
+/// reading its file gives now (a change names every file whose content
+/// changed).
+pub proof fn lemma_refresh_is_full_load(
+    scans: Seq<FamilyScan>,
+    files: Seq<PathBuf>,
+    old: HashMap<PathBuf, Arc<Parsed>>,
+    stale: HashSet<PathBuf>,
+    cache: HashMap<PathBuf, Arc<Parsed>>,
+    missing: Seq<PathBuf>,
+    fresh: Seq<(PathBuf, Arc<Parsed>)>,
+    refreshed: HashMap<PathBuf, Arc<Parsed>>,
+    full: HashMap<PathBuf, Arc<Parsed>>,
+)
+    requires
+        covers(scans, files),
+        // `keep_unnamed`.
+        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(cache, files[j]) == if kept(
+            old,
+            stale,
+            files[j],
+        ) {
+            index::parse_of(old, files[j])
+        } else {
+            None
+        },
+        forall|j: int| 0 <= j < files.len() ==> (missing.contains(#[trigger] files[j]) == !kept(old, stale, files[j])),
+        // `read_and_parse`.
+        fresh.len() == missing.len(),
+        forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh[k] == (missing[k], read_now(missing[k])),
+        // `take_in_fresh`.
+        forall|k: int| 0 <= k < fresh.len() ==> #[trigger] index::parse_of(refreshed, fresh[k].0) == Some(fresh[k].1),
+        forall|p: PathBuf| (forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh[k].0 != p) ==> #[trigger] index::parse_of(refreshed, p) == index::parse_of(cache, p),
+        // A full load: every listed file read now.
+        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(full, files[j]) == Some(read_now(files[j])),
+        // The host contract.
+        forall|j: int| 0 <= j < files.len() && kept(old, stale, #[trigger] files[j]) ==> index::parse_of(old, files[j]) == Some(read_now(files[j])),
+    ensures
+        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(refreshed, files[j]) == index::parse_of(full, files[j]),
+        index::discovery_order(scans, refreshed) == index::discovery_order(scans, full),
+{
+    assert forall|j: int| 0 <= j < files.len() implies #[trigger] index::parse_of(refreshed, files[j])
+        == index::parse_of(full, files[j]) by {
+        let f = files[j];
+        if kept(old, stale, f) {
+            assert(!missing.contains(f));
+            assert forall|k: int| 0 <= k < fresh.len() implies #[trigger] fresh[k].0 != f by {
+                assert(fresh[k].0 == missing[k]);
+            }
+            assert(index::parse_of(refreshed, f) == index::parse_of(cache, f));
+        } else {
+            assert(missing.contains(f));
+            let k = choose|k: int| 0 <= k < missing.len() && missing[k] == f;
+            assert(fresh[k] == (missing[k], read_now(missing[k])));
+            assert(index::parse_of(refreshed, fresh[k].0) == Some(fresh[k].1));
+        }
+    }
+    assert forall|s: int, i: int|
+        0 <= s < scans.len() && 0 <= i < index::scan_files(scans[s]).len() implies index::parse_of(
+        refreshed,
+        #[trigger] index::scan_files(scans[s])[i],
+    ) == index::parse_of(full, index::scan_files(scans[s])[i]) by {
+        let q = index::scan_files(scans[s])[i];
+        assert(files.contains(q));
+        let j = choose|j: int| 0 <= j < files.len() && files[j] == q;
+        assert(index::parse_of(refreshed, files[j]) == index::parse_of(full, files[j]));
+    }
+    index::lemma_discovery_order_agrees(scans, refreshed, full);
+}
+
+} // verus!
 
 /// Reads and parses `paths` in parallel, each exactly once.
 fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
@@ -214,6 +697,187 @@ fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<P
         })
         .collect()
 }
+
+// Which cached files a change names (#2630). A path is its components
+// (`components_of`, abstract: `Path::components`), and a path is at or under
+// another when the other's components start its own (`Path::starts_with`).
+// The predicates `stale` and `stale_under` test each cached file with are
+// proved; the sets they gather (`named`) are proved equal, the fast path
+// included, given that no cached file is under another (`no_nesting`: the
+// listing holds files only, `discover`). Trusted: docs/internal/proofs.md.
+verus! {
+
+/// A path's components, `Path::components`.
+pub uninterp spec fn components_of(path: PathBuf) -> Seq<Seq<u8>>;
+
+/// `path` is `base` or under it: `base`'s components start `path`'s
+/// (`Path::starts_with`).
+pub open spec fn under(path: PathBuf, base: PathBuf) -> bool {
+    components_of(base).is_prefix_of(components_of(path))
+}
+
+/// `Path::starts_with`, as `under`.
+#[verifier::external_body]
+#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what the cache keys")]
+fn starts_with(path: &PathBuf, base: &PathBuf) -> (r: bool)
+    ensures
+        r == under(*path, *base),
+{
+    path.starts_with(base)
+}
+
+/// `path` is under one of `paths`.
+pub open spec fn under_any(path: PathBuf, paths: Seq<&PathBuf>) -> bool {
+    exists|i: int| 0 <= i < paths.len() && under(path, *#[trigger] paths[i])
+}
+
+/// The cached file `cached` (a symbolic link to `target`, when it is one) is
+/// named by `paths`: it, or what it points at, is at or under one of them.
+pub open spec fn named_by(cached: PathBuf, target: Option<PathBuf>, paths: Seq<&PathBuf>) -> bool {
+    under_any(cached, paths) || (target is Some && under_any(target->Some_0, paths))
+}
+
+/// Whether `path` is under one of `paths`.
+fn is_under_any(path: &PathBuf, paths: &[&PathBuf]) -> (r: bool)
+    ensures
+        r == under_any(*path, paths@),
+{
+    let mut i: usize = 0;
+    while i < paths.len()
+        invariant
+            i <= paths.len(),
+            forall|j: int| 0 <= j < i ==> !under(*path, *#[trigger] paths@[j]),
+        decreases paths.len() - i,
+    {
+        if starts_with(path, paths[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the cached file `cached`, a symbolic link to `target` when it is
+/// one, is named by `paths`: `stale_under`'s test of each cached file, each
+/// path asked of the file, then of its target.
+#[expect(clippy::collapsible_if, reason = "Verus reads no `if let` chain")]
+fn is_named_by(cached: &PathBuf, target: Option<&PathBuf>, paths: &[&PathBuf]) -> (r: bool)
+    ensures
+        r == named_by(
+            *cached,
+            match target {
+                Some(t) => Some(*t),
+                None => None,
+            },
+            paths@,
+        ),
+{
+    let mut i: usize = 0;
+    while i < paths.len()
+        invariant
+            i <= paths.len(),
+            forall|j: int|
+                0 <= j < i ==> !under(*cached, *#[trigger] paths@[j]) && (target is None || !under(
+                    *target->Some_0,
+                    *paths@[j],
+                )),
+        decreases paths.len() - i,
+    {
+        if starts_with(cached, paths[i]) {
+            return true;
+        }
+        if let Some(target) = target {
+            if starts_with(target, paths[i]) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+// ---- The sets: the cached files a change names. ----
+
+/// The cached files `forms` name: each at or under a form, and each symbolic
+/// link whose target is (`links` maps a link to its target).
+pub open spec fn named(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
+    PathBuf,
+> {
+    cached.filter(
+        |c: PathBuf|
+            exists|f: PathBuf|
+                #![trigger forms.contains(f)]
+                forms.contains(f) && (under(c, f) || (links.contains_key(c) && under(links[c], f))),
+    )
+}
+
+/// What `stale` gathers: the forms the cache holds and the cached links to
+/// a path under one of them; then, for the other forms, every cached file
+/// `stale_under` finds.
+pub open spec fn gathered(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
+    PathBuf,
+> {
+    let held = forms.intersect(cached);
+    let other = forms.difference(cached);
+    held.union(
+        cached.filter(
+            |l: PathBuf|
+                links.contains_key(l) && exists|f: PathBuf|
+                    #![trigger held.contains(f)]
+                    held.contains(f) && under(links[l], f),
+        ),
+    ).union(named(cached, links, other))
+}
+
+/// No cached file is under another: the listing holds files only, and
+/// nothing is under a file but itself.
+pub open spec fn no_nesting(cached: Set<PathBuf>) -> bool {
+    forall|a: PathBuf, b: PathBuf|
+        #![trigger cached.contains(a), cached.contains(b)]
+        cached.contains(a) && cached.contains(b) && under(a, b) ==> a == b
+}
+
+/// `stale`'s fast path is exact: a form the cache holds names itself and
+/// the links to a path under it, and no other cached file, so what `stale`
+/// gathers is every cached file the forms name.
+pub proof fn lemma_gathered_is_named(
+    cached: Set<PathBuf>,
+    links: Map<PathBuf, PathBuf>,
+    forms: Set<PathBuf>,
+)
+    requires
+        no_nesting(cached),
+    ensures
+        gathered(cached, links, forms) == named(cached, links, forms),
+{
+    let held = forms.intersect(cached);
+    let other = forms.difference(cached);
+    assert forall|c: PathBuf| #[trigger]
+        gathered(cached, links, forms).contains(c) == named(cached, links, forms).contains(c) by {
+        if held.contains(c) {
+            // A form is at itself.
+            assert(components_of(c).is_prefix_of(components_of(c)));
+            assert(under(c, c));
+            assert(forms.contains(c));
+        }
+        if named(cached, links, forms).contains(c) {
+            let f = choose|f: PathBuf|
+                #![trigger forms.contains(f)]
+                forms.contains(f) && (under(c, f) || (links.contains_key(c) && under(links[c], f)));
+            if cached.contains(f) {
+                assert(held.contains(f));
+                if under(c, f) {
+                    assert(c == f);
+                }
+            } else {
+                assert(other.contains(f));
+            }
+        }
+    }
+    assert(gathered(cached, links, forms) =~= named(cached, links, forms));
+}
+
+} // verus!
 
 impl Workspace {
     /// Opens the workspace `options` place, reading through `fs`.
@@ -286,21 +950,16 @@ impl Workspace {
         self.scans = Arc::new(scan_all(self.fs.as_ref(), &self.config));
         self.lint_records.forget_listing();
         let scans = Arc::clone(&self.scans);
-        let missing: Vec<PathBuf> = {
-            let files = listed(&scans);
-            let keep: HashSet<&PathBuf> = files.iter().collect();
-            self.parsed
-                .retain(|path, _| keep.contains(path) && !stale.contains(path));
-            files
-                .iter()
-                .filter(|path| !self.parsed.contains_key(*path))
-                .cloned()
-                .collect()
-        };
+        // The listing, the cache kept over it and the files to read again,
+        // and the fresh parses taken in: each a proved kernel, and together a
+        // full load's cache on every listed file (`lemma_refresh_is_full_load`).
+        let files = listed(&scans);
+        let (cache, missing) = keep_unnamed(std::mem::take(&mut self.parsed), &files, stale);
+        self.parsed = cache;
         let fresh = read_and_parse(self.fs.as_ref(), &missing);
         self.stats.file_reads += fresh.len();
         self.stats.parses += fresh.len();
-        self.parsed.extend(fresh);
+        take_in_fresh(&mut self.parsed, fresh);
         self.links = scans
             .iter()
             .filter_map(|scan| scan.scan.as_ref().ok())
@@ -834,7 +1493,9 @@ impl Workspace {
     /// A form the cache holds is a file of the last listing, which lists
     /// files only (`discover`), so no other cached file is under it: it names
     /// itself and the links to it, and only the other forms are compared with
-    /// every cached file. An edit names the file it edits, and comparing it
+    /// every cached file (`lemma_gathered_is_named`: what this gathers is
+    /// every cached file the forms name, given that no cached file is under
+    /// another; each file's test is `is_named_by`, proved). An edit names the file it edits, and comparing it
     /// with each of 5,000 cached paths was a tenth of what was left of a
     /// keystroke's bookkeeping (#2122).
     fn stale(&self, forms: &[Vec<PathBuf>]) -> HashSet<PathBuf> {
@@ -847,8 +1508,7 @@ impl Workspace {
             self.links
                 .iter()
                 .filter(|(link, target)| {
-                    cached.iter().any(|path| target.starts_with(path))
-                        && self.parsed.contains_key(*link)
+                    is_under_any(target, &cached) && self.parsed.contains_key(*link)
                 })
                 .map(|(link, _)| link.clone()),
         );
@@ -864,13 +1524,7 @@ impl Workspace {
         stale_scan_steps(self.parsed.len());
         self.parsed
             .keys()
-            .filter(|cached| {
-                let target = self.links.get(*cached);
-                paths.iter().any(|path| {
-                    cached.starts_with(path)
-                        || target.is_some_and(|target| target.starts_with(path))
-                })
-            })
+            .filter(|cached| is_named_by(cached, self.links.get(*cached), paths))
             .cloned()
             .collect()
     }

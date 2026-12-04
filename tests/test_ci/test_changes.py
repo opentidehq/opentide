@@ -77,11 +77,16 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # A test-only dependency affects the crate that tests with it.
     "xtask": ("xtask", [("opentide-schema", "dev")]),
     "opentide-compare": ("crates/opentide-compare", []),
-    # An anchor (changes.ANCHORS): built with every pull request's crates.
-    # Verified (xtask/verus.toml), and above the schema.
+    # The anchors (changes.ANCHORS), built with every pull request's crates,
+    # both verified (xtask/verus.toml), as in the real workspace: the
+    # connectors read the workspace, which reads opentide-schema.
     "opentide-connectors": (
         "crates/opentide-connectors",
-        [("opentide-schema", None), ("vstd", None)],
+        [("opentide-schema", None), ("opentide-workspace", None), ("vstd", None)],
+    ),
+    "opentide-workspace": (
+        "crates/opentide-workspace",
+        [("opentide-schema", None), ("opentide-spec", None)],
     ),
 }
 MEMBERS = sorted(CRATES)
@@ -99,6 +104,7 @@ ABOVE_PARSE = {
     "opentide-node",
     "opentide-wasm",
     "opentide-connectors",
+    "opentide-workspace",
     "xtask",
 }
 # Above opentide-kuery: nothing below opentide-connectors, the anchor.
@@ -223,8 +229,9 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     outputs = plan("crates/opentide-kuery/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_KUERY
     built = set(outputs["packages"].replace("-p ", "").split())
-    assert built == ABOVE_KUERY | {"opentide-connectors"}
+    assert built == ABOVE_KUERY | set(changes.ANCHORS)
     assert "opentide-connectors" not in outputs["filter"]
+    assert "opentide-workspace" not in outputs["filter"]
     assert outputs["filter"].count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
@@ -566,6 +573,7 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/lib.rs", True),
         ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
+        ("crates/opentide-workspace/src/fix.rs", True),
         # A verified crate above opentide-parse: its own proofs run.
         ("crates/opentide-kql/src/check.rs", True),
         # An unverified crate above a verified one: its proofs cannot change.

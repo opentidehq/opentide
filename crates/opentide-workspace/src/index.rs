@@ -15,6 +15,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use opentide_schema::node::Document;
 use opentide_schema::tree::{Items, Node, NodeRef, Value};
+use vstd::prelude::*;
 
 use crate::discover::{FolderProblem, Scan};
 use crate::load::{Failure, Parsed};
@@ -322,6 +323,1097 @@ pub struct FamilyScan {
     pub scan: Result<Scan, FolderProblem>,
 }
 
+// Assembly as a fold (#2630): the loop of `assemble` is proved to take in
+// each listed file that has a parse once, in discovery order. What one step
+// does to the index (`step`), what a scan lists (`scan_files`) and what the
+// cache holds (`parse_of`) are uninterpreted: the adapters below are each
+// one call, and the proof needs only that each is a function of its inputs.
+// Trusted: docs/internal/proofs.md.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Index`, opaque to the proofs.
+pub struct ExIndex(Index);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `FamilyScan`, opaque to the proofs.
+pub struct ExFamilyScan(FamilyScan);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Parsed`, opaque to the proofs.
+pub struct ExParsed(Parsed);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `PathBuf`, opaque to the proofs.
+pub struct ExPathBuf(PathBuf);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Path`, opaque to the proofs.
+pub struct ExPath(Path);
+
+/// The files a family's scan lists, in its order; none for a folder that
+/// was not scanned.
+pub uninterp spec fn scan_files(scan: FamilyScan) -> Seq<PathBuf>;
+
+/// The parse the cache holds for `path`.
+pub uninterp spec fn parse_of<S>(parsed: HashMap<PathBuf, Arc<Parsed>, S>, path: PathBuf) -> Option<
+    Arc<Parsed>,
+>;
+
+/// The index after taking in one listed file's parse.
+pub uninterp spec fn step(
+    index: Index,
+    scan: FamilyScan,
+    path: PathBuf,
+    parse: Arc<Parsed>,
+    base: &Path,
+) -> Index;
+
+/// One listed file with a parse: its scan, its path and its parse.
+pub type Slot = (FamilyScan, PathBuf, Arc<Parsed>);
+
+/// The files of `files` (of `scan`) with a parse, in their order.
+pub open spec fn scan_slots<S>(
+    scan: FamilyScan,
+    files: Seq<PathBuf>,
+    parsed: HashMap<PathBuf, Arc<Parsed>, S>,
+) -> Seq<Slot>
+    decreases files.len(),
+{
+    if files.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = scan_slots(scan, files.drop_last(), parsed);
+        match parse_of(parsed, files.last()) {
+            Some(parse) => before.push((scan, files.last(), parse)),
+            None => before,
+        }
+    }
+}
+
+/// Discovery order: the files of each scan in turn, each scan's in its
+/// order, the ones with a parse.
+pub open spec fn discovery_order<S>(
+    scans: Seq<FamilyScan>,
+    parsed: HashMap<PathBuf, Arc<Parsed>, S>,
+) -> Seq<Slot>
+    decreases scans.len(),
+{
+    if scans.len() == 0 {
+        Seq::empty()
+    } else {
+        discovery_order(scans.drop_last(), parsed) + scan_slots(
+            scans.last(),
+            scan_files(scans.last()),
+            parsed,
+        )
+    }
+}
+
+/// The index `index` with each of `slots` taken in, in order: a left fold.
+pub open spec fn assembled(index: Index, slots: Seq<Slot>, base: &Path) -> Index
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        index
+    } else {
+        let last = slots.last();
+        step(assembled(index, slots.drop_last(), base), last.0, last.1, last.2, base)
+    }
+}
+
+/// `scan_files`, as the scan holds them.
+#[verifier::external_body]
+pub(crate) fn files_of(family_scan: &FamilyScan) -> (r: &[PathBuf])
+    ensures
+        r@ == scan_files(*family_scan),
+{
+    match &family_scan.scan {
+        Ok(scan) => &scan.files,
+        Err(_) => &[],
+    }
+}
+
+/// `parse_of`: one look-up in the cache.
+#[verifier::external_body]
+fn lookup<'p, S: std::hash::BuildHasher>(
+    parsed: &'p HashMap<PathBuf, Arc<Parsed>, S>,
+    path: &PathBuf,
+) -> (r: Option<&'p Arc<Parsed>>)
+    ensures
+        r is Some == parse_of(*parsed, *path) is Some,
+        r is Some ==> *r->Some_0 == parse_of(*parsed, *path)->Some_0,
+{
+    parsed.get(path)
+}
+
+/// `step`: `take_in`.
+#[verifier::external_body]
+#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what a scan lists")]
+fn take_step(
+    index: &mut Index,
+    family_scan: &FamilyScan,
+    path: &PathBuf,
+    result: &Arc<Parsed>,
+    display_base: &Path,
+)
+    ensures
+        *final(index) == step(*old(index), *family_scan, *path, *result, display_base),
+{
+    take_in(index, family_scan, path, result, display_base);
+}
+
+/// Takes in every listed file's parse, in discovery order, each once: the
+/// index after it is `assembled` over `discovery_order`.
+fn ingest_all<S: std::hash::BuildHasher>(
+    index: &mut Index,
+    scans: &[FamilyScan],
+    parsed: &HashMap<PathBuf, Arc<Parsed>, S>,
+    display_base: &Path,
+)
+    ensures
+        *final(index) == assembled(*old(index), discovery_order(scans@, *parsed), display_base),
+{
+    let ghost start = *index;
+    let mut s: usize = 0;
+    proof {
+        assert(scans@.take(0) =~= Seq::<FamilyScan>::empty());
+    }
+    while s < scans.len()
+        invariant
+            s <= scans.len(),
+            *index == assembled(
+                start,
+                discovery_order(scans@.take(s as int), *parsed),
+                display_base,
+            ),
+        decreases scans.len() - s,
+    {
+        let family_scan = &scans[s];
+        let files = files_of(family_scan);
+        let ghost done = discovery_order(scans@.take(s as int), *parsed);
+        let mut f: usize = 0;
+        proof {
+            assert(files@.take(0) =~= Seq::<PathBuf>::empty());
+            assert(done + scan_slots(*family_scan, files@.take(0), *parsed) =~= done);
+        }
+        while f < files.len()
+            invariant
+                s < scans.len(),
+                family_scan == scans@[s as int],
+                f <= files.len(),
+                files@ == scan_files(*family_scan),
+                done == discovery_order(scans@.take(s as int), *parsed),
+                *index == assembled(
+                    start,
+                    done + scan_slots(*family_scan, files@.take(f as int), *parsed),
+                    display_base,
+                ),
+            decreases files.len() - f,
+        {
+            let path = &files[f];
+            let ghost before = done + scan_slots(*family_scan, files@.take(f as int), *parsed);
+            proof {
+                assert(files@.take(f + 1).drop_last() =~= files@.take(f as int));
+                assert(files@.take(f + 1).last() == files@[f as int]);
+            }
+            if let Some(result) = lookup(parsed, path) {
+                take_step(index, family_scan, path, result, display_base);
+                proof {
+                    let slot = (*family_scan, *path, *result);
+                    assert(done + scan_slots(*family_scan, files@.take(f + 1), *parsed)
+                        =~= before.push(slot));
+                    assert(before.push(slot).drop_last() =~= before);
+                };
+            } else {
+                proof {
+                    assert(done + scan_slots(*family_scan, files@.take(f + 1), *parsed)
+                        =~= before);
+                };
+            }
+            f += 1;
+        }
+        proof {
+            assert(files@.take(files.len() as int) =~= files@);
+            assert(scans@.take(s + 1).drop_last() =~= scans@.take(s as int));
+            assert(scans@.take(s + 1).last() == scans@[s as int]);
+        }
+        s += 1;
+    }
+    proof {
+        assert(scans@.take(scans.len() as int) =~= scans@);
+    };
+}
+
+/// A scan's slots read only the parses of its files: two caches that agree
+/// on them give the same slots.
+proof fn lemma_scan_slots_agree<S>(
+    scan: FamilyScan,
+    files: Seq<PathBuf>,
+    a: HashMap<PathBuf, Arc<Parsed>, S>,
+    b: HashMap<PathBuf, Arc<Parsed>, S>,
+)
+    requires
+        forall|i: int| 0 <= i < files.len() ==> parse_of(a, #[trigger] files[i]) == parse_of(b, files[i]),
+    ensures
+        scan_slots(scan, files, a) == scan_slots(scan, files, b),
+    decreases files.len(),
+{
+    if files.len() > 0 {
+        let init = files.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies parse_of(a, #[trigger] init[i]) == parse_of(
+            b,
+            init[i],
+        ) by {
+            assert(init[i] == files[i]);
+        }
+        lemma_scan_slots_agree(scan, init, a, b);
+        assert(parse_of(a, files.last()) == parse_of(b, files[files.len() - 1]));
+    }
+}
+
+/// Discovery order reads only the parses of the listed files: two caches
+/// that agree on every file every scan lists give the same slots, so
+/// `ingest_all` folds them into the same index.
+pub proof fn lemma_discovery_order_agrees<S>(
+    scans: Seq<FamilyScan>,
+    a: HashMap<PathBuf, Arc<Parsed>, S>,
+    b: HashMap<PathBuf, Arc<Parsed>, S>,
+)
+    requires
+        forall|s: int, i: int|
+            0 <= s < scans.len() && 0 <= i < scan_files(scans[s]).len() ==> parse_of(
+                a,
+                #[trigger] scan_files(scans[s])[i],
+            ) == parse_of(b, scan_files(scans[s])[i]),
+    ensures
+        discovery_order(scans, a) == discovery_order(scans, b),
+    decreases scans.len(),
+{
+    if scans.len() > 0 {
+        let init = scans.drop_last();
+        assert forall|s: int, i: int|
+            0 <= s < init.len() && 0 <= i < scan_files(init[s]).len() implies parse_of(
+            a,
+            #[trigger] scan_files(init[s])[i],
+        ) == parse_of(b, scan_files(init[s])[i]) by {
+            assert(init[s] == scans[s]);
+        }
+        lemma_discovery_order_agrees(init, a, b);
+        let last = scans.last();
+        let n = scans.len() - 1;
+        assert(last == scans[n]);
+        assert forall|i: int| 0 <= i < scan_files(last).len() implies parse_of(
+            a,
+            #[trigger] scan_files(last)[i],
+        ) == parse_of(b, scan_files(last)[i]) by {
+            assert(parse_of(a, scan_files(scans[n])[i]) == parse_of(b, scan_files(scans[n])[i]));
+        }
+        lemma_scan_slots_agree(last, scan_files(last), a, b);
+    }
+}
+
+} // verus!
+
+// The index of a family as entries per file slot (#2630), and what putting a
+// document in place does to it. The hypothesis, a spec, not a fact about
+// the code: one family's objects are the fold of keyed inserts over its
+// parses in discovery order (`folded`, what `ingest`'s `IndexMap::insert`
+// does: a key already there keeps its place and takes the new entry, a new
+// key goes last), each parse with its identity (`key`, the UUID) and entry
+// (`entry`, the object). Under it, replacing one parse by one of the same
+// identity is updating its slot in place, which is what `Index::replace`
+// does: in place equals folding again. Nothing in the code is trusted for
+// this: `an_index_edited_in_place_equals_one_assembled_again` (tests/index.rs)
+// cross-checks the hypothesis against the index itself.
+verus! {
+
+/// The position of the first entry keyed `k`.
+pub open spec fn position_of<K, E>(m: Seq<(K, E)>, k: K) -> Option<int>
+    decreases m.len(),
+{
+    if m.len() == 0 {
+        None
+    } else if m[0].0 == k {
+        Some(0)
+    } else {
+        match position_of(m.skip(1), k) {
+            Some(i) => Some(i + 1),
+            None => None,
+        }
+    }
+}
+
+/// `m` with `e` inserted under `k`: in place when `k` is there, else last
+/// (`IndexMap::insert`).
+pub open spec fn insert_entry<K, E>(m: Seq<(K, E)>, k: K, e: E) -> Seq<(K, E)> {
+    match position_of(m, k) {
+        Some(i) => m.update(i, (k, e)),
+        None => m.push((k, e)),
+    }
+}
+
+/// The entries of a family's parses, inserted one by one in order.
+pub open spec fn folded<P, K, E>(key: spec_fn(P) -> K, entry: spec_fn(P) -> E, parses: Seq<P>) -> Seq<
+    (K, E),
+>
+    decreases parses.len(),
+{
+    if parses.len() == 0 {
+        Seq::empty()
+    } else {
+        insert_entry(folded(key, entry, parses.drop_last()), key(parses.last()), entry(parses.last()))
+    }
+}
+
+/// No two parses have the same identity (`Index::duplicates` is empty).
+pub open spec fn distinct_keys<P, K>(key: spec_fn(P) -> K, parses: Seq<P>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < parses.len() ==> key(#[trigger] parses[i]) != key(#[trigger] parses[j])
+}
+
+/// One entry per parse, in order.
+pub open spec fn slots<P, K, E>(key: spec_fn(P) -> K, entry: spec_fn(P) -> E, parses: Seq<P>) -> Seq<
+    (K, E),
+> {
+    parses.map_values(|p: P| (key(p), entry(p)))
+}
+
+/// A key no entry has is not found; one that is, is found at an entry with
+/// that key, before which none has it.
+proof fn lemma_position_of<K, E>(m: Seq<(K, E)>, k: K)
+    ensures
+        position_of(m, k) is None <==> forall|i: int| 0 <= i < m.len() ==> (#[trigger] m[i]).0 != k,
+        position_of(m, k) is Some ==> {
+            let i = position_of(m, k)->Some_0;
+            &&& 0 <= i < m.len()
+            &&& m[i].0 == k
+            &&& forall|j: int| 0 <= j < i ==> (#[trigger] m[j]).0 != k
+        },
+    decreases m.len(),
+{
+    if m.len() > 0 {
+        let rest = m.skip(1);
+        lemma_position_of(rest, k);
+        assert forall|i: int| 0 < i < m.len() implies m[i] == rest[i - 1] by {}
+        if m[0].0 != k {
+            if position_of(rest, k) is None {
+                assert forall|i: int| 0 <= i < m.len() implies (#[trigger] m[i]).0 != k by {
+                    if i > 0 {
+                        assert(m[i] == rest[i - 1]);
+                    }
+                }
+            } else {
+                let i = position_of(rest, k)->Some_0;
+                assert(m[i + 1] == rest[i]);
+                assert forall|j: int| 0 <= j < i + 1 implies (#[trigger] m[j]).0 != k by {
+                    if j > 0 {
+                        assert(m[j] == rest[j - 1]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// With distinct identities, the fold is one entry per parse, in order.
+pub proof fn lemma_folded_is_slots<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    parses: Seq<P>,
+)
+    requires
+        distinct_keys(key, parses),
+    ensures
+        folded(key, entry, parses) == slots(key, entry, parses),
+    decreases parses.len(),
+{
+    if parses.len() > 0 {
+        let init = parses.drop_last();
+        assert forall|i: int, j: int| 0 <= i < j < init.len() implies key(#[trigger] init[i]) != key(
+            #[trigger] init[j],
+        ) by {
+            assert(init[i] == parses[i] && init[j] == parses[j]);
+        }
+        lemma_folded_is_slots(key, entry, init);
+        let m = slots(key, entry, init);
+        let k = key(parses.last());
+        lemma_position_of(m, k);
+        assert forall|i: int| 0 <= i < m.len() implies (#[trigger] m[i]).0 != k by {
+            assert(init[i] == parses[i]);
+            assert(parses.last() == parses[parses.len() - 1]);
+        }
+        assert(m.push((k, entry(parses.last()))) =~= slots(key, entry, parses));
+    }
+}
+
+/// The parse at slot `j` replaced by `p` of the same identity: the fold of
+/// the new parses is the old fold with slot `j` updated in place, the key
+/// is found at slot `j` (`IndexMap::get_full_mut`'s position), and the
+/// identities stay distinct.
+pub proof fn lemma_replace_is_refold<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    parses: Seq<P>,
+    j: int,
+    p: P,
+)
+    requires
+        distinct_keys(key, parses),
+        0 <= j < parses.len(),
+        key(p) == key(parses[j]),
+    ensures
+        distinct_keys(key, parses.update(j, p)),
+        position_of(folded(key, entry, parses), key(p)) == Some(j),
+        folded(key, entry, parses.update(j, p)) == folded(key, entry, parses).update(
+            j,
+            (key(p), entry(p)),
+        ),
+{
+    let new = parses.update(j, p);
+    assert forall|a: int, b: int| 0 <= a < b < new.len() implies key(#[trigger] new[a]) != key(
+        #[trigger] new[b],
+    ) by {
+        assert(key(new[a]) == key(parses[a]));
+        assert(key(new[b]) == key(parses[b]));
+    }
+    lemma_folded_is_slots(key, entry, parses);
+    lemma_folded_is_slots(key, entry, new);
+    let m = slots(key, entry, parses);
+    lemma_position_of(m, key(p));
+    assert(m[j].0 == key(p));
+    if position_of(m, key(p)) != Some(j) {
+        let i = position_of(m, key(p))->Some_0;
+        assert(m[i].0 == key(parses[i]));
+        if i < j {
+            assert(key(parses[i]) != key(parses[j]));
+        }
+    }
+    assert(slots(key, entry, new) =~= m.update(j, (key(p), entry(p))));
+}
+
+/// Replacements made one after another, each `(slot, parse)`.
+pub open spec fn replaced<P>(parses: Seq<P>, edits: Seq<(int, P)>) -> Seq<P>
+    decreases edits.len(),
+{
+    if edits.len() == 0 {
+        parses
+    } else {
+        let last = edits.last();
+        replaced(parses, edits.drop_last()).update(last.0, last.1)
+    }
+}
+
+/// Entries updated one after another, each `(slot, entry)` of an edit.
+pub open spec fn updated<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    m: Seq<(K, E)>,
+    edits: Seq<(int, P)>,
+) -> Seq<(K, E)>
+    decreases edits.len(),
+{
+    if edits.len() == 0 {
+        m
+    } else {
+        let last = edits.last();
+        updated(key, entry, m, edits.drop_last()).update(last.0, (key(last.1), entry(last.1)))
+    }
+}
+
+/// Every edit replaces a parse by one of the same identity, at a slot of
+/// the parses.
+pub open spec fn keeps_identities<P, K>(key: spec_fn(P) -> K, parses: Seq<P>, edits: Seq<(int, P)>) -> bool {
+    forall|e: int|
+        0 <= e < edits.len() ==> 0 <= (#[trigger] edits[e]).0 < parses.len() && key(edits[e].1)
+            == key(parses[edits[e].0])
+}
+
+/// A batch of edits that each keep their parse's identity, put in place one
+/// after another, is the fold of the parses they leave: in place equals
+/// folding again (`Index::replace` over `Index::replacements`).
+pub proof fn lemma_replace_all_is_refold<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    parses: Seq<P>,
+    edits: Seq<(int, P)>,
+)
+    requires
+        distinct_keys(key, parses),
+        keeps_identities(key, parses, edits),
+    ensures
+        replaced(parses, edits).len() == parses.len(),
+        distinct_keys(key, replaced(parses, edits)),
+        forall|i: int| 0 <= i < parses.len() ==> key(#[trigger] replaced(parses, edits)[i]) == key(parses[i]),
+        folded(key, entry, replaced(parses, edits)) == updated(
+            key,
+            entry,
+            folded(key, entry, parses),
+            edits,
+        ),
+    decreases edits.len(),
+{
+    if edits.len() > 0 {
+        let init = edits.drop_last();
+        assert forall|e: int| 0 <= e < init.len() implies 0 <= (#[trigger] init[e]).0 < parses.len()
+            && key(init[e].1) == key(parses[init[e].0]) by {
+            assert(init[e] == edits[e]);
+        }
+        lemma_replace_all_is_refold(key, entry, parses, init);
+        let before = replaced(parses, init);
+        let last = edits.last();
+        assert(last == edits[edits.len() - 1]);
+        lemma_replace_is_refold(key, entry, before, last.0, last.1);
+        assert forall|i: int| 0 <= i < parses.len() implies key(
+            #[trigger] replaced(parses, edits)[i],
+        ) == key(parses[i]) by {
+            assert(replaced(parses, edits) == before.update(last.0, last.1));
+        }
+    }
+}
+
+} // verus!
+
+// The slot bookkeeping of `Index::replacements` (#2630): which source each
+// edit's document is the parse of, and that no two edits target one slot.
+// Whether a source holds a document (`shares`, `Arc::ptr_eq`) is opaque.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Source`, opaque to the proofs.
+pub struct ExSource(Source);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Document`, opaque to the proofs.
+pub struct ExDocument(Document);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Replacement`, opaque to the proofs.
+pub struct ExReplacement(Replacement);
+
+/// The source holds `document` itself: the same allocation.
+pub uninterp spec fn shares(source: Source, document: Arc<Document>) -> bool;
+
+/// The slot an edit puts its document in.
+pub(crate) uninterp spec fn slot_of(replacement: Replacement) -> usize;
+
+/// `shares`: `Arc::ptr_eq`.
+#[verifier::external_body]
+fn holds_document(source: &Source, document: &Arc<Document>) -> (r: bool)
+    ensures
+        r == shares(*source, *document),
+{
+    Arc::ptr_eq(&source.document, document)
+}
+
+/// `slot_of`: the replacement's source.
+#[verifier::external_body]
+fn slot(replacement: &Replacement) -> (r: usize)
+    ensures
+        r == slot_of(*replacement),
+{
+    replacement.source
+}
+
+/// The one source that holds `document`: `None` when none does or several
+/// do. It stops at the second.
+fn sole_source(sources: &[Source], document: &Arc<Document>) -> (r: Option<usize>)
+    ensures
+        r is Some ==> {
+            let i = r->Some_0 as int;
+            &&& 0 <= i < sources.len()
+            &&& shares(sources@[i], *document)
+            &&& forall|j: int|
+                0 <= j < sources.len() && j != i ==> !shares(#[trigger] sources@[j], *document)
+        },
+        r is None ==> (forall|j: int| 0 <= j < sources.len() ==> !shares(#[trigger] sources@[j], *document))
+            || exists|i: int, j: int|
+            0 <= i < j < sources.len() && shares(#[trigger] sources@[i], *document) && shares(
+                #[trigger] sources@[j],
+                *document,
+            ),
+{
+    let mut found: Option<usize> = None;
+    let mut i: usize = 0;
+    while i < sources.len()
+        invariant
+            i <= sources.len(),
+            found is None ==> forall|j: int| 0 <= j < i ==> !shares(#[trigger] sources@[j], *document),
+            found is Some ==> {
+                let f = found->Some_0 as int;
+                &&& 0 <= f < i
+                &&& shares(sources@[f], *document)
+                &&& forall|j: int| 0 <= j < i && j != f ==> !shares(#[trigger] sources@[j], *document)
+            },
+        decreases sources.len() - i,
+    {
+        if holds_document(&sources[i], document) {
+            if found.is_some() {
+                proof {
+                    assert(shares(sources@[found->Some_0 as int], *document));
+                    assert(shares(sources@[i as int], *document));
+                }
+                return None;
+            }
+            found = Some(i);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// No two of `edits` put their document in one slot.
+fn distinct_slots(edits: &[Replacement]) -> (r: bool)
+    ensures
+        r == forall|a: int, b: int|
+            0 <= a < b < edits.len() ==> slot_of(#[trigger] edits@[a]) != slot_of(#[trigger] edits@[b]),
+{
+    let mut b: usize = 0;
+    while b < edits.len()
+        invariant
+            b <= edits.len(),
+            forall|x: int, y: int|
+                0 <= x < y < b ==> slot_of(#[trigger] edits@[x]) != slot_of(#[trigger] edits@[y]),
+        decreases edits.len() - b,
+    {
+        let here = slot(&edits[b]);
+        let mut a: usize = 0;
+        while a < b
+            invariant
+                a <= b < edits.len(),
+                here == slot_of(edits@[b as int]),
+                forall|x: int| 0 <= x < a ==> slot_of(#[trigger] edits@[x]) != here,
+                forall|x: int, y: int|
+                    0 <= x < y < b ==> slot_of(#[trigger] edits@[x]) != slot_of(#[trigger] edits@[y]),
+            decreases b - a,
+        {
+            if slot(&edits[a]) == here {
+                return false;
+            }
+            a += 1;
+        }
+        b += 1;
+    }
+    true
+}
+
+} // verus!
+
+// Where `Index::replace` splices an object's references (#2630): the two
+// bounds of the run of references its object wrote, by a proved binary
+// search, and, over the model of the references as the refold writes them
+// (each object's block in index order, `flat`), that the bounds are its block
+// and the splice is the refold with that block replaced. Where a reference's
+// object is (`reference_position`, two `IndexMap` look-ups) is opaque.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Reference`, opaque to the proofs.
+pub struct ExReference(Reference);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+/// `Object`, opaque to the proofs.
+pub struct ExObject(Object);
+
+/// The index's objects: by family, then by UUID.
+pub type Objects = IndexMap<String, IndexMap<String, Object>>;
+
+/// A place in index order: a family's, then an object's in it; `None`
+/// before every other.
+pub type Place = Option<(usize, usize)>;
+
+/// Where the object that wrote `reference` is in index order
+/// (`reference_position`).
+pub uninterp spec fn place_of(objects: Objects, reference: Reference) -> Place;
+
+/// `a` comes before `b` in index order (`Option`'s and the tuple's `<`).
+pub open spec fn place_lt(a: Place, b: Place) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(x), Some(y)) => x.0 < y.0 || (x.0 == y.0 && x.1 < y.1),
+    }
+}
+
+/// Whether a reference at `place` is left of the run of `here`'s
+/// references (`<`), or of its end (`<=`, with `or_equal`).
+pub open spec fn left_of(place: Place, here: Place, or_equal: bool) -> bool {
+    place_lt(place, here) || (or_equal && place == here)
+}
+
+/// `place_of`: `reference_position`.
+#[verifier::external_body]
+fn place(objects: &Objects, reference: &Reference) -> (r: Place)
+    ensures
+        r == place_of(*objects, *reference),
+{
+    reference_position(objects, reference)
+}
+
+/// `left_of`, computed.
+fn is_left_of(place: Place, here: Place, or_equal: bool) -> (r: bool)
+    ensures
+        r == left_of(place, here, or_equal),
+{
+    match (place, here) {
+        (None, None) => or_equal,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(x), Some(y)) => x.0 < y.0 || (x.0 == y.0 && (x.1 < y.1 || (or_equal && x.1 == y.1))),
+    }
+}
+
+/// The first position from `from` at which a reference is no longer left of
+/// `here` (`partition_point` of `left_of`), by binary search: every
+/// reference before it, from `from`, is left of it, the one at it is not.
+/// For references in index order that is the only such position
+/// (`lemma_bounds_are_the_block`).
+fn bound(objects: &Objects, references: &[Reference], from: usize, here: Place, or_equal: bool) -> (r: usize)
+    requires
+        from <= references.len(),
+    ensures
+        from <= r <= references.len(),
+        r == from || left_of(place_of(*objects, references@[r - 1]), here, or_equal),
+        r == references.len() || !left_of(place_of(*objects, references@[r as int]), here, or_equal),
+{
+    let mut lo = from;
+    let mut hi = references.len();
+    while lo < hi
+        invariant
+            from <= lo <= hi <= references.len(),
+            lo == from || left_of(place_of(*objects, references@[lo - 1]), here, or_equal),
+            hi == references.len() || !left_of(place_of(*objects, references@[hi as int]), here, or_equal),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if is_left_of(place(objects, &references[mid]), here, or_equal) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// `Vec::splice`: `start..end` of `references` replaced by `found`, the
+/// references it held returned.
+#[verifier::external_body]
+fn splice_references(references: &mut Vec<Reference>, start: usize, end: usize, found: Vec<Reference>) -> (r: Vec<Reference>)
+    requires
+        start <= end <= old(references).len(),
+    ensures
+        final(references)@ == old(references)@.take(start as int) + found@ + old(references)@.skip(end as int),
+        r@ == old(references)@.subrange(start as int, end as int),
+{
+    references.splice(start..end, found).collect()
+}
+
+/// Where `here`'s references are in `references`, `found` spliced in their
+/// place: the references they replace are returned. The bounds are those of
+/// `bound`; for references in index order, `lemma_bounds_are_the_block`.
+fn splice_run(objects: &Objects, references: &mut Vec<Reference>, here: Place, found: Vec<Reference>) -> (r: (Vec<Reference>, Ghost<(int, int)>))
+    ensures
+        ({
+            let (start, end) = r.1@;
+            &&& 0 <= start <= end <= old(references).len()
+            &&& start == 0 || left_of(place_of(*objects, old(references)@[start - 1]), here, false)
+            &&& start == old(references).len() || !left_of(place_of(*objects, old(references)@[start]), here, false)
+            &&& end == start || left_of(place_of(*objects, old(references)@[end - 1]), here, true)
+            &&& end == old(references).len() || !left_of(place_of(*objects, old(references)@[end]), here, true)
+            &&& final(references)@ == old(references)@.take(start) + found@ + old(references)@.skip(end)
+            &&& r.0@ == old(references)@.subrange(start, end)
+        }),
+{
+    let start = bound(objects, references.as_slice(), 0, here, false);
+    let end = bound(objects, references.as_slice(), start, here, true);
+    let removed = splice_references(references, start, end, found);
+    (removed, Ghost((start as int, end as int)))
+}
+
+// ---- The model: the references as the refold writes them. ----
+
+/// Each object's references in turn, in index order: what `references`
+/// builds from every object.
+pub open spec fn flat<R>(blocks: Seq<Seq<R>>) -> Seq<R>
+    decreases blocks.len(),
+{
+    if blocks.len() == 0 {
+        Seq::empty()
+    } else {
+        flat(blocks.drop_last()) + blocks.last()
+    }
+}
+
+/// Where object `b`'s block starts in `flat(blocks)`.
+pub open spec fn block_start<R>(blocks: Seq<Seq<R>>, b: int) -> int {
+    flat(blocks.take(b)).len() as int
+}
+
+/// The references are each object's block in index order: every reference
+/// of block `b` is at `places[b]`, and the places rise strictly.
+pub open spec fn in_index_order(places: Seq<Place>, blocks: Seq<Seq<Place>>) -> bool {
+    &&& places.len() == blocks.len()
+    &&& forall|a: int, b: int| 0 <= a < b < places.len() ==> place_lt(#[trigger] places[a], #[trigger] places[b])
+    &&& forall|b: int, j: int| 0 <= b < blocks.len() && 0 <= j < blocks[b].len() ==> #[trigger] blocks[b][j] == places[b]
+}
+
+/// `flat` of a concatenation.
+proof fn lemma_flat_concat<R>(a: Seq<Seq<R>>, b: Seq<Seq<R>>)
+    ensures
+        flat(a + b) == flat(a) + flat(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(flat(a) + flat(b) =~= flat(a));
+    } else {
+        lemma_flat_concat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(flat(a) + flat(b) =~= flat(a) + flat(b.drop_last()) + b.last());
+    }
+}
+
+/// `flat` around block `t`: the blocks before it, it, the blocks after it.
+proof fn lemma_flat_split<R>(blocks: Seq<Seq<R>>, t: int)
+    requires
+        0 <= t < blocks.len(),
+    ensures
+        flat(blocks) == flat(blocks.take(t)) + blocks[t] + flat(blocks.skip(t + 1)),
+        flat(blocks.take(t + 1)) == flat(blocks.take(t)) + blocks[t],
+{
+    assert(blocks =~= blocks.take(t + 1) + blocks.skip(t + 1));
+    lemma_flat_concat(blocks.take(t + 1), blocks.skip(t + 1));
+    assert(blocks.take(t + 1).drop_last() =~= blocks.take(t));
+    assert(blocks.take(t + 1).last() == blocks[t]);
+}
+
+/// Block starts rise with the block: a block ends where the next starts.
+proof fn lemma_starts_rise<R>(blocks: Seq<Seq<R>>, a: int, b: int)
+    requires
+        0 <= a <= b <= blocks.len(),
+    ensures
+        block_start(blocks, a) <= block_start(blocks, b),
+        a < b ==> block_start(blocks, a) + blocks[a].len() <= block_start(blocks, b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_flat_split(blocks, a);
+        lemma_starts_rise(blocks, a + 1, b);
+    }
+}
+
+/// Every element of `flat(blocks)` is in one block: element `i` is block
+/// `b`'s element `i - block_start(b)`.
+proof fn lemma_in_a_block<R>(blocks: Seq<Seq<R>>, i: int) -> (b: int)
+    requires
+        0 <= i < flat(blocks).len(),
+    ensures
+        0 <= b < blocks.len(),
+        block_start(blocks, b) <= i < block_start(blocks, b) + blocks[b].len(),
+        flat(blocks)[i] == blocks[b][i - block_start(blocks, b)],
+    decreases blocks.len(),
+{
+    let init = blocks.drop_last();
+    let n = blocks.len() - 1;
+    assert(blocks.take(n) =~= init);
+    if i < flat(init).len() {
+        let b = lemma_in_a_block(init, i);
+        assert(init.take(b) =~= blocks.take(b));
+        assert(init[b] == blocks[b]);
+        b
+    } else {
+        n
+    }
+}
+
+/// For references in index order, a position from which every reference
+/// before is left of the run of block `t`'s place and the one at it is not
+/// is block `t`'s start; with `or_equal`, its end.
+pub proof fn lemma_bounds_are_the_block(places: Seq<Place>, blocks: Seq<Seq<Place>>, t: int, r: int, or_equal: bool)
+    requires
+        in_index_order(places, blocks),
+        0 <= t < blocks.len(),
+        0 <= r <= flat(blocks).len(),
+        r == 0 || left_of(flat(blocks)[r - 1], places[t], or_equal),
+        r == flat(blocks).len() || !left_of(flat(blocks)[r], places[t], or_equal),
+    ensures
+        r == block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int },
+{
+    let goal = block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int };
+    lemma_starts_rise(blocks, t, blocks.len() as int);
+    assert(blocks.take(blocks.len() as int) =~= blocks);
+    lemma_flat_split(blocks, t);
+    if r < goal {
+        // The reference at `r` is in block `t` (with `or_equal`) or before
+        // it: left of the run's place, or the place itself.
+        let b = lemma_in_a_block(blocks, r);
+        if b > t {
+            lemma_starts_rise(blocks, t, b);
+        }
+        assert(b <= t);
+        if b < t {
+            assert(place_lt(places[b], places[t]));
+        }
+    } else if r > goal {
+        // The reference at `r - 1` is in block `t` (without `or_equal`) or
+        // after it: not left of it.
+        let b = lemma_in_a_block(blocks, r - 1);
+        if b < t {
+            lemma_starts_rise(blocks, b, t);
+        }
+        assert(b >= t);
+        if b > t {
+            assert(place_lt(places[t], places[b]));
+            assert(!place_lt(places[b], places[t]));
+        }
+    }
+}
+
+/// The places of `flat(blocks)` are `flat` of each block's places.
+proof fn lemma_flat_places(objects: Objects, blocks: Seq<Seq<Reference>>)
+    ensures
+        flat(blocks).map_values(|x: Reference| place_of(objects, x)) == flat(
+            places_of(objects, blocks),
+        ),
+        forall|b: int| 0 <= b <= blocks.len() ==> #[trigger] block_start(blocks, b) == block_start(
+            places_of(objects, blocks),
+            b,
+        ),
+    decreases blocks.len(),
+{
+    let ps = places_of(objects, blocks);
+    if blocks.len() > 0 {
+        let init = blocks.drop_last();
+        lemma_flat_places(objects, init);
+        assert(ps.drop_last() =~= places_of(objects, init));
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= flat(init).map_values(
+            |x: Reference| place_of(objects, x),
+        ) + blocks.last().map_values(|x: Reference| place_of(objects, x)));
+        assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
+            == block_start(ps, b) by {
+            if b < blocks.len() {
+                assert(blocks.take(b) =~= init.take(b));
+                assert(ps.take(b) =~= places_of(objects, init).take(b));
+                assert(block_start(init, b) == block_start(places_of(objects, init), b));
+            } else {
+                assert(blocks.take(b) =~= blocks);
+                assert(ps.take(b) =~= ps);
+                assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)).len()
+                    == flat(blocks).len());
+            }
+        }
+    } else {
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= Seq::<Place>::empty());
+        assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
+            == block_start(ps, b) by {
+            assert(blocks.take(b) =~= blocks);
+            assert(ps.take(b) =~= ps);
+        }
+    }
+}
+
+/// Each block's references as their places.
+pub open spec fn places_of(objects: Objects, blocks: Seq<Seq<Reference>>) -> Seq<Seq<Place>> {
+    blocks.map_values(|block: Seq<Reference>| block.map_values(|x: Reference| place_of(objects, x)))
+}
+
+/// What `splice_run` does to references in index order (each object's
+/// block, the blocks' places rising): it replaces exactly object `t`'s block
+/// by `found`, so the references are the refold's with that block replaced,
+/// and it returns that block.
+pub proof fn lemma_splice_run_is_refold(
+    objects: Objects,
+    blocks: Seq<Seq<Reference>>,
+    places: Seq<Place>,
+    t: int,
+    start: int,
+    end: int,
+    found: Seq<Reference>,
+)
+    requires
+        in_index_order(places, places_of(objects, blocks)),
+        0 <= t < blocks.len(),
+        0 <= start <= end <= flat(blocks).len(),
+        start == 0 || left_of(place_of(objects, flat(blocks)[start - 1]), places[t], false),
+        start == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[start]), places[t], false),
+        end == start || left_of(place_of(objects, flat(blocks)[end - 1]), places[t], true),
+        end == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[end]), places[t], true),
+    ensures
+        start == block_start(blocks, t),
+        end == block_start(blocks, t) + blocks[t].len(),
+        flat(blocks).subrange(start, end) == blocks[t],
+        flat(blocks).take(start) + found + flat(blocks).skip(end) == flat(blocks.update(t, found)),
+{
+    let ps = places_of(objects, blocks);
+    let refs = flat(blocks);
+    lemma_flat_places(objects, blocks);
+    let pl = flat(ps);
+    assert(pl.len() == refs.len());
+    assert forall|i: int| 0 <= i < refs.len() implies #[trigger] pl[i] == place_of(objects, refs[i]) by {
+        assert(refs.map_values(|x: Reference| place_of(objects, x))[i] == place_of(objects, refs[i]));
+    }
+    assert(ps[t].len() == blocks[t].len());
+    lemma_bounds_are_the_block(places, ps, t, start, false);
+    // `end` is a bound from `start`: before `start` every place is left of
+    // the run (so also of its end), which `lemma_bounds_are_the_block` needs
+    // only at `end - 1`.
+    if end == start && start > 0 {
+        assert(left_of(pl[start - 1], places[t], true));
+    }
+    lemma_bounds_are_the_block(places, ps, t, end, true);
+    lemma_flat_split(blocks, t);
+    assert(block_start(blocks, t) == block_start(ps, t));
+    assert(start == flat(blocks.take(t)).len());
+    assert(end == start + blocks[t].len());
+    assert(refs.subrange(start, end) =~= blocks[t]);
+    lemma_splice_is_refold(blocks, t, found);
+}
+
+/// The splice of block `t`'s run by `found` is the refold with block `t`
+/// replaced: the references stay in index order when `found` is the
+/// object's own (at its place).
+pub proof fn lemma_splice_is_refold<R>(blocks: Seq<Seq<R>>, t: int, found: Seq<R>)
+    requires
+        0 <= t < blocks.len(),
+    ensures
+        flat(blocks).take(block_start(blocks, t)) + found + flat(blocks).skip(block_start(blocks, t) + blocks[t].len())
+            == flat(blocks.update(t, found)),
+{
+    let u = blocks.update(t, found);
+    lemma_flat_split(blocks, t);
+    lemma_flat_split(u, t);
+    assert(u.take(t) =~= blocks.take(t));
+    assert(u.skip(t + 1) =~= blocks.skip(t + 1));
+    let f = flat(blocks);
+    let s = block_start(blocks, t);
+    assert(f.take(s) =~= flat(blocks.take(t)));
+    assert(f.skip(s + blocks[t].len()) =~= flat(blocks.skip(t + 1)));
+}
+
+} // verus!
+
 /// Builds the index from the families' scans and each file's parse.
 ///
 /// `parsed` must hold every file of every scan; `display_base` is the
@@ -353,37 +1445,34 @@ pub fn assemble<S: std::hash::BuildHasher>(
             }),
         }
     }
-    for family_scan in scans {
-        let Ok(scan) = &family_scan.scan else {
-            continue;
-        };
-        for path in &scan.files {
-            let Some(result) = parsed.get(path) else {
-                continue;
-            };
-            match result.as_ref() {
-                Parsed::Failed(Failure { kind, error }) => index.load_errors.push(LoadError {
-                    path: path.clone(),
-                    family: family_scan.family.clone(),
-                    code: YAML_PARSE,
-                    error: error.clone(),
-                    message: None,
-                    failure: Some(*kind),
-                }),
-                Parsed::Document(document) => {
-                    ingest(
-                        &mut index,
-                        &family_scan.family,
-                        path,
-                        document,
-                        display_base,
-                    );
-                }
-            }
-        }
-    }
+    // The parses, in discovery order (`ingest_all`, proved).
+    ingest_all(&mut index, scans, parsed, display_base);
     references(&mut index);
     index
+}
+
+/// Takes in one listed file's parse: a load error for a file that did not
+/// load, else its document ([`ingest`]).
+fn take_in(
+    index: &mut Index,
+    family_scan: &FamilyScan,
+    path: &Path,
+    result: &Arc<Parsed>,
+    display_base: &Path,
+) {
+    match result.as_ref() {
+        Parsed::Failed(Failure { kind, error }) => index.load_errors.push(LoadError {
+            path: path.to_path_buf(),
+            family: family_scan.family.clone(),
+            code: YAML_PARSE,
+            error: error.clone(),
+            message: None,
+            failure: Some(*kind),
+        }),
+        Parsed::Document(document) => {
+            ingest(index, &family_scan.family, path, document, display_base);
+        }
+    }
 }
 
 fn ingest(
@@ -740,7 +1829,7 @@ impl Index {
         if !self.duplicates.is_empty() {
             return None;
         }
-        edits
+        let found: Vec<Replacement> = edits
             .iter()
             .map(|&(path, before, after)| {
                 let (Parsed::Document(before), Parsed::Document(after)) = (before, after) else {
@@ -749,14 +1838,11 @@ impl Index {
                 let id = identifier(after.root_node()?).filter(|id| holds_name(*id))?;
                 let uuid = text(id);
                 // The index's sources share the parse's document: the one
-                // source of this file is the one that holds it.
-                let mut sources = self
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, source)| Arc::ptr_eq(&source.document, before));
-                let (position, source) = sources.next()?;
-                if sources.next().is_some() || source.path != path || source.family == "objective" {
+                // source of this file is the one that holds it (`sole_source`,
+                // proved), its slot.
+                let position = sole_source(&self.sources, before)?;
+                let source = self.sources.get(position)?;
+                if source.path != path || source.family == "objective" {
                     return None;
                 }
                 let object = self.get(&source.family, &uuid)?;
@@ -769,7 +1855,11 @@ impl Index {
                     }
                 })
             })
-            .collect()
+            .collect::<Option<_>>()?;
+        // Each edit has a slot of its own (`distinct_slots`, proved): the
+        // edits' files are distinct, so this never refuses, but the batch is
+        // put in place one slot at a time only when it is so.
+        distinct_slots(&found).then_some(found)
     }
 
     /// Puts each of `replacements` in place: its document in its source and
@@ -798,16 +1888,14 @@ impl Index {
             let mut found = Vec::new();
             let mut links = Chaining::new();
             object_references(&family, object, &mut found, &mut links);
-            // References are in index order: by family, then by object.
+            // References are in index order: by family, then by object. The
+            // run of this object's is found by a proved binary search, and
+            // the splice is the refold with its block replaced
+            // (`lemma_bounds_are_the_block`, `lemma_splice_is_refold`).
             let here = Some((family_at, object_at));
             let objects = &self.objects;
-            let start = self
-                .references
-                .partition_point(|reference| reference_position(objects, reference) < here);
-            let end = self
-                .references
-                .partition_point(|reference| reference_position(objects, reference) <= here);
-            replaced.extend(self.references.splice(start..end, found));
+            let (removed, _) = splice_run(objects, &mut self.references, here, found);
+            replaced.extend(removed);
             if family == "threat" {
                 self.chaining.shift_remove(&uuid);
                 if let Some((threat, relations)) = links.pop() {

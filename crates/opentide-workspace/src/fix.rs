@@ -30,8 +30,16 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use opentide_schema::node;
 use opentide_schema::tree::{Node, Value};
+use opentide_spec::SpliceEdit;
+// The specs and lemmas are ghost code, which a normal build erases.
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    applied, apply_edit, covers, cut_from, descending_apart, lemma_applied_is_cut, lemma_cut_len,
+    lemma_no_overlap, lemma_outside_kept, shift, splice,
+};
 use serde::Serialize;
 use similar::{Algorithm, TextDiff};
+use vstd::prelude::*;
 
 use crate::diagnostic::{Diagnostic, TextEdit};
 use crate::fs::{FileSystem, WriteFs};
@@ -227,21 +235,262 @@ fn offset(text: &str, spans: &[(usize, usize)], line: usize, column: usize) -> O
 /// `text` with `edit` applied, and the text it replaced; `None` when the
 /// edit does not fit the text. The edit may span lines; line breaks outside
 /// it are left as they are, so a CRLF file keeps its endings.
-pub fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
+#[cfg(test)]
+fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
     let spans = line_spans(text);
-    let start = offset(text, &spans, edit.line, edit.column)?;
-    let end = offset(text, &spans, edit.end_line, edit.end_column)?;
-    if end <= start {
-        return None;
+    let (start, end) = byte_range(text, &spans, edit)?;
+    let spliced = Splicer::new(text.as_bytes()).replace(start, end, edit.replacement.as_bytes())?;
+    let updated = String::from_utf8(spliced.into_text()).ok()?;
+    Some((updated, crate::cut(text, start, end).to_owned()))
+}
+
+verus! {
+
+/// The text of one file being fixed, and the edits kept so far: each edit
+/// ends at or before the start of the one kept before it, so the edits go in
+/// right to left and an edit never moves the bytes another one targets
+/// (#2619).
+///
+/// Proved: the text is always the original with the kept edits applied one
+/// by one (`applied`); the kept edits are pairwise apart (`descending_apart`:
+/// spans that only touch are not overlapping); the text is the original cut
+/// at all the edits at once (`cut_from`); and every byte outside every edit
+/// is in it, in order, moved by the growth of the edits before it.
+pub(crate) struct Splicer {
+    /// The text with the kept edits applied.
+    text: Vec<u8>,
+    /// Where the last kept edit starts, the end of the text before any: the
+    /// next edit must end at or before it.
+    limit: usize,
+    /// The file as read.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: only the proofs read it")
+    )]
+    original: Ghost<Seq<u8>>,
+    /// The kept edits, in the order they were applied: right to left.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: only the proofs read it")
+    )]
+    kept: Ghost<Seq<SpliceEdit<u8>>>,
+}
+
+impl Splicer {
+    /// The text is the original with the kept edits applied, and every kept
+    /// edit lies in the original, ends where the edit before it starts or
+    /// earlier, and leaves the text left of the last one as it was.
+    #[verifier::type_invariant]
+    spec fn wf(self) -> bool {
+        &&& descending_apart(self.kept@)
+        &&& forall|i: int|
+            0 <= i < self.kept@.len() ==> (#[trigger] self.kept@[i]).end <= self.original@.len()
+        &&& self.text@ == applied(self.original@, self.kept@)
+        &&& self.limit as int == (if self.kept@.len() == 0 {
+            self.original@.len() as int
+        } else {
+            self.kept@.last().start
+        })
+        &&& self.limit <= self.text@.len()
+        &&& self.limit <= self.original@.len()
+        &&& self.text@.take(self.limit as int) == self.original@.take(self.limit as int)
     }
-    // `offset` reads both from `char_indices` or a line's end.
-    let (before, rest) = text.split_at_checked(start)?;
-    let (replaced, after) = rest.split_at_checked(end - start)?;
-    let mut updated = String::with_capacity(text.len() + edit.replacement.len());
-    updated.push_str(before);
-    updated.push_str(&edit.replacement);
-    updated.push_str(after);
-    Some((updated, replaced.to_owned()))
+
+    /// The file as it was read.
+    pub closed spec fn original(self) -> Seq<u8> {
+        self.original@
+    }
+
+    /// The edits kept, in the order they were applied.
+    pub closed spec fn kept(self) -> Seq<SpliceEdit<u8>> {
+        self.kept@
+    }
+
+    /// The text now.
+    pub closed spec fn view(self) -> Seq<u8> {
+        self.text@
+    }
+
+    /// Where the next edit must end by: where the last kept one starts.
+    pub closed spec fn limit(self) -> int {
+        self.limit as int
+    }
+
+    /// A splicer of `original`, with no edit kept.
+    pub fn new(original: &[u8]) -> (r: Self)
+        ensures
+            r.original() == original@,
+            r.kept() == Seq::<SpliceEdit<u8>>::empty(),
+            r@ == original@,
+            r.limit() == original@.len(),
+    {
+        let mut text: Vec<u8> = Vec::with_capacity(original.len());
+        text.extend_from_slice(original);
+        proof {
+            assert(text@ =~= original@);
+            assert(original@.take(original@.len() as int) =~= original@);
+            assert(applied(original@, Seq::<SpliceEdit<u8>>::empty()) == original@);
+        }
+        Self {
+            text,
+            limit: original.len(),
+            original: Ghost(original@),
+            kept: Ghost(Seq::empty()),
+        }
+    }
+
+    /// The text now: the original with the kept edits applied one by one,
+    /// which is the original cut at all of them at once, with every byte
+    /// outside them kept.
+    pub fn text(&self) -> (r: &[u8])
+        ensures
+            r@ == self@,
+            self@ == cut_from(self.original(), self.kept(), 0),
+    {
+        proof {
+            use_type_invariant(self);
+            let es = self.kept@;
+            let t = self.original@;
+            assert(t.take(0) =~= Seq::<u8>::empty());
+            lemma_applied_is_cut(t, es, 0);
+            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+        }
+        self.text.as_slice()
+    }
+
+    /// The text now, given up: no copy (`plan_file`'s last step).
+    pub fn into_text(self) -> (r: Vec<u8>)
+        ensures
+            r@ == self@,
+            r@ == cut_from(self.original(), self.kept(), 0),
+    {
+        proof {
+            use_type_invariant(&self);
+            let es = self.kept@;
+            let t = self.original@;
+            assert(t.take(0) =~= Seq::<u8>::empty());
+            lemma_applied_is_cut(t, es, 0);
+            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+        }
+        self.text
+    }
+
+    /// The text with `start..end` replaced by `insert`, kept as an edit;
+    /// `None`, and nothing kept, when the edit is empty or inside out, or
+    /// ends past where the last kept edit starts (it overlaps that edit, or
+    /// is a left of an edit to its right that would move it).
+    pub fn replace(&self, start: usize, end: usize, insert: &[u8]) -> (r: Option<Self>)
+        ensures
+            (r is Some) == (start < end && end <= self.limit()),
+            r is Some ==> r->Some_0.original() == self.original(),
+            r is Some ==> r->Some_0.kept() == self.kept().push(
+                SpliceEdit { start: start as int, end: end as int, insert: insert@ },
+            ),
+            r is Some ==> r->Some_0@ == splice(self@, start as int, end as int, insert@),
+            r is Some ==> r->Some_0.limit() == start,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        if start >= end || end > self.limit {
+            return None;
+        }
+        let whole = self.text.as_slice();
+        let mut text: Vec<u8> = Vec::new();
+        text.extend_from_slice(&whole[..start]);
+        text.extend_from_slice(insert);
+        text.extend_from_slice(&whole[end..]);
+        let ghost edit = SpliceEdit { start: start as int, end: end as int, insert: insert@ };
+        let ghost kept = self.kept@.push(edit);
+        proof {
+            let old = self.kept@;
+            let t = self.original@;
+            assert(text@ =~= splice(self.text@, start as int, end as int, insert@));
+            // `kept` stays right to left and apart.
+            assert(kept.drop_last() =~= old);
+            assert(kept.last() == edit);
+            assert forall|i: int| 0 <= i < kept.len() implies 0 <= (#[trigger] kept[i]).start
+                <= kept[i].end by {
+                if i < old.len() {
+                    assert(kept[i] == old[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < kept.len() - 1 implies (#[trigger] kept[i + 1]).end
+                <= kept[i].start by {
+                if i + 1 < old.len() {
+                    assert(kept[i] == old[i] && kept[i + 1] == old[i + 1]);
+                } else {
+                    assert(kept[i + 1] == edit);
+                    assert(kept[i] == old[old.len() - 1]);
+                }
+            }
+            assert forall|i: int| 0 <= i < kept.len() implies (#[trigger] kept[i]).end
+                <= t.len() by {
+                if i < old.len() {
+                    assert(kept[i] == old[i]);
+                }
+            }
+            assert(applied(t, kept) == apply_edit(applied(t, old), edit));
+            assert(text@.take(start as int) =~= self.text@.take(start as int));
+            assert(self.text@.take(start as int) =~= self.text@.take(self.limit as int).take(
+                start as int,
+            ));
+            assert(t.take(start as int) =~= t.take(self.limit as int).take(start as int));
+        }
+        Some(
+            Self {
+                text,
+                limit: start,
+                original: Ghost(self.original@),
+                kept: Ghost(kept),
+            },
+        )
+    }
+}
+
+/// Every byte of the original outside every kept edit is in the text: at
+/// its own place, moved by the growth of the edits that end at or before it.
+pub(crate) proof fn lemma_outside_bytes_kept(tracked s: &Splicer, p: int)
+    requires
+        0 <= p < s.original().len(),
+        forall|i: int| 0 <= i < s.kept().len() ==> !covers(#[trigger] s.kept()[i], p),
+    ensures
+        0 <= p + shift(s.kept(), p) < s@.len(),
+        s@[p + shift(s.kept(), p)] == s.original()[p],
+{
+    use_type_invariant(s);
+    let es = s.kept();
+    let t = s.original();
+    assert(t.take(0) =~= Seq::<u8>::empty());
+    lemma_applied_is_cut(t, es, 0);
+    assert(s@ == cut_from(t, es, 0)) by {
+        assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+    }
+    lemma_cut_len(t, es, 0);
+    lemma_outside_kept(t, es, 0, p);
+}
+
+/// The kept edits never overlap, and ones that only touch are not
+/// overlapping: no byte is in two of them.
+pub(crate) proof fn lemma_kept_never_overlap(tracked s: &Splicer, i: int, j: int, p: int)
+    requires
+        0 <= i < j < s.kept().len(),
+    ensures
+        !(covers(s.kept()[i], p) && covers(s.kept()[j], p)),
+{
+    use_type_invariant(s);
+    lemma_no_overlap(s.kept(), i, j, p);
+}
+
+} // verus!
+
+/// `edit`'s byte range in `text` (`spans` its [`line_spans`]), `None` when
+/// the edit does not fit the text. The byte offset of its start is
+/// before the one of its end.
+fn byte_range(text: &str, spans: &[(usize, usize)], edit: &TextEdit) -> Option<(usize, usize)> {
+    let start = offset(text, spans, edit.line, edit.column)?;
+    let end = offset(text, spans, edit.end_line, edit.end_column)?;
+    (start < end).then_some((start, end))
 }
 
 /// The edits `--fix` may apply for `diagnostic`: none unless its fix is safe
@@ -306,22 +555,30 @@ fn plan_file(
         .collect();
     // Right to left, so an edit never moves the columns of one still to apply.
     ordered.sort_by_key(|(edit, _)| std::cmp::Reverse((edit.line, edit.column)));
-    let mut text = body.to_owned();
-    let mut taken: Vec<&TextEdit> = Vec::new();
+    // Every edit is placed in the file as read: the edits go in right to left,
+    // so the text left of the last one kept is the text as read ([`Splicer`]).
+    let spans = line_spans(body);
+    let mut splicer = Splicer::new(body.as_bytes());
     let mut kept = Vec::new();
     for (edit, diagnostic) in ordered {
-        if taken.iter().any(|other| overlaps(edit, other)) {
-            continue;
-        }
-        let Some((updated, before)) = apply(&text, edit) else {
+        let Some((start, end)) = byte_range(body, &spans, edit) else {
             continue;
         };
+        // An edit that overlaps one already kept is left out.
+        let Some(next) = splicer.replace(start, end, edit.replacement.as_bytes()) else {
+            continue;
+        };
+        // `byte_range` reads both from `char_indices` or a line's end.
+        let before = crate::cut(body, start, end).to_owned();
         // The file may have been saved since the finding was made: replace
         // only a value this fix is still a safe replacement for.
         if !is_safe_replacement(&diagnostic.code, &before, &edit.replacement) {
             continue;
         }
-        let Ok(new_document) = node::load(&updated) else {
+        let Ok(updated) = std::str::from_utf8(next.text()) else {
+            continue;
+        };
+        let Ok(new_document) = node::load(updated) else {
             continue;
         };
         if !only_change(
@@ -332,9 +589,8 @@ fn plan_file(
         ) {
             continue;
         }
-        text = updated;
+        splicer = next;
         document = new_document;
-        taken.push(edit);
         kept.push(FixChange {
             path: diagnostic
                 .path
@@ -348,18 +604,18 @@ fn plan_file(
             after: edit.replacement.clone(),
         });
     }
+    let text = String::from_utf8(splicer.into_text()).ok()?;
     let first = kept.first()?;
     let file = PlannedFile {
         path: first.path.clone(),
-        after: format!("{bom}{text}"),
+        after: if bom.is_empty() {
+            text
+        } else {
+            format!("{bom}{text}")
+        },
         before: original,
     };
     Some((file, kept))
-}
-
-fn overlaps(edit: &TextEdit, other: &TextEdit) -> bool {
-    (edit.line, edit.column) < (other.end_line, other.end_column)
-        && (other.line, other.column) < (edit.end_line, edit.end_column)
 }
 
 /// Whether `after` is `before` with exactly one string `old` replaced by
@@ -910,9 +1166,30 @@ mod tests {
         }
     }
 
+    /// Whether the splicer keeps both of two edits of `text`, right to left:
+    /// the left one is kept unless it overlaps the right one.
+    fn keeps_both(text: &str, a: &TextEdit, b: &TextEdit) -> bool {
+        let spans = line_spans(text);
+        let mut ranges: Vec<((usize, usize), &TextEdit)> = [a, b]
+            .into_iter()
+            .map(|e| (byte_range(text, &spans, e).unwrap(), e))
+            .collect();
+        ranges.sort_by_key(|((start, _), _)| std::cmp::Reverse(*start));
+        let mut splicer = Splicer::new(text.as_bytes());
+        let mut kept = 0;
+        for ((start, end), e) in ranges {
+            if let Some(next) = splicer.replace(start, end, e.replacement.as_bytes()) {
+                splicer = next;
+                kept += 1;
+            }
+        }
+        kept == 2
+    }
+
     #[test]
     fn spans_that_only_touch_do_not_overlap() {
         // #1614: spans are half open, each way round.
+        let text = "0123456789abcdef\nxyz\n";
         for (a, b, expected) in [
             (edit(1, 5, 9, ""), edit(1, 9, 12, ""), false),
             (edit(1, 5, 9, ""), edit(1, 8, 12, ""), true),
@@ -920,9 +1197,47 @@ mod tests {
             (edit(1, 5, 9, ""), edit(1, 6, 7, ""), true),
             (edit(1, 5, 9, ""), edit(2, 1, 3, ""), false),
         ] {
-            assert_eq!(overlaps(&a, &b), expected, "{a:?} {b:?}");
-            assert_eq!(overlaps(&b, &a), expected, "{b:?} {a:?}");
+            assert_eq!(!keeps_both(text, &a, &b), expected, "{a:?} {b:?}");
+            assert_eq!(!keeps_both(text, &b, &a), expected, "{b:?} {a:?}");
         }
+    }
+
+    #[test]
+    fn a_replacement_that_joins_lines_does_not_move_an_edit_to_its_left() {
+        // The right edit starts a line and writes a line break; the left edit
+        // ends where it starts, after a lone `\r`. Placed in the file as read,
+        // each edit is where its finding said, whatever the others wrote.
+        let text = "a: x\rb: y\n";
+        let left = TextEdit::new(1, 4, 2, 1, "Q");
+        let right = TextEdit::new(2, 1, 2, 2, "\nZ");
+        let spans = line_spans(text);
+        let (rs, re) = byte_range(text, &spans, &right).unwrap();
+        let (ls, le) = byte_range(text, &spans, &left).unwrap();
+        let splicer = Splicer::new(text.as_bytes())
+            .replace(rs, re, right.replacement.as_bytes())
+            .unwrap()
+            .replace(ls, le, left.replacement.as_bytes())
+            .unwrap();
+        assert_eq!(splicer.text(), b"a: Q\nZ: y\n");
+    }
+
+    #[test]
+    fn a_plan_places_every_edit_in_the_file_as_read() {
+        // #2619: the edits go in right to left, each placed at its finding's
+        // position in the file as read, whatever the edits to its right
+        // wrote; line breaks outside the edits (a lone `\r`, a CRLF) stay.
+        let fs = MemoryFs::new();
+        fs.write("/w/r.yaml", "a: [high,\r low]\r\nb: Mid\r\n");
+        let plan = plan(
+            &fs,
+            &[
+                finding("/w/r.yaml", true, vec![edit(1, 5, 9, "High")]),
+                finding("/w/r.yaml", true, vec![edit(2, 2, 5, "LO\n W")]),
+            ],
+        );
+        assert_eq!(plan.changes.len(), 2);
+        let file = &plan.files[Path::new("/w/r.yaml")];
+        assert_eq!(file.after, "a: [High,\r LO\n W]\r\nb: Mid\r\n");
     }
 
     #[test]

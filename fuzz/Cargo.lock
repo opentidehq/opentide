@@ -3091,6 +3091,7 @@ dependencies = [
  "notify",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "rayon",
  "regex",
  "schemars",
@@ -3099,6 +3100,7 @@ dependencies = [
  "similar",
  "tempfile",
  "thiserror 2.0.21",
+ "vstd",
 ]
 
 [[package]]
