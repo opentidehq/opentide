@@ -3192,6 +3192,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "vstd",
  "wiremock",
 ]
 
@@ -3430,6 +3431,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -3481,6 +3483,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "regex-syntax",
  "rowan",
@@ -3554,8 +3557,10 @@ dependencies = [
  "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
+ "vstd",
 ]
 
 [[package]]
@@ -3600,6 +3605,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3767,10 +3773,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex-syntax",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]

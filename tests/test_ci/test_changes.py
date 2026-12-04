@@ -113,6 +113,29 @@ ABOVE_KUERY = {
 }
 
 
+# The crates the synthetic workspace treats as verified (xtask/verus.toml lists
+# the real ones): fixed, so a case's meaning does not move as proofs land.
+# opentide-kuery stands for a crate no proof covers.
+VERIFIED = (
+    "opentide-spec",
+    "opentide-parse",
+    "opentide-core",
+    "opentide-kql",
+    "opentide-datadog",
+    "opentide-schema",
+    "opentide-compile",
+    "opentide-connectors",
+)
+# The pin's own list, read before the fixture below replaces it.
+PINNED: tuple[str, ...] = changes.VERIFIED
+
+
+@pytest.fixture(autouse=True)
+def fixed_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plans see `VERIFIED`, not whatever xtask/verus.toml lists today."""
+    monkeypatch.setattr(changes, "VERIFIED", VERIFIED)
+
+
 def _id(name: str) -> str:
     return f"path+file://{ROOT}/{CRATES[name][0]}#{name}@0.1.0"
 
@@ -572,7 +595,7 @@ def test_the_verified_crates_are_the_pins() -> None:
 
     pin = Path(__file__).resolve().parents[2] / "xtask" / "verus.toml"
     listed = tomllib.loads(pin.read_text(encoding="utf-8"))["crates"]["verified"]
-    assert list(changes.VERIFIED) == listed
+    assert list(PINNED) == listed
     assert "opentide-parse" in listed
 
 

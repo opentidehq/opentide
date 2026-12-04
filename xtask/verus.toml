@@ -50,11 +50,29 @@ verified = [
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
-  # character it takes (#2647).
+  # character it takes (#2647); datetimes and epochs: Hinnant's day count
+  # is the plain one, the instant is increasing, the zone taken off once,
+  # no overflow (#2646).
   "opentide-exabeam",
   # `scan`: `skip_hidden` skips only from a quote or a backtick, always
   # forward, and no scan of hidden text panics (#2668).
   "opentide-spl",
+  # `lib`: the sorted catalog's search and prefix block; `check`: `merge`
+  # is the pairwise merge, the errors added disjoint with rising ends (#2638).
+  "opentide-ecs",
+  # `ecs`: `\uXXXX` decodes only four hex digits (#2640); `check`: the
+  # error spans are sorted and disjoint, found by start and by end (#2638).
+  "opentide-kuery",
+  # `check::support`: windows and counts saturate at u64::MAX, never a
+  # fallback; `format_minutes` reads back through `duration` (#2642).
+  "opentide-yaral",
+  # `replay`: a replay matches a recording exactly when its alignment says
+  # so, and a `Sequence` serves each interaction in turn, cycling (#2636).
+  "opentide-cassette",
+  # `regexp`: every automaton is well formed, `determinize` gives a
+  # deterministic one and `totalize` a total one, so `minimize_9` indexes
+  # nothing out of range and its refinement ends within `n` rounds (#2648).
+  "opentide-lucene",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",

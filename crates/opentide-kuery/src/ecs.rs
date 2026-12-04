@@ -12,6 +12,11 @@ use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
 use opentide_core::Diagnostic;
 use opentide_core::LineIndex;
 use opentide_ecs::ValueType;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::hex_digit;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// A literal as Kibana reads it: its text, and whether it holds an
 /// unescaped `*` (a wildcard; quoted strings never do).
@@ -38,14 +43,10 @@ fn unescape(raw: &str) -> (String, bool) {
                 Some('n') => out.push('\n'),
                 Some('u') => {
                     let hex: String = chars.by_ref().take(4).collect();
-                    // Four hex digits: `from_str_radix` alone takes a sign, and
-                    // read `\u+041` as `A` (#2592).
-                    let digits = hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit());
-                    match digits
-                        .then(|| u32::from_str_radix(&hex, 16).ok())
-                        .flatten()
-                        .and_then(char::from_u32)
-                    {
+                    // Four hex digits, and nothing else (`hex_quad`, #2640):
+                    // `from_str_radix` alone takes a sign, and read `\u+041`
+                    // as `A` (#2592).
+                    match hex_quad(&hex).and_then(char::from_u32) {
                         Some(ch) => out.push(ch),
                         None => out.push_str(&hex),
                     }
@@ -62,6 +63,64 @@ fn unescape(raw: &str) -> (String, bool) {
     }
     (out, wildcard)
 }
+
+verus! {
+
+/// What `\uXXXX` decodes: four bytes, each a hex digit, and their value;
+/// `None` for anything else.
+pub(crate) open spec fn quad_value(s: Seq<u8>) -> Option<nat> {
+    if s.len() == 4 && hex_digit(s[0]) is Some && hex_digit(s[1]) is Some && hex_digit(s[2]) is Some
+        && hex_digit(s[3]) is Some {
+        Some(
+            4096 * (hex_digit(s[0])->0 as nat) + 256 * (hex_digit(s[1])->0 as nat) + 16 * (hex_digit(
+                s[2],
+            )->0 as nat) + (hex_digit(s[3])->0 as nat),
+        )
+    } else {
+        None
+    }
+}
+
+/// The value of the hex digit `b`.
+fn nibble(b: u8) -> (r: Option<u32>)
+    ensures
+        r matches Some(v) ==> v < 16 && hex_digit(b) == Some(v as u8),
+        r is None ==> hex_digit(b) is None,
+{
+    match b {
+        b'0'..=b'9' => Some(u32::from(b - b'0')),
+        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
+        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
+        _ => None,
+    }
+}
+
+/// The code point of a `\uXXXX` escape's four characters.
+///
+/// Proved (#2640): `Some` exactly when `hex` is four hex digits
+/// (`quad_value`), with their value; a sign, a space or fewer digits is
+/// `None`.
+fn hex_quad(hex: &str) -> (r: Option<u32>)
+    ensures
+        r matches Some(v) ==> quad_value(hex.spec_bytes()) == Some(v as nat),
+        r is None ==> quad_value(hex.spec_bytes()) is None,
+{
+    let bytes = hex.as_bytes();
+    if bytes.len() != 4 {
+        return None;
+    }
+    let (Some(first), Some(second), Some(third), Some(fourth)) = (
+        nibble(bytes[0]),
+        nibble(bytes[1]),
+        nibble(bytes[2]),
+        nibble(bytes[3]),
+    ) else {
+        return None;
+    };
+    Some(4096 * first + 256 * second + 16 * third + fourth)
+}
+
+} // verus!
 
 /// The field a `field` node names, unless it is a pattern (`file.hash.*`).
 fn field_name(node: &SyntaxNode, source: &str) -> Option<String> {
@@ -232,6 +291,11 @@ mod tests {
         assert_eq!(unescape(r"\u+041").0, "+041");
         assert_eq!(unescape(r"x\u-041").0, "x-041");
         assert_eq!(unescape(r"\u41").0, "41");
+        assert_eq!(unescape(r"\u 041").0, " 041");
+        assert_eq!(unescape(r"\u00fF").0, "ÿ");
+        assert_eq!(hex_quad("+041"), None);
+        assert_eq!(hex_quad("aBcD"), Some(0xabcd));
+        assert_eq!(hex_quad("é1"), None);
         assert!(!mismatch(r"source.ip: 10.0.0.\u0031"));
         assert!(mismatch(r"source.ip: 10.0.0.\u0031x"));
     }

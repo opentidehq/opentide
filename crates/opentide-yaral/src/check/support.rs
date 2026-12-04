@@ -3,6 +3,11 @@
 //! it reads a tree.
 
 use crate::Profile;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{decimal, digit_value, is_digit};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Section order of yara-l-1.0 "Sections"; `select` and `unselect` share 12.
 pub(crate) fn section_rank(name: &str) -> u8 {
@@ -56,46 +61,575 @@ pub(crate) const GROUPED_FIELDS: &[&str] = &[
     "process_id",
     "user",
 ];
+verus! {
+
+/// Minutes in a day.
 pub(crate) const DAY: u64 = 24 * 60;
+
+/// How many of `s`'s first bytes are ASCII digits.
+pub(crate) open spec fn digit_run(s: Seq<u8>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 || !is_digit(s[0]) {
+        0
+    } else {
+        1 + digit_run(s.drop_first())
+    }
+}
+
+/// `n`, or `u64::MAX` when it does not fit: a value that saturates.
+pub(crate) open spec fn saturate(n: nat) -> u64 {
+    if n <= u64::MAX {
+        n as u64
+    } else {
+        u64::MAX
+    }
+}
+
+/// `n`, or `u128::MAX` when it does not fit.
+spec fn saturate_wide(n: nat) -> u128 {
+    if n <= u128::MAX {
+        n as u128
+    } else {
+        u128::MAX
+    }
+}
+
+/// An integer literal's value: `None` unless `s` is one or more ASCII
+/// digits, and then their value saturated at `u64::MAX`.
+pub(crate) open spec fn integer_of(s: Seq<u8>) -> Option<u64> {
+    if s.len() > 0 && digit_run(s) == s.len() {
+        Some(saturate(decimal(s)))
+    } else {
+        None
+    }
+}
+
+/// The seconds in one of `unit`: `s`, `m`, `h`, `d`, `w` or `mo`; `None` for
+/// any other unit.
+pub(crate) open spec fn unit_seconds(unit: Seq<u8>) -> Option<nat> {
+    if unit == seq![115u8] {
+        Some(1)
+    } else if unit == seq![109u8] {
+        Some(60)
+    } else if unit == seq![104u8] {
+        Some(3600)
+    } else if unit == seq![100u8] {
+        Some(86400)
+    } else if unit == seq![119u8] {
+        Some(7 * 86400)
+    } else if unit == seq![109u8, 111u8] {
+        Some(30 * 86400)
+    } else {
+        None
+    }
+}
+
+/// A duration's whole minutes: its amount (the leading run of digits, none
+/// is no duration) times its unit's seconds, over 60, saturated at
+/// `u64::MAX`; 0 for a unit that is none of them.
+pub(crate) open spec fn duration_of(s: Seq<u8>) -> Option<u64> {
+    let d = digit_run(s) as int;
+    if d == 0 {
+        None
+    } else {
+        Some(
+            match unit_seconds(s.skip(d)) {
+                Some(seconds) => saturate(decimal(s.take(d)) * seconds / 60),
+                None => 0,
+            },
+        )
+    }
+}
+
+/// Whether `#e <op> n` bounds event `e`: it is not met by zero events.
+/// `>` always, `>=` and `=` above zero, `!=` at zero; never `<` or `<=`.
+pub(crate) open spec fn bounds(op: Seq<u8>, n: nat) -> bool {
+    op == seq![62u8] || (op == seq![62u8, 61u8] && n > 0) || (op == seq![61u8] && n > 0) || (op
+        == seq![33u8, 61u8] && n == 0)
+}
+
+/// `n` in decimal digits, the first not 0 unless `n` is.
+pub(crate) open spec fn decimal_bytes(n: nat) -> Seq<u8>
+    decreases n,
+{
+    if n < 10 {
+        seq![(48 + n) as u8]
+    } else {
+        decimal_bytes(n / 10).push((48 + n % 10) as u8)
+    }
+}
+
+/// The digit run of `s` ends at `i` when every byte before `i` is a digit and
+/// the byte at `i`, if any, is not.
+proof fn lemma_digit_run(s: Seq<u8>, i: int)
+    requires
+        0 <= i <= s.len(),
+        forall|j: int| 0 <= j < i ==> is_digit(#[trigger] s[j]),
+        i == s.len() || !is_digit(s[i]),
+    ensures
+        digit_run(s) == i,
+    decreases i,
+{
+    if i > 0 {
+        let t = s.drop_first();
+        assert forall|j: int| 0 <= j < i - 1 implies is_digit(#[trigger] t[j]) by {
+            assert(t[j] == s[j + 1]);
+        }
+        if i < s.len() {
+            assert(t[i - 1] == s[i]);
+        }
+        lemma_digit_run(t, i - 1);
+    }
+}
+
+/// Saturating each step of a decimal reading saturates the whole value.
+proof fn lemma_wide_step(n: nat, k: nat)
+    requires
+        k <= 9,
+    ensures
+        ({
+            let m = saturate_wide(n) as int * 10;
+            let m = if m > u128::MAX {
+                u128::MAX as int
+            } else {
+                m
+            };
+            if m + k > u128::MAX {
+                u128::MAX as int
+            } else {
+                m + k
+            }
+        }) == saturate_wide(n * 10 + k) as int,
+{
+}
+
+/// A product saturated at `u128::MAX`, in whole minutes, saturated at
+/// `u64::MAX`, is the exact product's.
+proof fn lemma_minutes(n: nat, seconds: nat)
+    requires
+        1 <= seconds <= 30 * 86400,
+    ensures
+        ({
+            let p = saturate_wide(n) as int * seconds;
+            let p = if p > u128::MAX {
+                u128::MAX as int
+            } else {
+                p
+            };
+            saturate((p / 60) as nat)
+        }) == saturate(n * seconds / 60),
+{
+    let w = saturate_wide(n) as int;
+    assert(n * seconds >= n) by (nonlinear_arith)
+        requires
+            seconds >= 1,
+    ;
+    assert(w * seconds >= w) by (nonlinear_arith)
+        requires
+            seconds >= 1,
+            w >= 0,
+    ;
+    if n * seconds > u128::MAX {
+        assert(n * seconds / 60 >= u128::MAX as int / 60) by (nonlinear_arith)
+            requires
+                n * seconds > u128::MAX,
+        ;
+        if n > u128::MAX {
+            assert(w == u128::MAX);
+        }
+    }
+}
+
+/// A count saturated at `u64::MAX`, times `per`, saturated, is the exact
+/// product's.
+proof fn lemma_count_times(n: nat, per: nat)
+    ensures
+        ({
+            let p = saturate(n) as int * per;
+            if p > u64::MAX {
+                u64::MAX
+            } else {
+                p as u64
+            }
+        }) == saturate(n * per),
+{
+    if per >= 1 {
+        assert(n * per >= n) by (nonlinear_arith)
+            requires
+                per >= 1,
+        ;
+        assert(u64::MAX as int * per >= u64::MAX) by (nonlinear_arith)
+            requires
+                per >= 1,
+        ;
+    } else {
+        assert(n * per == 0 && saturate(n) as int * per == 0) by (nonlinear_arith)
+            requires
+                per == 0,
+        ;
+    }
+}
+
+/// `decimal_bytes(n)` is one or more digits, whose value is `n`.
+proof fn lemma_decimal_bytes(n: nat)
+    ensures
+        decimal_bytes(n).len() >= 1,
+        forall|j: int| 0 <= j < decimal_bytes(n).len() ==> is_digit(#[trigger] decimal_bytes(n)[j]),
+        decimal(decimal_bytes(n)) == n,
+    decreases n,
+{
+    if n >= 10 {
+        lemma_decimal_bytes(n / 10);
+        let s = decimal_bytes(n / 10);
+        let b = decimal_bytes(n);
+        assert(b.drop_last() =~= s);
+        assert(digit_value(b.last()) == n % 10);
+        assert(decimal(b) == decimal(s) * 10 + n % 10);
+        assert(n == (n / 10) * 10 + n % 10);
+    } else {
+        let b = decimal_bytes(n);
+        assert(b.drop_last() =~= Seq::<u8>::empty());
+        assert(decimal(Seq::<u8>::empty()) == 0);
+        assert(digit_value(b.last()) == n);
+        assert(decimal(b) == decimal(b.drop_last()) * 10 + digit_value(b.last()));
+    }
+}
+
+/// An ASCII character is its one byte in UTF-8.
+proof fn lemma_ascii_scalar(c: char, b: u8)
+    requires
+        c as u32 == b as u32,
+        b < 0x80u8,
+    ensures
+        vstd::utf8::encode_scalar(c as u32) == seq![b],
+{
+    assert((b as u32) & 0x7Fu32 == b as u32) by (bit_vector)
+        requires
+            b < 0x80u8,
+    ;
+    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![b]);
+}
+
+/// Bytes `0..i` are ASCII in valid UTF-8: `i` is a char boundary.
+proof fn lemma_ascii_boundary(bytes: Seq<u8>, i: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= i <= bytes.len(),
+        forall|j: int| 0 <= j < i ==> #[trigger] bytes[j] < 0x80u8,
+    ensures
+        vstd::utf8::is_char_boundary(bytes, i),
+    decreases i,
+{
+    if i == 0 {
+        vstd::utf8::is_char_boundary_start_end_of_seq(bytes);
+    } else {
+        lemma_ascii_boundary(bytes, i - 1);
+        opentide_spec::lemma_char_end(bytes, i - 1);
+    }
+}
+
+/// The leading run of ASCII digits of `b`: where it ends, and its value
+/// saturated at `u128::MAX`.
+fn leading_digits(b: &[u8]) -> (r: (usize, u128))
+    ensures
+        r.0 == digit_run(b@),
+        r.0 <= b@.len(),
+        forall|j: int| 0 <= j < r.0 ==> is_digit(#[trigger] b@[j]),
+        r.1 == saturate_wide(decimal(b@.take(r.0 as int))),
+{
+    let mut i: usize = 0;
+    let mut value: u128 = 0;
+    proof {
+        assert(b@.take(0) =~= Seq::<u8>::empty());
+    }
+    while i < b.len() && b[i] >= b'0' && b[i] <= b'9'
+        invariant
+            i <= b@.len(),
+            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] b@[j]),
+            value == saturate_wide(decimal(b@.take(i as int))),
+        decreases b@.len() - i,
+    {
+        let k = b[i] - b'0';
+        proof {
+            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
+            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
+            lemma_wide_step(decimal(b@.take(i as int)), k as nat);
+        }
+        value = value.saturating_mul(10).saturating_add(u128::from(k));
+        i += 1;
+    }
+    proof {
+        lemma_digit_run(b@, i as int);
+    }
+    (i, value)
+}
+
+/// `value`, or `u64::MAX` when it does not fit.
+#[expect(clippy::cast_possible_truncation, reason = "the value fits: it is at most u64::MAX")]
+fn narrow(value: u128) -> (r: u64)
+    ensures
+        r == saturate(value as nat),
+{
+    if value > u128::from(u64::MAX) {
+        u64::MAX
+    } else {
+        value as u64
+    }
+}
 
 /// An integer literal's value (`INTEGER` is a run of ASCII digits). One too
 /// large for `u64` is `u64::MAX`, past every limit, as a duration's minutes
 /// saturate: it read as no number, and a caller's default then passed it
 /// (#2601). `None` for any other text.
-pub(crate) fn integer(text: &str) -> Option<u64> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+///
+/// Proved (#2642): `integer_of`, the digits' exact value saturated.
+pub(crate) fn integer(text: &str) -> (r: Option<u64>)
+    ensures
+        r == integer_of(text.spec_bytes()),
+{
+    let b = text.as_bytes();
+    let (d, value) = leading_digits(b);
+    if d == 0 || d < b.len() {
         return None;
     }
-    Some(text.parse().unwrap_or(u64::MAX))
+    proof {
+        assert(b@.take(d as int) =~= b@);
+    }
+    Some(narrow(value))
 }
 
-/// A duration's minutes, and its unit.
-pub(crate) fn duration(text: &str) -> Option<(u64, &str)> {
+/// A duration's whole minutes, and its unit. Minutes too many for `u64` are
+/// `u64::MAX`, past every limit, as an integer literal's value saturates: an
+/// amount too large for `u64` read as no duration (#2642).
+///
+/// Proved (#2642): the minutes of `duration_of`, the exact product
+/// saturated (never a fallback), and the unit the text after the digits.
+pub(crate) fn duration(text: &str) -> (r: Option<(u64, &str)>)
+    ensures
+        r is Some <==> duration_of(text.spec_bytes()) is Some,
+        r matches Some((minutes, unit)) ==> duration_of(text.spec_bytes()) == Some(minutes)
+            && unit.spec_bytes() == text.spec_bytes().skip(digit_run(text.spec_bytes()) as int),
+{
+    let b = text.as_bytes();
     // ASCII digits: as many bytes as characters.
-    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-    let (amount, unit) = text.split_at_checked(digits)?;
-    let amount: u64 = amount.parse().ok()?;
-    let per = match unit {
-        "s" => return Some((amount / 60, unit)),
-        "m" => 1,
-        "h" => 60,
-        "d" => DAY,
-        "w" => 7 * DAY,
-        "mo" => 30 * DAY,
-        _ => return Some((0, unit)),
+    let (digits, amount) = leading_digits(b);
+    if digits == 0 {
+        return None;
+    }
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+        lemma_ascii_boundary(b@, digits as int);
+    }
+    let (_, unit) = text.split_at(digits);
+    let u = unit.as_bytes();
+    proof {
+        assert(u@ == b@.skip(digits as int));
+    }
+    let seconds: u128 = if u.len() == 1 && u[0] == b's' {
+        proof {
+            assert(u@ =~= seq![115u8]);
+        }
+        1
+    } else if u.len() == 1 && u[0] == b'm' {
+        proof {
+            assert(u@ =~= seq![109u8]);
+        }
+        60
+    } else if u.len() == 1 && u[0] == b'h' {
+        proof {
+            assert(u@ =~= seq![104u8]);
+        }
+        60 * 60
+    } else if u.len() == 1 && u[0] == b'd' {
+        proof {
+            assert(u@ =~= seq![100u8]);
+        }
+        60 * u128::from(DAY)
+    } else if u.len() == 1 && u[0] == b'w' {
+        proof {
+            assert(u@ =~= seq![119u8]);
+        }
+        7 * 60 * u128::from(DAY)
+    } else if u.len() == 2 && u[0] == b'm' && u[1] == b'o' {
+        proof {
+            assert(u@ =~= seq![109u8, 111u8]);
+        }
+        30 * 60 * u128::from(DAY)
+    } else {
+        proof {
+            assert(unit_seconds(u@) is None);
+        }
+        return Some((0, unit));
     };
-    Some((amount.saturating_mul(per), unit))
+    proof {
+        lemma_minutes(decimal(b@.take(digits as int)), seconds as nat);
+    }
+    Some((narrow(amount.saturating_mul(seconds) / 60), unit))
 }
 
-pub(crate) fn format_minutes(minutes: u64) -> String {
-    if minutes.is_multiple_of(DAY) && minutes >= 7 * DAY {
-        format!("{}d", minutes / DAY)
+/// Appends `n` in decimal digits.
+fn push_decimal(out: &mut String, n: u64)
+    ensures
+        vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@)
+            + decimal_bytes(n as nat),
+    decreases n,
+{
+    if n >= 10 {
+        push_decimal(out, n / 10);
+    }
+    let byte = b'0' + (n % 10) as u8;
+    let digit = byte as char;
+    let ghost before = out@;
+    out.push(digit);
+    proof {
+        vstd::utf8::encode_utf8_push(before, digit);
+        assert(digit as u32 == byte as u32);
+        lemma_ascii_scalar(digit, byte);
+        if n < 10 {
+            assert(n % 10 == n);
+        }
+    };
+}
+
+/// `minutes` as the shortest duration text: whole weeks of days in days
+/// (`14d`), whole hours in hours (`72h`), else minutes (`90m`).
+///
+/// Proved (#2642): read back through `duration` (`duration_of`), the text
+/// is `minutes` exactly.
+pub(crate) fn format_minutes(minutes: u64) -> (r: String)
+    ensures
+        duration_of(vstd::utf8::encode_utf8(r@)) == Some(minutes),
+{
+    let (amount, byte) = if minutes.is_multiple_of(DAY) && minutes >= 7 * DAY {
+        (minutes / DAY, b'd')
     } else if minutes.is_multiple_of(60) {
-        format!("{}h", minutes / 60)
+        (minutes / 60, b'h')
     } else {
-        format!("{minutes}m")
+        (minutes, b'm')
+    };
+    let unit = byte as char;
+    let mut out = String::new();
+    push_decimal(&mut out, amount);
+    let ghost digits = out@;
+    out.push(unit);
+    proof {
+        let ds = decimal_bytes(amount as nat);
+        let u = byte;
+        let seconds: nat = if u == 100u8 {
+            86400
+        } else if u == 104u8 {
+            3600
+        } else {
+            60
+        };
+        vstd::utf8::encode_utf8_push(digits, unit);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(unit as u32 == byte as u32);
+        lemma_ascii_scalar(unit, byte);
+        let s = ds.push(u);
+        assert(vstd::utf8::encode_utf8(out@) =~= s);
+        lemma_decimal_bytes(amount as nat);
+        assert forall|j: int| 0 <= j < ds.len() implies is_digit(#[trigger] s[j]) by {
+            assert(s[j] == ds[j]);
+        }
+        assert(s[ds.len() as int] == u);
+        lemma_digit_run(s, ds.len() as int);
+        assert(s.take(ds.len() as int) =~= ds);
+        assert(s.skip(ds.len() as int) =~= seq![u]);
+        assert(amount as nat * seconds / 60 == minutes as nat) by (nonlinear_arith)
+            requires
+                seconds == 86400 ==> amount * 1440 == minutes,
+                seconds == 3600 ==> amount * 60 == minutes,
+                seconds == 60 ==> amount == minutes,
+                seconds == 86400 || seconds == 3600 || seconds == 60,
+        ;
+    }
+    out
+}
+
+/// A window of `count` units of `per` minutes each (`by 2 week`): the
+/// count's value, or 1 when the window names no count (`by day`), times
+/// `per`, saturated; `None` when the count is not an integer literal.
+///
+/// Proved (#2642): the exact product saturated at `u64::MAX`; no fallback.
+pub(crate) fn unit_window(count: Option<&str>, per: u64) -> (r: Option<u64>)
+    ensures
+        count is None ==> r == Some(per),
+        count matches Some(t) ==> r == (match integer_of(t.spec_bytes()) {
+            Some(_) => Some(saturate(decimal(t.spec_bytes()) * per as nat)),
+            None => None,
+        }),
+{
+    match count {
+        None => Some(per),
+        Some(text) => match integer(text) {
+            Some(n) => {
+                proof {
+                    lemma_count_times(decimal(text.spec_bytes()), per as nat);
+                }
+                Some(n.saturating_mul(per))
+            },
+            None => None,
+        },
     }
 }
+
+/// Whether `#e <op> number` bounds event `e` (it is not met by zero events);
+/// `None` when `number` is not an integer literal.
+///
+/// Proved (#2642): `bounds` of the literal's exact value; no fallback to 0.
+pub(crate) fn count_bounds(op: &str, number: &str) -> (r: Option<bool>)
+    ensures
+        r is Some <==> integer_of(number.spec_bytes()) is Some,
+        r matches Some(b) ==> b == bounds(op.spec_bytes(), decimal(number.spec_bytes())),
+{
+    let n = integer(number)?;
+    let o = op.as_bytes();
+    let gt = o.len() == 1 && o[0] == b'>';
+    let ge = o.len() == 2 && o[0] == b'>' && o[1] == b'=';
+    let eq = o.len() == 1 && o[0] == b'=';
+    let ne = o.len() == 2 && o[0] == b'!' && o[1] == b'=';
+    proof {
+        assert(gt == (o@ == seq![62u8])) by {
+            if o@ == seq![62u8] {
+                assert(o@[0] == 62u8);
+            }
+            if gt {
+                assert(o@ =~= seq![62u8]);
+            }
+        }
+        assert(ge == (o@ == seq![62u8, 61u8])) by {
+            if o@ == seq![62u8, 61u8] {
+                assert(o@[0] == 62u8 && o@[1] == 61u8);
+            }
+            if ge {
+                assert(o@ =~= seq![62u8, 61u8]);
+            }
+        }
+        assert(eq == (o@ == seq![61u8])) by {
+            if o@ == seq![61u8] {
+                assert(o@[0] == 61u8);
+            }
+            if eq {
+                assert(o@ =~= seq![61u8]);
+            }
+        }
+        assert(ne == (o@ == seq![33u8, 61u8])) by {
+            if o@ == seq![33u8, 61u8] {
+                assert(o@[0] == 33u8 && o@[1] == 61u8);
+            }
+            if ne {
+                assert(o@ =~= seq![33u8, 61u8]);
+            }
+        }
+        // Saturation keeps zero and every value above it apart.
+        assert((n > 0) == (decimal(number.spec_bytes()) > 0));
+    }
+    Some(gt || (ge && n > 0) || (eq && n > 0) || (ne && n == 0))
+}
+
+} // verus!
 
 /// The closest of `candidates` to `name`, within two edits, by the shared
 /// rule ([`opentide_core::suggest`]).
@@ -305,6 +839,14 @@ mod tests {
         assert_eq!(duration("30m"), Some((30, "m")));
         assert_eq!(duration("2d"), Some((2 * DAY, "d")));
         assert_eq!(duration("10x"), Some((0, "x")));
+        // An amount too large for `u64` saturates, as a count does (#2642).
+        assert_eq!(duration("99999999999999999999m"), Some((u64::MAX, "m")));
+        assert_eq!(duration("99999999999999999999d"), Some((u64::MAX, "d")));
+        assert_eq!(
+            duration("99999999999999999999s"),
+            Some((1_666_666_666_666_666_666, "s"))
+        );
+        assert_eq!(duration("m"), None);
         assert_eq!(integer("42"), Some(42));
         assert_eq!(integer("99999999999999999999"), Some(u64::MAX));
         assert_eq!(integer("+4"), None);
