@@ -98,13 +98,13 @@ fn names() -> &'static Names {
     })
 }
 
-/// The field named `name`, if the catalog has it ([`Names::find`]).
+/// The field named `name`, if the catalog has it (`Names::find`, proved).
 pub fn field(name: &str) -> Option<&'static EcsField> {
     fields().get(names().find(name)?)
 }
 
 /// Fields whose name starts with `prefix`: one block of the sorted catalog
-/// ([`Names::prefix_block`]).
+/// (`Names::prefix_block`, proved).
 pub fn with_prefix(prefix: &str) -> &'static [EcsField] {
     let (start, end) = names().prefix_block(prefix);
     fields().get(start..end).unwrap_or_default()
@@ -287,13 +287,13 @@ fn starts_with(s: &[u8], p: &[u8]) -> (r: bool)
 
 /// A catalog's names, strictly sorted: the bound the searches rely on is
 /// the type's invariant, checked once by [`Names::new`].
-pub struct Names {
+pub(crate) struct Names {
     names: Vec<&'static str>,
 }
 
 impl Names {
     /// The names, in order.
-    pub closed spec fn view(self) -> Seq<&'static str> {
+    pub(crate) closed spec fn view(self) -> Seq<&'static str> {
         self.names@
     }
 
@@ -305,7 +305,7 @@ impl Names {
 
     /// `names`, when they are strictly sorted: `None` otherwise.
     #[must_use]
-    pub fn new(names: Vec<&'static str>) -> (r: Option<Self>)
+    pub(crate) fn new(names: Vec<&'static str>) -> (r: Option<Self>)
         ensures
             r is Some <==> strictly_sorted(names@),
             r matches Some(n) ==> n@ == names@,
@@ -407,7 +407,7 @@ impl Names {
     ///
     /// Proved (#2638): `Some(i)` exactly when name `i` is `name`; `None`
     /// when no name is.
-    pub fn find(&self, name: &str) -> (r: Option<usize>)
+    pub(crate) fn find(&self, name: &str) -> (r: Option<usize>)
         ensures
             r matches Some(i) ==> i < self@.len() && self@[i as int].spec_bytes()
                 == name.spec_bytes(),
@@ -448,7 +448,7 @@ impl Names {
     ///
     /// Proved (#2638): `(start, end)` with name `i` in `start..end` exactly
     /// when it starts with `prefix`.
-    pub fn prefix_block(&self, prefix: &str) -> (r: (usize, usize))
+    pub(crate) fn prefix_block(&self, prefix: &str) -> (r: (usize, usize))
         ensures
             r.0 <= r.1 <= self@.len(),
             forall|k: int|
