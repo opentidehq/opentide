@@ -11,7 +11,9 @@ description: What the legacy `[[modifiers]]` engine keeps from Python, which of 
 
 `crates/opentide-compile/src/modifiers.rs` (498 lines) applies a platform's `[[modifiers]]` to a rule's platform block, once per (rule, tenant), on every path that sends or previews a rule: `deploy` (through `validate_live::batches`), the dry run (`preview::sent_to`, nine platforms) and `validate query --live`.
 
-It reads the modifiers as **untyped JSON**. The schema crate already has a typed model, `opentide_schema::configuration::models::Modifier`, with `deny_unknown_fields` on the conditions. But only `validate` and the language server run that model, and its `modifications` is `BTreeMap<String, NodeRef>`, so nothing in it is checked. So two readers interpret one table, and they can drift apart.
+**A second engine runs on Splunk.** `splunk.rs::apply_modifiers` reads the same `[[modifiers]]` again for the saved search's flat `savedsearches.conf` keys (`dispatch.*`, `alert.*`, `allowed_actions`), which the generic engine skips because they are not model roots. It has its own condition logic, a "defaults fill gaps, others override" precedence, and no operators. So one table is read by two engines with two meanings.
+
+Both engines read the modifiers as **untyped JSON**. The schema crate already has a typed model, `opentide_schema::configuration::models::Modifier`, with `deny_unknown_fields` on the conditions. But only `validate` and the language server run that model, and its `modifications` is `BTreeMap<String, NodeRef>`, so nothing in it is checked. So two readers interpret one table, and they can drift apart.
 
 The pipeline for each modification, per (rule, tenant):
 
@@ -24,7 +26,9 @@ The pipeline for each modification, per (rule, tenant):
 
 ## Defects, reproduced
 
-Each row was run against `apply` on `development` at `d2ee102`.
+Each row was run against `apply` (or, for D0, Splunk's `apply_modifiers`) on `development` at `d2ee102`.
+
+**D0, live on Splunk deploys.** `conditions = {status = ["STAGING"], tenants = ["core"]}` applies to a **PRODUCTION** rule sent to `core`. Splunk's engine sets `matched` from `status`, then *overwrites* it with the `tenants` result, and `flags` overwrites both. The same goes for `default = true` beside `status` (it applies to every status). This is the bug `CHANGELOG.md` records as fixed for the generic engine ("`tenants` replaced the `status` result"); the Splunk copy kept it. The corpus fixture (`tests/golden/payloads/corpus/.opentide/configurations/platforms/splunk.toml`) never combines two conditions, so `payload_corpus.rs` does not see it.
 
 | # | Modification | Block before | Result | Why |
 |---|---|---|---|---|
@@ -41,7 +45,13 @@ Each row was run against `apply` on `development` at `d2ee102`.
 | D11 | `conditions = {default = true, tenants = ["prod"]}` | — | `default` ignored | A dead field is accepted. |
 | D12 | `conditions = {status = ["STAGNG"]}`, `tenants = ["lba"]` | — | never applies | No check against `deployment.toml`'s statuses or the file's `[[tenants]]`. |
 | D13 | `status`, `enabled`, `tenants`, `schema` as modification roots | — | applied | A modifier can rewrite the fields that route and gate the rule itself, after its conditions were read. |
-| D14 | Any value | — | type never checked against the model before compile | `validate` checks rule files, not (rule, tenant) blocks after modification. A field check such as a duration or an ATT&CK id is skipped by `typed::read_block`'s serde fallback. |
+| D14 | Any value | — | type never checked against the model before compile | `validate` checks rule files, not (rule, tenant) blocks after modification. A field check such as a duration or an ATT&CK id is skipped by `typed::read_block`'s serde fallback. Python reloaded the modified rule through its model (`load_rule_from_dict`) and failed on it, so the port lost this check. |
+| D15 | The same key on Splunk | — | applied by both engines, or by one, depending on whether it is a model root | Two engines, two condition semantics, two precedences (see D0). |
+| D16 | HarfangLab template `global_state = "alert"` | — | nothing | Not a field of `HarfangLabConfig`. Neither are CrowdStrike's or SentinelOne's `alert.*` (D5). Three of the fourteen shipped examples are dead. |
+
+`tests/fixtures/deployment/modifier_flatten_expected.json` (pandas recordings, #747) is referenced by nothing since the Python tests were retired. It records Python's quirks as expected output, for example `prefix::Lab ` on a null field gives `"Lab "`, and `"details": "prefix::Lab "` on a mapping raises `ValidationError`. It is evidence for this page, not a spec, and goes with step 2.
+
+The user docs never define the syntax. Nothing in `docs/` mentions `prefix::`, `suffix::`, `NONE`, dotted keys or the conditions; the only description is the commented examples in the templates and the schema's `"Rule values to set, keyed by dotted platform field path"`. So no documented contract pins the legacy form.
 
 Performance on the deploy path, per (rule, tenant):
 
@@ -70,7 +80,10 @@ A modifier is a guarded list of **edits** to a platform block. Everything below 
 |---|---|---|
 | `set` | any field | The value replaces the field. A table sets nested fields; it never replaces the mapping. An empty table writes `{}` (D9). The value is type-checked against the field at load (D14). |
 | `unset` | an optional field | The field is removed (it reads as its default). |
+| `fill` | any field | Like `set`, but only where the block leaves the field unset. This replaces Splunk's "a `default` modifier fills gaps" with an explicit operation, available on every platform. |
 | `prefix`, `suffix` | a string field | The operand is prepended or appended. An absent or `null` field reads as `""`. A non-string target is a load error (D7, D8). |
+
+**Splunk's flat keys.** A `savedsearches.conf` key is a path under the block's `advanced` table (`advanced."dispatch.latest_time"`), which already exists for exactly these keys. `allowed_actions` becomes an edit of the block's `actions`. Splunk's engine is deleted; there is one engine.
 
 Within one modifier, edits apply in file order. Modifiers apply in file order. A later modifier sees an earlier one's result.
 
@@ -99,6 +112,7 @@ paths = ["template"]
 - `opentide migrate modifiers [--apply]` performs that rewrite with `toml_edit`, keeping comments. It is a dry run by default, as `migrate vocab-scope` is:
   - a leading `prefix::` or `suffix::` moves the value to `prefix` or `suffix`, with the operand kept whole;
   - `NONE` and `NULL` become `unset`;
+  - on Splunk, a key that is not a model root moves under `advanced`, `allowed_actions` moves to `actions`, and a `default = true` modifier's values become `fill`;
   - anything else goes to `set`.
 - Any value it cannot place is reported, never guessed. Examples: an operator that is not `prefix` or `suffix`, a root the model lacks, or a colliding path.
 
@@ -119,7 +133,7 @@ enum Guard {
 
 struct Edit { path: FieldPath, op: Op }          // path resolved against the model
 struct FieldPath(Box<[Box<str>]>);              // non-empty
-enum Op { Set(Json), Unset, Prefix(Box<str>), Suffix(Box<str>) }
+enum Op { Set(Json), Fill(Json), Unset, Prefix(Box<str>), Suffix(Box<str>) }
 
 impl Modifiers {
     /// The model's `[[modifiers]]` checked against the platform's block model,
@@ -139,7 +153,7 @@ impl Modifiers {
 
 ## Proof
 
-- **Spec tests, one per row of D1 to D14.** Each fails on `d2ee102` and passes after.
+- **Spec tests, one per row of D0 to D16.** Each fails on `d2ee102` and passes after.
 - **Property tests (proptest).** For random paths over a model and random edits:
   - `apply` touches only the edited paths, so every other node is equal and keeps its position;
   - `set` then reading back gives the value;
@@ -154,9 +168,10 @@ impl Modifiers {
 
 One PR per step. Each step is green on its own.
 
+0. **Hotfix D0 now.** Splunk's `apply_modifiers` uses the generic `applies` (every set condition must hold), with a regression test for the STAGING-on-PRODUCTION case. This is a one-function `fix` PR with a changelog fragment, independent of the redesign.
 1. **Model and load-time checks.** Add `set`, `prefix`, `suffix` and `unset` to the schema crate's `Modifier`. Add the path resolver and the guard checks (D5, D6, D10–D13) as `validate` and language-server findings. Add `modifier_legacy_syntax`.
-2. **`Modifiers::compile` and `apply`.** The new engine reads the typed model. `modifiers.rs` loses `flatten_mapping`, `unroll`, `deep_update` and `flattened`. Callers move to `Cow`. Add the spec and property tests.
-3. **`opentide migrate modifiers`.** Add the command with its docs (`docs/cli/migrate.md`). Fix the bundled templates, including CrowdStrike and SentinelOne's dead `alert.*`. Add the changelog fragment under Breaking, with the Upgrade step `opentide migrate modifiers --apply`.
+2. **`Modifiers::compile` and `apply`.** The new engine reads the typed model. `modifiers.rs` loses `flatten_mapping`, `unroll`, `deep_update` and `flattened`; `splunk.rs` loses `apply_modifiers`. The orphaned pandas fixture is deleted. Callers move to `Cow`. Add the spec and property tests.
+3. **`opentide migrate modifiers`.** Add the command with its docs (`docs/cli/migrate.md`). Fix the bundled templates, including the dead CrowdStrike and SentinelOne `alert.*` and HarfangLab `global_state` examples. Add the changelog fragment under Breaking, with the Upgrade step `opentide migrate modifiers --apply`.
 4. **Per-tenant validation (D14).** `validate` checks each (rule, tenant) block that modifiers change.
 5. **Benchmark and Verus.** Add the benchmark budget. Move the engine from "set aside" to a proof target in #2587.
 
