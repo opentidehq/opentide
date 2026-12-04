@@ -357,6 +357,37 @@ mod tests {
         assert_eq!(stems(&plan), ["A", "A 1234abcd", "A 2"], "{plan:?}");
     }
 
+    #[test]
+    fn imported_files_are_never_blank_or_hidden() {
+        // #2660: a rule with no name, or one that starts with a dot, wrote
+        // `.yaml` or `.hidden.yaml`, a hidden file.
+        let mut written = Vec::new();
+        let page = elastic_page(
+            &[
+                kibana("aaaaaaaa-0000-4000-8000-000000000001", ""),
+                kibana("bbbbbbbb-0000-4000-8000-000000000002", ".hidden"),
+                kibana("cccccccc-0000-4000-8000-000000000003", "  "),
+            ],
+            false,
+            &mut written,
+        );
+        assert!(page.failed.is_none(), "{page:?}");
+        assert_eq!(
+            stems(&page),
+            ["rule", "hidden", "rule cccccccc"],
+            "{page:?}"
+        );
+        let listed: Vec<(String, Vec<(String, Json)>)> = [
+            ("opentide-aaaaaaaa-0000-4000-8000-000000000001", ""),
+            ("opentide-bbbbbbbb-0000-4000-8000-000000000002", ".dot"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_owned(), vec![("lab".to_owned(), detection(id, name))]))
+        .collect();
+        let plan = defender(&listed);
+        assert_eq!(stems(&plan), ["rule", "dot"], "{plan:?}");
+    }
+
     /// A Kibana rule named *name* under the rule id *id*.
     fn kibana(id: &str, name: &str) -> Json {
         serde_json::from_str(&format!(

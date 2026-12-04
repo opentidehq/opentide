@@ -722,11 +722,24 @@ pub fn file_stem(display_name: &str, tenant: &str, id: &str) -> String {
     }
 }
 
+/// `stem` without the dots and white space it starts with (a leading dot
+/// hides the file); a stem that is nothing but those is `rule`.
+fn visible_stem(stem: String) -> String {
+    let rest = stem.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    if rest.is_empty() {
+        "rule".to_owned()
+    } else {
+        rest.to_owned()
+    }
+}
+
 /// `stem`, or, when a file of this run already has that name (compared
 /// without case: a platform's rule names are not unique), `stem` followed
 /// by the first eight characters of the rule's id, or by a counter when the
-/// id is blank or taken too. Never ends in a space.
+/// id is blank or taken too. Never ends in a space, never blank, and never
+/// starts with a dot (#2660): those become `rule`, or lose their dots.
 pub fn unique_stem(stem: String, id: &str, taken: &[String]) -> String {
+    let stem = visible_stem(stem);
     let free = |candidate: &str| !taken.contains(&candidate.to_lowercase());
     if free(&stem) {
         return stem;
@@ -964,6 +977,25 @@ mod tests {
             ),
             "R - soc 3"
         );
+    }
+
+    /// #2660: a stem is never blank and never starts with a dot (a file
+    /// `.yaml` or `.hidden.yaml` is hidden on Unix), whatever the name was.
+    #[test]
+    fn a_stem_is_never_blank_and_never_starts_with_a_dot() {
+        let none: [String; 0] = [];
+        assert_eq!(unique_stem(".env - soc".into(), "id", &none), "env - soc");
+        assert_eq!(unique_stem("...x.y".into(), "id", &none), "x.y");
+        assert_eq!(unique_stem(String::new(), "id", &none), "rule");
+        assert_eq!(unique_stem("  ".into(), "id", &none), "rule");
+        assert_eq!(unique_stem("..".into(), "id", &none), "rule");
+        assert_eq!(unique_stem(". .".into(), "id", &none), "rule");
+        let taken = ["rule".to_owned()];
+        assert_eq!(
+            unique_stem("..".into(), "0123456789", &taken),
+            "rule 01234567"
+        );
+        assert_eq!(file_stem(".hidden", "soc", "id"), ".hidden - soc");
     }
 
     /// A single string where a list is expected is the one item it is: a
