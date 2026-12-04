@@ -1,0 +1,2 @@
+#### `opentide-ecs`
+- **`merge` agrees with the pairwise merge when a range is inverted** ([#2638](https://github.com/opentidehq/opentide/issues/2638)). The index of the ECS errors already added relies on their ends rising with their starts; an ECS error whose `end` precedes its `start` broke that, and a later error overlapping an earlier one was kept. `merge` now compares such diagnostics pairwise.

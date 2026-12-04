@@ -95,6 +95,28 @@ const ELASTIC_TYPES: &[&str] = &[
 /// Declared field name to declared type.
 type Fields = Rc<BTreeMap<String, Option<String>>>;
 
+/// `merge` as it was: each ECS diagnostic compared with every finding. [`merge`] gives the
+/// same result faster, and falls back to this for the ranges its indexes cannot order.
+fn merge_pairwise(found: &mut Vec<Diagnostic>, ecs: Vec<Diagnostic>) {
+    for d in ecs {
+        if d.severity == Severity::Error {
+            if found
+                .iter()
+                .any(|f| f.severity == Severity::Error && overlaps(f.range, d.range))
+            {
+                continue;
+            }
+            found.retain(|f| !(f.severity == Severity::Hint && overlaps(f.range, d.range)));
+        }
+        if !found
+            .iter()
+            .any(|f| f.code == d.code && f.range == d.range && f.message == d.message)
+        {
+            found.push(d);
+        }
+    }
+}
+
 thread_local! {
     /// The fields the workspace declares for the indices of the query being
     /// checked ([`with_declared_fields`]): name to declared type.
@@ -472,6 +494,15 @@ pub fn merge(found: &mut Vec<Diagnostic>, ecs: Vec<Diagnostic>) {
     let key = |p: opentide_core::Position| (p.line, p.character);
     let span = |r: Range| (key(r.start), key(r.end));
     let id = |d: &Diagnostic| (d.code.clone(), d.range, d.message.clone());
+    // The index of the ECS errors added relies on their ends rising with their starts, which
+    // an inverted range (its end before its start) breaks: those are compared pairwise.
+    if ecs
+        .iter()
+        .any(|d| d.severity == Severity::Error && key(d.range.end) < key(d.range.start))
+    {
+        merge_pairwise(found, ecs);
+        return;
+    }
 
     // The engine's errors, by start, each with the largest end up to it: an error overlaps
     // `start..end` when one starting before `end` ends after `start`.
@@ -556,27 +587,6 @@ pub fn merge(found: &mut Vec<Diagnostic>, ecs: Vec<Diagnostic>) {
 mod tests {
     use super::*;
 
-    /// `merge` as it was: each ECS diagnostic compared with every finding.
-    fn merge_pairwise(found: &mut Vec<Diagnostic>, ecs: Vec<Diagnostic>) {
-        for d in ecs {
-            if d.severity == Severity::Error {
-                if found
-                    .iter()
-                    .any(|f| f.severity == Severity::Error && overlaps(f.range, d.range))
-                {
-                    continue;
-                }
-                found.retain(|f| !(f.severity == Severity::Hint && overlaps(f.range, d.range)));
-            }
-            if !found
-                .iter()
-                .any(|f| f.code == d.code && f.range == d.range && f.message == d.message)
-            {
-                found.push(d);
-            }
-        }
-    }
-
     /// Diagnostics on two lines of six columns, from `seed`: overlapping, touching, empty and
     /// equal ranges, each severity, repeated codes and messages.
     fn diagnostics(seed: &mut u64, n: usize) -> Vec<Diagnostic> {
@@ -614,6 +624,39 @@ mod tests {
         for round in 0..5_000 {
             let found = diagnostics(&mut seed, round % 7);
             let ecs = diagnostics(&mut seed, round % 5 + 1);
+            let (mut fast, mut slow) = (found.clone(), found);
+            merge(&mut fast, ecs.clone());
+            merge_pairwise(&mut slow, ecs);
+            assert_eq!(fast, slow, "round {round}");
+        }
+    }
+
+    #[test]
+    fn merge_reads_inverted_ranges_pairwise() {
+        // `(5, 0)` overlaps no error added before it, and the next error overlaps `(1, 10)`,
+        // which the probe of the added errors missed: it looked at `(5, 0)`, the last to start.
+        let at = |start: u32, end: u32| {
+            Range::new(
+                opentide_core::Position::new(0, start),
+                opentide_core::Position::new(0, end),
+            )
+        };
+        let ecs = vec![
+            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "a", at(1, 10)),
+            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "b", at(5, 0)),
+            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "c", at(6, 8)),
+        ];
+        let mut found = Vec::new();
+        merge(&mut found, ecs.clone());
+        assert_eq!(found, ecs[..2]);
+        // And at random, with inverted ranges among the rest.
+        let mut seed = 11;
+        for round in 0..5_000 {
+            let mut found = diagnostics(&mut seed, round % 7);
+            let mut ecs = diagnostics(&mut seed, round % 5 + 1);
+            for d in found.iter_mut().chain(&mut ecs).step_by(3) {
+                d.range = Range::new(d.range.end, d.range.start);
+            }
             let (mut fast, mut slow) = (found.clone(), found);
             merge(&mut fast, ecs.clone());
             merge_pairwise(&mut slow, ecs);
