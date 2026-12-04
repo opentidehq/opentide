@@ -17,6 +17,27 @@ use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range}
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
 use opentide_parse::walk_once;
 use rowan::NodeOrToken;
+use vstd::prelude::*;
+
+// The text's span of a span of the text with a prefix before it, proved with
+// Verus (#2644): inside the text, and in order when the span is. A normal
+// build erases the specs and proofs.
+verus! {
+
+/// `start..end`, a span of the text with `prefix` bytes before it, as a span
+/// of the text of `len` bytes: the prefix taken off, clamped to the text.
+fn in_text(prefix: usize, len: usize, start: usize, end: usize) -> (r: (usize, usize))
+    ensures
+        r.0 <= len,
+        r.1 <= len,
+        start <= end ==> r.0 <= r.1,
+        prefix <= start <= prefix + len ==> r.0 == start - prefix,
+        prefix <= end <= prefix + len ==> r.1 == end - prefix,
+{
+    (start.saturating_sub(prefix).min(len), end.saturating_sub(prefix).min(len))
+}
+
+} // verus!
 
 #[expect(
     clippy::expect_used,
@@ -125,11 +146,8 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
     let full = format!("{prefix}{text}");
     let to_text = |(s, e): (usize, usize)| {
-        let p = prefix.len();
-        ByteSpan::new(
-            s.saturating_sub(p).min(text.len()),
-            e.saturating_sub(p).min(text.len()),
-        )
+        let (s, e) = in_text(prefix.len(), text.len(), s, e);
+        ByteSpan::new(s, e)
     };
 
     // libsinsp's AST of the text before list expansion, read off the tree,
@@ -160,7 +178,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     // names among a list's items, the AST already read takes them
     // (`expand_in_ast`, its spans in the text before expansion). Otherwise
     // the tree reads the expanded text, a second text as in Falco.
-    let rewritten = expanded.text != full;
+    let rewritten = expanded.text() != full;
     let mut in_place = false;
     let after = rewritten.then(|| {
         match original
@@ -172,7 +190,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 in_place = true;
                 Ok(ast)
             }
-            None => lower::parse_plain(&expanded.text),
+            None => lower::parse_plain(expanded.text()),
         }
     });
     // Where a span of the AST stands in the text before expansion.
@@ -188,7 +206,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         Err(e) => {
             let at = expanded.original(expr::Span {
                 start: e.offset,
-                end: e.offset + 1,
+                end: e.offset.saturating_add(1),
             });
             let span = to_text(at);
             let span = if span.start == span.end && span.start > 0 && span.start >= text.len() {
@@ -293,7 +311,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                lower::parse_plain(&expand_lists(&combined, ctx).text).ok()
+                lower::parse_plain(expand_lists(&combined, ctx).text()).ok()
             })
     } else {
         None

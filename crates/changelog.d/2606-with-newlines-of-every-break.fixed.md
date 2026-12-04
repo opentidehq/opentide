@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **`text::with_newlines_of` writes every line break as the original's line ending** ([#2606](https://github.com/opentidehq/opentide/issues/2606)). With an LF original the text was returned as written, so a `\r\n` or a lone `\r` in it survived; with a CRLF original a lone `\r` was kept. The text is now read with universal newlines first (`\r\n`, `\r` and `\n` each one line break, borrowed when it has no `\r`), then each line break is written as `newline_of(original)`.

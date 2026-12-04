@@ -12,8 +12,10 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::FromNode;
+use crate::configuration::repr;
 use crate::error::{ErrorKind, ValueRule};
 use crate::from_node::Context;
+use crate::objects::checks::Violation;
 #[cfg(verus_keep_ghost)]
 use crate::objects::platform::window::{decimal, is_digit};
 use crate::objects::platform::{literal_enum, platform_block};
@@ -147,6 +149,82 @@ proof fn lemma_decimal_prefix(digits: Seq<u8>, n: int)
 
 } // verus!
 
+/// A `time_window` or `cool_off` whose count is not positive (`0m`, `-5m`,
+/// `0h`), which deploy refuses ([`window_minutes`], #2594): refused by
+/// `validate` too. Any other shape (`30s`, `xm`, a count past `i64`) stays
+/// deploy's to judge, as before. The count is the text before the unit, around
+/// its blanks, read as deploy reads it: a sign, then ASCII digits.
+pub fn check_timespan(field: &str, value: &str) -> Result<(), Violation> {
+    let Some(count) = value.strip_suffix('m').or_else(|| value.strip_suffix('h')) else {
+        return Ok(());
+    };
+    let count = count.trim();
+    let not_positive = match count.parse::<i64>() {
+        Ok(count) => count <= 0,
+        // A negative count past `i64`.
+        Err(_) => count.strip_prefix('-').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        }),
+    };
+    if not_positive {
+        Err(Violation::value_error(format!(
+            "{field} {} must be a positive number of minutes (30m) or hours (2h)",
+            repr::quote(value)
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+/// `time_window` in the conversion: a string [`check_timespan`] accepts.
+fn time_window(node: Node<'_>, cx: &mut Context) -> Option<String> {
+    let value = String::from_node(node, cx)?;
+    match check_timespan("time_window", &value) {
+        Ok(()) => Some(value),
+        Err(violation) => {
+            violation.report(node, cx);
+            None
+        }
+    }
+}
+
+/// `cool_off` in the conversion: `null`, or a string [`check_timespan`]
+/// accepts.
+#[expect(
+    clippy::option_option,
+    reason = "a FromNode `with` function's signature: the outer Option is the conversion's \
+              success, the inner the optional field's own value (as `splunk::lookback`)"
+)]
+fn cool_off(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
+        return Some(None);
+    }
+    let value = String::from_node(node, cx)?;
+    match check_timespan("cool_off", &value) {
+        Ok(()) => Some(Some(value)),
+        Err(violation) => {
+            violation.report(node, cx);
+            None
+        }
+    }
+}
+
+/// garde: [`check_timespan`] on `time_window`.
+fn garde_time_window(value: &str, _pins: &Pins) -> garde::Result {
+    check_timespan("time_window", value).map_err(Violation::into_garde)
+}
+
+/// garde: [`check_timespan`] on a present `cool_off`.
+#[expect(
+    clippy::ref_option,
+    reason = "garde's custom validator takes the field by reference as `&Option<T>`"
+)]
+fn garde_cool_off(value: &Option<String>, _pins: &Pins) -> garde::Result {
+    value.as_deref().map_or(Ok(()), |value| {
+        check_timespan("cool_off", value).map_err(Violation::into_garde)
+    })
+}
+
 /// Overrides for name, description, severity, and expiration (`SentinelOneDetails`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
@@ -212,6 +290,8 @@ pub struct SentinelOneCorrelation {
     /// Whether sub-queries must match in list order.
     pub match_in_order: bool,
     /// Correlation window (`1h`, `30m`).
+    #[from_node(with = "time_window")]
+    #[garde(custom(garde_time_window))]
     pub time_window: String,
     /// Each item has `query` (S1QL) and `matches_required` (int).
     pub sub_queries: Vec<SentinelOneSubQuery>,
@@ -237,10 +317,13 @@ pub struct SentinelOneCondition {
     pub single_event: Option<SentinelOneSingleEvent>,
     /// Required at deploy when `type` is `Correlation`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
     pub correlation: Option<SentinelOneCorrelation>,
     /// Renotify window (`30m`, `1h`). Intended to become `renotifyMinutes`. The current deployer
     /// does not convert it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[from_node(with = "cool_off")]
+    #[garde(custom(garde_cool_off))]
     pub cool_off: Option<String>,
 }
 
@@ -343,6 +426,7 @@ platform_block! {
     #[from_node(model = "SentinelOneConfig")]
     pub struct SentinelOneConfig ["platform::sentinel_one::1.0"] {
         /// Single-event or correlation query.
+        #[garde(dive)]
         pub condition: SentinelOneCondition,
         /// Threat verdict and network quarantine. Omitted means neither action is sent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,5 +434,35 @@ platform_block! {
         /// Overrides for name, description, severity, and expiration.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub details: Option<SentinelOneDetails>,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2594: the counts deploy refuses as not positive, and nothing else.
+    #[test]
+    fn a_count_that_is_not_positive_is_refused() {
+        for text in [
+            "0m",
+            "-5m",
+            "0h",
+            "-0m",
+            "+0m",
+            " 0 h",
+            "-99999999999999999999h",
+        ] {
+            assert!(check_timespan("time_window", text).is_err(), "{text:?}");
+            assert_eq!(window_minutes(text), None, "{text:?}");
+        }
+        for text in ["1m", "2h", "+5m", "007m"] {
+            assert_eq!(check_timespan("time_window", text), Ok(()), "{text:?}");
+            assert!(window_minutes(text).is_some(), "{text:?}");
+        }
+        // Deploy's to judge: not a count of minutes or hours, or past `i64`.
+        for text in ["", "m", "30s", "xm", "--5m", "5", "99999999999999999999m"] {
+            assert_eq!(check_timespan("time_window", text), Ok(()), "{text:?}");
+        }
     }
 }

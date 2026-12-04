@@ -9,7 +9,7 @@ use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow};
 use crate::highlight::highlight_leaves;
 use crate::syntax::SyntaxKind as K;
 use crate::version::{Availability, StackTarget};
-use crate::{AnalyzeResult, SyntaxNode, cut, ecs, tree};
+use crate::{AnalyzeResult, SyntaxNode, ecs, tree};
 use gates::{
     SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
 };
@@ -17,6 +17,14 @@ use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range}
 use opentide_highlight::HighlightSpec;
 use rowan::NodeOrToken;
 use std::collections::HashMap;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{
+    decode_utf8, decode_utf8_encode_utf8, encode_utf8, encode_utf8_valid_utf8, is_char_boundary,
+    length_of_first_scalar, pop_first_scalar, valid_utf8, valid_utf8_concat, valid_utf8_split,
+};
 
 #[expect(
     clippy::expect_used,
@@ -228,86 +236,776 @@ fn reserved_name(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 
 /// Double-quoted strings allow only `\t \n \r \" \\`; anything else, such as
 /// `"C:\Windows"`, fails the lexer. Triple-quoted strings take no escapes.
+/// The first invalid escape is [`bad_escape`]'s.
 fn string_escape(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let t = text_of(node, source);
     if t.starts_with("\"\"\"") {
         return None;
     }
-    let bytes = t.as_bytes();
-    let mut i = 1;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' {
-            if !matches!(bytes[i + 1], b't' | b'n' | b'r' | b'"' | b'\\') {
-                let at = span_of(node).start + i;
-                // The escaped character may be several bytes (`\é`): the span and the
-                // message take all of it (#2591).
-                let escaped = crate::cut(t, i + 1, t.len())
-                    .chars()
-                    .next()
-                    .unwrap_or(char::from(bytes[i + 1]));
-                return Some(
-                    Diagnostic::error(
-                        codes::ESQL_PARSE_ERROR,
-                        format!(
-                            "ES|QL strings allow only the escapes \\t \\n \\r \\\" \\\\; `\\{escaped}` fails. Use `\\\\` or a triple-quoted string"
-                        ),
-                        range(source, ByteSpan::new(at, at + 1 + escaped.len_utf8())),
-                    )
-                    .with_suggestion(double_invalid_escapes(t)),
-                );
-            }
-            i += 2;
-            continue;
-        }
-        i += 1;
-    }
-    None
+    let i = bad_escape(t.as_bytes())?;
+    let at = span_of(node).start + i;
+    // The escaped character may be several bytes (`\é`): the span and the
+    // message take all of it (#2591), and end on a char boundary (#2670).
+    let end = escaped_end(t, i);
+    let escaped = crate::cut(t, i + 1, end);
+    Some(
+        Diagnostic::error(
+            codes::ESQL_PARSE_ERROR,
+            format!(
+                "ES|QL strings allow only the escapes \\t \\n \\r \\\" \\\\; `\\{escaped}` fails. Use `\\\\` or a triple-quoted string"
+            ),
+            range(source, ByteSpan::new(at, at + 1 + escaped.len())),
+        )
+        .with_suggestion(double_invalid_escapes(t)),
+    )
 }
 
 /// `t` with each backslash that starts an invalid escape doubled, so
 /// `"C:\Users\n\Bob"` becomes `"C:\\Users\n\\Bob"`: the valid escapes keep
-/// their meaning and every other backslash becomes a literal one.
+/// their meaning and every other backslash becomes a literal one
+/// ([`doubled_escapes`]).
 pub(crate) fn double_invalid_escapes(t: &str) -> String {
-    let mut out = String::with_capacity(t.len() + 4);
-    let mut chars = t.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        if c != '\\' {
-            continue;
-        }
-        match chars.peek() {
-            Some('t' | 'n' | 'r' | '"' | '\\') => out.push(chars.next().unwrap_or_default()),
-            _ => out.push('\\'),
-        }
-    }
-    out
+    doubled_escapes(t)
 }
 
 /// The value of an ES|QL string literal: `"…"` with `\t \n \r \" \\`, or a
-/// raw `"""…"""`. `None` when an escape is invalid (reported elsewhere).
+/// raw `"""…"""`. `None` when an escape is invalid (reported elsewhere):
+/// [`body_value`].
 pub(crate) fn string_value(raw: &str) -> Option<String> {
     if let Some(body) = raw.strip_prefix("\"\"\"") {
         return body.strip_suffix("\"\"\"").map(str::to_string);
     }
-    let body = raw.strip_prefix('"')?.strip_suffix('"')?;
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        out.push(match chars.next()? {
-            't' => '\t',
-            'n' => '\n',
-            'r' => '\r',
-            '"' => '"',
-            '\\' => '\\',
-            _ => return None,
-        });
-    }
-    Some(out)
+    body_value(raw.strip_prefix('"')?.strip_suffix('"')?)
 }
+
+verus! {
+
+/// Where the character the `\` at byte `i` of `t` escapes ends: past its last
+/// byte, read from its lead byte; `t`'s length when byte `i` is not a `\` before
+/// the last byte.
+///
+/// Proved (#2670): on a char boundary of `t` and inside it, past the escaped
+/// character's first byte, so a span that ends there never splits a
+/// character (`opentide_spec::lemma_char_end`).
+pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
+    ensures
+        r <= t.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(t.spec_bytes(), r as int),
+        i + 1 < t.spec_bytes().len() && t.spec_bytes()[i as int] == 92u8 ==> i + 1 < r,
+{
+    let b = t.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(t@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(b@);
+    }
+    if i >= b.len() || i + 1 >= b.len() || b[i] != b'\\' {
+        return b.len();
+    }
+    proof {
+        // A `\` is no continuation byte: it starts a one-byte character.
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i + 1);
+    }
+    let lead = b[i + 1];
+    let width = if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    };
+    i + 1 + width
+}
+
+/// The bytes `\` may escape in a `"…"` ES|QL string: `t`, `n`, `r`, `"`
+/// and `\`.
+pub(crate) open spec fn escapable(b: u8) -> bool {
+    b == 116u8 || b == 110u8 || b == 114u8 || b == 34u8 || b == 92u8
+}
+
+/// What an escape of `b` stands for: a tab, a line feed, a carriage
+/// return, or `b` itself.
+pub(crate) open spec fn unescaped(b: u8) -> u8 {
+    if b == 116u8 {
+        9u8
+    } else if b == 110u8 {
+        10u8
+    } else if b == 114u8 {
+        13u8
+    } else {
+        b
+    }
+}
+
+/// The first invalid escape of a `"…"` token `t` (its quotes included),
+/// read from byte `i` as the lexer reads it: a `\` takes the byte after it,
+/// and the last byte, the closing quote, starts none.
+pub(crate) open spec fn first_bad(t: Seq<u8>, i: int) -> Option<int>
+    decreases t.len() - i,
+{
+    if i < 0 || i + 1 >= t.len() {
+        None
+    } else if t[i] == 92u8 {
+        if escapable(t[i + 1]) {
+            first_bad(t, i + 2)
+        } else {
+            Some(i)
+        }
+    } else {
+        first_bad(t, i + 1)
+    }
+}
+
+/// `o` before the bytes of `x`, or `None`.
+pub(crate) open spec fn after(o: Seq<u8>, x: Option<Seq<u8>>) -> Option<Seq<u8>> {
+    match x {
+        Some(r) => Some(o + r),
+        None => None,
+    }
+}
+
+/// The value of a string body: each valid escape for what it stands for,
+/// `None` at an invalid one or a `\` at the end.
+pub(crate) open spec fn strict(s: Seq<u8>) -> Option<Seq<u8>>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Some(Seq::empty())
+    } else if s[0] == 92u8 {
+        if s.len() >= 2 && escapable(s[1]) {
+            after(seq![unescaped(s[1])], strict(s.skip(2)))
+        } else {
+            None
+        }
+    } else {
+        after(seq![s[0]], strict(s.skip(1)))
+    }
+}
+
+/// The lenient reading of a string body: a `\` that starts no valid escape
+/// is a `\`.
+pub(crate) open spec fn lenient(s: Seq<u8>) -> Seq<u8>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        s
+    } else if s[0] == 92u8 && s.len() >= 2 && escapable(s[1]) {
+        seq![unescaped(s[1])] + lenient(s.skip(2))
+    } else {
+        seq![s[0]] + lenient(s.skip(1))
+    }
+}
+
+/// `s` with each `\` that starts no valid escape doubled: the quick fix.
+pub(crate) open spec fn doubled(s: Seq<u8>) -> Seq<u8>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        s
+    } else if s[0] == 92u8 {
+        if s.len() >= 2 && escapable(s[1]) {
+            seq![92u8, s[1]] + doubled(s.skip(2))
+        } else {
+            seq![92u8, 92u8] + doubled(s.skip(1))
+        }
+    } else {
+        seq![s[0]] + doubled(s.skip(1))
+    }
+}
+
+/// Every `\` of a string body takes a byte: what the lexer accepts between
+/// the quotes (a `\` before the closing quote would escape it).
+pub(crate) open spec fn paired(s: Seq<u8>) -> bool
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        true
+    } else if s[0] == 92u8 {
+        s.len() >= 2 && paired(s.skip(2))
+    } else {
+        paired(s.skip(1))
+    }
+}
+
+/// A token: its body in double quotes.
+pub(crate) open spec fn quoted(body: Seq<u8>) -> Seq<u8> {
+    seq![34u8] + body + seq![34u8]
+}
+
+/// Validator and decoder agree (#2670): for a body the lexer accepts, the
+/// value fails exactly when the token has an invalid escape.
+pub(crate) proof fn lemma_agree(body: Seq<u8>)
+    requires
+        paired(body),
+    ensures
+        strict(body) is None <==> first_bad(quoted(body), 1) is Some,
+{
+    lemma_agree_from(body, 0);
+    assert(body.skip(0) =~= body);
+}
+
+/// [`lemma_agree`] from byte `k` of the body.
+proof fn lemma_agree_from(body: Seq<u8>, k: int)
+    requires
+        0 <= k <= body.len(),
+        paired(body.skip(k)),
+    ensures
+        strict(body.skip(k)) is None <==> first_bad(quoted(body), k + 1) is Some,
+    decreases body.len() - k,
+{
+    let t = quoted(body);
+    let s = body.skip(k);
+    assert(t.len() == body.len() + 2);
+    if k < body.len() {
+        assert(t[k + 1] == body[k] && s[0] == body[k]);
+        if body[k] == 92u8 {
+            assert(t[k + 2] == body[k + 1] && s[1] == body[k + 1]);
+            assert(s.skip(2) =~= body.skip(k + 2));
+            if escapable(body[k + 1]) {
+                lemma_agree_from(body, k + 2);
+            }
+        } else {
+            assert(s.skip(1) =~= body.skip(k + 1));
+            lemma_agree_from(body, k + 1);
+        }
+    }
+}
+
+/// The quick fix changes nothing in a token with no invalid escape.
+pub(crate) proof fn lemma_fix_keeps(t: Seq<u8>)
+    requires
+        t.len() >= 2,
+        t[0] == 34u8,
+        t.last() == 34u8,
+        first_bad(t, 1) is None,
+    ensures
+        doubled(t) == t,
+{
+    lemma_fix_keeps_from(t, 1);
+    assert(t.skip(1) =~= t.drop_first());
+    assert(seq![t[0]] + t.skip(1) =~= t);
+}
+
+/// [`lemma_fix_keeps`] from byte `i`.
+proof fn lemma_fix_keeps_from(t: Seq<u8>, i: int)
+    requires
+        1 <= i <= t.len(),
+        t.last() == 34u8,
+        first_bad(t, i) is None,
+    ensures
+        doubled(t.skip(i)) == t.skip(i),
+    decreases t.len() - i,
+{
+    let s = t.skip(i);
+    if i == t.len() {
+        assert(s =~= Seq::<u8>::empty());
+    } else if i == t.len() - 1 {
+        assert(s =~= seq![34u8]);
+        assert(s.skip(1) =~= Seq::<u8>::empty());
+        assert(doubled(s.skip(1)) =~= Seq::<u8>::empty());
+        assert(doubled(s) == seq![s[0]] + doubled(s.skip(1)));
+        assert(seq![34u8] + Seq::<u8>::empty() =~= s);
+    } else {
+        assert(s[0] == t[i] && s[1] == t[i + 1]);
+        if t[i] == 92u8 {
+            assert(s.skip(2) =~= t.skip(i + 2));
+            lemma_fix_keeps_from(t, i + 2);
+            assert(doubled(s) == seq![92u8, s[1]] + doubled(s.skip(2)));
+            assert(seq![92u8, s[1]] + s.skip(2) =~= s);
+        } else {
+            assert(s.skip(1) =~= t.skip(i + 1));
+            lemma_fix_keeps_from(t, i + 1);
+            assert(doubled(s) == seq![s[0]] + doubled(s.skip(1)));
+            assert(seq![s[0]] + s.skip(1) =~= s);
+        }
+    }
+}
+
+/// The quick fix of a body, before more text: the fix of each.
+proof fn lemma_doubled_concat(a: Seq<u8>, b: Seq<u8>)
+    requires
+        paired(a),
+    ensures
+        doubled(a + b) == doubled(a) + doubled(b),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+        assert(doubled(a) =~= Seq::<u8>::empty());
+        assert(doubled(a) + doubled(b) =~= doubled(b));
+    } else {
+        let ab = a + b;
+        assert(ab[0] == a[0]);
+        if a[0] == 92u8 {
+            assert(ab[1] == a[1]);
+            assert(ab.skip(2) =~= a.skip(2) + b);
+            lemma_doubled_concat(a.skip(2), b);
+            if escapable(a[1]) {
+                assert(doubled(ab) == seq![92u8, a[1]] + doubled(ab.skip(2)));
+                assert(doubled(a) == seq![92u8, a[1]] + doubled(a.skip(2)));
+                assert(seq![92u8, a[1]] + (doubled(a.skip(2)) + doubled(b)) =~= (seq![
+                    92u8,
+                    a[1],
+                ] + doubled(a.skip(2))) + doubled(b));
+            } else {
+                // `a[1]` is no `\`: the fix doubles the `\` and copies `a[1]`.
+                let a1 = a.skip(1);
+                let ab1 = ab.skip(1);
+                assert(a1[0] == a[1] && ab1[0] == a[1]);
+                assert(a1.skip(1) =~= a.skip(2));
+                assert(ab1.skip(1) =~= ab.skip(2));
+                assert(doubled(a1) == seq![a[1]] + doubled(a.skip(2)));
+                assert(doubled(ab1) == seq![a[1]] + doubled(ab.skip(2)));
+                assert(doubled(ab) == seq![92u8, 92u8] + doubled(ab1));
+                assert(doubled(a) == seq![92u8, 92u8] + doubled(a1));
+                assert(seq![92u8, 92u8] + (seq![a[1]] + (doubled(a.skip(2)) + doubled(b))) =~= (
+                seq![92u8, 92u8] + (seq![a[1]] + doubled(a.skip(2)))) + doubled(b));
+            }
+        } else {
+            assert(ab.skip(1) =~= a.skip(1) + b);
+            lemma_doubled_concat(a.skip(1), b);
+            assert(doubled(ab) == seq![a[0]] + doubled(ab.skip(1)));
+            assert(seq![a[0]] + (doubled(a.skip(1)) + doubled(b)) =~= (seq![a[0]] + doubled(
+                a.skip(1),
+            )) + doubled(b));
+        }
+    }
+}
+
+/// The value of a fixed body is the lenient reading of the body.
+proof fn lemma_fix_reads_lenient(s: Seq<u8>)
+    ensures
+        strict(doubled(s)) == Some(lenient(s)),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = doubled(s);
+        if s[0] == 92u8 {
+            if s.len() >= 2 && escapable(s[1]) {
+                lemma_fix_reads_lenient(s.skip(2));
+                assert(d.skip(2) =~= doubled(s.skip(2)));
+            } else {
+                lemma_fix_reads_lenient(s.skip(1));
+                assert(d.skip(2) =~= doubled(s.skip(1)));
+            }
+        } else {
+            lemma_fix_reads_lenient(s.skip(1));
+            assert(d.skip(1) =~= doubled(s.skip(1)));
+        }
+    }
+}
+
+/// The quick fix decodes to the lenient reading (#2670): for a body the
+/// lexer accepts, the fixed token is the fixed body in quotes, and its value
+/// is the lenient reading of the body.
+pub(crate) proof fn lemma_fix_lenient(body: Seq<u8>)
+    requires
+        paired(body),
+    ensures
+        doubled(quoted(body)) == quoted(doubled(body)),
+        strict(doubled(body)) == Some(lenient(body)),
+{
+    let t = quoted(body);
+    assert(t.skip(1) =~= body + seq![34u8]);
+    lemma_doubled_concat(body, seq![34u8]);
+    assert(seq![34u8].skip(1) =~= Seq::<u8>::empty());
+    assert(doubled(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+    assert(doubled(seq![34u8]) == seq![34u8] + doubled(seq![34u8].skip(1)));
+    assert(doubled(seq![34u8]) =~= seq![34u8]);
+    assert(seq![34u8] + (doubled(body) + seq![34u8]) =~= quoted(doubled(body)));
+    lemma_fix_reads_lenient(body);
+}
+
+/// One ASCII byte is UTF-8.
+proof fn lemma_ascii_valid(b: u8)
+    requires
+        b <= 0x7f,
+    ensures
+        valid_utf8(seq![b]),
+{
+    reveal_with_fuel(valid_utf8, 2);
+    assert((b & 0x7f) <= 0x7f) by (bit_vector);
+    assert(seq![b].subrange(1, 1) =~= Seq::<u8>::empty());
+}
+
+/// UTF-8 after a leading ASCII byte is UTF-8.
+proof fn lemma_ascii_rest(s: Seq<u8>)
+    requires
+        valid_utf8(s),
+        s.len() > 0,
+        s[0] <= 0x7f,
+    ensures
+        valid_utf8(s.skip(1)),
+{
+    assert(pop_first_scalar(s) =~= s.skip(1));
+}
+
+/// The first scalar of UTF-8 that starts with a byte past ASCII: two to
+/// four bytes, none of them ASCII, UTF-8 itself, and UTF-8 after it.
+proof fn lemma_wide_first(s: Seq<u8>)
+    requires
+        valid_utf8(s),
+        s.len() > 0,
+        s[0] > 0x7f,
+    ensures
+        2 <= length_of_first_scalar(s) <= s.len(),
+        forall|k: int| 0 <= k < length_of_first_scalar(s) ==> #[trigger] s[k] > 0x7f,
+        valid_utf8(s.take(length_of_first_scalar(s))),
+        valid_utf8(s.skip(length_of_first_scalar(s))),
+{
+    let w = length_of_first_scalar(s);
+    assert(pop_first_scalar(s) =~= s.skip(w));
+    reveal_with_fuel(is_char_boundary, 2);
+    assert(is_char_boundary(s, w));
+    valid_utf8_split(s, w);
+}
+
+/// Bytes with no `\` read as themselves.
+proof fn lemma_strict_copy(s: Seq<u8>, k: int)
+    requires
+        0 <= k <= s.len(),
+        forall|m: int| 0 <= m < k ==> #[trigger] s[m] != 92u8,
+    ensures
+        strict(s) == after(s.take(k), strict(s.skip(k))),
+        doubled(s) == s.take(k) + doubled(s.skip(k)),
+    decreases k,
+{
+    if k == 0 {
+        assert(s.skip(0) =~= s);
+        assert(s.take(0) + doubled(s) =~= doubled(s));
+        match strict(s) {
+            Some(r) => assert(s.take(0) + r =~= r),
+            None => {},
+        }
+    } else {
+        let rest = s.skip(1);
+        assert forall|m: int| 0 <= m < k - 1 implies #[trigger] rest[m] != 92u8 by {
+            assert(rest[m] == s[m + 1]);
+        }
+        lemma_strict_copy(rest, k - 1);
+        assert(rest.skip(k - 1) =~= s.skip(k));
+        assert(seq![s[0]] + rest.take(k - 1) =~= s.take(k));
+        assert(seq![s[0]] + (rest.take(k - 1) + doubled(s.skip(k))) =~= s.take(k) + doubled(
+            s.skip(k),
+        ));
+        match strict(s.skip(k)) {
+            Some(r) => assert(seq![s[0]] + (rest.take(k - 1) + r) =~= s.take(k) + r),
+            None => {},
+        }
+    }
+}
+
+/// The value of UTF-8 is UTF-8.
+proof fn lemma_strict_valid(s: Seq<u8>)
+    requires
+        valid_utf8(s),
+    ensures
+        strict(s) matches Some(r) ==> valid_utf8(r),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        if s[0] <= 0x7f {
+            lemma_ascii_rest(s);
+            if s[0] == 92u8 {
+                if s.len() >= 2 && escapable(s[1]) {
+                    let rest = s.skip(1);
+                    assert(rest[0] == s[1]);
+                    lemma_ascii_rest(rest);
+                    assert(rest.skip(1) =~= s.skip(2));
+                    lemma_strict_valid(s.skip(2));
+                    lemma_ascii_valid(unescaped(s[1]));
+                    if let Some(r) = strict(s.skip(2)) {
+                        valid_utf8_concat(seq![unescaped(s[1])], r);
+                    }
+                }
+            } else {
+                lemma_strict_valid(s.skip(1));
+                lemma_ascii_valid(s[0]);
+                if let Some(r) = strict(s.skip(1)) {
+                    valid_utf8_concat(seq![s[0]], r);
+                }
+            }
+        } else {
+            lemma_wide_first(s);
+            let w = length_of_first_scalar(s);
+            lemma_strict_copy(s, w);
+            lemma_strict_valid(s.skip(w));
+            if let Some(r) = strict(s.skip(w)) {
+                valid_utf8_concat(s.take(w), r);
+            }
+        }
+    }
+}
+
+/// The quick fix of UTF-8 is UTF-8.
+proof fn lemma_doubled_valid(s: Seq<u8>)
+    requires
+        valid_utf8(s),
+    ensures
+        valid_utf8(doubled(s)),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        if s[0] <= 0x7f {
+            lemma_ascii_rest(s);
+            lemma_ascii_valid(92u8);
+            if s[0] == 92u8 && s.len() >= 2 && escapable(s[1]) {
+                let rest = s.skip(1);
+                assert(rest[0] == s[1]);
+                lemma_ascii_rest(rest);
+                assert(rest.skip(1) =~= s.skip(2));
+                lemma_doubled_valid(s.skip(2));
+                lemma_ascii_valid(s[1]);
+                valid_utf8_concat(seq![92u8], seq![s[1]]);
+                assert(seq![92u8] + seq![s[1]] =~= seq![92u8, s[1]]);
+                valid_utf8_concat(seq![92u8, s[1]], doubled(s.skip(2)));
+            } else if s[0] == 92u8 {
+                lemma_doubled_valid(s.skip(1));
+                valid_utf8_concat(seq![92u8], seq![92u8]);
+                assert(seq![92u8] + seq![92u8] =~= seq![92u8, 92u8]);
+                valid_utf8_concat(seq![92u8, 92u8], doubled(s.skip(1)));
+            } else {
+                lemma_doubled_valid(s.skip(1));
+                lemma_ascii_valid(s[0]);
+                valid_utf8_concat(seq![s[0]], doubled(s.skip(1)));
+            }
+        } else {
+            lemma_wide_first(s);
+            let w = length_of_first_scalar(s);
+            lemma_strict_copy(s, w);
+            lemma_doubled_valid(s.skip(w));
+            valid_utf8_concat(s.take(w), doubled(s.skip(w)));
+        }
+    }
+}
+
+/// `String::from_utf8`, as the standard library documents it: the string
+/// `bytes` encode when they are UTF-8, else `None`.
+#[verifier::external_body]
+fn utf8(bytes: Vec<u8>) -> (r: Option<String>)
+    ensures
+        r is Some <==> valid_utf8(bytes@),
+        r matches Some(s) ==> s@ == decode_utf8(bytes@),
+{
+    String::from_utf8(bytes).ok()
+}
+
+/// Whether `\` may escape `b`.
+fn is_escapable(b: u8) -> (r: bool)
+    ensures
+        r == escapable(b),
+{
+    b == b't' || b == b'n' || b == b'r' || b == b'"' || b == b'\\'
+}
+
+/// What an escape of `b` stands for.
+fn unescape(b: u8) -> (r: u8)
+    ensures
+        r == unescaped(b),
+{
+    if b == b't' {
+        b'\t'
+    } else if b == b'n' {
+        b'\n'
+    } else if b == b'r' {
+        b'\r'
+    } else {
+        b
+    }
+}
+
+/// Where the first invalid escape of a `"…"` token is.
+///
+/// Proved (#2670): [`first_bad`] from byte 1.
+pub(crate) fn bad_escape(t: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> first_bad(t@, 1) == Some(i as int),
+        r is None ==> first_bad(t@, 1) is None,
+{
+    let len = t.len();
+    let mut i = 1;
+    while i < len && len - i > 1
+        invariant
+            len == t@.len(),
+            1 <= i,
+            first_bad(t@, 1) == first_bad(t@, i as int),
+        decreases len - i,
+    {
+        if t[i] == b'\\' {
+            if !is_escapable(t[i + 1]) {
+                return Some(i);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// The value of a `"…"` string's body: `None` at an invalid escape.
+///
+/// Proved (#2670): the bytes of [`strict`], and `None` exactly when it is.
+pub(crate) fn body_value(body: &str) -> (r: Option<String>)
+    ensures
+        r is None <==> strict(body.spec_bytes()) is None,
+        r matches Some(s) ==> strict(body.spec_bytes()) == Some(encode_utf8(s@)),
+{
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i = 0;
+    proof {
+        assert(bytes@.skip(0) =~= bytes@);
+        if let Some(r) = strict(bytes@) {
+            assert(out@ + r =~= r);
+        }
+    }
+    while i < len
+        invariant
+            len == bytes@.len(),
+            bytes@ == body.spec_bytes(),
+            0 <= i <= len,
+            strict(bytes@) == after(out@, strict(bytes@.skip(i as int))),
+        decreases len - i,
+    {
+        let ghost s = bytes@.skip(i as int);
+        let ghost was = out@;
+        proof {
+            assert(s[0] == bytes@[i as int]);
+        }
+        if bytes[i] == b'\\' {
+            if i + 1 < len && is_escapable(bytes[i + 1]) {
+                proof {
+                    assert(s[1] == bytes@[i + 1]);
+                    assert(s.skip(2) =~= bytes@.skip(i + 2));
+                }
+                out.push(unescape(bytes[i + 1]));
+                i += 2;
+                proof {
+                    if let Some(r) = strict(bytes@.skip(i as int)) {
+                        assert(was + (seq![unescaped(s[1])] + r) =~= out@ + r);
+                    }
+                };
+            } else {
+                proof {
+                    if i + 1 < len {
+                        assert(s[1] == bytes@[i + 1]);
+                    }
+                }
+                return None;
+            }
+        } else {
+            proof {
+                assert(s.skip(1) =~= bytes@.skip(i + 1));
+            }
+            out.push(bytes[i]);
+            i += 1;
+            proof {
+                if let Some(r) = strict(bytes@.skip(i as int)) {
+                    assert(was + (seq![s[0]] + r) =~= out@ + r);
+                }
+            };
+        }
+    }
+    proof {
+        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
+        assert(out@ + Seq::<u8>::empty() =~= out@);
+        encode_utf8_valid_utf8(body@);
+        lemma_strict_valid(bytes@);
+        decode_utf8_encode_utf8(out@);
+    }
+    utf8(out)
+}
+
+/// The quick fix of a `"…"` token: each `\` that starts no valid escape
+/// doubled.
+///
+/// Proved (#2670): the bytes of [`doubled`].
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "Verus has no specification of `Option::unwrap_or_default`"
+)]
+pub(crate) fn doubled_escapes(t: &str) -> (r: String)
+    ensures
+        encode_utf8(r@) == doubled(t.spec_bytes()),
+{
+    let bytes = t.as_bytes();
+    let len = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i = 0;
+    proof {
+        assert(bytes@.skip(0) =~= bytes@);
+        assert(out@ + doubled(bytes@) =~= doubled(bytes@));
+    }
+    while i < len
+        invariant
+            len == bytes@.len(),
+            bytes@ == t.spec_bytes(),
+            0 <= i <= len,
+            doubled(bytes@) == out@ + doubled(bytes@.skip(i as int)),
+        decreases len - i,
+    {
+        let ghost s = bytes@.skip(i as int);
+        let ghost was = out@;
+        proof {
+            assert(s[0] == bytes@[i as int]);
+        }
+        if bytes[i] == b'\\' {
+            if i + 1 < len && is_escapable(bytes[i + 1]) {
+                proof {
+                    assert(s[1] == bytes@[i + 1]);
+                    assert(s.skip(2) =~= bytes@.skip(i + 2));
+                }
+                out.push(b'\\');
+                out.push(bytes[i + 1]);
+                i += 2;
+                proof {
+                    assert(was + (seq![92u8, s[1]] + doubled(bytes@.skip(i as int))) =~= out@
+                        + doubled(bytes@.skip(i as int)));
+                };
+            } else {
+                proof {
+                    assert(s.skip(1) =~= bytes@.skip(i + 1));
+                }
+                out.push(b'\\');
+                out.push(b'\\');
+                i += 1;
+                proof {
+                    assert(was + (seq![92u8, 92u8] + doubled(bytes@.skip(i as int))) =~= out@
+                        + doubled(bytes@.skip(i as int)));
+                };
+            }
+        } else {
+            proof {
+                assert(s.skip(1) =~= bytes@.skip(i + 1));
+            }
+            out.push(bytes[i]);
+            i += 1;
+            proof {
+                assert(was + (seq![s[0]] + doubled(bytes@.skip(i as int))) =~= out@ + doubled(
+                    bytes@.skip(i as int),
+                ));
+            };
+        }
+    }
+    proof {
+        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
+        assert(out@ + Seq::<u8>::empty() =~= out@);
+        encode_utf8_valid_utf8(t@);
+        lemma_doubled_valid(bytes@);
+        decode_utf8_encode_utf8(out@);
+    }
+    match utf8(out) {
+        Some(fixed) => fixed,
+        None => String::new(),
+    }
+}
+
+} // verus!
 
 /// `LIKE` and `RLIKE` patterns Elasticsearch fails to compile, on every
 /// release (crates/testdata/oracles/elasticsearch/esql-functions): a `LIKE` escape
@@ -454,89 +1152,38 @@ fn parse_problem(tree: &tree::Tree, source: &str) -> Option<Diagnostic> {
     ))
 }
 
-/// The line and UTF-16 column of `span` in `source`: from the line table of
-/// [`with_lines`] when one is installed for this very `source`, else by
-/// [`span_to_range`]'s scan from the start (one scan per finding made a
-/// query with many findings quadratic).
+/// The line and UTF-16 column of `span` in `source`: [`span_to_range`],
+/// which searches the line table [`with_lines`] installs for this very
+/// `source` instead of scanning from the start (one scan per finding made a
+/// query with many findings quadratic). The table is opentide-core's
+/// `LineTable`, proved with Verus to answer as the scan does (#2604).
 pub(crate) fn range(source: &str, span: ByteSpan) -> Range {
-    LINES.with(|lines| match &*lines.borrow() {
-        Some(table) if table.source == (source.as_ptr() as usize, source.len()) => Range {
-            start: table.position(source, span.start),
-            end: table.position(source, span.end),
-        },
-        _ => span_to_range(source, span),
-    })
+    span_to_range(source, span)
 }
 
-/// The line starts of the source an entry point is analyzing.
-pub(crate) struct Lines {
-    /// The source's address and length: the table is used for it only.
-    source: (usize, usize),
-    starts: Vec<usize>,
-    /// Lines that are pure ASCII, where a column is a byte distance.
-    ascii: Vec<bool>,
-}
+/// The line table of a source: opentide-core's [`opentide_core::LineIndex`],
+/// the one [`with_lines`] installs.
+#[cfg(test)]
+pub(crate) struct Lines<'s>(opentide_core::LineIndex<'s>);
 
-impl Lines {
-    pub(crate) fn new(source: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
-        let ascii = starts
-            .iter()
-            .enumerate()
-            .map(|(i, &start)| {
-                let end = starts.get(i + 1).copied().unwrap_or(source.len());
-                source.as_bytes()[start..end].is_ascii()
-            })
-            .collect();
-        Lines {
-            source: (source.as_ptr() as usize, source.len()),
-            starts,
-            ascii,
-        }
+#[cfg(test)]
+impl<'s> Lines<'s> {
+    pub(crate) fn new(source: &'s str) -> Self {
+        Self(opentide_core::LineIndex::new(source))
     }
 
-    /// What [`opentide_core::offset_to_position`] answers, by a binary search.
-    pub(crate) fn position(&self, source: &str, offset: usize) -> opentide_core::Position {
-        let offset = source.floor_char_boundary(offset);
-        let line = self
-            .starts
-            .partition_point(|&s| s <= offset)
-            .saturating_sub(1);
-        let start = self.starts.get(line).copied().unwrap_or(0);
-        let character = if self.ascii.get(line).copied().unwrap_or(false) {
-            offset - start
-        } else {
-            // A line's start follows a `\n`; `offset` is floored to a char.
-            cut(source, start, offset)
-                .chars()
-                .map(char::len_utf16)
-                .sum()
-        };
-        opentide_core::Position {
-            line: u32::try_from(line).unwrap_or(u32::MAX),
-            character: u32::try_from(character).unwrap_or(u32::MAX),
-        }
+    /// What [`opentide_core::offset_to_position`] answers, by a binary
+    /// search in the table of `source`, the text it was built from.
+    pub(crate) fn position(&self, _source: &str, offset: usize) -> opentide_core::Position {
+        self.0.position(offset)
     }
 }
 
-thread_local! {
-    static LINES: std::cell::RefCell<Option<Lines>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `run` with the line table of `source` installed for [`range`], and
-/// puts back whatever was installed before, even on a panic.
+/// Runs `run` with the line table of `source` installed for [`range`]
+/// ([`opentide_core::with_line_index`]), and puts back whatever was
+/// installed before, even on a panic.
 pub(crate) fn with_lines<T>(source: &str, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Lines>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            LINES.with(|lines| *lines.borrow_mut() = previous);
-        }
-    }
-    let previous = LINES.with(|lines| lines.replace(Some(Lines::new(source))));
-    let _restore = Restore(previous);
-    run()
+    opentide_core::with_line_index(source, run)
 }
 
 /// The text of a node or token.
