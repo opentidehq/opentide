@@ -11,7 +11,8 @@ use super::nav::{
     unparen,
 };
 use super::support::{
-    DAY, MAX_OUTCOMES, duration, format_minutes, in_profile, reference_limits, section_rank,
+    DAY, MAX_OUTCOMES, duration, format_minutes, in_profile, integer, reference_limits,
+    section_rank,
 };
 use crate::ast::{Comparison, MatchWindow, UnaryExpr};
 use crate::catalog::{Functions, Segment, is_keyword};
@@ -861,7 +862,7 @@ impl<'s> Checker<'s> {
             // `by day`, `over every 2 hour`: a search's unit words.
             let count: u64 = window
                 .integer_token()
-                .and_then(|t| t.text().parse().ok())
+                .and_then(|t| integer(t.text()))
                 .unwrap_or(1);
             let per = match text.to_ascii_lowercase().as_str() {
                 "m" | "minute" | "minutes" => Some(1),
@@ -1145,7 +1146,7 @@ impl<'s> Checker<'s> {
                 if !known(&name) {
                     return None;
                 }
-                let n: u64 = self.text(&number).parse().unwrap_or(0);
+                let n: u64 = integer(self.text(&number)).unwrap_or(0);
                 let bound = match op.as_str() {
                     ">" => Bound::Bounded,
                     ">=" if n > 0 => Bound::Bounded,
