@@ -49,6 +49,7 @@ pub mod json;
 pub mod kql;
 pub mod microsoft_defender;
 pub mod modifiers;
+pub mod path;
 pub mod plan;
 pub mod preview;
 pub mod promotion;
