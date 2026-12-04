@@ -257,7 +257,7 @@ impl TokenSet {
         set
     }
 
-    /// This set and `kind` ([`TokenSet::insert`], proved, once the kind is
+    /// This set and `kind` (`TokenSet::insert`, proved, once the kind is
     /// checked to fit).
     ///
     /// # Panics

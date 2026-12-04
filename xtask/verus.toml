@@ -35,6 +35,7 @@ verified = [
   # `opentide_core::spec`: the shared ghost specs and lemmas (UTF-8 and
   # UTF-16 over `Seq`, splices, sorted disjoint spans) the other proofs use.
   "opentide-core",
-  # `token_set`: TokenSet is a set of kinds below CAPACITY.
+  # `token_set`: TokenSet is a set of kinds below CAPACITY; `green`: the
+  # interning builder builds the plain builder's tree, within its cap.
   "opentide-parse",
 ]

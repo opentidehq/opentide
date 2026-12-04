@@ -40,6 +40,7 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | `TokenSet`'s view is the kinds below `CAPACITY` whose bit is set; `insert` (behind `with`'s capacity check), `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-parse` | `green` | The interning green builder builds the tree of `run`, the plain builder with no cache, after any calls (`Builder::finish` is `plain_root`): interning is invisible. Each table holds at most `MAX_INTERNED` entries, a full table is not looked up, and every lookup is into a table of fewer entries (ghost counters `lookups`, `probes`). A node is keyed on its children's intern ids, which name one element for the builder's life ([#2627](https://github.com/opentidehq/opentide/issues/2627)) |
 | `opentide-core` | `spec` | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
@@ -54,5 +55,11 @@ that a proof relies on is a review finding.
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
 
-No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
-A proof that needs one adds its row here, with its reason, in the same pull request.
+| A rowan green token or node is its `Green` view (`token_view`, `node_view`, uninterpreted): `GreenToken::new` has the kind and text it is made with, a clone is the same element, and `GreenNode::new` holds the children it is given, in order | rowan builds and shares green elements behind `Arc`s that Verus cannot see into; the proof needs only what each element is, not how it is stored | `#[verifier::external_body]` on `new_token`, `clone_token`, `clone_node` and `make_node` in `crates/opentide-parse/src/green.rs`; `external_type_specification` of `GreenNode`, `GreenToken` and `NodeOrToken` |
+| `std::collections::HashMap` with foldhash's seed is a map: `get` finds what `insert` stored under an equal key, `len` is its number of keys | the builder's tables are hash tables (#1616); `Eq` on their keys (a kind and a `&str`; a kind, a count and three ids) is structural, so a map is what they are. vstd's own `HashMap` spec needs a key model assumed for each key type, which says the same | `#[verifier::external_body]` on `Table`'s `with_capacity`, `len`, `get`, `insert` in `crates/opentide-parse/src/green.rs` |
+
+`assume_specification` cannot be used in the workspace: it expands to an `unsafe` block, which
+`unsafe_code = "forbid"` refuses. What a proof trusts of another crate is a small wrapper with
+`#[verifier::external_body]` and the contract it relies on, listed above. No `assume` or `admit` is in
+a merged proof, and no `#[verifier::external_body]` is on code a proof claims; a proof that needs
+one adds its row here, with its reason, in the same pull request.
