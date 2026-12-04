@@ -31,9 +31,29 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # The Verus proofs' ghost specs (xtask/verus.toml): no workspace dependency.
     "opentide-spec": ("crates/opentide-spec", [("vstd", None)]),
     "opentide-parse": ("crates/opentide-parse", [("serde", None)]),
-    "opentide-kql": ("crates/opentide-kql", [("opentide-parse", None)]),
+    # Verified (xtask/verus.toml), below opentide-schema and the parsers.
+    "opentide-core": ("crates/opentide-core", [("opentide-spec", None)]),
+    "opentide-dataset": ("crates/opentide-dataset", []),
+    "opentide-kql": (
+        "crates/opentide-kql",
+        [("opentide-parse", None), ("opentide-core", None), ("opentide-dataset", None)],
+    ),
+    "opentide-datadog": (
+        "crates/opentide-datadog",
+        [("opentide-parse", None), ("opentide-core", None), ("opentide-dataset", None)],
+    ),
     "opentide-kuery": ("crates/opentide-kuery", [("opentide-parse", None)]),
-    "opentide-schema": ("crates/opentide-schema", []),
+    # The registry reads the languages' crates: opentide-schema is below
+    # opentide-connectors (verified) and above opentide-core (verified).
+    "opentide-schema": (
+        "crates/opentide-schema",
+        [
+            ("opentide-kql", None),
+            ("opentide-datadog", None),
+            ("opentide-dataset", None),
+            ("opentide-core", None),
+        ],
+    ),
     "opentide-schema-derive": ("crates/opentide-schema-derive", []),
     "opentide-analysis": (
         "crates/opentide-analysis",
@@ -63,6 +83,21 @@ MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
     "opentide-parse",
     "opentide-kql",
+    "opentide-datadog",
+    "opentide-kuery",
+    "opentide-schema",
+    "opentide-analysis",
+    "opentide-compile",
+    "opentide-cli",
+    "opentide",
+    "opentide-native",
+    "opentide-node",
+    "opentide-wasm",
+    "opentide-connectors",
+    "xtask",
+}
+# Above opentide-kuery: nothing below opentide-connectors, the anchor.
+ABOVE_KUERY = {
     "opentide-kuery",
     "opentide-analysis",
     "opentide-cli",
@@ -153,12 +188,15 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     # counts, which it is built into.
     # Its own proofs run too (`verify`: xtask/verus.toml lists it).
     assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native", "verify"}
+    assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
+    outputs = plan("crates/opentide-kuery/src/lib.rs")
+    assert set(outputs["crates"].split()) == ABOVE_KUERY
     built = set(outputs["packages"].replace("-p ", "").split())
-    assert built == ABOVE_PARSE | {"opentide-connectors"}
+    assert built == ABOVE_KUERY | {"opentide-connectors"}
     assert "opentide-connectors" not in outputs["filter"]
-    assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
+    assert outputs["filter"].count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
 
@@ -432,7 +470,10 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
-        ("crates/opentide-kql/src/lib.rs", set()),
+        ("crates/opentide-kuery/src/lib.rs", set()),
+        # A crate below a verified one (opentide-connectors, through
+        # opentide-schema): the proofs, none of `build`'s checks.
+        ("crates/opentide-kql/src/lib.rs", {"verify"}),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
@@ -489,11 +530,18 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/lib.rs", True),
         ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
-        # A crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kql/src/parse.rs", False),
+        # A crate above a verified one (opentide-parse) and below none: its
+        # proofs cannot change.
+        ("crates/opentide-kuery/src/lib.rs", False),
+        # A crate below a verified one (opentide-connectors, through
+        # opentide-schema), though above another (opentide-parse): the
+        # proofs above it read it.
+        ("crates/opentide-kql/src/parse.rs", True),
         # A crate below a verified one (opentide-connectors): its proofs
         # read it.
         ("crates/opentide-schema/src/lib.rs", True),
+        # A verified crate's own proof: the retry policy and its send loop.
+        ("crates/opentide-connectors/src/retry.rs", True),
         # A crate no verified crate depends on.
         ("crates/opentide-wasm/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),
