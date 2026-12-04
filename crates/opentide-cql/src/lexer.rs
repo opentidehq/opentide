@@ -17,7 +17,7 @@ use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
 #[cfg(verus_keep_ghost)]
-use opentide_spec::lemma_ascii_char;
+use opentide_spec::{lemma_ascii_char, lemma_char_end};
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -124,196 +124,6 @@ impl Punct {
             Self::Question => K::QUESTION,
             Self::QuestionLBrace => K::QUESTION_L_BRACE,
         }
-    }
-}
-
-/// What the grammar accepts next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    /// A step or a filter starts, or one follows another: free text, a call and an assignment
-    /// are all valid.
-    Step,
-    /// After an assignment with no pipe: only a call or another assignment may follow (a filter
-    /// there would make `x := a - 1` read `x := a` and the free text `- 1`).
-    AfterAssign,
-    /// A `match` guard: a pattern, a regex, a parameter or a call.
-    Guard,
-    /// After `=`, `!=` or `like`, and in saved-query arguments: a value.
-    Value,
-    /// After `<`, `<=`, `>` or `>=`: a number, a string or a parameter.
-    Cmp,
-    /// After `<=>` of a link constraint: a field.
-    Link,
-    /// The name of a parameter in `?{name=default}`.
-    PName,
-    /// An operand of an expression; `elem` when an assignment may start too (an array element).
-    Operand { elem: bool },
-    /// An operator, a separator or a closing bracket.
-    After,
-    /// The name of a saved-query argument.
-    ArgName,
-}
-
-/// What an open bracket is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Frame {
-    /// A group of filters.
-    ParenFilter,
-    /// A group in an expression.
-    ParenExpr,
-    /// The arguments of a function call.
-    Func,
-    /// The arguments of a saved query.
-    Saved,
-    /// `case { ... }`.
-    Case,
-    /// `field match { ... }`.
-    Match,
-    /// `{ pipeline }` in an expression.
-    Subquery,
-    /// `?{name=default}`.
-    Param,
-    /// `[ ... ]`.
-    Brack,
-    /// The value of an assignment, which ends where no operator follows.
-    Rhs,
-}
-
-/// A bracket and the mode that follows its close.
-#[derive(Clone, Copy, Debug)]
-struct Open {
-    frame: Frame,
-    ret: Mode,
-}
-
-/// The last token, for the few places that look back.
-#[derive(Clone, Copy, Debug)]
-struct Prev {
-    kind: K,
-    end: usize,
-    is_match: bool,
-    saved_name: bool,
-}
-
-/// What the scanner may return where it is called.
-#[derive(Clone, Copy, Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the scanner's four valid symbols"
-)]
-struct Flags {
-    free: bool,
-    value: bool,
-    function: bool,
-    assign: bool,
-}
-
-// ---- Characters ----------------------------------------------------------------------------
-
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
-}
-
-fn is_alpha(c: char) -> bool {
-    c.is_ascii_alphabetic()
-}
-
-fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// Appendix C `FieldChar`: "other Unicode up to U+FFFF", read in UTF-16 code
-/// units as LogScale's JVM lexer reads it, so a character above U+FFFF (two
-/// surrogates, each below it) is a field character too. It is the scanner's
-/// [`is_scan_char`]: a word and the scanner must agree on where a run of
-/// field characters ends, or the scanner re-reads the whole run at each
-/// character the word refuses (quadratic, #1231).
-fn is_field_char(c: char) -> bool {
-    is_scan_char(c)
-}
-
-/// A field character as `scanner.c` reads it: any Unicode beyond Latin-1.
-fn is_scan_char(c: char) -> bool {
-    matches!(c, '#' | '%' | '&' | '.' | '@' | '^' | '~' | '\\')
-        || is_ident(c)
-        || (u32::from(c) >= 0xA1 && !matches!(u32::from(c), 0xAB | 0xAD | 0xBB))
-}
-
-/// The characters a pattern adds to the field characters (`:` is handled apart).
-fn is_pattern_only(c: char) -> bool {
-    matches!(c, '*' | '+' | '-' | '/')
-}
-
-fn char_at(s: &str, i: usize) -> Option<char> {
-    s.get(i..).and_then(|rest| rest.chars().next())
-}
-
-/// `from` advanced over the characters `keep` accepts.
-fn skip_while(s: &str, mut from: usize, keep: impl Fn(char) -> bool) -> usize {
-    while let Some(c) = char_at(s, from) {
-        if !keep(c) {
-            break;
-        }
-        from += c.len_utf8();
-    }
-    from
-}
-
-/// `(\[[0-9]*\][FIELD_CHAR]*)*` after a word or a tag: `a[0].b[]`.
-fn index_tail(s: &str, mut i: usize) -> usize {
-    while char_at(s, i) == Some('[') {
-        let j = skip_while(s, i + 1, |c| c.is_ascii_digit());
-        if char_at(s, j) != Some(']') {
-            break;
-        }
-        i = skip_while(s, j + 1, is_field_char);
-    }
-    i
-}
-
-/// The end of a `_word` at `i`: a field character but `#`, field characters, array indexes.
-fn word_end(s: &str, i: usize) -> Option<usize> {
-    let first = char_at(s, i).filter(|&c| is_field_char(c) && c != '#')?;
-    let j = skip_while(s, i + first.len_utf8(), is_field_char);
-    Some(index_tail(s, j))
-}
-
-/// The end of a `tag` at `i`: `#`, field characters, array indexes.
-fn tag_end(s: &str, i: usize) -> Option<usize> {
-    (char_at(s, i) == Some('#')).then(|| index_tail(s, skip_while(s, i + 1, is_field_char)))
-}
-
-/// The end of a `number` at `i`: `-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
-fn number_end(s: &str, i: usize) -> Option<usize> {
-    let digits = |from: usize| {
-        let end = skip_while(s, from, |c| c.is_ascii_digit());
-        (end > from).then_some(end)
-    };
-    let start = if char_at(s, i) == Some('-') { i + 1 } else { i };
-    let mut end = digits(start)?;
-    if let Some(frac) = digits(end + 1).filter(|_| char_at(s, end) == Some('.')) {
-        end = frac;
-    }
-    if matches!(char_at(s, end), Some('e' | 'E')) {
-        let sign = end + 1 + usize::from(matches!(char_at(s, end + 1), Some('+' | '-')));
-        if let Some(exp) = digits(sign) {
-            end = exp;
-        }
-    }
-    Some(end)
-}
-
-/// The end of an `_expression_pattern` at `i`: `*` or a sign, then field characters and
-/// `* + - : /`.
-fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
-    let body = |c: char| is_field_char(c) || matches!(c, '*' | '+' | '-' | ':' | '/');
-    match char_at(s, i)? {
-        '*' => Some(skip_while(s, i + 1, body)),
-        '+' | '-' => {
-            let end = skip_while(s, i + 1, body);
-            (end > i + 1).then_some(end)
-        }
-        _ => None,
     }
 }
 
@@ -1035,30 +845,615 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> (r: Option<usize>)
 
 } // verus!
 
-/// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
-fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
-    let (line, end) = comment_at(s, i, memo)?;
-    Some((
-        if line {
-            K::LINE_COMMENT
-        } else {
-            K::BLOCK_COMMENT
-        },
-        end,
-    ))
+verus! {
+
+// The driver is proved with Verus too (#2639): every position it moves to is
+// a char boundary of the source, every lexeme it emits starts where the last
+// one ended and ends after it starts, and the last ends at the source's end,
+// so the lexemes tile the source (`lex`). The scanners read bytes; a
+// multi-byte character is read through its lead byte (`lead_width`), and the
+// one character class that looks past it, the field characters' "beyond
+// Latin-1", reads the second byte of a two-byte character.
+
+// rowan's lexeme, opaque: the driver reads only the span `emit` gave it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExLexeme(Lexeme);
+
+// The kinds, as they are: the driver matches on them.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSyntaxKind(K);
+
+/// The bytes lexeme `l` covers, as `emit` made it. Trusted, with `emit`
+/// (docs/internal/proofs.md).
+pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
+
+/// Pushes a lexeme of `kind` over `start..end` of the source. Trusted: rowan's
+/// `TextRange` is outside the proof (docs/internal/proofs.md).
+#[verifier::external_body]
+fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
+    ensures
+        final(out)@.len() == old(out)@.len() + 1,
+        final(out)@.drop_last() == old(out)@,
+        lexeme_span(final(out)@.last()) == (start as int, end as int),
+{
+    out.push(Lexeme { kind: kind.raw(), range: range(start, end) });
 }
+
+/// The fixed token at `start`: logos's longest match of the punctuation, its
+/// kind and end. Trusted: logos's lexer is outside the proof; every token it
+/// matches is non-empty ASCII text, so it ends on a char boundary inside the
+/// source (docs/internal/proofs.md).
+#[verifier::external_body]
+fn punct_at(s: &str, start: usize) -> (r: Option<(K, usize)>)
+    ensures
+        r matches Some(t) ==> start < t.1 <= s.spec_bytes().len() && forall|j: int|
+            start <= j < t.1 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
+{
+    let mut punct = Punct::lexer(s.get(start..).unwrap_or(""));
+    match punct.next() {
+        Some(Ok(p)) => Some((p.kind(), start + punct.span().end)),
+        _ => None,
+    }
+}
+
+/// The lexemes tile the source `b`: in order, each non-empty, each starting
+/// where the last ended, the first at 0, each ending on a char boundary, and
+/// the last at `pos`.
+pub open spec fn tiles(spans: Seq<(int, int)>, b: Seq<u8>, pos: int) -> bool {
+    &&& spans.len() == 0 ==> pos == 0
+    &&& spans.len() > 0 ==> spans[0].0 == 0 && spans.last().1 == pos
+    &&& forall|k: int|
+        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
+            b,
+            spans[k].1,
+        )
+    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
+}
+
+/// `lexemes` tile the source `b` (`tiles`).
+pub open spec fn tiled(lexemes: Seq<Lexeme>, b: Seq<u8>) -> bool {
+    tiles(lexemes.map_values(|l: Lexeme| lexeme_span(l)), b, b.len() as int)
+}
+
+proof fn lemma_tiles_push(spans: Seq<(int, int)>, b: Seq<u8>, pos: int, end: int)
+    requires
+        tiles(spans, b, pos),
+        pos < end,
+        is_char_boundary(b, end),
+    ensures
+        tiles(spans.push((pos, end)), b, end),
+{
+    let t = spans.push((pos, end));
+    assert forall|k: int| 0 <= k < t.len() - 1 implies #[trigger] t[k].1 == t[k + 1].0 by {
+        if k == spans.len() - 1 {
+            assert(t[k] == spans.last());
+        }
+    }
+    assert forall|k: int| 0 <= k < t.len() implies #[trigger] t[k].0 < t[k].1 && is_char_boundary(
+        b,
+        t[k].1,
+    ) by {
+        if k < spans.len() {
+            assert(t[k] == spans[k]);
+        }
+    }
+}
+
+// ---- Characters ----------------------------------------------------------------------------
+
+/// The characters `skip_while` keeps: the scanners' classes.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// Whitespace.
+    Space,
+    /// ASCII digits.
+    Digit,
+    /// ASCII letters.
+    Alpha,
+    /// Field characters (`is_field_char`).
+    Field,
+    /// A parameter's name: field characters and `-`.
+    FieldDash,
+    /// A saved query's name and an expression pattern's body: field
+    /// characters, `* + - /` and `:`.
+    FieldPattern,
+}
+
+/// The length of `s` in bytes.
+#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
+fn text_len(s: &str) -> (r: usize)
+    ensures
+        r == s.spec_bytes().len(),
+{
+    s.as_bytes().len()
+}
+
+/// `c` is whitespace.
+fn is_space(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0Cu8
+}
+
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
+fn is_digit(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    b'0' <= c && c <= b'9'
+}
+
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
+fn is_alpha(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
+}
+
+fn is_ident(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    is_alpha(c) || is_digit(c) || c == b'_'
+}
+
+/// The characters a pattern adds to the field characters (`:` is handled apart).
+fn is_pattern_only(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    c == b'*' || c == b'+' || c == b'-' || c == b'/'
+}
+
+/// An ASCII field character (`is_scan_char` below U+0080).
+fn is_ascii_scan(c: u8) -> (r: bool)
+    ensures
+        r ==> c < 0x80u8,
+{
+    c == b'#' || c == b'%' || c == b'&' || c == b'.' || c == b'@' || c == b'^' || c == b'~' || c
+        == b'\\' || is_ident(c)
+}
+
+/// The width of the character at `i` when it is a field character, else 0.
+///
+/// Appendix C `FieldChar`: "other Unicode up to U+FFFF", read in UTF-16 code
+/// units as LogScale's JVM lexer reads it, so a character above U+FFFF (two
+/// surrogates, each below it) is a field character too. It is the scanner's
+/// `is_scan_char`: a word and the scanner must agree on where a run of field
+/// characters ends, or the scanner re-reads the whole run at each character
+/// the word refuses (quadratic, #1231). Beyond ASCII that is any character
+/// from U+00A1 but U+00AB, U+00AD and U+00BB: a two-byte character led by
+/// `0xC2` is U+0080 to U+00BF, its second byte the code point; every later
+/// lead byte is past U+00BF.
+fn field_width(s: &str, i: usize) -> (r: usize)
+    requires
+        i < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r > 0 ==> i + r <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            i + r,
+        ),
+        r > 0 && s.spec_bytes()[i as int] < 0x80u8 ==> r == 1,
+{
+    let bytes = s.as_bytes();
+    let lead = bytes[i];
+    proof {
+        encode_utf8_valid_utf8(s@);
+        lemma_char_end(bytes@, i as int);
+    }
+    if lead < 0x80 {
+        if is_ascii_scan(lead) {
+            proof {
+                lemma_ascii_char(bytes@, i as int);
+            }
+            1
+        } else {
+            0
+        }
+    } else {
+        let width: usize = if lead < 0xE0 {
+            2
+        } else if lead < 0xF0 {
+            3
+        } else {
+            4
+        };
+        if lead == 0xC2 {
+            let next = bytes[i + 1];
+            if next >= 0xA1 && next != 0xAB && next != 0xAD && next != 0xBB {
+                width
+            } else {
+                0
+            }
+        } else {
+            width
+        }
+    }
+}
+
+/// The width of the character at `i` when `keep` keeps it, else 0.
+fn kept(s: &str, i: usize, keep: Keep) -> (r: usize)
+    requires
+        i < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r > 0 ==> i + r <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            i + r,
+        ),
+{
+    let c = s.as_bytes()[i];
+    let ascii = match keep {
+        Keep::Space => is_space(c),
+        Keep::Digit => is_digit(c),
+        Keep::Alpha => is_alpha(c),
+        Keep::Field => false,
+        Keep::FieldDash => c == b'-',
+        Keep::FieldPattern => is_pattern_only(c) || c == b':',
+    };
+    if ascii {
+        proof {
+            encode_utf8_valid_utf8(s@);
+            lemma_ascii_char(s.spec_bytes(), i as int);
+        }
+        return 1;
+    }
+    match keep {
+        Keep::Field | Keep::FieldDash | Keep::FieldPattern => field_width(s, i),
+        _ => 0,
+    }
+}
+
+/// `from` advanced over the characters `keep` keeps.
+fn skip_while(s: &str, from: usize, keep: Keep) -> (r: usize)
+    requires
+        from <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), from as int),
+    ensures
+        from <= r <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r as int),
+{
+    let len = text_len(s);
+    let mut i = from;
+    while i < len
+        invariant
+            len == s.spec_bytes().len(),
+            from <= i <= len,
+            is_char_boundary(s.spec_bytes(), i as int),
+        decreases len - i,
+    {
+        let w = kept(s, i, keep);
+        if w == 0 {
+            break;
+        }
+        i += w;
+    }
+    i
+}
+
+/// The byte at `i`, or 0 past the end (no scanner stops at a NUL).
+fn byte_at(s: &str, i: usize) -> (r: u8)
+    ensures
+        s.spec_bytes().len() <= usize::MAX,
+        i < s.spec_bytes().len() ==> r == s.spec_bytes()[i as int],
+        i >= s.spec_bytes().len() ==> r == 0,
+{
+    let b = s.as_bytes();
+    if i < b.len() {
+        b[i]
+    } else {
+        0
+    }
+}
+
+/// An ASCII byte at `i` is a character: boundaries before and after it.
+proof fn lemma_ascii_at(s: &str, i: int)
+    requires
+        0 <= i < s.spec_bytes().len(),
+        s.spec_bytes()[i] < 0x80u8,
+    ensures
+        is_char_boundary(s.spec_bytes(), i),
+        is_char_boundary(s.spec_bytes(), i + 1),
+{
+    encode_utf8_valid_utf8(s@);
+    lemma_ascii_char(s.spec_bytes(), i);
+}
+
+/// `(\[[0-9]*\][FIELD_CHAR]*)*` after a word or a tag: `a[0].b[]`.
+fn index_tail(s: &str, from: usize) -> (r: usize)
+    requires
+        from <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), from as int),
+    ensures
+        from <= r <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r as int),
+{
+    let len = text_len(s);
+    let mut i = from;
+    while i < len && byte_at(s, i) == b'['
+        invariant
+            len == s.spec_bytes().len(),
+            from <= i <= len,
+            is_char_boundary(s.spec_bytes(), i as int),
+        decreases len - i,
+    {
+        proof {
+            lemma_ascii_at(s, i as int);
+        }
+        let j = skip_while(s, i + 1, Keep::Digit);
+        if byte_at(s, j) != b']' {
+            break;
+        }
+        proof {
+            lemma_ascii_at(s, j as int);
+        }
+        i = skip_while(s, j + 1, Keep::Field);
+    }
+    i
+}
+
+/// The end of a `_word` at `i`: a field character but `#`, field characters, array indexes.
+fn word_end(s: &str, i: usize) -> (r: Option<usize>)
+    requires
+        i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    if i >= text_len(s) || byte_at(s, i) == b'#' {
+        return None;
+    }
+    let w = field_width(s, i);
+    if w == 0 {
+        return None;
+    }
+    let j = skip_while(s, i + w, Keep::Field);
+    Some(index_tail(s, j))
+}
+
+/// The end of a `tag` at `i`: `#`, field characters, array indexes.
+fn tag_end(s: &str, i: usize) -> (r: Option<usize>)
+    requires
+        i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    if i >= text_len(s) || byte_at(s, i) != b'#' {
+        return None;
+    }
+    proof {
+        lemma_ascii_at(s, i as int);
+    }
+    Some(index_tail(s, skip_while(s, i + 1, Keep::Field)))
+}
+
+/// Digits from `from`, when there is one.
+fn digits(s: &str, from: usize) -> (r: Option<usize>)
+    requires
+        from <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), from as int),
+    ensures
+        r matches Some(e) ==> from < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let end = skip_while(s, from, Keep::Digit);
+    if end > from {
+        Some(end)
+    } else {
+        None
+    }
+}
+
+/// The end of a `number` at `i`: `-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
+fn number_end(s: &str, i: usize) -> (r: Option<usize>)
+    requires
+        i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let start = if byte_at(s, i) == b'-' {
+        proof {
+            lemma_ascii_at(s, i as int);
+        }
+        i + 1
+    } else {
+        i
+    };
+    let mut end = digits(s, start)?;
+    if byte_at(s, end) == b'.' {
+        proof {
+            lemma_ascii_at(s, end as int);
+        }
+        if let Some(frac) = digits(s, end + 1) {
+            end = frac;
+        }
+    }
+    let e = byte_at(s, end);
+    if e == b'e' || e == b'E' {
+        proof {
+            lemma_ascii_at(s, end as int);
+        }
+        let signed = byte_at(s, end + 1);
+        let sign = if signed == b'+' || signed == b'-' {
+            proof {
+                lemma_ascii_at(s, end + 1);
+            }
+            end + 2
+        } else {
+            end + 1
+        };
+        if let Some(exp) = digits(s, sign) {
+            end = exp;
+        }
+    }
+    Some(end)
+}
+
+/// The end of an `_expression_pattern` at `i`: `*` or a sign, then field characters and
+/// `* + - : /`.
+fn expr_pattern_end(s: &str, i: usize) -> (r: Option<usize>)
+    requires
+        i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let c = byte_at(s, i);
+    if c == b'*' {
+        proof {
+            lemma_ascii_at(s, i as int);
+        }
+        Some(skip_while(s, i + 1, Keep::FieldPattern))
+    } else if c == b'+' || c == b'-' {
+        proof {
+            lemma_ascii_at(s, i as int);
+        }
+        let end = skip_while(s, i + 1, Keep::FieldPattern);
+        if end > i + 1 {
+            Some(end)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether `start..end` of `s` is `word`, in ASCII case when `fold`.
+fn text_is(s: &str, start: usize, end: usize, word: &str, fold: bool) -> bool {
+    let bytes = s.as_bytes();
+    let want = word.as_bytes();
+    if end < start || end > bytes.len() || end - start != want.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < want.len()
+        invariant
+            end <= bytes@.len(),
+            end - start == want@.len(),
+            at <= want@.len(),
+        decreases want@.len() - at,
+    {
+        let got = bytes[start + at];
+        let got = if fold {
+            lower(got)
+        } else {
+            got
+        };
+        if got != want[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+
 
 // ---- The scanner ---------------------------------------------------------------------------
 
-// The characters [`scan`] has read on this thread: a test bounds the reads per
-// character of a source, so a rescan of a run cannot come back unnoticed.
-#[cfg(test)]
-thread_local! {
-    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+/// What the grammar accepts next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// A step or a filter starts, or one follows another: free text, a call and an assignment
+    /// are all valid.
+    Step,
+    /// After an assignment with no pipe: only a call or another assignment may follow (a filter
+    /// there would make `x := a - 1` read `x := a` and the free text `- 1`).
+    AfterAssign,
+    /// A `match` guard: a pattern, a regex, a parameter or a call.
+    Guard,
+    /// After `=`, `!=` or `like`, and in saved-query arguments: a value.
+    Value,
+    /// After `<`, `<=`, `>` or `>=`: a number, a string or a parameter.
+    Cmp,
+    /// After `<=>` of a link constraint: a field.
+    Link,
+    /// The name of a parameter in `?{name=default}`.
+    PName,
+    /// An operand of an expression; `elem` when an assignment may start too (an array element).
+    Operand { elem: bool },
+    /// An operator, a separator or a closing bracket.
+    After,
+    /// The name of a saved-query argument.
+    ArgName,
+}
+
+/// What an open bracket is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// A group of filters.
+    ParenFilter,
+    /// A group in an expression.
+    ParenExpr,
+    /// The arguments of a function call.
+    Func,
+    /// The arguments of a saved query.
+    Saved,
+    /// `case { ... }`.
+    Case,
+    /// `field match { ... }`.
+    Match,
+    /// `{ pipeline }` in an expression.
+    Subquery,
+    /// `?{name=default}`.
+    Param,
+    /// `[ ... ]`.
+    Brack,
+    /// The value of an assignment, which ends where no operator follows.
+    Rhs,
+}
+
+/// A bracket and the mode that follows its close.
+#[derive(Clone, Copy, Debug)]
+struct Open {
+    frame: Frame,
+    ret: Mode,
+}
+
+/// The last token, for the few places that look back.
+#[derive(Clone, Copy, Debug)]
+struct Prev {
+    kind: K,
+    end: usize,
+    is_match: bool,
+    saved_name: bool,
+}
+
+/// What the scanner may return where it is called.
+#[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "the scanner's four valid symbols")]
+struct Flags {
+    free: bool,
+    value: bool,
+    function: bool,
+    assign: bool,
 }
 
 /// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Ident1,
     Colon,
@@ -1072,86 +1467,47 @@ struct ScanRun {
     has_pattern_char: bool,
     before_assign: bool,
     length: usize,
-    /// The first three characters, lowercased (for the keyword check).
-    word: [u8; 3],
-    last: char,
-    before_last: char,
+    /// The first three characters, lowercased (for the keyword check; 0 for
+    /// one beyond ASCII, which no keyword has).
+    word: (u8, u8, u8),
+    /// The last two characters' first bytes.
+    last: u8,
+    before_last: u8,
     /// Where the scan stopped.
     i: usize,
     /// The end of the word.
     end: usize,
+    /// The characters read.
+    read: usize,
 }
 
-/// `scanner.c`: the tokens a regular expression cannot read because they depend on what
-/// follows. Returns the token (`WORD` is the field of an assignment) and its end.
-fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
-    let want_pattern = flags.free || flags.value;
-    let want_function = flags.function || flags.free;
-    let want_assign = flags.assign;
-    if !want_function && !want_pattern && !want_assign {
-        return None;
+/// `c` in ASCII lower case.
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
+fn lower(c: u8) -> u8 {
+    if b'A' <= c && c <= b'Z' {
+        c + 32
+    } else {
+        c
     }
-    let first = char_at(s, start)?;
-    if want_pattern {
-        if first == '/' || !(is_scan_char(first) || is_pattern_only(first) || first == ':') {
-            return None;
-        }
-    } else if !(is_alpha(first) || want_assign && first != '#' && is_scan_char(first)) {
-        return None;
-    }
-    let ScanRun {
-        shape,
-        has_pattern_char,
-        mut before_assign,
-        length,
-        word,
-        last,
-        before_last,
-        i,
-        end,
-    } = scan_word(s, start, first, flags);
-    if length == 0 {
-        return None;
-    }
-    // What directly follows the word, before any look past blanks below.
-    let after_word = char_at(s, i);
-    if want_assign && !has_pattern_char {
-        // `name :=`: blanks may stand between the name and `:=`.
-        if !before_assign {
-            let j = skip_while(s, i, is_space);
-            if char_at(s, j) == Some(':') {
-                before_assign = char_at(s, j + 1) == Some('=');
-            }
-        }
-        if before_assign {
-            return Some((K::ASSIGN_FIELD_TOKEN, end));
-        }
-    }
-    if want_function
-        && !before_assign
-        && matches!(shape, Shape::Ident1 | Shape::Ident2)
-        && after_word == Some('(')
-    {
-        let keyword = (length == 3 && (&word == b"and" || &word == b"not"))
-            || (length == 2 && &word[..2] == b"or");
-        if !keyword {
-            return Some((K::FUNCTION_NAME_TOKEN, end));
-        }
-    }
-    if !want_pattern {
-        return None;
-    }
-    if last == '/' && before_last == '/' {
-        return Some((K::PATTERN_ERROR, end));
-    }
-    has_pattern_char.then_some((K::PATTERN, end))
 }
 
 /// Reads the run of scan characters `scan` classifies, from `start`.
-fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
+fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
+    requires
+        start < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), start as int),
+    ensures
+        start <= r.end <= r.i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.end as int),
+        is_char_boundary(s.spec_bytes(), r.i as int),
+        r.length > 0 ==> start < r.end,
+        r.read <= r.i - start + 1,
+{
     let want_pattern = flags.free || flags.value;
     let want_assign = flags.assign;
-    let mut shape = if is_alpha(first) {
+    let b = s.as_bytes();
+    let len = b.len();
+    let mut shape = if is_alpha(b[start]) {
         Shape::Ident1
     } else {
         Shape::Other
@@ -1159,19 +1515,37 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
     let mut has_pattern_char = false;
     let mut before_assign = false;
     let mut length = 0usize;
-    let mut word = [0u8; 3];
-    let (mut last, mut before_last) = ('\0', '\0');
+    let mut word = (0u8, 0u8, 0u8);
+    let (mut last, mut before_last) = (0u8, 0u8);
     let (mut i, mut end) = (start, start);
-    while let Some(c) = char_at(s, i) {
-        #[cfg(test)]
-        SCANNED.with(|n| n.set(n.get() + 1));
-        if c == ':' {
+    let mut read = 0usize;
+    while i < len
+        invariant_except_break
+            read <= i - start,
+        invariant
+            len == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            start <= end <= i <= len,
+            is_char_boundary(s.spec_bytes(), end as int),
+            is_char_boundary(s.spec_bytes(), i as int),
+            length > 0 ==> start < end,
+            length <= i - start,
+        ensures
+            read <= i - start + 1,
+        decreases len - i,
+    {
+        let c = b[i];
+        read += 1;
+        if c == b':' {
+            proof {
+                lemma_ascii_at(s, i as int);
+            }
             i += 1;
-            if char_at(s, i) == Some('=') {
+            if byte_at(s, i) == b'=' {
                 before_assign = true;
                 break;
             }
-            shape = if shape == Shape::Ident1 {
+            shape = if matches!(shape, Shape::Ident1) {
                 Shape::Colon
             } else {
                 Shape::Other
@@ -1182,16 +1556,21 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
             // past a second colon neither can be, so reading on to the end of
             // the run would find nothing, and the word stops at this colon:
             // the run's next segment would re-read the rest (quadratic).
-            if !want_pattern && shape == Shape::Other {
+            if !want_pattern && matches!(shape, Shape::Other) {
                 break;
             }
-        } else if is_scan_char(c) || (want_pattern && is_pattern_only(c)) {
+        } else {
+            let field = field_width(s, i);
+            let pattern = want_pattern && is_pattern_only(c);
+            if field == 0 && !pattern {
+                break;
+            }
             if !is_ident(c) {
                 shape = Shape::Other;
                 if !want_pattern && !want_assign {
                     break;
                 }
-            } else if shape == Shape::Colon {
+            } else if matches!(shape, Shape::Colon) {
                 shape = if is_alpha(c) {
                     Shape::Ident2
                 } else {
@@ -1201,61 +1580,158 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
             if is_pattern_only(c) {
                 has_pattern_char = true;
             }
-            if let Some(slot) = word.get_mut(length) {
-                *slot = u8::try_from(c.to_ascii_lowercase()).unwrap_or(0);
+            let folded = if c < 0x80 {
+                lower(c)
+            } else {
+                0
+            };
+            if length == 0 {
+                word.0 = folded;
+            } else if length == 1 {
+                word.1 = folded;
+            } else if length == 2 {
+                word.2 = folded;
             }
-            i += c.len_utf8();
-        } else {
-            break;
+            if field > 0 {
+                i += field;
+            } else {
+                proof {
+                    lemma_ascii_at(s, i as int);
+                }
+                i += 1;
+            }
         }
         length += 1;
         before_last = last;
         last = c;
         end = i;
     }
-    ScanRun {
-        shape,
-        has_pattern_char,
-        before_assign,
-        length,
-        word,
-        last,
-        before_last,
-        i,
-        end,
+    ScanRun { shape, has_pattern_char, before_assign, length, word, last, before_last, i, end, read }
+}
+
+/// `scanner.c`: the tokens a regular expression cannot read because they depend on what
+/// follows. Returns the token (`WORD` is the field of an assignment), its end, and the
+/// characters the scan read.
+fn scan(s: &str, start: usize, flags: Flags) -> (r: (Option<(K, usize)>, usize))
+    requires
+        start <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), start as int),
+    ensures
+        r.0 matches Some(t) ==> start < t.1 <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            t.1 as int,
+        ),
+{
+    let want_pattern = flags.free || flags.value;
+    let want_function = flags.function || flags.free;
+    let want_assign = flags.assign;
+    if !want_function && !want_pattern && !want_assign || start >= text_len(s) {
+        return (None, 0);
+    }
+    let first = byte_at(s, start);
+    let field = field_width(s, start) > 0;
+    if want_pattern {
+        if first == b'/' || !(field || is_pattern_only(first) || first == b':') {
+            return (None, 0);
+        }
+    } else if !(is_alpha(first) || want_assign && first != b'#' && field) {
+        return (None, 0);
+    }
+    let run = scan_word(s, start, flags);
+    let read = run.read;
+    if run.length == 0 {
+        return (None, read);
+    }
+    let i = run.i;
+    let end = run.end;
+    let mut before_assign = run.before_assign;
+    // What directly follows the word, before any look past blanks below.
+    let after_word = byte_at(s, i);
+    if want_assign && !run.has_pattern_char {
+        // `name :=`: blanks may stand between the name and `:=`.
+        if !before_assign {
+            let j = skip_while(s, i, Keep::Space);
+            if byte_at(s, j) == b':' {
+                before_assign = byte_at(s, j + 1) == b'=';
+            }
+        }
+        if before_assign {
+            return (Some((K::ASSIGN_FIELD_TOKEN, end)), read);
+        }
+    }
+    if want_function && !before_assign && matches!(run.shape, Shape::Ident1 | Shape::Ident2)
+        && after_word == b'(' {
+        let (w0, w1, w2) = run.word;
+        let keyword = (run.length == 3 && (w0 == b'a' && w1 == b'n' && w2 == b'd' || w0 == b'n'
+            && w1 == b'o' && w2 == b't')) || (run.length == 2 && w0 == b'o' && w1 == b'r');
+        if !keyword {
+            return (Some((K::FUNCTION_NAME_TOKEN, end)), read);
+        }
+    }
+    if !want_pattern {
+        return (None, read);
+    }
+    if run.last == b'/' && run.before_last == b'/' {
+        return (Some((K::PATTERN_ERROR, end)), read);
+    }
+    if run.has_pattern_char {
+        (Some((K::PATTERN, end)), read)
+    } else {
+        (None, read)
     }
 }
 
+
+
 // ---- The driver ----------------------------------------------------------------------------
 
-/// Lexes `source`: every byte is in exactly one lexeme.
-pub fn lex(source: &str) -> Vec<Lexeme> {
+/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
+pub fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    lex_counting(source).0
+}
+
+/// [`lex`], and how many characters the scanner read.
+pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
+    ensures
+        tiled(r.0@, source.spec_bytes()),
+{
     let mut driver = Driver {
-        src: source,
         pos: 0,
         out: Vec::new(),
+        spans: Ghost(Seq::empty()),
         stack: Vec::new(),
         mode: Mode::Step,
-        prev: Prev {
-            kind: K::EOF,
-            end: 0,
-            is_match: false,
-            saved_name: false,
-        },
+        prev: Prev { kind: K::EOF, end: 0, is_match: false, saved_name: false },
         was_field: false,
         calls_ok: true,
         field_calls: false,
         call_ret: Mode::Step,
         memo: Memo::NONE,
+        scanned: 0,
     };
-    driver.run();
-    driver.out
+    let _ = byte_at(source, 0);
+    proof {
+        encode_utf8_valid_utf8(source@);
+        is_char_boundary_start_end_of_seq(source.spec_bytes());
+        lemma_none_ok(source.spec_bytes());
+    }
+    driver.run(source);
+    proof {
+        let spans = driver.spans@;
+        let mapped = driver.out@.map_values(|l: Lexeme| lexeme_span(l));
+        assert(mapped =~= spans);
+    }
+    (driver.out, driver.scanned)
 }
 
-struct Driver<'s> {
-    src: &'s str,
+struct Driver {
     pos: usize,
     out: Vec<Lexeme>,
+    /// The spans of `out` (ghost).
+    spans: Ghost<Seq<(int, int)>>,
     stack: Vec<Open>,
     mode: Mode,
     prev: Prev,
@@ -1269,98 +1745,158 @@ struct Driver<'s> {
     /// The mode after the call whose name was just read.
     call_ret: Mode,
     memo: Memo,
+    /// The characters the scanner read.
+    scanned: usize,
 }
 
-fn range(start: usize, end: usize) -> TextRange {
-    let offset = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
-    TextRange::new(offset(start), offset(end.max(start)))
-}
+impl Driver {
+    /// The lexemes so far tile the source up to `pos`, a char boundary.
+    spec fn wf(&self, s: &str) -> bool {
+        let b = s.spec_bytes();
+        &&& b.len() <= usize::MAX
+        &&& self.pos <= b.len()
+        &&& is_char_boundary(b, self.pos as int)
+        &&& memo_ok(self.memo, b)
+        &&& tiles(self.spans@, b, self.pos as int)
+        &&& self.out@.len() == self.spans@.len()
+        &&& forall|k: int|
+            0 <= k < self.out@.len() ==> lexeme_span(#[trigger] self.out@[k]) == self.spans@[k]
+    }
 
-impl Driver<'_> {
-    fn run(&mut self) {
-        while self.pos < self.src.len() {
-            if self.trivia() {
+    /// The lexing state is as in `old`: only the modes changed.
+    spec fn kept(&self, old: &Self) -> bool {
+        &&& self.pos == old.pos
+        &&& self.out@ == old.out@
+        &&& self.spans@ == old.spans@
+        &&& self.memo == old.memo
+    }
+
+    fn run(&mut self, s: &str)
+        requires
+            old(self).wf(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos == s.spec_bytes().len(),
+    {
+        let len = text_len(s);
+        while self.pos < len
+            invariant
+                len == s.spec_bytes().len(),
+                self.wf(s),
+            decreases len - self.pos,
+        {
+            if self.trivia(s) {
                 continue;
             }
-            if self.mode == Mode::After {
-                self.settle();
+            if matches!(self.mode, Mode::After) {
+                self.settle(s);
             }
-            self.token();
+            self.token(s);
         }
     }
 
     /// Whitespace and comments, valid everywhere.
-    fn trivia(&mut self) -> bool {
+    fn trivia(&mut self, s: &str) -> (r: bool)
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+        ensures
+            final(self).wf(s),
+            r ==> final(self).pos > old(self).pos,
+            !r ==> final(self).pos == old(self).pos,
+    {
         let start = self.pos;
-        let (kind, end) = if char_at(self.src, start).is_some_and(is_space) {
-            (K::WHITESPACE, skip_while(self.src, start, is_space))
-        } else if let Some(comment) = comment_end(self.src, start, &mut self.memo) {
-            comment
+        let (kind, end) = if is_space(byte_at(s, start)) {
+            proof {
+                lemma_ascii_at(s, start as int);
+            }
+            (K::WHITESPACE, skip_while(s, start + 1, Keep::Space))
         } else {
-            return false;
+            match comment_at(s, start, &mut self.memo) {
+                Some((true, end)) => (K::LINE_COMMENT, end),
+                Some((false, end)) => (K::BLOCK_COMMENT, end),
+                None => return false,
+            }
         };
-        self.out.push(Lexeme {
-            kind: kind.raw(),
-            range: range(start, end),
-        });
-        self.pos = end;
+        self.emit_to(s, kind, end);
         true
     }
 
-    /// Emits a token from `self.pos` to `end`.
-    fn push(&mut self, kind: K, end: usize) {
-        let text = self.src.get(self.pos..end).unwrap_or("");
-        self.prev = Prev {
-            kind,
-            end,
-            is_match: kind == K::WORD && text == "match",
-            saved_name: false,
-        };
-        self.out.push(Lexeme {
-            kind: kind.raw(),
-            range: range(self.pos, end),
-        });
+    /// Emits a lexeme from `self.pos` to `end`.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: the proof reads `s`, a build erases it")
+    )]
+    fn emit_to(&mut self, s: &str, kind: K, end: usize)
+        requires
+            old(self).wf(s),
+            old(self).pos < end <= s.spec_bytes().len(),
+            is_char_boundary(s.spec_bytes(), end as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos == end,
+            final(self).mode == old(self).mode,
+            final(self).stack@ == old(self).stack@,
+            final(self).prev == old(self).prev,
+    {
+        let ghost spans = self.spans@;
+        emit(&mut self.out, kind, self.pos, end);
+        proof {
+            lemma_tiles_push(spans, s.spec_bytes(), self.pos as int, end as int);
+            assert forall|k: int| 0 <= k < self.out@.len() implies lexeme_span(
+                #[trigger] self.out@[k],
+            ) == spans.push((self.pos as int, end as int))[k] by {
+                if k < spans.len() {
+                    assert(self.out@[k] == self.out@.drop_last()[k]);
+                }
+            }
+        }
+        self.spans = Ghost(spans.push((self.pos as int, end as int)));
         self.pos = end;
+    }
+
+    /// Emits a token from `self.pos` to `end`.
+    fn push(&mut self, s: &str, kind: K, end: usize)
+        requires
+            old(self).wf(s),
+            old(self).pos < end <= s.spec_bytes().len(),
+            is_char_boundary(s.spec_bytes(), end as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos == end,
+    {
+        let is_match = matches!(kind, K::WORD) && text_is(s, self.pos, end, "match", false);
+        self.prev = Prev { kind, end, is_match, saved_name: false };
+        self.emit_to(s, kind, end);
         self.was_field = false;
     }
 
     fn top(&self) -> Option<Frame> {
-        self.stack.last().map(|open| open.frame)
+        let n = self.stack.len();
+        if n == 0 {
+            None
+        } else {
+            Some(self.stack[n - 1].frame)
+        }
     }
 
     fn flags(&self) -> Flags {
+        let none = Flags { free: false, value: false, function: false, assign: false };
         match self.mode {
-            Mode::Step => Flags {
-                free: true,
-                function: true,
-                assign: true,
-                ..Flags::default()
-            },
-            Mode::Guard => Flags {
-                free: true,
-                function: true,
-                ..Flags::default()
-            },
-            Mode::AfterAssign => Flags {
-                function: true,
-                assign: true,
-                ..Flags::default()
-            },
-            Mode::Value | Mode::PName => Flags {
-                value: true,
-                ..Flags::default()
-            },
-            Mode::Operand { elem } => Flags {
-                function: true,
-                assign: elem,
-                ..Flags::default()
-            },
-            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => Flags::default(),
+            Mode::Step => Flags { free: true, value: false, function: true, assign: true },
+            Mode::Guard => Flags { free: true, value: false, function: true, assign: false },
+            Mode::AfterAssign => Flags { free: false, value: false, function: true, assign: true },
+            Mode::Value | Mode::PName => Flags { value: true, ..none },
+            Mode::Operand { elem } => Flags { function: true, assign: elem, ..none },
+            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => none,
         }
     }
 
     /// The mode after a value in the current mode.
-    fn after_atom(&mut self) {
+    fn after_atom(&mut self)
+        ensures
+            final(self).kept(old(self)),
+    {
         self.mode = self.after_atom_mode();
     }
 
@@ -1377,97 +1913,151 @@ impl Driver<'_> {
     }
 
     /// Whether the next token continues an expression: a binary operator.
-    fn continues(&self) -> bool {
-        let rest = self.src.get(self.pos..).unwrap_or("");
-        rest.starts_with("==")
-            || rest.starts_with("!=")
-            || rest.starts_with(['<', '>', '+', '-', '*', '/', '%'])
+    fn continues(&self, s: &str) -> bool {
+        let c = byte_at(s, self.pos);
+        let d = if self.pos < text_len(s) {
+            byte_at(s, self.pos + 1)
+        } else {
+            0
+        };
+        (c == b'=' || c == b'!') && d == b'=' || c == b'<' || c == b'>' || c == b'+' || c == b'-'
+            || c == b'*' || c == b'/' || c == b'%'
     }
 
     /// An assignment's value ends where no operator follows it.
-    fn settle(&mut self) {
-        while self.mode == Mode::After && self.top() == Some(Frame::Rhs) && !self.continues() {
-            if let Some(open) = self.stack.pop() {
-                self.mode = open.ret;
-                // An assignment is a step: a call step may follow.
-                self.calls_ok = true;
+    fn settle(&mut self, s: &str)
+        ensures
+            final(self).kept(old(self)),
+    {
+        while matches!(self.mode, Mode::After) && matches!(self.top(), Some(Frame::Rhs))
+            && !self.continues(s)
+            invariant
+                self.kept(old(self)),
+            decreases self.stack@.len(),
+        {
+            match self.stack.pop() {
+                Some(open) => {
+                    self.mode = open.ret;
+                    // An assignment is a step: a call step may follow.
+                    self.calls_ok = true;
+                },
+                None => break,
             }
         }
     }
 
-    fn token(&mut self) {
+    fn token(&mut self, s: &str)
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+        ensures
+            final(self).wf(s),
+            final(self).pos > old(self).pos,
+    {
         let start = self.pos;
         let was_field = self.was_field;
-        if let Some((kind, end)) = scan(self.src, start, self.flags()) {
+        let (scanned, read) = scan(s, start, self.flags());
+        self.scanned = self.scanned.saturating_add(read);
+        if let Some((kind, end)) = scanned {
             match kind {
                 K::FUNCTION_NAME_TOKEN => {
-                    self.call_ret =
-                        if matches!(self.mode, Mode::Step | Mode::Guard | Mode::AfterAssign) {
-                            Mode::Step
-                        } else {
-                            Mode::After
-                        };
-                    self.push(kind, end);
-                }
+                    self.call_ret = if matches!(self.mode, Mode::Step | Mode::Guard | Mode::AfterAssign) {
+                        Mode::Step
+                    } else {
+                        Mode::After
+                    };
+                    self.push(s, kind, end);
+                },
                 // The field of an assignment: `:=` follows.
                 K::ASSIGN_FIELD_TOKEN => {
-                    self.push(kind, end);
+                    self.push(s, kind, end);
                     if matches!(self.mode, Mode::Operand { .. }) {
                         self.mode = Mode::After;
                     }
-                }
+                },
                 K::PATTERN => {
-                    self.push(kind, end);
+                    self.push(s, kind, end);
                     self.after_atom();
                     self.calls_ok = false;
-                }
-                _ => self.push(kind, end),
+                },
+                _ => self.push(s, kind, end),
             }
             return;
         }
-        let Some(c) = char_at(self.src, start) else {
-            return;
-        };
-        if self.atom(c, was_field) {
+        if self.atom(s, was_field) {
             return;
         }
-        let mut punct = Punct::lexer(self.src.get(start..).unwrap_or(""));
-        match punct.next() {
-            Some(Ok(p)) => {
-                let mut kind = p.kind();
-                let mut end = start + punct.span().end;
+        match punct_at(s, start) {
+            Some((kind, end)) => {
+                proof {
+                    assert(s.spec_bytes()[end - 1] < 0x80u8);
+                    lemma_ascii_at(s, end - 1);
+                    assert(s.spec_bytes()[start as int] < 0x80u8);
+                    lemma_ascii_at(s, start as int);
+                }
                 // tree-sitter lexes what the grammar accepts there: `=~`, `<=>` and `=>` are
                 // shorter where they are not valid (`a b =~ f()` is `a`, `b = ~`, a call).
                 let stepwise = matches!(self.mode, Mode::Step | Mode::AfterAssign);
                 let call_ok = was_field && self.field_calls;
-                match kind {
-                    K::EQ_TILDE if !(stepwise && call_ok) => (kind, end) = (K::EQ, start + 1),
-                    K::LT_EQ_GT if !(self.mode == Mode::After || (stepwise && call_ok)) => {
-                        (kind, end) = (K::LT_EQ, start + 2);
-                    }
-                    K::FAT_ARROW if !stepwise => (kind, end) = (K::EQ, start + 1),
-                    K::EQ_EQ if self.mode != Mode::After => (kind, end) = (K::EQ, start + 1),
-                    _ => {}
+                let after = matches!(self.mode, Mode::After);
+                let (kind, end) = match kind {
+                    K::EQ_TILDE if !(stepwise && call_ok) => (K::EQ, start + 1),
+                    K::LT_EQ_GT if !(after || (stepwise && call_ok)) && end - start >= 2 => {
+                        proof {
+                            assert(s.spec_bytes()[start + 1] < 0x80u8);
+                            lemma_ascii_at(s, start + 1);
+                        }
+                        (K::LT_EQ, start + 2)
+                    },
+                    K::FAT_ARROW if !stepwise => (K::EQ, start + 1),
+                    K::EQ_EQ if !after => (K::EQ, start + 1),
+                    _ => (kind, end),
+                };
+                self.punct(s, kind, end);
+            },
+            None => {
+                // One character no token takes.
+                let c = byte_at(s, start);
+                let width: usize = if c < 0x80 {
+                    1
+                } else if c < 0xE0 {
+                    2
+                } else if c < 0xF0 {
+                    3
+                } else {
+                    4
+                };
+                proof {
+                    encode_utf8_valid_utf8(s@);
+                    lemma_char_end(s.spec_bytes(), start as int);
                 }
-                self.punct(kind, end);
-            }
-            _ => self.push(K::ERROR_TOKEN, start + c.len_utf8()),
+                self.push(s, K::ERROR_TOKEN, start + width);
+            },
         }
     }
 
-    /// A string, tag, number, word, regex or pattern; whether `c` started one.
-    fn atom(&mut self, c: char, was_field: bool) -> bool {
-        let (s, start) = (self.src, self.pos);
+    /// A string, tag, number, word, regex or pattern; whether one started at `self.pos`.
+    fn atom(&mut self, s: &str, was_field: bool) -> (r: bool)
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+        ensures
+            final(self).wf(s),
+            r ==> final(self).pos > old(self).pos,
+            !r ==> final(self).pos == old(self).pos,
+    {
+        let start = self.pos;
+        let c = byte_at(s, start);
         // Where an operator is due, `%` is the operator, not a field character (a word there
         // is an attribute name: `{ ... } include: [a]`).
-        if self.mode == Mode::After && c == '%' {
+        if matches!(self.mode, Mode::After) && c == b'%' {
             return false;
         }
         let step_like = matches!(self.mode, Mode::Step | Mode::Guard | Mode::Value);
         let (kind, end) = if let Some(end) = string_end(s, start, &mut self.memo) {
             (K::STRING_TOKEN, end)
-        } else if c == '/' && step_like {
-            return self.regex();
+        } else if c == b'/' && step_like {
+            return self.regex(s);
         } else if matches!(self.mode, Mode::Cmp) {
             match number_end(s, start) {
                 Some(end) => (K::NUMBER_TOKEN, end),
@@ -1475,18 +2065,19 @@ impl Driver<'_> {
             }
         } else if matches!(self.mode, Mode::Operand { .. }) {
             // The longest of number, tag, pattern, word; a tie goes to the first listed.
-            let found = [
-                (K::NUMBER_TOKEN, number_end(s, start)),
-                (K::TAG_TOKEN, tag_end(s, start)),
-                (K::PATTERN, expr_pattern_end(s, start)),
-                (K::WORD, word_end(s, start)),
-            ]
-            .into_iter()
-            .filter_map(|(kind, end)| end.map(|end| (kind, end)))
-            .fold(None::<(K, usize)>, |best, found| match best {
-                Some(best) if best.1 >= found.1 => Some(best),
-                _ => Some(found),
-            });
+            let mut found: Option<(K, usize)> = None;
+            if let Some(end) = number_end(s, start) {
+                found = Some((K::NUMBER_TOKEN, end));
+            }
+            if let Some(end) = tag_end(s, start) {
+                found = longer(found, K::TAG_TOKEN, end);
+            }
+            if let Some(end) = expr_pattern_end(s, start) {
+                found = longer(found, K::PATTERN, end);
+            }
+            if let Some(end) = word_end(s, start) {
+                found = longer(found, K::WORD, end);
+            }
             match found {
                 Some(found) => found,
                 None => return false,
@@ -1498,14 +2089,13 @@ impl Driver<'_> {
         } else {
             return false;
         };
-        let text = s.get(start..end).unwrap_or("");
         let stepwise = matches!(self.mode, Mode::Step | Mode::AfterAssign);
         let calls_ok = self.calls_ok;
-        let link = self.mode == Mode::Link;
-        self.push(kind, end);
+        let link = matches!(self.mode, Mode::Link);
+        self.push(s, kind, end);
         self.calls_ok = link;
-        if kind == K::WORD && stepwise {
-            self.word_in_step(text, was_field);
+        if matches!(kind, K::WORD) && stepwise {
+            self.word_in_step(s, start, end, was_field);
             self.field_calls = calls_ok;
         } else {
             let field = matches!(kind, K::TAG_TOKEN | K::STRING_TOKEN) && stepwise;
@@ -1517,35 +2107,60 @@ impl Driver<'_> {
     }
 
     /// A word in a step: a possible field, and `like` after one.
-    fn word_in_step(&mut self, text: &str, was_field: bool) {
-        if was_field && text == "like" {
+    fn word_in_step(&mut self, s: &str, start: usize, end: usize, was_field: bool)
+        ensures
+            final(self).kept(old(self)),
+    {
+        if was_field && text_is(s, start, end, "like", false) {
             self.mode = Mode::Value;
         } else {
-            self.was_field = !["and", "or", "not"]
-                .iter()
-                .any(|kw| text.eq_ignore_ascii_case(kw));
+            self.was_field = !(text_is(s, start, end, "and", true) || text_is(
+                s,
+                start,
+                end,
+                "or",
+                true,
+            ) || text_is(s, start, end, "not", true));
         }
     }
 
     /// `/regex/flags` where a regex may start; the slash that closes it comes from the scanner
     /// in the grammar, here it is the next character.
-    fn regex(&mut self) -> bool {
-        let s = self.src;
+    fn regex(&mut self, s: &str) -> (r: bool)
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+            s.spec_bytes()[old(self).pos as int] == 0x2Fu8,
+        ensures
+            final(self).wf(s),
+            final(self).pos > old(self).pos,
+            r,
+    {
         let open = self.pos;
-        self.push(K::SLASH, open + 1);
+        proof {
+            lemma_ascii_at(s, open as int);
+        }
+        self.push(s, K::SLASH, open + 1);
         if let Some(body) = regex_body_end(s, open + 1, &mut self.memo) {
-            self.push(K::REGEX_PATTERN_TOKEN, body);
-            if char_at(s, body) == Some('/') {
-                self.push(K::SLASH, body + 1);
+            self.push(s, K::REGEX_PATTERN_TOKEN, body);
+            if byte_at(s, body) == b'/' {
+                proof {
+                    lemma_ascii_at(s, body as int);
+                }
+                self.push(s, K::SLASH, body + 1);
                 self.after_atom();
                 // The flags are immediate and compete with what may follow: the scanner and
                 // a longer word win (`/x/ia:b`, `/x/i7`).
                 let from = body + 1;
-                let flags = skip_while(s, from, |c| c.is_ascii_alphabetic());
-                let beaten = scan(s, from, self.flags()).is_some()
-                    || word_end(s, from).is_some_and(|word| word > flags);
+                let flags = skip_while(s, from, Keep::Alpha);
+                let (scanned, read) = scan(s, from, self.flags());
+                self.scanned = self.scanned.saturating_add(read);
+                let beaten = scanned.is_some() || match word_end(s, from) {
+                    Some(word) => word > flags,
+                    None => false,
+                };
                 if flags > from && !beaten {
-                    self.push(K::REGEX_FLAGS_TOKEN, flags);
+                    self.push(s, K::REGEX_FLAGS_TOKEN, flags);
                 }
                 self.calls_ok = false;
                 return true;
@@ -1557,38 +2172,50 @@ impl Driver<'_> {
     }
 
     /// A fixed token, and what it does to the mode and the brackets.
-    fn punct(&mut self, kind: K, end: usize) {
+    fn punct(&mut self, s: &str, kind: K, end: usize)
+        requires
+            old(self).wf(s),
+            old(self).pos < end <= s.spec_bytes().len(),
+            is_char_boundary(s.spec_bytes(), end as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= end,
+    {
         let start = self.pos;
         let prev = self.prev;
-        let mode = if self.mode == Mode::AfterAssign {
+        let mode = if matches!(self.mode, Mode::AfterAssign) {
             Mode::Step
         } else {
             self.mode
         };
         let value_ret = self.after_atom_mode();
-        self.push(kind, end);
+        self.push(s, kind, end);
         match kind {
             K::L_PAREN | K::L_BRACK | K::L_BRACE | K::QUESTION_L_BRACE => {
                 self.punct_open(kind, prev, start == prev.end, mode, value_ret);
-            }
-            _ => self.punct_other(kind, mode),
+            },
+            _ => self.punct_other(s, kind, mode),
         }
     }
 
     /// An opening bracket: which frame it opens, and the mode inside and after it.
-    fn punct_open(&mut self, kind: K, prev: Prev, adjacent: bool, mode: Mode, value_ret: Mode) {
+    fn punct_open(&mut self, kind: K, prev: Prev, adjacent: bool, mode: Mode, value_ret: Mode)
+        ensures
+            final(self).kept(old(self)),
+    {
         match kind {
             K::L_PAREN => {
                 if prev.saved_name && adjacent {
                     self.open(Frame::Saved, Mode::Step, Mode::ArgName);
-                } else if prev.kind == K::FUNCTION_NAME_TOKEN && adjacent {
-                    self.open(Frame::Func, self.call_ret, Mode::Operand { elem: false });
+                } else if matches!(prev.kind, K::FUNCTION_NAME_TOKEN) && adjacent {
+                    let ret = self.call_ret;
+                    self.open(Frame::Func, ret, Mode::Operand { elem: false });
                 } else if matches!(mode, Mode::Operand { .. }) {
                     self.open(Frame::ParenExpr, Mode::After, Mode::Operand { elem: false });
                 } else {
                     self.open(Frame::ParenFilter, Mode::Step, Mode::Step);
                 }
-            }
+            },
             K::L_BRACK => {
                 let ret = match mode {
                     Mode::Step | Mode::Guard => Mode::Step,
@@ -1596,39 +2223,54 @@ impl Driver<'_> {
                     _ => Mode::After,
                 };
                 self.open(Frame::Brack, ret, Mode::Operand { elem: true });
-            }
+            },
             K::L_BRACE => match mode {
                 Mode::Operand { .. } | Mode::After => {
                     self.open(Frame::Subquery, Mode::After, Mode::Step);
-                }
-                _ if prev.is_match => self.open(Frame::Match, Mode::Step, Mode::Guard),
-                _ => self.open(Frame::Case, Mode::Step, Mode::Step),
+                },
+                _ => {
+                    if prev.is_match {
+                        self.open(Frame::Match, Mode::Step, Mode::Guard);
+                    } else {
+                        self.open(Frame::Case, Mode::Step, Mode::Step);
+                    }
+                },
             },
             _ => self.open(Frame::Param, value_ret, Mode::PName),
         }
     }
 
     /// Every other fixed token: separators, closers and operators.
-    fn punct_other(&mut self, kind: K, mode: Mode) {
+    fn punct_other(&mut self, s: &str, kind: K, mode: Mode)
+        requires
+            old(self).wf(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= old(self).pos,
+    {
         match kind {
-            K::QUESTION => self.parameter(),
-            K::DOLLAR if mode == Mode::Step => self.saved_query(),
+            K::QUESTION => self.parameter(s),
+            K::DOLLAR => {
+                if matches!(mode, Mode::Step) {
+                    self.saved_query(s);
+                }
+            },
             K::R_PAREN | K::R_BRACK | K::R_BRACE => self.close(kind),
             K::PIPE => {
                 self.pop_rhs();
                 self.mode = Mode::Step;
                 self.calls_ok = true;
-            }
+            },
             K::BANG => self.calls_ok = false,
             K::SEMI => {
                 self.pop_rhs();
                 self.calls_ok = true;
-                self.mode = if self.top() == Some(Frame::Match) {
+                self.mode = if matches!(self.top(), Some(Frame::Match)) {
                     Mode::Guard
                 } else {
                     Mode::Step
                 };
-            }
+            },
             K::COMMA => {
                 self.pop_rhs();
                 self.mode = match self.top() {
@@ -1637,23 +2279,27 @@ impl Driver<'_> {
                     Some(Frame::Saved) => Mode::ArgName,
                     _ => Mode::Step,
                 };
-            }
+            },
             K::EQ | K::NOT_EQ => {
-                self.mode = match (mode, self.top()) {
-                    (Mode::Step, _) => Mode::Value,
-                    (Mode::After, Some(Frame::Saved | Frame::Param)) if kind == K::EQ => {
-                        Mode::Value
-                    }
-                    (Mode::After, _) => Mode::Operand { elem: false },
+                let saved = matches!(self.top(), Some(Frame::Saved | Frame::Param));
+                self.mode = match mode {
+                    Mode::Step => Mode::Value,
+                    Mode::After => {
+                        if saved && matches!(kind, K::EQ) {
+                            Mode::Value
+                        } else {
+                            Mode::Operand { elem: false }
+                        }
+                    },
                     _ => mode,
                 };
-            }
+            },
             K::COLON_EQ => match mode {
                 Mode::Step => {
                     self.open(Frame::Rhs, Mode::AfterAssign, Mode::Operand { elem: false });
-                }
+                },
                 Mode::After => self.open(Frame::Rhs, Mode::After, Mode::Operand { elem: false }),
-                _ => {}
+                _ => {},
             },
             K::LT | K::LT_EQ | K::GT | K::GT_EQ => {
                 self.mode = match mode {
@@ -1661,56 +2307,59 @@ impl Driver<'_> {
                     Mode::After => Mode::Operand { elem: false },
                     _ => mode,
                 };
-            }
-            K::LT_EQ_GT if mode == Mode::Step => self.mode = Mode::Link,
-            K::EQ_EQ
-            | K::LT_EQ_GT
-            | K::PLUS
-            | K::MINUS
-            | K::STAR
-            | K::SLASH
-            | K::PERCENT
+            },
+            K::EQ_EQ | K::LT_EQ_GT | K::PLUS | K::MINUS | K::STAR | K::SLASH | K::PERCENT
             | K::COLON => {
-                if mode == Mode::After {
+                if matches!(kind, K::LT_EQ_GT) && matches!(mode, Mode::Step) {
+                    self.mode = Mode::Link;
+                } else if matches!(mode, Mode::After) {
                     self.mode = Mode::Operand { elem: false };
                 }
-            }
+            },
             K::EQ_TILDE => self.mode = Mode::Step,
             K::FAT_ARROW => {
                 self.mode = Mode::Step;
                 self.calls_ok = true;
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
-    fn open(&mut self, frame: Frame, ret: Mode, mode: Mode) {
+    fn open(&mut self, frame: Frame, ret: Mode, mode: Mode)
+        ensures
+            final(self).kept(old(self)),
+    {
         self.stack.push(Open { frame, ret });
         self.mode = mode;
         // A group of filters holds filters; a body holds steps.
         self.calls_ok = !matches!(frame, Frame::ParenFilter);
     }
 
-    fn pop_rhs(&mut self) {
-        while self.top() == Some(Frame::Rhs) {
-            self.stack.pop();
+    fn pop_rhs(&mut self)
+        ensures
+            final(self).kept(old(self)),
+    {
+        while matches!(self.top(), Some(Frame::Rhs))
+            invariant
+                self.kept(old(self)),
+            decreases self.stack@.len(),
+        {
+            if self.stack.pop().is_none() {
+                break;
+            }
         }
     }
 
-    fn close(&mut self, kind: K) {
+    fn close(&mut self, kind: K)
+        ensures
+            final(self).kept(old(self)),
+    {
         self.pop_rhs();
-        let matches = |frame: Frame| match kind {
-            K::R_PAREN => matches!(
-                frame,
-                Frame::ParenFilter | Frame::ParenExpr | Frame::Func | Frame::Saved
-            ),
-            K::R_BRACK => frame == Frame::Brack,
-            _ => matches!(
-                frame,
-                Frame::Case | Frame::Match | Frame::Subquery | Frame::Param
-            ),
+        let closes = match self.top() {
+            Some(frame) => closes(kind, frame),
+            None => false,
         };
-        if self.top().is_some_and(matches) {
+        if closes {
             if let Some(open) = self.stack.pop() {
                 self.mode = open.ret;
                 // A call, a saved query, a stats shorthand or a body is a step; a group is a
@@ -1723,45 +2372,103 @@ impl Driver<'_> {
     }
 
     /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
-    fn parameter(&mut self) {
-        let (s, start) = (self.src, self.pos);
-        let end = string_end(s, start, &mut self.memo)
-            .map(|end| (K::STRING_TOKEN, end))
-            .or_else(|| {
-                let end = skip_while(s, start, |c| is_field_char(c) || c == '-');
-                (end > start).then_some((K::PARAMETER_NAME_TOKEN, end))
-            });
-        if let Some((kind, end)) = end {
-            self.push(kind, end);
+    fn parameter(&mut self, s: &str)
+        requires
+            old(self).wf(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= old(self).pos,
+    {
+        let start = self.pos;
+        let found = match string_end(s, start, &mut self.memo) {
+            Some(end) => Some((K::STRING_TOKEN, end)),
+            None => {
+                let end = skip_while(s, start, Keep::FieldDash);
+                if end > start {
+                    Some((K::PARAMETER_NAME_TOKEN, end))
+                } else {
+                    None
+                }
+            },
+        };
+        if let Some((kind, end)) = found {
+            self.push(s, kind, end);
         }
         self.after_atom();
         self.calls_ok = false;
     }
 
     /// `$name` or `$"quoted name"`, after the `$` (`[FIELD_CHAR*+\-:/]+`); `(` follows.
-    fn saved_query(&mut self) {
-        let (s, start) = (self.src, self.pos);
+    fn saved_query(&mut self, s: &str)
+        requires
+            old(self).wf(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= old(self).pos,
+    {
+        let start = self.pos;
         let (kind, end) = match string_end(s, start, &mut self.memo) {
             Some(end) => (K::STRING_TOKEN, end),
-            None => (
-                K::SAVED_QUERY_NAME_TOKEN,
-                skip_while(s, start, |c| {
-                    is_field_char(c) || is_pattern_only(c) || c == ':'
-                }),
-            ),
+            None => (K::SAVED_QUERY_NAME_TOKEN, skip_while(s, start, Keep::FieldPattern)),
         };
         // A comment that starts here and is longer than the name wins (`$/*x ... */`): the
         // longest token does, in tree-sitter.
-        let comment = comment_end(s, start, &mut self.memo).is_some_and(|(_, c)| c > end);
+        let comment = match comment_at(s, start, &mut self.memo) {
+            Some((_, c)) => c > end,
+            None => false,
+        };
         if end > start && !comment {
-            self.push(kind, end);
+            self.push(s, kind, end);
             self.prev.saved_name = true;
         }
     }
 }
 
+/// `found`, or `kind` to `end` when it is longer.
+fn longer(found: Option<(K, usize)>, kind: K, end: usize) -> (r: Option<(K, usize)>)
+    ensures
+        r is Some,
+        r->Some_0.1 == end || (found is Some && r->Some_0.1 == found->Some_0.1),
+{
+    match found {
+        Some(best) => {
+            if best.1 >= end {
+                Some(best)
+            } else {
+                Some((kind, end))
+            }
+        },
+        None => Some((kind, end)),
+    }
+}
+
+/// Whether a closing `kind` closes `frame`.
+fn closes(kind: K, frame: Frame) -> bool {
+    match kind {
+        K::R_PAREN => matches!(frame, Frame::ParenFilter | Frame::ParenExpr | Frame::Func | Frame::Saved),
+        K::R_BRACK => matches!(frame, Frame::Brack),
+        _ => matches!(frame, Frame::Case | Frame::Match | Frame::Subquery | Frame::Param),
+    }
+}
+
+} // verus!
+
+/// `start..end` as a rowan range: rowan's sizes are `u32`, and a source past
+/// 4 GiB is clamped rather than wrapped.
+fn range(start: usize, end: usize) -> TextRange {
+    let offset = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
+    TextRange::new(offset(start), offset(end.max(start)))
+}
+
+/// The lexer as it was before its proof (#2639), over characters: what the
+/// proved driver is checked against.
+#[cfg(test)]
+#[path = "lexer_as_before.rs"]
+mod as_before;
+
 #[cfg(test)]
 mod tests {
+    use super::as_before::{char_at, comment_end, skip_while};
     use super::*;
 
     // The scans the memo guards as they were before their proof (#2639): over
@@ -1997,11 +2704,107 @@ mod tests {
         }
     }
 
+    /// The proved driver lexes as the driver before its proof: the same
+    /// lexemes, and the scanner reads as many characters.
+    #[test]
+    fn the_driver_lexes_as_before() {
+        let alphabet = [
+            "a",
+            "b1",
+            "_x",
+            ":",
+            ":=",
+            "(",
+            ")",
+            "[",
+            "]",
+            "{",
+            "}",
+            "|",
+            "=",
+            "!=",
+            "==",
+            "<",
+            "<=",
+            "<=>",
+            ">",
+            ">=",
+            "=~",
+            "=>",
+            "!",
+            "+",
+            "-",
+            "*",
+            "/",
+            "%",
+            ",",
+            ";",
+            "$",
+            "?",
+            "?{",
+            "\"x\"",
+            "\"",
+            "\\",
+            "#t",
+            "12",
+            "1.5e3",
+            "-4",
+            "/re/i",
+            "//c\n",
+            "/*c*/",
+            "/*",
+            " ",
+            "\n",
+            "\t",
+            "\u{e9}",
+            "\u{1F600}",
+            "\u{a0}",
+            "\u{ab}",
+            "\u{a1}",
+            "\u{bb}",
+            "\u{c0}",
+            "\u{800}",
+            "match",
+            "case",
+            "like",
+            "and",
+            "or",
+            "not",
+            "AND",
+            "f(",
+            "a:b(",
+            ".",
+            "@",
+            "^",
+            "~",
+            "&",
+            "'",
+            "`",
+            "[0]",
+            "x[]",
+            "a:b:c",
+            "//",
+            "e",
+            "E",
+        ];
+        let mut seed: u32 = 11;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize
+        };
+        for _ in 0..40_000 {
+            let n = next() % 24;
+            let source: String = (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
+            let (lexemes, read) = lex_counting(&source);
+            let (before, read_before) = as_before::lex_counting(&source);
+            assert_eq!(lexemes, before, "{source:?}");
+            assert_eq!(read, read_before, "{source:?}");
+        }
+    }
+
     /// Lexing `source` reads at most three characters per character.
     fn assert_bounded_reads(source: &str) {
-        SCANNED.with(|count| count.set(0));
-        let lexemes = lex(source);
-        let read = SCANNED.with(std::cell::Cell::get);
+        let (lexemes, read) = lex_counting(source);
         let chars = source.chars().count();
         let head: String = source.chars().take(12).collect();
         assert!(
