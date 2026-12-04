@@ -36,11 +36,13 @@ pub struct Lexeme {
 ///
 /// Every byte ends up in one lexeme, so `T` must not `skip` anything:
 /// whitespace and comments are tokens (trivia). An error is one character,
-/// and lexing resumes after it with a fresh lexer (as tree-sitter's lexer
-/// skips a character): logos does not backtrack, so its error span would
-/// swallow a valid prefix of what follows. A language with lexer modes
-/// (`morph`, or a sub-lexer for strings) drives logos itself and builds the
-/// lexemes the same way.
+/// and lexing resumes after it (as tree-sitter's lexer skips a character):
+/// logos does not backtrack, so its error span would swallow a valid prefix
+/// of what follows. The lexer resumes over the same source with the same
+/// `extras`, so what a language's callbacks remember (a memo of scans that
+/// failed) outlives the error (#2639). A language with lexer modes (`morph`,
+/// or a sub-lexer for strings) drives logos itself and builds the lexemes the
+/// same way.
 pub fn lex<'s, T>(
     source: &'s str,
     mut kind: impl FnMut(Result<T, T::Error>, &'s str) -> SyntaxKind,
@@ -50,38 +52,32 @@ where
     T::Extras: Default,
 {
     let mut out = Vec::new();
-    let mut base = 0;
-    'restart: while base < source.len() {
-        // `base` is 0 or an error's end, which `ceil_char_boundary` puts on a
-        // char boundary; one that is not fails here and lexes nothing more.
-        let rest = source.get(base..);
-        debug_assert!(rest.is_some(), "{base} in {} bytes", source.len());
-        let mut lexer = T::lexer(rest.unwrap_or_default());
-        while let Some(token) = lexer.next() {
-            let span = lexer.span();
-            let start = base + span.start;
-            let error = token.is_err();
-            let end = if error {
-                // One character: the next character boundary after `start`.
-                source.ceil_char_boundary(start + 1)
-            } else {
-                base + span.end
-            };
-            debug_assert!(
-                out.last()
-                    .is_none_or(|l: &Lexeme| l.range.end() == offset(start)),
-                "the lexer skipped bytes before {start}: a lossless lexer has no `skip`"
-            );
-            out.push(Lexeme {
-                kind: kind(token, source.get(start..end).unwrap_or("")),
-                range: range(start, end),
-            });
-            if error {
-                base = end;
-                continue 'restart;
-            }
+    let mut lexer = T::lexer(source);
+    while let Some(token) = lexer.next() {
+        let span = lexer.span();
+        let start = span.start;
+        let error = token.is_err();
+        let end = if error {
+            // One character: the next character boundary after `start`.
+            source.ceil_char_boundary(start + 1)
+        } else {
+            span.end
+        };
+        debug_assert!(
+            out.last()
+                .is_none_or(|l: &Lexeme| l.range.end() == offset(start)),
+            "the lexer skipped bytes before {start}: a lossless lexer has no `skip`"
+        );
+        out.push(Lexeme {
+            kind: kind(token, source.get(start..end).unwrap_or("")),
+            range: range(start, end),
+        });
+        if error && span.end != end {
+            // Resume after the character, with what the callbacks remember.
+            let extras = std::mem::take(&mut lexer.extras);
+            lexer = T::lexer_with_extras(source, extras);
+            lexer.bump(end);
         }
-        break;
     }
     out
 }

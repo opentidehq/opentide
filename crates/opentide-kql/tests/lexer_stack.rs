@@ -130,3 +130,21 @@ fn unclosed_typed_literals_are_linear() {
         Some("datetime(2024-01-01)".len())
     );
 }
+
+/// Found by review (#2639): a character no token takes (`#`) restarted logos
+/// with fresh `extras`, so the memo of unclosed typed literals was dropped at
+/// every such character, and `datetime(a #` repeated on one line read the
+/// rest of the line once per literal. The memo now outlives the restart.
+#[test]
+fn an_error_token_keeps_the_typed_literal_memo() {
+    let n = 5_000;
+    let source = "datetime(a #".repeat(4 * n);
+    let read = typed_literal_scan(source.clone());
+    assert!(
+        read <= source.len(),
+        "{read} bytes read for {} of input: a scan per literal",
+        source.len()
+    );
+    let spans = lex_on_small_stack(source.clone());
+    assert_eq!(spans.last().map(|s| s.1), Some(source.len()));
+}
