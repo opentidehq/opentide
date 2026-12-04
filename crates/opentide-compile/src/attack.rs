@@ -85,8 +85,19 @@ pub struct Read {
 /// Objects a walk reads, by position: `0` to below the count the walk is
 /// given.
 pub trait Objects {
+    /// What the object at `at` holds: a function of `at`.
+    spec fn object(&self, at: usize) -> Read;
+
     /// What the object at `at` holds and links to.
-    fn read(&self, at: usize) -> Read;
+    fn read(&self, at: usize) -> (r: Read)
+        ensures
+            r == self.object(at),
+    ;
+}
+
+/// What the objects `entered` hold, in order.
+pub open spec fn reads_of<O: Objects>(objects: &O, entered: Seq<usize>) -> Seq<Read> {
+    entered.map_values(|at: usize| objects.object(at))
 }
 
 /// Whether `read` links to the object at `at`.
@@ -319,7 +330,8 @@ proof fn lemma_names_step(read: Read, q: int, technique: Seq<char>)
 /// is first met. `Err` names the key the first object entered that lacks
 /// one is missing. Positions from `count` on are not objects.
 ///
-/// Proved (#2653): the result is `result_of` a walk from `root`: it reads
+/// Proved (#2653): the result is `result_of` a walk from `root` over what
+/// `objects` hold (`reads_of`, so no walk that reads less passes): it reads
 /// each object at most once (so at most `count` reads, whatever the links:
 /// cycles, an object linked twice), every object it enters is linked from
 /// one entered before, and every object an entered one links to is entered,
@@ -329,7 +341,7 @@ proof fn lemma_names_step(read: Read, q: int, technique: Seq<char>)
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
 pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Vec<String>, String>)
     ensures
-        exists|entered: Seq<usize>, reads: Seq<Read>| result_of(root, count, entered, reads, r),
+        exists|entered: Seq<usize>| result_of(root, count, entered, #[trigger] reads_of(objects, entered), r),
 {
     // The objects entered: a set, so a walk costs what it reads, not the
     // index's size (a `Vec<bool>` of `count` made `generate` quadratic).
@@ -344,6 +356,7 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
         invariant
             marks.well_formed(),
             walked(root, count, entered, reads),
+            reads == reads_of(objects, entered),
             forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p),
             forall|k: int| 0 <= k < reads.len() ==> (#[trigger] reads[k]).missing is None,
             forall|i: int| 0 <= i < stack@.len() ==> waits(root, reads, #[trigger] stack@[i]),
@@ -380,6 +393,7 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
             proof {
                 assert(waits(root, reads, before[before.len() - 1]));
                 lemma_enter(root, count, entered, reads, at, read);
+                assert(reads_of(objects, entered.push(at)) =~= reads.push(read));
                 entered = entered.push(at);
                 reads = reads.push(read);
                 assert forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p) by {
@@ -556,15 +570,34 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
     r
 }
 
-} // verus!
-
 /// The index's objects by position: each family's, in order, then the
-/// signals.
+/// signals. What it reads is out of Verus's reach (`Node`, `IndexMap`):
+/// trusted, docs/internal/proofs.md.
+#[verifier::external_body]
 struct Indexed<'i> {
     index: &'i Index,
     /// How many objects there are, counted once.
     count: usize,
 }
+
+/// What the index's object at `at` holds, as [`Indexed::read`] reads it:
+/// not modelled.
+uninterp spec fn indexed_object(objects: &Indexed<'_>, at: usize) -> Read;
+
+impl Objects for Indexed<'_> {
+    closed spec fn object(&self, at: usize) -> Read {
+        indexed_object(self, at)
+    }
+
+    /// Trusted: a function of `at` (it reads the index, which nothing
+    /// changes during a walk).
+    #[verifier::external_body]
+    fn read(&self, at: usize) -> (r: Read) {
+        self.read_object(at)
+    }
+}
+
+} // verus!
 
 impl<'i> Indexed<'i> {
     /// The objects of `index`.
@@ -611,8 +644,9 @@ impl<'i> Indexed<'i> {
     }
 }
 
-impl Objects for Indexed<'_> {
-    fn read(&self, at: usize) -> Read {
+impl Indexed<'_> {
+    /// What the object at `at` holds and links to ([`Objects::read`]).
+    fn read_object(&self, at: usize) -> Read {
         let Some((family, uuid, Some(body))) = self.at(at) else {
             return Read::default();
         };

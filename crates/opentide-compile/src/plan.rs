@@ -70,14 +70,9 @@ pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
     scope
 }
 
-/// The folders under `rules` as `walk_folders` lists them.
-struct Disk<'f> {
-    fs: &'f dyn FileSystem,
-    rules: &'f Path,
-}
-
-impl Folders for Disk<'_> {
-    fn list(&self, parts: &[String]) -> Option<Vec<Listed>> {
+impl Disk<'_> {
+    /// The entries of the folder at `parts` ([`Folders::list`]).
+    fn entries(&self, parts: &[String]) -> Option<Vec<Listed>> {
         let dir = parts
             .iter()
             .fold(self.rules.to_path_buf(), |path, name| path.join(name));
@@ -142,10 +137,97 @@ pub struct Listed {
     pub kind: Kind,
 }
 
+/// The folders under `rules` as `walk_folders` lists them. What it reads
+/// is the file system, out of Verus's reach: trusted,
+/// docs/internal/proofs.md.
+#[verifier::external_body]
+struct Disk<'f> {
+    fs: &'f dyn FileSystem,
+    rules: &'f Path,
+}
+
+/// What `Disk::list` lists at `path`: not modelled.
+uninterp spec fn disk_listing(disk: &Disk<'_>, path: Seq<Seq<char>>) -> Option<Seq<Listed>>;
+
+impl Folders for Disk<'_> {
+    closed spec fn listing(&self, path: Seq<Seq<char>>) -> Option<Seq<Listed>> {
+        disk_listing(self, path)
+    }
+
+    /// Trusted: a function of the path (nothing changes the folders during
+    /// a walk; a folder changed meanwhile is read as it is then).
+    #[verifier::external_body]
+    fn list(&self, parts: &[String]) -> (r: Option<Vec<Listed>>) {
+        self.entries(parts)
+    }
+}
+
 /// The folders a walk lists, by their path of names below the start.
 pub trait Folders {
-    /// The entries of the folder at `parts`; `None` when it cannot be listed.
-    fn list(&self, parts: &[String]) -> Option<Vec<Listed>>;
+    /// The entries of the folder at `path`, `None` when it cannot be
+    /// listed: a function of the path.
+    spec fn listing(&self, path: Seq<Seq<char>>) -> Option<Seq<Listed>>;
+
+    /// The entries of the folder at `parts` (`listing`); `None` when it
+    /// cannot be listed.
+    fn list(&self, parts: &[String]) -> (r: Option<Vec<Listed>>)
+        ensures
+            listed_as(r, self.listing(path(parts@))),
+    ;
+}
+
+/// Whether `r` is `listing`, its entries as a `Vec`.
+pub open spec fn listed_as(r: Option<Vec<Listed>>, listing: Option<Seq<Listed>>) -> bool {
+    match r {
+        Some(entries) => listing == Some(entries@),
+        None => listing is None,
+    }
+}
+
+/// The entries a walk reads of a listing: none when it cannot be listed.
+pub open spec fn entries_of(listing: Option<Seq<Listed>>) -> Seq<Listed> {
+    match listing {
+        Some(entries) => entries,
+        None => Seq::empty(),
+    }
+}
+
+/// What `folders` list of each of `listed`, in order (`entries_of`).
+pub open spec fn listings_of<F: Folders>(folders: &F, listed: Seq<Seq<Seq<char>>>) -> Seq<Seq<Listed>> {
+    listed.map_values(|q: Seq<Seq<char>>| entries_of(folders.listing(q)))
+}
+
+/// Whether entry `k` of `listing` is the first of its name there.
+pub open spec fn first_named(listing: Seq<Listed>, k: int) -> bool {
+    forall|j: int| 0 <= j < k ==> (#[trigger] listing[j]).name@ != listing[k].name@
+}
+
+/// Whether entry `k` of the listing of `listed[i]` is walked: as a
+/// `Folder` within `MAX_DEPTH` names, listed; as a `Yaml` file, found.
+pub open spec fn entry_walked(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+) -> bool {
+    let q = listed[i].push(listings[i][k].name@);
+    &&& (listings[i][k].kind == Kind::Folder && listed[i].len() < MAX_DEPTH) ==> listed.contains(q)
+    &&& listings[i][k].kind == Kind::Yaml ==> files.contains(q)
+}
+
+/// Whether the walk left nothing out from `lo` on: of each listed folder's
+/// entries, each one the first of its name, a `Folder` within `MAX_DEPTH`
+/// is listed and a `Yaml` file found (`entry_walked`).
+pub open spec fn complete_from(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    lo: int,
+) -> bool {
+    forall|i: int, k: int|
+        lo <= i < listed.len() && 0 <= k < listings[i].len() && first_named(listings[i], k)
+            ==> #[trigger] entry_walked(listed, listings, files, i, k)
 }
 
 /// The folders a walk listed, as paths of names, and each one's listing.
@@ -288,6 +370,73 @@ proof fn lemma_from_listing(
     }
 }
 
+/// What `a` holds, `a + b` holds; what `b` holds too.
+proof fn lemma_contains_concat<T>(a: Seq<T>, b: Seq<T>, x: T)
+    ensures
+        a.contains(x) ==> (a + b).contains(x),
+        b.contains(x) ==> (a + b).contains(x),
+{
+    if a.contains(x) {
+        let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+        assert((a + b)[i] == x);
+    }
+    if b.contains(x) {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == x;
+        assert((a + b)[a.len() + i] == x);
+    }
+}
+
+/// An entry walked stays walked when the walk goes on.
+proof fn lemma_walked_extend(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    more: Seq<Seq<Seq<char>>>,
+    more_listings: Seq<Seq<Listed>>,
+    more_files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+)
+    requires
+        listed.len() == listings.len(),
+        0 <= i < listed.len(),
+        entry_walked(listed, listings, files, i, k),
+    ensures
+        entry_walked(listed + more, listings + more_listings, files + more_files, i, k),
+{
+    assert((listed + more)[i] == listed[i]);
+    assert((listings + more_listings)[i] == listings[i]);
+    let q = listed[i].push(listings[i][k].name@);
+    lemma_contains_concat(listed, more, q);
+    lemma_contains_concat(files, more_files, q);
+}
+
+/// An entry a later part of the walk walked is walked in the whole.
+proof fn lemma_walked_shift(
+    listed: Seq<Seq<Seq<char>>>,
+    listings: Seq<Seq<Listed>>,
+    files: Seq<Seq<Seq<char>>>,
+    more: Seq<Seq<Seq<char>>>,
+    more_listings: Seq<Seq<Listed>>,
+    more_files: Seq<Seq<Seq<char>>>,
+    i: int,
+    k: int,
+)
+    requires
+        listed.len() == listings.len(),
+        more.len() == more_listings.len(),
+        0 <= i < more.len(),
+        entry_walked(more, more_listings, more_files, i, k),
+    ensures
+        entry_walked(listed + more, listings + more_listings, files + more_files, listed.len() + i, k),
+{
+    assert((listed + more)[listed.len() + i] == more[i]);
+    assert((listings + more_listings)[listed.len() + i] == more_listings[i]);
+    let q = more[i].push(more_listings[i][k].name@);
+    lemma_contains_concat(listed, more, q);
+    lemma_contains_concat(files, more_files, q);
+}
+
 /// The files under `parts` (each a list of names, appended to `found`): the
 /// `.yaml` and `.yml` files of each folder down to `MAX_DEPTH` names, links
 /// not followed.
@@ -296,7 +445,11 @@ proof fn lemma_from_listing(
 /// folder listed once and each file found once (an entry whose name an
 /// earlier entry of the same listing has is skipped), a folder entered only
 /// as a `Folder` entry of a folder listed (never a `Link`) and never deeper
-/// than `MAX_DEPTH` names; and it ends (`decreases` the depth left).
+/// than `MAX_DEPTH` names; each listing is what `folders` list there (one
+/// that cannot be listed has no entries); and nothing is left out
+/// (`complete_from`): of each listing's entries, the first of each name,
+/// every `Folder` within `MAX_DEPTH` names is listed and every `Yaml` file
+/// found. It ends (`decreases` the depth left).
 #[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
 pub fn walk_folders<F: Folders>(
     folders: &F,
@@ -315,17 +468,30 @@ pub fn walk_folders<F: Folders>(
             walked@.1,
             paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
         ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
     decreases MAX_DEPTH - old(parts)@.len(),
 {
     let ghost start = path(parts@);
     let ghost base = found@.len() as int;
     let ghost first = found@;
     let Some(entries) = folders.list(parts.as_slice()) else {
+        let ghost listed: Seq<Seq<Seq<char>>> = seq![start];
+        let ghost listings: Seq<Seq<Listed>> = seq![Seq::empty()];
         proof {
             assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<Seq<Seq<char>>>::empty());
             assert(found@.subrange(0, base) =~= found@);
+            assert(start.subrange(0, start.len() as int) =~= start);
+            assert(listed.no_duplicates());
+            assert(listings =~= listings_of(folders, listed));
         }
-        return Ghost((Seq::empty(), Seq::empty()));
+        return Ghost((listed, listings));
     };
     let ghost mut listed: Seq<Seq<Seq<char>>> = seq![start];
     let ghost mut listings: Seq<Seq<Listed>> = seq![entries@];
@@ -336,6 +502,7 @@ pub fn walk_folders<F: Folders>(
         assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<Seq<Seq<char>>>::empty());
         assert(start.subrange(0, start.len() as int) =~= start);
         assert(listed.no_duplicates());
+        assert(listings =~= listings_of(folders, listed));
     }
     while k < entries.len()
         invariant
@@ -358,6 +525,17 @@ pub fn walk_folders<F: Folders>(
             forall|i: int|
                 #![trigger found@[i]]
                 base <= i < found@.len() ==> path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]),
+            listings == listings_of(folders, listed),
+            forall|t: Seq<char>| #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t,
+            complete_from(listed, listings, paths(found@.subrange(base, found@.len() as int)), 1),
+            forall|j: int|
+                0 <= j < k && first_named(entries@, j) ==> #[trigger] entry_walked(
+                    listed,
+                    listings,
+                    paths(found@.subrange(base, found@.len() as int)),
+                    0,
+                    j,
+                ),
         decreases entries@.len() - k,
     {
         let entry = &entries[k];
@@ -378,9 +556,54 @@ pub fn walk_folders<F: Folders>(
                     base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
                     assert(old_names.contains(path(found@[i]@)[start.len() as int]));
                 }
+                assert(entries@[k as int].name@ == name);
+                assert(!first_named(entries@, k as int)) by {
+                    let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == name;
+                    assert(entries@[j].name@ == entries@[k as int].name@);
+                }
+                assert forall|t: Seq<char>|
+                    #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j == k {
+                            assert(t == name);
+                        }
+                    }
+                    if names@.contains(t) {
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                }
             };
         } else {
             names.insert(entry.name.clone());
+            proof {
+                assert(entries@[k as int].name@ == name);
+                assert(first_named(entries@, k as int)) by {
+                    assert forall|j: int| 0 <= j < k implies (#[trigger] entries@[j]).name@ != entries@[k as int].name@ by {
+                        if entries@[j].name@ == name {
+                            assert(old_names.contains(name));
+                        }
+                    }
+                }
+                assert forall|t: Seq<char>|
+                    #[trigger] names@.contains(t) <==> exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j < k {
+                            assert(old_names.contains(t));
+                        }
+                    }
+                    if names@.contains(t) && t != name {
+                        assert(old_names.contains(t));
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                    if t == name {
+                        assert(entries@[k as int].name@ == t);
+                    }
+                }
+            }
             if matches!(entry.kind, Kind::Folder) && parts.len() < MAX_DEPTH {
                 let ghost old_parts = parts@;
                 parts.push(entry.name.clone());
@@ -510,6 +733,44 @@ pub fn walk_folders<F: Folders>(
                             assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
                         }
                     }
+                    // What `folders` list, and nothing left out.
+                    assert(listings_of(folders, listed) =~= listings_of(folders, old_listed) + listings_of(folders, sub));
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        i,
+                        j,
+                    ) by {
+                        if i < old_listed.len() {
+                            assert(listings[i] == old_listings[i]);
+                            assert(entry_walked(old_listed, old_listings, old_files, i, j));
+                            lemma_walked_extend(old_listed, old_listings, old_files, sub, sub_listings, new_files, i, j);
+                        } else {
+                            let n = i - old_listed.len();
+                            assert(listings[i] == sub_listings[n]);
+                            assert(entry_walked(sub, sub_listings, new_files, n, j));
+                            lemma_walked_shift(old_listed, old_listings, old_files, sub, sub_listings, new_files, n, j);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(old_listed, old_listings, old_files, 0, j));
+                            lemma_walked_extend(old_listed, old_listings, old_files, sub, sub_listings, new_files, 0, j);
+                        } else {
+                            assert(listed[old_listed.len() as int] == sub[0]);
+                            assert(sub[0] == child_start);
+                            assert(listed.contains(child_start));
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
                 };
             } else if matches!(entry.kind, Kind::Yaml) {
                 let all = joined(parts, &entry.name);
@@ -564,6 +825,34 @@ pub fn walk_folders<F: Folders>(
                             assert(found@[i] == all);
                         }
                     }
+                    // Nothing left out: the file is found.
+                    assert(old_files + seq![q] =~= files);
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        i,
+                        j,
+                    ) by {
+                        assert(entry_walked(listed, listings, old_files, i, j));
+                        lemma_contains_concat(old_files, seq![q], listed[i].push(listings[i][j].name@));
+                    }
+                    assert forall|j: int| 0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(listed, listings, old_files, 0, j));
+                            lemma_contains_concat(old_files, seq![q], listed[0].push(listings[0][j].name@));
+                        } else {
+                            assert(files[old_files.len() as int] == q);
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
                 };
             } else {
                 proof {
@@ -577,10 +866,29 @@ pub fn walk_folders<F: Folders>(
                         base <= i < found@.len() implies path(found@[i]@).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
                         assert(old_names.contains(path(found@[i]@)[start.len() as int]));
                     }
+                    // A link, another file or a folder past `MAX_DEPTH`: none walked.
+                    assert(start.len() == parts@.len());
+                    assert(listings[0][k as int] == entries@[k as int]);
+                    assert(entry_walked(listed, listings, paths(found@.subrange(base, found@.len() as int)), 0, k as int));
                 };
             }
         }
         k += 1;
+    }
+    proof {
+        let files = paths(found@.subrange(base, found@.len() as int));
+        assert forall|i: int, j: int|
+            0 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(listings[i], j) implies #[trigger] entry_walked(
+            listed,
+            listings,
+            files,
+            i,
+            j,
+        ) by {
+            if i == 0 {
+                assert(listings[0] == entries@);
+            }
+        }
     }
     Ghost((listed, listings))
 }
