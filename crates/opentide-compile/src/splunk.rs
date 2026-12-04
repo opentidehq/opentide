@@ -6,10 +6,21 @@
 //! (it is not there yet), then updated with its settings, then with the
 //! settings Splunk takes only once the others are set (`alert.suppress`,
 //! `is_scheduled`, `actions`, `search`).
+#![cfg_attr(
+    verus_keep_ghost,
+    expect(
+        missing_docs,
+        reason = "Verus adds an undocumented accessor for each enum variant's field"
+    )
+)]
 
 use opentide_schema::objects::platform::splunk::{
-    SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
+    LookbackError, SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
+    lookback_minutes, lookback_parts, whole_count,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_schema::objects::platform::splunk::{lookback_spec, whole_count_spec};
+use vstd::prelude::*;
 
 use crate::Context;
 use crate::config::Tenant;
@@ -61,18 +72,180 @@ impl Clock {
 /// on every deploy. A UUID is read in any case, with or without hyphens or
 /// braces; text that is not one is hashed as it is.
 pub fn rule_minute_and_hour(uuid: &str) -> (u32, u32) {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0100_0000_01b3;
-    let digits: Vec<u8> = opentide_core::ids::parse(uuid).map_or_else(
-        || uuid.as_bytes().to_vec(),
-        |parsed| parsed.as_bytes().to_vec(),
-    );
-    let hash = digits.iter().fold(OFFSET, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(PRIME)
-    });
-    let minute_of_day = u32::try_from(hash % 1440).unwrap_or(0);
+    match opentide_core::ids::parse(uuid) {
+        Some(parsed) => minute_and_hour(parsed.as_bytes()),
+        None => minute_and_hour(uuid.as_bytes()),
+    }
+}
+
+verus! {
+
+/// FNV-1a's 64-bit hash of `bytes`: a left fold from the offset basis, each
+/// byte XORed in, then a wrapping multiply by the prime.
+pub open spec fn fnv1a(bytes: Seq<u8>) -> u64
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 {
+        0xcbf2_9ce4_8422_2325
+    } else {
+        (fnv1a(bytes.drop_last()) ^ (bytes.last() as u64)).wrapping_mul(0x0100_0000_01b3)
+    }
+}
+
+/// The minute and hour of the day's minute FNV-1a gives `bytes`
+/// ([`rule_minute_and_hour`]): `fnv1a % 1440` as minute and hour, so a
+/// minute under 60 and an hour under 24 for every input, without a panic.
+pub fn minute_and_hour(bytes: &[u8]) -> (r: (u32, u32))
+    ensures
+        r.0 < 60,
+        r.1 < 24,
+        r.0 == (fnv1a(bytes@) % 1440) % 60,
+        r.1 == (fnv1a(bytes@) % 1440) / 60,
+{
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            0 <= i <= bytes.len(),
+            hash == fnv1a(bytes@.take(i as int)),
+        decreases bytes.len() - i,
+    {
+        proof {
+            assert(bytes@.take(i + 1).drop_last() == bytes@.take(i as int));
+        }
+        hash = (hash ^ u64::from(bytes[i])).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    assert(bytes@.take(bytes.len() as int) == bytes@);
+    let minute_of_day = (hash % 1440) as u32;
     (minute_of_day % 60, minute_of_day / 60)
 }
+
+/// Why a frequency's count is no cron step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAStep {
+    /// Not a whole count within `i64`: a sign is refused, since `-5m` once
+    /// wrote the cron `*/-5 * * * *` (#2595).
+    NotACount,
+    /// `0`: a step of 0 (`*/0`) is no schedule.
+    Zero,
+}
+
+/// The cron step of a frequency's count (its digits, trimmed): a whole
+/// count, so the step is positive for every input.
+pub fn cron_step(count: &[u8]) -> (r: Result<i64, NotAStep>)
+    ensures
+        match r {
+            Ok(step) => step >= 1 && whole_count_spec(count@) == Some(step),
+            Err(NotAStep::NotACount) => whole_count_spec(count@) is None,
+            Err(NotAStep::Zero) => whole_count_spec(count@) == Some(0i64),
+        },
+{
+    match whole_count(count) {
+        None => Err(NotAStep::NotACount),
+        Some(0) => Err(NotAStep::Zero),
+        Some(step) => Ok(step),
+    }
+}
+
+/// Why a lookback's stretched minutes are no earliest time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotEarliest {
+    /// The offset takes the minutes past `i64`.
+    TooLong,
+    /// The offset (or a negative skew) takes the minutes below 0, which
+    /// would write `--40m@m` (#2595).
+    Negative,
+}
+
+/// The minutes of an earliest time: `stretched` moved by `offset`, never
+/// below 0 and never an overflow, so [`splunk_timerange`] writes only
+/// `-<N>m@m` with `N >= 0`.
+pub fn earliest_minutes(stretched: i64, offset: i64) -> (r: Result<i64, NotEarliest>)
+    ensures
+        match r {
+            Ok(total) => total >= 0 && total == offset + stretched,
+            Err(NotEarliest::TooLong) => offset + stretched < i64::MIN || offset + stretched
+                > i64::MAX,
+            Err(NotEarliest::Negative) => offset + stretched < 0,
+        },
+{
+    match offset.checked_add(stretched) {
+        None => Err(NotEarliest::TooLong),
+        Some(total) => if total < 0 {
+            Err(NotEarliest::Negative)
+        } else {
+            Ok(total)
+        },
+    }
+}
+
+/// Why a lookback has no earliest time ([`timerange_minutes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerangeError {
+    /// The count is not a whole count within `i64`.
+    NotACount,
+    /// The unit is not `m`, `h` or `d`.
+    NotAUnit,
+    /// The minutes, stretched or moved, are past `i64`.
+    TooLong,
+    /// The offset (or a negative skew) takes the minutes below 0: the
+    /// minutes once stretched, before the offset.
+    Negative(i64),
+}
+
+/// `minutes` stretched by `skew` (0.1 for 10 %), rounded half to even;
+/// `None` past `i64`. A skew of `0` gives the minutes as they are.
+/// Trusted (floating point is out of the proofs' reach): only that it
+/// returns; docs/internal/proofs.md.
+#[verifier::external_body]
+fn stretch_by(minutes: i64, skew: f64) -> Option<i64> {
+    stretch(minutes, skew)
+}
+
+/// The minutes of a lookback's earliest time (`splunk_timerange`): the
+/// lookback of `count` (its digits, trimmed) and `unit` as validation reads
+/// it (`lookback_minutes`), stretched by `skew` when there is one, and
+/// moved by `offset`.
+///
+/// Proved (#2654): the minutes are never below 0, and without a skew or an
+/// offset they are exactly the lookback's (`lookback_spec`): deploy writes a
+/// lookback exactly when validation accepts it, and as validation reads it.
+pub fn timerange_minutes(count: &[u8], unit: Option<char>, skew: Option<f64>, offset: i64) -> (r: Result<
+    i64,
+    TimerangeError,
+>)
+    ensures
+        r matches Ok(total) ==> total >= 0,
+        skew is None && offset == 0 ==> match r {
+            Ok(total) => lookback_spec(count@, unit) == Ok::<i64, LookbackError>(total),
+            Err(_) => lookback_spec(count@, unit) is Err,
+        },
+{
+    let minutes = match lookback_minutes(count, unit) {
+        Ok(minutes) => minutes,
+        Err(LookbackError::NotACount) => return Err(TimerangeError::NotACount),
+        Err(LookbackError::NotAUnit) => return Err(TimerangeError::NotAUnit),
+        Err(LookbackError::TooLong) => return Err(TimerangeError::TooLong),
+    };
+    assert(minutes >= 0) by {
+        assert(whole_count_spec(count@) matches Some(c) && c >= 0);
+    }
+    let stretched = match skew {
+        None => minutes,
+        Some(skew) => match stretch_by(minutes, skew) {
+            Some(stretched) => stretched,
+            None => return Err(TimerangeError::TooLong),
+        },
+    };
+    match earliest_minutes(stretched, offset) {
+        Ok(total) => Ok(total),
+        Err(NotEarliest::TooLong) => Err(TimerangeError::TooLong),
+        Err(NotEarliest::Negative) => Err(TimerangeError::Negative(stretched)),
+    }
+}
+
+} // verus!
 
 /// The frequency mode: unset is `random`, an
 /// unknown value `current`.
@@ -82,17 +255,6 @@ fn timerange_mode(value: Option<&Json>) -> &str {
         Some(Json::Str(mode)) if matches!(mode.as_str(), "random" | "current" | "custom") => mode,
         Some(_) => "current",
     }
-}
-
-/// A whole count of a frequency or a lookback: digits alone, surrounding
-/// spaces allowed. A sign is refused: `-5m` once wrote the earliest time
-/// `--5m@m` and the cron `*/-5 * * * *` (#2595).
-fn count(text: &str) -> Option<i64> {
-    let text = text.trim();
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
 }
 
 /// A whole number that may be negative (`schedule_offset`), surrounding
@@ -137,17 +299,19 @@ fn timeframe(
 ) -> Result<String, CompileError> {
     let mut chars = frequency.chars();
     let unit = chars.next_back();
-    let count = count(chars.as_str()).ok_or_else(|| {
-        invalid(&format!(
-            "frequency {frequency:?} must be a whole number followed by m, h or d"
-        ))
-    })?;
-    // A cron step of 0 (`*/0`) is no schedule.
-    if count == 0 {
-        return Err(invalid(&format!(
-            "frequency {frequency:?} must be at least 1 followed by m, h or d"
-        )));
-    }
+    let count = match cron_step(chars.as_str().trim().as_bytes()) {
+        Ok(step) => step,
+        Err(NotAStep::NotACount) => {
+            return Err(invalid(&format!(
+                "frequency {frequency:?} must be a whole number followed by m, h or d"
+            )));
+        }
+        Err(NotAStep::Zero) => {
+            return Err(invalid(&format!(
+                "frequency {frequency:?} must be at least 1 followed by m, h or d"
+            )));
+        }
+    };
     let (minute, hour) = match (mode, random, now) {
         ("random", None, _) | ("current", _, None) => {
             (deploy::send_time("minute"), deploy::send_time("hour"))
@@ -181,32 +345,46 @@ fn timeframe(
 }
 
 /// The earliest time of a lookback (`splunk_timerange`): `-<minutes>m@m`,
-/// the minutes stretched by `skew` (0.1 for 10 %) and moved by `offset`,
-/// rounded half to even.
-pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, CompileError> {
-    let mut chars = time.chars();
-    let unit = chars.next_back();
-    let count = count(chars.as_str()).ok_or_else(|| {
-        invalid(&format!(
-            "lookback {time:?} must be a whole number followed by m, h or d"
-        ))
-    })?;
+/// the minutes stretched by `skew` (0.1 for 10 %; `None` for no skew) and
+/// moved by `offset`, rounded half to even. The minutes are
+/// [`timerange_minutes`]' (proved, #2654): never below 0, and without a
+/// skew or an offset exactly the lookback validation accepts.
+pub fn splunk_timerange(
+    time: &str,
+    skew: Option<f64>,
+    offset: i64,
+) -> Result<String, CompileError> {
     let too_long = || {
         invalid(&format!(
             "lookback {time:?} is too long to express in minutes"
         ))
     };
-    let minutes = match unit {
-        Some('h') => count.checked_mul(60),
-        Some('d') => count.checked_mul(1440),
-        Some('m') => Some(count),
-        _ => {
-            return Err(invalid(
-                "Time unit not supported by the Splunk earliest-time converter (expects m, h or d)",
-            ));
-        }
+    let (count, unit) = lookback_parts(time);
+    match timerange_minutes(count.as_bytes(), unit, skew, offset) {
+        Ok(total) => Ok(format!("-{total}m@m")),
+        Err(TimerangeError::NotACount) => Err(invalid(&format!(
+            "lookback {time:?} must be a whole number followed by m, h or d"
+        ))),
+        Err(TimerangeError::NotAUnit) => Err(invalid(
+            "Time unit not supported by the Splunk earliest-time converter (expects m, h or d)",
+        )),
+        Err(TimerangeError::TooLong) => Err(too_long()),
+        Err(TimerangeError::Negative(stretched)) => Err(invalid(&format!(
+            "lookback {time:?} is {} minutes once allow_skew and schedule_offset apply: the \
+             earliest time cannot be after the search runs",
+            i128::from(offset) + i128::from(stretched)
+        ))),
     }
-    .ok_or_else(too_long)?;
+}
+
+/// `minutes` stretched by `skew` (0.1 for 10 %), rounded half to even;
+/// `None` past `i64`. Without a skew (`0`), the minutes as they are: a
+/// lookback validation accepts is written exactly, `i64::MAX` minutes
+/// included, where the float step rounds a count past 2^53.
+fn stretch(minutes: i64, skew: f64) -> Option<i64> {
+    if skew == 0.0 {
+        return Some(minutes);
+    }
     #[expect(
         clippy::cast_precision_loss,
         reason = "a lookback past 2^53 minutes (17 billion years) may round; it cannot wrap"
@@ -219,24 +397,11 @@ pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, Co
     )]
     let in_range =
         stretched.is_finite() && stretched >= i64::MIN as f64 && stretched < i64::MAX as f64;
-    if !in_range {
-        return Err(too_long());
-    }
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "checked above: a whole number inside i64's range"
+        reason = "checked: a whole number inside i64's range"
     )]
-    let stretched = stretched as i64;
-    let total = offset.checked_add(stretched).ok_or_else(too_long)?;
-    // A negative `schedule_offset` or `allow_skew` can take the minutes
-    // below 0, which would write `--40m@m` (#2595).
-    if total < 0 {
-        return Err(invalid(&format!(
-            "lookback {time:?} is {total} minutes once allow_skew and schedule_offset apply: \
-             the earliest time cannot be after the search runs"
-        )));
-    }
-    Ok(format!("-{total}m@m"))
+    in_range.then_some(stretched as i64)
 }
 
 /// The tenant's settings.
@@ -244,7 +409,8 @@ struct Settings {
     actions: Vec<String>,
     default_actions: Vec<String>,
     mode: String,
-    skew: f64,
+    /// `allow_skew`; `None` when unset or `0`.
+    skew: Option<f64>,
     offset: i64,
     enterprise_security: bool,
 }
@@ -263,6 +429,8 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
             })?,
         None => 0.0,
     };
+    // No skew and a skew of 0 are the same: the minutes as they are.
+    let skew = (skew != 0.0).then_some(skew);
     let offset = match deploy::setup(tenant, "schedule_offset") {
         None => 0,
         Some(Json::Int(offset)) => *offset,
@@ -1014,12 +1182,12 @@ mod tests {
 
     #[test]
     fn lookbacks_stretch_and_round_half_to_even() {
-        assert_eq!(splunk_timerange("1h", 0.1, 2).unwrap(), "-68m@m");
-        assert_eq!(splunk_timerange("1d", 0.0, 0).unwrap(), "-1440m@m");
+        assert_eq!(splunk_timerange("1h", Some(0.1), 2).unwrap(), "-68m@m");
+        assert_eq!(splunk_timerange("1d", None, 0).unwrap(), "-1440m@m");
         // 5 * 1.5 = 7.5 rounds to 8, 3 * 1.5 = 4.5 to 4.
-        assert_eq!(splunk_timerange("5m", 0.5, 0).unwrap(), "-8m@m");
-        assert_eq!(splunk_timerange("3m", 0.5, 0).unwrap(), "-4m@m");
-        assert!(splunk_timerange("3s", 0.0, 0).is_err());
+        assert_eq!(splunk_timerange("5m", Some(0.5), 0).unwrap(), "-8m@m");
+        assert_eq!(splunk_timerange("3m", Some(0.5), 0).unwrap(), "-4m@m");
+        assert!(splunk_timerange("3s", None, 0).is_err());
     }
 
     /// A lookback whose minutes do not fit is an error naming the field,
@@ -1036,7 +1204,7 @@ mod tests {
         };
         for time in ["9999999999999999d", "9223372036854775807h"] {
             assert_eq!(
-                reason(splunk_timerange(time, 0.0, 0).unwrap_err()),
+                reason(splunk_timerange(time, None, 0).unwrap_err()),
                 too_long(time)
             );
         }
@@ -1044,19 +1212,66 @@ mod tests {
         let max = i64::MAX.to_string();
         let minutes = format!("{max}m");
         assert_eq!(
-            reason(splunk_timerange(&minutes, 1.0, 0).unwrap_err()),
+            reason(splunk_timerange(&minutes, Some(1.0), 0).unwrap_err()),
             too_long(&minutes)
         );
         let near = format!("{}m", 1_i64 << 53);
         assert_eq!(
-            reason(splunk_timerange(&near, 0.0, i64::MAX).unwrap_err()),
+            reason(splunk_timerange(&near, None, i64::MAX).unwrap_err()),
             too_long(&near)
         );
         // A long lookback that fits still compiles.
         assert_eq!(
-            splunk_timerange("1000000000d", 0.0, 0).unwrap(),
+            splunk_timerange("1000000000d", None, 0).unwrap(),
             "-1440000000000m@m"
         );
+    }
+
+    /// #2654: without a skew, a lookback is written in exactly its minutes,
+    /// where the float step once rounded a count past 2^53 and refused
+    /// `i64::MAX` minutes, which validation accepts; and validation accepts
+    /// exactly the lookbacks deploy writes for a tenant without a skew or an
+    /// offset, and the empty one it leaves out.
+    #[test]
+    fn validation_and_deploy_accept_the_same_lookbacks() {
+        assert_eq!(
+            splunk_timerange("9223372036854775807m", None, 0).unwrap(),
+            "-9223372036854775807m@m"
+        );
+        assert_eq!(
+            splunk_timerange("9007199254740993m", None, 0).unwrap(),
+            "-9007199254740993m@m"
+        );
+        for text in [
+            "",
+            "90m",
+            " 5m",
+            "5 m",
+            "007h",
+            "0d",
+            "9223372036854775807m",
+            "9223372036854775808m",
+            "153722867280912930h",
+            "153722867280912931h",
+            "6405119470038038d",
+            "6405119470038039d",
+            "99999999999999999999999d",
+            "-5m",
+            "+5m",
+            "1w",
+            "hourly",
+            "1é",
+            "😀",
+            "m",
+            "5m ",
+            "1.5h",
+            "٣m",
+        ] {
+            let validated =
+                opentide_schema::objects::platform::splunk::check_lookback(text).is_ok();
+            let deployed = text.is_empty() || splunk_timerange(text, None, 0).is_ok();
+            assert_eq!(validated, deployed, "{text:?}");
+        }
     }
 
     /// #2595: a signed count is refused, not written as `--5m@m` or
@@ -1067,7 +1282,7 @@ mod tests {
         let reason = |error: CompileError| error.reason;
         for time in ["-5m", "+5m", " -1h", "-0d"] {
             assert_eq!(
-                reason(splunk_timerange(time, 0.0, 0).unwrap_err()),
+                reason(splunk_timerange(time, None, 0).unwrap_err()),
                 format!(
                     "Splunk cannot compile this rule: lookback {time:?} must be a whole number \
                      followed by m, h or d"
@@ -1089,15 +1304,15 @@ mod tests {
              m, h or d"
         );
         assert_eq!(
-            reason(splunk_timerange("1h", 0.0, -100).unwrap_err()),
+            reason(splunk_timerange("1h", None, -100).unwrap_err()),
             "Splunk cannot compile this rule: lookback \"1h\" is -40 minutes once allow_skew \
              and schedule_offset apply: the earliest time cannot be after the search runs"
         );
-        assert!(splunk_timerange("10m", -2.0, 0).is_err());
+        assert!(splunk_timerange("10m", Some(-2.0), 0).is_err());
         // An offset that leaves the minutes at 0 or more still applies.
-        assert_eq!(splunk_timerange("1h", 0.0, -60).unwrap(), "-0m@m");
-        assert_eq!(splunk_timerange("1h", 0.0, -20).unwrap(), "-40m@m");
-        assert_eq!(splunk_timerange(" 05m", 0.0, 0).unwrap(), "-5m@m");
+        assert_eq!(splunk_timerange("1h", None, -60).unwrap(), "-0m@m");
+        assert_eq!(splunk_timerange("1h", None, -20).unwrap(), "-40m@m");
+        assert_eq!(splunk_timerange(" 05m", None, 0).unwrap(), "-5m@m");
         // The offset itself may be negative.
         let read = settings(&es_tenant(r#""schedule_offset":" -2 ""#)).unwrap();
         assert_eq!(read.offset, -2);
@@ -1114,7 +1329,7 @@ mod tests {
              by m, h or d"
         );
         assert_eq!(
-            reason(splunk_timerange("1.5h", 0.0, 0).unwrap_err()),
+            reason(splunk_timerange("1.5h", None, 0).unwrap_err()),
             "Splunk cannot compile this rule: lookback \"1.5h\" must be a whole number \
              followed by m, h or d"
         );
@@ -1133,8 +1348,14 @@ mod tests {
              \"lots\""
         );
         let read = settings(&tenant(r#""allow_skew":"10%","schedule_offset":" 2 ""#)).unwrap();
-        assert!((read.skew - 0.1).abs() < 1e-9);
+        assert!(read.skew.is_some_and(|skew| (skew - 0.1).abs() < 1e-9));
         assert_eq!(read.offset, 2);
+        // No skew and a skew of 0 are the same: none.
+        assert_eq!(
+            settings(&tenant(r#""allow_skew":"0%""#)).unwrap().skew,
+            None
+        );
+        assert_eq!(settings(&tenant("")).unwrap().skew, None);
     }
 
     #[test]

@@ -22,9 +22,10 @@ serde.workspace = true
 regex-syntax.workspace = true
 logos.workspace = true
 rowan.workspace = true
+# The Verus proofs' shared ghost specifications: erased from a normal build.
+opentide-spec.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
-opentide-spec.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
