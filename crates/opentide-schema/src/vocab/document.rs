@@ -214,7 +214,7 @@ impl Entry {
     /// Whether the entry belongs to a vocabulary pinned at `pin`: added at or
     /// before it, and not removed at or before it.
     pub fn active_at(&self, pin: Version) -> bool {
-        self.version <= pin && self.removed.is_none_or(|removed| removed > pin)
+        pin.admits(self.version, self.removed)
     }
 }
 

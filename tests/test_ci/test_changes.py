@@ -460,8 +460,6 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        # The schema is below opentide-connectors, a verified crate: its
-        # proofs run too (`verify`).
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
         ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
@@ -469,10 +467,11 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         # crate a release publishes from them.
         ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
-        # Not their inputs: another crate, another xtask command.
+        # Not their inputs: another crate (one no proof covers), another xtask
+        # command.
         ("crates/opentide-kuery/src/lib.rs", set()),
-        # A crate below a verified one (opentide-connectors, through
-        # opentide-schema): the proofs, none of `build`'s checks.
+        # A verified crate, below opentide-connectors (verified) too: the
+        # proofs, none of `build`'s checks.
         ("crates/opentide-kql/src/lib.rs", {"verify"}),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
@@ -530,18 +529,15 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/lib.rs", True),
         ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
-        # A crate above a verified one (opentide-parse) and below none: its
-        # proofs cannot change.
-        ("crates/opentide-kuery/src/lib.rs", False),
-        # A crate below a verified one (opentide-connectors, through
-        # opentide-schema), though above another (opentide-parse): the
-        # proofs above it read it.
-        ("crates/opentide-kql/src/parse.rs", True),
-        # A crate below a verified one (opentide-connectors): its proofs
-        # read it.
+        # A verified crate above opentide-parse: its own proofs run.
+        ("crates/opentide-kql/src/check.rs", True),
+        # An unverified crate above a verified one: its proofs cannot change.
+        ("crates/opentide-kuery/src/parse.rs", False),
+        # A verified crate below another (opentide-connectors): both run.
         ("crates/opentide-schema/src/lib.rs", True),
-        # A verified crate's own proof: the retry policy and its send loop.
+        # A verified crate's own proofs: the retry policy and its send loops.
         ("crates/opentide-connectors/src/retry.rs", True),
+        ("crates/opentide-connectors/src/lib.rs", True),
         # A crate no verified crate depends on.
         ("crates/opentide-wasm/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),

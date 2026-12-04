@@ -12,6 +12,16 @@
 //! An object holds a key once: a key inserted again keeps its first position
 //! and takes the new value, which is also what parsing a document with a
 //! repeated key gives.
+//!
+//! A number keeps its class, proved with Verus (#2624, `docs/internal/proofs.md`):
+//! every constructor from a Rust integer or a parsed number holds a whole
+//! number in its narrowest variant (`Json::UInt` only above `i64::MAX`);
+//! [`Json::as_i64`] and [`Json::as_u64`] are `Some` exactly when the value is a
+//! whole number that fits; and a typed read visits a whole number from 0 as
+//! `u64`, a negative one as `i64`, any other number as `f64`, and NaN and the
+//! infinities as `null`. The key rule is proved too, over `IndexMap`'s
+//! documented `insert` (a trusted adapter): every object built here holds each
+//! key once, in the order it was first inserted, with the value given last.
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
@@ -21,31 +31,15 @@ use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Une
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::PrettyFormatter;
 
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
+
 use crate::tree::{Node, Value as NodeValue};
 
 mod de;
 
-/// An object: its members in insertion order.
-///
-/// An [`IndexMap`] behind a pointer. A [`Json`] is as large as its largest
-/// variant, and an `IndexMap` held inline is 72 bytes: every number, string and
-/// `null` of a document would take that, 2.5 times the 32 bytes the other
-/// variants need (`info catalog`'s peak memory grew by 10 MiB with it). The map's
-/// own methods are the object's, through `Deref`.
-#[derive(Clone, Default, PartialEq)]
-pub struct Object(Box<IndexMap<String, Json>>);
-
 impl Object {
-    /// An empty object.
-    pub fn new() -> Object {
-        Object::default()
-    }
-
-    /// An empty object with room for `capacity` members.
-    pub fn with_capacity(capacity: usize) -> Object {
-        Object(Box::new(IndexMap::with_capacity(capacity)))
-    }
-
     /// The members as the map that holds them.
     pub fn into_map(self) -> IndexMap<String, Json> {
         *self.0
@@ -85,8 +79,15 @@ impl<const N: usize> From<[(String, Json); N]> for Object {
 }
 
 impl FromIterator<(String, Json)> for Object {
+    /// The members inserted in order (`Members`), as `IndexMap`'s own
+    /// `FromIterator` does: room for the iterator's lower bound, then each.
     fn from_iter<I: IntoIterator<Item = (String, Json)>>(members: I) -> Object {
-        Object(Box::new(members.into_iter().collect()))
+        let members = members.into_iter();
+        let mut object = Members::with_capacity(members.size_hint().0);
+        for (key, value) in members {
+            object.push(key, value);
+        }
+        object.finish()
     }
 }
 
@@ -123,7 +124,26 @@ impl<'a> IntoIterator for &'a mut Object {
     }
 }
 
+verus! {
+
+/// An object: its members in insertion order.
+///
+/// An [`IndexMap`] behind a pointer. A [`Json`] is as large as its largest
+/// variant, and an `IndexMap` held inline is 72 bytes: every number, string and
+/// `null` of a document would take that, 2.5 times the 32 bytes the other
+/// variants need (`info catalog`'s peak memory grew by 10 MiB with it). The map's
+/// own methods are the object's, through `Deref`.
+///
+/// To the proofs its view is its members in order; the few `IndexMap`
+/// operations the proofs read are trusted adapters below that state
+/// `IndexMap`'s documented behaviour over that view (docs/internal/proofs.md).
+#[verifier::external_body]
+#[verifier::external_derive]
+#[derive(Clone, Default, PartialEq)]
+pub struct Object(Box<IndexMap<String, Json>>);
+
 /// A JSON value.
+#[verifier::external_derive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Json {
     /// `null`.
@@ -145,6 +165,657 @@ pub enum Json {
     /// An object, its members in insertion order.
     Object(Object),
 }
+
+/// The whole number a value holds: an [`Json::Int`]'s or a [`Json::UInt`]'s.
+pub open spec fn whole(json: Json) -> Option<int> {
+    match json {
+        Json::Int(value) => Some(value as int),
+        Json::UInt(value) => Some(value as int),
+        _ => None,
+    }
+}
+
+/// A whole number in its narrowest variant: [`Json::UInt`] only above
+/// `i64::MAX`. Every constructor of a number from a Rust integer or a parsed
+/// number gives this form, so one number is one value.
+pub open spec fn narrowest(json: Json) -> bool {
+    json matches Json::UInt(value) ==> value > i64::MAX
+}
+
+/// How a number is read ([`de`]'s `deserialize_any`): the `visit_*` serde_json's
+/// parser calls for the number its text writes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Number {
+    /// A whole number from 0: `visit_u64`.
+    Unsigned(u64),
+    /// A negative whole number: `visit_i64`.
+    Signed(i64),
+    /// Any other number: `visit_f64`.
+    Float(f64),
+    /// NaN, an infinity, or not a number: written `null`, read `visit_unit`.
+    Null,
+}
+
+/// Whether `value` is neither NaN nor an infinity. Trusted
+/// (docs/internal/proofs.md): `vstd` specifies `f64::is_finite` only as a spec
+/// function, and `forbid(unsafe_code)` keeps it from an
+/// `assume_specification`.
+#[verifier::external_body]
+fn finite(value: f64) -> (r: bool)
+    ensures
+        r == value.is_finite_spec(),
+{
+    value.is_finite()
+}
+
+impl Json {
+    /// A whole number that fits `i64`, whichever variant holds it.
+    ///
+    /// Proved: `Some` exactly when the value is a whole number that fits, and
+    /// then that number.
+    pub fn as_i64(&self) -> (r: Option<i64>)
+        ensures
+            r is Some == (whole(*self) matches Some(n) && i64::MIN <= n <= i64::MAX),
+            r matches Some(value) ==> whole(*self) == Some(value as int),
+    {
+        match self {
+            Json::Int(value) => Some(*value),
+            Json::UInt(value) => i64::try_from(*value).ok(),
+            _ => None,
+        }
+    }
+
+    /// A whole number that is not negative.
+    ///
+    /// Proved: `Some` exactly when the value is a whole number that fits `u64`,
+    /// and then that number.
+    pub fn as_u64(&self) -> (r: Option<u64>)
+        ensures
+            r is Some == (whole(*self) matches Some(n) && 0 <= n <= u64::MAX),
+            r matches Some(value) ==> whole(*self) == Some(value as int),
+    {
+        match self {
+            Json::Int(value) => u64::try_from(*value).ok(),
+            Json::UInt(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// `value`, in its narrowest variant ([`From<u64>`]).
+    pub(crate) fn from_u64(value: u64) -> (r: Json)
+        ensures
+            whole(r) == Some(value as int),
+            narrowest(r),
+    {
+        match i64::try_from(value) {
+            Ok(value) => Json::Int(value),
+            Err(_) => Json::UInt(value),
+        }
+    }
+
+    /// `value`, a `usize` (at most 64 bits on every target Rust supports), in
+    /// its narrowest variant ([`From<usize>`]).
+    pub(crate) fn from_usize(value: usize) -> (r: Json)
+        ensures
+            whole(r) == Some(value as int),
+            narrowest(r),
+    {
+        match u64::try_from(value) {
+            Ok(value) => Json::from_u64(value),
+            // Unreachable: a `usize` fits a `u64` on every target.
+            Err(_) => Json::from_u64(u64::MAX),
+        }
+    }
+
+    /// A parsed whole number as serde_json's [`serde_json::Number`] answers for
+    /// it: its `i64`, else its `u64`; `None` for a number that is neither (an
+    /// `f64`).
+    pub(crate) fn from_whole(signed: Option<i64>, unsigned: Option<u64>) -> (r: Option<Json>)
+        ensures
+            r is Some == (signed is Some || unsigned is Some),
+            r matches Some(json) ==> narrowest(json),
+            signed matches Some(value) ==> r == Some(Json::Int(value)),
+            signed is None ==> (unsigned matches Some(value) ==> whole(r->Some_0) == Some(
+                value as int,
+            )),
+    {
+        match (signed, unsigned) {
+            (Some(value), _) => Some(Json::Int(value)),
+            (None, Some(value)) => Some(Json::from_u64(value)),
+            (None, None) => None,
+        }
+    }
+
+    /// How the value is read when it is a number ([`Number`]); [`Number::Null`]
+    /// for any other value.
+    ///
+    /// Proved: a whole number from 0 is `Unsigned`, a negative one `Signed`,
+    /// whichever variant holds it; a finite float is `Float`; NaN and the
+    /// infinities are `Null`.
+    pub(crate) fn number(&self) -> (r: Number)
+        ensures
+            whole(*self) matches Some(n) ==> r == (if n >= 0 {
+                Number::Unsigned(n as u64)
+            } else {
+                Number::Signed(n as i64)
+            }),
+            *self matches Json::Float(value) ==> r == (if value.is_finite_spec() {
+                Number::Float(value)
+            } else {
+                Number::Null
+            }),
+            whole(*self) is None && !(*self is Float) ==> r == Number::Null,
+    {
+        match self {
+            Json::Int(value) => match u64::try_from(*value) {
+                Ok(value) => Number::Unsigned(value),
+                Err(_) => Number::Signed(*value),
+            },
+            Json::UInt(value) => Number::Unsigned(*value),
+            Json::Float(value) => if finite(*value) {
+                Number::Float(*value)
+            } else {
+                Number::Null
+            },
+            _ => Number::Null,
+        }
+    }
+}
+
+
+/// Each key at most once.
+pub open spec fn unique_keys(members: Seq<(String, Json)>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < members.len() ==> #[trigger] members[i].0@ != #[trigger] members[j].0@
+}
+
+/// The keys of `members`, in order.
+pub open spec fn keys_of(members: Seq<(String, Json)>) -> Seq<Seq<char>> {
+    Seq::new(members.len(), |i: int| members[i].0@)
+}
+
+/// Where `key` is in `members`: the last member with that key (the only one
+/// when the keys are [`unique_keys`]).
+pub open spec fn index_of(members: Seq<(String, Json)>, key: Seq<char>) -> Option<int>
+    decreases members.len(),
+{
+    if members.len() == 0 {
+        None
+    } else if members.last().0@ == key {
+        Some(members.len() - 1)
+    } else {
+        index_of(members.drop_last(), key)
+    }
+}
+
+/// `IndexMap::insert`: a key already there takes the new value in its place,
+/// keeping its first position; a new key is appended.
+pub open spec fn insert_member(members: Seq<(String, Json)>, key: String, value: Json) -> Seq<
+    (String, Json),
+> {
+    match index_of(members, key@) {
+        Some(i) => members.update(i, (members[i].0, value)),
+        None => members.push((key, value)),
+    }
+}
+
+/// The members of an object built by inserting `entries` in order, from empty.
+pub open spec fn inserted(entries: Seq<(String, Json)>) -> Seq<(String, Json)>
+    decreases entries.len(),
+{
+    if entries.len() == 0 {
+        Seq::empty()
+    } else {
+        insert_member(inserted(entries.drop_last()), entries.last().0, entries.last().1)
+    }
+}
+
+/// The keys of `entries` in the order each first appears.
+pub open spec fn first_keys(entries: Seq<(String, Json)>) -> Seq<Seq<char>>
+    decreases entries.len(),
+{
+    if entries.len() == 0 {
+        Seq::empty()
+    } else {
+        let keys = first_keys(entries.drop_last());
+        if keys.contains(entries.last().0@) {
+            keys
+        } else {
+            keys.push(entries.last().0@)
+        }
+    }
+}
+
+/// The value `entries` gives `key` last.
+pub open spec fn last_value(entries: Seq<(String, Json)>, key: Seq<char>) -> Option<Json>
+    decreases entries.len(),
+{
+    if entries.len() == 0 {
+        None
+    } else if entries.last().0@ == key {
+        Some(entries.last().1)
+    } else {
+        last_value(entries.drop_last(), key)
+    }
+}
+
+/// [`index_of`] is the member with that key, and `None` when no member has it.
+pub proof fn lemma_index_of(members: Seq<(String, Json)>, key: Seq<char>)
+    ensures
+        index_of(members, key) matches Some(i) ==> 0 <= i < members.len() && members[i].0@ == key,
+        index_of(members, key) is None <==> !keys_of(members).contains(key),
+        unique_keys(members) ==> (index_of(members, key) matches Some(i) ==> forall|j: int|
+            0 <= j < members.len() && #[trigger] members[j].0@ == key ==> j == i),
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let rest = members.drop_last();
+        lemma_index_of(rest, key);
+        assert(keys_of(members) =~= keys_of(rest).push(members.last().0@));
+        if members.last().0@ != key {
+            if keys_of(members).contains(key) {
+                let k = choose|k: int| 0 <= k < keys_of(members).len() && keys_of(members)[k] == key;
+                assert(k < rest.len());
+                assert(keys_of(rest)[k] == key);
+            }
+            if let Some(i) = index_of(rest, key) {
+                assert(keys_of(members)[i] == key);
+            }
+        } else {
+            assert(keys_of(members)[members.len() - 1] == key);
+        }
+        if unique_keys(members) {
+            assert(unique_keys(rest));
+        }
+    } else {
+        assert(keys_of(members) =~= Seq::<Seq<char>>::empty());
+    }
+}
+
+/// An insert keeps the keys unique, keeps every key's position, and appends a
+/// new key last; every other key keeps its value.
+pub proof fn lemma_insert(members: Seq<(String, Json)>, key: String, value: Json)
+    requires
+        unique_keys(members),
+    ensures
+        unique_keys(insert_member(members, key, value)),
+        keys_of(insert_member(members, key, value)) == if keys_of(members).contains(key@) {
+            keys_of(members)
+        } else {
+            keys_of(members).push(key@)
+        },
+        index_of(insert_member(members, key, value), key@) matches Some(i) && insert_member(
+            members,
+            key,
+            value,
+        )[i].1 == value,
+        forall|other: Seq<char>|
+            other != key@ ==> #[trigger] index_of(insert_member(members, key, value), other)
+                == index_of(members, other),
+{
+    let after = insert_member(members, key, value);
+    lemma_index_of(members, key@);
+    lemma_index_of(after, key@);
+    match index_of(members, key@) {
+        Some(i) => {
+            assert(keys_of(after) =~= keys_of(members));
+            assert forall|other: Seq<char>| other != key@ implies #[trigger] index_of(after, other)
+                == index_of(members, other) by {
+                lemma_index_of_update(members, i, value, other);
+            }
+            lemma_index_of(after, key@);
+        },
+        None => {
+            assert(keys_of(after) =~= keys_of(members).push(key@));
+            assert(after.drop_last() =~= members);
+            assert forall|other: Seq<char>| other != key@ implies #[trigger] index_of(after, other)
+                == index_of(members, other) by {
+                assert(after.drop_last() =~= members);
+            }
+            assert forall|a: int, b: int| 0 <= a < b < after.len() implies #[trigger] after[a].0@
+                != #[trigger] after[b].0@ by {
+                if b == members.len() {
+                    assert(keys_of(members)[a] == members[a].0@);
+                }
+            }
+        },
+    }
+}
+
+/// A value replaced in place leaves every key where it was.
+proof fn lemma_index_of_update(members: Seq<(String, Json)>, i: int, value: Json, key: Seq<char>)
+    requires
+        0 <= i < members.len(),
+    ensures
+        index_of(members.update(i, (members[i].0, value)), key) == index_of(members, key),
+    decreases members.len(),
+{
+    let after = members.update(i, (members[i].0, value));
+    if i < members.len() - 1 {
+        assert(after.drop_last() =~= members.drop_last().update(i, (members[i].0, value)));
+        lemma_index_of_update(members.drop_last(), i, value, key);
+    } else {
+        assert(after.drop_last() =~= members.drop_last());
+    }
+}
+
+/// What inserting `entries` in order builds: each key once, in the order it
+/// was first inserted, with the value it was given last.
+pub proof fn lemma_inserted(entries: Seq<(String, Json)>)
+    ensures
+        unique_keys(inserted(entries)),
+        keys_of(inserted(entries)) == first_keys(entries),
+        forall|key: Seq<char>|
+            #[trigger] last_value(entries, key) == match index_of(inserted(entries), key) {
+                Some(i) => Some(inserted(entries)[i].1),
+                None => None,
+            },
+    decreases entries.len(),
+{
+    if entries.len() == 0 {
+        assert(keys_of(Seq::<(String, Json)>::empty()) =~= Seq::<Seq<char>>::empty());
+    } else {
+        let rest = entries.drop_last();
+        let (key, value) = entries.last();
+        lemma_inserted(rest);
+        lemma_insert(inserted(rest), key, value);
+        let after = inserted(entries);
+        lemma_index_of(after, key@);
+        assert forall|other: Seq<char>| #[trigger] last_value(entries, other) == match index_of(
+            after,
+            other,
+        ) {
+            Some(i) => Some(after[i].1),
+            None => None,
+        } by {
+            if other != key@ {
+                assert(last_value(entries, other) == last_value(rest, other));
+                lemma_value_kept(inserted(rest), key, value, other);
+            }
+        }
+    }
+}
+
+/// An insert of one key leaves every other key's value as it was.
+proof fn lemma_value_kept(members: Seq<(String, Json)>, key: String, value: Json, other: Seq<char>)
+    requires
+        unique_keys(members),
+        other != key@,
+    ensures
+        match index_of(insert_member(members, key, value), other) {
+            Some(i) => Some(insert_member(members, key, value)[i].1),
+            None => None,
+        } == match index_of(members, other) {
+            Some(i) => Some(members[i].1),
+            None => None,
+        },
+{
+    lemma_insert(members, key, value);
+    lemma_index_of(members, other);
+    lemma_index_of(members, key@);
+    if let Some(i) = index_of(members, other) {
+        if let Some(k) = index_of(members, key@) {
+            assert(k != i);
+        }
+    }
+}
+
+/// `exists` moved out of a trigger: whether `p` reorders `n` members.
+pub open spec fn permutes(p: Seq<int>, n: int) -> bool {
+    &&& p.len() == n
+    &&& forall|i: int| 0 <= i < n ==> 0 <= #[trigger] p[i] < n
+    &&& forall|i: int, j: int| 0 <= i < j < n ==> #[trigger] p[i] != #[trigger] p[j]
+}
+
+/// Reordered members keep their keys unique.
+pub proof fn lemma_permuted_unique(members: Seq<(String, Json)>, p: Seq<int>)
+    requires
+        unique_keys(members),
+        permutes(p, members.len() as int),
+    ensures
+        unique_keys(Seq::new(members.len(), |i: int| members[p[i]])),
+{
+    let after = Seq::new(members.len(), |i: int| members[p[i]]);
+    assert forall|i: int, j: int| 0 <= i < j < after.len() implies #[trigger] after[i].0@
+        != #[trigger] after[j].0@ by {
+        let (a, b) = (p[i], p[j]);
+        if a < b {
+            assert(members[a].0@ != members[b].0@);
+        } else {
+            assert(members[b].0@ != members[a].0@);
+        }
+    }
+}
+
+impl Object {
+    /// The members, in order. Trusted: what the `IndexMap` holds.
+    pub uninterp spec fn view(&self) -> Seq<(String, Json)>;
+
+    /// An empty object. Trusted adapter: `IndexMap::new` holds nothing.
+    #[verifier::external_body]
+    pub fn new() -> (r: Object)
+        ensures
+            r@ == Seq::<(String, Json)>::empty(),
+    {
+        Object::default()
+    }
+
+    /// An empty object with room for `capacity` members. Trusted adapter:
+    /// `IndexMap::with_capacity` holds nothing.
+    #[verifier::external_body]
+    pub fn with_capacity(capacity: usize) -> (r: Object)
+        ensures
+            r@ == Seq::<(String, Json)>::empty(),
+    {
+        Object(Box::new(IndexMap::with_capacity(capacity)))
+    }
+
+    /// How many members. Trusted adapter: `IndexMap::len`.
+    #[verifier::external_body]
+    pub(crate) fn count(&self) -> (r: usize)
+        ensures
+            r == self@.len(),
+    {
+        self.0.len()
+    }
+
+    /// `value` under `key`. Trusted adapter: `IndexMap::insert` (indexmap 2.14,
+    /// "If an equivalent key already exists in the map: the key remains and
+    /// retains in its place in the order, its corresponding value is updated
+    /// [...]. If no equivalent key existed in the map: the new key-value pair
+    /// is inserted, last in order"), and the keys of an `IndexMap` are unique.
+    #[verifier::external_body]
+    pub(crate) fn put(&mut self, key: String, value: Json) -> (r: Option<Json>)
+        ensures
+            final(self)@ == insert_member(old(self)@, key, value),
+            r == match index_of(old(self)@, key@) {
+                Some(i) => Some(old(self)@[i].1),
+                None => None,
+            },
+            unique_keys(final(self)@),
+    {
+        self.0.insert(key, value)
+    }
+
+    /// The value of `key`. Trusted adapter: `IndexMap::get`.
+    #[verifier::external_body]
+    pub(crate) fn member(&self, key: &str) -> (r: Option<&Json>)
+        ensures
+            r matches Some(value) ==> index_of(self@, key@) matches Some(i) && *value == self@[i].1,
+            r is None ==> index_of(self@, key@) is None,
+    {
+        self.0.get(key)
+    }
+
+    /// Member `index`, in order. Trusted adapter: `IndexMap::get_index`, whose
+    /// order is the iteration order.
+    #[verifier::external_body]
+    pub(crate) fn member_at(&self, index: usize) -> (r: Option<(&String, &Json)>)
+        ensures
+            r matches Some(member) ==> index < self@.len() && *member.0 == self@[index as int].0
+                && *member.1 == self@[index as int].1,
+            r is None ==> index >= self@.len(),
+    {
+        self.0.get_index(index)
+    }
+
+    /// The members sorted by key. Trusted adapter: `IndexMap::sort_unstable_keys`
+    /// reorders the members.
+    #[verifier::external_body]
+    fn sort_by_key(&mut self)
+        ensures
+            exists|p: Seq<int>|
+                permutes(p, old(self)@.len() as int) && final(self)@ == Seq::new(
+                    old(self)@.len(),
+                    |i: int| old(self)@[p[i]],
+                ),
+    {
+        self.0.sort_unstable_keys();
+    }
+
+    /// The members sorted by key, when they are not: a TOML table's order.
+    ///
+    /// Proved: the keys stay unique.
+    pub(crate) fn sort_keys(&mut self)
+        requires
+            unique_keys(old(self)@),
+        ensures
+            unique_keys(final(self)@),
+            final(self)@.len() == old(self)@.len(),
+    {
+        let ghost before = self@;
+        self.sort_by_key();
+        proof {
+            let p = choose|p: Seq<int>|
+                permutes(p, before.len() as int) && self@ == Seq::new(
+                    before.len(),
+                    |i: int| before[p[i]],
+                );
+            lemma_permuted_unique(before, p);
+        };
+    }
+}
+
+/// An object built member by member: every object [`Json`] builds (the
+/// parsers' visitors, `FromIterator`, and the constructors that collect)
+/// goes through it.
+///
+/// Proved: the object it gives holds each key once, in the order it was first
+/// inserted, with the value it was given last (`lemma_inserted`).
+pub(crate) struct Members {
+    object: Object,
+    entries: Ghost<Seq<(String, Json)>>,
+}
+
+impl Members {
+    /// The members pushed so far, in order.
+    pub(crate) closed spec fn entries(&self) -> Seq<(String, Json)> {
+        self.entries@
+    }
+
+    /// The object is the members pushed, inserted in order.
+    pub(crate) closed spec fn wf(&self) -> bool {
+        self.object@ == inserted(self.entries@)
+    }
+
+    /// No member yet.
+    pub(crate) fn new() -> (r: Members)
+        ensures
+            r.wf(),
+            r.entries() == Seq::<(String, Json)>::empty(),
+    {
+        Members { object: Object::new(), entries: Ghost(Seq::empty()) }
+    }
+
+    /// No member yet, with room for `capacity`.
+    pub(crate) fn with_capacity(capacity: usize) -> (r: Members)
+        ensures
+            r.wf(),
+            r.entries() == Seq::<(String, Json)>::empty(),
+    {
+        Members { object: Object::with_capacity(capacity), entries: Ghost(Seq::empty()) }
+    }
+
+    /// Whether no member was pushed.
+    pub(crate) fn is_empty(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.entries().len() == 0),
+    {
+        proof {
+            if self.entries@.len() > 0 {
+                lemma_inserted(self.entries@.drop_last());
+                lemma_insert(
+                    inserted(self.entries@.drop_last()),
+                    self.entries@.last().0,
+                    self.entries@.last().1,
+                );
+                lemma_index_of(
+                    insert_member(
+                        inserted(self.entries@.drop_last()),
+                        self.entries@.last().0,
+                        self.entries@.last().1,
+                    ),
+                    self.entries@.last().0@,
+                );
+            }
+        }
+        self.object.count() == 0
+    }
+
+    /// `value` under `key`: a key already pushed keeps its place and takes the
+    /// value.
+    pub(crate) fn push(&mut self, key: String, value: Json)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).entries() == old(self).entries().push((key, value)),
+    {
+        let ghost entry = (key, value);
+        self.object.put(key, value);
+        self.entries = Ghost(self.entries@.push(entry));
+        proof {
+            assert(self.entries@.drop_last() =~= old(self).entries@);
+        };
+    }
+
+    /// The object: each key once, in the order first pushed, with its last value.
+    pub(crate) fn finish(self) -> (r: Object)
+        requires
+            self.wf(),
+        ensures
+            r@ == inserted(self.entries()),
+            unique_keys(r@),
+            keys_of(r@) == first_keys(self.entries()),
+    {
+        proof {
+            lemma_inserted(self.entries@);
+        }
+        self.object
+    }
+}
+
+impl Json {
+    /// The value of `key`, if this is an object that has it.
+    ///
+    /// Proved: the value of the member with that key.
+    pub fn get(&self, key: &str) -> (r: Option<&Json>)
+        ensures
+            r matches Some(value) ==> self matches Json::Object(members) && index_of(
+                members@,
+                key@,
+            ) matches Some(i) && *value == members@[i].1,
+    {
+        match self {
+            Json::Object(members) => members.member(key),
+            _ => None,
+        }
+    }
+}
+
+} // verus!
 
 impl Json {
     /// An object from `(key, value)` members, in their order.
@@ -171,23 +842,6 @@ impl Json {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// A whole number that fits `i64`.
-    pub fn as_i64(&self) -> Option<i64> {
-        match self {
-            Json::Int(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// A whole number that is not negative.
-    pub fn as_u64(&self) -> Option<u64> {
-        match self {
-            Json::Int(value) => u64::try_from(*value).ok(),
-            Json::UInt(value) => Some(*value),
             _ => None,
         }
     }
@@ -222,11 +876,6 @@ impl Json {
             Json::Object(members) => Some(members),
             _ => None,
         }
-    }
-
-    /// The value of `key`, if this is an object that has it.
-    pub fn get(&self, key: &str) -> Option<&Json> {
-        self.as_object()?.get(key)
     }
 
     /// The value of `key`, mutably, if this is an object that has it.
@@ -369,14 +1018,13 @@ impl From<i64> for Json {
 
 impl From<u64> for Json {
     fn from(value: u64) -> Json {
-        i64::try_from(value).map_or(Json::UInt(value), Json::Int)
+        Json::from_u64(value)
     }
 }
 
 impl From<usize> for Json {
     fn from(value: usize) -> Json {
-        // usize is at most 64 bits on every target Rust supports.
-        Json::from(u64::try_from(value).unwrap_or(u64::MAX))
+        Json::from_usize(value)
     }
 }
 
@@ -492,16 +1140,17 @@ enum Table {
 /// A table as TOML's deserializer gives it, in document order: its members,
 /// sorted by key as a `toml::Table` holds them, or the text of a date.
 fn read_table<'de, A: MapAccess<'de>>(mut map: A) -> Result<Table, A::Error> {
-    let mut members = Object::new();
+    let mut members = Members::new();
     while let Some(key) = map.next_key::<String>()? {
         if members.is_empty() && key == TOML_DATETIME_KEY {
             return Ok(Table::Date(map.next_value()?));
         }
         let TomlValue(value) = map.next_value()?;
-        members.insert(key, value);
+        members.push(key, value);
     }
+    let mut members = members.finish();
     if !members.keys().is_sorted() {
-        members.sort_unstable_keys();
+        members.sort_keys();
     }
     Ok(Table::Members(members))
 }
@@ -557,22 +1206,21 @@ impl<'de> Visitor<'de> for TomlVisitor {
 
 impl From<&serde_json::Number> for Json {
     fn from(number: &serde_json::Number) -> Json {
-        if let Some(value) = number.as_i64() {
-            Json::Int(value)
-        } else if let Some(value) = number.as_u64() {
-            Json::UInt(value)
-        } else {
+        Json::from_whole(number.as_i64(), number.as_u64()).unwrap_or_else(|| {
             // A number that is neither i64 nor u64 is an f64 in serde_json.
             Json::Float(number.as_f64().unwrap_or(f64::NAN))
-        }
+        })
     }
 }
 
 impl Serialize for Object {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.len()))?;
-        for (key, value) in self {
+        // In the members' order: `member_at` is the proofs' view of it.
+        let mut map = serializer.serialize_map(Some(self.count()))?;
+        let mut index = 0;
+        while let Some((key, value)) = self.member_at(index) {
             map.serialize_entry(key, value)?;
+            index += 1;
         }
         map.end()
     }
@@ -590,11 +1238,11 @@ impl<'de> Deserialize<'de> for Object {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Object, A::Error> {
-                let mut members = Object::with_capacity(map.size_hint().unwrap_or(0));
+                let mut members = Members::with_capacity(map.size_hint().unwrap_or(0));
                 while let Some((key, value)) = map.next_entry::<String, Json>()? {
-                    members.insert(key, value);
+                    members.push(key, value);
                 }
-                Ok(members)
+                Ok(members.finish())
             }
         }
 
@@ -690,11 +1338,11 @@ impl<'de> Visitor<'de> for JsonVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
-        let mut members = Object::with_capacity(map.size_hint().unwrap_or(0));
+        let mut members = Members::with_capacity(map.size_hint().unwrap_or(0));
         while let Some((key, value)) = map.next_entry::<String, Json>()? {
-            members.insert(key, value);
+            members.push(key, value);
         }
-        Ok(Json::Object(members))
+        Ok(Json::Object(members.finish()))
     }
 }
 
@@ -887,6 +1535,16 @@ mod tests {
         );
         assert_eq!(Json::Int(-1).as_u64(), None);
         assert_eq!(Json::UInt(u64::MAX).as_u64(), Some(u64::MAX));
+    }
+
+    /// `as_i64` reads every whole number that fits, whichever variant holds
+    /// it: the command line's log writes a `u64` field as `UInt` (#2624).
+    #[test]
+    fn as_i64_reads_a_small_unsigned_value() {
+        assert_eq!(Json::UInt(5).as_i64(), Some(5));
+        assert_eq!(Json::UInt(i64::MAX.unsigned_abs()).as_i64(), Some(i64::MAX));
+        assert_eq!(Json::UInt(i64::MAX.unsigned_abs() + 1).as_i64(), None);
+        assert_eq!(Json::UInt(u64::MAX).as_i64(), None);
     }
 
     #[test]

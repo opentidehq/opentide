@@ -1,0 +1,4 @@
+#### `opentide-core`
+- **`Node::expansion_bound` gives at least the nodes a walk from a node can meet, every alias expanded** ([#2625](https://github.com/opentidehq/opentide/issues/2625)). For a loaded document it is the loader's cap (`MAX_EXPANDED_NODES`, or `EXPANSION_FACTOR` times the nodes written if that is more); for a tree a `Builder` made, its nodes plus the bounds of the subtrees grafted into it.
+#### `opentide-schema`
+- **The walks over a whole node tree enter each node through a visit budget, `from_node::Visits`, proved never to pass its limit** ([#2625](https://github.com/opentidehq/opentide/issues/2625)). `configuration::repr::node`, `configuration::merge::to_json`, `Any`'s `Serialize` and `migration::vocab_scope::scalars` take the tree's `Node::expansion_bound` as their limit, so no document the loader accepts changes; a tree past it is cut short where the budget ran out (`Any`'s `Serialize` returns an error).
