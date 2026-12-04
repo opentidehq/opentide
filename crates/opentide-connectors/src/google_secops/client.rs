@@ -20,9 +20,13 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{CodedError, TenantContext};
+use crate::deadline::{duration, nanos};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
-use crate::retry::{MAX_BACKOFF, parse_retry_after};
+use crate::retry::{honour, parse_retry_after};
+// The tests compare with the cap.
+#[cfg(test)]
+use crate::retry::MAX_BACKOFF;
 
 use super::PLATFORM;
 use super::auth::{Authorizer, TENANT_UNAUTHORIZED};
@@ -102,12 +106,13 @@ impl ApiError {
 }
 
 /// A protobuf `Duration` (`"1800s"`) in seconds.
-fn duration(value: Option<&Json>) -> Option<f64> {
+fn seconds(value: Option<&Json>) -> Option<f64> {
     compile::protobuf_seconds(value)
 }
 
 /// The wait an answer names: `Retry-After` ([`parse_retry_after`]), else
-/// `RetryInfo.retryDelay` of its body; at most [`MAX_BACKOFF`].
+/// `RetryInfo.retryDelay` of its body; either honoured at most
+/// [`MAX_BACKOFF`](crate::retry::MAX_BACKOFF) ([`honour`], proved).
 pub fn retry_after(
     header: Option<&str>,
     answer: &Answer,
@@ -122,8 +127,15 @@ pub fn retry_after(
         .iter()
         .filter_map(|detail| detail.0.as_ref())
         .filter(|detail| detail.0.kind.as_deref() == Some(RETRY_INFO))
-        .find_map(|detail| duration(detail.0.delay.get()))
-        .map(|seconds| Duration::from_secs_f64(seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64())))
+        .find_map(|detail| self::seconds(detail.0.delay.get()))
+        .map(|seconds| duration(honour(seconds_nanos(seconds))))
+}
+
+/// `seconds` in nanoseconds, rounded as `Duration::from_secs_f64` rounds:
+/// none below zero, and `u128::MAX` (more than any wait honoured) past the
+/// longest `Duration`.
+fn seconds_nanos(seconds: f64) -> u128 {
+    Duration::try_from_secs_f64(seconds.max(0.0)).map_or(u128::MAX, nanos)
 }
 
 /// What a refused call may carry besides its message: `error.details`.

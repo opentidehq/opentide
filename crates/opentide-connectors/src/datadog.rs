@@ -58,16 +58,74 @@ use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Outcome, RetryPolicy};
+use vstd::prelude::*;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "datadog";
 
-/// Rate-limited resends of one request before it fails.
-pub const MAX_RATE_LIMITED: u32 = 3;
 /// The longest `X-RateLimit-Reset` waited for.
 pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
 /// The wait when a `429` names no reset.
 pub const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
+
+verus! {
+
+/// Rate-limited resends of one request before it fails.
+pub const MAX_RATE_LIMITED: u32 = 3;
+
+/// [`MAX_RATE_LIMIT_WAIT`] in nanoseconds.
+pub const MAX_RATE_LIMIT_WAIT_NANOS: u128 = 120_000_000_000;
+
+/// [`DEFAULT_RATE_LIMIT_WAIT`] in nanoseconds.
+pub const DEFAULT_RATE_LIMIT_WAIT_NANOS: u128 = 10_000_000_000;
+
+/// What a `429` leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateLimited {
+    /// Wait this many nanoseconds, then send the request again.
+    Wait(u128),
+    /// The reset is this many nanoseconds away, more than a deploy waits.
+    TooLong(u128),
+    /// The resends are spent.
+    Spent,
+}
+
+/// What a `429` whose `X-RateLimit-Reset` asked `reset` nanoseconds (when
+/// it read) leads to, after `waited` waits: a wait is at most
+/// [`MAX_RATE_LIMIT_WAIT_NANOS`], and at most [`MAX_RATE_LIMITED`] are
+/// waited.
+pub fn rate_limited(reset: Option<u128>, waited: u32) -> (r: RateLimited)
+    ensures
+        ({
+            let wait = match reset {
+                Some(asked) => asked,
+                None => DEFAULT_RATE_LIMIT_WAIT_NANOS,
+            };
+            &&& (r is TooLong) == (wait > MAX_RATE_LIMIT_WAIT_NANOS)
+            &&& r is TooLong ==> r == RateLimited::TooLong(wait)
+            &&& r is Wait ==> r == RateLimited::Wait(wait)
+            &&& (r is Wait) == (wait <= MAX_RATE_LIMIT_WAIT_NANOS && waited < MAX_RATE_LIMITED)
+        }),
+        r matches RateLimited::Wait(w) ==> w <= MAX_RATE_LIMIT_WAIT_NANOS,
+{
+    let wait = match reset {
+        Some(asked) => asked,
+        None => DEFAULT_RATE_LIMIT_WAIT_NANOS,
+    };
+    if wait > MAX_RATE_LIMIT_WAIT_NANOS {
+        RateLimited::TooLong(wait)
+    } else if waited >= MAX_RATE_LIMITED {
+        RateLimited::Spent
+    } else {
+        RateLimited::Wait(wait)
+    }
+}
+
+} // verus!
+
+// The kernel's nanoseconds are the constants it names.
+const _: () = assert!(MAX_RATE_LIMIT_WAIT.as_nanos() == MAX_RATE_LIMIT_WAIT_NANOS);
+const _: () = assert!(DEFAULT_RATE_LIMIT_WAIT.as_nanos() == DEFAULT_RATE_LIMIT_WAIT_NANOS);
 /// The most events a search returns, over its pages.
 pub const MAX_ROWS: usize = 10_000;
 
@@ -395,25 +453,29 @@ impl<'a> Session<'a> {
             };
             let status = reply.answer.status;
             if status == 429 {
-                let wait = reply
-                    .reset
-                    .as_deref()
-                    .and_then(rate_limit_reset)
-                    .unwrap_or(DEFAULT_RATE_LIMIT_WAIT);
-                if wait > MAX_RATE_LIMIT_WAIT {
-                    return Err(Failure::RateLimited(format!(
-                        "{action}: Datadog's rate limit resets in {}s, more than the {}s a deploy \
-                         waits",
-                        wait.as_secs(),
-                        MAX_RATE_LIMIT_WAIT.as_secs()
-                    )));
+                let reset = reply.reset.as_deref().and_then(rate_limit_reset);
+                // The decision is `self::rate_limited`'s, proved: a wait is
+                // at most `MAX_RATE_LIMIT_WAIT`.
+                match self::rate_limited(reset.map(crate::deadline::nanos), rate_limited) {
+                    RateLimited::TooLong(wait) => {
+                        return Err(Failure::RateLimited(format!(
+                            "{action}: Datadog's rate limit resets in {}s, more than the {}s a \
+                             deploy waits",
+                            crate::deadline::duration(wait).as_secs(),
+                            MAX_RATE_LIMIT_WAIT.as_secs()
+                        )));
+                    }
+                    RateLimited::Spent => {
+                        return Err(Failure::RateLimited(format!(
+                            "{action}: still rate limited after {MAX_RATE_LIMITED} waits"
+                        )));
+                    }
+                    RateLimited::Wait(wait) => {
+                        self.clock
+                            .sleep(crate::deadline::duration(wait), self.cx.cancel)
+                            .await?;
+                    }
                 }
-                if rate_limited >= MAX_RATE_LIMITED {
-                    return Err(Failure::RateLimited(format!(
-                        "{action}: still rate limited after {MAX_RATE_LIMITED} waits"
-                    )));
-                }
-                self.clock.sleep(wait, self.cx.cancel).await?;
                 rate_limited += 1;
                 continue;
             }

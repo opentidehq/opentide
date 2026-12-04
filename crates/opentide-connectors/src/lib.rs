@@ -27,6 +27,15 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its
 //! `connectors` feature, and `plugins` for the plugin host).
 
+// `cargo verus` (`verus_keep_ghost`) generates an undocumented accessor for
+// each field of an enum in a `verus!` block (`retry::Ended`,
+// `datadog::RateLimited`); a normal build has none, and holds every public
+// item to `missing_docs`.
+#![cfg_attr(
+    verus_keep_ghost,
+    expect(missing_docs, reason = "the accessors Verus generates for enum fields")
+)]
+
 use opentide_schema::platforms::PlatformId;
 
 pub mod answer;
