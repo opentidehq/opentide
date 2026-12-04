@@ -25,10 +25,9 @@ use crate::connector::{
     probe_verdict,
 };
 use crate::error::ConnectorError;
+use crate::path::seg;
 use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::{HttpSettings, TenantLabel};
-use opentide_compile::deploy::PATH_SEGMENT;
-use percent_encoding::utf8_percent_encode;
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.
@@ -517,10 +516,7 @@ impl Splunk {
 
     /// The app's namespace (`/servicesNS/nobody/<app>/`).
     fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
-        Ok(format!(
-            "/servicesNS/nobody/{}/",
-            utf8_percent_encode(&Self::app(cx)?, PATH_SEGMENT)
-        ))
+        Ok(format!("/servicesNS/nobody/{}/", seg(&Self::app(cx)?)))
     }
 
     /// One request: the answer, or the error an HTML page in its place is.
@@ -718,7 +714,7 @@ impl Splunk {
         let path = saved
             .path
             .split('/')
-            .map(|segment| utf8_percent_encode(segment, PATH_SEGMENT).to_string())
+            .map(|segment| seg(segment).to_string())
             .collect::<Vec<_>>()
             .join("/");
         let path = format!("{}{path}", Self::namespace(cx)?);

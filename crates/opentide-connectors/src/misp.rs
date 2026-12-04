@@ -7,8 +7,7 @@
 //! recorded, never echoed, a fixed reason for every failure
 //! ([`MispCallError`]).
 
-use opentide_compile::deploy::PATH_SEGMENT;
-use percent_encoding::utf8_percent_encode;
+use crate::path::seg;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -332,10 +331,7 @@ impl MispClient {
     fn view(&self, remote: &RemoteEvent) -> Result<Option<RemoteEvent>, MispCallError> {
         match self.request(
             crate::transport::Method::GET,
-            &format!(
-                "events/view/{}",
-                utf8_percent_encode(&remote.address(), PATH_SEGMENT)
-            ),
+            &format!("events/view/{}", seg(&remote.address())),
             None,
         ) {
             Ok(payload) => Ok(remote_event(&payload)),

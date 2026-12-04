@@ -16,10 +16,9 @@
 //! with its block's macros and lists expanded into the condition, as Falco's
 //! loader expands them.
 
+use crate::path::seg;
 use opentide_compile::Json;
-use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::json::Object;
-use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -317,7 +316,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::GET,
-                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
+                &format!("{RULES}/{}", seg(rule_id)),
                 None,
             )
             .await?;
@@ -337,7 +336,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
+                &format!("{RULES}/{}", seg(rule_id)),
                 Some(bytes),
             )
             .await?;
@@ -350,7 +349,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::DELETE,
-                &format!("{RULES}/{}", utf8_percent_encode(rule_id, PATH_SEGMENT)),
+                &format!("{RULES}/{}", seg(rule_id)),
                 None,
             )
             .await?;
@@ -391,7 +390,7 @@ impl<'a> Client<'a> {
         let answer = self
             .send(
                 crate::transport::Method::PUT,
-                &format!("{POLICIES}/{}", utf8_percent_encode(&id, PATH_SEGMENT)),
+                &format!("{POLICIES}/{}", seg(&id)),
                 Some(bytes),
             )
             .await?;

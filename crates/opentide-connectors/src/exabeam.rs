@@ -26,8 +26,7 @@
 //!
 //! The bodies are `opentide-compile`'s (`exabeam::compile_rule`).
 
-use opentide_compile::deploy::PATH_SEGMENT;
-use percent_encoding::utf8_percent_encode;
+use crate::path::seg;
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
@@ -741,10 +740,7 @@ impl<'a> Session<'a> {
     pub async fn update_rule(&self, rule_id: &str, body: &Json) -> Result<Object, Failure> {
         self.rule_call(
             &crate::transport::Method::PUT,
-            &format!(
-                "{RULES_PATH}/{}",
-                utf8_percent_encode(rule_id, PATH_SEGMENT)
-            ),
+            &format!("{RULES_PATH}/{}", seg(rule_id)),
             body,
         )
         .await
@@ -753,10 +749,7 @@ impl<'a> Session<'a> {
     /// `DELETE /correlation-rules/v2/rules/{id}`; a `404` is an [`ApiError`]
     /// whose [`ApiError::not_found`] holds.
     pub async fn delete_rule(&self, rule_id: &str) -> Result<(), Failure> {
-        let path = format!(
-            "{RULES_PATH}/{}",
-            utf8_percent_encode(rule_id, PATH_SEGMENT)
-        );
+        let path = format!("{RULES_PATH}/{}", seg(rule_id));
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, &[], None, None)
             .await?;

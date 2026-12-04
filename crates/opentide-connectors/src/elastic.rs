@@ -17,10 +17,10 @@
 //! The tenant's `index` (a list) is not a [`crate::Tenant`] setup value:
 //! the calls that fall back on it take it as an argument.
 
-use opentide_compile::deploy::{PATH_SEGMENT, texts};
+use crate::path::seg;
+use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
-use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -341,7 +341,7 @@ fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
     let kibana_base = if space == "default" {
         kibana
     } else {
-        format!("{kibana}/s/{}", utf8_percent_encode(&space, PATH_SEGMENT))
+        format!("{kibana}/s/{}", seg(&space))
     };
     Ok(Client {
         kibana_base,
@@ -525,7 +525,7 @@ impl Client {
     ) -> Result<Answer, ConnectorError> {
         let url = self.es(&format!(
             "/_resolve/index/{}?ignore_unavailable=true&allow_no_indices=true",
-            utf8_percent_encode(pattern, PATH_SEGMENT)
+            seg(pattern)
         ));
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
@@ -544,10 +544,7 @@ impl Client {
             .append_pair("ignore_unavailable", "true")
             .append_pair("allow_no_indices", "true")
             .finish();
-        let url = self.es(&format!(
-            "/{}/_field_caps?{query}",
-            utf8_percent_encode(sources, PATH_SEGMENT),
-        ));
+        let url = self.es(&format!("/{}/_field_caps?{query}", seg(sources)));
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
     }
@@ -2416,10 +2413,7 @@ async fn eql(
         ("size", int(request.limit.saturating_add(1))),
         ("filter", range(&request.window)),
     ]);
-    let url = client.es(&format!(
-        "/{}/_eql/search",
-        utf8_percent_encode(indices, PATH_SEGMENT)
-    ));
+    let url = client.es(&format!("/{}/_eql/search", seg(indices)));
     let answer = client
         .call(
             cx,
@@ -2490,10 +2484,7 @@ async fn lucene(
         ),
         ("sort", newest_first()),
     ]);
-    let url = client.es(&format!(
-        "/{}/_search",
-        utf8_percent_encode(indices, PATH_SEGMENT)
-    ));
+    let url = client.es(&format!("/{}/_search", seg(indices)));
     let answer = client
         .call(
             cx,
@@ -2636,7 +2627,7 @@ async fn kuery_preview(
     ]);
     let url = client.es(&format!(
         "/.preview.alerts-security.alerts-{}/_search",
-        utf8_percent_encode(&client.space, PATH_SEGMENT)
+        seg(&client.space)
     ));
     let found = client
         .call(
