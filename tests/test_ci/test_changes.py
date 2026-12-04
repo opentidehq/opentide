@@ -521,6 +521,43 @@ def test_the_proofs_run_when_a_verified_crate_or_the_pin_changes(path: str, runs
     assert plan(path)["verify"] == str(runs).lower()
 
 
+@pytest.mark.parametrize(
+    ("paths", "packages"),
+    [
+        # A verified crate: its own proofs, and those of the verified crates
+        # above it, in xtask/verus.toml's order.
+        (("crates/opentide-kql/src/check.rs",), "-p opentide-kql -p opentide-cli"),
+        (("crates/opentide-cli/src/main.rs",), "-p opentide-cli"),
+        # An unverified crate below a verified one: the proofs built on it.
+        (("crates/opentide-analysis/src/lib.rs",), "-p opentide-cli"),
+        (("crates/opentide-spec/src/lib.rs",), "-p opentide-spec"),
+        # The pin or the command: every proof (no `-p`), with a crate or not.
+        (("xtask/verus.toml",), ""),
+        (("xtask/src/verify.rs", "crates/opentide-kql/src/check.rs"), ""),
+        # No proof to run.
+        (("docs/usage/configuration.md",), ""),
+    ],
+)
+def test_a_pull_request_proves_only_the_verified_crates_it_reaches(
+    paths: tuple[str, ...], packages: str
+) -> None:
+    """The `verify` job's `cargo xtask verify` arguments (#2631): every verified
+    crate takes minutes and all of them near the job's timeout, so a pull
+    request proves those its change reaches; the pin or the command, all."""
+    assert plan(*paths)["verify_packages"] == packages
+
+
+def test_the_verify_job_passes_the_packages_to_the_command() -> None:
+    """ci.yml hands `verify_packages` to `cargo xtask verify`, which keeps its
+    pin check whatever it proves."""
+    workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "verify_packages: ${{ steps.plan.outputs.verify_packages }}" in workflow
+    assert "PACKAGES: ${{ needs.changes.outputs.verify_packages }}" in workflow
+    assert "run: cargo xtask verify $PACKAGES" in workflow
+
+
 def test_the_verified_crates_are_the_pins() -> None:
     """changes.py reads the list from xtask/verus.toml, the file xtask reads."""
     import tomllib

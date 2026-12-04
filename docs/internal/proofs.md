@@ -18,7 +18,7 @@ proved and what each proof takes on trust.
 | The Verus release, its SHA-256, the Rust release it runs on, the `vstd` it published, the crates it proves | [`xtask/verus.toml`](../../xtask/verus.toml), the one place that names them |
 | Install it (the release's prebuilt zip, as Verus's `INSTALL.md` describes) | `export PATH="$(scripts/verus-install.sh):$PATH"` ([`scripts/verus-install.sh`](../../scripts/verus-install.sh)) |
 | Prove every listed crate | `cargo xtask verify` (`-p <crate>` for one; `--check` checks the pin alone) |
-| CI | the `verify` job of `ci.yml`, under `PR gate`, when a verified crate, a workspace crate below one, the pin or the command changes, and on every push ([`.github/AGENTS.md`](../../.github/AGENTS.md)) |
+| CI | the `verify` job of `ci.yml`, under `PR gate`, when a verified crate, a workspace crate below one, the pin or the command changes, and on every push; a pull request proves only the verified crates its change reaches, the pin or the command every one ([`.github/AGENTS.md`](../../.github/AGENTS.md)) |
 
 `cargo xtask verify` first checks that the pin and the workspace agree: the root `Cargo.toml`
 pins the `vstd` of that release exactly, `Cargo.lock` holds it and its `verus_builtin*`, and the
