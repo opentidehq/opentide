@@ -32,14 +32,14 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     "opentide-spec": ("crates/opentide-spec", [("vstd", None)]),
     "opentide-parse": ("crates/opentide-parse", [("serde", None)]),
     "opentide-kql": ("crates/opentide-kql", [("opentide-parse", None)]),
-    "opentide-kuery": ("crates/opentide-kuery", [("opentide-parse", None)]),
+    "opentide-spl": ("crates/opentide-spl", [("opentide-parse", None)]),
     "opentide-schema": ("crates/opentide-schema", []),
     "opentide-schema-derive": ("crates/opentide-schema-derive", []),
     "opentide-analysis": (
         "crates/opentide-analysis",
         [
             ("opentide-kql", None),
-            ("opentide-kuery", None),
+            ("opentide-spl", None),
             ("opentide-parse", None),
             ("opentide-schema", None),
         ],
@@ -63,7 +63,7 @@ MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
     "opentide-parse",
     "opentide-kql",
-    "opentide-kuery",
+    "opentide-spl",
     "opentide-analysis",
     "opentide-cli",
     "opentide",
@@ -169,7 +169,7 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
         # The parser layer: the `wasm` job (browser, WASI server and command
         # line), a known path, not the fail-open of an unknown one, without the
         # TypeScript client's native tests.
-        ("crates/opentide-kuery/src/lib.rs", True, False),
+        ("crates/opentide-spl/src/lib.rs", True, False),
         ("crates/opentide-kql/src/parse.rs", True, False),
         ("crates/opentide-parse/src/lib.rs", True, False),
         ("crates/opentide-parse/src/parser.rs", True, False),
@@ -431,7 +431,7 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate (one no proof covers), another xtask
         # command.
-        ("crates/opentide-kuery/src/lib.rs", set()),
+        ("crates/opentide-spl/src/lib.rs", set()),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
@@ -489,7 +489,7 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate above opentide-parse: its own proofs run.
         ("crates/opentide-kql/src/check.rs", True),
         # An unverified crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kuery/src/parse.rs", False),
+        ("crates/opentide-spl/src/parse.rs", False),
         # A crate no verified crate depends on.
         ("crates/opentide-schema/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),

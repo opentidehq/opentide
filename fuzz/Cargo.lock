@@ -2957,6 +2957,7 @@ dependencies = [
  "opentide-parse",
  "regex",
  "rowan",
+ "vstd",
 ]
 
 [[package]]

@@ -48,6 +48,8 @@ verified = [
   # `check`: datetimes and epochs: Hinnant's day count is the plain one,
   # the instant is increasing, the zone taken off once, no overflow (#2646).
   "opentide-exabeam",
+  # `ecs`: `\uXXXX` decodes only four hex digits (#2640).
+  "opentide-kuery",
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642).
   "opentide-yaral",
