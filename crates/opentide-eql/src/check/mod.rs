@@ -41,16 +41,9 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
         ));
     }
     check_comments(&prepared.comments, source, &mut out);
-    if let Some(span) = highlight::expression_depth_exceeded(&parsed.syntax, source) {
-        out.push(Diagnostic::warning(
-            codes::EQL_EXPRESSION_DEPTH,
-            format!(
-                "expression nesting exceeds {} levels (parentheses plus chained `not`/`-`/`+`): Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject this query; earlier patches and 9.0 to 9.2 accept it",
-                lexical::MAX_EXPRESSION_DEPTH
-            ),
-            range(source, span),
-        ));
-    }
+    // The depth pre-scan reads the walk's tokens; its warning goes here.
+    let depth_at = out.len();
+    let mut depth = highlight::DepthScan::new(source.as_bytes());
     let mut translated = semantics::Translated::default();
     semantics::forget_types();
     // One walk over every element: the checks read the nodes, the highlight
@@ -62,8 +55,32 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
             rowan::NodeOrToken::Node(node) => {
                 check_node(&node, &parsed, &mut translated, source, catalog, &mut out);
             }
-            rowan::NodeOrToken::Token(token) => spans.extend(highlight::capture_of(&token)),
+            rowan::NodeOrToken::Token(token) => {
+                if depth.reading() && highlight::is_visible(&token) {
+                    let at = highlight::span_of(&token);
+                    depth.feed(
+                        source.as_bytes(),
+                        highlight::depth_class(&token),
+                        at.start,
+                        at.end,
+                    );
+                }
+                spans.extend(highlight::capture_of(&token));
+            }
         }
+    }
+    if let Some((start, end)) = depth.finish(source.as_bytes()) {
+        out.insert(
+            depth_at,
+            Diagnostic::warning(
+                codes::EQL_EXPRESSION_DEPTH,
+                format!(
+                    "expression nesting exceeds {} levels (parentheses plus chained `not`/`-`/`+`): Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject this query; earlier patches and 9.0 to 9.2 accept it",
+                    lexical::MAX_EXPRESSION_DEPTH
+                ),
+                range(source, ByteSpan::new(start, end)),
+            ),
+        );
     }
     semantics::forget_types();
     if let Some(root) = ast::SourceFile::cast(parsed.syntax.clone()) {

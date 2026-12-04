@@ -818,7 +818,7 @@ pub(crate) fn body_value(body: &str) -> (r: Option<String>)
 {
     let bytes = body.as_bytes();
     let len = bytes.len();
-    let mut out: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
     let mut i = 0;
     proof {
         assert(bytes@.skip(0) =~= bytes@);
@@ -897,7 +897,7 @@ pub(crate) fn doubled_escapes(t: &str) -> (r: String)
 {
     let bytes = t.as_bytes();
     let len = bytes.len();
-    let mut out: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
     let mut i = 0;
     proof {
         assert(bytes@.skip(0) =~= bytes@);

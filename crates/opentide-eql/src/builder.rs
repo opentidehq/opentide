@@ -50,7 +50,7 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
     }
     // `"…"` accepts only these escapes; anything else fails the lexer: the
     // first invalid one is `bad_escape`'s (#2670).
-    let start = span(node).start;
+    // The node's span walks its tokens: taken only for a finding.
     match bad_escape(t.as_bytes()) {
         None => {}
         // Elasticsearch refuses a surrogate (`\u{D800}`) and a value past
@@ -58,7 +58,7 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
         // would skip the string (#2591).
         Some(BadEscape::NotAChar(i, close)) => {
             let h = crate::cut(t, i + 3, close);
-            let at = start + i;
+            let at = span(node).start + i;
             out.push(Diagnostic::error(
                 codes::EQL_PARSE_ERROR,
                 format!(
@@ -68,7 +68,7 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
             ));
         }
         Some(BadEscape::Escape(i)) => {
-            let at = start + i;
+            let at = span(node).start + i;
             // The escaped character may be several bytes (`\é`): the span and the message
             // take all of it.
             let escaped = crate::cut(t, i + 1, t.len())
