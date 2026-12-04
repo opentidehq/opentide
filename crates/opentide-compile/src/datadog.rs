@@ -21,7 +21,10 @@ use opentide_schema::objects::platform::datadog::{
     DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection, DatadogMethod, DatadogQuery,
     anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem, window_seconds,
 };
+use opentide_schema::std_specs::string_with_capacity;
+use opentide_schema::vocab::technique;
 use serde::Serialize;
+use vstd::prelude::*;
 
 use crate::Context;
 use crate::attack;
@@ -415,22 +418,152 @@ fn method_options(
     Ok(())
 }
 
+verus! {
+
+/// A template brace: Datadog reads a doubled one as a variable.
+pub open spec fn brace(c: char) -> bool {
+    c == '{' || c == '}'
+}
+
+/// What [`escape_template`] writes for `text`: a space goes before a brace
+/// that follows an equal brace, so no two of them touch.
+pub open spec fn escape_spec(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = escape_spec(text.drop_last());
+        let c = text.last();
+        if text.len() >= 2 && brace(c) && text[text.len() - 2] == c {
+            before.push(' ').push(c)
+        } else {
+            before.push(c)
+        }
+    }
+}
+
+/// `text` with spaces inserted: `shown` holds `text`'s characters in order,
+/// and between them only spaces.
+pub open spec fn spaces_inserted(text: Seq<char>, shown: Seq<char>) -> bool
+    decreases shown.len(),
+{
+    if shown.len() == 0 {
+        text.len() == 0
+    } else if text.len() > 0 && shown.last() == text.last() && spaces_inserted(
+        text.drop_last(),
+        shown.drop_last(),
+    ) {
+        true
+    } else {
+        shown.last() == ' ' && spaces_inserted(text, shown.drop_last())
+    }
+}
+
+/// No two equal braces in a row: no `{{`, no `}}`.
+pub open spec fn no_doubled_brace(text: Seq<char>) -> bool {
+    forall|i: int| 0 <= i < text.len() - 1 ==> !(brace(#[trigger] text[i]) && text[i] == text[i + 1])
+}
+
+/// What `escape_spec` is: spaces inserted into the text, no doubled brace,
+/// and the same last character (a text is never made to end in a space).
+proof fn lemma_escape(text: Seq<char>)
+    ensures
+        spaces_inserted(text, escape_spec(text)),
+        no_doubled_brace(escape_spec(text)),
+        text.len() > 0 ==> escape_spec(text).len() > 0 && escape_spec(text).last() == text.last(),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        let init = text.drop_last();
+        lemma_escape(init);
+        let before = escape_spec(init);
+        let c = text.last();
+        if text.len() >= 2 && brace(c) && text[text.len() - 2] == c {
+            let spaced = before.push(' ');
+            assert(spaced.drop_last() =~= before);
+            assert(spaced.push(c).drop_last() =~= spaced);
+            assert(spaces_inserted(init, before));
+            assert(init.last() == c);
+            assert(spaced.last() == ' ');
+            assert(spaced.last() != init.last());
+            assert(spaces_inserted(init, spaced));
+            assert(spaces_inserted(text, spaced.push(c)));
+            assert(init.last() == c);
+            assert(before.last() == c);
+            assert forall|i: int| 0 <= i < spaced.push(c).len() - 1 implies !(brace(
+                #[trigger] spaced.push(c)[i],
+            ) && spaced.push(c)[i] == spaced.push(c)[i + 1]) by {
+                if i < before.len() - 1 {
+                    assert(spaced.push(c)[i] == before[i] && spaced.push(c)[i + 1] == before[i + 1]);
+                }
+            }
+        } else {
+            let pushed = before.push(c);
+            assert(pushed.drop_last() =~= before);
+            assert(spaces_inserted(text, pushed));
+            assert forall|i: int| 0 <= i < pushed.len() - 1 implies !(brace(#[trigger] pushed[i])
+                && pushed[i] == pushed[i + 1]) by {
+                if i < before.len() - 1 {
+                    assert(pushed[i] == before[i] && pushed[i + 1] == before[i + 1]);
+                }
+            }
+        }
+    }
+}
+
 /// Markdown text with Datadog's template braces kept literal: a `{{` in a
 /// description is not read as a template variable (RFC §7.3). A space goes
 /// between every two equal braces in a row, so a longer run (`{{{`, which
-/// one replace left as `{ {{`) holds no `{{` or `}}` either (#2597).
-pub fn escape_template(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    let mut previous = None;
-    for ch in text.chars() {
-        if matches!(ch, '{' | '}') && previous == Some(ch) {
+/// one replace left as `{ {{`) holds no `{{` or `}}` either (#2597). Proved:
+/// the result is the text with spaces inserted and no `{{` or `}}`, whatever
+/// the text; take the spaces that were added away and the text is back.
+pub fn escape_template(text: &str) -> (r: String)
+    ensures
+        r@ == escape_spec(text@),
+        spaces_inserted(text@, r@),
+        no_doubled_brace(r@),
+{
+    let mut escaped = string_with_capacity(text.len());
+    let mut previous: Option<char> = None;
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: text.chars()
+        invariant
+            read == iter.history(),
+            escaped@ == escape_spec(read),
+            previous == if read.len() > 0 {
+                Some(read.last())
+            } else {
+                None::<char>
+            },
+    {
+        proof {
+            let next = read.push(c);
+            assert(next.drop_last() =~= read);
+            assert(next.last() == c);
+            if read.len() > 0 {
+                assert(next[read.len() - 1] == read.last());
+            }
+            read = next;
+        }
+        let doubled = match previous {
+            Some(p) => p == c,
+            None => false,
+        };
+        if (c == '{' || c == '}') && doubled {
             escaped.push(' ');
         }
-        escaped.push(ch);
-        previous = Some(ch);
+        escaped.push(c);
+        previous = Some(c);
+    }
+    proof {
+        assert(read =~= text@);
+        lemma_escape(text@);
     }
     escaped
 }
+
+} // verus!
 
 /// The query and its cases in words, for the derived message's Strategy.
 fn strategy_text(block: &DatadogConfig) -> String {
@@ -520,9 +653,10 @@ fn slug(text: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// The parent of a sub-technique (`T1110.001` → `T1110`).
-fn parent_technique(id: &str) -> &str {
-    id.split_once('.').map_or(id, |(parent, _)| parent)
+/// The parent of a sub-technique (`T1110.001` → `T1110`): the one reading of
+/// an id's parent, [`technique::parent`], proved.
+fn parent_technique(id: &str) -> String {
+    technique::parent(id)
 }
 
 /// The values of `source:` the queries name (`source:okta`), each once, in
@@ -579,7 +713,7 @@ pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec
         .collect();
     let mut techniques: Vec<String> = Vec::new();
     for id in rule_techniques(cx, rule) {
-        let parent = parent_technique(&id).to_owned();
+        let parent = parent_technique(&id);
         if !techniques.contains(&parent) {
             techniques.push(parent);
         }

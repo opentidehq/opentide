@@ -280,6 +280,29 @@ mod tests {
         assert_eq!(list.sub_technique_map("T1059"), None);
     }
 
+    /// The proof of `v18_ids` (opentide-compile) takes it that every id
+    /// `v18_replacement` gives is one v18 has.
+    #[test]
+    fn every_replacement_is_a_v18_id() {
+        let list = SentinelAttack::bundled();
+        let extra = ["T9999".to_owned(), String::new(), "T1059.001".to_owned()];
+        let unknown: Vec<&String> = list
+            .later
+            .techniques
+            .keys()
+            .chain(list.retired.keys())
+            .chain(extra.iter())
+            .collect();
+        for id in unknown {
+            for replacement in list.v18_replacement(id).0 {
+                assert!(
+                    list.techniques.contains_key(replacement),
+                    "{id} -> {replacement}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_bundled_list_reads() {
         let list = SentinelAttack::bundled();

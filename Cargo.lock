@@ -3292,6 +3292,7 @@ dependencies = [
  "jiff 0.2.41",
  "minijinja",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
  "opentide-workspace",
  "percent-encoding",
@@ -3306,6 +3307,7 @@ dependencies = [
  "toml",
  "tracing",
  "unicode-properties",
+ "vstd",
 ]
 
 [[package]]

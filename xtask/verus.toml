@@ -97,4 +97,6 @@ verified = [
   # the configuration merge's run of tables, its keys in first-appearance order and their
   # chains, and its plan is the documented pairwise merge folded left.
   "opentide-schema",
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields.
+  "opentide-compile",
 ]

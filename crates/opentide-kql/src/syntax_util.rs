@@ -168,7 +168,7 @@ pub(crate) fn string_value(node: &SyntaxNode) -> Option<String> {
 /// One string token's value: `h`/`H` and `@` prefixes, the quotes or fences,
 /// the doubled quote of a verbatim string and the backslash escapes of a
 /// plain one.
-fn string_token_value(text: &str) -> String {
+pub(crate) fn string_token_value(text: &str) -> String {
     let text = text.strip_prefix(['h', 'H']).unwrap_or(text);
     for fence in ["```", "~~~"] {
         if let Some(inner) = text.strip_prefix(fence).and_then(|t| t.strip_suffix(fence)) {
