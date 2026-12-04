@@ -15,6 +15,7 @@ use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
+use crate::path::NotASegment;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
@@ -853,8 +854,9 @@ pub fn compile(
     let mut create = Object::new();
     create.insert("name".into(), name.clone().into());
     create.insert("search".into(), query.clone().into());
-    let collection = saved_searches(tenant);
-    let path = format!("{collection}{}", segment(&name));
+    let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
+    let collection = saved_searches(tenant).map_err(unsendable)?;
+    let path = format!("{collection}{}", segment(&name).map_err(unsendable)?);
     Ok(vec![
         Write::new("POST", collection, Json::Object(create)),
         Write::new("POST", path.clone(), searched(first)),
@@ -887,17 +889,21 @@ pub const DEFAULT_PORT: &str = "8089";
 
 /// `value` as one segment of a request's path: percent-encoded, unless it is
 /// a dry run's `<tenant:KEY>` placeholder.
-fn segment(value: &str) -> String {
+fn segment(value: &str) -> Result<String, NotASegment> {
     if deploy::is_tenant_value(value) {
-        return value.to_owned();
+        return Ok(value.to_owned());
     }
-    percent_encoding::utf8_percent_encode(value, deploy::PATH_SEGMENT).to_string()
+    Ok(crate::path::seg(value)?.to_string())
 }
 
 /// The URL of `tenant`'s saved searches, as a deploy sends to it:
 /// `https://<url>:<port>/servicesNS/nobody/<app>/saved/searches/`, the port
 /// `8089` and the app `search` when the tenant names none.
-pub fn saved_searches(tenant: &Tenant) -> String {
+///
+/// # Errors
+///
+/// The app is empty, `.` or `..`: no path segment can carry it.
+pub fn saved_searches(tenant: &Tenant) -> Result<String, NotASegment> {
     let host = deploy::setup_text(tenant, "url");
     let port = deploy::setup(tenant, "port").map_or_else(
         || DEFAULT_PORT.to_owned(),
@@ -909,11 +915,11 @@ pub fn saved_searches(tenant: &Tenant) -> String {
         },
     );
     let app = deploy::setup(tenant, "app").map_or_else(|| "search".to_owned(), Json::to_text);
-    format!(
+    Ok(format!(
         "https://{}:{port}/servicesNS/nobody/{}/saved/searches/",
         host.trim(),
-        segment(&app)
-    )
+        segment(&app)?
+    ))
 }
 
 #[cfg(test)]
