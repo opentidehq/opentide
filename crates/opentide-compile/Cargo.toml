@@ -93,6 +93,8 @@ tracing.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+# The KQL lexer, which reads back what `kql::kql_string` writes (#2658).
+opentide-kql.workspace = true
 # Repositories the git baseline's tests build (the version xtask locks).
 tempfile.workspace = true
 
