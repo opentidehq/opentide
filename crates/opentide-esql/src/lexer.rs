@@ -341,11 +341,8 @@ fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) -> (kept: bool)
 /// means no `*/` follows it at all; when the second value is `true`, the end
 /// is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the depth, the
 /// readings or the work; each byte costs the budget one unit per reading (at
-/// most [`MAX_READINGS`]), and the budget never grows.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the loop invariants and the steps between its lines are the proof (#2667)"
-)]
+/// most [`MAX_READINGS`]), the budget never grows, and the work (a reading
+/// stepped over a byte) is at most the budget spent (`comment_scan`).
 fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
     requires
         rest@.len() >= 2,
@@ -356,6 +353,33 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
         },
         r.1 ==> comment_end(rest@, 0) == ends(r.0),
         *final(budget) <= *old(budget),
+{
+    let mut steps: Ghost<nat> = Ghost(0);
+    comment_scan(rest, budget, &mut steps)
+}
+
+/// [`block_comment`] with its work counted in `steps`: one per reading
+/// stepped over one byte. Each step spends a unit of the budget, so the steps
+/// taken are at most the budget spent (#2667): a call never works past the
+/// budget it is given. A byte read is at least one step (a reading is always
+/// left while the scan goes on).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop invariants and the steps between its lines are the proof (#2667)"
+)]
+fn comment_scan(rest: &[u8], budget: &mut usize, steps: &mut Ghost<nat>) -> (r: (
+    Option<usize>,
+    bool,
+))
+    requires
+        rest@.len() >= 2,
+    ensures
+        match r.0 {
+            Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
+            None => forall|j: int| 2 <= j ==> !#[trigger] closes_at(rest@, j),
+        },
+        r.1 ==> comment_end(rest@, 0) == ends(r.0),
+        final(steps)@ + *final(budget) <= old(steps)@ + *old(budget),
 {
     // The budget spent: one unit per reading per byte.
     let ghost mut spent: nat = 0;
@@ -376,6 +400,7 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
             2 <= i <= rest@.len(),
             readings@.len() <= MAX_READINGS,
             spent + *budget == *old(budget),
+            steps@ <= old(steps)@ + spent,
             exact ==> comment_end(rest@, 0) == comment_run(
                 rest@,
                 i as int,
@@ -409,6 +434,7 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
         let mut closed = false;
         let mut k = 0;
         let ghost end_before = end;
+        let ghost base = steps@;
         proof {
             assert(spec_readings(next@) =~= Seq::<CommentReading>::empty());
         }
@@ -417,6 +443,14 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
                 0 <= k <= readings@.len(),
                 readings@.len() <= MAX_READINGS,
                 spent + *budget == *old(budget),
+                base + readings@.len() <= old(steps)@ + spent,
+                // One step per reading stepped over this byte.
+                steps@ <= base + k + if closed {
+                    1int
+                } else {
+                    0int
+                },
+                closed ==> k < readings@.len(),
                 !closed ==> end == end_before,
                 exact ==> comment_end(rest@, 0) == comment_run(
                     rest@,
@@ -451,6 +485,7 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
                 1int
             },
         {
+            *steps = Ghost(steps@ + 1);
             let (depth, half) = readings[k];
             let ghost was = next@;
             proof {
