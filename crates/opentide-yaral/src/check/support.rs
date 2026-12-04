@@ -69,22 +69,28 @@ pub(crate) fn integer(text: &str) -> Option<u64> {
     Some(text.parse().unwrap_or(u64::MAX))
 }
 
-/// A duration's minutes, and its unit.
+/// A duration's whole minutes, and its unit. Minutes too many for `u64` are
+/// `u64::MAX`, past every limit, as an integer literal's value saturates: an
+/// amount too large for `u64` read as no duration (#2642).
 pub(crate) fn duration(text: &str) -> Option<(u64, &str)> {
     // ASCII digits: as many bytes as characters.
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let (amount, unit) = text.split_at_checked(digits)?;
-    let amount: u64 = amount.parse().ok()?;
-    let per = match unit {
-        "s" => return Some((amount / 60, unit)),
-        "m" => 1,
-        "h" => 60,
-        "d" => DAY,
-        "w" => 7 * DAY,
-        "mo" => 30 * DAY,
+    if amount.is_empty() {
+        return None;
+    }
+    let amount: u128 = amount.parse().unwrap_or(u128::MAX);
+    let seconds: u128 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 60 * u128::from(DAY),
+        "w" => 7 * 60 * u128::from(DAY),
+        "mo" => 30 * 60 * u128::from(DAY),
         _ => return Some((0, unit)),
     };
-    Some((amount.saturating_mul(per), unit))
+    let minutes = amount.saturating_mul(seconds) / 60;
+    Some((u64::try_from(minutes).unwrap_or(u64::MAX), unit))
 }
 
 pub(crate) fn format_minutes(minutes: u64) -> String {
@@ -305,6 +311,14 @@ mod tests {
         assert_eq!(duration("30m"), Some((30, "m")));
         assert_eq!(duration("2d"), Some((2 * DAY, "d")));
         assert_eq!(duration("10x"), Some((0, "x")));
+        // An amount too large for `u64` saturates, as a count does (#2642).
+        assert_eq!(duration("99999999999999999999m"), Some((u64::MAX, "m")));
+        assert_eq!(duration("99999999999999999999d"), Some((u64::MAX, "d")));
+        assert_eq!(
+            duration("99999999999999999999s"),
+            Some((1_666_666_666_666_666_666, "s"))
+        );
+        assert_eq!(duration("m"), None);
         assert_eq!(integer("42"), Some(42));
         assert_eq!(integer("99999999999999999999"), Some(u64::MAX));
         assert_eq!(integer("+4"), None);

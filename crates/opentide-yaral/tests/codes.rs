@@ -217,6 +217,19 @@ fn match_window() {
             codes::YARAL_MATCH_WINDOW,
         );
     }
+    // A duration too large for `u64` is over the limit, not an unreadable
+    // length (#2642).
+    let huge = analyze(&rule(
+        EVENTS,
+        &format!("  match:\n    $u over 99999999999999999999m\n{CONDITION}"),
+    ));
+    assert!(
+        huge.diagnostics
+            .iter()
+            .any(|d| d.code == codes::YARAL_MATCH_WINDOW && d.message.contains("is 1m to 14d")),
+        "{:?}",
+        huge.diagnostics
+    );
     for window in [
         "$u over 14d",
         "$u by 72h",
