@@ -399,6 +399,24 @@ impl QuoteMemo {
     }
 }
 
+/// The bytes the scan of the `quote` string at `start` reads, from `start`:
+/// none when the memo skips it, else to its closing quote, or to where it
+/// stopped, that byte included.
+spec fn quote_read(m: Skip, b: Seq<u8>, quote: u8, start: int) -> int {
+    if m.lo <= start < m.hi {
+        0
+    } else {
+        match quoted_ref(b, quote, start + 1) {
+            Ok(e) => e - start,
+            Err(f) => if f < b.len() {
+                f + 1 - start
+            } else {
+                b.len() - start
+            },
+        }
+    }
+}
+
 /// The scan of the `quote` string at `start` of `s` (`quote` is `"` or
 /// `'`): the index after its closing quote, or none, and the bytes read. It
 /// is `string_ref` whatever the memo says of the source, and the memo stays
@@ -425,7 +443,14 @@ fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip)
             s.spec_bytes(),
             e as int,
         ),
-        final(memo).reads@ <= final(memo).front@ <= s.spec_bytes().len(),
+        final(memo).reads@ == old(memo).reads@ + quote_read(
+            *old(memo),
+            s.spec_bytes(),
+            quote,
+            start as int,
+        ),
+        r.1 == quote_read(*old(memo), s.spec_bytes(), quote, start as int),
+        final(memo).last@ >= old(memo).last@,
 {
     let b = s.as_bytes();
     let len = b.len();
@@ -504,6 +529,20 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
             s.spec_bytes(),
             e as int,
         ),
+        s.spec_bytes()[start as int] == 0x22u8 ==> final(memo).single == old(memo).single
+            && final(memo).double.reads@ == old(memo).double.reads@ + quote_read(
+            old(memo).double,
+            s.spec_bytes(),
+            0x22u8,
+            start as int,
+        ) && r.1 == quote_read(old(memo).double, s.spec_bytes(), 0x22u8, start as int),
+        s.spec_bytes()[start as int] == 0x27u8 ==> final(memo).double == old(memo).double
+            && final(memo).single.reads@ == old(memo).single.reads@ + quote_read(
+            old(memo).single,
+            s.spec_bytes(),
+            0x27u8,
+            start as int,
+        ) && r.1 == quote_read(old(memo).single, s.spec_bytes(), 0x27u8, start as int),
 {
     let b = s.as_bytes();
     if b[start] == b'\'' {

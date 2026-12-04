@@ -819,13 +819,61 @@ fn dq_body(b: &[u8], from: usize) -> (r: Result<usize, usize>)
     Err(len)
 }
 
-/// The body of a triple-quoted string from `from`: `triple_ref`.
-fn triple_body(b: &[u8], from: usize) -> (r: Option<usize>)
+/// Where a line ends at or after `i`: the first line break, or the end.
+pub open spec fn line_stop(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if i >= b.len() || i < 0 {
+        b.len() as int
+    } else if line_break(b[i]) {
+        i
+    } else {
+        line_stop(b, i + 1)
+    }
+}
+
+/// `line_stop` is at or after `i`, inside the source, and no line break comes
+/// before it.
+proof fn lemma_line_stop(b: Seq<u8>, i: int)
+    requires
+        0 <= i <= b.len(),
+    ensures
+        i <= line_stop(b, i) <= b.len(),
+        line_stop(b, i) < b.len() ==> line_break(b[line_stop(b, i)]),
+        forall|k: int| i <= k < line_stop(b, i) ==> !line_break(#[trigger] b[k]),
+    decreases b.len() - i,
+{
+    if i < b.len() && !line_break(b[i]) {
+        lemma_line_stop(b, i + 1);
+    }
+}
+
+/// A triple-quoted scan that finds no close from `i` finds none from any `j`
+/// between `i` and the end of its line: it read every `"""` there.
+proof fn lemma_triple_none_from(b: Seq<u8>, i: int, j: int)
+    requires
+        0 <= i <= j <= line_stop(b, i),
+        triple_ref(b, i) is None,
+    ensures
+        triple_ref(b, j) is None,
+    decreases b.len() - i,
+{
+    if i < b.len() && !line_break(b[i]) && j > i {
+        lemma_triple_none_from(b, i + 1, j);
+    }
+}
+
+/// The body of a triple-quoted string from `from`: `triple_ref`, and where it
+/// stopped when it found none, the end of the line (`line_stop`).
+fn triple_body(b: &[u8], from: usize) -> (r: Result<usize, usize>)
     requires
         from <= b@.len(),
     ensures
-        opt(r) == triple_ref(b@, from as int),
-        r matches Some(e) ==> from + 3 <= e <= b@.len() && b@[e - 1] == 0x22u8,
+        match r {
+            Ok(e) => triple_ref(b@, from as int) == Some(e as int) && from + 3 <= e <= b@.len()
+                && b@[e - 1] == 0x22u8,
+            Err(l) => triple_ref(b@, from as int) is None && l == line_stop(b@, from as int),
+        },
 {
     let len = b.len();
     let mut i = from;
@@ -834,10 +882,11 @@ fn triple_body(b: &[u8], from: usize) -> (r: Option<usize>)
             len == b@.len(),
             from <= i <= len,
             triple_ref(b@, i as int) == triple_ref(b@, from as int),
+            line_stop(b@, i as int) == line_stop(b@, from as int),
         decreases len - i,
     {
         if b[i] == b'\r' || b[i] == b'\n' {
-            return None;
+            return Err(i);
         }
         if len - i >= 3 && b[i] == b'"' && b[i + 1] == b'"' && b[i + 2] == b'"' {
             let mut quotes = 0;
@@ -858,11 +907,104 @@ fn triple_body(b: &[u8], from: usize) -> (r: Option<usize>)
             {
                 quotes += 1;
             }
-            return Some(i + 3 + quotes);
+            return Ok(i + 3 + quotes);
         }
         i += 1;
     }
-    None
+    Err(len)
+}
+
+/// What the memo of the triple-quoted scans says of the source: from each
+/// `"""` in `lo..hi` the scan finds no close (`triple_fails`), `hi` being the
+/// end of the line a failed scan read. The ghosts count the bytes the scans
+/// read (`reads`), where the reading has got to (`front`), and `gate`, a byte
+/// that is no quote just before `front`: where the last scan stopped reading.
+#[derive(Clone, Copy)]
+struct Triple {
+    lo: usize,
+    hi: usize,
+    reads: Ghost<int>,
+    front: Ghost<int>,
+    gate: Ghost<int>,
+}
+
+/// No triple-quoted scan from a `"""` in `lo..hi` closes.
+#[verifier::opaque]
+spec fn triple_fails(b: Seq<u8>, lo: int, hi: int) -> bool {
+    forall|k: int| lo <= k < hi && #[trigger] triple_at(b, k) ==> triple_ref(b, k + 3) is None
+}
+
+/// What the memo says of the source is true, and its counts are in step, with
+/// `last` the string memo's last token end: the bytes read are at most where
+/// the reading has got to, which is inside the source and either no further
+/// than `last`, or one past the `gate`, which no scan not skipped starts at or
+/// before.
+spec fn triple_ok(t: Triple, b: Seq<u8>, last: int) -> bool {
+    &&& t.lo <= t.hi <= b.len()
+    &&& triple_fails(b, t.lo as int, t.hi as int)
+    &&& 0 <= t.reads@ <= t.front@ <= b.len()
+    &&& t.front@ <= last || {
+        &&& t.front@ <= t.gate@ + 1
+        &&& 0 <= t.gate@ <= b.len()
+        &&& t.gate@ == b.len() || b[t.gate@] != 0x22u8
+        &&& last >= t.gate@ || (t.lo <= last && t.hi == t.gate@)
+    }
+}
+
+/// A scan not skipped starts at or past what the last one read.
+proof fn triple_not_skipped(t: Triple, b: Seq<u8>, start: int, last: int)
+    requires
+        triple_ok(t, b, last),
+        last <= start < b.len(),
+        b[start] == 0x22u8,
+        !(t.lo <= start < t.hi),
+    ensures
+        t.front@ <= start,
+{
+}
+
+/// The memo stays true as the last token's end moves on.
+proof fn lemma_triple_ok_last(t: Triple, b: Seq<u8>, last: int, later: int)
+    requires
+        triple_ok(t, b, last),
+        last <= later,
+    ensures
+        triple_ok(t, b, later),
+{
+}
+
+impl Triple {
+    /// The memo that says nothing.
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>, last: int| 0 <= last ==> #[trigger] triple_ok(r, b, last),
+    {
+        let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
+        proof {
+            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(r, b, last) by {
+                reveal(triple_fails);
+            }
+        }
+        r
+    }
+}
+
+/// The bytes the triple-quoted scan from the `"""` at `start` reads, from
+/// `start`: to its end and the byte after it when that is no quote (the
+/// closing quotes are counted to five), or to its line break.
+pub open spec fn triple_read(b: Seq<u8>, start: int) -> int {
+    match triple_ref(b, start + 3) {
+        Some(e) => if e < b.len() && b[e] != 0x22u8 {
+            e + 1 - start
+        } else {
+            e - start
+        },
+        None => if line_stop(b, start + 3) < b.len() {
+            line_stop(b, start + 3) + 1 - start
+        } else {
+            b.len() - start
+        },
+    }
 }
 
 /// What the memo of the string scans says of the source: from each start in
@@ -949,23 +1091,156 @@ proof fn lemma_fails_record(b: Seq<u8>, start: int, f: int)
     reveal(fails);
 }
 
+/// The triple-quoted scan at the `"""` at `start` of `s`, unless its memo
+/// skips it: the index after its closing quotes, or none, and the bytes it
+/// read. A scan that fails records the line it read (`triple_fails`), so a
+/// later `"""` on it is not scanned again; the memo stays true for every
+/// later token end.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: the proof reads `last`, a build erases it")
+)]
+fn triple_scan(s: &str, start: usize, triple: &mut Triple, last: Ghost<int>) -> (r: (
+    Option<usize>,
+    usize,
+))
+    requires
+        triple_ok(*old(triple), s.spec_bytes(), last@),
+        last@ <= start,
+        triple_at(s.spec_bytes(), start as int),
+    ensures
+        opt(r.0) == triple_ref(s.spec_bytes(), start + 3),
+        r.0 matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ) && triple_ok(*final(triple), s.spec_bytes(), e as int),
+        r.0 is None ==> forall|l: int|
+            l >= last@ && l >= start + 1 ==> #[trigger] triple_ok(*final(triple), s.spec_bytes(), l),
+        r.1 == if old(triple).lo <= start < old(triple).hi {
+            0
+        } else {
+            triple_read(s.spec_bytes(), start as int)
+        },
+        final(triple).reads@ == old(triple).reads@ + r.1,
+{
+    let b = s.as_bytes();
+    let len = b.len();
+    let ghost bs = b@;
+    proof {
+        reveal(triple_fails);
+    }
+    if triple.lo <= start && start < triple.hi {
+        proof {
+            assert forall|l: int| l >= last@ && l >= start + 1 implies #[trigger] triple_ok(
+                *triple,
+                bs,
+                l,
+            ) by {
+                lemma_triple_ok_last(*triple, bs, last@, l);
+            }
+        }
+        return (None, 0);
+    }
+    proof {
+        triple_not_skipped(*triple, bs, start as int, last@);
+    }
+    match triple_body(b, start + 3) {
+        Ok(end) => {
+            proof {
+                encode_utf8_valid_utf8(s@);
+                lemma_ascii_char(bs, end as int - 1);
+            }
+            let stop = if end < len && b[end] != b'"' {
+                end + 1
+            } else {
+                end
+            };
+            triple.reads = Ghost(triple.reads@ + (stop - start));
+            triple.front = Ghost(stop as int);
+            triple.gate = Ghost(end as int);
+            (Some(end), stop - start)
+        },
+        Err(line) => {
+            proof {
+                lemma_line_stop(bs, start + 3);
+                assert forall|k: int| start <= k < line && #[trigger] triple_at(bs, k) implies triple_ref(
+                    bs,
+                    k + 3,
+                ) is None by {
+                    assert(!line_break(bs[k + 1]) && !line_break(bs[k + 2]));
+                    if k + 3 > line {
+                        assert(line == k + 1 || line == k + 2);
+                    }
+                    lemma_triple_none_from(bs, start + 3, k + 3);
+                }
+            }
+            let stop = if line < len {
+                line + 1
+            } else {
+                line
+            };
+            triple.reads = Ghost(triple.reads@ + (stop - start));
+            triple.front = Ghost(stop as int);
+            triple.gate = Ghost(line as int);
+            triple.lo = start;
+            triple.hi = line;
+            (None, stop - start)
+        },
+    }
+}
+
+/// The bytes the double-quoted reading at the `"` at `start` reads, from
+/// `start`: none when the memo skips it or a triple-quoted string is read
+/// instead, else to its closing quote, or to where it failed, that byte
+/// included.
+spec fn dq_read(m: Skip, b: Seq<u8>, start: int) -> int {
+    if m.lo <= start < m.hi || (triple_at(b, start) && triple_ref(b, start + 3) is Some) {
+        0
+    } else {
+        match dq_ref(b, start + 1) {
+            Ok(e) => e - start,
+            Err(f) => if f < b.len() {
+                f + 1 - start
+            } else {
+                b.len() - start
+            },
+        }
+    }
+}
+
+/// The bytes the triple-quoted scan at the `"` at `start` reads: none when
+/// either memo skips it or no `"""` starts there, else `triple_read`.
+spec fn tq_read(m: Skip, t: Triple, b: Seq<u8>, start: int) -> int {
+    if m.lo <= start < m.hi || t.lo <= start < t.hi || !triple_at(b, start) {
+        0
+    } else {
+        triple_read(b, start)
+    }
+}
+
 /// The scan of the string at the `"` at `start` of `s`: the index after its
 /// closing quote and the bytes it read, or none. It is `string_ref` whatever
-/// the memo says of the source, and the memo stays true: a reading that fails
-/// records where, so a later start before it is not scanned again (the bytes
-/// the double-quoted readings read, `reads`, never pass `front`, which stays
-/// inside the source). The driver calls it at increasing starts (`last`),
-/// which it cannot state: trusted (docs/internal/proofs.md). The end is after
-/// a `"`, which is ASCII, so a char boundary.
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
-fn string_at(s: &str, start: usize, memo: &mut Skip) -> (r: (Option<usize>, usize))
+/// the memos say of the source, and the memos stay true: a reading that fails
+/// records where, so a later start before it is not scanned again. The bytes
+/// each kind of reading reads (`reads`, the double-quoted readings', and the
+/// triple-quoted scans') never pass its `front`, which stays inside the
+/// source, and the bytes returned are what both read. The driver calls it at
+/// increasing starts (`last`), which it cannot state: trusted
+/// (docs/internal/proofs.md). The end is after a `"`, which is ASCII, so a
+/// char boundary.
+fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r: (
+    Option<usize>,
+    usize,
+))
     requires
         memo_ok(*old(memo), s.spec_bytes()),
+        triple_ok(*old(triple), s.spec_bytes(), old(memo).last@),
         start < s.spec_bytes().len(),
         s.spec_bytes()[start as int] == 0x22u8,
         old(memo).last@ <= start,
     ensures
         memo_ok(*final(memo), s.spec_bytes()),
+        triple_ok(*final(triple), s.spec_bytes(), final(memo).last@),
         opt(r.0) == match string_ref(s.spec_bytes(), start as int) {
             Ok(e) => Some(e),
             Err(_) => None,
@@ -974,46 +1249,68 @@ fn string_at(s: &str, start: usize, memo: &mut Skip) -> (r: (Option<usize>, usiz
             s.spec_bytes(),
             e as int,
         ),
-        final(memo).reads@ <= final(memo).front@ <= s.spec_bytes().len(),
+        final(memo).reads@ == old(memo).reads@ + dq_read(*old(memo), s.spec_bytes(), start as int),
+        final(triple).reads@ == old(triple).reads@ + tq_read(
+            *old(memo),
+            *old(triple),
+            s.spec_bytes(),
+            start as int,
+        ),
+        dq_read(*old(memo), s.spec_bytes(), start as int) + tq_read(
+            *old(memo),
+            *old(triple),
+            s.spec_bytes(),
+            start as int,
+        ) <= usize::MAX ==> r.1 == dq_read(*old(memo), s.spec_bytes(), start as int) + tq_read(
+            *old(memo),
+            *old(triple),
+            s.spec_bytes(),
+            start as int,
+        ),
 {
     let b = s.as_bytes();
     let len = b.len();
+    let ghost bs = b@;
+    let ghost last0 = memo.last@;
     if memo.lo <= start && start < memo.hi {
         proof {
             reveal(fails);
         }
         memo.last = Ghost(start as int + 1);
+        proof {
+            lemma_triple_ok_last(*triple, bs, last0, memo.last@);
+        }
         return (None, 0);
     }
+    let mut tread: usize = 0;
     if len - start > 2 && b[start + 1] == b'"' && b[start + 2] == b'"' {
-        if let Some(end) = triple_body(b, start + 3) {
-            proof {
-                encode_utf8_valid_utf8(s@);
-                lemma_ascii_char(b@, end as int - 1);
-            }
+        let (found, read) = triple_scan(s, start, triple, Ghost(memo.last@));
+        if let Some(end) = found {
             memo.last = Ghost(end as int);
-            return (Some(end), end - start);
+            return (Some(end), read);
         }
+        tread = read;
     }
     proof {
-        lemma_not_skipped(*memo, b@, start as int);
-        lemma_dq(b@, start as int + 1);
+        lemma_not_skipped(*memo, bs, start as int);
+        lemma_dq(bs, start as int + 1);
     }
-    match dq_body(b, start + 1) {
+    let ghost tri = *triple;
+    let r = match dq_body(b, start + 1) {
         Ok(end) => {
             proof {
                 encode_utf8_valid_utf8(s@);
-                assert(b@[end - 1] == 0x22u8);
-                lemma_ascii_char(b@, end as int - 1);
+                assert(bs[end - 1] == 0x22u8);
+                lemma_ascii_char(bs, end as int - 1);
             }
             memo.reads = Ghost(memo.reads@ + (end - start) as int);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
-            (Some(end), end - start)
+            (Some(end), tread.saturating_add(end - start))
         },
         Err(failed) => {
             proof {
-                lemma_fails_record(b@, start as int, failed as int);
+                lemma_fails_record(bs, start as int, failed as int);
             }
             let read = if failed < len {
                 failed + 1
@@ -1025,9 +1322,19 @@ fn string_at(s: &str, start: usize, memo: &mut Skip) -> (r: (Option<usize>, usiz
             memo.last = Ghost(start as int + 1);
             memo.lo = start;
             memo.hi = failed;
-            (None, read - start)
+            (None, tread.saturating_add(read - start))
         },
+    };
+    proof {
+        if triple_ok(tri, bs, last0) {
+            lemma_triple_ok_last(tri, bs, last0, memo.last@);
+        } else {
+            // A triple-quoted scan ran and found none: the memo holds past `start`.
+            assert(memo.last@ >= start + 1);
+            assert(triple_ok(tri, bs, memo.last@));
+        }
     }
+    r
 }
 
 } // verus!
@@ -1122,6 +1429,9 @@ struct Driver<'s> {
     /// escape (`\"`), and the reading from it is that one's from the next byte on. Without it,
     /// `\"` repeated after a `"` is read quadratically.
     string_miss: Skip,
+    /// Where a `"""` began a string that failed: none from `.lo` to before `.hi` (the end of
+    /// the line it read) closes one.
+    triple_miss: Triple,
     /// What the readings of block comments may still cost (reading steps).
     budget: usize,
 }
@@ -1148,7 +1458,12 @@ impl Driver<'_> {
         }
         if rest.starts_with('"') {
             // The scan is `string_at`, proved (#2639); a string it finds ends where it says.
-            let (end, read) = string_at(self.source, self.pos, &mut self.string_miss);
+            let (end, read) = string_at(
+                self.source,
+                self.pos,
+                &mut self.string_miss,
+                &mut self.triple_miss,
+            );
             #[cfg(test)]
             STRING_READS.with(|n| n.set(n.get() + read));
             #[cfg(not(test))]
@@ -1363,6 +1678,7 @@ fn new_driver(source: &str) -> (d: Driver<'_>) {
         after_in: false,
         no_block_close: false,
         string_miss: Skip::new(),
+        triple_miss: Triple::new(),
         budget: 16 * source.len() + 200_000,
     }
 }
@@ -1563,13 +1879,13 @@ mod tests {
                 let source: String = (0..len)
                     .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
                     .collect();
-                let mut kept = Skip::new();
+                let (mut kept, mut kept_triple) = (Skip::new(), Triple::new());
                 for (at, _) in source.match_indices('"') {
                     let oracle = string(crate::cut(&source, at, source.len()))
                         .ok()
                         .map(|l| at + l);
-                    let (alone, _) = string_at(&source, at, &mut Skip::new());
-                    let (with_memo, _) = string_at(&source, at, &mut kept);
+                    let (alone, _) = string_at(&source, at, &mut Skip::new(), &mut Triple::new());
+                    let (with_memo, _) = string_at(&source, at, &mut kept, &mut kept_triple);
                     assert_eq!(alone, oracle, "{source:?} at {at}");
                     assert_eq!(with_memo, oracle, "{source:?} at {at}, with the memo");
                 }
