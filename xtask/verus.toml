@@ -37,7 +37,8 @@ verified = [
   "opentide-spec",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
-  # byte offsets (#2612).
+  # byte offsets (#2612); the crate root: byte offsets to LSP positions and
+  # back, the line table and the converters (#2604).
   "opentide-core",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
