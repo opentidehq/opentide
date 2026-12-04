@@ -683,7 +683,7 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
 ///
 /// The pattern's texts between the stars go to [`texts_match`]: linear, and
 /// it allocates only the texts' list. Proved (#2635): the result is the
-/// reference match [`wild`] of the pattern's bytes, `*` a star. Over UTF-8
+/// reference match `wild` of the pattern's bytes, `*` a star. Over UTF-8
 /// that is the match by characters: a star's run ends where a literal
 /// character starts, and a character's bytes are found only where it is.
 pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
