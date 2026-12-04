@@ -86,7 +86,7 @@ parse_external_allocations = 966
 [esql]
 analyze_corpus = 8105900
 analyze_corpus_allocations = 27733
-analyze_external = 1853669
+analyze_external = 1845394
 analyze_external_allocations = 5149
 parse_corpus = 3153112
 parse_corpus_allocations = 6430
