@@ -970,10 +970,23 @@ fn key(object_uuid: &str, integration: &str, target: &str) -> Key {
     }
 }
 
-/// The line of one line of the file.
+/// The line of one line of the file. A record with a string that is not
+/// UTF-8 is still a record (`serde_json` refuses such bytes): it is read
+/// lossily, as the ledger read every line before #2664, so its key still
+/// finds it and a later `put` replaces it. Records are written again on
+/// save, so only a line that is no record is kept byte for byte.
 fn slot(bytes: &[u8]) -> Slot<Line> {
-    match serde_json::from_slice::<Json>(bytes) {
-        Ok(Json::Object(record)) => match key_of(&record) {
+    let parsed = match serde_json::from_slice::<Json>(bytes) {
+        Ok(parsed) => Some(parsed),
+        Err(_) if std::str::from_utf8(bytes).is_err() => {
+            serde_json::from_str::<Json>(&String::from_utf8_lossy(bytes))
+                .ok()
+                .filter(|parsed| matches!(parsed, Json::Object(record) if key_of(record).is_some()))
+        }
+        Err(_) => None,
+    };
+    match parsed {
+        Some(Json::Object(record)) => match key_of(&record) {
             Some(key) => Slot::Keyed(key, Line::Record(record)),
             None => Slot::Plain(Line::Record(record)),
         },
@@ -1132,11 +1145,26 @@ mod tests {
         ledger.save().unwrap();
         let saved = std::fs::read(&file).unwrap();
         assert!(
-            saved.starts_with(old),
+            saved.starts_with(b"caf\xe9 \xff\xfe\n"),
             "{:?}",
             String::from_utf8_lossy(&saved)
         );
-        assert!(Ledger::load(&file).get("b", "misp", "t").is_some());
+        let loaded = Ledger::load(&file);
+        assert!(loaded.get("b", "misp", "t").is_some());
+        // The record whose note is not UTF-8 is still a record: its key
+        // finds it, and a `put` of its key replaces it rather than adding
+        // a second line (for MISP, an update rather than a create).
+        assert!(ledger.get("a", "misp", "t").is_some());
+        assert!(loaded.get("a", "misp", "t").is_some());
+        let mut again = Ledger::load(&file);
+        again.put(record("a", "synced"));
+        again.save().unwrap();
+        let saved = std::fs::read(&file).unwrap();
+        let records = saved
+            .split(|byte| *byte == b'\n')
+            .filter(|line| line.windows(17).any(|w| w == b"\"object_uuid\":\"a\""))
+            .count();
+        assert_eq!(records, 1, "{:?}", String::from_utf8_lossy(&saved));
     }
 
     #[test]
