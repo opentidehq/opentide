@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use opentide_schema::vocab::Vocabularies;
 
 use rayon::prelude::*;
+use vstd::prelude::*;
 
 use crate::config::{self, ConfigError, Configuration};
 use crate::discover;
@@ -201,6 +202,162 @@ fn listed(scans: &[FamilyScan]) -> Vec<PathBuf> {
         .collect()
 }
 
+verus! {
+
+/// A refresh keeps the parse of a file the cache holds that no change names,
+/// and reads every other listed file again (#2630).
+pub open spec fn must_read(cached: bool, stale: bool) -> bool {
+    !(cached && !stale)
+}
+
+/// The positions of the listed files a refresh reads again, in listing
+/// order: `cached[i]` is whether the cache holds file `i`, `stale[i]` whether
+/// a change names it.
+pub open spec fn reads(cached: Seq<bool>, stale: Seq<bool>) -> Seq<int>
+    decreases cached.len(),
+{
+    if cached.len() == 0 {
+        Seq::empty()
+    } else {
+        reads(cached.drop_last(), stale.drop_last()) + if must_read(
+            cached.last(),
+            stale.last(),
+        ) {
+            seq![cached.len() - 1]
+        } else {
+            Seq::empty()
+        }
+    }
+}
+
+/// The listed files a refresh reads again: exactly those it cannot keep, once
+/// each, in listing order.
+pub(crate) fn files_to_read(cached: &[bool], stale: &[bool]) -> (r: Vec<usize>)
+    requires
+        cached.len() == stale.len(),
+    ensures
+        r.len() == reads(cached@, stale@).len(),
+        forall|k: int| 0 <= k < r.len() ==> #[trigger] r@[k] as int == reads(cached@, stale@)[k],
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < cached.len()
+        invariant
+            i <= cached.len(),
+            cached.len() == stale.len(),
+            out.len() == reads(cached@.take(i as int), stale@.take(i as int)).len(),
+            forall|k: int|
+                0 <= k < out.len() ==> #[trigger] out@[k] as int == reads(
+                    cached@.take(i as int),
+                    stale@.take(i as int),
+                )[k],
+        decreases cached.len() - i,
+    {
+        proof {
+            assert(cached@.take(i as int + 1).drop_last() =~= cached@.take(i as int));
+            assert(stale@.take(i as int + 1).drop_last() =~= stale@.take(i as int));
+            assert(cached@.take(i as int + 1).last() == cached@[i as int]);
+            assert(stale@.take(i as int + 1).last() == stale@[i as int]);
+            assert(cached@.take(i as int + 1).len() == i + 1);
+        }
+        let ghost before = reads(cached@.take(i as int), stale@.take(i as int));
+        if !cached[i] || stale[i] {
+            out.push(i);
+        }
+        proof {
+            let now = reads(cached@.take(i as int + 1), stale@.take(i as int + 1));
+            let tail: Seq<int> = if must_read(cached@[i as int], stale@[i as int]) {
+                seq![i as int]
+            } else {
+                Seq::empty()
+            };
+            assert(now == before + tail);
+        }
+        i += 1;
+    }
+    proof {
+        assert(cached@.take(cached.len() as int) =~= cached@);
+        assert(stale@.take(stale.len() as int) =~= stale@);
+    }
+    out
+}
+
+/// A file is read again exactly when the refresh cannot keep its parse (the
+/// parses after it are `refreshed`, `index::lemma_invalidate_is_full_load`):
+/// every position `reads` lists is a file it cannot keep, and every such file
+/// is listed.
+pub proof fn lemma_reads_are_the_unkept(cached: Seq<bool>, stale: Seq<bool>)
+    requires
+        cached.len() == stale.len(),
+    ensures
+        forall|k: int|
+            0 <= k < reads(cached, stale).len() ==> 0 <= (#[trigger] reads(cached, stale)[k])
+                < cached.len() && must_read(
+                cached[reads(cached, stale)[k]],
+                stale[reads(cached, stale)[k]],
+            ),
+        forall|i: int|
+            0 <= i < cached.len() && must_read(#[trigger] cached[i], stale[i]) ==> exists|k: int|
+                0 <= k < reads(cached, stale).len() && (#[trigger] reads(cached, stale)[k]) == i,
+    decreases cached.len(),
+{
+    if cached.len() > 0 {
+        let init_c = cached.drop_last();
+        let init_s = stale.drop_last();
+        lemma_reads_are_the_unkept(init_c, init_s);
+        let before = reads(init_c, init_s);
+        let tail: Seq<int> = if must_read(cached.last(), stale.last()) {
+            seq![cached.len() - 1]
+        } else {
+            Seq::empty()
+        };
+        assert(reads(cached, stale) == before + tail);
+        assert forall|k: int|
+            0 <= k < reads(cached, stale).len() implies 0 <= (#[trigger] reads(cached, stale)[k])
+            < cached.len() && must_read(
+            cached[reads(cached, stale)[k]],
+            stale[reads(cached, stale)[k]],
+        ) by {
+            if k < before.len() {
+                assert((before + tail)[k] == before[k]);
+                let x = before[k];
+                assert(0 <= x < init_c.len());
+                assert(init_c[x] == cached[x]);
+                assert(init_s[x] == stale[x]);
+            } else {
+                assert(tail.len() > 0);
+                assert(must_read(cached.last(), stale.last()));
+                assert((before + tail)[k] == tail[k - before.len()]);
+                assert(k == before.len());
+                assert(tail[0] == cached.len() - 1);
+            }
+        }
+        assert forall|i: int|
+            0 <= i < cached.len() && must_read(#[trigger] cached[i], stale[i]) implies exists|k: int|
+            0 <= k < reads(cached, stale).len() && (#[trigger] reads(cached, stale)[k]) == i by {
+            if i < cached.len() - 1 {
+                assert(init_c[i] == cached[i] && init_s[i] == stale[i]);
+                assert(must_read(init_c[i], init_s[i]));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == i;
+                assert((before + tail)[k] == before[k]);
+                assert(0 <= k < reads(cached, stale).len());
+                assert(reads(cached, stale)[k] == i);
+            } else {
+                assert(cached.last() == cached[i] && stale.last() == stale[i]);
+                assert(must_read(cached.last(), stale.last()));
+                assert(tail.len() == 1);
+                let k = before.len() as int;
+                assert((before + tail)[k] == tail[0]);
+                assert(tail[0] == cached.len() - 1);
+                assert(0 <= k < reads(cached, stale).len());
+                assert(reads(cached, stale)[k] == i);
+            }
+        }
+    }
+}
+
+} // verus!
+
 /// Reads and parses `paths` in parallel, each exactly once.
 fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
     paths
@@ -288,13 +445,20 @@ impl Workspace {
         let scans = Arc::clone(&self.scans);
         let missing: Vec<PathBuf> = {
             let files = listed(&scans);
+            // What the cache holds of each listed file, and what the changes
+            // name, before anything is dropped: the files to read again are
+            // those a refresh cannot keep (`files_to_read`, proved).
+            let cached: Vec<bool> = files
+                .iter()
+                .map(|path| self.parsed.contains_key(path))
+                .collect();
+            let named: Vec<bool> = files.iter().map(|path| stale.contains(path)).collect();
             let keep: HashSet<&PathBuf> = files.iter().collect();
             self.parsed
                 .retain(|path, _| keep.contains(path) && !stale.contains(path));
-            files
-                .iter()
-                .filter(|path| !self.parsed.contains_key(*path))
-                .cloned()
+            files_to_read(&cached, &named)
+                .into_iter()
+                .filter_map(|at| files.get(at).cloned())
                 .collect()
         };
         let fresh = read_and_parse(self.fs.as_ref(), &missing);

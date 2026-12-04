@@ -15,9 +15,146 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use opentide_schema::node::Document;
 use opentide_schema::tree::{Items, Node, NodeRef, Value};
+use vstd::prelude::*;
 
 use crate::discover::{FolderProblem, Scan};
 use crate::load::{Failure, Parsed};
+
+verus! {
+
+/// The index, specified as a fold: `init` with each parse `ingest`ed in
+/// order, `ingest` and the parses abstract (#2630).
+pub open spec fn assembled<I, P>(init: I, ingest: spec_fn(I, P) -> I, parses: Seq<P>) -> I
+    decreases parses.len(),
+{
+    if parses.len() == 0 {
+        init
+    } else {
+        ingest(assembled(init, ingest, parses.drop_last()), parses.last())
+    }
+}
+
+/// The parses of the listed files after a refresh: a file the cache holds
+/// and the change does not name keeps its parse, every other is read again
+/// (`fresh[i]` is what reading file `i` gives now).
+pub open spec fn refreshed<P>(cached: Seq<Option<P>>, stale: Seq<bool>, fresh: Seq<P>) -> Seq<P> {
+    Seq::new(
+        fresh.len(),
+        |i: int|
+            if cached[i] is Some && !stale[i] {
+                cached[i]->Some_0
+            } else {
+                fresh[i]
+            },
+    )
+}
+
+/// An invalidation builds the index of a full load: when every cached parse
+/// that no change named is still what reading its file gives, the parses
+/// after the refresh are those of a full load, so assembling them again
+/// builds its index.
+pub proof fn lemma_invalidate_is_full_load<I, P>(
+    init: I,
+    ingest: spec_fn(I, P) -> I,
+    cached: Seq<Option<P>>,
+    stale: Seq<bool>,
+    fresh: Seq<P>,
+)
+    requires
+        cached.len() == fresh.len(),
+        stale.len() == fresh.len(),
+        forall|i: int|
+            0 <= i < fresh.len() && cached[i] is Some && !#[trigger] stale[i] ==> cached[i]->Some_0 == fresh[i],
+    ensures
+        refreshed(cached, stale, fresh) == fresh,
+        assembled(init, ingest, refreshed(cached, stale, fresh)) == assembled(init, ingest, fresh),
+{
+    assert(refreshed(cached, stale, fresh) =~= fresh);
+}
+
+/// The positions `(scan, file)` of the files with a parse in one scan's
+/// `flags`, in the scan's order.
+pub open spec fn positions(scan: usize, flags: Seq<bool>) -> Seq<(usize, usize)>
+    decreases flags.len(),
+{
+    if flags.len() == 0 {
+        Seq::empty()
+    } else {
+        positions(scan, flags.drop_last()) + if flags.last() {
+            seq![(scan, (flags.len() - 1) as usize)]
+        } else {
+            Seq::empty()
+        }
+    }
+}
+
+/// The files `assemble` ingests, as `(scan, file)` positions: the files of
+/// each scan in turn, in each scan's order, the ones with a parse. Discovery
+/// order.
+pub open spec fn discovery_order(present: Seq<Seq<bool>>) -> Seq<(usize, usize)>
+    decreases present.len(),
+{
+    if present.len() == 0 {
+        Seq::empty()
+    } else {
+        discovery_order(present.drop_last()) + positions(
+            (present.len() - 1) as usize,
+            present.last(),
+        )
+    }
+}
+
+/// The files `assemble` ingests, in discovery order (`present[s][f]`: file
+/// `f` of scan `s` has a parse): the index is a fold over the parses in
+/// this order.
+pub fn ingestion_order(present: &[Vec<bool>]) -> (r: Vec<(usize, usize)>)
+    ensures
+        r@ == discovery_order(present@.map_values(|v: Vec<bool>| v@)),
+{
+    let ghost all = present@.map_values(|v: Vec<bool>| v@);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut s: usize = 0;
+    while s < present.len()
+        invariant
+            s <= present.len(),
+            all == present@.map_values(|v: Vec<bool>| v@),
+            out@ == discovery_order(all.take(s as int)),
+        decreases present.len() - s,
+    {
+        let files = &present[s];
+        let mut f: usize = 0;
+        while f < files.len()
+            invariant
+                s < present.len(),
+                files@ == all[s as int],
+                f <= files.len(),
+                all == present@.map_values(|v: Vec<bool>| v@),
+                out@ == discovery_order(all.take(s as int)) + positions(s, files@.take(f as int)),
+            decreases files.len() - f,
+        {
+            proof {
+                assert(files@.take(f as int + 1).drop_last() =~= files@.take(f as int));
+                assert(files@.take(f as int + 1).last() == files@[f as int]);
+            }
+            if files[f] {
+                out.push((s, f));
+            }
+            f += 1;
+        }
+        proof {
+            assert(files@.take(files.len() as int) =~= files@);
+            assert(all.take(s as int + 1).drop_last() =~= all.take(s as int));
+            assert(all.take(s as int + 1).last() == all[s as int]);
+        }
+        s += 1;
+    }
+    proof {
+        assert(all.take(present.len() as int) =~= all);
+    }
+    out
+}
+
+} // verus!
 
 /// The code of a file that did not load.
 pub const YAML_PARSE: &str = "yaml_parse";
@@ -353,32 +490,50 @@ pub fn assemble<S: std::hash::BuildHasher>(
             }),
         }
     }
-    for family_scan in scans {
+    // The parses in discovery order: the files of each scan in turn, the ones
+    // with a parse (`ingestion_order`, proved).
+    let present: Vec<Vec<bool>> = scans
+        .iter()
+        .map(|family_scan| match &family_scan.scan {
+            Ok(scan) => scan
+                .files
+                .iter()
+                .map(|path| parsed.contains_key(path))
+                .collect(),
+            Err(_) => Vec::new(),
+        })
+        .collect();
+    for (at, file) in ingestion_order(&present) {
+        let Some(family_scan) = scans.get(at) else {
+            continue;
+        };
         let Ok(scan) = &family_scan.scan else {
             continue;
         };
-        for path in &scan.files {
-            let Some(result) = parsed.get(path) else {
-                continue;
-            };
-            match result.as_ref() {
-                Parsed::Failed(Failure { kind, error }) => index.load_errors.push(LoadError {
-                    path: path.clone(),
-                    family: family_scan.family.clone(),
-                    code: YAML_PARSE,
-                    error: error.clone(),
-                    message: None,
-                    failure: Some(*kind),
-                }),
-                Parsed::Document(document) => {
-                    ingest(
-                        &mut index,
-                        &family_scan.family,
-                        path,
-                        document,
-                        display_base,
-                    );
-                }
+        let Some((path, result)) = scan
+            .files
+            .get(file)
+            .and_then(|path| Some((path, parsed.get(path)?)))
+        else {
+            continue;
+        };
+        match result.as_ref() {
+            Parsed::Failed(Failure { kind, error }) => index.load_errors.push(LoadError {
+                path: path.clone(),
+                family: family_scan.family.clone(),
+                code: YAML_PARSE,
+                error: error.clone(),
+                message: None,
+                failure: Some(*kind),
+            }),
+            Parsed::Document(document) => {
+                ingest(
+                    &mut index,
+                    &family_scan.family,
+                    path,
+                    document,
+                    display_base,
+                );
             }
         }
     }
