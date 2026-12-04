@@ -21,5 +21,6 @@ including the code quality bar and the definition of done.
 | Docs | [`.agents/skills/docs-maintenance/SKILL.md`](../.agents/skills/docs-maintenance/SKILL.md) |
 | Changelog entries, release notes | [`.agents/skills/release-notes/SKILL.md`](../.agents/skills/release-notes/SKILL.md) |
 | Releases | [`.agents/skills/release-management/SKILL.md`](../.agents/skills/release-management/SKILL.md) |
+| Formal verification (Verus): is a function in scope, proofs in place | [`.agents/skills/verus/SKILL.md`](../.agents/skills/verus/SKILL.md) |
 
 **Version control:** git. Branch from `origin/development` as `<type>/<short-slug>`, use Conventional Commits, and open PRs against `development` with `gh pr create`.

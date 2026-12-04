@@ -1,6 +1,6 @@
 ---
 name: review-checklist
-description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
+description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; whether a function is in scope for formal verification with Verus; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
 ---
 
 # Review checklist — opentide
@@ -144,6 +144,27 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
       site.
 
+## Formal verification (any Rust change)
+
+Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) says which, and how.
+
+- [ ] **Is a changed function in scope for formal verification?** Apply the five rules in
+      [`verus`](../verus/SKILL.md) section 1 to every new or changed function that computes an
+      offset, a span, a bound, a count, an ordering, a routing decision or a round trip: an exact
+      spec, a costly and quiet failure, an input space beyond tests, within Verus's reach, a stable
+      spec. All five pass → the pull request proves it (once its module is verified), or links its
+      proof issue under the Verus epic (#2587), or opens one. One fails → nothing to do; a reviewer
+      who disagrees names the rule.
+- [ ] **A verified module stays verified.** `cargo xtask verify` is green; a changed `requires` or
+      `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
+      `assume`, `external_body` or `assume_specification` outside the trusted list in
+      `docs/internal/proofs.md`.
+- [ ] **Write the contract before you trust the code.** Stating the property for every input is
+      how fifteen bugs were found in code the tests passed (#2587): saturating arithmetic that
+      stops saturating (#2594), a depth cap that bounds depth but not work (#2593), a memo or cap
+      that drops the one reading that mattered (#2590), `from_str_radix` taking a sign (#2592).
+      When the contract fails on today's code, it is a bug: fix it with its regression test first.
+
 ## Snapshots (the command line's behaviour)
 
 Behaviour is held by unit and end-to-end tests. The Rust-owned snapshots hold the `--json`
@@ -205,3 +226,4 @@ contract, the files a command writes, exit codes and a small rendering set; the 
 - [`python-typing`](../python-typing/SKILL.md), [`ruff`](../ruff/SKILL.md) — the static bar
 - [`python-testing-patterns`](../python-testing-patterns/SKILL.md) — how to write the regression test
 - [`steward`](../steward/SKILL.md) — driving a PR to green
+- [`verus`](../verus/SKILL.md) — formal verification: scope, proofs in place, the verify job
