@@ -548,7 +548,7 @@ fn newest_is_the_last_of_the_sorted_revisions() {
 /// The dispatch's table, the proved `route`, row for row.
 #[test]
 fn route_is_the_documented_table() {
-    use super::dispatch::{MetadataShape, Probe, Route, adds_schema_error, route};
+    use super::dispatch::{MetadataShape, Probe, Route, route};
     let probe = |has_model, metadata, schema_missing, registered, in_family| Probe {
         has_model,
         metadata,
@@ -581,7 +581,4 @@ fn route_is_the_documented_table() {
     ] {
         assert_eq!(route(probe), expected, "{probe:?}");
     }
-    assert!(adds_schema_error(true, false));
-    assert!(!adds_schema_error(true, true));
-    assert!(!adds_schema_error(false, false));
 }

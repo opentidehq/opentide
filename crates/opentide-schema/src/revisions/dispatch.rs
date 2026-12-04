@@ -1,12 +1,17 @@
 //! Dispatch: `metadata.schema` selects the revision, then that revision's
 //! conversion and checks run (ADR 0009).
 //!
-//! | `metadata.schema` | Result |
+//! The rows are tried in order; the first that holds is the result.
+//!
+//! | The document | Result |
 //! | --- | --- |
-//! | absent, `null` or an empty string, or `metadata` absent or `null` | [`Rejection::SchemaMissing`] |
-//! | a registered revision of the expected family | [`Selection::Registered`]: that revision's model |
-//! | another family's registered object revision | [`Rejection::OtherFamily`] |
-//! | an unregistered revision of the expected family (`rule::7.0`, `Rule::1.1`) | [`Selection::Unknown`]: the family's newest model without the unknown-key check, and an error at `metadata.schema` |
+//! | the expected family has no object model | [`Rejection::NoModel`] |
+//! | `metadata` absent or `null` | [`Rejection::SchemaMissing`] |
+//! | `metadata` there and not a mapping | [`Rejection::MetadataNotAMapping`]: an `expected_mapping` error at `metadata` |
+//! | `metadata.schema` absent, `null` or an empty string | [`Rejection::SchemaMissing`] |
+//! | `metadata.schema` a registered revision of the expected family | [`Selection::Registered`]: that revision's model |
+//! | `metadata.schema` another family's registered object revision | [`Rejection::OtherFamily`] |
+//! | `metadata.schema` an unregistered revision of the expected family (`rule::7.0`, `Rule::1.1`) | [`Selection::Unknown`]: the family's newest model without the unknown-key check, and an error at `metadata.schema` |
 //! | anything else | [`Rejection::Unknown`] |
 //!
 //! An unknown revision of the expected family is still checked against the
@@ -189,20 +194,6 @@ pub fn route(p: Probe) -> (r: Route)
     }
 }
 
-/// Whether `read` adds the error at `metadata.schema` to the findings of a
-/// conversion, once it has dropped the unknown-key ones: when the revision
-/// is unknown and no such error is there. Proved: an unknown revision
-/// always ends with an error at `metadata.schema` (so the object fails), and a
-/// registered one never gets one added.
-pub fn adds_schema_error(unknown: bool, has_schema_error: bool) -> (r: bool)
-    ensures
-        unknown ==> (has_schema_error || r),
-        !unknown ==> !r,
-        r ==> unknown && !has_schema_error,
-{
-    unknown && !has_schema_error
-}
-
 } // verus!
 
 /// The model alone, as `#[serde(untagged)]` writes a newtype variant.
@@ -379,9 +370,14 @@ pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection>
         (Route::UnknownIdentifier, _, _, Some(identifier), _) => {
             Err(Rejection::Unknown { identifier })
         }
-        // The remaining pairs hold facts the probe built from these same
-        // values rules out; a missing schema is the row they all share.
-        _ => Err(Rejection::SchemaMissing),
+        (Route::SchemaMissing, ..) => Err(Rejection::SchemaMissing),
+        // A route with a value its row needs missing: the probe was built
+        // from these same values, so none is (`route_is_the_documented_table`
+        // and the unit tests hold the construction; it is not proved).
+        _ => {
+            debug_assert!(false, "probe/route mismatch");
+            Err(Rejection::SchemaMissing)
+        }
     }
 }
 
@@ -430,9 +426,10 @@ pub fn read(document: &Document, family: &str) -> Result<Read, Rejection> {
                 has_schema_error = true;
             }
         }
-        // An unknown revision always fails ([`adds_schema_error`], proved):
-        // the newest model reports it, and if it did not, this does.
-        if adds_schema_error(true, has_schema_error) {
+        // An unknown revision always fails, by construction: the newest
+        // model reports it, and if it did not, this does
+        // (`an_unknown_revision_is_checked_against_the_newest_…`).
+        if !has_schema_error {
             errors.push(unknown_revision_error(document, &text));
         }
         result = Err(errors);
@@ -493,4 +490,29 @@ fn convert(
             });
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node;
+
+    /// The error an unknown revision ends with is placed at
+    /// `metadata.schema`: its span is the identifier as written.
+    #[test]
+    fn the_unknown_revision_error_is_at_metadata_schema() {
+        let text = "name: n\nmetadata:\n  uuid: u\n  schema: rule::7.0\n";
+        let document = node::load(text).unwrap_or_else(|error| panic!("{error:?}"));
+        let error = unknown_revision_error(&document, "checked");
+        assert_eq!(error.field_path(), ["metadata", "schema"]);
+        assert_eq!(error.kind, ErrorKind::InvalidValue(ValueRule::Invalid));
+        assert_eq!(error.message, "checked");
+        assert_eq!(error.context["error"], "checked");
+        let span = error.span.unwrap_or_else(|| panic!("no span"));
+        assert_eq!((span.line, span.column), (4, 11));
+        assert_eq!(span.text, "rule::7.0");
+        assert!(span.found);
+        // 0-based, as the conversion writes it.
+        assert_eq!(error.yaml_line, Some(3));
+    }
 }
