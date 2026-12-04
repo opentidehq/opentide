@@ -29,6 +29,9 @@ pub fn prepare(source: &str) -> Prepared {
     // ends on one: a char boundary.
     let bytes = source.as_bytes();
     let mut comments = Vec::new();
+    // The lexer's scanner and its budget: a run of nested openers costs the source's length
+    // times a constant, not its square (#2667).
+    let mut fuel = crate::lexer::comment_fuel(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -76,7 +79,7 @@ pub fn prepare(source: &str) -> Prepared {
                     i = first;
                     continue;
                 }
-                match es_comment_end(bytes, i) {
+                match crate::lexer::es_comment_end(bytes, i, &mut fuel) {
                     Some(end) if end == first => i = first,
                     Some(end) => {
                         comments.push(CommentFinding::Nested(ByteSpan::new(i, end)));
@@ -126,64 +129,11 @@ fn quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
     }
 }
 
-/// Where Elasticsearch's lexer ends the block comment that opens at `start`.
-///
-/// The rule is `'/*' (BRACKETED_COMMENT | .)*? '*/'`: an inner `/*` may open a
-/// nested comment or be plain text, and an inner `*/` closes the innermost
-/// level. ANTLR explores the alternatives in order (close, nest, any
-/// character), drops lower-priority paths once one path finishes the token,
-/// and keeps the longest finish. This simulates that, one character at a
-/// time, over `(depth, phase)` states. `None` means no comment is lexed. A
-/// comment with too many open paths is left to the grammar (`Some(first)`).
+/// [`crate::lexer::es_comment_end`] with a whole source's fuel: the tests' reading of one
+/// comment.
+#[cfg(test)]
 fn es_comment_end(bytes: &[u8], start: usize) -> Option<usize> {
-    const NORMAL: u8 = 0;
-    const STAR: u8 = 1;
-    const SLASH: u8 = 2;
-    const MAX_STATES: usize = 96;
-    let mut states: Vec<(u32, u8)> = vec![(1, NORMAL)];
-    let mut best = None;
-    let mut pos = start + 2;
-    while !states.is_empty() && pos < bytes.len() {
-        let c = bytes[pos];
-        let mut next: Vec<(u32, u8)> = Vec::with_capacity(states.len() + 2);
-        for &(depth, phase) in &states {
-            match phase {
-                NORMAL => {
-                    if c == b'*' {
-                        push((depth, STAR), &mut next);
-                    }
-                    if c == b'/' {
-                        push((depth, SLASH), &mut next);
-                    }
-                    push((depth, NORMAL), &mut next);
-                }
-                STAR if c == b'/' => {
-                    if depth == 1 {
-                        best = Some(pos + 1);
-                        break;
-                    }
-                    push((depth - 1, NORMAL), &mut next);
-                }
-                SLASH if c == b'*' => push((depth + 1, NORMAL), &mut next),
-                _ => {}
-            }
-        }
-        if next.len() > MAX_STATES {
-            // Pathological input: fall back to the grammar's reading.
-            let first = std::str::from_utf8(&bytes[start + 2..]).ok()?.find("*/")?;
-            return Some(start + 2 + first + 2);
-        }
-        states = next;
-        pos += 1;
-    }
-    best
-}
-
-/// Adds a state unless an earlier (higher-priority) path already holds it.
-fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>) {
-    if !next.contains(&state) {
-        next.push(state);
-    }
+    crate::lexer::es_comment_end(bytes, start, &mut crate::lexer::comment_fuel(bytes.len()))
 }
 
 #[cfg(test)]
