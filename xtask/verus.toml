@@ -91,4 +91,7 @@ verified = [
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
+  # `lexer`: the string, regular expression and block comment scans' memo
+  # answers as the scans without it do, within one read per byte (#2639).
+  "opentide-yaral",
 ]
