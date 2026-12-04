@@ -28,6 +28,7 @@
 // that uses it.
 extern crate self as opentide_schema;
 
+pub mod chars;
 pub mod configuration;
 pub mod error;
 pub mod from_node;

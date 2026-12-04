@@ -16,6 +16,11 @@ pub mod checks;
 pub mod criteria;
 
 use garde::Validate;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
+
+use crate::chars::chars_of;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -522,46 +527,262 @@ impl BitdefenderConfig {
 // check `bitdefender_name_duplicate` compares.
 // ---------------------------------------------------------------------------
 
+verus! {
+
 /// The longest GravityZone rule name.
 pub const NAME_LIMIT: usize = 128;
 
-/// What GravityZone refuses in names, descriptions and tags, and what deploy
-/// sends instead: `<` `>` `'` `"` as `‹` `›` `’` `”`.
-const REPLACEMENTS: [(char, char); 4] = [
-    ('<', '\u{2039}'),
-    ('>', '\u{203A}'),
-    ('\'', '\u{2019}'),
-    ('"', '\u{201D}'),
-];
+/// What GravityZone refuses in names, descriptions and tags: `<` `>` `'` `"`.
+pub open spec fn refused(c: char) -> bool {
+    c == '<' || c == '>' || c == '\'' || c == '"'
+}
+
+/// What deploy sends instead of `c`: `<` `>` `'` `"` as `‹` `›` `’` `”`, any
+/// other character as it is.
+pub open spec fn replacement(c: char) -> char {
+    if c == '<' {
+        '\u{2039}'
+    } else if c == '>' {
+        '\u{203A}'
+    } else if c == '\'' {
+        '\u{2019}'
+    } else if c == '"' {
+        '\u{201D}'
+    } else {
+        c
+    }
+}
+
+/// `text` with each refused character replaced.
+pub open spec fn replaced(text: Seq<char>) -> Seq<char> {
+    text.map_values(|c: char| replacement(c))
+}
+
+/// `text` without its leading whitespace (`str::trim_start`: Unicode's
+/// `White_Space`, as `char::is_whitespace` reads it).
+pub open spec fn trimmed_start(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() > 0 && is_white_space(text[0]) {
+        trimmed_start(text.skip(1))
+    } else {
+        text
+    }
+}
+
+/// What [`normalise`] writes for `text`: refused characters replaced, then
+/// the leading whitespace stripped.
+pub open spec fn normalise_spec(text: Seq<char>) -> Seq<char> {
+    trimmed_start(replaced(text))
+}
+
+/// The first `limit` characters of `text`, all of it when it has fewer.
+pub open spec fn cut_spec(text: Seq<char>, limit: int) -> Seq<char> {
+    if text.len() <= limit {
+        text
+    } else {
+        text.take(limit)
+    }
+}
+
+/// What [`gravityzone_name`] starts from: the block's name when it is not
+/// empty, else the rule's.
+pub open spec fn chosen_name(rule_name: Seq<char>, block_name: Option<Seq<char>>) -> Seq<char> {
+    match block_name {
+        Some(name) => if name.len() > 0 {
+            name
+        } else {
+            rule_name
+        },
+        None => rule_name,
+    }
+}
+
+/// The characters of an optional text.
+pub open spec fn text_of(text: Option<&str>) -> Option<Seq<char>> {
+    match text {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+/// A replacement is never refused, and is whitespace exactly when its
+/// character is (none of the four is).
+proof fn lemma_replacement(c: char)
+    ensures
+        !refused(replacement(c)),
+        is_white_space(replacement(c)) == is_white_space(c),
+{
+}
+
+/// Stripping leading whitespace leaves nothing or a first character that is
+/// not whitespace, and nothing that was not there.
+proof fn lemma_trimmed_start(text: Seq<char>)
+    ensures
+        trimmed_start(text).len() == 0 || !is_white_space(trimmed_start(text)[0]),
+        forall|i: int|
+            0 <= i < trimmed_start(text).len() ==> text.contains(#[trigger] trimmed_start(text)[i]),
+    decreases text.len(),
+{
+    if text.len() > 0 && is_white_space(text[0]) {
+        lemma_trimmed_start(text.skip(1));
+        let t = trimmed_start(text.skip(1));
+        assert forall|i: int| 0 <= i < t.len() implies text.contains(#[trigger] t[i]) by {
+            assert(text.skip(1).contains(t[i]));
+            let j = choose|j: int| 0 <= j < text.skip(1).len() && text.skip(1)[j] == t[i];
+            assert(text[j + 1] == t[i]);
+        }
+    } else {
+        assert forall|i: int| 0 <= i < text.len() implies text.contains(#[trigger] text[i]) by {}
+    }
+}
+
+/// One character more: it is dropped while only whitespace has been seen,
+/// and appended after.
+proof fn lemma_trimmed_start_push(text: Seq<char>, c: char)
+    ensures
+        trimmed_start(text.push(c)) == if trimmed_start(text).len() == 0 && is_white_space(c) {
+            Seq::<char>::empty()
+        } else {
+            trimmed_start(text).push(c)
+        },
+    decreases text.len(),
+{
+    reveal_with_fuel(trimmed_start, 3);
+    if text.len() == 0 {
+        assert(text.push(c).skip(1) =~= Seq::<char>::empty());
+        assert(text.push(c)[0] == c);
+    } else if is_white_space(text[0]) {
+        assert(text.push(c).skip(1) =~= text.skip(1).push(c));
+        lemma_trimmed_start_push(text.skip(1), c);
+    } else {
+        assert(text.push(c)[0] == text[0]);
+        assert(trimmed_start(text.push(c)) == text.push(c));
+        assert(trimmed_start(text) == text);
+    }
+}
 
 /// GravityZone refuses `< > ' "` and leading whitespace: replace and strip
-/// them (`normalise`).
-pub fn normalise(text: &str) -> String {
-    let replaced: String = text
-        .chars()
-        .map(|character| {
-            REPLACEMENTS
-                .iter()
-                .find(|(before, _)| *before == character)
-                .map_or(character, |(_, after)| *after)
-        })
-        .collect();
-    replaced.trim_start().to_owned()
+/// them (`normalise`). The text is exactly `normalise_spec`: none of the
+/// four, and no whitespace first.
+pub fn normalise(text: &str) -> (r: String)
+    ensures
+        r@ == normalise_spec(text@),
+        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
+        r@.len() == 0 || !is_white_space(r@[0]),
+{
+    let chars = chars_of(text);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len()
+        invariant
+            0 <= i <= chars@.len(),
+            chars@ == text@,
+            out@ == normalise_spec(chars@.take(i as int)),
+        decreases chars.len() - i,
+    {
+        let c = chars[i];
+        let m = if c == '<' {
+            '\u{2039}'
+        } else if c == '>' {
+            '\u{203A}'
+        } else if c == '\'' {
+            '\u{2019}'
+        } else if c == '"' {
+            '\u{201D}'
+        } else {
+            c
+        };
+        proof {
+            lemma_replacement(c);
+            let before = chars@.take(i as int);
+            assert(chars@.take(i as int + 1) =~= before.push(c));
+            assert(replaced(before.push(c)) =~= replaced(before).push(m));
+            lemma_trimmed_start_push(replaced(before), m);
+        }
+        if !(out.is_empty() && m.is_whitespace()) {
+            out.push(m);
+        }
+        i += 1;
+    }
+    proof {
+        assert(chars@.take(chars@.len() as int) =~= chars@);
+        let all = replaced(text@);
+        lemma_trimmed_start(all);
+        assert forall|i: int| 0 <= i < out@.len() implies !refused(#[trigger] out@[i]) by {
+            assert(all.contains(out@[i]));
+            let j = choose|j: int| 0 <= j < all.len() && all[j] == out@[i];
+            lemma_replacement(text@[j]);
+        }
+    }
+    out
 }
 
 /// The first `limit` characters of `text`, counted in code points.
-pub fn cut(text: &str, limit: usize) -> String {
-    text.chars().take(limit).collect()
+pub fn cut(text: &str, limit: usize) -> (r: String)
+    ensures
+        r@ == cut_spec(text@, limit as int),
+{
+    let chars = chars_of(text);
+    let n = if chars.len() < limit { chars.len() } else { limit };
+    let mut out = String::new();
+    let mut i = 0;
+    while i < n
+        invariant
+            0 <= i <= n <= chars@.len(),
+            n == if (chars@.len() as int) < limit { chars@.len() as int } else { limit as int },
+            out@ == chars@.take(i as int),
+        decreases n - i,
+    {
+        out.push(chars[i]);
+        proof {
+            assert(chars@.take(i as int + 1) =~= chars@.take(i as int).push(chars@[i as int]));
+        }
+        i += 1;
+    }
+    proof {
+        if chars@.len() <= limit {
+            assert(chars@.take(n as int) =~= chars@);
+        }
+    }
+    out
 }
 
 /// The block's `name`, else the rule's, normalised, cut at 128 characters
-/// (`gravityzone_name`).
-pub fn gravityzone_name(rule_name: &str, block_name: Option<&str>) -> String {
-    let name = block_name
-        .filter(|name| !name.is_empty())
-        .unwrap_or(rule_name);
-    cut(&normalise(name), NAME_LIMIT)
+/// (`gravityzone_name`). The name holds none of `< > ' "`, no whitespace
+/// first, and at most [`NAME_LIMIT`] characters.
+pub fn gravityzone_name(rule_name: &str, block_name: Option<&str>) -> (r: String)
+    ensures
+        r@ == cut_spec(
+            normalise_spec(chosen_name(rule_name@, text_of(block_name))),
+            NAME_LIMIT as int,
+        ),
+        r@.len() <= NAME_LIMIT,
+        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
+        r@.len() == 0 || !is_white_space(r@[0]),
+{
+    let name = match block_name {
+        Some(name) if !name.is_empty() => name,
+        _ => rule_name,
+    };
+    let normalised = normalise(name);
+    let cut_name = cut(&normalised, NAME_LIMIT);
+    proof {
+        assert forall|i: int| 0 <= i < cut_name@.len() implies cut_name@[i] == normalised@[i] by {
+            if normalised@.len() > NAME_LIMIT {
+                assert(cut_name@ == normalised@.take(NAME_LIMIT as int));
+            }
+        }
+        assert forall|i: int| 0 <= i < cut_name@.len() implies !refused(
+            #[trigger] cut_name@[i],
+        ) by {
+            assert(cut_name@[i] == normalised@[i]);
+        }
+    }
+    cut_name
 }
+
+} // verus!
 
 #[cfg(test)]
 mod tests;
