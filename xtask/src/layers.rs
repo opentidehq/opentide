@@ -1120,6 +1120,7 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-schema", None),
                 ("opentide-dataset", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1176,6 +1177,7 @@ mod tests {
             &[
                 ("opentide-core", None),
                 ("opentide-schema", None),
+                ("opentide-spec", None),
                 ("opentide-workspace", None),
                 ("vstd", None),
             ],

@@ -1,12 +1,17 @@
 //! Dispatch: `metadata.schema` selects the revision, then that revision's
 //! conversion and checks run (ADR 0009).
 //!
-//! | `metadata.schema` | Result |
+//! The rows are tried in order; the first that holds is the result.
+//!
+//! | The document | Result |
 //! | --- | --- |
-//! | absent, `null` or an empty string, or `metadata` absent or `null` | [`Rejection::SchemaMissing`] |
-//! | a registered revision of the expected family | [`Selection::Registered`]: that revision's model |
-//! | another family's registered object revision | [`Rejection::OtherFamily`] |
-//! | an unregistered revision of the expected family (`rule::7.0`, `Rule::1.1`) | [`Selection::Unknown`]: the family's newest model without the unknown-key check, and an error at `metadata.schema` |
+//! | the expected family has no object model | [`Rejection::NoModel`] |
+//! | `metadata` absent or `null` | [`Rejection::SchemaMissing`] |
+//! | `metadata` there and not a mapping | [`Rejection::MetadataNotAMapping`]: an `expected_mapping` error at `metadata` |
+//! | `metadata.schema` absent, `null` or an empty string | [`Rejection::SchemaMissing`] |
+//! | `metadata.schema` a registered revision of the expected family | [`Selection::Registered`]: that revision's model |
+//! | `metadata.schema` another family's registered object revision | [`Rejection::OtherFamily`] |
+//! | `metadata.schema` an unregistered revision of the expected family (`rule::7.0`, `Rule::1.1`) | [`Selection::Unknown`]: the family's newest model without the unknown-key check, and an error at `metadata.schema` |
 //! | anything else | [`Rejection::Unknown`] |
 //!
 //! An unknown revision of the expected family is still checked against the
@@ -72,6 +77,121 @@ pub enum TideObject {
     ThreatV1_0(Box<ThreatVectorV1_0>),
     /// `objective::1.0`.
     ObjectiveV1_0(Box<ObjectiveV1_0>),
+}
+
+/// What `metadata` is, as far as dispatch asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetadataShape {
+    /// Absent, or `null`.
+    Absent,
+    /// There, and not a mapping.
+    NotAMapping,
+    /// A mapping.
+    Mapping,
+}
+
+/// Everything dispatch reads of a document, as the table of this module's
+/// doc asks it: the facts, not the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one column of the table above, which the proof reads as such"
+)]
+pub(crate) struct Probe {
+    /// The family has an object model: its newest revision is an object's.
+    pub has_model: bool,
+    /// What `metadata` is.
+    pub metadata: MetadataShape,
+    /// `metadata.schema` is absent, `null` or an empty string.
+    pub schema_missing: bool,
+    /// The identifier written is in the object registry.
+    pub registered: bool,
+    /// The identifier is of the expected family: a registered revision's
+    /// family, or, for one not registered, the family it parses to (`false`
+    /// when it does not parse).
+    pub in_family: bool,
+}
+
+/// Where dispatch sends a document: the rows of this module's table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// [`Rejection::NoModel`]: the family has no object model.
+    NoModel,
+    /// [`Rejection::SchemaMissing`].
+    SchemaMissing,
+    /// [`Rejection::MetadataNotAMapping`].
+    MetadataNotAMapping,
+    /// [`Selection::Registered`].
+    Registered,
+    /// [`Rejection::OtherFamily`].
+    OtherFamily,
+    /// [`Selection::Unknown`].
+    UnknownRevision,
+    /// [`Rejection::Unknown`].
+    UnknownIdentifier,
+}
+
+/// The table of this module's doc, row for row, in the order the rows are
+/// tried.
+pub(crate) open spec fn table(p: Probe) -> Route {
+    if !p.has_model {
+        Route::NoModel
+    } else if p.metadata is Absent {
+        Route::SchemaMissing
+    } else if p.metadata is NotAMapping {
+        Route::MetadataNotAMapping
+    } else if p.schema_missing {
+        Route::SchemaMissing
+    } else if p.registered {
+        if p.in_family {
+            Route::Registered
+        } else {
+            Route::OtherFamily
+        }
+    } else if p.in_family {
+        Route::UnknownRevision
+    } else {
+        Route::UnknownIdentifier
+    }
+}
+
+/// Where `p` goes. Proved: total, and the table's rows, each as its own
+/// implication: every row is reached by exactly its facts.
+pub(crate) fn route(p: Probe) -> (r: Route)
+    ensures
+        r == table(p),
+        !p.has_model ==> r is NoModel,
+        p.has_model && p.metadata is Absent ==> r is SchemaMissing,
+        p.has_model && p.metadata is NotAMapping ==> r is MetadataNotAMapping,
+        p.has_model && p.metadata is Mapping && p.schema_missing ==> r is SchemaMissing,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && p.in_family
+            ==> r is Registered,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && !p.in_family
+            ==> r is OtherFamily,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered && p.in_family
+            ==> r is UnknownRevision,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered
+            && !p.in_family ==> r is UnknownIdentifier,
+{
+    if p.has_model {
+        match p.metadata {
+            MetadataShape::Absent => Route::SchemaMissing,
+            MetadataShape::NotAMapping => Route::MetadataNotAMapping,
+            MetadataShape::Mapping => {
+                if p.schema_missing {
+                    Route::SchemaMissing
+                } else if p.registered {
+                    if p.in_family { Route::Registered } else { Route::OtherFamily }
+                } else if p.in_family {
+                    Route::UnknownRevision
+                } else {
+                    Route::UnknownIdentifier
+                }
+            },
+        }
+    } else {
+        Route::NoModel
+    }
 }
 
 } // verus!
@@ -195,48 +315,69 @@ pub struct Read {
 
 /// The revision `metadata.schema` selects for an object of `family`
 /// (`rule`, `threat`, `objective`).
+///
+/// The document is read into a `Probe`, `route` (proved against the
+/// table above) says which row applies, and each row builds its answer.
 pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection> {
     let family = family.trim().to_lowercase();
-    let Some(newest) = newest(&family).filter(|revision| revision.kind == Kind::Object) else {
-        return Err(Rejection::NoModel { family });
-    };
+    let newest = newest(&family).filter(|revision| revision.kind == Kind::Object);
     let metadata = document
         .root_node()
         .and_then(|root| root.get("metadata"))
         .filter(|metadata| !matches!(metadata.value(), Value::Null));
-    let Some(metadata) = metadata else {
-        return Err(Rejection::SchemaMissing);
-    };
-    if !matches!(metadata.value(), Value::Map(_)) {
-        return Err(Rejection::MetadataNotAMapping(Box::new(metadata_type(
-            document, metadata,
-        ))));
-    }
-    let Some(schema) = metadata
-        .get("schema")
-        .filter(|schema| !matches!(schema.value(), Value::Null) && schema.as_str() != Some(""))
-    else {
-        return Err(Rejection::SchemaMissing);
-    };
-    let written = match schema.value() {
+    let is_mapping = metadata.is_some_and(|metadata| matches!(metadata.value(), Value::Map(_)));
+    let schema = metadata.filter(|_| is_mapping).and_then(|metadata| {
+        metadata
+            .get("schema")
+            .filter(|schema| !matches!(schema.value(), Value::Null) && schema.as_str() != Some(""))
+    });
+    let written = schema.map(|schema| match schema.value() {
         Value::Str(text) => text.to_owned(),
         _ => schema.to_string(),
+    });
+    let registered = written
+        .as_deref()
+        .and_then(lookup)
+        .filter(|revision| revision.in_object_registry());
+    let in_family = match (&registered, &written) {
+        (Some(revision), _) => revision.id().family() == family,
+        (None, Some(written)) => SchemaId::parse(written).is_ok_and(|id| id.family() == family),
+        (None, None) => false,
     };
-    if let Some(revision) = lookup(&written).filter(|revision| revision.in_object_registry()) {
-        return if revision.id().family() == family {
-            Ok(Selection::Registered(revision))
-        } else {
-            Err(Rejection::OtherFamily {
-                identifier: written,
-                family,
-            })
-        };
-    }
-    match SchemaId::parse(&written) {
-        Ok(id) if id.family() == family => Ok(Selection::Unknown { written, newest }),
-        _ => Err(Rejection::Unknown {
-            identifier: written,
-        }),
+    let route = route(Probe {
+        has_model: newest.is_some(),
+        metadata: match metadata {
+            None => MetadataShape::Absent,
+            Some(_) if is_mapping => MetadataShape::Mapping,
+            Some(_) => MetadataShape::NotAMapping,
+        },
+        schema_missing: schema.is_none(),
+        registered: registered.is_some(),
+        in_family,
+    });
+    match (route, newest, metadata, written, registered) {
+        (Route::NoModel, ..) => Err(Rejection::NoModel { family }),
+        (Route::MetadataNotAMapping, _, Some(metadata), ..) => Err(Rejection::MetadataNotAMapping(
+            Box::new(metadata_type(document, metadata)),
+        )),
+        (Route::Registered, _, _, _, Some(revision)) => Ok(Selection::Registered(revision)),
+        (Route::OtherFamily, _, _, Some(identifier), _) => {
+            Err(Rejection::OtherFamily { identifier, family })
+        }
+        (Route::UnknownRevision, Some(newest), _, Some(written), _) => {
+            Ok(Selection::Unknown { written, newest })
+        }
+        (Route::UnknownIdentifier, _, _, Some(identifier), _) => {
+            Err(Rejection::Unknown { identifier })
+        }
+        (Route::SchemaMissing, ..) => Err(Rejection::SchemaMissing),
+        // A route with a value its row needs missing: the probe was built
+        // from these same values, so none is (`route_is_the_documented_table`
+        // and the unit tests hold the construction; it is not proved).
+        _ => {
+            debug_assert!(false, "probe/route mismatch");
+            Err(Rejection::SchemaMissing)
+        }
     }
 }
 
@@ -262,26 +403,57 @@ fn metadata_type(document: &Document, metadata: Node<'_>) -> SchemaError {
 pub fn read(document: &Document, family: &str) -> Result<Read, Rejection> {
     let selection = select(document, family)?;
     let mut result = convert(selection.revision(), document)?;
-    if let Selection::Unknown { written, newest } = &selection
-        && let Err(errors) = &mut result
-    {
+    if let Selection::Unknown { written, newest } = &selection {
+        let text = format!(
+            "unknown schema identifier: {written:?}; checked against {}, the newest {} \
+             revision, without the unknown-key check",
+            newest.identifier,
+            newest.id().family()
+        );
+        // The conversion's findings, without the unknown-key check.
+        let mut errors = match result {
+            Err(errors) => errors,
+            Ok(_) => Vec::new(),
+        };
         errors.retain(|error| error.kind != ErrorKind::UnknownKey);
-        for error in errors.iter_mut() {
+        let mut has_schema_error = false;
+        for error in &mut errors {
             if error.kind == ErrorKind::InvalidValue(ValueRule::Invalid)
                 && error.field_path() == ["metadata", "schema"]
             {
-                let text = format!(
-                    "unknown schema identifier: {written:?}; checked against {}, the newest {} \
-                     revision, without the unknown-key check",
-                    newest.identifier,
-                    newest.id().family()
-                );
                 error.message.clone_from(&text);
-                error.context.insert("error".to_owned(), text);
+                error.context.insert("error".to_owned(), text.clone());
+                has_schema_error = true;
             }
         }
+        // An unknown revision always fails, by construction: the newest
+        // model reports it, and if it did not, this does
+        // (`an_unknown_revision_is_checked_against_the_newest_…`).
+        if !has_schema_error {
+            errors.push(unknown_revision_error(document, &text));
+        }
+        result = Err(errors);
     }
     Ok(Read { selection, result })
+}
+
+/// The error at `metadata.schema` an unknown revision ends with, placed as
+/// the conversion places its own.
+fn unknown_revision_error(document: &Document, text: &str) -> SchemaError {
+    let mut error = SchemaError::new(
+        ErrorKind::InvalidValue(ValueRule::Invalid),
+        vec![
+            PathSegment::Key("metadata".to_owned()),
+            PathSegment::Key("schema".to_owned()),
+        ],
+        text,
+    );
+    error.context.insert("error".to_owned(), text.to_owned());
+    let locator = document.locator();
+    let path = error.field_path();
+    error.span = locator.span(&path, false);
+    error.yaml_line = locator.yaml_line(&path);
+    error
 }
 
 /// The conversion of one registered object revision.
@@ -318,4 +490,29 @@ fn convert(
             });
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node;
+
+    /// The error an unknown revision ends with is placed at
+    /// `metadata.schema`: its span is the identifier as written.
+    #[test]
+    fn the_unknown_revision_error_is_at_metadata_schema() {
+        let text = "name: n\nmetadata:\n  uuid: u\n  schema: rule::7.0\n";
+        let document = node::load(text).unwrap_or_else(|error| panic!("{error:?}"));
+        let error = unknown_revision_error(&document, "checked");
+        assert_eq!(error.field_path(), ["metadata", "schema"]);
+        assert_eq!(error.kind, ErrorKind::InvalidValue(ValueRule::Invalid));
+        assert_eq!(error.message, "checked");
+        assert_eq!(error.context["error"], "checked");
+        let span = error.span.unwrap_or_else(|| panic!("no span"));
+        assert_eq!((span.line, span.column), (4, 11));
+        assert_eq!(span.text, "rule::7.0");
+        assert!(span.found);
+        // 0-based, as the conversion writes it.
+        assert_eq!(error.yaml_line, Some(3));
+    }
 }
