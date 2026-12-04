@@ -17,7 +17,7 @@ use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{lemma_ascii_char, lemma_char_end};
+use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -962,6 +962,164 @@ enum Keep {
     FieldPattern,
 }
 
+// ---- The scanners' reads (#1231) ------------------------------------------------------------
+//
+// What a scanner reads is bounded by where runs of characters end: `run_end`,
+// the end of the run of field characters from a position, and `prun`, of the
+// characters a pattern takes (field characters, `* + - /`, and `:` but before
+// `=`). The driver's bound on the reads (`Driver::paid`) is stated over them.
+
+/// `is_space`.
+pub open spec fn space(c: u8) -> bool {
+    c == 0x20u8 || c == 0x09u8 || c == 0x0Au8 || c == 0x0Du8 || c == 0x0Cu8
+}
+
+/// `is_alpha`.
+pub open spec fn alpha(c: u8) -> bool {
+    (0x61u8 <= c && c <= 0x7Au8) || (0x41u8 <= c && c <= 0x5Au8)
+}
+
+/// `is_ident`.
+pub open spec fn ident(c: u8) -> bool {
+    alpha(c) || (0x30u8 <= c && c <= 0x39u8) || c == 0x5Fu8
+}
+
+/// `is_pattern_only`.
+pub open spec fn pattern_only(c: u8) -> bool {
+    c == 0x2Au8 || c == 0x2Bu8 || c == 0x2Du8 || c == 0x2Fu8
+}
+
+/// `is_ascii_scan`.
+pub open spec fn ascii_scan(c: u8) -> bool {
+    c == 0x23u8 || c == 0x25u8 || c == 0x26u8 || c == 0x2Eu8 || c == 0x40u8 || c == 0x5Eu8 || c
+        == 0x7Eu8 || c == 0x5Cu8 || ident(c)
+}
+
+/// The byte at `i`, or 0 outside `b` (`byte_at`).
+pub open spec fn byte(b: Seq<u8>, i: int) -> u8 {
+    if 0 <= i < b.len() {
+        b[i]
+    } else {
+        0
+    }
+}
+
+/// `field_width`: the width of the field character at `i`, else 0.
+pub open spec fn field_w(b: Seq<u8>, i: int) -> int {
+    if 0 <= i < b.len() {
+        let lead = b[i];
+        if lead < 0x80u8 {
+            if ascii_scan(lead) {
+                1
+            } else {
+                0
+            }
+        } else if i + lead_width(lead) > b.len() {
+            0
+        } else if lead == 0xC2u8 {
+            let next = b[i + 1];
+            if next >= 0xA1u8 && next != 0xABu8 && next != 0xADu8 && next != 0xBBu8 {
+                2
+            } else {
+                0
+            }
+        } else {
+            lead_width(lead)
+        }
+    } else {
+        0
+    }
+}
+
+/// The end of the run of field characters from `i`.
+pub open spec fn run_end(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && field_w(b, i) > 0 {
+        run_end(b, i + field_w(b, i))
+    } else {
+        i
+    }
+}
+
+/// A `:` at `i` that a pattern takes: no `=` follows it.
+pub open spec fn colon_run(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && b[i] == 0x3Au8 && byte(b, i + 1) != 0x3Du8
+}
+
+/// The end of the run of a pattern's characters from `i`.
+pub open spec fn prun(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() {
+        if field_w(b, i) > 0 {
+            prun(b, i + field_w(b, i))
+        } else if pattern_only(b[i]) || colon_run(b, i) {
+            prun(b, i + 1)
+        } else {
+            i
+        }
+    } else {
+        i
+    }
+}
+
+proof fn lemma_runs(b: Seq<u8>, i: int)
+    requires
+        0 <= i <= b.len(),
+    ensures
+        i <= run_end(b, i) <= prun(b, i) <= b.len(),
+    decreases b.len() - i,
+{
+    if i < b.len() {
+        if field_w(b, i) > 0 {
+            lemma_runs(b, i + field_w(b, i));
+        } else if pattern_only(b[i]) || colon_run(b, i) {
+            lemma_runs(b, i + 1);
+        }
+    }
+}
+
+/// A char boundary inside a run of field characters ends where the run does:
+/// no boundary falls inside a character.
+proof fn lemma_run_within(b: Seq<u8>, p: int, q: int)
+    requires
+        vstd::utf8::valid_utf8(b),
+        0 <= p <= q <= run_end(b, p),
+        q <= b.len(),
+        is_char_boundary(b, p),
+        is_char_boundary(b, q),
+    ensures
+        run_end(b, q) == run_end(b, p),
+    decreases q - p,
+{
+    if p < q {
+        let w = field_w(b, p);
+        assert(w > 0);
+        assert(w == lead_width(b[p]));
+        lemma_char_within(b, p, q);
+        lemma_char_end(b, p);
+        lemma_run_within(b, p + w, q);
+    }
+}
+
+/// Where the reads end, `f`, stays within the run of field characters from
+/// `a` past any later boundary `p`: within the run from `p`, or one past `p`.
+proof fn lemma_forward(b: Seq<u8>, a: int, p: int, f: int)
+    requires
+        vstd::utf8::valid_utf8(b),
+        0 <= a <= p <= b.len(),
+        is_char_boundary(b, a),
+        is_char_boundary(b, p),
+        f <= run_end(b, a) + 1,
+    ensures
+        f <= p + 1 || f <= run_end(b, p) + 1,
+{
+    if p <= run_end(b, a) {
+        lemma_run_within(b, a, p);
+    }
+}
+
 /// The length of `s` in bytes.
 #[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
 fn text_len(s: &str) -> (r: usize)
@@ -975,6 +1133,7 @@ fn text_len(s: &str) -> (r: usize)
 fn is_space(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == space(c),
 {
     c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0Cu8
 }
@@ -983,6 +1142,7 @@ fn is_space(c: u8) -> (r: bool)
 fn is_digit(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == (0x30u8 <= c && c <= 0x39u8),
 {
     b'0' <= c && c <= b'9'
 }
@@ -991,6 +1151,7 @@ fn is_digit(c: u8) -> (r: bool)
 fn is_alpha(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == alpha(c),
 {
     (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
 }
@@ -998,6 +1159,7 @@ fn is_alpha(c: u8) -> (r: bool)
 fn is_ident(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == ident(c),
 {
     is_alpha(c) || is_digit(c) || c == b'_'
 }
@@ -1006,6 +1168,7 @@ fn is_ident(c: u8) -> (r: bool)
 fn is_pattern_only(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == pattern_only(c),
 {
     c == b'*' || c == b'+' || c == b'-' || c == b'/'
 }
@@ -1014,6 +1177,7 @@ fn is_pattern_only(c: u8) -> (r: bool)
 fn is_ascii_scan(c: u8) -> (r: bool)
     ensures
         r ==> c < 0x80u8,
+        r == ascii_scan(c),
 {
     c == b'#' || c == b'%' || c == b'&' || c == b'.' || c == b'@' || c == b'^' || c == b'~' || c
         == b'\\' || is_ident(c)
@@ -1040,6 +1204,7 @@ fn field_width(s: &str, i: usize) -> (r: usize)
             i + r,
         ),
         r > 0 && s.spec_bytes()[i as int] < 0x80u8 ==> r == 1,
+        r == field_w(s.spec_bytes(), i as int),
 {
     let bytes = s.as_bytes();
     let lead = bytes[i];
@@ -1087,6 +1252,8 @@ fn kept(s: &str, i: usize, keep: Keep) -> (r: usize)
             s.spec_bytes(),
             i + r,
         ),
+        keep is Field ==> r == field_w(s.spec_bytes(), i as int),
+        keep is Alpha && r > 0 ==> alpha(s.spec_bytes()[i as int]),
 {
     let c = s.as_bytes()[i];
     let ascii = match keep {
@@ -1118,6 +1285,8 @@ fn skip_while(s: &str, from: usize, keep: Keep) -> (r: usize)
     ensures
         from <= r <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r as int),
+        keep is Field ==> r == run_end(s.spec_bytes(), from as int),
+        keep is Alpha && r > from ==> alpha(s.spec_bytes()[from as int]),
 {
     let len = text_len(s);
     let mut i = from;
@@ -1126,6 +1295,13 @@ fn skip_while(s: &str, from: usize, keep: Keep) -> (r: usize)
             len == s.spec_bytes().len(),
             from <= i <= len,
             is_char_boundary(s.spec_bytes(), i as int),
+            keep is Field ==> run_end(s.spec_bytes(), i as int) == run_end(
+                s.spec_bytes(),
+                from as int,
+            ),
+            keep is Alpha && i > from ==> alpha(s.spec_bytes()[from as int]),
+        ensures
+            keep is Field ==> run_end(s.spec_bytes(), i as int) == i,
         decreases len - i,
     {
         let w = kept(s, i, keep);
@@ -1208,6 +1384,8 @@ fn word_end(s: &str, i: usize) -> (r: Option<usize>)
             s.spec_bytes(),
             e as int,
         ),
+        r matches Some(e) ==> e >= run_end(s.spec_bytes(), i as int),
+        field_w(s.spec_bytes(), i as int) > 0 && s.spec_bytes()[i as int] != 0x23u8 ==> r is Some,
 {
     if i >= text_len(s) || byte_at(s, i) == b'#' {
         return None;
@@ -1230,6 +1408,8 @@ fn tag_end(s: &str, i: usize) -> (r: Option<usize>)
             s.spec_bytes(),
             e as int,
         ),
+        r matches Some(e) ==> e >= run_end(s.spec_bytes(), i as int),
+        i < s.spec_bytes().len() && s.spec_bytes()[i as int] == 0x23u8 ==> r is Some,
 {
     if i >= text_len(s) || byte_at(s, i) != b'#' {
         return None;
@@ -1492,6 +1672,7 @@ fn lower(c: u8) -> u8 {
 }
 
 /// Reads the run of scan characters `scan` classifies, from `start`.
+#[expect(clippy::too_many_lines, reason = "one loop, with the invariants its proof needs")]
 fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
     requires
         start < s.spec_bytes().len(),
@@ -1502,6 +1683,21 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
         is_char_boundary(s.spec_bytes(), r.i as int),
         r.length > 0 ==> start < r.end,
         r.read <= r.i - start + 1,
+        start + r.read <= r.end + 1,
+        r.read >= 1,
+        flags.free || flags.value ==> r.end == prun(s.spec_bytes(), start as int),
+        (flags.free || flags.value) && !r.has_pattern_char ==> r.end == run_end(
+            s.spec_bytes(),
+            start as int,
+        ),
+        (flags.free || flags.value) && r.length == 0 ==> !r.has_pattern_char,
+        !(flags.free || flags.value) ==> r.end >= run_end(s.spec_bytes(), start as int) || (
+        r.shape is Other && !flags.assign),
+        !(flags.free || flags.value) ==> r.end <= run_end(s.spec_bytes(), start as int) || (
+        colon_run(s.spec_bytes(), run_end(s.spec_bytes(), start as int)) && r.end <= run_end(
+            s.spec_bytes(),
+            run_end(s.spec_bytes(), start as int) + 1,
+        )),
 {
     let want_pattern = flags.free || flags.value;
     let want_assign = flags.assign;
@@ -1519,19 +1715,49 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
     let (mut last, mut before_last) = (0u8, 0u8);
     let (mut i, mut end) = (start, start);
     let mut read = 0usize;
+    // Without a pattern, the segment after the one `:` the word may pass.
+    let ghost mut seg: int = start as int;
     while i < len
         invariant_except_break
             read <= i - start,
+            end == i,
+            want_pattern ==> prun(b@, i as int) == prun(b@, start as int),
+            want_pattern && !has_pattern_char ==> run_end(b@, i as int) == run_end(
+                b@,
+                start as int,
+            ),
+            !want_pattern ==> run_end(b@, i as int) == run_end(b@, seg),
         invariant
             len == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
+            want_pattern == (flags.free || flags.value),
+            want_assign == flags.assign,
+            start < len,
             start <= end <= i <= len,
             is_char_boundary(s.spec_bytes(), end as int),
             is_char_boundary(s.spec_bytes(), i as int),
             length > 0 ==> start < end,
             length <= i - start,
+            i > start ==> read >= 1,
+            want_pattern && length == 0 ==> !has_pattern_char,
+            !want_pattern ==> start <= seg <= i,
+            !want_pattern && seg != start ==> seg == run_end(b@, start as int) + 1 && colon_run(
+                b@,
+                seg - 1,
+            ) && !(shape is Ident1),
         ensures
             read <= i - start + 1,
+            start + read <= end + 1,
+            read >= 1,
+            want_pattern ==> end == prun(b@, start as int),
+            want_pattern && !has_pattern_char ==> end == run_end(b@, start as int),
+            want_pattern && length == 0 ==> !has_pattern_char,
+            !want_pattern ==> seg <= end <= run_end(b@, seg) && (end == run_end(b@, seg) || (
+            shape is Other && !want_assign)),
+            !want_pattern && seg != start ==> seg == run_end(b@, start as int) + 1 && colon_run(
+                b@,
+                seg - 1,
+            ),
         decreases len - i,
     {
         let c = b[i];
@@ -1559,6 +1785,11 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
             if !want_pattern && matches!(shape, Shape::Other) {
                 break;
             }
+            proof {
+                if !want_pattern {
+                    seg = i as int;
+                }
+            };
         } else {
             let field = field_width(s, i);
             let pattern = want_pattern && is_pattern_only(c);
@@ -1568,6 +1799,9 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
             if !is_ident(c) {
                 shape = Shape::Other;
                 if !want_pattern && !want_assign {
+                    proof {
+                        lemma_runs(b@, i as int);
+                    }
                     break;
                 }
             } else if matches!(shape, Shape::Colon) {
@@ -1606,6 +1840,12 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> (r: ScanRun)
         last = c;
         end = i;
     }
+    proof {
+        lemma_runs(b@, start as int);
+        if !want_pattern && seg != start {
+            lemma_runs(b@, seg);
+        }
+    }
     ScanRun { shape, has_pattern_char, before_assign, length, word, last, before_last, i, end, read }
 }
 
@@ -1621,7 +1861,35 @@ fn scan(s: &str, start: usize, flags: Flags) -> (r: (Option<(K, usize)>, usize))
             s.spec_bytes(),
             t.1 as int,
         ),
+        r.1 > 0 ==> start < s.spec_bytes().len() && (flags.free || flags.value || flags.function
+            || flags.assign),
+        (flags.free || flags.value) && r.1 > 0 ==> s.spec_bytes()[start as int] != 0x2Fu8 && start
+            + r.1 <= prun(s.spec_bytes(), start as int) + 1,
+        r.0 matches Some(t) ==> ((flags.free || flags.value) ==> t.1 == prun(
+            s.spec_bytes(),
+            start as int,
+        ) && start + r.1 <= t.1 + 1),
+        (flags.free || flags.value) && r.0 is None && r.1 > 0 ==> prun(s.spec_bytes(), start as int)
+            == run_end(s.spec_bytes(), start as int) && start + r.1 <= run_end(
+            s.spec_bytes(),
+            start as int,
+        ) + 1,
+        (flags.free || flags.value) && start < s.spec_bytes().len() && s.spec_bytes()[start as int]
+            != 0x2Fu8 && prun(s.spec_bytes(), start as int) > start ==> r.1 > 0,
+        !(flags.free || flags.value) && r.1 > 0 ==> field_w(s.spec_bytes(), start as int) > 0,
+        r.0 matches Some(t) ==> (!(flags.free || flags.value) ==> t.1 >= run_end(
+            s.spec_bytes(),
+            start as int,
+        ) && start + r.1 <= t.1 + 1),
+        !(flags.free || flags.value) && r.0 is None ==> start + r.1 <= run_end(
+            s.spec_bytes(),
+            start as int,
+        ) + 1 || (colon_run(s.spec_bytes(), run_end(s.spec_bytes(), start as int)) && start + r.1
+            <= run_end(s.spec_bytes(), run_end(s.spec_bytes(), start as int) + 1) + 1),
 {
+    proof {
+        lemma_runs(s.spec_bytes(), start as int);
+    }
     let want_pattern = flags.free || flags.value;
     let want_function = flags.function || flags.free;
     let want_assign = flags.assign;
@@ -1693,10 +1961,12 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
     lex_counting(source).0
 }
 
-/// [`lex`], and how many characters the scanner read.
+/// [`lex`], and how many characters the scanner read: at most three per
+/// byte of the source, and one (#1231).
 pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
     ensures
         tiled(r.0@, source.spec_bytes()),
+        r.1 <= 3 * source.spec_bytes().len() + 1,
 {
     let mut driver = Driver {
         pos: 0,
@@ -1711,6 +1981,7 @@ pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
         call_ret: Mode::Step,
         memo: Memo::NONE,
         scanned: 0,
+        front: Ghost(0),
     };
     let _ = byte_at(source, 0);
     proof {
@@ -1720,6 +1991,7 @@ pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
     }
     driver.run(source);
     proof {
+        assert(driver.front@ <= source.spec_bytes().len() + 1);
         let spans = driver.spans@;
         let mapped = driver.out@.map_values(|l: Lexeme| lexeme_span(l));
         assert(mapped =~= spans);
@@ -1747,6 +2019,14 @@ struct Driver {
     memo: Memo,
     /// The characters the scanner read.
     scanned: usize,
+    /// Where the scanner's reads end: one past the last byte any scan read
+    /// (ghost).
+    front: Ghost<int>,
+}
+
+/// The modes where the scanner reads a pattern (`Flags::free` or `value`).
+spec fn pattern_mode(m: Mode) -> bool {
+    m is Step || m is Guard || m is Value || m is PName
 }
 
 impl Driver {
@@ -1769,23 +2049,73 @@ impl Driver {
         &&& self.out@ == old.out@
         &&& self.spans@ == old.spans@
         &&& self.memo == old.memo
+        &&& self.same_reads(old)
+    }
+
+    /// The reads are as in `old`.
+    spec fn same_reads(&self, old: &Self) -> bool {
+        &&& self.scanned == old.scanned
+        &&& self.front@ == old.front@
+    }
+
+    /// The scanner's reads are paid for (#1231): two for each byte before
+    /// `pos`, and one for each byte up to `front`.
+    spec fn paid(&self, s: &str) -> bool {
+        let f = self.front@;
+        let p = self.pos as int;
+        &&& 0 <= f <= s.spec_bytes().len() + 1
+        &&& self.scanned as int <= 2 * p + if f > p {
+            f
+        } else {
+            p
+        }
+    }
+
+    /// The reads end near `pos`, or within the run the next scan reads in any
+    /// case: within the run of field characters from `pos` (a word reads them
+    /// all), or from just past the `:` at `pos`, or, in a pattern mode, within
+    /// the pattern from `pos` (the scan there reads it all).
+    spec fn shape(&self, s: &str) -> bool {
+        let b = s.spec_bytes();
+        let p = self.pos as int;
+        let f = self.front@;
+        ||| f <= p + 1
+        ||| f <= run_end(b, p) + 1
+        ||| colon_run(b, p) && f <= run_end(b, p + 1) + 1
+        ||| pattern_mode(self.mode) && p < b.len() && b[p] != 0x2Fu8 && f <= prun(b, p) + 1
     }
 
     fn run(&mut self, s: &str)
         requires
             old(self).wf(s),
+            old(self).paid(s),
+            old(self).shape(s),
         ensures
             final(self).wf(s),
             final(self).pos == s.spec_bytes().len(),
+            final(self).paid(s),
     {
         let len = text_len(s);
         while self.pos < len
             invariant
                 len == s.spec_bytes().len(),
                 self.wf(s),
+                self.paid(s),
+                self.shape(s),
             decreases len - self.pos,
         {
+            let ghost before = *self;
             if self.trivia(s) {
+                proof {
+                    // Trivia starts on no field or pattern character: the
+                    // reads end at `pos` or one past it.
+                    let b = s.spec_bytes();
+                    let p = before.pos as int;
+                    assert(field_w(b, p) == 0);
+                    assert(run_end(b, p) == p);
+                    assert(!colon_run(b, p));
+                    assert(b[p] != 0x2Fu8 ==> prun(b, p) == p);
+                }
                 continue;
             }
             if matches!(self.mode, Mode::After) {
@@ -1804,6 +2134,10 @@ impl Driver {
             final(self).wf(s),
             r ==> final(self).pos > old(self).pos,
             !r ==> final(self).pos == old(self).pos,
+            final(self).same_reads(old(self)),
+            final(self).mode == old(self).mode,
+            r ==> space(s.spec_bytes()[old(self).pos as int]) || s.spec_bytes()[old(self).pos as int]
+                == 0x2Fu8,
     {
         let start = self.pos;
         let (kind, end) = if is_space(byte_at(s, start)) {
@@ -1838,6 +2172,7 @@ impl Driver {
             final(self).mode == old(self).mode,
             final(self).stack@ == old(self).stack@,
             final(self).prev == old(self).prev,
+            final(self).same_reads(old(self)),
     {
         let ghost spans = self.spans@;
         emit(&mut self.out, kind, self.pos, end);
@@ -1864,6 +2199,8 @@ impl Driver {
         ensures
             final(self).wf(s),
             final(self).pos == end,
+            final(self).same_reads(old(self)),
+            final(self).mode == old(self).mode,
     {
         let is_match = matches!(kind, K::WORD) && text_is(s, self.pos, end, "match", false);
         self.prev = Prev { kind, end, is_match, saved_name: false };
@@ -1880,7 +2217,12 @@ impl Driver {
         }
     }
 
-    fn flags(&self) -> Flags {
+    fn flags(&self) -> (r: Flags)
+        ensures
+            r.free || r.value <==> pattern_mode(self.mode),
+            r.free || r.value || r.function || r.assign ==> !(self.mode is Cmp) && !(
+            self.mode is After),
+    {
         let none = Flags { free: false, value: false, function: false, assign: false };
         match self.mode {
             Mode::Step => Flags { free: true, value: false, function: true, assign: true },
@@ -1896,11 +2238,17 @@ impl Driver {
     fn after_atom(&mut self)
         ensures
             final(self).kept(old(self)),
+            (old(self).mode is Step || old(self).mode is Guard || old(self).mode is Value) ==> (
+            final(self).mode is Step || final(self).mode is After),
     {
         self.mode = self.after_atom_mode();
     }
 
-    fn after_atom_mode(&self) -> Mode {
+    fn after_atom_mode(&self) -> (r: Mode)
+        ensures
+            (self.mode is Step || self.mode is Guard || self.mode is Value) ==> (r is Step
+                || r is After),
+    {
         match self.mode {
             Mode::Step | Mode::Guard | Mode::Cmp | Mode::Link => Mode::Step,
             Mode::AfterAssign => Mode::AfterAssign,
@@ -1950,14 +2298,188 @@ impl Driver {
         requires
             old(self).wf(s),
             old(self).pos < s.spec_bytes().len(),
+            old(self).paid(s),
+            old(self).shape(s),
         ensures
             final(self).wf(s),
             final(self).pos > old(self).pos,
+            final(self).paid(s),
+            final(self).shape(s),
     {
         let start = self.pos;
         let was_field = self.was_field;
-        let (scanned, read) = scan(s, start, self.flags());
+        let ghost f0 = self.front@;
+        let ghost scanned0 = self.scanned;
+        let flags = self.flags();
+        let (scanned, read) = scan(s, start, flags);
         self.scanned = self.scanned.saturating_add(read);
+        if read > 0 {
+            let ghost reach = start + read;
+            let ghost f1 = if reach > f0 {
+                reach
+            } else {
+                f0
+            };
+            self.front = Ghost(f1);
+        }
+        let ghost f1 = self.front@;
+        let ghost scanned1 = self.scanned;
+        self.lexeme(s, scanned, was_field);
+        proof {
+            self.lemma_token_paid(s, start, flags, scanned, read, f0, f1, scanned0, scanned1);
+        };
+    }
+
+    /// The reads of one token are paid for, and end where `shape` says.
+    proof fn lemma_token_paid(
+        &self,
+        s: &str,
+        start: usize,
+        flags: Flags,
+        scanned: Option<(K, usize)>,
+        read: usize,
+        f0: int,
+        f1: int,
+        scanned0: usize,
+        scanned1: usize,
+    )
+        requires
+            ({
+                let b = s.spec_bytes();
+                let p = start as int;
+                let mode0_pattern = flags.free || flags.value;
+                &&& self.wf(s)
+                &&& p < self.pos
+                &&& is_char_boundary(b, p)
+                &&& 0 <= f0 <= b.len() + 1
+                &&& scanned0 as int <= 2 * p + if f0 > p {
+                    f0
+                } else {
+                    p
+                }
+                &&& (f0 <= p + 1 || f0 <= run_end(b, p) + 1 || (colon_run(b, p) && f0 <= run_end(
+                    b,
+                    p + 1,
+                ) + 1) || (mode0_pattern && p < b.len() && b[p] != 0x2Fu8 && f0 <= prun(b, p)
+                    + 1))
+                // `scan`'s contract.
+                &&& read > 0 ==> p < b.len() && (flags.free || flags.value || flags.function
+                    || flags.assign)
+                &&& mode0_pattern && read > 0 ==> b[p] != 0x2Fu8 && p + read <= prun(b, p) + 1
+                &&& scanned matches Some(t) ==> (mode0_pattern ==> t.1 == prun(b, p) && p + read
+                    <= t.1 + 1)
+                &&& mode0_pattern && scanned is None && read > 0 ==> prun(b, p) == run_end(b, p)
+                    && p + read <= run_end(b, p) + 1
+                &&& mode0_pattern && p < b.len() && b[p] != 0x2Fu8 && prun(b, p) > p ==> read > 0
+                &&& !mode0_pattern && read > 0 ==> field_w(b, p) > 0
+                &&& scanned matches Some(t) ==> (!mode0_pattern ==> t.1 >= run_end(b, p) && p
+                    + read <= t.1 + 1)
+                &&& !mode0_pattern && scanned is None ==> p + read <= run_end(b, p) + 1 || (
+                colon_run(b, run_end(b, p)) && p + read <= run_end(b, run_end(b, p) + 1) + 1)
+                // The reads.
+                &&& scanned1 as int <= scanned0 + read
+                &&& read == 0 ==> scanned1 == scanned0 && f1 == f0
+                &&& read > 0 ==> f1 == if p + read > f0 {
+                    p + read
+                } else {
+                    f0
+                }
+                // `lexeme`'s contract.
+                &&& scanned matches Some(t) ==> self.pos == t.1
+                &&& scanned is None && field_w(b, p) > 0 && (flags.free || flags.value
+                    || flags.function || flags.assign) ==> self.pos >= run_end(b, p)
+                &&& b[p] != 0x2Fu8 ==> self.scanned == scanned1 && self.front@ == f1
+                &&& b[p] == 0x2Fu8 && f0 <= p + 1 && read == 0 ==> self.paid(s) && self.shape(s)
+            }),
+        ensures
+            self.paid(s),
+            self.shape(s),
+    {
+        let b = s.spec_bytes();
+        let p = start as int;
+        let q = self.pos as int;
+        encode_utf8_valid_utf8(s@);
+        lemma_runs(b, p);
+        lemma_runs(b, q);
+        let pat = flags.free || flags.value;
+        if b[p] == 0x2Fu8 {
+            assert(field_w(b, p) == 0);
+            assert(read == 0);
+            assert(run_end(b, p) == p);
+        } else if read == 0 {
+            if f0 <= p + 1 {
+            } else if f0 <= run_end(b, p) + 1 {
+                lemma_forward(b, p, q, f0);
+            } else if colon_run(b, p) && f0 <= run_end(b, p + 1) + 1 {
+                lemma_ascii_at(s, p);
+                lemma_forward(b, p + 1, q, f0);
+            } else {
+                assert(prun(b, p) <= p);
+            }
+        } else {
+            // What the reads before reached: no further than the run this
+            // token reads.
+            if pat {
+                if colon_run(b, p) {
+                    assert(field_w(b, p) == 0);
+                    assert(prun(b, p) == prun(b, p + 1));
+                    lemma_runs(b, p + 1);
+                }
+                match scanned {
+                    Some(t) => {
+                        assert(f0 <= q + 1);
+                    },
+                    None => {
+                        if field_w(b, p) == 0 {
+                            assert(run_end(b, p) == p);
+                        }
+                        assert(f0 <= q + 1);
+                    },
+                }
+            } else {
+                assert(field_w(b, p) > 0);
+                assert(!colon_run(b, p));
+                assert(f0 <= q + 1);
+                match scanned {
+                    Some(t) => {},
+                    None => {
+                        let c = run_end(b, p);
+                        if !(p + read <= c + 1) {
+                            lemma_runs(b, c + 1);
+                            if q > c {
+                                lemma_ascii_at(s, c);
+                                lemma_forward(b, c + 1, q, f1);
+                            }
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    /// The token at `self.pos`, after the scanner's answer, `scanned`.
+    fn lexeme(&mut self, s: &str, scanned: Option<(K, usize)>, was_field: bool)
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+            scanned matches Some(t) ==> old(self).pos < t.1 <= s.spec_bytes().len()
+                && is_char_boundary(s.spec_bytes(), t.1 as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos > old(self).pos,
+            scanned matches Some(t) ==> final(self).pos == t.1,
+            scanned is None && field_w(s.spec_bytes(), old(self).pos as int) > 0 && !(old(
+                self,
+            ).mode is Cmp) && !(old(self).mode is After) ==> final(self).pos >= run_end(
+                s.spec_bytes(),
+                old(self).pos as int,
+            ),
+            s.spec_bytes()[old(self).pos as int] != 0x2Fu8 ==> final(self).same_reads(old(self)),
+            s.spec_bytes()[old(self).pos as int] == 0x2Fu8 && old(self).paid(s) && old(
+                self,
+            ).front@ <= old(self).pos + 1 ==> final(self).paid(s) && final(self).shape(s),
+    {
+        let start = self.pos;
         if let Some((kind, end)) = scanned {
             match kind {
                 K::FUNCTION_NAME_TOKEN => {
@@ -2045,6 +2567,18 @@ impl Driver {
             final(self).wf(s),
             r ==> final(self).pos > old(self).pos,
             !r ==> final(self).pos == old(self).pos,
+            !r || s.spec_bytes()[old(self).pos as int] != 0x2Fu8 ==> final(self).same_reads(
+                old(self),
+            ),
+            field_w(s.spec_bytes(), old(self).pos as int) > 0 && !(old(self).mode is Cmp) && !(old(
+                self,
+            ).mode is After) ==> r && final(self).pos >= run_end(
+                s.spec_bytes(),
+                old(self).pos as int,
+            ),
+            s.spec_bytes()[old(self).pos as int] == 0x2Fu8 && old(self).paid(s) && old(
+                self,
+            ).front@ <= old(self).pos + 1 ==> final(self).paid(s) && final(self).shape(s),
     {
         let start = self.pos;
         let c = byte_at(s, start);
@@ -2131,10 +2665,13 @@ impl Driver {
             old(self).wf(s),
             old(self).pos < s.spec_bytes().len(),
             s.spec_bytes()[old(self).pos as int] == 0x2Fu8,
+            old(self).mode is Step || old(self).mode is Guard || old(self).mode is Value,
         ensures
             final(self).wf(s),
             final(self).pos > old(self).pos,
             r,
+            old(self).paid(s) && old(self).front@ <= old(self).pos + 1 ==> final(self).paid(s)
+                && final(self).shape(s),
     {
         let open = self.pos;
         proof {
@@ -2153,9 +2690,22 @@ impl Driver {
                 // a longer word win (`/x/ia:b`, `/x/i7`).
                 let from = body + 1;
                 let flags = skip_while(s, from, Keep::Alpha);
-                let (scanned, read) = scan(s, from, self.flags());
+                let ghost f0 = self.front@;
+                let ghost scanned0 = self.scanned;
+                let mode_flags = self.flags();
+                let (scanned, read) = scan(s, from, mode_flags);
                 self.scanned = self.scanned.saturating_add(read);
-                let beaten = scanned.is_some() || match word_end(s, from) {
+                if read > 0 {
+                    let ghost reach = from + read;
+                    let ghost f1 = if reach > f0 {
+                        reach
+                    } else {
+                        f0
+                    };
+                    self.front = Ghost(f1);
+                }
+                let word = word_end(s, from);
+                let beaten = scanned.is_some() || match word {
                     Some(word) => word > flags,
                     None => false,
                 };
@@ -2163,6 +2713,22 @@ impl Driver {
                     self.push(s, K::REGEX_FLAGS_TOKEN, flags);
                 }
                 self.calls_ok = false;
+                proof {
+                    // The flags' scan reads in a step, or not at all; what it
+                    // read is the pattern from `from`, which the next scan
+                    // reads again when the flags are not taken.
+                    let b = s.spec_bytes();
+                    let p = from as int;
+                    lemma_runs(b, p);
+                    lemma_runs(b, self.pos as int);
+                    if read > 0 {
+                        assert(mode_flags.free || mode_flags.value);
+                        if self.pos > from {
+                            assert(alpha(b[p]));
+                            assert(field_w(b, p) > 0);
+                        }
+                    }
+                }
                 return true;
             }
         }
@@ -2180,6 +2746,7 @@ impl Driver {
         ensures
             final(self).wf(s),
             final(self).pos >= end,
+            final(self).same_reads(old(self)),
     {
         let start = self.pos;
         let prev = self.prev;
@@ -2247,6 +2814,7 @@ impl Driver {
         ensures
             final(self).wf(s),
             final(self).pos >= old(self).pos,
+            final(self).same_reads(old(self)),
     {
         match kind {
             K::QUESTION => self.parameter(s),
@@ -2378,6 +2946,7 @@ impl Driver {
         ensures
             final(self).wf(s),
             final(self).pos >= old(self).pos,
+            final(self).same_reads(old(self)),
     {
         let start = self.pos;
         let found = match string_end(s, start, &mut self.memo) {
@@ -2405,6 +2974,7 @@ impl Driver {
         ensures
             final(self).wf(s),
             final(self).pos >= old(self).pos,
+            final(self).same_reads(old(self)),
     {
         let start = self.pos;
         let (kind, end) = match string_end(s, start, &mut self.memo) {
@@ -2429,6 +2999,8 @@ fn longer(found: Option<(K, usize)>, kind: K, end: usize) -> (r: Option<(K, usiz
     ensures
         r is Some,
         r->Some_0.1 == end || (found is Some && r->Some_0.1 == found->Some_0.1),
+        r->Some_0.1 >= end,
+        found matches Some(f) ==> r->Some_0.1 >= f.1,
 {
     match found {
         Some(best) => {
