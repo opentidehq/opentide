@@ -10,20 +10,26 @@
 //!   returned are exactly the prefix `scan` names, the stream is left at
 //!   the first byte after it (the next frame's), and a body is read in
 //!   requests of at most the bytes it still lacks.
-//! - **Memory is what arrived plus a fixed reserve.** The vector grows only
-//!   by bytes read from the stream, and the one up-front reservation is
-//!   `body_reserve`, `min(Content-Length, RESERVE)`: a header naming 4 GiB
-//!   reserves 1 MiB and then fails with `UnexpectedEof` when the body is not
-//!   there (#843).
+//! - **What it asks memory for is bounded by what arrived.** The code asks
+//!   for one up-front reservation, `body_reserve`, `min(Content-Length,
+//!   RESERVE)`, and otherwise only for the bytes it reads (each read asks for
+//!   room for at most `CHUNK` bytes, and keeps what arrived): a header naming
+//!   4 GiB reserves 1 MiB and then fails with `UnexpectedEof` when the body is
+//!   not there (#843). The capacity `Vec` then has is std's amortised growth,
+//!   which the proof does not model.
 //! - **A broken header ends the session, without a panic.** Every header
 //!   line is classified by `header_line`, a total function of its bytes.
 //! - **Writing and reading agree.** `lemma_frames_round_trip`: frames
 //!   written back to back (`frame_of`, what `lsp-server` writes) read back
-//!   as the same bodies, in order.
+//!   as the same bodies, in order; `read_bodies`, the reader of
+//!   `protocol::frame_bodies`, gives back exactly those bodies
+//!   (`lemma_bodies_round_trip`), each the bytes after the header `read_raw`
+//!   names (`Scan::Frame`'s `start`).
 //!
 //! The stream's reads are the trusted edge (`Input`, `docs/internal/proofs.md`):
-//! `BufRead::read_until` and `fill_buf`/`consume` are specified by what std
-//! documents them to do, and nothing more. A normal build erases the specs
+//! `BufRead::read_until` and `Read::read` are specified by what std documents
+//! them to do, and nothing more; `scan` is how lsp-server 0.10.0 frames
+//! (`read_msg_text`), which a differential test holds against `Message::read`. A normal build erases the specs
 //! and proofs.
 
 use std::io::{self, BufRead};
@@ -573,8 +579,9 @@ impl Input<'_> {
     }
 
     /// Appends at most `max` of the next bytes to `buf`, and consumes exactly
-    /// those (`fill_buf` and `consume`, never `read`: nothing is taken
-    /// that was not appended). Zero only at the end of input.
+    /// those: one `Read::read` straight into `buf`'s spare room (at most
+    /// [`CHUNK`] bytes at a time), which `BufRead` consumes as it returns
+    /// them. Zero only at the end of input.
     #[verifier::external_body]
     pub fn read_chunk(&mut self, buf: &mut Vec<u8>, max: usize) -> (r: io::Result<usize>)
         ensures
@@ -587,22 +594,26 @@ impl Input<'_> {
                 &&& (max > 0 && n == 0) ==> old(self)@.len() == 0
             }),
     {
+        let start = buf.len();
+        buf.resize(start + max.min(CHUNK), 0);
         loop {
-            let (appended, available) = match self.reader.fill_buf() {
-                Ok(available) => {
-                    let n = available.len().min(max);
-                    buf.extend_from_slice(&available[..n]);
-                    (n, available.len())
+            match self.reader.read(&mut buf[start..]) {
+                Ok(n) => {
+                    buf.truncate(start + n);
+                    return Ok(n);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(err),
-            };
-            let _ = available;
-            self.reader.consume(appended);
-            return Ok(appended);
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => {
+                    buf.truncate(start);
+                    return Err(err);
+                }
+            }
         }
     }
 }
+
+/// The most one read of a body asks for: 64 KiB.
+pub const CHUNK: usize = 65_536;
 
 /// What `from_utf8` says of `bytes`. Trusted: std's validity is the
 /// Unicode standard's, which `vstd::utf8::valid_utf8` defines.
@@ -674,20 +685,28 @@ pub fn body_reserve(size: usize) -> (r: usize)
 /// Reads the next frame's bytes from `input`, header and body, for
 /// `lsp-server` to parse from memory (`protocol::read_raw_frame`).
 ///
-/// On `Ok`, the bytes are exactly the prefix `scan` names and `input` is
-/// left at the byte after it. A body `input` ends before is an `Err`. The
-/// vector grows by the bytes read from `input` and nothing else, apart from
-/// one reservation of `body_reserve` bytes once the header is read.
+/// On `Ok`, the bytes are exactly the prefix `scan` names, with where the
+/// body starts for a whole frame, and `input` is left at the byte after it.
+/// A body `input` ends before is an `Err`. Memory is asked for once up front,
+/// `body_reserve` bytes once the header is read, and otherwise for the bytes
+/// read (room for at most `CHUNK` a read, kept to what arrived).
 #[expect(
     clippy::too_many_lines,
     clippy::question_mark,
     reason = "one loop and its proof; Verus does not support `?`"
 )]
-pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
+pub fn read_raw(input: &mut Input) -> (r: io::Result<(Vec<u8>, Option<usize>)>)
     ensures
         r is Ok ==> match scan(old(input)@) {
-            Scan::Frame { end, .. } | Scan::Stopped { end } => {
-                &&& r->Ok_0@ == old(input)@.take(end as int)
+            Scan::Frame { start, end } => {
+                &&& 0 < start <= end <= old(input)@.len()
+                &&& r->Ok_0.0@ == old(input)@.take(end as int)
+                &&& r->Ok_0.1 matches Some(at) && at as nat == start
+                &&& final(input)@ == old(input)@.skip(end as int)
+            },
+            Scan::Stopped { end } => {
+                &&& r->Ok_0.0@ == old(input)@.take(end as int)
+                &&& r->Ok_0.1 is None
                 &&& final(input)@ == old(input)@.skip(end as int)
             },
             Scan::ShortBody => false,
@@ -726,7 +745,7 @@ pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
                 assert(whole.take(at as int) =~= whole);
                 assert(whole.skip(at as int) =~= input@);
             }
-            return Ok(raw);
+            return Ok((raw, None));
         }
         raw.extend_from_slice(&line);
         let kind = header_line(&line);
@@ -754,7 +773,7 @@ pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
                 proof {
                     assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
                 }
-                return Ok(raw);
+                return Ok((raw, None));
             },
             Header::Other => {},
             Header::Length(length) => {
@@ -765,8 +784,9 @@ pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
                     proof {
                         assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
                     }
-                    return Ok(raw);
+                    return Ok((raw, None));
                 };
+                let start = raw.len();
                 let reserve = body_reserve(length);
                 raw.reserve(reserve);
                 let mut got: usize = 0;
@@ -776,6 +796,7 @@ pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
                         got <= length,
                         raw@.len() <= whole.len(),
                         raw@.len() == at + n + got,
+                        start == at + n,
                         raw@ == whole.take(raw@.len() as int),
                         input@ == whole.skip(raw@.len() as int),
                         size == Some(length),
@@ -815,7 +836,7 @@ pub fn read_raw(input: &mut Input) -> (r: io::Result<Vec<u8>>)
                 proof {
                     assert(whole.len() - (at + n) >= length);
                 }
-                return Ok(raw);
+                return Ok((raw, Some(start)));
             },
         }
     }
@@ -1120,4 +1141,309 @@ pub proof fn lemma_frames_round_trip(bodies: Seq<Seq<u8>>)
     }
 }
 
+// ---------------------------------------------------------------------------
+// The bodies of frames written back to back.
+
+/// The byte sequences of `bodies`.
+pub open spec fn views(bodies: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
+    bodies.map_values(|body: Vec<u8>| body@)
+}
+
+/// Fewer frames read is a prefix of more, and once a count reads fewer
+/// frames than it asks for, every larger count reads the same.
+proof fn lemma_read_frames_prefix(input: Seq<u8>, a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        read_frames(input, a).len() <= a,
+        read_frames(input, a).len() <= read_frames(input, b).len(),
+        read_frames(input, a) == read_frames(input, b).take(read_frames(input, a).len() as int),
+        read_frames(input, a).len() < a ==> read_frames(input, b) == read_frames(input, a),
+    decreases a,
+{
+    if a > 0 {
+        if let Scan::Frame { start, end } = scan(input) {
+            let next = input.skip(end as int);
+            lemma_read_frames_prefix(next, (a - 1) as nat, (b - 1) as nat);
+            let body = seq![input.subrange(start as int, end as int)];
+            assert(read_frames(input, a) == body + read_frames(next, (a - 1) as nat));
+            assert(read_frames(input, b) == body + read_frames(next, (b - 1) as nat));
+            let x = read_frames(next, (a - 1) as nat);
+            let y = read_frames(next, (b - 1) as nat);
+            assert(x == y.take(x.len() as int));
+            assert(body + x =~= (body + y).take(1 + x.len() as int));
+        }
+    }
+}
+
+/// Frames written back to back read back as the same bodies, whatever
+/// count past them is asked for: the input then ends.
+#[verifier::rlimit(40)]
+proof fn lemma_frames_then_end(bodies: Seq<Seq<u8>>, extra: nat)
+    requires
+        forall|i: int| 0 <= i < bodies.len() ==> (#[trigger] bodies[i]).len() <= usize::MAX as nat,
+    ensures
+        read_frames(frames_of(bodies), bodies.len() + extra) == bodies,
+    decreases bodies.len(),
+{
+    let k = (bodies.len() + extra) as nat;
+    if bodies.len() == 0 {
+        if extra > 0 {
+            lemma_frames_round_trip(bodies);
+            assert(frames_of(bodies) == Seq::<u8>::empty());
+            assert(read_frames(Seq::<u8>::empty(), k) == Seq::<Seq<u8>>::empty());
+        }
+    } else {
+        let rest = frames_of(bodies.skip(1));
+        let tail = bodies.skip(1);
+        lemma_frame_scan(bodies[0], rest);
+        assert forall|i: int| 0 <= i < tail.len() implies (#[trigger] tail[i]).len()
+            <= usize::MAX as nat by {
+            assert(tail[i] == bodies[i + 1]);
+        }
+        lemma_frames_then_end(tail, extra);
+        assert(frames_of(bodies) == frame_of(bodies[0]) + rest);
+        assert((k - 1) as nat == tail.len() + extra);
+        assert(read_frames(frames_of(bodies), k) == seq![bodies[0]] + read_frames(
+            rest,
+            (k - 1) as nat,
+        ));
+        assert(bodies =~= seq![bodies[0]] + tail);
+    }
+}
+
+/// Whether `found` are all the frames of `input` read one after the other:
+/// one per frame, and no frame after the last.
+pub open spec fn all_frames(input: Seq<u8>, found: Seq<Seq<u8>>) -> bool {
+    &&& read_frames(input, found.len()) == found
+    &&& read_frames(input, found.len() + 1) == found
+}
+
+/// The bodies of frames written back to back, read as one frame after the
+/// other, are those bodies, in order: `read_bodies` of `frames_of(bodies)`
+/// gives `bodies` back, when the stream gives its bytes without an error.
+pub proof fn lemma_bodies_round_trip(bodies: Seq<Seq<u8>>, found: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < bodies.len() ==> (#[trigger] bodies[i]).len() <= usize::MAX as nat,
+        all_frames(frames_of(bodies), found),
+    ensures
+        found == bodies,
+{
+    let x = frames_of(bodies);
+    let (m, n) = (found.len(), bodies.len());
+    lemma_frames_then_end(bodies, 0);
+    lemma_frames_then_end(bodies, 1);
+    if m < n {
+        lemma_read_frames_prefix(x, m + 1, n);
+    } else if m > n {
+        lemma_read_frames_prefix(x, n + 1, m);
+    }
+}
+
+/// The bodies of the frames `input` holds, one after the other, until one
+/// is not a whole frame; and whether the stream ended them without an error.
+/// Without one, they are all the frames (`all_frames`): `frames_of(bodies)`
+/// gives `bodies` back (`lemma_bodies_round_trip`).
+#[expect(clippy::manual_let_else, reason = "the error arm carries its proof")]
+pub fn read_bodies(input: &mut Input) -> (r: (Vec<Vec<u8>>, bool))
+    ensures
+        read_frames(old(input)@, r.0@.len()) == views(r.0@),
+        r.1 ==> all_frames(old(input)@, views(r.0@)),
+{
+    let ghost whole = input@;
+    let mut bodies: Vec<Vec<u8>> = Vec::new();
+    let ghost mut at: int = 0;
+    loop
+        invariant
+            whole == old(input)@,
+            0 <= at <= whole.len(),
+            input@ == whole.skip(at),
+            forall|m: nat|
+                #[trigger] read_frames(whole, bodies@.len() + m) == views(bodies@) + read_frames(
+                    whole.skip(at),
+                    m,
+                ),
+        decreases whole.len() - at,
+    {
+        let ghost before = input@;
+        let (mut raw, start) = match read_raw(input) {
+            Ok(read) => read,
+            Err(_) => {
+                proof {
+                    assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
+                    assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
+                }
+                return (bodies, false);
+            },
+        };
+        let Some(start) = start else {
+            proof {
+                assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
+                assert(read_frames(whole.skip(at), 1) == Seq::<Seq<u8>>::empty());
+                assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
+                assert(read_frames(whole, bodies@.len() + 1) =~= views(bodies@));
+            }
+            return (bodies, true);
+        };
+        let ghost end: int = raw@.len() as int;
+        let body = raw.split_off(start);
+        proof {
+            let (s, e) = match scan(before) {
+                Scan::Frame { start, end } => (start, end),
+                _ => (0nat, 0nat),
+            };
+            assert(scan(before) == Scan::Frame { start: s, end: e });
+            assert(start == s && end == e);
+            assert(before.take(e as int).subrange(s as int, e as int) =~= before.subrange(
+                s as int,
+                e as int,
+            ));
+            assert(body@ =~= before.subrange(s as int, e as int));
+            assert(before.skip(end) =~= whole.skip(at + end));
+            assert forall|m: nat| #[trigger] read_frames(whole, bodies@.len() + 1 + m)
+                == views(bodies@.push(body)) + read_frames(whole.skip(at + end), m) by {
+                assert(read_frames(before, m + 1) == seq![body@] + read_frames(
+                    before.skip(end),
+                    m,
+                ));
+                assert(read_frames(whole, bodies@.len() + (m + 1)) == views(bodies@)
+                    + read_frames(before, m + 1));
+                assert(views(bodies@.push(body)) =~= views(bodies@).push(body@));
+                assert(bodies@.len() + 1 + m == bodies@.len() + (m + 1));
+            }
+        }
+        bodies.push(body);
+        proof {
+            at = at + end;
+        };
+    }
+}
+
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{Input, read_bodies, read_raw};
+    use lsp_server::Message;
+    use std::io::{self, Cursor};
+
+    /// What `Message::read` made of a stream: the message, the end, or the
+    /// kind of error.
+    fn outcome(read: io::Result<Option<Message>>) -> String {
+        match read {
+            Ok(Some(message)) => format!("{message:?}"),
+            Ok(None) => "end".to_owned(),
+            Err(err) => format!("error {:?}", err.kind()),
+        }
+    }
+
+    /// lsp-server 0.10.0 reading `input` itself: its outcome, and how many
+    /// bytes it consumed.
+    fn reference(input: &[u8]) -> (String, u64) {
+        let mut stream = Cursor::new(input);
+        let read = Message::read(&mut stream);
+        (outcome(read), stream.position())
+    }
+
+    /// The server's way: `read_raw` takes the frame's bytes from the stream,
+    /// and lsp-server parses them from memory.
+    fn ours(input: &[u8]) -> (String, u64) {
+        let mut stream = Cursor::new(input);
+        let read = match read_raw(&mut Input::new(&mut stream)) {
+            Ok((raw, _)) => outcome(Message::read(&mut Cursor::new(&raw[..]))),
+            Err(err) => format!("error {:?}", err.kind()),
+        };
+        (read, stream.position())
+    }
+
+    /// A small deterministic generator (xorshift), so the cases repeat.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self, below: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % below as u64).unwrap_or(0)
+        }
+    }
+
+    /// Random header lines and bodies: `scan` is how lsp-server 0.10.0 frames
+    /// (`read_msg_text`), so reading a frame's bytes with `read_raw` and
+    /// parsing them gives what lsp-server gives reading the stream itself, and
+    /// a whole message leaves the stream at the same byte (#2631).
+    #[test]
+    fn read_raw_frames_as_lsp_server_reads_the_stream() {
+        let bodies: [&[u8]; 6] = [
+            br#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":"shutdown"}"#,
+            br#"{"jsonrpc":"2.0","id":2,"result":null}"#,
+            b"not json",
+            b"",
+            b"\xff\xfe",
+        ];
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..20_000 {
+            let body = bodies[rng.next(bodies.len())];
+            let mut input: Vec<u8> = Vec::new();
+            for _ in 0..rng.next(4) {
+                let length = match rng.next(4) {
+                    0 => body.len(),
+                    1 => body.len() + rng.next(3),
+                    2 => body.len().saturating_sub(rng.next(3)),
+                    _ => rng.next(64),
+                };
+                let line: Vec<u8> = match rng.next(11) {
+                    0 => format!("Content-Length: {length}\r\n").into_bytes(),
+                    1 => format!("content-LENGTH: {length}\r\n").into_bytes(),
+                    2 => format!("Content-Length: +{length}\r\n").into_bytes(),
+                    3 => format!("Content-Length:{length}\r\n").into_bytes(),
+                    4 => b"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n".to_vec(),
+                    5 => format!("Content-Length: {length}\n").into_bytes(),
+                    6 => b"X-Other: a: b\r\n".to_vec(),
+                    7 => b"no colon\r\n".to_vec(),
+                    8 => b"Content-Length: 99999999999999999999999\r\n".to_vec(),
+                    9 => b"\xff: 1\r\n".to_vec(),
+                    _ => format!("Content-Length: {length}x\r\n").into_bytes(),
+                };
+                input.extend_from_slice(&line);
+            }
+            if rng.next(5) != 0 {
+                input.extend_from_slice(b"\r\n");
+            }
+            input.extend_from_slice(body);
+            if rng.next(2) == 0 {
+                input.extend_from_slice(b"Content-Length: 2\r\n\r\n{}");
+            }
+            let (expected, consumed) = reference(&input);
+            let (got, position) = ours(&input);
+            assert_eq!(got, expected, "{:?}", String::from_utf8_lossy(&input));
+            if !expected.starts_with("error") {
+                assert_eq!(position, consumed, "{:?}", String::from_utf8_lossy(&input));
+            }
+        }
+    }
+
+    /// `read_bodies` gives back the bodies of frames written as lsp-server
+    /// writes them, and stops at the first that is not whole.
+    #[test]
+    fn read_bodies_gives_back_what_was_written() {
+        let mut written = Vec::new();
+        for text in ["{}", "", r#"{"a":"é"}"#] {
+            Message::Notification(lsp_server::Notification::new(
+                "x".to_owned(),
+                serde_json::json!(text),
+            ))
+            .write(&mut written)
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+        let mut bytes = &written[..];
+        let (bodies, clean) = read_bodies(&mut Input::new(&mut bytes));
+        assert!(clean);
+        assert_eq!(bodies.len(), 3);
+        written.extend_from_slice(b"Content-Length: 10\r\n\r\n{}");
+        let mut bytes = &written[..];
+        let (bodies, _) = read_bodies(&mut Input::new(&mut bytes));
+        assert_eq!(bodies.len(), 3);
+    }
+}

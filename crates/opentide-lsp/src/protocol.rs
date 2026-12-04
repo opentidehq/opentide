@@ -44,21 +44,25 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
     // The frame's bytes, read once: `lsp-server` parses them from memory, and
     // a frame it cannot parse is answered from the same bytes, which are
     // exactly what it consumed.
-    let raw = read_raw_frame(reader)?;
+    let (raw, start) = read_raw_frame(reader)?;
+    // The body of a whole frame: after the blank line its header ends with.
+    let body = start.and_then(|start| raw.get(start..));
     match Message::read(&mut io::Cursor::new(&raw[..])) {
         // `lsp-server` reads `"id": null` as a notification; it is a request
         // whose id is not valid, and is answered with `id: null`.
-        Ok(Some(Message::Notification(n))) if names_an_id(&raw) => Ok(Some(Frame::Invalid {
-            id: Value::Null,
-            code: ErrorCode::InvalidRequest as i32,
-            message: format!(
-                "invalid request: `id` of {} must be an integer or a string",
-                n.method
-            ),
-        })),
+        Ok(Some(Message::Notification(n))) if body.is_some_and(names_an_id) => {
+            Ok(Some(Frame::Invalid {
+                id: Value::Null,
+                code: ErrorCode::InvalidRequest as i32,
+                message: format!(
+                    "invalid request: `id` of {} must be an integer or a string",
+                    n.method
+                ),
+            }))
+        }
         Ok(Some(message)) => Ok(Some(Frame::Message(message))),
         Ok(None) => Ok(None),
-        Err(err) if err.kind() == io::ErrorKind::InvalidData => match frame_body(&raw) {
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => match body {
             Some(body) if !body.is_empty() => Ok(Some(classify(body))),
             _ => Err(err),
         },
@@ -82,7 +86,7 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
 /// The reading is `crate::frame::read_raw`, proved with Verus (#2631): it
 /// returns exactly the bytes of the frame, leaves the stream at the next
 /// frame's first byte, and reserves at most 1 MiB before the body arrives.
-fn read_raw_frame(reader: &mut dyn BufRead) -> io::Result<Vec<u8>> {
+fn read_raw_frame(reader: &mut dyn BufRead) -> io::Result<(Vec<u8>, Option<usize>)> {
     crate::frame::read_raw(&mut crate::frame::Input::new(reader))
 }
 
@@ -135,18 +139,9 @@ fn classify(body: &[u8]) -> Frame {
     }
 }
 
-/// The body of a frame's bytes, after the blank line ending its header.
-fn frame_body(raw: &[u8]) -> Option<&[u8]> {
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    Some(&raw[end + 4..])
-}
-
-/// Whether the frame's body has a top-level `id` member. Cheap for the usual
+/// Whether a frame's body has a top-level `id` member. Cheap for the usual
 /// notification, which never spells `"id"` at all.
-fn names_an_id(raw: &[u8]) -> bool {
-    let Some(body) = frame_body(raw) else {
-        return false;
-    };
+fn names_an_id(body: &[u8]) -> bool {
     if !body.windows(4).any(|w| w == b"\"id\"") {
         return false;
     }
@@ -644,32 +639,16 @@ pub(crate) fn frame_of(text: &str) -> Frame {
 }
 
 /// The bodies of the frames written into `bytes`, in order: what a host
-/// with no stdio posts, one message at a time.
+/// with no stdio posts, one message at a time. Read as [`read_frame`] reads
+/// them (`crate::frame::read_bodies`, proved with Verus, #2631): frames
+/// written back to back give their bodies back, and reading stops at the
+/// first that is not a whole frame.
 pub(crate) fn frame_bodies(mut bytes: &[u8]) -> Vec<String> {
-    let mut bodies = Vec::new();
-    while let Some(sep) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-        let length = std::str::from_utf8(&bytes[..sep]).ok().and_then(|header| {
-            header.lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.trim()
-                    .eq_ignore_ascii_case("content-length")
-                    .then(|| value.trim().parse::<usize>().ok())
-                    .flatten()
-            })
-        });
-        let start = sep + 4;
-        // A length past `usize::MAX - start` ends the frames, as a short body
-        // does (#1936).
-        let Some(body) = length
-            .and_then(|length| start.checked_add(length))
-            .and_then(|end| bytes.get(start..end))
-        else {
-            break;
-        };
-        bodies.push(String::from_utf8_lossy(body).into_owned());
-        bytes = &bytes[start + body.len()..];
-    }
+    let (bodies, _) = crate::frame::read_bodies(&mut crate::frame::Input::new(&mut bytes));
     bodies
+        .iter()
+        .map(|body| String::from_utf8_lossy(body).into_owned())
+        .collect()
 }
 
 /// The answer to one request, whatever the lifecycle and the batch say.
