@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use crate::from_node::Visits;
 use crate::tree::{BuildError, Builder, Entry, Node, NodeRef, Value};
+
+mod fold;
 verus! {
 
 /// Whether `a` and `b` are the same bytes.
@@ -103,6 +105,11 @@ pub(crate) open spec fn joins_first(
     &&& none_before(names, lead, group_of[j] as int, j)
 }
 
+/// Entry `j` of the base is a group of its own: group `j`, opened by it.
+pub(crate) open spec fn own_group(group_of: Seq<usize>, lead: Seq<usize>, j: int) -> bool {
+    group_of[j] == j && lead[j] == j
+}
+
 /// Entry `j` is in a group opened by it or an entry before it, or left out.
 pub(crate) open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
     group_of[j] == SKIP || (group_of[j] < count && lead[group_of[j] as int] <= j)
@@ -148,8 +155,11 @@ pub(crate) fn group_keys(
         forall|j: int|
             0 <= j < names@.len() ==> #[trigger] placed(final(group_of)@, final(lead)@, count as int, j),
         forall|j: int|
-            0 <= j < names@.len() && j < base_len ==> #[trigger] final(group_of)@[j] == j
-                && final(lead)@[j] == j,
+            0 <= j < names@.len() && j < base_len ==> #[trigger] own_group(
+                final(group_of)@,
+                final(lead)@,
+                j,
+            ),
         forall|j: int|
             base_len <= j < names@.len() && name_at(names@, j) is None ==> #[trigger] final(group_of)@[j]
                 == SKIP,
@@ -178,8 +188,7 @@ pub(crate) fn group_keys(
             forall|g: int, h: int| 0 <= g < h < count ==> #[trigger] lead@[g] < #[trigger] lead@[h],
             forall|g: int| 0 <= g < count ==> group_of@[#[trigger] lead@[g] as int] == g,
             forall|j: int| 0 <= j < i ==> #[trigger] placed(group_of@, lead@, count as int, j),
-            forall|j: int|
-                0 <= j < i && j < base_len ==> #[trigger] group_of@[j] == j && lead@[j] == j,
+            forall|j: int| 0 <= j < i && j < base_len ==> #[trigger] own_group(group_of@, lead@, j),
             forall|j: int|
                 base_len <= j < i && name_at(names@, j) is None ==> #[trigger] group_of@[j] == SKIP,
             forall|j: int|
@@ -221,12 +230,19 @@ pub(crate) fn group_keys(
             // `old_count` their lead: what was said of them still holds.
             assert forall|j: int| 0 <= j < i implies #[trigger] group_of@[j] == old_group_of[j] by {}
             assert forall|g: int| 0 <= g < old_count implies #[trigger] lead@[g] == old_lead[g] by {}
-            assert forall|j: int| 0 <= j < i + 1 && j < base_len implies #[trigger] group_of@[j] == j
-                && lead@[j] == j by {
+            assert forall|j: int| 0 <= j < i + 1 && j < base_len implies #[trigger] own_group(
+                group_of@,
+                lead@,
+                j,
+            ) by {
                 if j < i {
+                    assert(own_group(old_group_of, old_lead, j));
                     assert(j < old_count);
                     assert(group_of@[j] == old_group_of[j]);
                     assert(lead@[j] == old_lead[j]);
+                } else {
+                    assert(i < base_len && old_count == i);
+                    assert(group_of@[i as int] == i && lead@[i as int] == i);
                 }
             }
             assert forall|j: int| 0 <= j < i + 1 implies #[trigger] placed(
