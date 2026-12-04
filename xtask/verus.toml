@@ -92,6 +92,9 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
+  # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
+  # only what may be resent, pacing keeps a tenant's rate, pagers stop.
+  "opentide-connectors",
   # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
   # over i128, and the filesize comparisons it decides.
   "opentide-yara",
@@ -105,4 +108,6 @@ verified = [
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
+  # `graylog`: server versions read as `M.m[.p]` and gate the body's fields.
+  "opentide-compile",
 ]

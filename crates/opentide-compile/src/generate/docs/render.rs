@@ -35,6 +35,7 @@ use super::text::{
 use super::vocab::{Enriched, Vocab};
 use crate::json::Json;
 use crate::strategy::StatusStrategy;
+use opentide_schema::vocab::technique;
 
 /// What renders pages: the catalogue, the settings, the vocabularies and
 /// the deployment facts.
@@ -500,15 +501,16 @@ impl Pages<'_, '_> {
         unique(techniques)
             .into_iter()
             .map(|technique| {
+                let wanted = technique::fold(technique);
                 let rules = self
                     .catalog
                     .rules
                     .iter()
                     .filter(|record| {
                         self.catalog
-                            .rule_techniques(&record.uuid)
+                            .rule_techniques_folded(&record.uuid)
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|record| self.link_to(&record.uuid, from, false))
                     .collect();
@@ -2401,7 +2403,7 @@ impl Pages<'_, '_> {
             .catalog
             .rules
             .iter()
-            .flat_map(|record| self.catalog.rule_techniques(&record.uuid))
+            .flat_map(|record| self.catalog.rule_techniques_folded(&record.uuid))
             .collect();
         let order = self.vocab.attack_tactics();
         let mut by_tactic: Vec<(String, Vec<&String>)> = Vec::new();
@@ -2436,9 +2438,10 @@ impl Pages<'_, '_> {
                 let gaps: Vec<String> = techniques
                     .iter()
                     .filter(|technique| {
+                        let wanted = technique::fold(technique);
                         !detected
                             .iter()
-                            .any(|found| covers_technique(found, technique))
+                            .any(|found| technique::covers_folded(&wanted, found))
                     })
                     .map(|technique| inline_code(technique))
                     .collect();
@@ -2590,15 +2593,6 @@ fn entry_link(entry: &Enriched, fallback: &str, label: Option<&str>) -> String {
 /// `values` each once, in order.
 fn unique(values: &[String]) -> Vec<&String> {
     opentide_core::text::unique(values)
-}
-
-/// Whether detecting `detected` detects `wanted`: the same technique, or
-/// one of its sub-techniques.
-fn covers_technique(detected: &str, wanted: &str) -> bool {
-    detected == wanted
-        || detected
-            .strip_prefix(wanted)
-            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// Codes as code spans, comma-separated; `-` when there are none.

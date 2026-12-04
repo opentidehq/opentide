@@ -7,10 +7,566 @@
 //! host never receives the token; it refuses a link it has already followed,
 //! so a link that points back never loops; and it stops after
 //! [`MAX_PAGES`] pages with an error, never an endless listing.
-
-use std::collections::HashSet;
+//!
+//! The other pagers (MISP's searches, Carbon Black's results, Datadog's
+//! Logs Search, `opentide extract`'s Elastic import) are drivers around the
+//! same steps: a page budget fixed before the first request ([`Pages`]),
+//! the ids already held ([`Seen`], [`Unique`]) and the rows still wanted
+//! ([`Rows`]).
+//!
+//! Proved with Verus (#2659, `.agents/skills/verus/SKILL.md`): a link
+//! [`Followed::follow`] takes is on the first page's origin (as the URLs
+//! compare them) and was never followed, and is recorded; a refused one
+//! changes nothing; the pages never pass the bound fixed with the first. A
+//! [`Pages`] budget grants at most its limit, a [`Seen`] set admits an id
+//! once, a [`Unique`] list holds every item offered with a new id, once
+//! and in order, and a [`Rows`] listing never underflows its count and
+//! reads at most as many pages as the rows it wants, whatever the server
+//! answers (`cargo xtask verify`).
+//! Reading a link as a URL and its origin is `url`'s, at the edge. A
+//! normal build erases the specs and proofs.
 
 use url::Url;
+use vstd::hash_set::HashSetWithView;
+use vstd::prelude::*;
+
+verus! {
+
+/// Why [`Followed::follow`] refuses a link: the kernel's [`LinkError`],
+/// past reading the link as a URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The link leaves the first page's origin.
+    OtherOrigin,
+    /// The link was followed before.
+    Repeated,
+    /// The listing took its pages.
+    TooManyPages,
+}
+
+/// The links of one listing so far: the pages taken, at most a bound fixed
+/// with the first page, and every link followed, the first page's included.
+pub struct Followed {
+    seen: HashSetWithView<String>,
+    pages: usize,
+    limit: usize,
+}
+
+impl Followed {
+    /// The links followed, the first page's included.
+    pub closed spec fn seen(self) -> Set<Seq<char>> {
+        self.seen@
+    }
+
+    /// The pages taken, the first included.
+    pub closed spec fn pages(self) -> nat {
+        self.pages as nat
+    }
+
+    /// The most pages the listing takes, fixed with its first.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// At least the first page, at most `limit`, and a usable set: what
+    /// `new` makes and every `follow` keeps (the step mutates the set in
+    /// place, which a type invariant would refuse).
+    pub closed spec fn wf(self) -> bool {
+        &&& 1 <= self.pages <= self.limit
+        &&& self.seen.well_formed()
+    }
+
+    /// A listing whose first page is `first`, of at most `limit` pages (one
+    /// when 0).
+    pub fn new(first: String, limit: usize) -> (r: Self)
+        ensures
+            r.wf(),
+            r.seen() == Set::<Seq<char>>::empty().insert(first@),
+            r.pages() == 1,
+            r.limit() == if limit == 0 {
+                1
+            } else {
+                limit as nat
+            },
+    {
+        proof {
+            reveal(vstd::laws_eq::obeys_view_eq);
+        }
+        let mut seen = HashSetWithView::new();
+        seen.insert(first);
+        Self { seen, pages: 1, limit: if limit == 0 { 1 } else { limit } }
+    }
+
+    /// The pages taken.
+    pub fn pages_taken(&self) -> (r: usize)
+        ensures
+            r == self.pages(),
+    {
+        self.pages
+    }
+
+    /// Takes the page at `next` when it is on the first page's origin
+    /// (`same_origin`), was never followed, and the listing has a page
+    /// left: the page counted and the link recorded. Else nothing changes,
+    /// and the refusal says why, in that order.
+    pub fn follow(&mut self, same_origin: bool, next: String) -> (r: Result<(), Refusal>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+            final(self).pages() <= final(self).limit(),
+            r is Ok ==> same_origin && !old(self).seen().contains(next@) && final(self).seen()
+                == old(self).seen().insert(next@) && final(self).pages() == old(self).pages() + 1,
+            r is Err ==> final(self).seen() == old(self).seen() && final(self).pages() == old(
+                self,
+            ).pages(),
+            (r == Err::<(), Refusal>(Refusal::OtherOrigin)) == !same_origin,
+            (r == Err::<(), Refusal>(Refusal::Repeated)) == (same_origin && old(self).seen().contains(
+                next@,
+            )),
+            (r == Err::<(), Refusal>(Refusal::TooManyPages)) == (same_origin && !old(
+                self,
+            ).seen().contains(next@) && old(self).pages() >= old(self).limit()),
+    {
+        if !same_origin {
+            return Err(Refusal::OtherOrigin);
+        }
+        if self.seen.contains(&next) {
+            return Err(Refusal::Repeated);
+        }
+        if self.pages >= self.limit {
+            return Err(Refusal::TooManyPages);
+        }
+        self.seen.insert(next);
+        self.pages += 1;
+        Ok(())
+    }
+}
+
+/// A listing's page budget, fixed before its first request: at most
+/// `limit` pages are taken, whatever the server answers.
+pub struct Pages {
+    taken: usize,
+    limit: usize,
+}
+
+impl Pages {
+    /// The pages taken.
+    pub closed spec fn taken(self) -> nat {
+        self.taken as nat
+    }
+
+    /// The most pages taken.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// Never more than the limit.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.taken <= self.limit
+    }
+
+    /// No page taken yet, of at most `limit`.
+    pub fn new(limit: usize) -> (r: Self)
+        ensures
+            r.taken() == 0,
+            r.limit() == limit,
+    {
+        Self { taken: 0, limit }
+    }
+
+    /// Takes the next page when one is left: whether it was.
+    pub fn take(&mut self) -> (r: bool)
+        ensures
+            r == (old(self).taken() < old(self).limit()),
+            r ==> final(self).taken() == old(self).taken() + 1,
+            !r ==> final(self).taken() == old(self).taken(),
+            final(self).limit() == old(self).limit(),
+            final(self).taken() <= final(self).limit(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.taken < self.limit {
+            self.taken += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The number of the page taken last (1 for the first).
+    pub fn page(&self) -> (r: usize)
+        ensures
+            r == self.taken(),
+    {
+        self.taken
+    }
+}
+
+/// The ids a listing already held.
+pub struct Seen {
+    ids: HashSetWithView<String>,
+}
+
+impl Seen {
+    /// The ids held.
+    pub closed spec fn ids(self) -> Set<Seq<char>> {
+        self.ids@
+    }
+
+    /// The set is usable.
+    #[verifier::type_invariant]
+    spec fn usable(self) -> bool {
+        self.ids.well_formed()
+    }
+
+    /// No id yet.
+    pub fn new() -> (r: Self)
+        ensures
+            r.ids() == Set::<Seq<char>>::empty(),
+    {
+        proof {
+            reveal(vstd::laws_eq::obeys_view_eq);
+        }
+        Self { ids: HashSetWithView::new() }
+    }
+
+    /// Whether `id` is new, and the ids with it held from now on: an id is
+    /// new once.
+    pub fn first_time(self, id: String) -> (r: (Self, bool))
+        ensures
+            r.1 == !self.ids().contains(id@),
+            r.0.ids() == self.ids().insert(id@),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let mut ids = self.ids;
+        let fresh = ids.insert(id);
+        (Seen { ids }, fresh)
+    }
+}
+
+/// Items held once each by their id, in the order first offered: what a
+/// listing that a server may repeat collects.
+pub struct Unique<T> {
+    seen: Seen,
+    items: Vec<T>,
+    /// The id of each item, in order.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
+    )]
+    ids: Ghost<Seq<Seq<char>>>,
+}
+
+impl<T> Unique<T> {
+    /// The items held.
+    pub closed spec fn items(self) -> Seq<T> {
+        self.items@
+    }
+
+    /// The id of each item held, in order: no two the same.
+    pub closed spec fn ids(self) -> Seq<Seq<char>> {
+        self.ids@
+    }
+
+    /// One id per item, none twice, and the set of them is what `seen`
+    /// holds.
+    #[verifier::type_invariant]
+    spec fn once_each(self) -> bool {
+        &&& self.items@.len() == self.ids@.len()
+        &&& self.ids@.no_duplicates()
+        &&& self.seen.ids() == self.ids@.to_set()
+    }
+
+    /// No item yet.
+    pub fn new() -> (r: Self)
+        ensures
+            r.items() == Seq::<T>::empty(),
+            r.ids() == Seq::<Seq<char>>::empty(),
+    {
+        proof {
+            Seq::<Seq<char>>::empty().to_set_ensures();
+            assert(Seq::<Seq<char>>::empty().to_set() =~= Set::<Seq<char>>::empty());
+        }
+        Self { seen: Seen::new(), items: Vec::new(), ids: Ghost(Seq::empty()) }
+    }
+
+    /// `item`, whose id is `id`, held at the end when no item held has
+    /// that id, else dropped: whether it was held.
+    pub fn keep(self, id: String, item: T) -> (r: (Self, bool))
+        ensures
+            r.1 == !self.ids().contains(id@),
+            r.1 ==> r.0.items() == self.items().push(item) && r.0.ids() == self.ids().push(id@),
+            !r.1 ==> r.0.items() == self.items() && r.0.ids() == self.ids(),
+            r.0.ids().no_duplicates(),
+            r.0.items().len() == r.0.ids().len(),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let ghost before = self.ids@;
+        let seen = self.seen;
+        let mut items = self.items;
+        proof {
+            before.to_set_ensures();
+        }
+        let (seen, fresh) = seen.first_time(id);
+        if fresh {
+            items.push(item);
+        }
+        let ghost after = if fresh {
+            before.push(id@)
+        } else {
+            before
+        };
+        proof {
+            after.to_set_ensures();
+            if fresh {
+                assert forall|a: Seq<char>| after.contains(a) <==> (before.contains(a) || a
+                    == id@) by {
+                    if after.contains(a) {
+                        let i = choose|i: int| 0 <= i < after.len() && after[i] == a;
+                        if i < before.len() {
+                            assert(before[i] == a);
+                        }
+                    }
+                    if before.contains(a) {
+                        let i = choose|i: int| 0 <= i < before.len() && before[i] == a;
+                        assert(after[i] == a);
+                    }
+                    if a == id@ {
+                        assert(after[before.len() as int] == a);
+                    }
+                }
+                assert(after.to_set() =~= before.to_set().insert(id@));
+                assert forall|i: int, j: int|
+                    0 <= i < after.len() && 0 <= j < after.len() && i != j implies after[i]
+                    != after[j] by {
+                    if i < before.len() && j < before.len() {
+                    } else if i == before.len() {
+                        assert(before.contains(before[j]));
+                    } else {
+                        assert(before.contains(before[i]));
+                    }
+                }
+            } else {
+                assert(before.to_set().insert(id@) =~= before.to_set());
+            }
+        }
+        let r = Unique { seen, items, ids: Ghost(after) };
+        (r, fresh)
+    }
+
+    /// The items held, each once by its id, in the order first offered.
+    pub fn into_items(self) -> (r: Vec<T>)
+        ensures
+            r@ == self.items(),
+    {
+        self.items
+    }
+}
+
+/// How many more rows a listing that wants `wanted` asks for when it holds
+/// `held`: never below zero.
+pub fn rows_left(wanted: usize, held: usize) -> (r: usize)
+    ensures
+        r == if held < wanted {
+            wanted - held
+        } else {
+            0
+        },
+{
+    wanted.saturating_sub(held)
+}
+
+/// A listing that wants `wanted` rows, read a page at a time (Carbon
+/// Black's results, Datadog's Logs Search): the rows held, and whether it
+/// reads on. It reads another page only after
+/// one that brought rows while fewer than `wanted` are held, so it reads at
+/// most `wanted` pages (one when `wanted` is 0), whatever the server
+/// answers.
+pub struct Rows {
+    wanted: usize,
+    held: usize,
+    done: bool,
+    /// The pages it said to read after the first.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
+    )]
+    reads: Ghost<nat>,
+}
+
+impl Rows {
+    /// The rows wanted.
+    pub closed spec fn wanted(self) -> nat {
+        self.wanted as nat
+    }
+
+    /// The rows held, at most the rows wanted.
+    pub closed spec fn held(self) -> nat {
+        self.held as nat
+    }
+
+    /// The pages it said to read after the first: the listing reads
+    /// `reads() + 1` pages.
+    pub closed spec fn reads(self) -> nat {
+        self.reads@
+    }
+
+    /// Whether it stopped.
+    pub closed spec fn done(self) -> bool {
+        self.done
+    }
+
+    /// Each page read after the first followed a page that brought rows,
+    /// and was read while fewer than `wanted` rows were held: `reads <= held
+    /// <= wanted`, and `reads < wanted`.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        &&& self.reads@ <= self.held
+        &&& self.held <= self.wanted
+        &&& (self.reads@ == 0 || self.reads@ < self.wanted)
+    }
+
+    /// No page read yet, of a listing that wants `wanted` rows.
+    pub fn new(wanted: usize) -> (r: Self)
+        ensures
+            r.wanted() == wanted,
+            r.held() == 0,
+            r.reads() == 0,
+            !r.done(),
+    {
+        Self { wanted, held: 0, done: false, reads: Ghost(0) }
+    }
+
+    /// The rows still wanted: what the next page asks for.
+    pub fn left(&self) -> (r: usize)
+        ensures
+            r == self.wanted() - self.held(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        rows_left(self.wanted, self.held)
+    }
+
+    /// A page read that offers `offered` rows, whether the server named
+    /// another (`next`), and whether the page is the one read before it
+    /// (`repeated`: a server that ignores the offset asked for answers its
+    /// first page again): how many of its rows to keep, and whether to read
+    /// on.
+    ///
+    /// A repeated page, or one read after the listing stopped, keeps no row
+    /// and stops it; any other keeps what is still wanted of it. The listing
+    /// reads on only when it has not stopped, the page is not a repeat,
+    /// kept rows, and fewer than `wanted` are held with them; else it stops.
+    /// At most `wanted` pages are read in all (`reads() + 1`, where
+    /// `reads()` is 0 or below `wanted`).
+    pub fn page(&mut self, offered: usize, next: bool, repeated: bool) -> (r: (usize, bool))
+        ensures
+            r.0 == if old(self).done() || repeated {
+                0
+            } else if offered < old(self).wanted() - old(self).held() {
+                offered as int
+            } else {
+                old(self).wanted() - old(self).held()
+            },
+            final(self).held() == old(self).held() + r.0,
+            final(self).held() <= final(self).wanted(),
+            r.1 == (!old(self).done() && !repeated && next && r.0 > 0 && final(self).held()
+                < final(self).wanted()),
+            final(self).wanted() == old(self).wanted(),
+            r.1 ==> final(self).reads() == old(self).reads() + 1,
+            !r.1 ==> final(self).reads() == old(self).reads() && final(self).done(),
+            final(self).reads() == 0 || final(self).reads() < final(self).wanted(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let left = self.wanted - self.held;
+        let kept = if self.done || repeated {
+            0
+        } else if offered < left {
+            offered
+        } else {
+            left
+        };
+        let held = self.held + kept;
+        let more = !self.done && !repeated && next && kept > 0 && held < self.wanted;
+        let ghost reads = if more {
+            self.reads@ + 1
+        } else {
+            self.reads@
+        };
+        // One assignment: the counts move together.
+        *self = Self { wanted: self.wanted, held, done: !more, reads: Ghost(reads) };
+        proof {
+            use_type_invariant(&*self);
+        }
+        (kept, more)
+    }
+}
+
+} // verus!
+
+impl Default for Seen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Default for Unique<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Followed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Followed")
+            .field("pages", &self.pages)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Pages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pages")
+            .field("taken", &self.taken)
+            .field("limit", &self.limit)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for Rows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rows")
+            .field("wanted", &self.wanted)
+            .field("held", &self.held)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Seen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Seen").finish_non_exhaustive()
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Unique<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unique")
+            .field("items", &self.items)
+            .finish_non_exhaustive()
+    }
+}
 
 /// How many pages a listing may take: far more than any workspace's rules
 /// (ARM and Graph answer 100 or more a page).
@@ -46,9 +602,8 @@ pub enum LinkError {
 pub struct NextLinks {
     first: Url,
     current: Url,
-    seen: HashSet<String>,
-    pages: usize,
-    limit: usize,
+    /// The pages taken and the links followed ([`Followed`], proved).
+    followed: Followed,
 }
 
 impl NextLinks {
@@ -68,14 +623,10 @@ impl NextLinks {
     /// `first` is not a URL.
     pub fn with_limit(first: &str, limit: usize) -> Result<Self, LinkError> {
         let first = Url::parse(first).map_err(|_| LinkError::NotAUrl)?;
-        let mut seen = HashSet::new();
-        seen.insert(first.as_str().to_owned());
         Ok(Self {
             current: first.clone(),
+            followed: Followed::new(first.as_str().to_owned(), limit),
             first,
-            seen,
-            pages: 1,
-            limit: limit.max(1),
         })
     }
 
@@ -88,21 +639,19 @@ impl NextLinks {
     /// before, or the listing already took its pages.
     pub fn follow(&mut self, link: &str) -> Result<String, LinkError> {
         let next = self.current.join(link).map_err(|_| LinkError::NotAUrl)?;
-        if next.origin() != self.first.origin() {
-            return Err(LinkError::OtherOrigin {
+        let same_origin = next.origin() == self.first.origin();
+        match self.followed.follow(same_origin, next.as_str().to_owned()) {
+            Ok(()) => {
+                self.current = next;
+                Ok(self.current.as_str().to_owned())
+            }
+            Err(Refusal::OtherOrigin) => Err(LinkError::OtherOrigin {
                 first: crate::error::origin(&self.first),
                 link: crate::error::origin(&next),
-            });
+            }),
+            Err(Refusal::Repeated) => Err(LinkError::Repeated),
+            Err(Refusal::TooManyPages) => Err(LinkError::TooManyPages(self.followed.pages_taken())),
         }
-        if !self.seen.insert(next.as_str().to_owned()) {
-            return Err(LinkError::Repeated);
-        }
-        if self.pages >= self.limit {
-            return Err(LinkError::TooManyPages(self.pages));
-        }
-        self.pages += 1;
-        self.current = next;
-        Ok(self.current.as_str().to_owned())
     }
 }
 
@@ -177,6 +726,69 @@ mod tests {
             links.follow("/rules?page=4"),
             Err(LinkError::TooManyPages(3))
         );
+    }
+
+    /// The drivers' steps, as the pagers use them.
+    #[test]
+    fn the_steps_bound_the_pages_and_hold_each_id_once() {
+        let mut pages = Pages::new(2);
+        assert!(pages.take() && pages.page() == 1);
+        assert!(pages.take() && pages.page() == 2);
+        assert!(!pages.take() && pages.page() == 2);
+        let mut kept = Unique::new();
+        for (id, item) in [("a", 1), ("b", 2), ("a", 3)] {
+            (kept, _) = kept.keep(id.to_owned(), item);
+        }
+        assert_eq!(kept.into_items(), [1, 2]);
+        let (seen, first) = Seen::new().first_time("x".to_owned());
+        assert!(first);
+        assert!(!seen.first_time("x".to_owned()).1);
+        assert_eq!(rows_left(5, 7), 0);
+        assert_eq!(rows_left(5, 2), 3);
+        let mut rows = Rows::new(5);
+        assert_eq!(rows.left(), 5);
+        assert_eq!(rows.page(2, true, false), (2, true));
+        assert_eq!(rows.page(1, true, false), (1, true));
+        assert_eq!(rows.left(), 2);
+        assert_eq!(
+            rows.page(0, true, false),
+            (0, false),
+            "a page that brought no row"
+        );
+        assert_eq!(
+            rows.page(1, true, false),
+            (0, false),
+            "a listing that stopped stays stopped"
+        );
+        let mut rows = Rows::new(5);
+        assert_eq!(rows.page(9, true, false), (5, false), "every row wanted");
+        assert_eq!(rows.left(), 0);
+        assert_eq!(
+            Rows::new(5).page(2, false, false),
+            (2, false),
+            "no next page"
+        );
+        assert_eq!(
+            Rows::new(0).page(1, true, false),
+            (0, false),
+            "no row wanted"
+        );
+        let mut rows = Rows::new(5);
+        assert_eq!(rows.page(2, true, false), (2, true));
+        assert_eq!(rows.page(2, true, true), (0, false), "a repeated page");
+        assert_eq!(rows.left(), 3);
+    }
+
+    /// A server that answers one row a page and always names another is
+    /// read at most `wanted` pages.
+    #[test]
+    fn a_listing_reads_at_most_its_wanted_rows_pages() {
+        let mut rows = Rows::new(4);
+        let mut pages = 1;
+        while rows.page(1, true, false).1 {
+            pages += 1;
+        }
+        assert_eq!(pages, 4);
     }
 
     #[test]

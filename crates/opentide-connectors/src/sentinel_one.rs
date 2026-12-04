@@ -364,8 +364,9 @@ impl SentinelOne {
         }
         let bytes = write(cx, &Json::Object(body))?;
         let url = format!("{}{QUERY_PATH}", setup.url);
-        // A timeout too long to add to the clock never comes.
-        let deadline = Instant::now().checked_add(request.timeout);
+        // A timeout too long to add to the clock never comes: the deadline
+        // is at most 30 years away (`deadline::horizon`).
+        let deadline = Instant::now().checked_add(crate::deadline::horizon(request.timeout));
         let answer = Self::call(
             cx,
             &setup,
