@@ -1958,15 +1958,16 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
 {
-    lex_counting(source).0
+    lex_driver(source).out
 }
 
-/// [`lex`], and how many characters the scanner read: at most three per
-/// byte of the source, and one (#1231).
-pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
+/// The driver once it has lexed `source`: its lexemes tile the source, and
+/// the characters the scanner read (`scanned`) are at most three per byte of
+/// the source, and one (#1231).
+fn lex_driver(source: &str) -> (d: Driver)
     ensures
-        tiled(r.0@, source.spec_bytes()),
-        r.1 <= 3 * source.spec_bytes().len() + 1,
+        tiled(d.out@, source.spec_bytes()),
+        d.scanned@ <= 3 * source.spec_bytes().len() + 1,
 {
     let mut driver = Driver {
         pos: 0,
@@ -1980,7 +1981,9 @@ pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
         field_calls: false,
         call_ret: Mode::Step,
         memo: Memo::NONE,
-        scanned: 0,
+        scanned: Ghost(0),
+        #[cfg(test)]
+        reads: 0,
         front: Ghost(0),
     };
     let _ = byte_at(source, 0);
@@ -1996,7 +1999,7 @@ pub(crate) fn lex_counting(source: &str) -> (r: (Vec<Lexeme>, usize))
         let mapped = driver.out@.map_values(|l: Lexeme| lexeme_span(l));
         assert(mapped =~= spans);
     }
-    (driver.out, driver.scanned)
+    driver
 }
 
 struct Driver {
@@ -2017,8 +2020,13 @@ struct Driver {
     /// The mode after the call whose name was just read.
     call_ret: Mode,
     memo: Memo,
-    /// The characters the scanner read.
-    scanned: usize,
+    /// The characters the scanner read (ghost): the proof's count.
+    scanned: Ghost<int>,
+    /// The characters the scanner read, counted at run time in test builds
+    /// only, where `lex_counting` returns them: added to with `scanned`, from
+    /// the same `read`.
+    #[cfg(test)]
+    reads: usize,
     /// Where the scanner's reads end: one past the last byte any scan read
     /// (ghost).
     front: Ghost<int>,
@@ -2054,7 +2062,7 @@ impl Driver {
 
     /// The reads are as in `old`.
     spec fn same_reads(&self, old: &Self) -> bool {
-        &&& self.scanned == old.scanned
+        &&& self.scanned@ == old.scanned@
         &&& self.front@ == old.front@
     }
 
@@ -2064,7 +2072,7 @@ impl Driver {
         let f = self.front@;
         let p = self.pos as int;
         &&& 0 <= f <= s.spec_bytes().len() + 1
-        &&& self.scanned as int <= 2 * p + if f > p {
+        &&& self.scanned@ <= 2 * p + if f > p {
             f
         } else {
             p
@@ -2309,10 +2317,14 @@ impl Driver {
         let start = self.pos;
         let was_field = self.was_field;
         let ghost f0 = self.front@;
-        let ghost scanned0 = self.scanned;
+        let ghost scanned0 = self.scanned@;
         let flags = self.flags();
         let (scanned, read) = scan(s, start, flags);
-        self.scanned = self.scanned.saturating_add(read);
+        self.scanned = Ghost(self.scanned@ + read);
+        #[cfg(test)]
+        {
+            self.reads = self.reads.saturating_add(read);
+        }
         if read > 0 {
             let ghost reach = start + read;
             let ghost f1 = if reach > f0 {
@@ -2323,7 +2335,7 @@ impl Driver {
             self.front = Ghost(f1);
         }
         let ghost f1 = self.front@;
-        let ghost scanned1 = self.scanned;
+        let ghost scanned1 = self.scanned@;
         self.lexeme(s, scanned, was_field);
         proof {
             self.lemma_token_paid(s, start, flags, scanned, read, f0, f1, scanned0, scanned1);
@@ -2340,8 +2352,8 @@ impl Driver {
         read: usize,
         f0: int,
         f1: int,
-        scanned0: usize,
-        scanned1: usize,
+        scanned0: int,
+        scanned1: int,
     )
         requires
             ({
@@ -2352,7 +2364,7 @@ impl Driver {
                 &&& p < self.pos
                 &&& is_char_boundary(b, p)
                 &&& 0 <= f0 <= b.len() + 1
-                &&& scanned0 as int <= 2 * p + if f0 > p {
+                &&& scanned0 <= 2 * p + if f0 > p {
                     f0
                 } else {
                     p
@@ -2377,7 +2389,7 @@ impl Driver {
                 &&& !mode0_pattern && scanned is None ==> p + read <= run_end(b, p) + 1 || (
                 colon_run(b, run_end(b, p)) && p + read <= run_end(b, run_end(b, p) + 1) + 1)
                 // The reads.
-                &&& scanned1 as int <= scanned0 + read
+                &&& scanned1 <= scanned0 + read
                 &&& read == 0 ==> scanned1 == scanned0 && f1 == f0
                 &&& read > 0 ==> f1 == if p + read > f0 {
                     p + read
@@ -2388,7 +2400,7 @@ impl Driver {
                 &&& scanned matches Some(t) ==> self.pos == t.1
                 &&& scanned is None && field_w(b, p) > 0 && (flags.free || flags.value
                     || flags.function || flags.assign) ==> self.pos >= run_end(b, p)
-                &&& b[p] != 0x2Fu8 ==> self.scanned == scanned1 && self.front@ == f1
+                &&& b[p] != 0x2Fu8 ==> self.scanned@ == scanned1 && self.front@ == f1
                 &&& b[p] == 0x2Fu8 && f0 <= p + 1 && read == 0 ==> self.paid(s) && self.shape(s)
             }),
         ensures
@@ -2691,10 +2703,14 @@ impl Driver {
                 let from = body + 1;
                 let flags = skip_while(s, from, Keep::Alpha);
                 let ghost f0 = self.front@;
-                let ghost scanned0 = self.scanned;
+                let ghost scanned0 = self.scanned@;
                 let mode_flags = self.flags();
                 let (scanned, read) = scan(s, from, mode_flags);
-                self.scanned = self.scanned.saturating_add(read);
+                self.scanned = Ghost(self.scanned@ + read);
+                #[cfg(test)]
+                {
+                    self.reads = self.reads.saturating_add(read);
+                }
                 if read > 0 {
                     let ghost reach = from + read;
                     let ghost f1 = if reach > f0 {
@@ -3030,6 +3046,15 @@ fn closes(kind: K, frame: Frame) -> bool {
 fn range(start: usize, end: usize) -> TextRange {
     let offset = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
     TextRange::new(offset(start), offset(end.max(start)))
+}
+
+/// [`lex`], and how many characters the scanner read (#1231): the count is
+/// the driver's test-only `reads`, kept with the ghost `scanned` that
+/// `lex_driver` proves at most three per byte of the source, and one.
+#[cfg(test)]
+pub(crate) fn lex_counting(source: &str) -> (Vec<Lexeme>, usize) {
+    let driver = lex_driver(source);
+    (driver.out, driver.reads)
 }
 
 /// The lexer as it was before its proof (#2639), over characters: what the
