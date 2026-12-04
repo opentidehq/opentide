@@ -3550,6 +3550,7 @@ dependencies = [
  "opentide-core",
  "opentide-highlight",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -3562,6 +3563,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "url",
+ "vstd",
 ]
 
 [[package]]

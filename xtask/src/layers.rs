@@ -1114,6 +1114,8 @@ mod tests {
                 ("opentide-highlight", None),
                 ("opentide-kql", None),
                 ("opentide-spl", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (

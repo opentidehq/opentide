@@ -79,51 +79,7 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
 /// input) is returned as read so far, and `lsp-server` refuses it from
 /// memory with its own error, as it did from the stream.
 fn read_raw_frame(reader: &mut dyn BufRead) -> io::Result<Vec<u8>> {
-    let mut raw = Vec::new();
-    let mut size = None;
-    loop {
-        let start = raw.len();
-        if reader.read_until(b'\n', &mut raw)? == 0 {
-            return Ok(raw);
-        }
-        let Some(line) = std::str::from_utf8(&raw[start..])
-            .ok()
-            .and_then(|line| line.strip_suffix("\r\n"))
-        else {
-            return Ok(raw);
-        };
-        if line.is_empty() {
-            break;
-        }
-        let mut parts = line.splitn(2, ": ");
-        let name = parts.next().unwrap_or_default();
-        let Some(value) = parts.next() else {
-            return Ok(raw);
-        };
-        if name.eq_ignore_ascii_case("Content-Length") {
-            match value.parse::<usize>() {
-                Ok(length) => size = Some(length),
-                Err(_) => return Ok(raw),
-            }
-        }
-    }
-    let Some(size) = size else {
-        return Ok(raw);
-    };
-    let header = raw.len();
-    // Room for a usual message up front; a longer body grows as it arrives.
-    raw.reserve(size.min(1 << 20));
-    reader
-        .take(u64::try_from(size).unwrap_or(u64::MAX))
-        .read_to_end(&mut raw)?;
-    if raw.len() - header < size {
-        // What `read_exact` reports, which `lsp-server` returned here.
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "failed to fill whole buffer",
-        ));
-    }
-    Ok(raw)
+    crate::frame::read_raw(&mut crate::frame::Input::new(reader))
 }
 
 /// Why a framed body is not a message: not JSON (-32700), or JSON that is

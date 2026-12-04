@@ -13,6 +13,7 @@
 //! `lsp` feature).
 
 mod checks;
+mod frame;
 mod handlers;
 mod index;
 mod models;

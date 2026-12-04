@@ -40,6 +40,7 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-lsp` | `frame` | The bytes of one `Content-Length` frame. `read_raw`, for every input stream: on `Ok` the bytes returned are exactly the prefix `scan` names and the stream is left at the first byte after it, never reading into the next frame (a body is read in requests of at most the bytes it still lacks); a body the stream ends before is an `Err`; the only up-front reservation is `body_reserve(size) = min(size, 1 MiB)`, and the vector otherwise grows only by bytes read (a header naming 4 GiB reserves 1 MiB, [#843](https://github.com/opentidehq/opentide/issues/843)). `header_line` classifies every line of every input by `line_kind` and cannot panic (`Content-Length` in any case, `usize::from_str`'s grammar, `: `, the blank line). `lemma_frames_round_trip`: frames written back to back (`frame_of`, what `lsp-server` writes) read back as the same bodies, in order, and then end ([#2631](https://github.com/opentidehq/opentide/issues/2631)) |
 | `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
@@ -53,6 +54,10 @@ that a proof relies on is a review finding.
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
+| `std::io::Error` and the stream `Input` are opaque to the proof | the kernel passes an error on and reads bytes through two methods; the proof never looks inside | `#[verifier::external_type_specification]` in `crates/opentide-lsp/src/frame.rs` |
+| `Input::read_line` appends the bytes of the next line (through the first `\n`, else to the end of input) and leaves the rest; `Input::read_chunk` appends at most `max` of the next bytes and consumes exactly those, zero only at the end of input | what `BufRead::read_until` and `fill_buf`/`consume` document; a narrow `#[verifier::external_body]` adapter, the one place the frame proof meets I/O. An `Err` says nothing about the stream: the session ends | `crates/opentide-lsp/src/frame.rs` |
+| `utf8_valid` is `vstd::utf8::valid_utf8` | std's `from_utf8` accepts exactly the well-formed UTF-8 the Unicode standard defines, which vstd's spec transcribes; `external_body` | `crates/opentide-lsp/src/frame.rs` |
+| `Vec`'s growth is amortised | the frame's memory is its length (proved at most the bytes read) times std's constant growth factor, plus the reservation (proved at most 1 MiB); capacity is not in vstd's `Vec` spec | `crates/opentide-lsp/src/frame.rs` |
 
-No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
-A proof that needs one adds its row here, with its reason, in the same pull request.
+No `assume` or `admit` is in a merged proof, and no `#[verifier::external_body]` or
+`assume_specification` outside the rows above. A proof that needs one adds its row here, with its reason, in the same pull request.
