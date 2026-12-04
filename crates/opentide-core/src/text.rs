@@ -397,21 +397,26 @@ pub fn newline_of(text: &str) -> (r: &'static str)
 }
 
 /// `written`, text an editor produced from `original`, in `original`'s line
-/// ending: when `original` has a CRLF, every line break of `written` (`\n`
-/// or `\r\n`) becomes `\r\n`; otherwise `written` as it is.
+/// ending (`newline_of`): every line break of `written` (`\r\n`, a lone
+/// `\r`, `\n`) is written as it. Read with universal newlines first, so text
+/// without a `\r` is not copied in an LF file.
 #[must_use]
 pub fn with_newlines_of(written: String, original: &str) -> (out: String)
     ensures
         out@ == (if has_crlf(original@) {
-            crlf(written@)
+            crlf(universal(written@))
         } else {
-            written@
+            universal(written@)
         }),
 {
+    let text = match universal_newlines_owned(written.as_str()) {
+        Some(text) => text,
+        None => written,
+    };
     if contains_crlf(original) {
-        with_crlf(written.as_str())
+        with_crlf(text.as_str())
     } else {
-        written
+        text
     }
 }
 
@@ -880,11 +885,16 @@ mod tests {
             with_newlines_of("é\r\n😀\nü".to_owned(), "a\r\nb\n"),
             "é\r\n😀\r\nü"
         );
-        // An LF original leaves the text alone, a CRLF in it included.
+        // Every line break, a lone `\r` included, in either mode (#2606).
         assert_eq!(
-            with_newlines_of("é\r\n😀\n".to_owned(), "a\nb\r"),
-            "é\r\n😀\n"
+            with_newlines_of("é\r😀\r\nü\n".to_owned(), "a\r\nb\n"),
+            "é\r\n😀\r\nü\r\n"
         );
+        assert_eq!(
+            with_newlines_of("é\r\n😀\rü\n".to_owned(), "a\nb\r"),
+            "é\n😀\nü\n"
+        );
+        assert_eq!(with_newlines_of("é\n😀".to_owned(), "a\n"), "é\n😀");
     }
 
     #[test]
