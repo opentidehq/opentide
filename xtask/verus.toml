@@ -47,6 +47,7 @@ verified = [
   # over i128, and the filesize comparisons it decides.
   "opentide-yara",
   # `expr`: libsinsp's unescaping, and escaping it reads back;
-  # `event_types`: the evt.num comparisons decided for every event.
+  # `event_types`: the evt.num comparisons decided for every event, and
+  # code sets are sets of the universe, `len` their count.
   "opentide-falco",
 ]
