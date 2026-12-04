@@ -33,6 +33,19 @@ use vstd::utf8::{
     encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
 };
 
+// The bytes `find_byte` has read on this thread: a test bounds the line-end searches of a long
+// line of tags (#2645).
+#[cfg(test)]
+thread_local! {
+    static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One more byte read by `find_byte` (test builds only).
+#[cfg(test)]
+fn note_read() {
+    READ.with(|read| read.set(read.get().saturating_add(1)));
+}
+
 verus! {
 
 /// `c.is_alphanumeric()` (Unicode's Alphabetic and Numeric): uninterpreted, the proofs hold for
@@ -252,6 +265,8 @@ fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> (r: Option<usize
             to <= bytes@.len(),
         decreases to - i,
     {
+        #[cfg(test)]
+        note_read();
         if bytes[i] == byte {
             return Some(i);
         }
@@ -1236,6 +1251,25 @@ mod tests {
         assert_eq!(tokens(&text), tokens_as_before(&text));
         let line = "{{a}} ".repeat(2_000);
         assert_eq!(tokens(&line), tokens_as_before(&line));
+    }
+
+    /// A long line of tags is read in time linear in its length: the line end is searched for
+    /// once, not once per tag, which read the rest of the line again for every tag (#2645).
+    #[test]
+    fn a_line_of_tags_reads_each_byte_a_bounded_number_of_times() {
+        for line in [
+            "{{a}} ".repeat(2_000),
+            "{{#is_match \"x\" \"y\"}}{{b}}".repeat(1_000),
+        ] {
+            READ.with(|read| read.set(0));
+            let _ = tokens(&line);
+            let read = READ.with(std::cell::Cell::get);
+            assert!(
+                read <= 2 * line.len(),
+                "the line-end searches read {read} bytes of {}",
+                line.len()
+            );
+        }
     }
 
     /// The proved kernel reads every message as the code before it did: the same tokens for
