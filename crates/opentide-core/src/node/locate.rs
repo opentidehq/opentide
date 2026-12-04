@@ -328,7 +328,7 @@ pub proof fn lemma_close_in(s: Seq<char>, quote: char)
     }
 }
 
-/// [`close_in`] of `text[from..to]`: the index, from `from`, of the quote
+/// `close_in` of `text[from..to]`: the index, from `from`, of the quote
 /// that closes a scalar opened with `quote` just before `from`.
 fn closing_quote(text: &[char], from: usize, to: usize, quote: char) -> (r: Option<usize>)
     requires
@@ -462,7 +462,7 @@ pub open spec fn one_line_spec(t: Seq<char>, start_col: int, end_col: int, unquo
     }
 }
 
-/// [`one_line_spec`]: a span inside the line, never empty.
+/// `one_line_spec`: a span inside the line, never empty.
 fn one_line_cols(text: &[char], start_col: usize, end_col: usize, unquote: bool) -> (r: Option<
     (usize, usize),
 >)
@@ -598,7 +598,7 @@ pub open spec fn yaml_lines(b: Seq<u8>, lines: Seq<(usize, usize)>) -> bool {
 }
 
 /// Byte ranges of the lines of `source`: split on `\r\n`, `\r` and `\n`, as
-/// YAML breaks lines, without a last empty line ([`yaml_lines`]). Every
+/// YAML breaks lines, without a last empty line (`yaml_lines`). Every
 /// range starts and ends on a char boundary.
 pub(crate) fn split_lines(source: &str) -> (lines: Vec<(usize, usize)>)
     ensures

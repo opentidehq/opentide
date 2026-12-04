@@ -701,7 +701,7 @@ impl Object {
 /// goes through it.
 ///
 /// Proved: the object it gives holds each key once, in the order it was first
-/// inserted, with the value it was given last ([`lemma_inserted`]).
+/// inserted, with the value it was given last (`lemma_inserted`).
 pub(crate) struct Members {
     object: Object,
     entries: Ghost<Seq<(String, Json)>>,

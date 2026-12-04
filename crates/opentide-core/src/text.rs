@@ -184,7 +184,7 @@ fn contains_cr(text: &str) -> (r: bool)
     }
 }
 
-/// `text` with `\r\n` and a lone `\r` read as `\n` ([`universal`]): `None`
+/// `text` with `\r\n` and a lone `\r` read as `\n` (`universal`): `None`
 /// when `text` has no `\r`, which reads as itself.
 fn universal_newlines_owned(text: &str) -> (r: Option<String>)
     ensures
@@ -268,7 +268,7 @@ pub open spec fn has_crlf(t: Seq<char>) -> bool {
     exists|i: int| 0 < i < t.len() && #[trigger] t[i] == '\n' && t[i - 1] == '\r'
 }
 
-/// Whether `text` has a CRLF ([`has_crlf`]).
+/// Whether `text` has a CRLF (`has_crlf`).
 fn contains_crlf(text: &str) -> (r: bool)
     ensures
         r == has_crlf(text@),
@@ -324,7 +324,7 @@ pub open spec fn crlf(t: Seq<char>) -> Seq<char>
     }
 }
 
-/// `text` in CRLF ([`crlf`]).
+/// `text` in CRLF (`crlf`).
 #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
 fn with_crlf(text: &str) -> (out: String)
     ensures
@@ -654,7 +654,7 @@ fn str_eq(left: &str, right: &str) -> (r: bool)
     }
 }
 
-/// The value `values` gives `name`: [`lookup`].
+/// The value `values` gives `name`: `lookup`.
 fn find_value<'v>(values: &[(&str, &'v str)], name: &str) -> (r: Option<&'v str>)
     ensures
         match r {

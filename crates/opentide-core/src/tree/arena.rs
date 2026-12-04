@@ -3,13 +3,13 @@
 //! `.agents/skills/verus/SKILL.md`):
 //!
 //! - [`pack`] and [`pair`] round-trip a record's two `u32`s, and a record's kind, shared bit and
-//!   written length never overlap in `meta` ([`lemma_meta`]);
+//!   written length never overlap in `meta` (`lemma_meta`);
 //! - every collection's children are a slice of the children buffer and every string range and
 //!   written text is a range of the text buffer that starts and ends on a char boundary
-//!   ([`nodes_wf`]); every child id is lower than its collection's, so the alias DAG has no
+//!   (`nodes_wf`); every child id is lower than its collection's, so the alias DAG has no
 //!   cycle and every walk down a tree ends;
 //! - [`Nodes`] holds that as its type invariant: [`Writer`] keeps it as its own invariant
-//!   ([`Writer::wf`], an `ensures` of every method) and [`Writer::into_nodes`] is the one way to
+//!   (`Writer::wf`, an `ensures` of every method) and [`Writer::into_nodes`] is the one way to
 //!   make the records of a tree, so [`Nodes::children`], [`Nodes::str_of`] and
 //!   [`Nodes::written_of`] never take the `unwrap_or_default` fallback.
 //!
@@ -335,7 +335,7 @@ fn slice(text: &str, off: usize, len: usize) -> (r: &str)
     r
 }
 
-/// One document's records, children and text, in bounds ([`nodes_wf`]): what a tree reads its
+/// One document's records, children and text, in bounds (`nodes_wf`): what a tree reads its
 /// nodes from. Made by [`Writer::into_nodes`] alone (and empty, or copied).
 pub(crate) struct Nodes {
     recs: Vec<Rec>,

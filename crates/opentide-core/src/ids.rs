@@ -486,7 +486,7 @@ fn chars_of(text: &str) -> (v: Vec<char>)
     }
 }
 
-/// [`is_white_space`], the table `char::is_whitespace` reads.
+/// `is_white_space`, the table `char::is_whitespace` reads.
 #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
 fn white_space(c: char) -> (r: bool)
     ensures
@@ -497,7 +497,7 @@ fn white_space(c: char) -> (r: bool)
         <= 0x200A) || v == 0x2028 || v == 0x2029 || v == 0x202F || v == 0x205F || v == 0x3000
 }
 
-/// [`trimmed`].
+/// `trimmed`.
 fn is_trimmed(c: char, braces: bool) -> (r: bool)
     ensures
         r == trimmed(c, braces),
@@ -509,7 +509,7 @@ fn is_trimmed(c: char, braces: bool) -> (r: bool)
     }
 }
 
-/// [`trim`] of `v`, as a range of it.
+/// `trim` of `v`, as a range of it.
 fn trim_range(v: &[char], braces: bool) -> (r: (usize, usize))
     ensures
         r.0 <= r.1 <= v@.len(),
@@ -567,7 +567,7 @@ fn trim_range(v: &[char], braces: bool) -> (r: (usize, usize))
     (a, b)
 }
 
-/// `v[from..to]` without each `pat` in it ([`without`]).
+/// `v[from..to]` without each `pat` in it (`without`).
 fn drop_all(v: &[char], from: usize, to: usize, pat: &[char]) -> (out: Vec<char>)
     requires
         from <= to <= v@.len(),
@@ -647,8 +647,8 @@ fn nibble(c: char, lower: bool) -> (r: Option<u8>)
     }
 }
 
-/// The digits' values of `v[from..to]` without its `-` ([`nibbles`] of
-/// [`no_hyphens`]).
+/// The digits' values of `v[from..to]` without its `-` (`nibbles` of
+/// `no_hyphens`).
 fn nibbles_of(v: &[char], from: usize, to: usize) -> (r: Option<[u8; 32]>)
     requires
         from <= to <= v@.len(),
@@ -703,7 +703,7 @@ fn nibbles_of(v: &[char], from: usize, to: usize) -> (r: Option<[u8; 32]>)
     }
 }
 
-/// The values of the 32 hex digits `text` spells ([`digits`]).
+/// The values of the 32 hex digits `text` spells (`digits`).
 fn digits_of(text: &str) -> (r: Option<[u8; 32]>)
     ensures
         r is Some == digits(text@) is Some,
@@ -728,7 +728,7 @@ fn digits_of(text: &str) -> (r: Option<[u8; 32]>)
     digits
 }
 
-/// The bytes of 32 nibbles, two a byte ([`bytes_of`]): what [`Uuid::from_bytes`]
+/// The bytes of 32 nibbles, two a byte (`bytes_of`): what [`Uuid::from_bytes`]
 /// holds.
 fn pack(n: &[u8; 32]) -> (b: [u8; 16])
     requires
@@ -910,7 +910,7 @@ pub fn parse(text: &str) -> Option<Uuid> {
     digits_of(text).map(|digits| Uuid::from_bytes(pack(&digits)))
 }
 
-/// `text` as a UUID when it is written `8-4-4-4-12` ([`shaped`]).
+/// `text` as a UUID when it is written `8-4-4-4-12` (`shaped`).
 fn hyphenated(text: &str) -> Option<Uuid> {
     shape(text, false).map(|digits| Uuid::from_bytes(pack(&digits)))
 }
