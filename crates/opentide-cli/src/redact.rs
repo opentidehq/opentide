@@ -12,6 +12,7 @@
 //! instead.
 
 use crate::env::Env;
+use opentide_core::mask::{mask_identifiers, mask_secrets};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -197,14 +198,8 @@ impl Redactor {
     /// (`"` and `\` escaped, controls as `\n` or `\u{..}`), so a value a
     /// Debug field quoted before it got here is caught too.
     pub fn redact(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        for secret in &self.secrets {
-            text = text.replace(secret.as_str(), REDACTED);
-            let escaped = secret.escape_debug().to_string();
-            if escaped != *secret {
-                text = text.replace(escaped.as_str(), REDACTED);
-            }
-        }
+        let literals = self.literals();
+        let mut text = mask_literals(text, &literals);
         if !self.identifiers.is_empty() {
             text = self.redact_identifiers(&text);
         }
@@ -230,36 +225,30 @@ impl Redactor {
             })
             .into_owned();
         text = p.token_shapes.replace_all(&text, REDACTED).into_owned();
-        redact_assignments(&text)
+        // The patterns above write `***`, which can join the text next to it
+        // into a secret that holds `*`: the last word is the secrets' own.
+        mask_literals(&redact_assignments(&text), &literals)
     }
 
-    fn redact_identifiers(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        let mut previous: Option<char> = None;
-        while !rest.is_empty() {
-            let found = if previous.is_some_and(is_word) {
-                None
-            } else {
-                self.identifiers.iter().find_map(|identifier| {
-                    rest.strip_prefix(identifier.as_str())
-                        .filter(|after| !after.chars().next().is_some_and(is_word))
-                        .map(|after| (identifier, after))
-                })
-            };
-            if let Some((identifier, after)) = found {
-                out.push_str(REDACTED);
-                rest = after;
-                previous = identifier.chars().last();
-                continue;
+    /// Each secret as written and as `{:?}` writes it, when that differs.
+    fn literals(&self) -> Vec<String> {
+        let mut literals = Vec::with_capacity(self.secrets.len());
+        for secret in &self.secrets {
+            literals.push(secret.clone());
+            let escaped = secret.escape_debug().to_string();
+            if escaped != *secret {
+                literals.push(escaped);
             }
-            let mut chars = rest.chars();
-            let Some(c) = chars.next() else { break };
-            out.push(c);
-            rest = chars.as_str();
-            previous = Some(c);
         }
-        out
+        literals
+    }
+
+    /// `text` with each identifier that is a whole word replaced: proved
+    /// (`opentide_core::mask::mask_words`) to replace nothing else, so `prod`
+    /// never eats `production`.
+    fn redact_identifiers(&self, text: &str) -> String {
+        let identifiers: Vec<&str> = self.identifiers.iter().map(String::as_str).collect();
+        mask_identifiers(text, &identifiers, REDACTED, is_word)
     }
 
     /// `argv` with the value of every option named like a secret replaced.
@@ -299,6 +288,17 @@ impl Redactor {
             self.identifiers.clone(),
         )
     }
+}
+
+/// `text` with every occurrence of every one of `literals` replaced by
+/// [`REDACTED`], those that overlap one another as one, and no literal left
+/// (`opentide_core::mask::scrub`, proved).
+fn mask_literals(text: &str, literals: &[String]) -> String {
+    if literals.is_empty() {
+        return text.to_owned();
+    }
+    let literals: Vec<&str> = literals.iter().map(String::as_str).collect();
+    mask_secrets(text, &literals, REDACTED)
 }
 
 fn masked(value: &str) -> String {
@@ -580,6 +580,34 @@ mod tests {
         assert_eq!(redactor.redact("token: HTTP 4011"), "token: *** 4011");
         assert_eq!(redactor.redact("token: HTTPabc"), "token: ***");
         assert_eq!(redactor.redact("a=b"), "a=b");
+    }
+
+    #[test]
+    fn overlapping_secrets_are_masked_whole() {
+        // Longest first, the literal pass left `CDEFGH` of `ABCDEFGH` in
+        // clear once `12345678AB` was replaced (#2632).
+        let redactor = Redactor::new(
+            ["12345678AB".to_owned(), "ABCDEFGH".to_owned()],
+            std::iter::empty(),
+        );
+        assert_eq!(redactor.redact("12345678ABCDEFGH"), "***");
+        assert_eq!(redactor.redact("x 12345678AB y ABCDEFGH"), "x *** y ***");
+    }
+
+    #[test]
+    fn no_known_secret_survives_what_the_mask_joins() {
+        // `swordfish42` masked beside `Pr0d-key-admin` made `Pr0d-key-admin***`,
+        // which holds the first secret (#2632).
+        let secrets = ["Pr0d-key-admin*".to_owned(), "swordfish42".to_owned()];
+        let redactor = Redactor::new(secrets.clone(), std::iter::empty());
+        let out = redactor.redact("Pr0d-key-adminswordfish42");
+        for secret in &secrets {
+            assert!(!out.contains(secret.as_str()), "{out}");
+            let debug = format!("{secret:?}");
+            assert!(!out.contains(debug.trim_matches('"')), "{out}");
+        }
+        // Masking is idempotent.
+        assert_eq!(redactor.redact(&out), out);
     }
 
     #[test]

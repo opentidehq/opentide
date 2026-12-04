@@ -2675,6 +2675,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "vstd",
  "walkdir",
  "which",
 ]
@@ -2776,6 +2777,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]

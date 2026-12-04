@@ -3180,6 +3180,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "opentide-core",
  "percent-encoding",
  "rcgen",
  "reqwest",
@@ -3255,6 +3256,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "vstd",
  "vt100",
  "walkdir",
  "which",
@@ -3366,6 +3368,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]

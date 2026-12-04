@@ -286,13 +286,7 @@ impl Payload {
         if secrets.is_empty() {
             return self;
         }
-        let text = |value: &mut String| {
-            for secret in secrets {
-                if value.contains(secret.as_str()) {
-                    *value = value.replace(secret.as_str(), REDACTION_MARKER);
-                }
-            }
-        };
+        let text = |value: &mut String| *value = mask_secrets(value, secrets);
         text(&mut self.message);
         self.warnings.iter_mut().for_each(text);
         for (_, value) in &mut self.data {
@@ -333,15 +327,18 @@ impl Payload {
     }
 }
 
+/// `text` with each secret replaced by [`REDACTION_MARKER`]: every byte an
+/// occurrence of a secret covers is masked, those that overlap one another as
+/// one (`opentide_core::mask`, proved, #2632). The sequential replace that
+/// was here left `CDEFGH` of `ABCDEFGH` when `12345678AB` was replaced first.
+fn mask_secrets(text: &str, secrets: &[String]) -> String {
+    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    opentide_core::mask::mask_secrets(text, &secrets, REDACTION_MARKER)
+}
+
 fn redact_json(value: &mut Json, secrets: &[String]) {
     match value {
-        Json::Str(text) => {
-            for secret in secrets {
-                if text.contains(secret.as_str()) {
-                    *text = text.replace(secret.as_str(), REDACTION_MARKER);
-                }
-            }
-        }
+        Json::Str(text) => *text = mask_secrets(text, secrets),
         Json::Array(items) => items.iter_mut().for_each(|item| redact_json(item, secrets)),
         Json::Object(members) => members
             .iter_mut()
