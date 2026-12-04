@@ -12,6 +12,8 @@ use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
 use opentide_core::Diagnostic;
 use opentide_core::LineIndex;
 use opentide_ecs::ValueType;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::hex_digit;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -64,29 +66,15 @@ fn unescape(raw: &str) -> (String, bool) {
 
 verus! {
 
-/// The value of the ASCII hex digit `b` (`0`-`9`, `a`-`f`, `A`-`F`), or
-/// `None` for any other byte: no sign, no space.
-pub(crate) open spec fn hex_nibble(b: u8) -> Option<nat> {
-    if 48u8 <= b <= 57u8 {
-        Some((b - 48u8) as nat)
-    } else if 97u8 <= b <= 102u8 {
-        Some((b - 87u8) as nat)
-    } else if 65u8 <= b <= 70u8 {
-        Some((b - 55u8) as nat)
-    } else {
-        None
-    }
-}
-
 /// What `\uXXXX` decodes: four bytes, each a hex digit, and their value;
 /// `None` for anything else.
 pub(crate) open spec fn quad_value(s: Seq<u8>) -> Option<nat> {
-    if s.len() == 4 && hex_nibble(s[0]) is Some && hex_nibble(s[1]) is Some && hex_nibble(
-        s[2],
-    ) is Some && hex_nibble(s[3]) is Some {
+    if s.len() == 4 && hex_digit(s[0]) is Some && hex_digit(s[1]) is Some && hex_digit(s[2]) is Some
+        && hex_digit(s[3]) is Some {
         Some(
-            4096 * hex_nibble(s[0])->0 + 256 * hex_nibble(s[1])->0 + 16 * hex_nibble(s[2])->0
-                + hex_nibble(s[3])->0,
+            4096 * (hex_digit(s[0])->0 as nat) + 256 * (hex_digit(s[1])->0 as nat) + 16 * (hex_digit(
+                s[2],
+            )->0 as nat) + (hex_digit(s[3])->0 as nat),
         )
     } else {
         None
@@ -96,8 +84,8 @@ pub(crate) open spec fn quad_value(s: Seq<u8>) -> Option<nat> {
 /// The value of the hex digit `b`.
 fn nibble(b: u8) -> (r: Option<u32>)
     ensures
-        r matches Some(v) ==> hex_nibble(b) == Some(v as nat),
-        r is None ==> hex_nibble(b) is None,
+        r matches Some(v) ==> v < 16 && hex_digit(b) == Some(v as u8),
+        r is None ==> hex_digit(b) is None,
 {
     match b {
         b'0'..=b'9' => Some(u32::from(b - b'0')),
