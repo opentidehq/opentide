@@ -23,9 +23,10 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
+use crate::tide::InjectedQuery;
+use crate::tide::parts;
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
-use crate::tide::{InjectedQuery, InjectionPart};
 use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
@@ -43,11 +44,12 @@ const SCORES: &[(&str, &str)] = &[
     ("Critical", "90"),
 ];
 
-/// The assembled text and its map, built part by part.
+/// The assembled text and its map, built part by part: the proved
+/// [`parts::Builder`] (a byte of the map for each byte of the text; parts
+/// that are in order, disjoint and cover the text) and the source bytes of
+/// the sequence items written into it.
 pub(crate) struct Builder {
-    pub(crate) text: String,
-    pub(crate) map: Vec<usize>,
-    pub(crate) parts: Vec<InjectionPart>,
+    pub(crate) core: parts::Builder,
     /// Where the sequence items written into the text start in the source,
     /// for the escapes they decode ([`escapes_of`]).
     pub(crate) items: Vec<usize>,
@@ -55,32 +57,11 @@ pub(crate) struct Builder {
 
 impl Builder {
     pub(crate) fn synthetic(&mut self, s: &str, host: usize, path: &[String]) {
-        self.push(s, &vec![host; s.len()], path, true);
+        self.core = std::mem::take(&mut self.core).synthetic(s, host, path);
     }
 
     pub(crate) fn push(&mut self, s: &str, map: &[usize], path: &[String], synthetic: bool) {
-        debug_assert_eq!(s.len(), map.len());
-        let start = self.text.len();
-        self.text.push_str(s);
-        self.map.extend_from_slice(map);
-        if s.is_empty() {
-            return;
-        }
-        // Merge with the previous part when it is the same field.
-        if let Some(last) = self.parts.last_mut()
-            && last.field_path == path
-            && last.synthetic == synthetic
-            && last.end == start
-        {
-            last.end = self.text.len();
-            return;
-        }
-        self.parts.push(InjectionPart {
-            start,
-            end: self.text.len(),
-            field_path: path.to_vec(),
-            synthetic,
-        });
+        self.core = std::mem::take(&mut self.core).push(s, map, path, synthetic);
     }
 }
 
@@ -120,7 +101,8 @@ fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
 /// chomping decides them: clip (`|`) keeps one, strip (`|-`) none, keep
 /// (`|+`) every one, including the empty lines after the text.
 fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
-    let mut text = scalar.text;
+    let last_mapped = scalar.map().last().copied();
+    let mut text = scalar.into_text();
     // `scalar_at` read a scalar at `at`: a char boundary.
     debug_assert!(source.is_char_boundary(at), "{at}");
     let tail = source.get(at..).unwrap_or_default();
@@ -141,7 +123,7 @@ fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
         // line with text (less indented: the scalar has ended) or the end.
         // `last` is the source byte of the text's last byte: inside a
         // multi-byte character when the text ends with one.
-        let last = scalar.map.last().copied().unwrap_or(at);
+        let last = last_mapped.unwrap_or(at);
         let mut offset = at;
         for line in tail.split_inclusive('\n') {
             let start = offset;
@@ -160,7 +142,7 @@ fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
 
 fn text_of(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
     let key = find(keys, p)?;
-    scalar_at(source, key.scalar?, key.column).map(|s| s.text)
+    scalar_at(source, key.scalar?, key.column).map(Scalar::into_text)
 }
 
 /// `p` as the `&str` path the lookups take.
@@ -326,8 +308,9 @@ fn flow_items(
                 let Some(item) = scalar_at(source, at, column) else {
                     break;
                 };
-                at = item.end;
-                out.push((item.text, item.map, start, true));
+                at = item.end();
+                let (text, map, _) = item.into_parts();
+                out.push((text, map, start, true));
             }
             b'[' | b'{' => {
                 // A nested collection: one item, not a scalar.
@@ -446,7 +429,7 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
         // scalar, with its comment dropped.
         match scalar_at(source, item_at, column) {
             Some(s) => {
-                let map = s.map.clone();
+                let map = s.map().to_vec();
                 let text = chomped(source, item_at, s);
                 let map = if text.len() == map.len() {
                     map
@@ -472,7 +455,7 @@ fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan
     let mut escapes: Vec<ByteSpan> = starts
         .filter(|&at| source.as_bytes().get(at) == Some(&b'"'))
         .filter_map(|at| scalar_at(source, at, 0))
-        .flat_map(|scalar| scalar.escapes)
+        .flat_map(|scalar| scalar.into_parts().2)
         .collect();
     escapes.sort_by_key(|e| e.start);
     escapes.dedup();
@@ -589,7 +572,8 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     let body = |name: &str| {
         let key = find(keys, &["configurations", "harfanglab", "yara", name])?;
         let s = scalar_at(source, key.scalar?, key.column)?;
-        Some((s.text, s.map))
+        let (text, map, _) = s.into_parts();
+        Some((text, map))
     };
     let (strings, strings_map) = body("strings")?;
     let (condition, condition_map) = body("condition")?;
@@ -603,9 +587,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         doc: document(source),
         host: yara_key.key_start,
         b: Builder {
-            text: String::new(),
-            map: Vec::new(),
-            parts: Vec::new(),
+            core: parts::Builder::new(),
             items: Vec::new(),
         },
     };
@@ -615,16 +597,17 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     rule.meta_lists();
     rule.meta_scoring();
     rule.bodies(&[(&strings, &strings_map), (&condition, &condition_map)]);
-    let b = rule.b;
+    let Builder { core, items } = rule.b;
+    let (text, map, parts) = core.into_parts();
     // The assembled text covers the bodies' scalars and what lies between:
     // the block's own fields. The meta lines deploy writes from the object
     // (`id` is `metadata.uuid`) are not the query's place (B4: `validate
     // query` placed the rule at the UUID, line 4), unless nothing else is.
     let written = |own: bool| -> Vec<usize> {
-        b.parts
+        parts
             .iter()
             .filter(|p| !p.synthetic && (!own || p.field_path.starts_with(&yara_path)))
-            .flat_map(|p| b.map[p.start..p.end].iter().copied())
+            .flat_map(|p| map[p.start..p.end].iter().copied())
             .collect()
     };
     let mut real = written(true);
@@ -637,17 +620,17 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         source,
         keys.iter()
             .filter_map(|k| k.scalar)
-            .chain(b.items.iter().copied()),
+            .chain(items.iter().copied()),
     );
     Some(InjectedQuery {
         language: LanguageId::Yara,
         platform: "harfanglab".into(),
         field_path: yara_path,
-        inner: b.text,
-        host_map: b.map,
+        inner: text,
+        host_map: map,
         escapes: decoded,
         host_span: ByteSpan::new(start, end),
-        parts: b.parts,
+        parts,
     })
 }
 
@@ -680,7 +663,10 @@ impl Assembly<'_> {
     fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
         let key = find(self.keys, p)?;
         let s = scalar_at(self.source, key.scalar?, key.column)?;
-        (!s.text.is_empty()).then_some((s.text, s.map))
+        (!s.text().is_empty()).then(|| {
+            let (text, map, _) = s.into_parts();
+            (text, map)
+        })
     }
 
     /// `key = "value"` with the value as written.
@@ -806,9 +792,10 @@ impl Assembly<'_> {
             .filter_map(|k| {
                 let at = k.scalar?;
                 let s = scalar_at(self.source, at, k.column)?;
+                let (text, map, _) = s.into_parts();
                 Some(Item {
-                    text: s.text,
-                    map: s.map,
+                    text,
+                    map,
                     path: k.path.clone(),
                     start: at,
                 })

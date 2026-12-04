@@ -21,8 +21,10 @@ mod microsoft_defender;
 mod microsoft_defender_nrt;
 mod microsoft_defender_schedule;
 mod outline;
+mod parts;
 mod placeholder;
 mod refs;
+mod span_map;
 mod sysdig;
 #[expect(
     dead_code,
@@ -59,6 +61,7 @@ pub use outline::{
     LinkTarget, OutlineKind, OutlineNode, ReferenceLens, TideLink, attack_url, document_links,
     outline, reference_lens,
 };
+pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
 pub use refs::{ObjectRef, object_refs};
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
@@ -176,38 +179,21 @@ pub struct InjectedQuery {
     pub parts: Vec<InjectionPart>,
 }
 
-/// A region of an assembled [`InjectedQuery`]'s text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InjectionPart {
-    /// Byte range in `inner`.
-    pub start: usize,
-    pub end: usize,
-    /// The YAML field the region comes from.
-    pub field_path: Vec<String>,
-    /// Text deploy writes (headers, generated meta): no field holds it, so
-    /// it gets no token, no cursor, and no finding of its own.
-    pub synthetic: bool,
-}
-
 impl InjectedQuery {
     /// The host byte right after what produced inner byte `inner`: the end
     /// of the whole escape for a decoded one (`\u00e9` is six bytes, though
     /// `é` maps onto its first two), else one past [`Self::host_map`]'s byte. `None` past the text's end.
     #[must_use]
     pub fn host_end(&self, inner: usize) -> Option<usize> {
-        Some(yaml_scalar::escape_end(
-            &self.escapes,
-            *self.host_map.get(inner)?,
-        ))
+        span_map::host_end(&self.host_map, &self.escapes, inner)
     }
 
-    /// The part holding inner byte `offset`, if the injection has parts.
+    /// The part holding inner byte `offset`, if the injection has parts: the
+    /// first that does, else, right after the text's end, the last written
+    /// part that ends there (`parts::part_at`, proved).
     #[must_use]
     pub fn part_at(&self, offset: usize) -> Option<&InjectionPart> {
-        self.parts
-            .iter()
-            .find(|p| offset >= p.start && offset < p.end)
-            .or_else(|| self.parts.iter().rfind(|p| p.end == offset && !p.synthetic))
+        parts::part_at(&self.parts, offset).and_then(|index| self.parts.get(index))
     }
 
     /// Whether inner byte `offset` is text deploy generates.
@@ -217,22 +203,11 @@ impl InjectedQuery {
     }
 
     /// The source spans the injection's own text covers: its parts that come
-    /// from the document, or its whole span.
+    /// from the document, or its whole span (`parts::host_spans`, proved
+    /// never to index out of bounds).
     #[must_use]
     pub fn host_spans(&self) -> Vec<ByteSpan> {
-        if self.parts.is_empty() {
-            return vec![self.host_span];
-        }
-        self.parts
-            .iter()
-            .filter(|p| !p.synthetic && p.end > p.start)
-            .map(|p| {
-                ByteSpan::new(
-                    self.host_map[p.start],
-                    self.host_end(p.end - 1).unwrap_or(self.host_span.end),
-                )
-            })
-            .collect()
+        parts::host_spans(&self.parts, &self.host_map, &self.escapes, self.host_span)
     }
 }
 
@@ -409,22 +384,13 @@ pub fn extract_injections(source: &str) -> Vec<InjectedQuery> {
 /// maps its character onto the escape's first bytes, so a span that starts
 /// on it starts at the escape, and one that ends on it ends after the whole
 /// escape ([`InjectedQuery::host_end`]), also after a query's last one.
+///
+/// Proved (`span_map::remap`, #2617): the span is never reversed, a span
+/// starting at or past the text's end starts right after its last byte's
+/// source, and on a well formed map (every scalar's, whose decoders and
+/// `query_map` are proved to make one) it is inside [`InjectedQuery::host_span`].
 pub fn remap_span(query: &InjectedQuery, inner: ByteSpan) -> ByteSpan {
-    let Some(last) = query.inner.len().checked_sub(1) else {
-        return query.host_span;
-    };
-    let Some(after_last) = query.host_end(last) else {
-        return query.host_span;
-    };
-    let start = query
-        .host_map
-        .get(inner.start)
-        .copied()
-        .unwrap_or(after_last);
-    let end = query
-        .host_end(inner.end.saturating_sub(1))
-        .unwrap_or(after_last);
-    ByteSpan::new(start, end.max(start))
+    span_map::remap(&query.host_map, &query.escapes, query.host_span, inner)
 }
 
 /// What the engine reads of a Tide object: the fields it shows (`name`,

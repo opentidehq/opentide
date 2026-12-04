@@ -430,7 +430,7 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
-        ("crates/opentide-kql/src/lib.rs", set()),
+        ("crates/opentide-cli/src/lib.rs", set()),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
@@ -486,10 +486,12 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/verify.rs", True),
         ("scripts/verus-install.sh", True),
         # A crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kql/src/parse.rs", False),
+        ("crates/opentide-cli/src/lib.rs", False),
         # A crate no verified crate depends on.
         ("crates/opentide-connectors/src/lib.rs", False),
-        ("crates/opentide-analysis/src/lib.rs", False),
+        # A crate below a verified one (analysis), and a verified one.
+        ("crates/opentide-kql/src/parse.rs", True),
+        ("crates/opentide-analysis/src/lib.rs", True),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),

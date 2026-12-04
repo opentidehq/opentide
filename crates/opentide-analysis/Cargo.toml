@@ -16,6 +16,8 @@ categories = ["parser-implementations", "development-tools"]
 workspace = true
 
 [dependencies]
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 thiserror.workspace = true
 opentide-core.workspace = true
 opentide-highlight.workspace = true
@@ -80,3 +82,7 @@ harness = false
 name = "datasets"
 harness = false
 required-features = ["queries"]
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

@@ -37,9 +37,14 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
+  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed and a remap
+  # stays inside it; an assembled query's parts are disjoint and cover its text.
+  "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
-  # versions order by number and read back, and migration moves forward and ends.
+  # versions order by number and read back, and migration moves forward and ends;
+  # the revision dispatch is the module doc's table, and the family's newest is its greatest version;
+  # the configuration merge's run of tables and its keys in first-appearance order.
   "opentide-schema",
 ]

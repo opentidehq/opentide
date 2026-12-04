@@ -31,9 +31,10 @@
 //! text is not what runs, and it is not the rule's query.
 
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
+use crate::tide::span_map::QueryMap;
 use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
 use crate::tide::{InjectedQuery, language_for_field_path, platform_field_language};
-use opentide_core::{ByteSpan, LanguageId};
+use opentide_core::LanguageId;
 use opentide_schema::platforms::PlatformId;
 
 /// Every query a Tide object carries, in source order.
@@ -137,7 +138,7 @@ fn injected(
     platform: String,
 ) -> Option<InjectedQuery> {
     let scalar = scalar_at(source, key.scalar?, key.column)?;
-    let text = scalar.text.as_str();
+    let text = scalar.text();
     let lead = text.len() - text.trim_start_matches(['\n', '\r']).len();
     let trail = text.len() - text.trim_end_matches(['\n', '\r']).len();
     if lead + trail >= text.len() || text.trim().is_empty() {
@@ -147,17 +148,20 @@ fn injected(
         .trim_start_matches(['\n', '\r'])
         .trim_end_matches(['\n', '\r'])
         .to_string();
-    let host_map = scalar.map[lead..scalar.map.len() - trail].to_vec();
-    let start = *host_map.first()?;
-    let end = scalar.end.max(host_map.last()? + 1);
+    // The query's map, escapes and span: well formed (`span_map::query_map`, proved).
+    let QueryMap {
+        map: host_map,
+        escapes,
+        span,
+    } = scalar.query_map(lead, trail)?;
     Some(InjectedQuery {
         language,
         platform,
         field_path: key.path.clone(),
         inner,
         host_map,
-        escapes: scalar.escapes,
-        host_span: ByteSpan::new(start, end),
+        escapes,
+        host_span: span,
         parts: Vec::new(),
     })
 }

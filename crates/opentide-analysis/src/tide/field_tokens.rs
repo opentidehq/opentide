@@ -13,7 +13,8 @@
 //! platform whose block has no such field (Exabeam's strings are queries and durations) answers
 //! `None`.
 
-use crate::tide::yaml_scalar::{Scalar, escape_end, mapping_keys, scalar_at};
+use crate::tide::span_map::escape_end;
+use crate::tide::yaml_scalar::{Scalar, mapping_keys, scalar_at};
 use opentide_core::ByteSpan;
 use opentide_highlight::Capture;
 use opentide_schema::objects::platform::{datadog, graylog};
@@ -95,17 +96,19 @@ pub(crate) fn field_spans(source: &str) -> Vec<FieldTokens> {
 }
 
 fn tokens_of(scalar: &Scalar, syntax: FieldSyntax) -> Option<FieldTokens> {
-    let text = scalar.text.trim_end_matches(['\n', '\r']);
+    let text = scalar.text().trim_end_matches(['\n', '\r']);
     let lead = text.len() - text.trim_start_matches(['\n', '\r']).len();
     let text = text.trim_start_matches(['\n', '\r']);
     if text.trim().is_empty() {
         return None;
     }
-    let start = *scalar.map.get(lead)?;
-    let end = scalar.end.max(scalar.map.get(lead + text.len() - 1)? + 1);
+    let start = *scalar.map().get(lead)?;
+    let end = scalar
+        .end()
+        .max(scalar.map().get(lead + text.len() - 1)? + 1);
     let host = |from: usize, to: usize| -> Option<ByteSpan> {
-        let first = *scalar.map.get(lead + from)?;
-        let last = escape_end(&scalar.escapes, *scalar.map.get(lead + to - 1)?);
+        let first = *scalar.map().get(lead + from)?;
+        let last = escape_end(scalar.escapes(), *scalar.map().get(lead + to - 1)?);
         // A token that crosses a line break of a folded scalar is not one token.
         (last > first).then(|| ByteSpan::new(first, last))
     };
