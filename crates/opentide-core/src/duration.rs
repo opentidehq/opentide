@@ -870,7 +870,9 @@ proof fn lemma_dec_zero(s: Seq<char>)
     }
 }
 
-/// `count_spec` of `text`.
+/// `text` as a positive whole number written without a leading zero
+/// (`12`, not `012` or `0`), or `None` when it is not one or does not fit a
+/// `u64` (`count_spec`).
 pub fn count(text: &str) -> (r: Option<u64>)
     ensures
         r == count_spec(text@),
@@ -1182,7 +1184,9 @@ fn push_decimal(out: &mut String, n: u64)
     assert(n < 10 ==> decimal_text(n as nat) =~= seq![digit_char((n % 10) as u8)]);
 }
 
-/// The schedule Graph's ISO 8601 duration `iso` imports as: `import_spec`.
+/// The schedule Graph's ISO 8601 duration `iso` imports as: `NRT` for a
+/// zero duration, `<n>H` for `PT<n>H` or `PT<n>M` in whole hours, `<n>D` for
+/// `P<n>D`, and `None` for a duration the block cannot write (`import_spec`).
 #[expect(clippy::manual_map, reason = "Verus has no specification of `Option::map` with a function")]
 pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
     ensures
@@ -1245,7 +1249,8 @@ pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
     }
 }
 
-/// The text `s` is written as: `schedule_text`.
+/// The text `s` is written as: `NRT`, `<n>H` or `<n>D`, `n` in decimal
+/// (`schedule_text`).
 pub fn write_schedule(s: Schedule) -> (r: String)
     ensures
         r@ == schedule_text(s),
@@ -1353,7 +1358,9 @@ pub open spec fn maxspan_factor_spec(unit: Seq<char>) -> Option<u64> {
     }
 }
 
-/// `maxspan_factor_spec` of `unit`.
+/// The milliseconds one EQL `maxspan` unit stands for: 1 for `ms`, 1000
+/// for `s`, 60 000 for `m`, 3 600 000 for `h`, 86 400 000 for `d`, and
+/// `None` for any other unit (`maxspan_factor_spec`).
 pub fn maxspan_factor(unit: &str) -> (r: Option<u64>)
     ensures
         r == maxspan_factor_spec(unit@),
