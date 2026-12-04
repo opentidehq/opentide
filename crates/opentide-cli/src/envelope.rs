@@ -8,6 +8,108 @@
 
 use crate::commands::result::{ExitCode, Status};
 use crate::json::{Json, Object};
+use vstd::prelude::*;
+
+verus! {
+
+// The envelope's shape, proved with Verus (#2633,
+// `.agents/skills/verus/SKILL.md`): which fields follow the command's own
+// keys, and in what order, is `trailer`'s result, and `Outcome::document`
+// writes them in that order and no other; a non-zero exit always has an
+// `error` (the command's own, else `needs_error`'s) and a `failure`
+// (`result::has_failure`). A normal build erases the specs and proofs.
+
+/// Whether the document needs an `error` the command did not write: the run
+/// exits non-zero and its own keys have none.
+pub fn needs_error(exit: ExitCode, has_error: bool) -> (r: bool)
+    ensures
+        r == (exit != ExitCode::Success && !has_error),
+        exit.number() != 0 ==> (r || has_error),
+{
+    !exit.is_success() && !has_error
+}
+
+/// What follows the command's own keys in an envelope, in the documented
+/// order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// `ok`.
+    Ok,
+    /// `status`.
+    Status,
+    /// `message`.
+    Message,
+    /// `error`, when the exit is non-zero and the command wrote none.
+    Error,
+    /// `schema_version`.
+    SchemaVersion,
+    /// `command`.
+    Command,
+    /// `duration_ms`.
+    DurationMs,
+    /// `exit_code`.
+    ExitCodeField,
+    /// `summary`.
+    Summary,
+    /// `next_actions`.
+    NextActions,
+    /// `failure`.
+    Failure,
+}
+
+/// The fields after the command's own keys, in order: `ok`, `status`,
+/// `message`, `error` when `error`, then `schema_version`, `command`,
+/// `duration_ms`, `exit_code`, `summary`, `next_actions`, `failure`.
+pub fn trailer(error: bool) -> (v: Vec<Field>)
+    ensures
+        v@ == seq![Field::Ok, Field::Status, Field::Message].add(
+            if error { seq![Field::Error] } else { Seq::empty() },
+        ).add(
+            seq![
+                Field::SchemaVersion,
+                Field::Command,
+                Field::DurationMs,
+                Field::ExitCodeField,
+                Field::Summary,
+                Field::NextActions,
+                Field::Failure,
+            ],
+        ),
+{
+    let mut v = Vec::new();
+    v.push(Field::Ok);
+    v.push(Field::Status);
+    v.push(Field::Message);
+    if error {
+        v.push(Field::Error);
+    }
+    v.push(Field::SchemaVersion);
+    v.push(Field::Command);
+    v.push(Field::DurationMs);
+    v.push(Field::ExitCodeField);
+    v.push(Field::Summary);
+    v.push(Field::NextActions);
+    v.push(Field::Failure);
+    proof {
+        assert(v@ =~= seq![Field::Ok, Field::Status, Field::Message].add(
+            if error { seq![Field::Error] } else { Seq::empty() },
+        ).add(
+            seq![
+                Field::SchemaVersion,
+                Field::Command,
+                Field::DurationMs,
+                Field::ExitCodeField,
+                Field::Summary,
+                Field::NextActions,
+                Field::Failure,
+            ],
+        ));
+    }
+    v
+}
+
+
+} // verus!
 
 /// Puts a run's `warnings` in a document's members, after `message`. A
 /// command that wrote `warnings` among its own keys keeps them: the run's
@@ -179,51 +281,55 @@ impl Outcome {
         !self.status.is_failed()
     }
 
-    /// The document, with `duration_ms` as given.
+    /// The document, with `duration_ms` as given: the command's own keys,
+    /// then the fields of [`trailer`], in its order.
     pub fn document(&self, duration_ms: i64) -> Json {
         let mut members: Object = self.data.clone();
-        members.insert("ok".to_owned(), Json::Bool(self.ok()));
-        members.insert("status".to_owned(), Json::str(self.status.as_str()));
-        members.insert("message".to_owned(), Json::str(&self.message));
         // `error`, unless the command put it among its own keys, goes after
         // those keys and the message.
-        if self.exit_code != ExitCode::Success && !members.contains_key("error") {
-            let message = if self.message.is_empty() {
-                self.failure
-                    .as_ref()
-                    .map(|f| f.message.clone())
-                    .unwrap_or_default()
-            } else {
-                self.message.clone()
+        let error = needs_error(self.exit_code, members.contains_key("error"));
+        for field in trailer(error) {
+            let (key, value) = match field {
+                Field::Ok => ("ok", Json::Bool(self.ok())),
+                Field::Status => ("status", Json::str(self.status.as_str())),
+                Field::Message => ("message", Json::str(&self.message)),
+                Field::Error => {
+                    let message = if self.message.is_empty() {
+                        self.failure
+                            .as_ref()
+                            .map(|f| f.message.clone())
+                            .unwrap_or_default()
+                    } else {
+                        self.message.clone()
+                    };
+                    ("error", Json::Str(message))
+                }
+                Field::SchemaVersion => ("schema_version", Json::Int(SCHEMA_VERSION)),
+                Field::Command => ("command", Json::str(&self.command)),
+                Field::DurationMs => ("duration_ms", Json::Int(duration_ms)),
+                Field::ExitCodeField => ("exit_code", Json::Int(i64::from(self.exit_code.code()))),
+                Field::Summary => ("summary", Json::Object(self.summary.clone())),
+                Field::NextActions => (
+                    "next_actions",
+                    Json::Array(
+                        self.next_actions
+                            .iter()
+                            .map(|action| {
+                                Json::object([
+                                    ("command", Json::Str(json_command(&action.command))),
+                                    ("reason", Json::str(&action.reason)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                Field::Failure => (
+                    "failure",
+                    self.failure.as_ref().map_or(Json::Null, Failure::to_json),
+                ),
             };
-            members.insert("error".to_owned(), Json::Str(message));
+            members.insert(key.to_owned(), value);
         }
-        members.insert("schema_version".to_owned(), Json::Int(SCHEMA_VERSION));
-        members.insert("command".to_owned(), Json::str(&self.command));
-        members.insert("duration_ms".to_owned(), Json::Int(duration_ms));
-        members.insert(
-            "exit_code".to_owned(),
-            Json::Int(i64::from(self.exit_code.code())),
-        );
-        members.insert("summary".to_owned(), Json::Object(self.summary.clone()));
-        members.insert(
-            "next_actions".to_owned(),
-            Json::Array(
-                self.next_actions
-                    .iter()
-                    .map(|action| {
-                        Json::object([
-                            ("command", Json::Str(json_command(&action.command))),
-                            ("reason", Json::str(&action.reason)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        );
-        members.insert(
-            "failure".to_owned(),
-            self.failure.as_ref().map_or(Json::Null, Failure::to_json),
-        );
         Json::Object(members)
     }
 }

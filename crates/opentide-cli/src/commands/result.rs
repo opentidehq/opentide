@@ -7,11 +7,11 @@
 //! back from `_`-keys.
 
 use super::Report;
-use crate::envelope::{
-    CRASH_EXIT_CODE, Failure, INTERRUPTED_EXIT_CODE, NextAction, Outcome, PARTIAL_EXIT_CODE,
-    USAGE_EXIT_CODE,
-};
+use crate::envelope::{Failure, NextAction, Outcome};
+#[cfg(doc)]
+use crate::envelope::{INTERRUPTED_EXIT_CODE, USAGE_EXIT_CODE};
 use crate::json::{Json, Object};
+use vstd::prelude::*;
 
 /// The envelope's `status` (`docs/cli/json-output.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,7 +80,15 @@ impl Status {
     }
 }
 
+verus! {
+
 /// The process exit code of a result.
+///
+/// Proved with Verus (#2633, `.agents/skills/verus/SKILL.md`): `from_code`
+/// reads back what `code` writes, for every variant, and says no to any other
+/// number; a run that exits non-zero carries a `failure`
+/// ([`has_failure`]), and one with no `error` of its own gets one
+/// (`envelope::needs_error`). A normal build erases the specs and proofs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExitCode {
     /// 0.
@@ -100,31 +108,47 @@ pub enum ExitCode {
 
 impl ExitCode {
     /// The code the process exits with.
-    pub fn code(self) -> i32 {
+    pub fn code(self) -> (r: i32)
+        ensures
+            r == self.number(),
+    {
         match self {
             ExitCode::Success => 0,
-            ExitCode::Failure => CRASH_EXIT_CODE,
-            ExitCode::Usage => USAGE_EXIT_CODE,
-            ExitCode::Partial => PARTIAL_EXIT_CODE,
-            ExitCode::Interrupted => INTERRUPTED_EXIT_CODE,
+            ExitCode::Failure => 1,
+            ExitCode::Usage => 2,
+            ExitCode::Partial => 3,
+            ExitCode::Interrupted => 130,
         }
     }
 
-    /// The exit code of a process or service outside this crate: one this
-    /// enum names, else [`ExitCode::Failure`] so a non-zero code stays
-    /// non-zero. An unnamed code is a bug in that producer, so a debug
-    /// build stops on it.
-    pub fn of_service(code: i32) -> ExitCode {
-        let named = ExitCode::from_code(i64::from(code));
-        debug_assert!(
-            named.is_some(),
-            "a service's exit code is unexpected: {code}"
-        );
-        named.unwrap_or(ExitCode::Failure)
+    /// Whether the run exits 0.
+    pub fn is_success(self) -> (r: bool)
+        ensures
+            r == (self == ExitCode::Success),
+            r == (self.number() == 0),
+    {
+        matches!(self, ExitCode::Success)
+    }
+
+    /// The number each exit code is.
+    pub open spec fn number(self) -> i32 {
+        match self {
+            ExitCode::Success => 0,
+            ExitCode::Failure => 1,
+            ExitCode::Usage => 2,
+            ExitCode::Partial => 3,
+            ExitCode::Interrupted => 130,
+        }
     }
 
     /// The exit code `code` is, if it is one a result exits with.
-    pub fn from_code(code: i64) -> Option<ExitCode> {
+    pub fn from_code(code: i64) -> (r: Option<ExitCode>)
+        ensures
+            forall|e: ExitCode| code == #[trigger] e.number() ==> r == Some(e),
+            code == 0 ==> r == Some(ExitCode::Success),
+            r is Some ==> r->Some_0.number() == code,
+            r is None ==> forall|e: ExitCode| code != #[trigger] e.number(),
+    {
         match code {
             0 => Some(ExitCode::Success),
             1 => Some(ExitCode::Failure),
@@ -133,6 +157,47 @@ impl ExitCode {
             130 => Some(ExitCode::Interrupted),
             _ => None,
         }
+    }
+}
+
+/// The exit code of a process or service outside this crate: one this enum
+/// names, else `Failure`, so a non-zero code stays non-zero. `named` says
+/// which.
+#[expect(clippy::cast_lossless, reason = "Verus reasons about `as`, not `From`")]
+pub fn of_service_code(code: i32) -> (r: (ExitCode, bool))
+    ensures
+        r.1 == (exists|e: ExitCode| code == #[trigger] e.number()),
+        code != 0 ==> r.0.number() != 0,
+        code == 0 ==> r.0 == ExitCode::Success,
+        r.1 ==> r.0.number() == code,
+{
+    match ExitCode::from_code(code as i64) {
+        Some(named) => (named, true),
+        None => (ExitCode::Failure, false),
+    }
+}
+
+/// Whether a result carries a `failure`: the run failed, or exits non-zero.
+pub fn has_failure(failed: bool, exit: ExitCode) -> (r: bool)
+    ensures
+        r == (failed || exit != ExitCode::Success),
+        exit.number() != 0 ==> r,
+        failed ==> r,
+{
+    failed || !exit.is_success()
+}
+
+} // verus!
+
+impl ExitCode {
+    /// The exit code of a process or service outside this crate: one this
+    /// enum names, else [`ExitCode::Failure`] so a non-zero code stays
+    /// non-zero. An unnamed code is a bug in that producer, so a debug
+    /// build stops on it.
+    pub fn of_service(code: i32) -> ExitCode {
+        let (exit, named) = of_service_code(code);
+        debug_assert!(named, "a service's exit code is unexpected: {code}");
+        exit
     }
 }
 
@@ -228,7 +293,7 @@ impl CommandResult {
         let message = self
             .message
             .unwrap_or_else(|| "Completed successfully".to_owned());
-        let failed = self.status.is_failed() || self.exit != ExitCode::Success;
+        let failed = has_failure(self.status.is_failed(), self.exit);
         let failure = failed.then(|| {
             let error = match self.data.get("error") {
                 Some(Json::Str(text)) => Some(text.clone()),
@@ -288,6 +353,25 @@ mod tests {
             assert!(!status.is_failed());
         }
         assert!(Status::from_text("failed").is_failed());
+    }
+
+    #[test]
+    fn the_exit_codes_are_the_constants_the_envelope_names() {
+        use crate::envelope::{
+            CRASH_EXIT_CODE, INTERRUPTED_EXIT_CODE, PARTIAL_EXIT_CODE, USAGE_EXIT_CODE,
+        };
+        assert_eq!(ExitCode::Failure.code(), CRASH_EXIT_CODE);
+        assert_eq!(ExitCode::Usage.code(), USAGE_EXIT_CODE);
+        assert_eq!(ExitCode::Partial.code(), PARTIAL_EXIT_CODE);
+        assert_eq!(ExitCode::Interrupted.code(), INTERRUPTED_EXIT_CODE);
+    }
+
+    #[test]
+    fn a_service_code_outside_the_set_stays_non_zero() {
+        assert_eq!(ExitCode::of_service(130), ExitCode::Interrupted);
+        assert_eq!(super::of_service_code(0), (ExitCode::Success, true));
+        assert_eq!(super::of_service_code(-7), (ExitCode::Failure, false));
+        assert_eq!(super::of_service_code(255), (ExitCode::Failure, false));
     }
 
     #[test]
