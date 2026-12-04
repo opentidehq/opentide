@@ -14,6 +14,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
+// The proofs read `opentide_spec` in ghost code alone, which a build erases.
+use opentide_spec as _;
 
 /// The version a build of opentide reports, in SemVer (`1.0.0`, `1.0.0-rc.1`):
 /// `OPENTIDE_BUILD_VERSION` when the build sets it, otherwise the crate's own.

@@ -3354,6 +3354,7 @@ dependencies = [
  "compact_str",
  "indexmap",
  "memchr",
+ "opentide-spec",
  "pulldown-cmark",
  "regex",
  "saphyr",
