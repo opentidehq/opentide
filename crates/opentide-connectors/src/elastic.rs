@@ -2976,6 +2976,31 @@ mod mask {
     /// becomes a space, line breaks stay, and the length is the same. When
     /// `b` is UTF-8, so is the result (every run blanked is bounded by ASCII
     /// delimiters, so it is whole characters).
+    /// A copy of `b`, in one allocation.
+    fn copy_bytes(b: &[u8]) -> (r: Vec<u8>)
+        ensures
+            r@ == b@,
+    {
+        let mut r: Vec<u8> = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len()
+            invariant
+                i <= b.len(),
+                r@ == b@.take(i as int),
+            decreases b.len() - i,
+        {
+            r.push(b[i]);
+            proof {
+                assert(b@.take(i as int + 1) =~= b@.take(i as int).push(b@[i as int]));
+            }
+            i += 1;
+        }
+        proof {
+            assert(b@.take(b.len() as int) =~= b@);
+        }
+        r
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one loop whose four branches share the invariant the proof carries"
@@ -2989,7 +3014,7 @@ mod mask {
             valid_utf8(b@) ==> valid_utf8(out@),
     {
         let length = b.len();
-        let mut out: Vec<u8> = vstd::slice::slice_to_vec(b);
+        let mut out: Vec<u8> = copy_bytes(b);
         let mut i = 0;
         while i < length
             invariant
@@ -3412,6 +3437,7 @@ pub fn advisories(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     /// The masking as it was written before it was proved (#2661): text
     /// functions, `str::find` and `from_utf8_lossy`.
@@ -3528,7 +3554,6 @@ mod tests {
             }
         }
     }
-    use super::*;
 
     /// A body that is not the rule the request names is refused with the
     /// text the deploy has always reported, one variant for each.

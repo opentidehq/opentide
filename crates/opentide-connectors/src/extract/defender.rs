@@ -903,6 +903,7 @@ pub fn content(rule: &Json) -> [Option<&Json>; 6] {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     /// The grouping as it was written before it was proved (#2660): a slot
     /// per uuid, replaced by a later copy deploy addresses, then sorted.
@@ -964,7 +965,6 @@ mod tests {
             cases = longer;
         }
     }
-    use super::*;
 
     #[test]
     fn durations_read_back_as_the_block_writes_them() {

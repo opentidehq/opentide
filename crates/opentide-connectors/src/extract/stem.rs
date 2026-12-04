@@ -22,7 +22,7 @@ pub uninterp spec fn fold(s: Seq<char>) -> Seq<char>;
 
 /// `s` in lower case.
 #[verifier::external_body]
-pub fn lowercase(s: &[char]) -> (r: Vec<char>)
+pub(crate) fn lowercase(s: &[char]) -> (r: Vec<char>)
     ensures
         r@ == fold(s@),
 {
@@ -41,7 +41,7 @@ pub open spec fn is_ws(c: char) -> bool {
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not RangeInclusive::contains"
 )]
-pub fn is_whitespace(c: char) -> (r: bool)
+pub(crate) fn is_whitespace(c: char) -> (r: bool)
     ensures
         r == is_ws(c),
 {
@@ -216,7 +216,7 @@ fn digits(n: usize) -> (r: Vec<char>) {
     clippy::vec_init_then_push,
     reason = "Verus has no vec! of characters to put here"
 )]
-pub fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char>]) -> (r: Option<Vec<char>>)
+pub(crate) fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char>]) -> (r: Option<Vec<char>>)
     ensures
         r is Some ==> r->Some_0@.len() > 0 && visible(r->Some_0@[0]) && !taken_has(
             taken@,
@@ -284,8 +284,8 @@ pub open spec fn views(names: Seq<Vec<char>>) -> Seq<Seq<char>> {
     names.map_values(|name: Vec<char>| name@)
 }
 
-/// The lowercase names of the files a run planned, each once: [`claim`]
-/// adds the name of each stem it returns.
+/// The lowercase names of the files a run planned, each once: the import's
+/// plans (`extract::plan`) add the name of each stem they give a file.
 pub struct Names {
     names: Vec<Vec<char>>,
 }
@@ -319,7 +319,7 @@ impl Names {
 
     /// The stem for a rule named `stem` (as `unique_stem_chars`), its
     /// lowercase name added: within a run, no two files share a stem.
-    pub fn claim_chars(self, stem: &[char], short: &[char]) -> (r: (Self, Option<Vec<char>>))
+    pub(crate) fn claim_chars(self, stem: &[char], short: &[char]) -> (r: (Self, Option<Vec<char>>))
         ensures
             distinct(self@),
             distinct(r.0@),
@@ -381,7 +381,7 @@ impl std::fmt::Debug for Names {
 
 impl Names {
     /// The names, in the order they were claimed.
-    pub fn to_strings(&self) -> Vec<String> {
+    pub(crate) fn to_strings(&self) -> Vec<String> {
         self.names
             .iter()
             .map(|name| name.iter().collect())
@@ -407,7 +407,7 @@ fn short(id: &str) -> Vec<char> {
 /// *written*, so no later stem of the run repeats it. None when no name was
 /// free, which no run meets (*written* holds fewer names than the counters
 /// tried).
-pub fn claim(stem: &str, id: &str, written: &mut Names) -> Option<String> {
+pub(crate) fn claim(stem: &str, id: &str, written: &mut Names) -> Option<String> {
     let chars = stem.chars().collect::<Vec<char>>();
     let (names, stem) = std::mem::take(written).claim_chars(&chars, &short(id));
     *written = names;

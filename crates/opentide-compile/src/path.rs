@@ -182,7 +182,7 @@ pub open spec fn path_only(x: Seq<u8>) -> bool {
     clippy::manual_range_contains,
     reason = "Verus has no vec! of bytes to put here, and reads comparisons, not Range::contains"
 )]
-pub fn encode_bytes(s: &[u8]) -> (out: Vec<u8>)
+fn encode_bytes(s: &[u8]) -> (out: Vec<u8>)
     ensures
         out@ == seg_spec(s@),
         forall|k: int| 0 <= k < out.len() ==> out@[k] < 0x80,
@@ -685,7 +685,7 @@ pub open spec fn unsendable(s: Seq<u8>) -> bool {
 }
 
 /// The segment for `s`, none when `s` is `unsendable`: what [`seg`] writes.
-pub fn segment_bytes(s: &[u8]) -> (r: Option<Vec<u8>>)
+fn segment_bytes(s: &[u8]) -> (r: Option<Vec<u8>>)
     ensures
         r is Some <==> !unsendable(s@),
         r is Some ==> r->Some_0@ == seg_spec(s@) && !is_dot_segment(r->Some_0@) && r->Some_0@.len()
