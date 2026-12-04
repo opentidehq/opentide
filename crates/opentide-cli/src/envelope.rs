@@ -57,6 +57,25 @@ pub enum Field {
     Failure,
 }
 
+impl Field {
+    /// The field's key in the document.
+    pub fn key(self) -> &'static str {
+        match self {
+            Field::Ok => "ok",
+            Field::Status => "status",
+            Field::Message => "message",
+            Field::Error => "error",
+            Field::SchemaVersion => "schema_version",
+            Field::Command => "command",
+            Field::DurationMs => "duration_ms",
+            Field::ExitCodeField => "exit_code",
+            Field::Summary => "summary",
+            Field::NextActions => "next_actions",
+            Field::Failure => "failure",
+        }
+    }
+}
+
 /// The fields after the command's own keys, in order: `ok`, `status`,
 /// `message`, `error` when `error`, then `schema_version`, `command`,
 /// `duration_ms`, `exit_code`, `summary`, `next_actions`, `failure`.
@@ -309,48 +328,45 @@ impl Outcome {
         // those keys and the message.
         let exit = self.exit();
         let failure = self.written_failure();
-        let error = needs_error(exit, members.contains_key("error"));
-        for field in trailer(error) {
-            let (key, value) = match field {
-                Field::Ok => ("ok", Json::Bool(self.ok())),
-                Field::Status => ("status", Json::str(self.status.as_str())),
-                Field::Message => ("message", Json::str(&self.message)),
-                Field::Error => {
-                    let message = if self.message.is_empty() {
-                        failure
-                            .as_ref()
-                            .map(|f| f.message.clone())
-                            .unwrap_or_default()
-                    } else {
-                        self.message.clone()
-                    };
-                    ("error", Json::Str(message))
-                }
-                Field::SchemaVersion => ("schema_version", Json::Int(SCHEMA_VERSION)),
-                Field::Command => ("command", Json::str(&self.command)),
-                Field::DurationMs => ("duration_ms", Json::Int(duration_ms)),
-                Field::ExitCodeField => ("exit_code", Json::Int(i64::from(exit.code()))),
-                Field::Summary => ("summary", Json::Object(self.summary.clone())),
-                Field::NextActions => (
-                    "next_actions",
-                    Json::Array(
-                        self.next_actions
-                            .iter()
-                            .map(|action| {
-                                Json::object([
-                                    ("command", Json::Str(json_command(&action.command))),
-                                    ("reason", Json::str(&action.reason)),
-                                ])
-                            })
-                            .collect(),
-                    ),
+        let error = needs_error(exit, matches!(members.get("error"), Some(Json::Str(_))));
+        let fields = trailer(error);
+        // The envelope's own keys go after the command's, wherever the
+        // command put them.
+        for field in &fields {
+            members.shift_remove(field.key());
+        }
+        for field in fields {
+            let value = match field {
+                Field::Ok => Json::Bool(self.ok()),
+                Field::Status => Json::str(self.status.as_str()),
+                Field::Message => Json::str(&self.message),
+                Field::Error => Json::Str(if self.message.is_empty() {
+                    failure
+                        .as_ref()
+                        .map(|f| f.message.clone())
+                        .unwrap_or_default()
+                } else {
+                    self.message.clone()
+                }),
+                Field::SchemaVersion => Json::Int(SCHEMA_VERSION),
+                Field::Command => Json::str(&self.command),
+                Field::DurationMs => Json::Int(duration_ms),
+                Field::ExitCodeField => Json::Int(i64::from(exit.code())),
+                Field::Summary => Json::Object(self.summary.clone()),
+                Field::NextActions => Json::Array(
+                    self.next_actions
+                        .iter()
+                        .map(|action| {
+                            Json::object([
+                                ("command", Json::Str(json_command(&action.command))),
+                                ("reason", Json::str(&action.reason)),
+                            ])
+                        })
+                        .collect(),
                 ),
-                Field::Failure => (
-                    "failure",
-                    failure.as_ref().map_or(Json::Null, Failure::to_json),
-                ),
+                Field::Failure => failure.as_ref().map_or(Json::Null, Failure::to_json),
             };
-            members.insert(key.to_owned(), value);
+            members.insert(field.key().to_owned(), value);
         }
         Json::Object(members)
     }
@@ -508,6 +524,73 @@ mod tests {
         assert_eq!(doc.get("exit_code"), Some(&Json::Int(1)));
         assert_eq!(doc.get("error"), Some(&Json::str("gone")));
         assert!(doc.get("failure").is_some_and(|f| !f.is_null()), "{doc:?}");
+    }
+
+    /// A command's own `error` that is not a string does not stand in for
+    /// the envelope's: a non-zero exit always has an `error` string (#2633).
+    #[test]
+    fn framework_envelope_an_own_null_error_is_replaced_on_a_non_zero_exit() {
+        let mut outcome = Outcome::failed(
+            "x",
+            ExitCode::Failure,
+            Failure::new("command_failed", "broken"),
+        );
+        outcome.data = Object::from([
+            ("error".to_owned(), Json::Null),
+            ("phase".to_owned(), Json::str("p")),
+        ]);
+        let doc = outcome.document(0);
+        assert_eq!(doc.get("error"), Some(&Json::str("broken")));
+        let text = document_text(&doc, false);
+        assert!(
+            text.starts_with(
+                "{\"phase\":\"p\",\"ok\":false,\"status\":\"failed\",\"message\":\"broken\",\
+                 \"error\":\"broken\",\"schema_version\":1,"
+            ),
+            "{text}"
+        );
+    }
+
+    /// The envelope's fields follow the command's own keys, in the documented
+    /// order, even when the command put one of them among its own (#2633).
+    #[test]
+    fn framework_envelope_fields_follow_the_commands_own_keys() {
+        let outcome = Outcome {
+            command: "x".into(),
+            status: Status::Completed,
+            message: "m".into(),
+            data: Object::from([
+                ("summary".to_owned(), Json::Int(1)),
+                ("own".to_owned(), Json::Int(2)),
+                ("status".to_owned(), Json::str("mine")),
+            ]),
+            exit_code: ExitCode::Success,
+            summary: Object::new(),
+            next_actions: Vec::new(),
+            failure: None,
+        };
+        let doc = outcome.document(0);
+        let keys: Vec<&str> = doc
+            .as_object()
+            .map(|members| members.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            keys,
+            [
+                "own",
+                "ok",
+                "status",
+                "message",
+                "schema_version",
+                "command",
+                "duration_ms",
+                "exit_code",
+                "summary",
+                "next_actions",
+                "failure",
+            ]
+        );
+        assert_eq!(doc.get("status"), Some(&Json::str("completed")));
     }
 
     #[test]
