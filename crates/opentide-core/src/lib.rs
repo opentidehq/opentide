@@ -2298,9 +2298,9 @@ impl CharLines {
 /// multi-byte character counts from that character's start: a span that ends
 /// mid-character gives a slightly short range, never a panic.
 ///
-/// Proved ([`scan_position`], and [`LineTable`] when a table is installed):
-/// the position is [`opentide_spec::pos_after`] the chars that end at or before
-/// `offset` ([`opentide_spec::chars_within`]), whose line and column fit a `u32` for a
+/// Proved (`scan_position`, and `LineTable` when a table is installed):
+/// the position is `opentide_spec::pos_after` the chars that end at or before
+/// `offset` (`opentide_spec::chars_within`), whose line and column fit a `u32` for a
 /// text under 4 GiB (#843).
 #[expect(
     clippy::cast_possible_truncation,
@@ -2321,9 +2321,9 @@ pub fn offset_to_position(source: &str, offset: usize) -> Position {
 /// inverse of [`offset_to_position`]. A column past the end of its line
 /// clamps to the line end; a line past the end of the text gives its length.
 ///
-/// Proved ([`scan_offset`]): the offset is [`offset_at`], a char boundary;
+/// Proved (`scan_offset`): the offset is `offset_at`, a char boundary;
 /// on every char boundary it inverts [`offset_to_position`]
-/// ([`lemma_round_trip`]).
+/// (`lemma_round_trip`).
 pub fn position_to_offset(source: &str, position: Position) -> usize {
     scoped::SCANS.with(|scans| scans.set(scans.get() + 1));
     scan_offset(source, position.line, position.character)
@@ -2387,7 +2387,7 @@ impl<'a> LineIndex<'a> {
     /// Same result as [`position_to_offset`]: the byte offset of an LSP
     /// position (UTF-16 columns), a column past its line's end clamping to
     /// that end, a line past the text's end giving its length
-    /// ([`LineTable::offset_of`], proved equal to [`offset_at`]).
+    /// (`LineTable::offset_of`, proved equal to `offset_at`).
     pub fn offset(&self, position: Position) -> usize {
         self.table
             .offset_of(self.source, position.line, position.character)
