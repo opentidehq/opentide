@@ -122,10 +122,11 @@ pub fn rule_technique_index(index: &Index) -> IndexMap<String, RuleTechniques> {
 
 /// Whether `candidate` answers a query for `requested`: case-insensitive,
 /// and a parent technique covers its sub-techniques.
+///
+/// The one predicate coverage, the catalog filter and the generated docs share
+/// ([`opentide_schema::vocab::technique::covers`], proved).
 pub fn technique_covers(requested: &str, candidate: &str) -> bool {
-    let needle = requested.trim().to_lowercase();
-    let value = candidate.trim().to_lowercase();
-    !needle.is_empty() && (value == needle || value.starts_with(&format!("{needle}.")))
+    opentide_schema::vocab::technique::covers(requested, candidate)
 }
 
 /// The rules that cover one technique (`info coverage`'s document).

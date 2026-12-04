@@ -35,6 +35,7 @@ use super::text::{
 use super::vocab::{Enriched, Vocab};
 use crate::json::Json;
 use crate::strategy::StatusStrategy;
+use opentide_schema::vocab::technique;
 
 /// What renders pages: the catalogue, the settings, the vocabularies and
 /// the deployment facts.
@@ -2593,12 +2594,10 @@ fn unique(values: &[String]) -> Vec<&String> {
 }
 
 /// Whether detecting `detected` detects `wanted`: the same technique, or
-/// one of its sub-techniques.
+/// one of its sub-techniques, as `info coverage` reads them (without regard
+/// to case or surrounding blanks): [`technique::covers`], the one predicate.
 fn covers_technique(detected: &str, wanted: &str) -> bool {
-    detected == wanted
-        || detected
-            .strip_prefix(wanted)
-            .is_some_and(|rest| rest.starts_with('.'))
+    technique::covers(wanted, detected)
 }
 
 /// Codes as code spans, comma-separated; `-` when there are none.
