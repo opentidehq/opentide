@@ -7,11 +7,18 @@
 //! [`Pacer::reserve`] makes on a key's calls, the lock held, is
 //! [`Rate::decide`], over nanoseconds as `u128`. It is the reference step
 //! `step` (drop the calls a window old or more, grant when fewer than
-//! `limit` remain); on a monotone clock, every run of steps on a key grants
-//! at most `limit` calls in any window of `window` (`theorem_paced`); and a
-//! refusal's wait is positive and at most the window, after which the same
-//! call is granted when no other was (so [`Pacer::wait`] never spins on a
-//! zero wait). A normal build erases the specs and proofs.
+//! `limit` remain), at the time `reserve` reads from the clock with the lock
+//! held. Each key's [`Calls`] keeps the latest of those times, and a reading
+//! earlier than it is taken as it, so the times a key's decisions are made
+//! at never go back, whatever the clock does: on tokio's monotone clock,
+//! read under the lock, that never happens, and the time is the clock's.
+//! Over those times, the grants on a key (a ghost log every decision
+//! extends) are at most `limit` in any window of `window` (`paced`, the
+//! invariant `Calls::wf` that every decision keeps; `theorem_paced` is the
+//! same over any monotone sequence of times). A refusal's wait is positive
+//! and at most the window, after which the same call is granted when no
+//! other was (so [`Pacer::wait`] never spins on a zero wait). A normal build
+//! erases the specs and proofs.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -146,6 +153,19 @@ proof fn lemma_expire(made: Seq<u128>, now: u128, window: u128)
         }
     } else {
         assert(made.subrange(0, made.len() as int) =~= made);
+    }
+}
+
+/// A later time drops at least the calls an earlier one drops.
+proof fn lemma_dropped_grows(made: Seq<u128>, early: u128, late: u128, window: u128)
+    requires
+        early <= late,
+    ensures
+        dropped(made, early, window) <= dropped(made, late, window),
+    decreases made.len(),
+{
+    if made.len() > 0 && since(early, made[0]) >= window {
+        lemma_dropped_grows(made.drop_first(), early, late, window);
     }
 }
 
@@ -335,17 +355,17 @@ impl Rate {
     }
 
     /// The decision on a call at `now` on a key whose counted calls are
-    /// `made` (the pacer's lock held): `None`, and the call counted, when
-    /// it may go now; else how long to wait.
+    /// `made`: `None`, and the call counted, when it may go now; else how
+    /// long to wait.
     ///
     /// It is the reference `step`. A wait is positive and at most the
-    /// window; on a clock that did not go back, the same call after it is
-    /// granted when no other was in between.
+    /// window; when no call of `made` is after `now`, the same call after it
+    /// is granted when no other was in between.
     #[expect(
         clippy::len_zero,
         reason = "vstd specifies `VecDeque::len`, not `VecDeque::is_empty`"
     )]
-    pub fn decide(&self, made: &mut VecDeque<u128>, now: u128) -> (r: Option<u128>)
+    fn decide_at(&self, made: &mut VecDeque<u128>, now: u128) -> (r: Option<u128>)
         ensures
             final(made)@ == step(old(made)@, self.limit(), self.window(), now).0,
             (r is None) == step(old(made)@, self.limit(), self.window(), now).1,
@@ -403,9 +423,160 @@ impl Rate {
         }
         Some(wait)
     }
+
+    /// The decision on a call on the key whose calls are `calls`, at `now`
+    /// as the clock read it with the pacer's lock held (or at the key's
+    /// latest time, when the clock reads earlier): `None`, and the call
+    /// counted and logged as granted, when it may go now; else how long to
+    /// wait.
+    ///
+    /// It is the reference `step` at that time, and it keeps `Calls::wf`:
+    /// the grants logged on the key, over every decision so far, are at most
+    /// `limit` in any window of `window`. A wait is positive and at most the
+    /// window, and the same call after it is granted when no other was in
+    /// between.
+    pub fn decide(&self, calls: &mut Calls, now: u128) -> (r: Option<u128>)
+        requires
+            old(calls).wf(*self),
+        ensures
+            final(calls).wf(*self),
+            paced(final(calls).grants(), self.limit(), self.window()),
+            ({
+                let at = if now < old(calls).last() {
+                    old(calls).last()
+                } else {
+                    now
+                };
+                let after = step(old(calls).made(), self.limit(), self.window(), at);
+                &&& final(calls).last() == at
+                &&& at >= now && at >= old(calls).last()
+                &&& final(calls).made() == after.0
+                &&& (r is None) == after.1
+                &&& r is None ==> final(calls).grants() == old(calls).grants().push(at)
+                &&& r is Some ==> final(calls).grants() == old(calls).grants()
+                &&& r matches Some(w) ==> 0 < w <= self.window()
+                &&& r matches Some(w) ==> forall|t: u128|
+                    at + w <= t ==> #[trigger] step(
+                        final(calls).made(),
+                        self.limit(),
+                        self.window(),
+                        t,
+                    ).1
+            }),
+    {
+        let at = if now < calls.last {
+            calls.last
+        } else {
+            now
+        };
+        let ghost before = *calls;
+        proof {
+            // The counted calls are the latest grants, none after `at`.
+            let k = before.grants@.len() - before.made@.len();
+            assert forall|i: int| 0 <= i < before.made@.len() implies #[trigger] before.made@[i]
+                <= at by {
+                assert(before.made@[i] == before.grants@[k + i]);
+            }
+            lemma_step(before.made@, before.grants@, before.last, at, self.limit(), self.window);
+            use_type_invariant(self);
+            lemma_expire(before.made@, at, self.window);
+        }
+        let r = self.decide_at(&mut calls.made, at);
+        calls.last = at;
+        if r.is_none() {
+            calls.grants = Ghost(before.grants@.push(at));
+        }
+        proof {
+            assert(calls.made@.len() <= self.limit);
+            if let Some(w) = r {
+                if at + w <= u128::MAX {
+                    assert forall|t: u128| at + w <= t implies #[trigger] step(
+                        calls.made@,
+                        self.limit(),
+                        self.window(),
+                        t,
+                    ).1 by {
+                        lemma_dropped_grows(calls.made@, (at + w) as u128, t, self.window);
+                        lemma_expire(calls.made@, (at + w) as u128, self.window);
+                        lemma_expire(calls.made@, t, self.window);
+                    }
+                }
+            }
+        }
+        r
+    }
+}
+
+/// One key's calls, as the pacer holds them under its lock: those still
+/// counted, the latest time a decision on the key was made at, and (ghost,
+/// erased from a build) every call granted on the key.
+pub struct Calls {
+    made: VecDeque<u128>,
+    last: u128,
+    /// Every call granted on the key, at the time it was granted.
+    grants: Ghost<Seq<u128>>,
+}
+
+impl Calls {
+    /// The calls still counted.
+    pub closed spec fn made(self) -> Seq<u128> {
+        self.made@
+    }
+
+    /// The latest time a decision on the key was made at.
+    pub closed spec fn last(self) -> u128 {
+        self.last
+    }
+
+    /// Every call granted on the key, in order.
+    pub closed spec fn grants(self) -> Seq<u128> {
+        self.grants@
+    }
+
+    /// What every decision on `rate` keeps: the counted calls are the
+    /// latest grants and at most `limit`, every other grant is a window old
+    /// or more, no grant is after the latest time, and the grants are at
+    /// most `limit` in any window of `window`.
+    pub closed spec fn wf(self, rate: Rate) -> bool {
+        &&& held(self.made@, self.grants@, self.last, rate.window())
+        &&& paced(self.grants@, rate.limit(), rate.window())
+        &&& self.made@.len() <= rate.limit()
+    }
+
+    /// No call yet on a key, whatever its rate.
+    pub fn new() -> (r: Self)
+        ensures
+            forall|rate: Rate| #[trigger] r.wf(rate),
+            r.grants() == Seq::<u128>::empty(),
+            r.made() == Seq::<u128>::empty(),
+    {
+        let r = Self { made: VecDeque::new(), last: 0, grants: Ghost(Seq::empty()) };
+        proof {
+            assert(r.grants@.subrange(0, 0) =~= r.made@);
+            assert forall|rate: Rate| #[trigger] r.wf(rate) by {
+                assert forall|t: int| #[trigger]
+                    count_in(r.grants@, t, t + rate.window()) <= rate.limit() by {}
+            }
+        }
+        r
+    }
 }
 
 } // verus!
+
+impl Default for Calls {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Calls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Calls")
+            .field("counted", &self.made.len())
+            .finish_non_exhaustive()
+    }
+}
 
 /// What sleeps and tells the time: tokio's clock in a run, a recorded one
 /// in tests.
@@ -458,8 +629,8 @@ impl Clock for SystemClock {
 
 /// At most `limit` calls per key in any rolling `window`, on its clock.
 pub struct Pacer {
-    /// Each key's calls still counted, in nanoseconds on the clock.
-    calls: Mutex<HashMap<u64, VecDeque<u128>>>,
+    /// Each key's calls ([`Calls`]), in nanoseconds on the clock.
+    calls: Mutex<HashMap<u64, Calls>>,
     rate: Rate,
     window: Duration,
     clock: Arc<dyn Clock>,
@@ -505,16 +676,22 @@ impl Pacer {
         self.clock.as_ref()
     }
 
-    /// How long to wait before a call on `key` at `now`, or `None` (and the
-    /// call counted) when it may go now.
-    pub fn reserve(&self, key: u64, now: Duration) -> Option<Duration> {
+    /// How long to wait before a call on `key` now, or `None` (and the call
+    /// counted) when it may go now.
+    ///
+    /// The clock is read with the lock held, so on a monotone clock each
+    /// key's decisions are made in the order of their times, even when tasks
+    /// share the pacer (Exabeam's and Bitdefender's).
+    pub fn reserve(&self, key: u64) -> Option<Duration> {
         let mut calls = self
             .calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The decision is `Rate::decide`'s, proved.
+        let now = nanos(self.clock.now());
+        // The decision is `Rate::decide`'s, proved; a key's `Calls` starts
+        // empty (`wf` on every rate) and is decided on this pacer's one rate.
         self.rate
-            .decide(calls.entry(key).or_default(), nanos(now))
+            .decide(calls.entry(key).or_default(), now)
             .map(duration)
     }
 
@@ -527,7 +704,7 @@ impl Pacer {
         loop {
             // A wait is never zero (`Rate::decide`): each round sleeps, and
             // after it the call is granted unless another took its place.
-            match self.reserve(key, self.clock.now()) {
+            match self.reserve(key) {
                 None => return Ok(()),
                 Some(pause) => self.clock.sleep(pause, cancel).await?,
             }
@@ -551,17 +728,61 @@ mod tests {
         Duration::from_secs(seconds)
     }
 
+    /// A clock a test sets.
+    #[derive(Default)]
+    struct Manual(Mutex<Duration>);
+
+    impl Manual {
+        fn set(&self, now: Duration) {
+            *self.0.lock().unwrap() = now;
+        }
+    }
+
+    impl Clock for Manual {
+        fn now(&self) -> Duration {
+            *self.0.lock().unwrap()
+        }
+
+        fn sleep<'a>(
+            &'a self,
+            duration: Duration,
+            _cancel: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<(), ConnectorError>> {
+            *self.0.lock().unwrap() += duration;
+            Box::pin(async { Ok(()) })
+        }
+    }
+
     #[test]
     fn calls_are_counted_per_key_in_a_rolling_window() {
-        let pacer = Pacer::new(5, at(60));
+        let clock = Arc::new(Manual::default());
+        let pacer = Pacer::with_clock(5, at(60), clock.clone());
         for second in 0..5 {
-            assert_eq!(pacer.reserve(1, at(second)), None);
+            clock.set(at(second));
+            assert_eq!(pacer.reserve(1), None);
         }
-        assert_eq!(pacer.reserve(1, at(10)), Some(at(50)));
-        assert_eq!(pacer.reserve(2, at(10)), None);
-        assert_eq!(pacer.reserve(1, at(60)), None);
-        assert_eq!(pacer.reserve(1, at(60)), Some(at(1)));
+        clock.set(at(10));
+        assert_eq!(pacer.reserve(1), Some(at(50)));
+        assert_eq!(pacer.reserve(2), None);
+        clock.set(at(60));
+        assert_eq!(pacer.reserve(1), None);
+        assert_eq!(pacer.reserve(1), Some(at(1)));
         pacer.reset();
-        assert_eq!(pacer.reserve(1, at(60)), None);
+        assert_eq!(pacer.reserve(1), None);
+    }
+
+    /// A clock that reads earlier than a key's latest decision is taken at
+    /// that decision's time: the key's times never go back, so a refused
+    /// call's wait still ends in a grant (#2622).
+    #[test]
+    fn a_clock_that_goes_back_is_taken_at_the_keys_latest_time() {
+        let clock = Arc::new(Manual::default());
+        let pacer = Pacer::with_clock(1, at(60), clock.clone());
+        clock.set(at(100));
+        assert_eq!(pacer.reserve(1), None);
+        clock.set(at(30));
+        assert_eq!(pacer.reserve(1), Some(at(60)));
+        clock.set(at(160));
+        assert_eq!(pacer.reserve(1), None);
     }
 }
