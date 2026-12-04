@@ -1,0 +1,1 @@
+- **A longer timeout never sets an earlier deadline** ([#2663](https://github.com/opentidehq/opentide/issues/2663)). A connector's deadline stops at the far future (30 years from now) whatever the timeout: a timeout of 100 years set its deadline a century away while `Duration::MAX` (`--timeout 1e300`) set it 30 years away, so a longer timeout could end sooner.
