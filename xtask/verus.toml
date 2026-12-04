@@ -50,7 +50,9 @@ verified = [
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
   # back, the line table and the converters (#2604); `datasets`: glob_matches
-  # is the reference glob match (#2635).
+  # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
+  # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
+  # JSON number classes, and the loader's plain scalars and accounting.
   "opentide-core",
   # `Encoder`: LSP semantic tokens read back to their starts, five u32
   # each, every length at least 1.
