@@ -77,6 +77,14 @@ verified = [
   # `deadline`, `retry`, `pace`, `paging`: deadlines saturate, retries resend
   # only what may be resent, pacing keeps a tenant's rate, pagers stop.
   "opentide-connectors",
+  # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
+  # over i128, and the filesize comparisons it decides.
+  "opentide-yara",
+  # `expr`: libsinsp's unescaping, and escaping it reads back;
+  # `event_types`: the evt.num comparisons decided for every event, and
+  # code sets are sets of the universe, `len` their count; `loader`: list
+  # expansion is core's resolve_list, its offset maps in order and in range.
+  "opentide-falco",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
