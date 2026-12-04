@@ -40,7 +40,8 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | A `TokenKind` is below `CAPACITY` (a type invariant; `TokenKind::new` is `None` for any other kind); `TokenSet`'s view is the kinds whose bit is set; `of` is the set of a list exactly when every kind fits, and `with`, `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view. None of them can panic ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
-| `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
+| `opentide-spec` | the crate | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours; of valid UTF-8, that the character starting at a char boundary ends `lead_width` of its first byte later, inside the bytes and on a char boundary (`lemma_char_end`), at or before any later boundary (`lemma_char_within`), and that an ASCII byte is a character of its own (`lemma_ascii_char`) |
+| `opentide-datadog` | `template` | `tokens`, the lexer of a rule's `message`: for every text it ends (each pass of the scan moves past the `{{` it found), and its tokens are sorted, disjoint (`sorted_disjoint`), non-empty, and start and end on char boundaries inside the text; a brace token that opens a tag starts at a `{{` after an even run of backslashes (`opens_tag`), so an odd run (`\{{x}}`) opens no tag. Proved over the text's bytes, with the characters read through `str::chars`; the catalogue lookups and `char::is_alphanumeric` are uninterpreted: the contract holds whatever they answer ([#2645](https://github.com/opentidehq/opentide/issues/2645)) |
 
 ## The trusted base
 
@@ -52,7 +53,11 @@ that a proof relies on is a review finding.
 | Verus (`rust_verify`, `verus_builtin_macros`) and the Rust compiler it drives | the verifier itself: it translates the code to the solver's logic, and erases ghost code from the build | the release in `xtask/verus.toml` |
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
+| `char::is_alphanumeric` returns, and does not panic | the Datadog message lexer's word characters: vstd specifies no `char::is_alphanumeric`. The adapter claims nothing of the answer, and the proof holds for any | `#[verifier::external_body]` on `is_alphanumeric` in `crates/opentide-datadog/src/template.rs` |
+| The template-variable catalogue's lookups return, and do not panic | `is_conditional` and `is_helper` pick a token's class from the catalogue (`data/catalogs/datadog/template_variables.toml`); they claim nothing of the answer, and the proof holds for any | `#[verifier::external_body]` on `is_conditional` and `is_helper` in `crates/opentide-datadog/src/template.rs` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
 
-No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
-A proof that needs one adds its row here, with its reason, in the same pull request.
+No `assume`, `admit` or `assume_specification` is in a merged proof (the workspace forbids
+`unsafe_code`, and an `assume_specification` expands to an `unsafe` declaration, so a trusted
+edge is an `#[verifier::external_body]` adapter), and every `#[verifier::external_body]` is a
+row above. A proof that needs one adds its row here, with its reason, in the same pull request.
