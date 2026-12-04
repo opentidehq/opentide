@@ -58,6 +58,12 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     "opentide-compare": ("crates/opentide-compare", []),
     # An anchor (changes.ANCHORS): built with every pull request's crates.
     "opentide-connectors": ("crates/opentide-connectors", [("opentide-schema", None)]),
+    # A verified crate (xtask/verus.toml) above opentide-schema, as in the
+    # real workspace.
+    "opentide-workspace": (
+        "crates/opentide-workspace",
+        [("opentide-schema", None), ("opentide-spec", None)],
+    ),
 }
 MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
@@ -156,8 +162,9 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     built = set(outputs["packages"].replace("-p ", "").split())
-    assert built == ABOVE_PARSE | {"opentide-connectors"}
+    assert built == ABOVE_PARSE | set(changes.ANCHORS)
     assert "opentide-connectors" not in outputs["filter"]
+    assert "opentide-workspace" not in outputs["filter"]
     assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
@@ -422,12 +429,13 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
+        # opentide-schema is below opentide-workspace, whose proofs run.
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"stubs"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
         # A crate's manifest is also the website guard's: the site lists every
         # crate a release publishes from them.
-        ("crates/opentide-schema/Cargo.toml", {"stubs", "website"}),
+        ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
         ("crates/opentide-kql/src/lib.rs", set()),
@@ -487,10 +495,12 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/lib.rs", True),
         ("xtask/Cargo.toml", True),
         ("scripts/verus-install.sh", True),
+        ("crates/opentide-workspace/src/fix.rs", True),
+        # A crate below a verified one (opentide-workspace depends on it).
+        ("crates/opentide-schema/src/lib.rs", True),
         # A crate above a verified one: its proofs cannot change.
         ("crates/opentide-kql/src/parse.rs", False),
         # A crate no verified crate depends on.
-        ("crates/opentide-schema/src/lib.rs", False),
         ("crates/opentide-analysis/src/lib.rs", False),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),
