@@ -125,6 +125,7 @@ VERIFIED = (
     "opentide-schema",
     "opentide-compile",
     "opentide-connectors",
+    "opentide-analysis",
 )
 # The pin's own list, read before the fixture below replaces it.
 PINNED: tuple[str, ...] = changes.VERIFIED
