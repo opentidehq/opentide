@@ -127,9 +127,11 @@ pub mod messages {
 
 verus! {
 
-/// How much work one conversion may do (nodes visited plus errors): far above
-/// any object file (the corpora's largest takes a few hundred), far below what
-/// a tree of nested aliases can demand.
+/// How much work one conversion may do: one unit per child read (a list's
+/// item, a mapping's entry, a model's field present) and per error. Far above
+/// any real file (the largest of the test corpora takes 239), far below what a
+/// tree of nested aliases can demand. A list of models costs each item and
+/// each field present: 20 000 items of three fields take 100 002 units.
 pub const BUDGET: usize = 100_000;
 
 /// What [`Budget::tick`] says of one unit of work.
