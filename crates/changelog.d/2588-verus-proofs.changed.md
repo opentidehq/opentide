@@ -1,0 +1,2 @@
+#### Across crates
+- **`opentide-core` and `opentide-parse` depend on `vstd`, Verus's library** ([#2588](https://github.com/opentidehq/opentide/issues/2588)). Their proofs live next to the code they prove (`TokenSet` in `opentide-parse`, the shared ghost specs in `opentide_core::spec`), and a normal build erases them: the API and the compiled code are unchanged, and a build compiles `vstd` and the `verus!` macro (MIT, MIT/Apache-2.0) in addition.

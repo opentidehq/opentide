@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -310,7 +311,26 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
     "website": ("docs/*", "crates/*/Cargo.toml"),
+    # `cargo xtask verify` (the `verify` job): the pin, the command and the
+    # script that installs Verus. A change to a verified crate, or to a
+    # workspace crate below it, runs it too (`plan_for_paths`, VERIFIED).
+    "verify": (
+        "xtask/verus.toml",
+        "xtask/src/verify.rs",
+        "xtask/src/main.rs",
+        "scripts/verus-install.sh",
+    ),
 }
+
+#: The crates with Verus proofs, as xtask/verus.toml lists them: a change to a
+#: file of one of them, or of a workspace crate one of them depends on (whose
+#: reverse closure holds it), runs the `verify` job. Not a path that marks
+#: every crate (data, fixtures, the engine's scripts): proofs read sources.
+VERIFIED: tuple[str, ...] = tuple(
+    tomllib.loads((ROOT / "xtask" / "verus.toml").read_text(encoding="utf-8"))["crates"][
+        "verified"
+    ]
+)
 
 #: The facade's features, which the tests build with (the facade crate's job
 #: builds every feature).
@@ -494,6 +514,8 @@ def plan_for_paths(
     plan = Plan(mode="pr")
     members = list(dirs)
     changed: set[str] = set()
+    # The crates a changed file belongs to (not those a rule marks).
+    owned: set[str] = set()
     shipped = shipped_crates(rdeps)
     for path in paths:
         if any(_matches(path, pattern) for pattern in EVERYTHING):
@@ -506,6 +528,7 @@ def plan_for_paths(
         crate = owning_crate(path, dirs)
         if crate is not None:
             changed.add(crate)
+            owned.add(crate)
             plan.areas.add("rust")
             if crate in shipped and not any(fnmatch.fnmatchcase(path, p) for p in NOT_SHIPPED):
                 plan.areas.add("python")
@@ -526,6 +549,8 @@ def plan_for_paths(
         else:
             return everything(plan, members, f"{path}: no rule, everything runs")
     plan.crates = reverse_closure(changed, rdeps)
+    if reverse_closure(owned, rdeps) & set(VERIFIED):
+        plan.checks.add("verify")
     if plan.crates:
         plan.areas.add("rust")
     return plan

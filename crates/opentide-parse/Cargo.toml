@@ -17,6 +17,12 @@ workspace = true
 foldhash.workspace = true
 logos.workspace = true
 rowan.workspace = true
+# The Verus proofs (#2588, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

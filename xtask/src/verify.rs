@@ -1,0 +1,321 @@
+//! `cargo xtask verify`: the Verus proofs of the workspace's verified crates
+//! (#2588, `.agents/skills/verus/SKILL.md`).
+//!
+//! `xtask/verus.toml` pins the Verus that proves them and lists the crates.
+//! Before it runs anything, the command checks that the pin and the workspace
+//! agree ([`check`]): the root `Cargo.toml` pins that Verus's `vstd`,
+//! `Cargo.lock` holds it and its `verus_builtin*`, and the crates the pin lists are
+//! exactly the ones with `[package.metadata.verus] verify = true`. Then it
+//! runs `cargo verus verify` on each crate, in its own target directory (the
+//! Verus driver compiles with its own Rust release, whose artefacts a normal
+//! build cannot use), and prints how long each took.
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// `xtask/verus.toml`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    /// The Verus release.
+    pub verus: Verus,
+    /// The crates it proves.
+    pub crates: Crates,
+}
+
+/// The `[verus]` table: what CI builds and the workspace depends on.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verus {
+    /// The repository whose releases Verus is installed from.
+    pub repository: String,
+    /// The Verus release (its tag is `release/<release>`).
+    pub release: String,
+    /// The release's commit, which its `version.json` names.
+    pub commit: String,
+    /// The SHA-256 of the release's `x86-linux` zip.
+    pub sha256: String,
+    /// The Rust release its driver is built against.
+    pub rust: String,
+    /// The Z3 release its zip bundles.
+    pub z3: String,
+    /// The crates.io release of `vstd` at that commit.
+    pub vstd: String,
+    /// The crates.io release of `verus_builtin` and `verus_builtin_macros`
+    /// that `vstd` requires.
+    pub verus_builtin: String,
+}
+
+/// The `[crates]` table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crates {
+    /// The crates with verified modules, in the order they are verified.
+    pub verified: Vec<String>,
+}
+
+impl Pin {
+    /// Reads `xtask/verus.toml`'s text.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    /// Reads the pin of the workspace at `root`.
+    pub fn read(root: &Path) -> Result<Self> {
+        let path = root.join("xtask/verus.toml");
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        Self::parse(&text).with_context(|| format!("parse {}", path.display()))
+    }
+}
+
+/// The part of `cargo metadata --format-version 1 --no-deps` the check reads.
+#[derive(Debug, Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Package {
+    name: String,
+    #[serde(default)]
+    metadata: Option<serde_json::Value>,
+}
+
+/// The workspace members with `[package.metadata.verus] verify = true`.
+pub fn opted_in(metadata_json: &str) -> Result<BTreeSet<String>> {
+    let metadata: Metadata =
+        serde_json::from_str(metadata_json).context("parse the cargo metadata")?;
+    Ok(metadata
+        .packages
+        .into_iter()
+        .filter(|package| {
+            package
+                .metadata
+                .as_ref()
+                .and_then(|m| m.pointer("/verus/verify"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        })
+        .map(|package| package.name)
+        .collect())
+}
+
+/// What disagrees between the pin, the root `Cargo.toml`, `Cargo.lock` and
+/// the crates that opted in; empty when they agree.
+pub fn check(
+    pin: &Pin,
+    root_manifest: &str,
+    lock: &str,
+    opted_in: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    let manifest: toml::Table =
+        toml::from_str(root_manifest).context("parse the root Cargo.toml")?;
+    let declared = manifest
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(|d| d.get("vstd"))
+        .and_then(|d| d.get("version").or(Some(d)))
+        .and_then(toml::Value::as_str);
+    let wanted = format!("={}", pin.verus.vstd);
+    if declared != Some(wanted.as_str()) {
+        problems.push(format!(
+            "the root Cargo.toml's [workspace.dependencies] vstd is {}, xtask/verus.toml pins \"{wanted}\"",
+            declared.map_or_else(|| "missing".to_owned(), |v| format!("\"{v}\""))
+        ));
+    }
+    let lock: toml::Table = toml::from_str(lock).context("parse Cargo.lock")?;
+    let packages = lock.get("package").and_then(toml::Value::as_array);
+    for (name, version) in [
+        ("vstd", &pin.verus.vstd),
+        ("verus_builtin", &pin.verus.verus_builtin),
+        ("verus_builtin_macros", &pin.verus.verus_builtin),
+    ] {
+        let locked: Vec<&str> = packages
+            .into_iter()
+            .flatten()
+            .filter(|p| p.get("name").and_then(toml::Value::as_str) == Some(name))
+            .filter_map(|p| p.get("version").and_then(toml::Value::as_str))
+            .collect();
+        if locked != [version.as_str()] {
+            problems.push(format!(
+                "Cargo.lock holds {name} {locked:?}, xtask/verus.toml pins [\"{version}\"]"
+            ));
+        }
+    }
+    let listed: BTreeSet<String> = pin.crates.verified.iter().cloned().collect();
+    if listed.len() != pin.crates.verified.len() {
+        problems.push("xtask/verus.toml lists a crate twice".to_owned());
+    }
+    for name in listed.difference(opted_in) {
+        problems.push(format!(
+            "{name}: listed in xtask/verus.toml, but its Cargo.toml has no [package.metadata.verus] verify = true"
+        ));
+    }
+    for name in opted_in.difference(&listed) {
+        problems.push(format!(
+            "{name}: [package.metadata.verus] verify = true, but xtask/verus.toml does not list it"
+        ));
+    }
+    Ok(problems)
+}
+
+/// The crates to verify: `selected` (each one the pin lists), or every crate
+/// the pin lists.
+pub fn select<'a>(pin: &'a Pin, selected: &'a [String]) -> Result<Vec<&'a str>> {
+    if selected.is_empty() {
+        return Ok(pin.crates.verified.iter().map(String::as_str).collect());
+    }
+    for name in selected {
+        if !pin.crates.verified.contains(name) {
+            bail!("{name} has no verified modules (xtask/verus.toml)");
+        }
+    }
+    Ok(selected.iter().map(String::as_str).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PIN: &str = r#"
+[verus]
+repository = "https://github.com/verus-lang/verus"
+release = "0.1.abc"
+commit = "abc"
+sha256 = "00"
+rust = "1.100.1"
+z3 = "4.16.0"
+vstd = "0.0.0-1"
+verus_builtin = "0.0.0-0"
+
+[crates]
+verified = ["a", "b"]
+"#;
+
+    const MANIFEST: &str = r#"
+[workspace.dependencies]
+vstd = "=0.0.0-1"
+"#;
+
+    const LOCK: &str = r#"
+[[package]]
+name = "verus_builtin"
+version = "0.0.0-0"
+
+[[package]]
+name = "verus_builtin_macros"
+version = "0.0.0-0"
+
+[[package]]
+name = "vstd"
+version = "0.0.0-1"
+"#;
+
+    fn names(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|&n| n.to_owned()).collect()
+    }
+
+    #[test]
+    fn agreeing_pin_manifest_and_crates_pass() {
+        let pin = Pin::parse(PIN).unwrap();
+        assert_eq!(
+            check(&pin, MANIFEST, LOCK, &names(&["a", "b"])).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_vstd_bumped_without_the_pin_fails() {
+        let pin = Pin::parse(PIN).unwrap();
+        let bumped = MANIFEST.replace("=0.0.0-1", "=0.0.0-2");
+        let relocked = LOCK.replace("0.0.0-1", "0.0.0-2");
+        let problems = check(&pin, &bumped, &relocked, &names(&["a", "b"])).unwrap();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems.iter().all(|p| p.contains("vstd")), "{problems:?}");
+    }
+
+    #[test]
+    fn a_caret_requirement_is_not_a_pin() {
+        let pin = Pin::parse(PIN).unwrap();
+        let loose = MANIFEST.replace("\"=0.0.0-1\"", "\"0.0.0-1\"");
+        let problems = check(&pin, &loose, LOCK, &names(&["a", "b"])).unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn a_builtin_locked_at_another_release_fails() {
+        let pin = Pin::parse(PIN).unwrap();
+        let relocked = LOCK.replacen("0.0.0-0", "0.0.0-9", 1);
+        let problems = check(&pin, MANIFEST, &relocked, &names(&["a", "b"])).unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("verus_builtin "), "{problems:?}");
+    }
+
+    #[test]
+    fn the_list_and_the_opt_ins_must_be_equal() {
+        let pin = Pin::parse(PIN).unwrap();
+        let problems = check(&pin, MANIFEST, LOCK, &names(&["a", "c"])).unwrap();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems.iter().any(|p| p.starts_with("b: listed")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.starts_with("c: [package")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn opted_in_reads_the_verus_table() {
+        let json = r#"{"packages": [
+            {"name": "a", "metadata": {"verus": {"verify": true}}},
+            {"name": "b", "metadata": {"verus": {"verify": false}}},
+            {"name": "c", "metadata": null},
+            {"name": "d"}
+        ]}"#;
+        assert_eq!(opted_in(json).unwrap(), names(&["a"]));
+    }
+
+    #[test]
+    fn select_refuses_a_crate_without_proofs() {
+        let pin = Pin::parse(PIN).unwrap();
+        assert_eq!(select(&pin, &[]).unwrap(), ["a", "b"]);
+        assert_eq!(select(&pin, &["b".to_owned()]).unwrap(), ["b"]);
+        assert!(select(&pin, &["z".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn the_workspace_pin_agrees_with_the_workspace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let pin = Pin::read(root).unwrap();
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let mut opted = BTreeSet::new();
+        for entry in std::fs::read_dir(root.join("crates")).unwrap() {
+            let path = entry.unwrap().path().join("Cargo.toml");
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            let name = table["package"]["name"].as_str().unwrap().to_owned();
+            let verify = table
+                .get("package")
+                .and_then(|p| p.get("metadata"))
+                .and_then(|m| m.get("verus"))
+                .and_then(|v| v.get("verify"))
+                .and_then(toml::Value::as_bool);
+            if verify == Some(true) {
+                opted.insert(name);
+            }
+        }
+        assert_eq!(
+            check(&pin, &manifest, &lock, &opted).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+}

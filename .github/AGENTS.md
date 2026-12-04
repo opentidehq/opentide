@@ -82,6 +82,8 @@ closed). Then:
   manifest, `vendor/`, `fuzz/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`, `crates/*/Cargo.toml`),
   `throughput` (any crate opentide-analysis is built from, the throughput bench,
   `tests/bench/instructions.toml`, `xtask throughput`),
+  `verify` (a file of a crate `xtask/verus.toml` lists or of a workspace crate it depends on, the
+  pin, `xtask verify`, `scripts/verus-install.sh`),
   `licence` (`NOTICE` and `LICENSE`, which `release.py vendor` copies into every crate's package: `engine-lint` runs its licence scan alone, none of its lints);
 - a docs-only pull request runs `docs` and `website` alone; a skills-only one, `lint`'s skills step alone.
 
@@ -109,6 +111,7 @@ checked before the next pull request builds on it.
 | `wasm` | Every WebAssembly artifact, one compiler cache (`wasm`): `build-wasm.sh browser wasi cli` (the browser module and the WASI language server, pure Rust, smoke-tested; wasi-sdk only for the command line's C, `ring`; the WASI command line the VS Code extension runs, its size held to the .vsix's 15 MiB), tenant commands through `@opentide/wasi-host` in the WASI module, the npm packs; when `packages/` changes (`ts_packages`) and on every push and nightly also the native language server and command line and the TypeScript client against the native, worker and WASI servers. The WebAssembly targets' clippy is `engine-lint-variants`'s |
 | `throughput` | `cargo xtask throughput --check`: each language's parse and full analysis, counted with callgrind (valgrind from apt) on the bench profile in the bench binary's own instructions (within 3%) and its allocator calls (within 2), held to `tests/bench/instructions.toml` (#1571, ADR 0014, `docs/engine/THROUGHPUT.md`). When a crate the analysis is built from is affected, or the bench, the budgets or the command change; every push. Uploads the callgrind profiles when it fails, and on a push to `development` the counts beside their budgets (`throughput-counts`, which the nightly's `throughput-drift` reads). Sccache family `throughput`. Counts the bench binary's own code (glibc and the loader left out). Pinned to `ubuntu-24.04`, the image its budgets are recorded on |
 | `textmate` | The TextMate grammars as VS Code reads them |
+| `verify` | `cargo xtask verify`: the Verus proofs of the crates `xtask/verus.toml` lists (#2588, [`verus`](../.agents/skills/verus/SKILL.md), [`docs/internal/proofs.md`](../docs/internal/proofs.md)), with the Verus release it pins, installed from its prebuilt zip by `scripts/verus-install.sh` (checked against the pinned SHA-256) and kept by actions/cache under `verus-<release>-<sha256 prefix>`. When a verified crate, a workspace crate below one, the pin or the command changes; every push |
 | `deny` | `cargo deny check` against [`deny.toml`](../deny.toml) for the workspace, `fuzz/` and the `publishing/` placeholder crate ([`docs/internal/supply-chain.md`](../docs/internal/supply-chain.md)) |
 | `gate` (**`PR gate`**) | The one required check (below) |
 

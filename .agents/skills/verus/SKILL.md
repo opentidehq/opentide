@@ -16,10 +16,10 @@ tenant or network controls could make it panic, overflow or never end.
 - **Epic:** [#2587](https://github.com/opentidehq/opentide/issues/2587). Each proof is a sub-issue
   with its contract, its sketch and its wave; the bugs found while writing the contracts are
   sub-issues too.
-- **Set-up:** [#2588](https://github.com/opentidehq/opentide/issues/2588): the pinned Verus,
-  `cargo xtask verify`, the CI job and the first proof (`TokenSet`). **Until it merges, no module is
-  verified yet**: the scope check below still applies to every change, and an in-scope function gets
-  its proof issue (and its property as a unit or property test) instead of a proof.
+- **Set-up:** [#2588](https://github.com/opentidehq/opentide/issues/2588): the pinned Verus
+  release (`xtask/verus.toml`), `cargo xtask verify`, CI's `verify` job, the shared ghost specs
+  (`opentide_core::spec`) and the first proof (`TokenSet`). What is proved and what it trusts:
+  [`docs/internal/proofs.md`](../../../docs/internal/proofs.md).
 
 ## 1. Is it in scope? Five rules, all of them
 
@@ -49,8 +49,7 @@ snapshots.
 1. **It is in a verified module:** the proof still passes (`cargo xtask verify`), and a spec it
    changes is reviewed as an API change (a wrong spec proves the wrong thing).
 2. **It is not verified yet:** link its proof issue under #2587, or open one with the template in
-   section 5. Once #2588 has merged, new code in scope lands with its contract when the module
-   around it is already verified.
+   section 5. New code in scope that lands in a module already verified lands with its contract.
 3. **It turned out out of scope:** say which rule fails, in one line in the PR body.
 
 ## 2. Writing a proof in place
@@ -93,7 +92,8 @@ impl TokenSet {
   where `saturating_*` and `checked_*` earn their keep. Bit tricks go `by (bit_vector)`, products
   `by (nonlinear_arith)`.
 - **Strings:** reason over `s@` (a `Seq<char>`) or the bytes, with the char-boundary and UTF-16
-  lemmas in the shared spec crate (#2588) rather than one module's own.
+  lemmas of `opentide_core::spec` (#2588) rather than one module's own; a lemma two crates need
+  goes there.
 - **Outside crates at the edge:** an `assume_specification` states what the code relies on from
   `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
   Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what
@@ -107,20 +107,41 @@ impl TokenSet {
   with a regression test that fails without the fix ([`review-checklist`](../review-checklist/SKILL.md)),
   then prove. Fifteen of the epic's sub-issues were found this way.
 
-## 3. Running it (lands with #2588)
+## 3. Running it
 
 | Command | What |
 |---------|------|
-| `cargo xtask verify` | every crate with verified modules (the list is in `xtask`) |
-| `cargo xtask verify -p <crate>` | one crate |
-| `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the pinned `rust-toolchain.toml` builds |
+| `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
+| `cargo xtask verify` | every crate `xtask/verus.toml` lists; `-p <crate>` for one, `--check` for the pin alone |
+| `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
+| `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
-Verus pins its own Rust release and Z3 version, separate from `rust-toolchain.toml`; `xtask` reads the
-pin from one place, and the CI job caches the Verus build keyed on it (#2588). A Verus upgrade is a
-change of its own: bump the pin, re-run every proof, fix what the new `vstd` renamed.
+A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
+true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
+The first proof in a crate does all three.
 
-CI's `verify` job runs when a verified module, a spec or the pin changes, under `PR gate`; the nightly
-runs it over everything.
+Verus pins its own Rust release and Z3, separate from `rust-toolchain.toml`. A Verus upgrade is a
+change of its own: a release whose `vstd` is on crates.io (the release that published it: Verus
+refuses a `vstd` of a later commit), its SHA-256 and Rust release in the pin, the root
+`Cargo.toml`'s `vstd`, `Cargo.lock`, then every proof re-run.
+
+CI's `verify` job runs when a verified crate, a workspace crate below one, the pin or the command
+changes, under `PR gate`, and on every push and the nightly.
+
+### What Verus refuses, and the shape that passes
+
+- **A panic it cannot rule out.** `assert!`, `unwrap` and an index it cannot bound are proof
+  obligations. Where the panic is the API (`TokenSet::with` refuses a kind past the capacity), keep
+  the check in a thin function outside `verus!` and prove the body behind it (`insert`, with a
+  `requires`).
+- **A private field in a public contract.** State the contract on a `closed spec fn view(self)`
+  and write `ensures r@ == ...`.
+- **A type from another crate.** Declare it with `#[verifier::external_type_specification]`
+  under `#[cfg(verus_keep_ghost)]` (a normal build would warn on the unused proxy), and list it in
+  the trusted base.
+- **An item outside `verus!`.** A constant or helper a contract names moves inside the block.
+- **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
+  `ISet`.
 
 ## 4. Reviewing a verified module
 

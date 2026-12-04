@@ -1,10 +1,112 @@
 //! [`TokenSet`]: a set of token kinds, as a fixed bitset.
+//!
+//! Proved with Verus (#2588, `.agents/skills/verus/SKILL.md`): the set's
+//! view is the kinds below [`TokenSet::CAPACITY`] whose bit is set, and
+//! [`TokenSet::with`], [`TokenSet::union`], [`TokenSet::contains`] and
+//! [`TokenSet::is_empty`] are insert, union, membership and emptiness of that
+//! view, for every set and every kind (`cargo xtask verify`). A normal build
+//! erases the specs and proofs.
 
 use rowan::SyntaxKind;
 use std::fmt;
+use vstd::prelude::*;
+
+verus! {
+
+// rowan's `SyntaxKind(pub u16)`: a plain number, read through its field.
+// Trusted: docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSyntaxKind(SyntaxKind);
 
 /// 64-bit words in a [`TokenSet`].
 const WORDS: usize = 8;
+
+/// Whether bit `i` of `w` is set.
+pub open spec fn bit(w: u64, i: u64) -> bool {
+    (w >> i) & 1u64 == 1u64
+}
+
+/// Setting bit `k` of `w` sets it and leaves every other bit as it was.
+proof fn lemma_set_bit(w: u64, k: u64, i: u64)
+    requires
+        k < 64,
+        i < 64,
+    ensures
+        bit(w | (1u64 << k), i) == (bit(w, i) || i == k),
+{
+    assert(((w | (1u64 << k)) >> i) & 1u64 == 1u64 <==> (((w >> i) & 1u64 == 1u64) || i == k))
+        by (bit_vector)
+        requires
+            k < 64,
+            i < 64,
+    ;
+}
+
+/// Bit `i` of `a | b` is bit `i` of `a` or of `b`.
+proof fn lemma_or_bit(a: u64, b: u64, i: u64)
+    requires
+        i < 64,
+    ensures
+        bit(a | b, i) == (bit(a, i) || bit(b, i)),
+{
+    assert(((a | b) >> i) & 1u64 == 1u64 <==> (((a >> i) & 1u64 == 1u64) || ((b >> i) & 1u64
+        == 1u64))) by (bit_vector)
+        requires
+            i < 64,
+    ;
+}
+
+/// `w & (1 << k) != 0` tests bit `k` of `w`.
+proof fn lemma_test_bit(w: u64, k: u64)
+    requires
+        k < 64,
+    ensures
+        (w & (1u64 << k) != 0) == bit(w, k),
+{
+    assert((w & (1u64 << k) != 0) <==> ((w >> k) & 1u64 == 1u64)) by (bit_vector)
+        requires
+            k < 64,
+    ;
+}
+
+/// A word with a bit set at `n` or above has a set bit `i` in `n..64`.
+proof fn lemma_some_bit_from(w: u64, n: u64)
+    requires
+        n < 64,
+        w >> n != 0,
+    ensures
+        exists|i: u64| n <= i < 64 && #[trigger] bit(w, i),
+    decreases 64 - n,
+{
+    if !bit(w, n) {
+        assert(n < 63 && (w >> (n + 1)) != 0) by (bit_vector)
+            requires
+                n < 64,
+                w >> n != 0,
+                (w >> n) & 1u64 != 1u64,
+        ;
+        lemma_some_bit_from(w, (n + 1) as u64);
+    }
+}
+
+/// A word is zero exactly when none of its 64 bits is set.
+proof fn lemma_zero_iff_no_bit(w: u64)
+    ensures
+        (w == 0) == (forall|i: u64| i < 64 ==> !#[trigger] bit(w, i)),
+{
+    if w == 0 {
+        assert forall|i: u64| i < 64 implies !#[trigger] bit(w, i) by {
+            assert((0u64 >> i) & 1u64 == 0u64) by (bit_vector);
+        }
+    } else {
+        assert(w >> 0u64 != 0) by (bit_vector)
+            requires
+                w != 0,
+        ;
+        lemma_some_bit_from(w, 0);
+    }
+}
 
 /// A set of token kinds: what the parser looked for at a failure, and the
 /// recovery sets a grammar stops at. It holds kinds below
@@ -15,12 +117,126 @@ pub struct TokenSet([u64; WORDS]);
 
 impl TokenSet {
     /// The number of kinds a set can hold: kinds `0..CAPACITY`.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "8 words of 64 bits is 512, which a u16 holds"
-    )]
-    pub const CAPACITY: u16 = (WORDS * 64) as u16;
+    pub const CAPACITY: u16 = 512;
 
+    /// The kinds the set holds: kind `k` is bit `k % 64` of word `k / 64`,
+    /// for `k` below [`TokenSet::CAPACITY`].
+    pub closed spec fn view(self) -> ISet<u16> {
+        ISet::new(|k: u16| k < 512 && bit(self.0[(k / 64) as int], (k % 64) as u64))
+    }
+
+    /// This set and `kind`, a kind the set can hold: [`TokenSet::with`]
+    /// checks that it does.
+    pub(crate) const fn insert(self, kind: SyntaxKind) -> (r: Self)
+        requires
+            kind.0 < 512,
+        ensures
+            r@ == self@.insert(kind.0),
+    {
+        let mut words = self.0;
+        let w = (kind.0 / 64) as usize;
+        let k = (kind.0 % 64) as u64;
+        words[w] = words[w] | (1u64 << k);
+        let r = Self(words);
+        proof {
+            assert forall|j: u16| #[trigger] r@.contains(j) == self@.insert(kind.0).contains(j) by {
+                if j < 512 && j / 64 == kind.0 / 64 {
+                    lemma_set_bit(self.0[w as int], k, (j % 64) as u64);
+                }
+            }
+            assert(r@ =~= self@.insert(kind.0));
+        }
+        r
+    }
+
+    /// Both sets.
+    #[must_use]
+    pub const fn union(self, other: Self) -> (r: Self)
+        ensures
+            r@ == self@.union(other@),
+    {
+        let mut words = self.0;
+        let mut i = 0;
+        while i < WORDS
+            invariant
+                0 <= i <= WORDS,
+                forall|n: int| 0 <= n < i ==> #[trigger] words[n] == self.0[n] | other.0[n],
+                forall|n: int| i <= n < WORDS ==> #[trigger] words[n] == self.0[n],
+            decreases WORDS - i,
+        {
+            words[i] |= other.0[i];
+            i += 1;
+        }
+        let r = Self(words);
+        proof {
+            assert forall|j: u16| #[trigger] r@.contains(j) == self@.union(other@).contains(j) by {
+                if j < 512 {
+                    lemma_or_bit(self.0[(j / 64) as int], other.0[(j / 64) as int], (j % 64) as u64);
+                }
+            }
+            assert(r@ =~= self@.union(other@));
+        }
+        r
+    }
+
+    /// Whether `kind` is in the set; never for a kind the set cannot hold.
+    pub const fn contains(self, kind: SyntaxKind) -> (r: bool)
+        ensures
+            r == self@.contains(kind.0),
+    {
+        if kind.0 < Self::CAPACITY {
+            let k = (kind.0 % 64) as u64;
+            proof {
+                lemma_test_bit(self.0[(kind.0 / 64) as int], k);
+            }
+            self.0[(kind.0 / 64) as usize] & (1u64 << k) != 0
+        } else {
+            false
+        }
+    }
+
+    /// Whether the set is empty.
+    pub const fn is_empty(self) -> (r: bool)
+        ensures
+            r == (self@ == ISet::<u16>::empty()),
+    {
+        let mut i = 0;
+        while i < WORDS
+            invariant
+                0 <= i <= WORDS,
+                forall|n: int| 0 <= n < i ==> #[trigger] self.0[n] == 0,
+            decreases WORDS - i,
+        {
+            if self.0[i] != 0 {
+                proof {
+                    lemma_zero_iff_no_bit(self.0[i as int]);
+                    let b = choose|b: u64| b < 64 && #[trigger] bit(self.0[i as int], b);
+                    let k = (i * 64 + b) as u16;
+                    assert(k / 64 == i && k % 64 == b);
+                    assert(self@.contains(k));
+                }
+                return false;
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|k: u16| !#[trigger] self@.contains(k) by {
+                if k < 512 {
+                    lemma_zero_iff_no_bit(self.0[(k / 64) as int]);
+                }
+            }
+            assert(self@ =~= ISet::<u16>::empty());
+        }
+        true
+    }
+}
+
+} // verus!
+
+// The proofs read the capacity as 512: eight words of 64 bits.
+const _: () = assert!(TokenSet::CAPACITY as usize == WORDS * 64);
+
+impl TokenSet {
     /// No kind.
     pub const EMPTY: Self = Self([0; WORDS]);
 
@@ -41,7 +257,8 @@ impl TokenSet {
         set
     }
 
-    /// This set and `kind`.
+    /// This set and `kind` ([`TokenSet::insert`], proved, once the kind is
+    /// checked to fit).
     ///
     /// # Panics
     ///
@@ -52,38 +269,7 @@ impl TokenSet {
             kind.0 < Self::CAPACITY,
             "a token kind does not fit a TokenSet: number token kinds below TokenSet::CAPACITY"
         );
-        let mut words = self.0;
-        words[(kind.0 / 64) as usize] |= 1 << (kind.0 % 64);
-        Self(words)
-    }
-
-    /// Both sets.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        let mut words = self.0;
-        let mut i = 0;
-        while i < WORDS {
-            words[i] |= other.0[i];
-            i += 1;
-        }
-        Self(words)
-    }
-
-    /// Whether `kind` is in the set; never for a kind the set cannot hold.
-    pub const fn contains(self, kind: SyntaxKind) -> bool {
-        kind.0 < Self::CAPACITY && self.0[(kind.0 / 64) as usize] & (1 << (kind.0 % 64)) != 0
-    }
-
-    /// Whether the set is empty.
-    pub const fn is_empty(self) -> bool {
-        let mut i = 0;
-        while i < WORDS {
-            if self.0[i] != 0 {
-                return false;
-            }
-            i += 1;
-        }
-        true
+        self.insert(kind)
     }
 
     /// The number of kinds in the set.
