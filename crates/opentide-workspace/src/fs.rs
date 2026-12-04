@@ -699,7 +699,7 @@ pub(crate) fn kept_components(kinds: &[Kind]) -> (r: Vec<usize>)
                             assert(!(before.len() > 0 && kinds@[before.last()] == Kind::Normal));
                         };
                     }
-                                }
+                }
             },
             _ => {
                 out.push(i);
