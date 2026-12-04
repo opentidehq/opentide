@@ -2756,6 +2756,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "vstd",
 ]
 
 [[package]]
