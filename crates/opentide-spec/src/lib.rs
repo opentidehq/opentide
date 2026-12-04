@@ -3,8 +3,8 @@
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
 //! edit: a range replaced by new text), sorted disjoint spans, where a
 //! nested block comment ends as Elasticsearch's lexer reads it, where a
-//! UTF-8 character ends, and edits applied right to left (`applied`,
-//! `cut_from`, #2619).
+//! UTF-8 character ends, the value of decimal digits, and edits applied
+//! right to left (`applied`, `cut_from`, #2619).
 //!
 //! Ghost code only: a normal build erases the whole crate, so depending on it
 //! costs a build nothing but `vstd`. A proof in any crate states its contract
@@ -741,6 +741,40 @@ pub open spec fn hex_pair(a: u8, b: u8) -> Option<u8> {
         (Some(x), Some(y)) => Some((16 * x + y) as u8),
         _ => None,
     }
+}
+
+/// Whether `b` is an ASCII digit, `0` to `9`.
+pub open spec fn is_digit(b: u8) -> bool {
+    48u8 <= b <= 57u8
+}
+
+/// The value of the ASCII digit `b` (0 for any other byte).
+pub open spec fn digit_value(b: u8) -> nat {
+    if is_digit(b) {
+        (b - 48u8) as nat
+    } else {
+        0
+    }
+}
+
+/// The value of the decimal digits `s`, unbounded: what a number written in
+/// the text means, before any type has to hold it.
+pub open spec fn decimal(s: Seq<u8>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        decimal(s.drop_last()) * 10 + digit_value(s.last())
+    }
+}
+
+/// One more digit: ten times the value, plus the digit's.
+pub proof fn lemma_decimal_push(s: Seq<u8>, b: u8)
+    ensures
+        decimal(s.push(b)) == decimal(s) * 10 + digit_value(b),
+{
+    assert(s.push(b).drop_last() =~= s);
 }
 
 /// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits

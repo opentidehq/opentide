@@ -980,7 +980,7 @@ mod tests {
         ("opentide-dataset", &[]),
         ("opentide-parse", &[]),
         ("opentide-highlight", &[("opentide-core", None)]),
-        ("opentide-ecs", &[("opentide-core", None)]),
+        ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
         (
             "opentide-kql",
             &[
@@ -1005,6 +1005,8 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1015,6 +1017,7 @@ mod tests {
                 ("opentide-kuery", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1053,6 +1056,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1061,6 +1066,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
                 ("vstd", None),
             ],
         ),
@@ -1152,7 +1158,7 @@ mod tests {
         ),
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[]),
-        ("opentide-cassette", &[]),
+        ("opentide-cassette", &[("vstd", None)]),
         (
             "opentide-connectors",
             &[("opentide-workspace", None), ("vstd", None)],
