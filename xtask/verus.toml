@@ -41,6 +41,9 @@ verified = [
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
   # character it takes (#2647).
   "opentide-exabeam",
+  # `scan`: `skip_hidden` skips only from a quote or a backtick, always
+  # forward, and no scan of hidden text panics (#2668).
+  "opentide-spl",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",

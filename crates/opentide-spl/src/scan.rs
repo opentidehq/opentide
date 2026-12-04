@@ -3,6 +3,9 @@
 //! authored text and never rewrite it.
 
 use super::Catalog;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 pub(crate) fn split_segments(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     let bytes = source.as_bytes();
@@ -70,35 +73,6 @@ pub(crate) fn cut(source: &str, start: usize, end: usize) -> &str {
     text.unwrap_or_default()
 }
 
-pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
-    if let Some(next) = skip_comment(source, i, end) {
-        return Some(next);
-    }
-    let bytes = source.as_bytes();
-    if i >= end {
-        return None;
-    }
-    if bytes[i] == b'"' || bytes[i] == b'\'' {
-        return Some(end_quoted(bytes, i, end));
-    }
-    if bytes[i] == b'`' {
-        return Some(end_of_macro(bytes, i, end));
-    }
-    None
-}
-
-pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    if i + 3 <= end && &bytes[i..i + 3] == b"```" {
-        let mut j = i + 3;
-        while j + 3 <= end && &bytes[j..j + 3] != b"```" {
-            j += 1;
-        }
-        return Some((j + 3).min(end));
-    }
-    None
-}
-
 pub(crate) fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> usize {
     let bytes = source.as_bytes();
     loop {
@@ -126,29 +100,153 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
     Some((i, j))
 }
 
-pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < end {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == quote {
-            return (i + 1).min(end);
-        }
-        i += 1;
-    }
-    end
+verus! {
+
+// `skip_hidden` and the scans it calls are proved with Verus (#2668,
+// `.agents/skills/verus/SKILL.md`): for every text and bounds, none panics
+// (`end` past the text is read as the text's end), `skip_hidden` skips only
+// from a quote or a backtick, and every skip ends after where it started and
+// no further than `end`.
+
+/// Whether hidden text can start at a byte: a quote, or a backtick (a macro,
+/// or a comment's three).
+pub open spec fn opens_hidden(c: u8) -> bool {
+    c == 0x22u8 || c == 0x27u8 || c == 0x60u8
 }
 
-pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> usize {
+/// `end`, no further than the end of `bytes`: a scan never reads past the
+/// text.
+fn within(bytes: &[u8], end: usize) -> (r: usize)
+    ensures
+        r <= end,
+        r <= bytes@.len(),
+        r == end || r == bytes@.len(),
+{
+    if end < bytes.len() {
+        end
+    } else {
+        bytes.len()
+    }
+}
+
+/// The end of the hidden text (a comment, a quoted string, a macro) that
+/// starts at `i`, before `end`; `None` if none starts there.
+pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len() && opens_hidden(
+            source.spec_bytes()[i as int],
+        ),
+{
+    if let Some(next) = skip_comment(source, i, end) {
+        return Some(next);
+    }
+    let bytes = source.as_bytes();
+    let stop = within(bytes, end);
+    if i >= stop {
+        return None;
+    }
+    if bytes[i] == b'"' || bytes[i] == b'\'' {
+        return Some(end_quoted(bytes, i, stop));
+    }
+    if bytes[i] == b'`' {
+        return Some(end_of_macro(bytes, i, stop));
+    }
+    None
+}
+
+/// The end of the ```` ``` ```` comment that starts at `i`, or `end` if it
+/// is not closed before; `None` if none starts there.
+pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len()
+            && source.spec_bytes()[i as int] == 0x60u8,
+{
+    let bytes = source.as_bytes();
+    let stop = within(bytes, end);
+    if i < stop && stop - i >= 3 && bytes[i] == b'`' && bytes[i + 1] == b'`' && bytes[i + 2] == b'`' {
+        let mut j = i + 3;
+        while stop - j >= 3 && !(bytes[j] == b'`' && bytes[j + 1] == b'`' && bytes[j + 2] == b'`')
+            invariant
+                i + 3 <= j <= stop,
+                stop <= bytes@.len(),
+            decreases stop - j,
+        {
+            j += 1;
+        }
+        return Some(
+            if stop - j >= 3 {
+                j + 3
+            } else {
+                stop
+            },
+        );
+    }
+    None
+}
+
+/// The end of the quoted string that starts at `start` (its quote, `\`
+/// escaping the byte after it), or `end` if it is not closed before.
+pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
+    ensures
+        r <= end,
+        start < end && start < bytes@.len() ==> start < r,
+{
+    let stop = within(bytes, end);
+    if start >= stop {
+        return stop;
+    }
+    let quote = bytes[start];
     let mut i = start + 1;
-    while i < end && bytes[i] != b'`' {
+    while i < stop
+        invariant
+            start < i <= stop,
+            stop <= end,
+            stop <= bytes@.len(),
+        decreases stop - i,
+    {
+        if bytes[i] == b'\\' {
+            if stop - i <= 2 {
+                return stop;
+            }
+            i += 2;
+        } else if bytes[i] == quote {
+            return i + 1;
+        } else {
+            i += 1;
+        }
+    }
+    stop
+}
+
+/// The end of the macro that starts at the backtick at `start`, or `end` if
+/// it is not closed before.
+pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
+    ensures
+        r <= end,
+        start < end && start < bytes@.len() ==> start < r,
+{
+    let stop = within(bytes, end);
+    if start >= stop {
+        return stop;
+    }
+    let mut i = start + 1;
+    while i < stop && bytes[i] != b'`'
+        invariant
+            start < i <= stop,
+            stop <= bytes@.len(),
+        decreases stop - i,
+    {
         i += 1;
     }
-    (i + 1).min(end)
+    if i < stop {
+        i + 1
+    } else {
+        stop
+    }
 }
+
+
+} // verus!
 
 /// The end of the `[ ... ]` subsearch that opens at `start` (past its `]`).
 pub(crate) fn end_of_brackets(source: &str, start: usize, end: usize) -> usize {
