@@ -8,10 +8,13 @@
 //! every `s`: the segment is ASCII with no `/`, `?`, `#` or `\` in it, it
 //! percent-decodes to `s`, it is never `.` or `..`, and, unless `s` is `.`
 //! or `..`, appending it to a path adds exactly one segment, the segment
-//! itself (`lemma_segment`). A `.` or `..` cannot be written as a segment
-//! (`%2E` reads as a dot too): [`seg`] writes it as `%2E` or `%2E%2E`, which
-//! the transport refuses (`transport::has_dot_segment`) as it refuses a
-//! dot written any other way. A normal build erases the specs and proofs.
+//! itself (`lemma_segment`). [`seg`] writes `.` and `..`, which no segment
+//! can carry, as `%2E` and `%2E%2E`. [`has_dot_segment`], the
+//! transport's check, is `refused`: some segment of the URL's path, as
+//! written, is a `.` or `..` (`%2e` too). So a URL with a path, then `/` and
+//! a segment, has exactly that one segment more, and is refused exactly
+//! when the URL alone is (`lemma_one_more_segment_or_refused`). A normal
+//! build erases the specs and proofs.
 
 use std::fmt;
 
@@ -673,6 +676,444 @@ pub proof fn lemma_segment(base: Seq<u8>, s: Seq<u8>)
     }
 }
 
+// ---- What no segment can carry, and the transport's refusal ----
+
+/// A text no segment can carry: empty (the path would name the collection
+/// above it), `.` or `..` (the path would name itself or its parent).
+pub open spec fn unsendable(s: Seq<u8>) -> bool {
+    s.len() == 0 || s == seq![46u8] || s == seq![46u8, 46u8]
+}
+
+/// The segment for `s`, none when `s` is `unsendable`: what [`seg`] writes.
+pub fn segment_bytes(s: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r is Some <==> !unsendable(s@),
+        r is Some ==> r->Some_0@ == seg_spec(s@) && !is_dot_segment(r->Some_0@) && r->Some_0@.len()
+            > 0,
+        r is Some ==> forall|k: int| 0 <= k < r->Some_0@.len() ==> #[trigger] r->Some_0@[k] < 0x80,
+{
+    proof {
+        lemma_dot_segment(s@);
+    }
+    if s.is_empty() || (s.len() == 1 && s[0] == 46) || (s.len() == 2 && s[0] == 46 && s[1] == 46) {
+        proof {
+            if s.len() == 1 {
+                assert(s@ =~= seq![46u8]);
+            }
+            if s.len() == 2 {
+                assert(s@ =~= seq![46u8, 46u8]);
+            }
+        }
+        return None;
+    }
+    proof {
+        assert(s@ != seq![46u8]) by {
+            if s@ == seq![46u8] {
+                assert(s.len() == 1 && s@[0] == 46u8);
+            }
+        }
+        assert(s@ != seq![46u8, 46u8]) by {
+            if s@ == seq![46u8, 46u8] {
+                assert(s.len() == 2 && s@[0] == 46u8 && s@[1] == 46u8);
+            }
+        }
+        lemma_encoded_len(s@);
+    }
+    Some(encode_bytes(s))
+}
+
+/// An encoding is at least as long as the text.
+proof fn lemma_encoded_len(s: Seq<u8>)
+    ensures
+        encoded(s).len() >= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_encoded_len(s.drop_last());
+    }
+}
+
+/// The bytes of the URL text `u` after its first `://`.
+pub open spec fn after_scheme(u: Seq<u8>) -> Option<Seq<u8>>
+    decreases u.len(),
+{
+    if u.len() < 3 {
+        None
+    } else if u[0] == 58u8 && u[1] == 47u8 && u[2] == 47u8 {
+        Some(u.skip(3))
+    } else {
+        after_scheme(u.skip(1))
+    }
+}
+
+/// The path of `r`, the URL text after its scheme: what follows the first `/`
+/// or `\` (the authority ends there), none when a `?`, a `#` or the end
+/// comes first.
+pub open spec fn after_authority(r: Seq<u8>) -> Option<Seq<u8>>
+    decreases r.len(),
+{
+    if r.len() == 0 || is_stop(r[0]) {
+        None
+    } else if is_sep(r[0]) {
+        Some(r.skip(1))
+    } else {
+        after_authority(r.skip(1))
+    }
+}
+
+/// The path of the URL text `url`, as written (its segments are `segments`).
+pub open spec fn path_of(url: Seq<u8>) -> Option<Seq<u8>> {
+    match after_scheme(url) {
+        Some(r) => after_authority(r),
+        None => None,
+    }
+}
+
+/// What the transport refuses: a URL whose path has a dot segment, which
+/// parsing would drop (with the segment before, for `..`), sending the
+/// request, with the tenant's credentials, to another path (#2602).
+pub open spec fn refused(url: Seq<u8>) -> bool {
+    path_of(url) is Some && dotted(segments(path_of(url)->Some_0))
+}
+
+/// Some segment of `segs` is a dot segment.
+pub open spec fn dotted(segs: Seq<Seq<u8>>) -> bool {
+    exists|i: int| 0 <= i < segs.len() && is_dot_segment(#[trigger] segs[i])
+}
+
+/// `n` units more than `o`.
+pub open spec fn plus(n: nat, o: Option<nat>) -> Option<nat> {
+    match o {
+        Some(m) => Some(n + m),
+        None => None,
+    }
+}
+
+/// `dot_units` of `u[lo..hi]`.
+fn dot_units_of(u: &[u8], lo: usize, hi: usize) -> (r: Option<usize>)
+    requires
+        lo <= hi <= u.len(),
+    ensures
+        r is Some ==> dot_units(u@.subrange(lo as int, hi as int)) == Some(r->Some_0 as nat),
+        r is None ==> dot_units(u@.subrange(lo as int, hi as int)) is None,
+{
+    let mut i = lo;
+    let mut n: usize = 0;
+    while i < hi
+        invariant
+            lo <= i <= hi <= u.len(),
+            n <= i - lo,
+            dot_units(u@.subrange(lo as int, hi as int)) == plus(
+                n as nat,
+                dot_units(u@.subrange(i as int, hi as int)),
+            ),
+        decreases hi - i,
+    {
+        let ghost rest = u@.subrange(i as int, hi as int);
+        if u[i] == 46 {
+            proof {
+                assert(rest[0] == 46u8);
+                assert(rest.skip(1) =~= u@.subrange(i as int + 1, hi as int));
+            }
+            i += 1;
+            n += 1;
+        } else if hi - i >= 3 && u[i] == 37 && u[i + 1] == 50 && (u[i + 2] == 69 || u[i + 2] == 101) {
+            proof {
+                assert(rest[0] == 37u8 && rest[1] == 50u8 && (rest[2] == 69u8 || rest[2] == 101u8));
+                assert(rest.skip(3) =~= u@.subrange(i as int + 3, hi as int));
+            }
+            i += 3;
+            n += 1;
+        } else {
+            proof {
+                assert(rest[0] == u@[i as int]);
+                if rest.len() >= 3 {
+                    assert(rest[1] == u@[i + 1] && rest[2] == u@[i + 2]);
+                }
+            }
+            return None;
+        }
+    }
+    proof {
+        assert(u@.subrange(i as int, hi as int) =~= Seq::<u8>::empty());
+    }
+    Some(n)
+}
+
+/// Whether `u[lo..hi]` is a dot segment.
+fn is_dot_at(u: &[u8], lo: usize, hi: usize) -> (r: bool)
+    requires
+        lo <= hi <= u.len(),
+    ensures
+        r == is_dot_segment(u@.subrange(lo as int, hi as int)),
+{
+    match dot_units_of(u, lo, hi) {
+        Some(n) => n == 1 || n == 2,
+        None => false,
+    }
+}
+
+/// Whether the URL text `url` has a `.` or `..` segment in its path, written
+/// `%2e` too, either case (`refused`): the transport refuses such a request.
+/// The query and the fragment are not the path.
+#[expect(clippy::too_many_lines, reason = "most of its lines are the proof's ghost steps")]
+pub fn has_dot_segment(url: &[u8]) -> (r: bool)
+    ensures
+        r == refused(url@),
+{
+    let n = url.len();
+    // The scheme ends at the first `://`.
+    let mut i: usize = 0;
+    let mut found = false;
+    proof {
+        assert(url@.skip(0) =~= url@);
+    }
+    while !found && i < n && n - i >= 3
+        invariant
+            i <= n == url.len(),
+            after_scheme(url@) == after_scheme(url@.skip(i as int)),
+            found ==> i + 3 <= n && url@[i as int] == 58u8 && url@[i + 1] == 47u8 && url@[i + 2]
+                == 47u8,
+        decreases n - i + if found { 0int } else { 1int },
+    {
+        if url[i] == 58 && url[i + 1] == 47 && url[i + 2] == 47 {
+            found = true;
+        } else {
+            proof {
+                let rest = url@.skip(i as int);
+                assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
+                assert(rest.skip(1) =~= url@.skip(i as int + 1));
+            }
+            i += 1;
+        }
+    }
+    if !found {
+        return false;
+    }
+    proof {
+        let rest = url@.skip(i as int);
+        assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
+        assert(rest.skip(3) =~= url@.skip(i as int + 3));
+    }
+    // The authority ends at the first separator.
+    let mut j = i + 3;
+    while j < n && !(url[j] == 63 || url[j] == 35) && !(url[j] == 47 || url[j] == 92)
+        invariant
+            i + 3 <= j <= n == url.len(),
+            after_scheme(url@) == Some(url@.skip(i as int + 3)),
+            after_authority(url@.skip(i as int + 3)) == after_authority(url@.skip(j as int)),
+        decreases n - j,
+    {
+        proof {
+            assert(url@.skip(j as int).skip(1) =~= url@.skip(j as int + 1));
+        }
+        j += 1;
+    }
+    if j == n || url[j] == 63 || url[j] == 35 {
+        return false;
+    }
+    proof {
+        assert(url@.skip(j as int)[0] == url@[j as int]);
+    }
+    let ghost path = url@.skip(j as int + 1);
+    assert(path_of(url@) == Some(path));
+    // Each segment of the path, up to its end.
+    let mut start = j + 1;
+    let mut k = j + 1;
+    let ghost mut done: Seq<Seq<u8>> = Seq::empty();
+    proof {
+        assert(url@.subrange(start as int, k as int) =~= Seq::<u8>::empty());
+        assert(url@.skip(k as int) =~= path);
+        assert(segments(path) =~= done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)));
+    }
+    while k < n && !(url[k] == 63 || url[k] == 35)
+        invariant
+            j + 1 <= start <= k <= n == url.len(),
+            path == url@.skip(j as int + 1),
+            path_of(url@) == Some(path),
+            segments(path) == done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)),
+            forall|d: int| 0 <= d < done.len() ==> !is_dot_segment(#[trigger] done[d]),
+        decreases n - k,
+    {
+        let ghost rest = url@.skip(k as int);
+        let ghost cur = url@.subrange(start as int, k as int);
+        proof {
+            assert(rest[0] == url@[k as int]);
+            assert(rest.skip(1) =~= url@.skip(k as int + 1));
+            assert(cur.push(url@[k as int]) =~= url@.subrange(start as int, k as int + 1));
+        }
+        if url[k] == 47 || url[k] == 92 {
+            proof {
+                assert(pieces(rest, cur) == seq![cur] + pieces(url@.skip(k as int + 1), Seq::empty()));
+                assert(url@.subrange(k as int + 1, k as int + 1) =~= Seq::<u8>::empty());
+            }
+            if is_dot_at(url, start, k) {
+                proof {
+                    let segs = segments(path);
+                    assert(pieces(rest, cur)[0] == cur);
+                    assert(segs[done.len() as int] == cur);
+                    assert(is_dot_segment(segs[done.len() as int]));
+                    let w = done.len() as int;
+                    assert(0 <= w < segs.len() && is_dot_segment(segs[w]));
+                    lemma_witness(segs, w);
+                    assert(refused(url@));
+                }
+                return true;
+            }
+            proof {
+                assert(segments(path) =~= done.push(cur) + pieces(
+                    url@.skip(k as int + 1),
+                    url@.subrange(k as int + 1, k as int + 1),
+                ));
+                done = done.push(cur);
+            }
+            start = k + 1;
+        }
+        k += 1;
+    }
+    let ghost cur = url@.subrange(start as int, k as int);
+    proof {
+        let rest = url@.skip(k as int);
+        if k < n {
+            assert(rest[0] == url@[k as int]);
+        }
+        assert(pieces(rest, cur) == seq![cur]);
+        assert(segments(path) =~= done.push(cur));
+    }
+    let last = is_dot_at(url, start, k);
+    proof {
+        let segs = segments(path);
+        if last {
+            assert(segs[done.len() as int] == cur);
+        } else {
+            assert forall|x: int| 0 <= x < segs.len() implies !is_dot_segment(#[trigger] segs[x]) by {
+                if x < done.len() {
+                    assert(segs[x] == done[x]);
+                } else {
+                    assert(segs[x] == cur);
+                }
+            }
+        }
+    }
+    last
+}
+
+/// A dot segment of `segs` at `w` is one of its dot segments.
+proof fn lemma_witness(segs: Seq<Seq<u8>>, w: int)
+    requires
+        0 <= w < segs.len(),
+        is_dot_segment(segs[w]),
+    ensures
+        dotted(segs),
+{
+}
+
+/// The bytes after the scheme of `u + x` are those of `u`, then `x`.
+proof fn lemma_after_scheme_append(u: Seq<u8>, x: Seq<u8>)
+    requires
+        after_scheme(u) is Some,
+    ensures
+        after_scheme(u + x) == Some(after_scheme(u)->Some_0 + x),
+        after_scheme(u)->Some_0.len() <= u.len(),
+        forall|k: int|
+            0 <= k < after_scheme(u)->Some_0.len() ==> #[trigger] after_scheme(u)->Some_0[k] == u[k
+                + u.len() - after_scheme(u)->Some_0.len()],
+    decreases u.len(),
+{
+    let w = u + x;
+    assert(w[0] == u[0] && w[1] == u[1] && w[2] == u[2]);
+    if u[0] == 58u8 && u[1] == 47u8 && u[2] == 47u8 {
+        assert(w.skip(3) =~= u.skip(3) + x);
+    } else {
+        assert(w.skip(1) =~= u.skip(1) + x);
+        lemma_after_scheme_append(u.skip(1), x);
+    }
+}
+
+/// The path after the authority of `r + x` is that of `r`, then `x`.
+proof fn lemma_after_authority_append(r: Seq<u8>, x: Seq<u8>)
+    requires
+        after_authority(r) is Some,
+    ensures
+        after_authority(r + x) == Some(after_authority(r)->Some_0 + x),
+        after_authority(r)->Some_0.len() <= r.len(),
+        forall|k: int|
+            0 <= k < after_authority(r)->Some_0.len() ==> #[trigger] after_authority(r)->Some_0[k]
+                == r[k + r.len() - after_authority(r)->Some_0.len()],
+    decreases r.len(),
+{
+    let w = r + x;
+    assert(w[0] == r[0]);
+    if is_sep(r[0]) {
+        assert(w.skip(1) =~= r.skip(1) + x);
+    } else {
+        assert(w.skip(1) =~= r.skip(1) + x);
+        lemma_after_authority_append(r.skip(1), x);
+    }
+}
+
+/// A URL with a path and no query or fragment, `url`, then `/` and the
+/// segment for `s`: its path is `url`'s, then `/` and the segment, which is
+/// exactly one more segment, itself. So the transport refuses the request
+/// (a `.` or `..`, which `segment_bytes` does not write) or it goes to that
+/// segment of `url`'s path, refused exactly when `url` alone would be.
+pub proof fn lemma_one_more_segment_or_refused(url: Seq<u8>, s: Seq<u8>)
+    requires
+        path_of(url) is Some,
+        path_only(url),
+    ensures
+        ({
+            let e = seg_spec(s);
+            let p = path_of(url)->Some_0;
+            let full = url + seq![47u8] + e;
+            &&& path_of(full) == Some(p + seq![47u8] + e)
+            &&& segments(p + seq![47u8] + e) == segments(p).push(e)
+            &&& (is_dot_segment(e) ==> refused(full))
+            &&& (!is_dot_segment(e) ==> refused(full) == refused(url))
+        }),
+{
+    let e = seg_spec(s);
+    let tail = seq![47u8] + e;
+    let r = after_scheme(url)->Some_0;
+    lemma_after_scheme_append(url, tail);
+    lemma_after_authority_append(r, tail);
+    let p = after_authority(r)->Some_0;
+    let full = url + seq![47u8] + e;
+    assert(full =~= url + tail);
+    assert(p + tail =~= p + seq![47u8] + e);
+    assert(path_only(p)) by {
+        assert forall|k: int| 0 <= k < p.len() implies !is_stop(#[trigger] p[k]) by {
+            assert(p[k] == r[k + r.len() - p.len()]);
+            assert(r[k + r.len() - p.len()] == url[k + r.len() - p.len() + url.len() - r.len()]);
+        }
+    }
+    lemma_segment(p, s);
+    assert(plain(e));
+    lemma_pieces_append(p, Seq::empty(), e);
+    let segs = segments(p);
+    let more = segments(p + seq![47u8] + e);
+    assert(more == segs.push(e));
+    assert(path_of(url) == Some(p));
+    assert(path_of(full) == Some(p + seq![47u8] + e));
+    assert(more.len() == segs.len() + 1);
+    assert(refused(full) == dotted(more));
+    assert(refused(url) == dotted(segs));
+    if is_dot_segment(e) {
+        assert(more[segs.len() as int] == e);
+        lemma_witness(more, segs.len() as int);
+    } else {
+        if refused(url) {
+            let i = choose|i: int| 0 <= i < segs.len() && is_dot_segment(#[trigger] segs[i]);
+            assert(more[i] == segs[i]);
+        }
+        if refused(full) {
+            let i = choose|i: int| 0 <= i < more.len() && is_dot_segment(#[trigger] more[i]);
+            assert(i < segs.len());
+            assert(more[i] == segs[i]);
+        }
+    }
+}
+
 } // verus!
 
 /// A name or an id as one segment of a request's path: [`seg`] writes it
@@ -692,7 +1133,8 @@ impl fmt::Display for Segment {
 /// `text` as one segment of a request's path, to be written after a `/`:
 /// percent-encoded so it holds no `/`, `?`, `#` or `\`, and decodes to
 /// `text`. `.` and `..` cannot be one: they are written `%2E` and
-/// `%2E%2E`, which the transport refuses as dot segments.
+/// `%2E%2E`, which the transport refuses as dot segments
+/// ([`has_dot_segment`]).
 pub fn seg(text: &str) -> Segment {
     Segment(encode_bytes(text.as_bytes()))
 }
@@ -758,6 +1200,46 @@ mod tests {
     }
 
     /// A segment holds no separator and decodes to the text.
+    /// The transport's check against a plain reading of a URL: some segment
+    /// of the path, up to `?` or `#`, is `.` or `..`, `%2e` either case.
+    #[test]
+    fn the_dot_segment_check_reads_the_path_as_written() {
+        let reference = |url: &str| -> bool {
+            let Some((_, rest)) = url.split_once("://") else {
+                return false;
+            };
+            let rest = rest.split(['?', '#']).next().unwrap_or_default();
+            let Some((_, path)) = rest.split_once(['/', '\\']) else {
+                return false;
+            };
+            path.split(['/', '\\']).any(|segment| {
+                let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+                segment == "." || segment == ".."
+            })
+        };
+        let mut urls = vec![
+            "https://h/a/./b".to_owned(),
+            "https://h/a/%2E%2e/b".to_owned(),
+            "https://h/a\\..\\x".to_owned(),
+            "https://h/a/b?x=/../".to_owned(),
+            "https://h/a/b#/..".to_owned(),
+            "https://h?/..".to_owned(),
+            "https://h".to_owned(),
+            "h/..".to_owned(),
+            "https://h/...".to_owned(),
+            "https://h/%2e%2".to_owned(),
+            "https://h/.%2E".to_owned(),
+            "x://y://h/..".to_owned(),
+        ];
+        for text in texts().into_iter().take(5_000) {
+            urls.push(format!("https://tenant.invalid/api/{text}"));
+            urls.push(format!("https:/{text}"));
+        }
+        for url in urls {
+            assert_eq!(has_dot_segment(url.as_bytes()), reference(&url), "{url:?}");
+        }
+    }
+
     #[test]
     fn a_segment_holds_no_separator_and_decodes_to_the_text() {
         for text in texts() {

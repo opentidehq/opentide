@@ -228,30 +228,12 @@ pub struct RequestBuilder {
     request: Result<Request, String>,
 }
 
-/// Whether *url*, as written, has a `.` or `..` segment in its path. Parsing
-/// drops it (with the segment before, for `..`), so a name or id written
-/// into a path (`..`, or `a\..\..\x`, `\` separating too) would send the
-/// request, with the tenant's credentials, to another path (#2602). `%2e`
-/// is a dot there, as the URL standard reads it; the query and fragment
-/// are not the path.
-fn has_dot_segment(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    // The authority ends at the first separator; the path is what follows.
-    let Some((_, path)) = rest.split_once(['/', '\\']) else {
-        return false;
-    };
-    path.split(['/', '\\']).any(|segment| {
-        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
-        segment == "." || segment == ".."
-    })
-}
-
 impl RequestBuilder {
     pub(crate) fn new(method: Method, url: &str) -> Self {
-        if has_dot_segment(url) {
+        // A `.` or `..` segment (`%2e` too) would send the request, with the
+        // tenant's credentials, to another path (#2602): proved in
+        // `opentide_compile::path`.
+        if opentide_compile::path::has_dot_segment(url.as_bytes()) {
             return Self {
                 request: Err(
                     "builder error: the URL's path has a `.` or `..` segment, which \
