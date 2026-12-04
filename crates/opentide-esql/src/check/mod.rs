@@ -245,18 +245,16 @@ fn string_escape(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let i = bad_escape(t.as_bytes())?;
     let at = span_of(node).start + i;
     // The escaped character may be several bytes (`\é`): the span and the
-    // message take all of it (#2591).
-    let escaped = crate::cut(t, i + 1, t.len())
-        .chars()
-        .next()
-        .unwrap_or_else(|| t.as_bytes().get(i + 1).map_or('\\', |&b| char::from(b)));
+    // message take all of it (#2591), and end on a char boundary (#2670).
+    let end = escaped_end(t, i);
+    let escaped = crate::cut(t, i + 1, end);
     Some(
         Diagnostic::error(
             codes::ESQL_PARSE_ERROR,
             format!(
                 "ES|QL strings allow only the escapes \\t \\n \\r \\\" \\\\; `\\{escaped}` fails. Use `\\\\` or a triple-quoted string"
             ),
-            range(source, ByteSpan::new(at, at + 1 + escaped.len_utf8())),
+            range(source, ByteSpan::new(at, at + 1 + escaped.len())),
         )
         .with_suggestion(double_invalid_escapes(t)),
     )
@@ -281,6 +279,46 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
 }
 
 verus! {
+
+/// Where the character the `\` at byte `i` of `t` escapes ends: past its last
+/// byte, read from its lead byte; `t`'s length when byte `i` is not a `\` before
+/// the last byte.
+///
+/// Proved (#2670): on a char boundary of `t` and inside it, past the escaped
+/// character's first byte, so a span that ends there never splits a
+/// character (`opentide_spec::lemma_char_end`).
+pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
+    ensures
+        r <= t.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(t.spec_bytes(), r as int),
+        i + 1 < t.spec_bytes().len() && t.spec_bytes()[i as int] == 92u8 ==> i + 1 < r,
+{
+    let b = t.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(t@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(b@);
+    }
+    if i >= b.len() || i + 1 >= b.len() || b[i] != b'\\' {
+        return b.len();
+    }
+    proof {
+        // A `\` is no continuation byte: it starts a one-byte character.
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i + 1);
+    }
+    let lead = b[i + 1];
+    let width = if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    };
+    i + 1 + width
+}
 
 /// The bytes `\` may escape in a `"…"` ES|QL string: `t`, `n`, `r`, `"`
 /// and `\`.

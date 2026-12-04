@@ -1,8 +1,9 @@
 //! The ghost specifications and lemmas opentide's Verus proofs share (#2588,
 //! `.agents/skills/verus/SKILL.md`): the UTF-8 and UTF-16 lengths of text as
 //! a `Seq<char>` (what a byte offset and an LSP column count), splices (an
-//! edit: a range replaced by new text), sorted disjoint spans, and where a
-//! nested block comment ends as Elasticsearch's lexer reads it.
+//! edit: a range replaced by new text), sorted disjoint spans, where a
+//! nested block comment ends as Elasticsearch's lexer reads it, and where a
+//! UTF-8 character ends.
 //!
 //! Ghost code only: a normal build erases the whole crate, so depending on it
 //! costs a build nothing but `vstd`. A proof in any crate states its contract
@@ -276,6 +277,54 @@ pub proof fn lemma_sorted_disjoint_from_neighbours(spans: Seq<(nat, nat)>)
                 assert(spans[j - 1].0 <= spans[j - 1].1);
             }
         }
+    }
+}
+
+/// How many bytes the UTF-8 character whose lead byte is `b` takes: 1 to 4.
+pub open spec fn lead_width(b: u8) -> int {
+    if b < 0x80u8 {
+        1
+    } else if b < 0xe0u8 {
+        2
+    } else if b < 0xf0u8 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The character that starts at char boundary `at` of valid UTF-8 `bytes` ends
+/// `lead_width` of its first byte later, inside `bytes`, on a char boundary: a
+/// span that ends there never splits a character.
+pub proof fn lemma_char_end(bytes: Seq<u8>, at: int)
+    requires
+        vstd::utf8::valid_utf8(bytes),
+        0 <= at < bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at),
+    ensures
+        at + lead_width(bytes[at]) <= bytes.len(),
+        vstd::utf8::is_char_boundary(bytes, at + lead_width(bytes[at])),
+{
+    use vstd::utf8::*;
+    let s = bytes.subrange(at, bytes.len() as int);
+    valid_utf8_split(bytes, at);
+    assert(bytes[at..] =~= s);
+    assert(s[0] == bytes[at]);
+    reveal_with_fuel(valid_utf8, 1);
+    assert(valid_first_scalar(s));
+    let w = length_of_first_scalar(s);
+    assert(w == lead_width(bytes[at]));
+    assert(w <= s.len());
+    assert(is_char_boundary(s, w)) by {
+        reveal_with_fuel(is_char_boundary, 2);
+        is_char_boundary_start_end_of_seq(pop_first_scalar(s));
+    }
+    if at + w == bytes.len() {
+        is_char_boundary_start_end_of_seq(bytes);
+    } else {
+        is_char_boundary_iff_not_is_continuation_byte(s, w);
+        assert(s[w] == bytes[at + w]);
+        is_char_boundary_iff_not_is_continuation_byte(bytes, at + w);
     }
 }
 

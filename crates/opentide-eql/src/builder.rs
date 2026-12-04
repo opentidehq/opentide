@@ -13,6 +13,8 @@ use crate::{
 use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Whether a subquery opens with `![` (a missing event) rather than `[`.
 fn opens_missing(subquery: &ast::Subquery) -> bool {
@@ -70,23 +72,61 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
         Some(BadEscape::Escape(i)) => {
             let at = span(node).start + i;
             // The escaped character may be several bytes (`\é`): the span and the message
-            // take all of it.
-            let escaped = crate::cut(t, i + 1, t.len())
-                .chars()
-                .next()
-                .unwrap_or_else(|| t.as_bytes().get(i + 1).map_or('\\', |&b| char::from(b)));
+            // take all of it, and end on a char boundary (#2670).
+            let end = escaped_end(t, i);
+            let escaped = crate::cut(t, i + 1, end);
             out.push(Diagnostic::error(
                 codes::EQL_PARSE_ERROR,
                 format!(
                     "invalid escape `\\{escaped}`: EQL strings accept \\b \\t \\n \\f \\r \\\" \\' \\\\ and \\u{{2-8 hex}}; use `\\\\` or a triple-quoted string"
                 ),
-                range(source, ByteSpan::new(at, at + 1 + escaped.len_utf8())),
+                range(source, ByteSpan::new(at, at + 1 + escaped.len())),
             ));
         }
     }
 }
 
 verus! {
+
+/// Where the character the `\` at byte `i` of `t` escapes ends: past its last
+/// byte, read from its lead byte; `t`'s length when byte `i` is not a `\` before
+/// the last byte.
+///
+/// Proved (#2670): on a char boundary of `t` and inside it, past the escaped
+/// character's first byte, so a span that ends there never splits a
+/// character (`opentide_spec::lemma_char_end`).
+pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
+    ensures
+        r <= t.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(t.spec_bytes(), r as int),
+        i + 1 < t.spec_bytes().len() && t.spec_bytes()[i as int] == 92u8 ==> i + 1 < r,
+{
+    let b = t.as_bytes();
+    proof {
+        vstd::utf8::encode_utf8_valid_utf8(t@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(b@);
+    }
+    if i >= b.len() || i + 1 >= b.len() || b[i] != b'\\' {
+        return b.len();
+    }
+    proof {
+        // A `\` is no continuation byte: it starts a one-byte character.
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i as int);
+        opentide_spec::lemma_char_end(b@, i + 1);
+    }
+    let lead = b[i + 1];
+    let width = if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    };
+    i + 1 + width
+}
 
 /// The bytes `\` escapes alone in a `"…"` EQL string: `b t n f r " ' \`.
 pub(crate) open spec fn simple(b: u8) -> bool {
@@ -214,6 +254,49 @@ fn hex(b: u8) -> (r: Option<u32>)
         b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
         b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
         _ => None,
+    }
+}
+
+/// The character whose Unicode scalar value is `v`. Trusted
+/// (docs/internal/proofs.md): vstd has no specification of
+/// `char::from_u32`; this adapter states only that, for a value the range
+/// check accepts, it returns the character of that value.
+#[verifier::external_body]
+fn char_of(v: u32) -> (c: char)
+    requires
+        is_char_value(v as nat),
+    ensures
+        c as u32 == v,
+{
+    char::from_u32(v).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// The `}` of the `\u{h}` escape whose `\` is at byte `at` of `token`, and
+/// the character it stands for; `None` when it does not have that form or
+/// `h` names no Unicode character.
+///
+/// Proved (#2670): `Some` exactly for the escapes `first_bad` accepts, with
+/// the character whose value is `h` read as hex: the decoder and the check
+/// read one escape alike.
+pub(crate) fn unicode_escape(token: &[u8], at: usize) -> (r: Option<(usize, char)>)
+    ensures
+        r is Some <==> (at + 1 < token@.len() && digits_ok(token@, at as int) && is_char_value(
+            hex_value(token@.subrange(at + 3, brace(token@, at + 3)->Some_0)),
+        )),
+        r matches Some((close, c)) ==> brace(token@, at + 3) == Some(close as int) && c as u32
+            as nat == hex_value(token@.subrange(at + 3, close as int)),
+{
+    if at >= token.len() || token.len() - at < 2 {
+        return None;
+    }
+    match unicode_digits(token, at) {
+        Some((close, value)) => {
+            match value {
+                0..=0xD7FF | 0xE000..=0x0010_FFFF => Some((close, char_of(value))),
+                _ => None,
+            }
+        },
+        None => None,
     }
 }
 

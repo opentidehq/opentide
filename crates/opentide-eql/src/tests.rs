@@ -160,6 +160,40 @@ fn a_malformed_unicode_escape_has_no_value() {
     }
 }
 
+/// #2670: the escape kernels the check and the decoder share. A span ends past the whole
+/// escaped character, on a char boundary; a `\u{h}` decodes to the character `h` names.
+#[test]
+fn the_escape_kernels_read_whole_characters() {
+    for (t, end) in [
+        ("\"\\é\"", 4),
+        ("\"\\日\"", 5),
+        ("\"\\😀\"", 6),
+        ("\"\\x\"", 3),
+    ] {
+        assert_eq!(crate::builder::escaped_end(t, 1), end, "{t}");
+        assert!(t.is_char_boundary(end));
+    }
+    assert_eq!(crate::builder::escaped_end("\"x\"", 1), 3);
+    assert_eq!(crate::builder::escaped_end("\"x\"", 9), 3);
+    let token = br#""\u{1F600}x""#;
+    assert_eq!(
+        crate::builder::unicode_escape(token, 1),
+        Some((9, '\u{1F600}'))
+    );
+    for bad in [
+        &br#""\u{D800}""#[..],
+        br#""\u{110000}""#,
+        br#""\u{1}""#,
+        br#""\x""#,
+    ] {
+        assert_eq!(crate::builder::unicode_escape(bad, 1), None);
+    }
+    assert_eq!(
+        crate::regex::string_value(r#""a\u{E9}b\u{1F600}""#).as_deref(),
+        Some("aéb😀")
+    );
+}
+
 #[test]
 fn cidr_match_on_a_non_ip_ecs_field_is_a_hint() {
     let found = with_severity(r#"network where cidrMatch(host.name, "10.0.0.0/8")"#);
