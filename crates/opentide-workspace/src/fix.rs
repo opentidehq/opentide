@@ -448,9 +448,8 @@ impl Splicer {
     }
 }
 
-/// The text left of an edit that starts at `p` ... outside every kept edit,
-/// every byte of the original is in the text, in order: at its own place
-/// moved by the growth of the edits before it.
+/// Every byte of the original outside every kept edit is in the text: at
+/// its own place, moved by the growth of the edits that end at or before it.
 pub(crate) proof fn lemma_outside_bytes_kept(tracked s: &Splicer, p: int)
     requires
         0 <= p < s.original().len(),
