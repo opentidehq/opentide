@@ -306,8 +306,10 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "docs/usage/concepts/platforms.md",
     ),
     # The website sync guard (the `website` job): opentidehq/website's own
-    # `pnpm check:upstream` on this tree's docs/, which it publishes.
-    "website": ("docs/*",),
+    # `pnpm check:upstream` on this tree. The site publishes docs/ and lists
+    # every crate a release publishes from crates/*/Cargo.toml (a crate added,
+    # removed or set to `publish = false`).
+    "website": ("docs/*", "crates/*/Cargo.toml"),
 }
 
 #: The facade's features, which the tests build with (the facade crate's job
