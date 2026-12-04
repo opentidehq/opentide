@@ -14,9 +14,10 @@ use crate::{field, fields, version, with_prefix};
 use opentide_core::datasets::{self, DatasetKind};
 use opentide_core::{Diagnostic, Range, Severity, codes};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use vstd::prelude::*;
 
 /// What Elasticsearch can do with a field of a type, in a query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -479,6 +480,1766 @@ fn merge_steps() -> usize {
     MERGE_STEPS.get()
 }
 
+verus! {
+
+// The merge, proved (#2638): `merge_kept` gives the diagnostics `merge_pairwise` keeps, in its
+// order, read over `Item`s, what the merge looks at of a diagnostic.
+
+/// An error, in `Item::kind`.
+pub(crate) const ERROR: u8 = 0;
+
+/// A hint, in `Item::kind`.
+pub(crate) const HINT: u8 = 1;
+
+/// Any other severity, in `Item::kind`.
+pub(crate) const OTHER: u8 = 2;
+
+/// What the merge reads of a diagnostic.
+pub(crate) struct Item {
+    /// `ERROR`, `HINT` or `OTHER`.
+    pub(crate) kind: u8,
+    /// The same number for two diagnostics exactly when their code, range and message are equal.
+    pub(crate) id: usize,
+    /// Its range's start, by `key`.
+    pub(crate) start: u64,
+    /// Its range's end, by `key`.
+    pub(crate) end: u64,
+}
+
+/// A position as one number: the line in the high 32 bits, the character in the low ones.
+fn key(line: u32, character: u32) -> (k: u64)
+    ensures
+        k == line as int * 0x1_0000_0000 + character as int,
+{
+    proof {
+        assert(line as int * 0x1_0000_0000 <= 0xffff_ffff * 0x1_0000_0000) by (nonlinear_arith)
+            requires
+                line <= 0xffff_ffff,
+        ;
+    }
+    u64::from(line) * 0x1_0000_0000 + u64::from(character)
+}
+
+/// `key` orders positions as `(line, character)` does.
+proof fn lemma_key_order(a: (u32, u32), b: (u32, u32))
+    ensures
+        (a.0 as int * 0x1_0000_0000 + (a.1 as int) < b.0 as int * 0x1_0000_0000 + (b.1 as int))
+            == (a.0 < b.0 || a.0 == b.0 && a.1 < b.1),
+        (a.0 as int * 0x1_0000_0000 + (a.1 as int) == b.0 as int * 0x1_0000_0000 + (b.1 as int))
+            == (a == b),
+{
+    assert(a.0 < b.0 ==> a.0 as int * 0x1_0000_0000 + 0x1_0000_0000 <= b.0 as int * 0x1_0000_0000)
+        by (nonlinear_arith);
+    assert(b.0 < a.0 ==> b.0 as int * 0x1_0000_0000 + 0x1_0000_0000 <= a.0 as int * 0x1_0000_0000)
+        by (nonlinear_arith);
+}
+
+/// A diagnostic's range, `(start, end)`.
+pub(crate) open spec fn span(d: Item) -> (u64, u64) {
+    (d.start, d.end)
+}
+
+/// `overlaps`: the ranges share a position, or are the same range.
+pub(crate) open spec fn crosses(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.0 < b.1 && b.0 < a.1 || a == b
+}
+
+/// `a` comes before `b` by start, then end.
+pub(crate) open spec fn before(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.0 < b.0 || a.0 == b.0 && a.1 < b.1
+}
+
+/// Diagnostic `i` is an error overlapping `d`: `d`, an error, is not added.
+pub(crate) open spec fn blocks(all: Seq<Item>, i: int, d: Item) -> bool {
+    all[i].kind == ERROR && crosses(span(all[i]), span(d))
+}
+
+/// Diagnostic `i` is a hint overlapping `d`: it gives way to `d`, an error.
+pub(crate) open spec fn gives_way(all: Seq<Item>, i: int, d: Item) -> bool {
+    all[i].kind == HINT && crosses(span(all[i]), span(d))
+}
+
+/// The diagnostics an error `d` keeps: all but the hints it overlaps.
+pub(crate) open spec fn survives(all: Seq<Item>, d: Item) -> spec_fn(int) -> bool {
+    |i: int| !gives_way(all, i, d)
+}
+
+/// One of the diagnostics `s` has the identity `x` (code, range and message).
+pub(crate) open spec fn has_id(all: Seq<Item>, s: Seq<int>, x: usize) -> bool {
+    exists|t: int| 0 <= t < s.len() && #[trigger] all[s[t]].id == x
+}
+
+/// `merge_pairwise`'s loop body for diagnostic `j`, over the positions in `all` of the
+/// diagnostics found so far: an error overlapping a found error is dropped, else it removes
+/// the hints it overlaps; then it is added unless one with its code, range and message is there.
+pub(crate) open spec fn step(all: Seq<Item>, s: Seq<int>, j: int) -> Seq<int> {
+    let d = all[j];
+    if d.kind == ERROR && exists|t: int| 0 <= t < s.len() && #[trigger] blocks(all, s[t], d) {
+        s
+    } else {
+        let kept = if d.kind == ERROR {
+            s.filter(survives(all, d))
+        } else {
+            s
+        };
+        if has_id(all, kept, d.id) {
+            kept
+        } else {
+            kept.push(j)
+        }
+    }
+}
+
+/// `merge_pairwise`, as positions in `all`: the first `found` are the engine's diagnostics,
+/// the ones from `found` to `n` the ECS ones, merged in turn.
+pub(crate) open spec fn pairwise(all: Seq<Item>, found: int, n: int) -> Seq<int>
+    decreases n - found,
+{
+    if n <= found {
+        Seq::new(found as nat, |i: int| i)
+    } else {
+        step(all, pairwise(all, found, n - 1), n - 1)
+    }
+}
+
+/// The positions whose flag is set, in order.
+pub(crate) open spec fn kept(keep: Seq<bool>) -> Seq<int>
+    decreases keep.len(),
+{
+    if keep.len() == 0 {
+        Seq::empty()
+    } else {
+        let rest = kept(keep.drop_last());
+        if keep.last() {
+            rest.push(keep.len() - 1)
+        } else {
+            rest
+        }
+    }
+}
+
+/// How many diagnostics whose flag is set have the identity `x`.
+pub(crate) open spec fn count(keep: Seq<bool>, all: Seq<Item>, x: usize) -> nat
+    decreases keep.len(),
+{
+    if keep.len() == 0 {
+        0
+    } else {
+        count(keep.drop_last(), all, x) + if keep.last() && all[keep.len() - 1].id == x {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// Spans in order, by start then end.
+pub(crate) open spec fn ordered(spans: Seq<(u64, u64)>) -> bool {
+    forall|t: int, u: int| 0 <= t < u < spans.len() ==> !before(#[trigger] spans[u], #[trigger] spans[t])
+}
+
+/// The errors `merge` has added: in order by start then end, pairwise disjoint (none overlaps
+/// another), none inverted, and so with their ends rising: the last to start before a
+/// position is the one that reaches furthest.
+pub(crate) open spec fn rising(spans: Seq<(u64, u64)>) -> bool {
+    &&& forall|t: int| 0 <= t < spans.len() ==> (#[trigger] spans[t]).0 <= spans[t].1
+    &&& forall|t: int, u: int|
+        0 <= t < u < spans.len() ==> {
+            &&& before(#[trigger] spans[t], #[trigger] spans[u])
+            &&& !crosses(spans[t], spans[u])
+            &&& spans[t].1 <= spans[u].1
+        }
+}
+
+/// The positions `kept` reads are those whose flag is set, rising.
+proof fn lemma_kept(keep: Seq<bool>)
+    ensures
+        forall|t: int|
+            0 <= t < kept(keep).len() ==> 0 <= #[trigger] kept(keep)[t] < keep.len() && keep[kept(
+                keep,
+            )[t]],
+        forall|i: int| 0 <= i < keep.len() && keep[i] ==> exists|t: int|
+            0 <= t < kept(keep).len() && #[trigger] kept(keep)[t] == i,
+        forall|t: int, u: int|
+            0 <= t < u < kept(keep).len() ==> #[trigger] kept(keep)[t] < #[trigger] kept(keep)[u],
+    decreases keep.len(),
+{
+    if keep.len() > 0 {
+        let rest = keep.drop_last();
+        lemma_kept(rest);
+        assert forall|i: int| 0 <= i < keep.len() && keep[i] implies exists|t: int|
+            0 <= t < kept(keep).len() && #[trigger] kept(keep)[t] == i by {
+            if i < keep.len() - 1 {
+                assert(rest[i]);
+                let t = choose|t: int| 0 <= t < kept(rest).len() && #[trigger] kept(rest)[t] == i;
+                assert(kept(keep)[t] == i);
+            } else {
+                assert(kept(keep)[kept(keep).len() - 1] == i);
+            }
+        }
+    }
+}
+
+/// A flag added at the end adds its position when set.
+proof fn lemma_kept_push(keep: Seq<bool>, b: bool)
+    ensures
+        kept(keep.push(b)) == if b {
+            kept(keep).push(keep.len() as int)
+        } else {
+            kept(keep)
+        },
+{
+    assert(keep.push(b).drop_last() =~= keep);
+}
+
+/// Filtering the positions kept clears the flags of those filtered out.
+proof fn lemma_kept_filter(keep: Seq<bool>, pred: spec_fn(int) -> bool)
+    ensures
+        kept(keep).filter(pred) == kept(Seq::new(keep.len(), |i: int| keep[i] && pred(i))),
+    decreases keep.len(),
+{
+    reveal(Seq::filter);
+    let cleared = Seq::new(keep.len(), |i: int| keep[i] && pred(i));
+    if keep.len() == 0 {
+        assert(cleared =~= Seq::<bool>::empty());
+    } else {
+        let rest = keep.drop_last();
+        let x = keep.len() - 1;
+        lemma_kept_filter(rest, pred);
+        assert(cleared.drop_last() =~= Seq::new(rest.len(), |i: int| rest[i] && pred(i)));
+        assert(cleared.last() == (keep.last() && pred(x)));
+        let k = kept(rest);
+        if keep.last() {
+            assert(k.push(x).drop_last() =~= k);
+            assert(k.push(x).filter(pred) == if pred(x) {
+                k.filter(pred).push(x)
+            } else {
+                k.filter(pred)
+            });
+        }
+    }
+}
+
+/// A count is above zero exactly when a flagged diagnostic has the identity, and is at most
+/// the number of flags.
+proof fn lemma_count(keep: Seq<bool>, all: Seq<Item>, x: usize)
+    requires
+        keep.len() <= all.len(),
+    ensures
+        count(keep, all, x) <= keep.len(),
+        (count(keep, all, x) > 0) == exists|i: int|
+            0 <= i < keep.len() && keep[i] && #[trigger] all[i].id == x,
+    decreases keep.len(),
+{
+    if keep.len() > 0 {
+        let rest = keep.drop_last();
+        lemma_count(rest, all, x);
+        if count(rest, all, x) > 0 {
+            let i = choose|i: int| 0 <= i < rest.len() && rest[i] && #[trigger] all[i].id == x;
+            assert(keep[i]);
+        }
+        if exists|i: int| 0 <= i < keep.len() && keep[i] && #[trigger] all[i].id == x {
+            let i = choose|i: int| 0 <= i < keep.len() && keep[i] && #[trigger] all[i].id == x;
+            if i < rest.len() {
+                assert(rest[i]);
+            }
+        }
+    }
+}
+
+/// A flag added at the end counts once for its identity.
+proof fn lemma_count_push(keep: Seq<bool>, all: Seq<Item>, b: bool, x: usize)
+    ensures
+        count(keep.push(b), all, x) == count(keep, all, x) + if b && all[keep.len() as int].id
+            == x {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(keep.push(b).drop_last() =~= keep);
+}
+
+/// Clearing a set flag takes one from its identity's count.
+proof fn lemma_count_clear(keep: Seq<bool>, all: Seq<Item>, h: int, x: usize)
+    requires
+        0 <= h < keep.len(),
+        keep[h],
+    ensures
+        count(keep.update(h, false), all, x) + if all[h].id == x {
+            1nat
+        } else {
+            0nat
+        } == count(keep, all, x),
+    decreases keep.len(),
+{
+    let cleared = keep.update(h, false);
+    if h < keep.len() - 1 {
+        assert(cleared.drop_last() =~= keep.drop_last().update(h, false));
+        lemma_count_clear(keep.drop_last(), all, h, x);
+    } else {
+        assert(cleared.drop_last() =~= keep.drop_last());
+    }
+}
+
+/// How many of `spans`, ordered by start, start before `end`.
+fn starting_before(spans: &[(u64, u64)], end: u64) -> (p: usize)
+    requires
+        ordered(spans@),
+    ensures
+        p <= spans.len(),
+        forall|t: int| 0 <= t < p ==> (#[trigger] spans@[t]).0 < end,
+        forall|t: int| p <= t < spans.len() ==> (#[trigger] spans@[t]).0 >= end,
+{
+    let mut lo = 0;
+    let mut hi = spans.len();
+    while lo < hi
+        invariant
+            lo <= hi <= spans.len(),
+            ordered(spans@),
+            forall|t: int| 0 <= t < lo ==> (#[trigger] spans@[t]).0 < end,
+            forall|t: int| hi <= t < spans.len() ==> (#[trigger] spans@[t]).0 >= end,
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if spans[mid].0 < end {
+            proof {
+                assert forall|t: int| 0 <= t <= mid implies (#[trigger] spans@[t]).0 < end by {
+                    if t < mid {
+                        assert(!before(spans@[mid as int], spans@[t]));
+                    }
+                }
+            }
+            lo = mid + 1;
+        } else {
+            proof {
+                assert forall|t: int| mid <= t < spans.len() implies (#[trigger] spans@[t]).0
+                    >= end by {
+                    if t > mid {
+                        assert(!before(spans@[t], spans@[mid as int]));
+                    }
+                }
+            }
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// The first of `spans`, in order, that does not come before `(start, end)`.
+fn lower(spans: &[(u64, u64)], start: u64, end: u64) -> (q: usize)
+    requires
+        ordered(spans@),
+    ensures
+        q <= spans.len(),
+        forall|t: int| 0 <= t < q ==> before(#[trigger] spans@[t], (start, end)),
+        forall|t: int| q <= t < spans.len() ==> !before(#[trigger] spans@[t], (start, end)),
+{
+    let mut lo = 0;
+    let mut hi = spans.len();
+    while lo < hi
+        invariant
+            lo <= hi <= spans.len(),
+            ordered(spans@),
+            forall|t: int| 0 <= t < lo ==> before(#[trigger] spans@[t], (start, end)),
+            forall|t: int| hi <= t < spans.len() ==> !before(#[trigger] spans@[t], (start, end)),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        let (s, e) = spans[mid];
+        if s < start || s == start && e < end {
+            proof {
+                assert forall|t: int| 0 <= t <= mid implies before(
+                    #[trigger] spans@[t],
+                    (start, end),
+                ) by {
+                    if t < mid {
+                        assert(!before(spans@[mid as int], spans@[t]));
+                    }
+                }
+            }
+            lo = mid + 1;
+        } else {
+            proof {
+                assert forall|t: int| mid <= t < spans.len() implies !before(
+                    #[trigger] spans@[t],
+                    (start, end),
+                ) by {
+                    if t > mid {
+                        assert(!before(spans@[t], spans@[mid as int]));
+                    }
+                }
+            }
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// Whether `(start, end)` is one of `spans`.
+fn holds(spans: &[(u64, u64)], start: u64, end: u64) -> (r: bool)
+    requires
+        ordered(spans@),
+    ensures
+        r == exists|t: int| 0 <= t < spans.len() && #[trigger] spans@[t] == (start, end),
+{
+    let q = lower(spans, start, end);
+    if q < spans.len() && spans[q].0 == start && spans[q].1 == end {
+        return true;
+    }
+    proof {
+        assert forall|t: int| 0 <= t < spans.len() implies #[trigger] spans@[t] != (start, end) by {
+            if t >= q && t > q {
+                assert(!before(spans@[t], spans@[q as int]));
+            }
+        }
+    }
+    false
+}
+
+/// Whether one of the engine's errors, ordered with `reach` the largest end up to each,
+/// overlaps `(start, end)`.
+fn crosses_engine(engine: &[(u64, u64)], reach: &[u64], start: u64, end: u64) -> (r: bool)
+    requires
+        ordered(engine@),
+        reaches(engine@, reach@),
+    ensures
+        r == exists|t: int| 0 <= t < engine.len() && crosses(#[trigger] engine@[t], (start, end)),
+{
+    let p = starting_before(engine, end);
+    if p > 0 {
+        proof {
+            lemma_reach(engine@, reach@, p - 1);
+        };
+    }
+    if p > 0 && reach[p - 1] > start {
+        let ghost u = choose|u: int| 0 <= u <= p - 1 && (#[trigger] engine@[u]).1 == reach@[p - 1];
+        assert(crosses(engine@[u], (start, end)));
+        return true;
+    }
+    if holds(engine, start, end) {
+        let ghost u = choose|u: int| 0 <= u < engine.len() && #[trigger] engine@[u] == (start, end);
+        assert(crosses(engine@[u], (start, end)));
+        return true;
+    }
+    proof {
+        assert forall|t: int| 0 <= t < engine.len() implies !crosses(
+            #[trigger] engine@[t],
+            (start, end),
+        ) by {
+            if t < p {
+                assert(engine@[t].1 <= reach@[p - 1]);
+            }
+        }
+    }
+    false
+}
+
+/// Whether one of the errors added overlaps `(start, end)`: the last to start before `end`
+/// reaches furthest, as their ends rise.
+fn crosses_added(added: &[(u64, u64)], start: u64, end: u64) -> (r: bool)
+    requires
+        rising(added@),
+    ensures
+        r == exists|t: int| 0 <= t < added.len() && crosses(#[trigger] added@[t], (start, end)),
+{
+    proof {
+        assert forall|t: int, u: int| 0 <= t < u < added.len() implies !before(
+            #[trigger] added@[u],
+            #[trigger] added@[t],
+        ) by {
+            assert(before(added@[t], added@[u]));
+        }
+    }
+    let p = starting_before(added, end);
+    if p > 0 && added[p - 1].1 > start {
+        assert(crosses(added@[p - 1], (start, end)));
+        return true;
+    }
+    if holds(added, start, end) {
+        let ghost u = choose|u: int| 0 <= u < added.len() && #[trigger] added@[u] == (start, end);
+        assert(crosses(added@[u], (start, end)));
+        return true;
+    }
+    proof {
+        assert forall|t: int| 0 <= t < added.len() implies !crosses(
+            #[trigger] added@[t],
+            (start, end),
+        ) by {
+            if t < p - 1 {
+                assert(added@[t].1 <= added@[p - 1].1);
+            }
+        }
+    }
+    false
+}
+
+/// Every identity is below the number of diagnostics.
+pub(crate) open spec fn ids_below(all: Seq<Item>) -> bool {
+    forall|k: int| 0 <= k < all.len() ==> (#[trigger] all[k]).id < all.len()
+}
+
+/// No ECS error (the diagnostics from `found` on) is inverted, its end before its start.
+pub(crate) open spec fn upright(all: Seq<Item>, found: int) -> bool {
+    forall|k: int|
+        found <= k < all.len() && (#[trigger] all[k]).kind == ERROR ==> all[k].start <= all[k].end
+}
+
+/// `engine` holds the ranges of the engine's errors (among the first `found` diagnostics),
+/// ordered, and `reach` the largest end up to each.
+pub(crate) open spec fn indexes(
+    engine: Seq<(u64, u64)>,
+    reach: Seq<u64>,
+    all: Seq<Item>,
+    found: int,
+) -> bool {
+    &&& found <= all.len()
+    &&& ordered(engine)
+    &&& reaches(engine, reach)
+    &&& forall|u: int| 0 <= u < engine.len() ==> #[trigger] engine_error(engine, all, found, u)
+    &&& forall|k: int|
+        0 <= k < found && (#[trigger] all[k]).kind == ERROR ==> exists|u: int|
+            0 <= u < engine.len() && #[trigger] engine[u] == span(all[k])
+}
+
+/// Range `u` of `engine` is that of one of the engine's errors.
+pub(crate) open spec fn engine_error(engine: Seq<(u64, u64)>, all: Seq<Item>, found: int, u: int) -> bool {
+    exists|k: int| 0 <= k < found && all[k].kind == ERROR && #[trigger] all[k].start == engine[u].0
+        && all[k].end == engine[u].1
+}
+
+/// Range `a` of `added` is that of an ECS error kept.
+pub(crate) open spec fn ecs_error(
+    added: Seq<(u64, u64)>,
+    keep: Seq<bool>,
+    all: Seq<Item>,
+    found: int,
+    a: int,
+) -> bool {
+    exists|k: int|
+        found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
+            == added[a].0 && all[k].end == added[a].1
+}
+
+/// `added` holds the ranges of the ECS errors kept.
+pub(crate) open spec fn adds(
+    added: Seq<(u64, u64)>,
+    keep: Seq<bool>,
+    all: Seq<Item>,
+    found: int,
+) -> bool {
+    &&& forall|k: int|
+        found <= k < keep.len() && keep[k] && (#[trigger] all[k]).kind == ERROR ==> exists|a: int|
+            0 <= a < added.len() && #[trigger] added[a] == span(all[k])
+    &&& forall|a: int| 0 <= a < added.len() ==> #[trigger] ecs_error(added, keep, all, found, a)
+}
+
+/// `hints` holds the positions of the hints kept, rising.
+pub(crate) open spec fn hints_kept(hints: Seq<usize>, keep: Seq<bool>, all: Seq<Item>) -> bool {
+    &&& forall|a: int|
+        0 <= a < hints.len() ==> hints[a] < keep.len() && keep[#[trigger] hints[a] as int]
+            && all[hints[a] as int].kind == HINT
+    &&& forall|a: int, b: int| 0 <= a < b < hints.len() ==> #[trigger] hints[a] < #[trigger] hints[b]
+    &&& forall|k: int|
+        0 <= k < keep.len() && keep[k] && (#[trigger] all[k]).kind == HINT ==> exists|a: int|
+            0 <= a < hints.len() && #[trigger] hints[a] == k
+}
+
+/// `counts` holds how many diagnostics kept have each identity.
+pub(crate) open spec fn counts_kept(counts: Seq<usize>, keep: Seq<bool>, all: Seq<Item>) -> bool {
+    &&& counts.len() == all.len()
+    &&& forall|x: int| 0 <= x < counts.len() ==> #[trigger] counts[x] == count(keep, all, x as usize)
+}
+
+/// A diagnostic kept has identity `x` exactly when its count is above zero.
+proof fn lemma_has_id(keep: Seq<bool>, all: Seq<Item>, x: usize)
+    requires
+        keep.len() <= all.len(),
+    ensures
+        has_id(all, kept(keep), x) == (count(keep, all, x) > 0),
+{
+    lemma_kept(keep);
+    lemma_count(keep, all, x);
+    let s = kept(keep);
+    if has_id(all, s, x) {
+        let t = choose|t: int| 0 <= t < s.len() && #[trigger] all[s[t]].id == x;
+        assert(keep[s[t]]);
+    }
+    if count(keep, all, x) > 0 {
+        let k = choose|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] all[k].id == x;
+        let t = choose|t: int| 0 <= t < s.len() && #[trigger] s[t] == k;
+        assert(all[s[t]].id == x);
+    }
+}
+
+/// An error kept overlaps `d` exactly when a flagged error does.
+proof fn lemma_blocked_kept(all: Seq<Item>, keep: Seq<bool>, d: Item)
+    requires
+        keep.len() <= all.len(),
+    ensures
+        (exists|t: int| 0 <= t < kept(keep).len() && #[trigger] blocks(all, kept(keep)[t], d)) == (
+        exists|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d)),
+{
+    lemma_kept(keep);
+    let s = kept(keep);
+    if exists|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d);
+        let t = choose|t: int| 0 <= t < s.len() && #[trigger] s[t] == k;
+        assert(blocks(all, s[t], d));
+    }
+}
+
+/// One of the engine's errors overlaps `d` exactly when one of their ranges does.
+proof fn lemma_blocked_engine(
+    all: Seq<Item>,
+    found: int,
+    engine: Seq<(u64, u64)>,
+    d: Item,
+)
+    requires
+        found <= all.len(),
+        forall|u: int| 0 <= u < engine.len() ==> #[trigger] engine_error(engine, all, found, u),
+        forall|k: int|
+            0 <= k < found && (#[trigger] all[k]).kind == ERROR ==> exists|u: int|
+                0 <= u < engine.len() && #[trigger] engine[u] == span(all[k]),
+    ensures
+        (exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) == (
+        exists|k: int| 0 <= k < found && #[trigger] blocks(all, k, d)),
+{
+    if exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d)) {
+        let u = choose|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d));
+        assert(engine_error(engine, all, found, u));
+        let k = choose|k: int|
+            0 <= k < found && all[k].kind == ERROR && #[trigger] all[k].start == engine[u].0
+                && all[k].end == engine[u].1;
+        assert(blocks(all, k, d));
+    }
+    if exists|k: int| 0 <= k < found && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| 0 <= k < found && #[trigger] blocks(all, k, d);
+        let u = choose|u: int| 0 <= u < engine.len() && #[trigger] engine[u] == span(all[k]);
+        assert(crosses(engine[u], span(d)));
+    }
+}
+
+/// One of the ECS errors kept overlaps `d` exactly when one of the ranges added does.
+proof fn lemma_blocked_added(
+    all: Seq<Item>,
+    found: int,
+    keep: Seq<bool>,
+    added: Seq<(u64, u64)>,
+    d: Item,
+)
+    requires
+        keep.len() <= all.len(),
+        adds(added, keep, all, found),
+    ensures
+        (exists|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d))) == (
+        exists|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d)),
+{
+    if exists|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d)) {
+        let a = choose|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d));
+        assert(ecs_error(added, keep, all, found, a));
+        let k = choose|k: int|
+            found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
+                == added[a].0 && all[k].end == added[a].1;
+        assert(blocks(all, k, d));
+    }
+    if exists|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d);
+        let a = choose|a: int| 0 <= a < added.len() && #[trigger] added[a] == span(all[k]);
+        assert(crosses(added[a], span(d)));
+    }
+}
+
+/// An error is dropped exactly when a kept error overlaps it: an engine error (all are kept)
+/// or an ECS error added.
+proof fn lemma_blocked(
+    all: Seq<Item>,
+    found: int,
+    keep: Seq<bool>,
+    engine: Seq<(u64, u64)>,
+    reach: Seq<u64>,
+    added: Seq<(u64, u64)>,
+    d: Item,
+)
+    requires
+        0 <= found <= keep.len() <= all.len(),
+        forall|k: int| 0 <= k < found && (#[trigger] all[k]).kind == ERROR ==> keep[k],
+        indexes(engine, reach, all, found),
+        adds(added, keep, all, found),
+    ensures
+        (exists|t: int| 0 <= t < kept(keep).len() && #[trigger] blocks(all, kept(keep)[t], d)) == (
+        (exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) || (exists|
+            a: int,
+        | 0 <= a < added.len() && crosses(#[trigger] added[a], span(d)))),
+{
+    lemma_blocked_kept(all, keep, d);
+    lemma_blocked_engine(all, found, engine, d);
+    lemma_blocked_added(all, found, keep, added, d);
+    if exists|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| 0 <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d);
+        if k < found {
+            assert(exists|k2: int| 0 <= k2 < found && #[trigger] blocks(all, k2, d));
+        } else {
+            assert(exists|k2: int| found <= k2 < keep.len() && keep[k2] && #[trigger] blocks(all, k2, d));
+        }
+    }
+    if exists|k: int| 0 <= k < found && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| 0 <= k < found && #[trigger] blocks(all, k, d);
+        assert(keep[k]);
+        assert(exists|k2: int| 0 <= k2 < keep.len() && keep[k2] && #[trigger] blocks(all, k2, d));
+    }
+    if exists|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d) {
+        let k = choose|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d);
+        assert(exists|k2: int| 0 <= k2 < keep.len() && keep[k2] && #[trigger] blocks(all, k2, d));
+    }
+}
+
+/// Whether the merge can index `items`: `found` of them at most, every identity below their
+/// number, no ECS error inverted.
+fn admits(items: &[Item], found: usize) -> (ok: bool)
+    ensures
+        ok ==> found <= items.len() && ids_below(items@) && upright(items@, found as int),
+{
+    let n = items.len();
+    if found > n {
+        return false;
+    }
+    let mut i = 0;
+    while i < n
+        invariant
+            found <= n == items.len(),
+            i <= n,
+            forall|k: int| 0 <= k < i ==> (#[trigger] items@[k]).id < n,
+            forall|k: int|
+                found <= k < i && (#[trigger] items@[k]).kind == ERROR ==> items@[k].start
+                    <= items@[k].end,
+        decreases n - i,
+    {
+        if items[i].id >= n || i >= found && items[i].kind == ERROR && items[i].start
+            > items[i].end {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `reach` holds the largest end of `spans` up to each.
+pub(crate) open spec fn reaches(spans: Seq<(u64, u64)>, reach: Seq<u64>) -> bool {
+    &&& reach.len() == spans.len()
+    &&& forall|w: int|
+        0 <= w < reach.len() ==> #[trigger] reach[w] == if w > 0 && reach[w - 1] > spans[w].1 {
+            reach[w - 1]
+        } else {
+            spans[w].1
+        }
+}
+
+/// The largest end up to `w` is at least each end up to it, and one of them.
+proof fn lemma_reach(spans: Seq<(u64, u64)>, reach: Seq<u64>, w: int)
+    requires
+        reaches(spans, reach),
+        0 <= w < spans.len(),
+    ensures
+        forall|u: int| 0 <= u <= w ==> (#[trigger] spans[u]).1 <= reach[w],
+        exists|u: int| 0 <= u <= w && (#[trigger] spans[u]).1 == reach[w],
+    decreases w,
+{
+    if w > 0 {
+        lemma_reach(spans, reach, w - 1);
+        if reach[w - 1] > spans[w].1 {
+            let u = choose|u: int| 0 <= u <= w - 1 && (#[trigger] spans[u]).1 == reach[w - 1];
+            assert(spans[u].1 == reach[w]);
+        } else {
+            assert(spans[w].1 == reach[w]);
+        }
+    } else {
+        assert(spans[0].1 == reach[0]);
+    }
+}
+
+/// The largest end of `spans` up to each.
+fn reach_of(spans: &[(u64, u64)]) -> (reach: Vec<u64>)
+    ensures
+        reaches(spans@, reach@),
+{
+    let mut reach: Vec<u64> = Vec::with_capacity(spans.len());
+    let mut t = 0;
+    while t < spans.len()
+        invariant
+            t <= spans.len(),
+            reach.len() == t,
+            forall|w: int|
+                0 <= w < t ==> #[trigger] reach@[w] == if w > 0 && reach@[w - 1] > spans@[w].1 {
+                    reach@[w - 1]
+                } else {
+                    spans@[w].1
+                },
+        decreases spans.len() - t,
+    {
+        let e = spans[t].1;
+        let max = if t > 0 && reach[t - 1] > e {
+            reach[t - 1]
+        } else {
+            e
+        };
+        reach.push(max);
+        t += 1;
+    }
+    reach
+}
+
+/// The ranges of the engine's errors in `order`, which this checks: ordered, each an error
+/// among the first `found` diagnostics, every such error in it.
+fn spans_in_order(items: &[Item], found: usize, order: &[usize]) -> (r: Option<
+    Vec<(u64, u64)>,
+>)
+    requires
+        found <= items.len(),
+    ensures
+        r is Some ==> {
+            let engine = r->Some_0@;
+            &&& engine.len() == order.len()
+            &&& ordered(engine)
+            &&& forall|u: int|
+                0 <= u < engine.len() ==> #[trigger] order@[u] < found && items@[order@[u] as int].kind
+                    == ERROR
+            &&& forall|u: int|
+                0 <= u < engine.len() ==> #[trigger] engine[u] == span(items@[order@[u] as int])
+            &&& forall|k: int|
+                0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> exists|u: int|
+                    0 <= u < order.len() && #[trigger] order@[u] == k
+        },
+{
+    let mut seen: Vec<bool> = if order.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; found]
+    };
+    let mut engine: Vec<(u64, u64)> = Vec::with_capacity(order.len());
+    let mut t = 0;
+    proof {
+        assert forall|k: int| 0 <= k < seen.len() implies !seen@[k] by {
+        }
+    }
+    while t < order.len()
+        invariant
+            found <= items.len(),
+            t <= order.len(),
+            order.len() > 0 ==> seen.len() == found,
+            order.len() == 0 ==> seen.len() == 0,
+            engine.len() == t,
+            ordered(engine@),
+            forall|u: int|
+                0 <= u < t ==> #[trigger] order@[u] < found && items@[order@[u] as int].kind == ERROR,
+            forall|u: int| 0 <= u < t ==> #[trigger] engine@[u] == span(items@[order@[u] as int]),
+            forall|k: int|
+                0 <= k < seen.len() && #[trigger] seen@[k] ==> exists|u: int|
+                    0 <= u < t && #[trigger] order@[u] == k,
+        decreases order.len() - t,
+    {
+        let k = order[t];
+        if k >= found || items[k].kind != ERROR {
+            return None;
+        }
+        let (s, e) = (items[k].start, items[k].end);
+        if t > 0 && (s < engine[t - 1].0 || s == engine[t - 1].0 && e < engine[t - 1].1) {
+            return None;
+        }
+        let ghost seen0 = seen@;
+        seen.set(k, true);
+        proof {
+            assert forall|k2: int| 0 <= k2 < seen.len() && #[trigger] seen@[k2] implies exists|
+                u: int,
+            | 0 <= u < t + 1 && #[trigger] order@[u] == k2 by {
+                if k2 == k {
+                    assert(order@[t as int] == k2);
+                } else {
+                    assert(seen0[k2]);
+                }
+            }
+        }
+        let ghost engine0 = engine@;
+        engine.push((s, e));
+        proof {
+            assert forall|u: int, w: int| 0 <= u < w < engine.len() implies !before(
+                #[trigger] engine@[w],
+                #[trigger] engine@[u],
+            ) by {
+                if w == t && u < t - 1 {
+                    assert(!before(engine0[t - 1], engine0[u]));
+                }
+                if w < t {
+                    assert(!before(engine0[w], engine0[u]));
+                }
+            }
+        }
+        t += 1;
+    }
+    let mut i = 0;
+    while i < found
+        invariant
+            found <= items.len(),
+            i <= found,
+            order.len() > 0 ==> seen.len() == found,
+            forall|k: int|
+                0 <= k < i && (#[trigger] items@[k]).kind == ERROR ==> exists|u: int|
+                    0 <= u < order.len() && #[trigger] order@[u] == k,
+            forall|k: int|
+                0 <= k < seen.len() && #[trigger] seen@[k] ==> exists|u: int|
+                    0 <= u < order.len() && #[trigger] order@[u] == k,
+        decreases found - i,
+    {
+        if items[i].kind == ERROR && (order.is_empty() || !seen[i]) {
+            return None;
+        }
+        proof {
+            if items@[i as int].kind == ERROR {
+                assert(seen@[i as int]);
+            }
+        }
+        i += 1;
+    }
+    Some(engine)
+}
+
+/// The engine's errors' ranges, ordered, and the largest end up to each.
+type EngineIndex = (Vec<(u64, u64)>, Vec<u64>);
+
+/// The ranges of the engine's errors, in `order` (checked), each with the largest end up to it.
+fn index_engine(items: &[Item], found: usize, order: &[usize]) -> (r: Option<EngineIndex>)
+    requires
+        found <= items.len(),
+    ensures
+        r is Some ==> indexes(r->Some_0.0@, r->Some_0.1@, items@, found as int),
+{
+    let engine = spans_in_order(items, found, order)?;
+    let reach = reach_of(&engine);
+    proof {
+        assert forall|u: int| 0 <= u < engine.len() implies #[trigger] engine_error(
+            engine@,
+            items@,
+            found as int,
+            u,
+        ) by {
+            let k = order@[u] as int;
+            assert(0 <= k < found && items@[k].kind == ERROR);
+            assert(engine@[u] == span(items@[k]));
+        }
+        assert forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR implies exists|
+            u: int,
+        | 0 <= u < engine.len() && #[trigger] engine@[u] == span(items@[k]) by {
+            let u = choose|u: int| 0 <= u < order.len() && #[trigger] order@[u] == k;
+            assert(engine@[u] == span(items@[k]));
+        }
+        assert(indexes(engine@, reach@, items@, found as int));
+    }
+    Some((engine, reach))
+}
+
+/// The engine's diagnostics, all kept: their flags, each identity's count, the hints.
+fn keep_engine(items: &[Item], found: usize) -> (r: (Vec<bool>, Vec<usize>, Vec<usize>))
+    requires
+        found <= items.len(),
+        ids_below(items@),
+    ensures
+        r.0@ == Seq::new(found as nat, |k: int| true),
+        kept(r.0@) == Seq::new(found as nat, |k: int| k),
+        counts_kept(r.1@, r.0@, items@),
+        hints_kept(r.2@, r.0@, items@),
+{
+    let n = items.len();
+    let mut keep: Vec<bool> = Vec::with_capacity(n);
+    let mut counts: Vec<usize> = vec![0; n];
+    let mut hints: Vec<usize> = Vec::new();
+    proof {
+        assert forall|x: int| 0 <= x < n implies #[trigger] counts@[x] == count(
+            keep@,
+            items@,
+            x as usize,
+        ) by {
+        }
+    }
+    let mut i = 0;
+    while i < found
+        invariant
+            found <= n == items.len(),
+            i <= found,
+            ids_below(items@),
+            keep@ == Seq::new(i as nat, |k: int| true),
+            kept(keep@) == Seq::new(i as nat, |k: int| k),
+            counts_kept(counts@, keep@, items@),
+            hints_kept(hints@, keep@, items@),
+            forall|a: int| 0 <= a < hints.len() ==> #[trigger] hints@[a] < i,
+        decreases found - i,
+    {
+        let x = items[i].id;
+        proof {
+            lemma_count(keep@, items@, x);
+            lemma_kept_push(keep@, true);
+            assert forall|y: int| 0 <= y < n implies count(keep@.push(true), items@, y as usize)
+                == #[trigger] counts@[y] + if y == x {
+                1nat
+            } else {
+                0nat
+            } by {
+                lemma_count_push(keep@, items@, true, y as usize);
+            }
+        }
+        let ghost keep0 = keep@;
+        keep.push(true);
+        counts.set(x, counts[x] + 1);
+        let ghost hints0 = hints@;
+        if items[i].kind == HINT {
+            hints.push(i);
+        }
+        proof {
+            assert(keep@ =~= Seq::new((i + 1) as nat, |k: int| true));
+            assert(kept(keep@) =~= Seq::new((i + 1) as nat, |k: int| k));
+            assert forall|k: int|
+                0 <= k < keep.len() && keep@[k] && (#[trigger] items@[k]).kind == HINT implies exists|
+                a: int,
+            | 0 <= a < hints.len() && #[trigger] hints@[a] == k by {
+                if k == i {
+                    assert(hints@[hints.len() - 1] == k);
+                } else {
+                    assert(keep0[k]);
+                    let a = choose|a: int| 0 <= a < hints0.len() && #[trigger] hints0[a] == k;
+                    assert(hints@[a] == k);
+                }
+            }
+        }
+        i += 1;
+    }
+    (keep, counts, hints)
+}
+
+/// The position below which `give_way` has looked at the hints: the `r`th hint's, or `j`.
+pub(crate) open spec fn limit(hints: Seq<usize>, r: int, j: int) -> int {
+    if r < hints.len() {
+        hints[r] as int
+    } else {
+        j
+    }
+}
+
+/// The hints kept that overlap ECS error `j` give way to it: their flags are cleared, and
+/// the hint comparisons made returned.
+#[expect(clippy::too_many_lines, reason = "the loop's invariants and their proof")]
+fn give_way(
+    items: &[Item],
+    j: usize,
+    keep: &mut Vec<bool>,
+    counts: &mut Vec<usize>,
+    hints: &mut Vec<usize>,
+) -> (steps: usize)
+    requires
+        j == old(keep).len() < items.len(),
+        ids_below(items@),
+        counts_kept(old(counts)@, old(keep)@, items@),
+        hints_kept(old(hints)@, old(keep)@, items@),
+    ensures
+        final(keep)@ == Seq::new(j as nat, |k: int| old(keep)@[k] && survives(items@, items@[j as int])(k)),
+        counts_kept(final(counts)@, final(keep)@, items@),
+        hints_kept(final(hints)@, final(keep)@, items@),
+{
+    let ghost keep0 = keep@;
+    let ghost old_hints = hints@;
+    let ghost d = items@[j as int];
+    let (start, end) = (items[j].start, items[j].end);
+    let len = hints.len();
+    let mut steps = 0usize;
+    let mut read = 0;
+    let mut write = 0;
+    while read < len
+        invariant
+            write <= read <= len == hints.len() == old_hints.len(),
+            keep.len() == j == keep0.len(),
+            j < items.len(),
+            d == items@[j as int],
+            span(d) == (start, end),
+            ids_below(items@),
+            counts_kept(counts@, keep@, items@),
+            hints_kept(old_hints, keep0, items@),
+            forall|a: int| read <= a < len ==> #[trigger] hints@[a] == old_hints[a],
+            forall|a: int|
+                0 <= a < write ==> #[trigger] hints@[a] < limit(old_hints, read as int, j as int)
+                    && keep0[hints@[a] as int] && items@[hints@[a] as int].kind == HINT
+                    && !gives_way(items@, hints@[a] as int, d),
+            forall|a: int, b: int| 0 <= a < b < write ==> #[trigger] hints@[a] < #[trigger] hints@[b],
+            forall|k: int|
+                0 <= k < limit(old_hints, read as int, j as int) && keep0[k] && (#[trigger] items@[k]).kind
+                    == HINT && !gives_way(items@, k, d) ==> exists|a: int|
+                    0 <= a < write && #[trigger] hints@[a] == k,
+            forall|k: int|
+                0 <= k < j ==> #[trigger] keep@[k] == (keep0[k] && !(gives_way(items@, k, d) && k
+                    < limit(old_hints, read as int, j as int))),
+        decreases len - read,
+    {
+        let ghost hints_r = hints@;
+        let ghost keep_r = keep@;
+        let ghost write_r = write;
+        let h = hints[read];
+        proof {
+            assert(old_hints[read as int] == h);
+            assert(h < j && keep0[h as int] && items@[h as int].kind == HINT);
+            assert(limit(old_hints, read as int, j as int) == h);
+            assert(h < limit(old_hints, read + 1, j as int)) by {
+                if read + 1 < len {
+                    assert(old_hints[read as int] < old_hints[read + 1]);
+                }
+            }
+        }
+        if steps < usize::MAX {
+            steps += 1;
+        }
+        let (hs, he) = (items[h].start, items[h].end);
+        if hs < end && start < he || hs == start && he == end {
+            let x = items[h].id;
+            proof {
+                assert(keep@[h as int]);
+                assert forall|y: int| 0 <= y < items.len() implies count(
+                    keep@.update(h as int, false),
+                    items@,
+                    y as usize,
+                ) + if y == x {
+                    1nat
+                } else {
+                    0nat
+                } == #[trigger] counts@[y] by {
+                    lemma_count_clear(keep@, items@, h as int, y as usize);
+                }
+                lemma_count(keep@, items@, x);
+                assert(items@[h as int].id == x);
+                assert(count(keep@, items@, x) > 0);
+            }
+            keep.set(h, false);
+            counts.set(x, counts[x] - 1);
+        } else {
+            hints.set(write, h);
+            write += 1;
+        }
+        proof {
+            // No hint kept lies strictly between this one and the next.
+            assert forall|k: int|
+                h < k < limit(old_hints, read + 1, j as int) && keep0[k] implies (#[trigger] items@[k]).kind
+                != HINT by {
+                if items@[k].kind == HINT {
+                    let a = choose|a: int| 0 <= a < len && #[trigger] old_hints[a] == k;
+                    if a <= read {
+                        assert(old_hints[a] <= old_hints[read as int]) by {
+                            if a < read {
+                                assert(old_hints[a] < old_hints[read as int]);
+                            }
+                        }
+                    } else if a > read + 1 {
+                        assert(old_hints[read + 1] < old_hints[a]);
+                    }
+                }
+            }
+            assert forall|k: int| 0 <= k < j implies #[trigger] keep@[k] == (keep0[k] && !(
+            gives_way(items@, k, d) && k < limit(old_hints, read + 1, j as int))) by {
+                if k != h {
+                    assert(keep@[k] == keep_r[k]);
+                }
+            }
+            assert forall|a: int| 0 <= a < write implies #[trigger] hints@[a] < limit(
+                old_hints,
+                read + 1,
+                j as int,
+            ) && keep0[hints@[a] as int] && items@[hints@[a] as int].kind == HINT && !gives_way(
+                items@,
+                hints@[a] as int,
+                d,
+            ) by {
+                if a < write - 1 || hints@.len() == hints_r.len() && write == 0 {
+                } else {
+                }
+            }
+            assert forall|k: int|
+                0 <= k < limit(old_hints, read + 1, j as int) && keep0[k] && (#[trigger] items@[k]).kind
+                    == HINT && !gives_way(items@, k, d) implies exists|a: int|
+                0 <= a < write && #[trigger] hints@[a] == k by {
+                if k < h {
+                    let a = choose|a: int| 0 <= a < write_r && #[trigger] hints_r[a] == k;
+                    assert(hints@[a] == k);
+                } else {
+                    assert(k == h);
+                    assert(hints@[write - 1] == k);
+                }
+            }
+        }
+        read += 1;
+    }
+    let ghost hints_w = hints@;
+    hints.truncate(write);
+    proof {
+        assert(keep@ =~= Seq::new(j as nat, |k: int| keep0[k] && survives(items@, d)(k)));
+        assert forall|k: int|
+            0 <= k < keep.len() && keep@[k] && (#[trigger] items@[k]).kind == HINT implies exists|
+            a: int,
+        | 0 <= a < hints.len() && #[trigger] hints@[a] == k by {
+            let a = choose|a: int| 0 <= a < write && #[trigger] hints_w[a] == k;
+            assert(hints@[a] == k);
+        }
+    }
+    steps
+}
+
+/// Inserting a range that overlaps none of `spans`, in its place, keeps them rising.
+proof fn lemma_rising_insert(spans: Seq<(u64, u64)>, q: int, x: (u64, u64))
+    requires
+        rising(spans),
+        0 <= q <= spans.len(),
+        x.0 <= x.1,
+        forall|t: int| 0 <= t < q ==> before(#[trigger] spans[t], x),
+        forall|t: int| q <= t < spans.len() ==> !before(#[trigger] spans[t], x),
+        forall|a: int| 0 <= a < spans.len() ==> !crosses(#[trigger] spans[a], x),
+    ensures
+        rising(spans.insert(q, x)),
+{
+    spans.insert_ensures(q, x);
+    let new = spans.insert(q, x);
+    assert forall|t: int| 0 <= t < new.len() implies (#[trigger] new[t]).0 <= new[t].1 by {
+        if t > q {
+            assert(new[t] == spans[t - 1]);
+        }
+    }
+    assert forall|t: int, u: int| 0 <= t < u < new.len() implies {
+        &&& before(#[trigger] new[t], #[trigger] new[u])
+        &&& !crosses(new[t], new[u])
+        &&& new[t].1 <= new[u].1
+    } by {
+        if u < q {
+            assert(new[t] == spans[t] && new[u] == spans[u]);
+        } else if t > q {
+            assert(new[t] == spans[t - 1] && new[u] == spans[u - 1]);
+        } else if t == q {
+            let o = spans[u - 1];
+            assert(new[u] == o);
+            assert(!before(o, x));
+            assert(!crosses(o, x));
+            assert(o.0 <= o.1);
+        } else if u == q {
+            let o = spans[t];
+            assert(new[t] == o);
+            assert(before(o, x));
+            assert(!crosses(o, x));
+            assert(o.0 <= o.1);
+        } else {
+            assert(new[t] == spans[t] && new[u] == spans[u - 1]);
+        }
+    }
+}
+
+/// What a sequence with `x` inserted at `q` holds: `x`, and every element it held.
+proof fn lemma_insert_members(spans: Seq<(u64, u64)>, q: int, x: (u64, u64))
+    requires
+        0 <= q <= spans.len(),
+    ensures
+        exists|b: int| 0 <= b < spans.insert(q, x).len() && #[trigger] spans.insert(q, x)[b] == x,
+        forall|a: int|
+            0 <= a < spans.len() ==> exists|b: int|
+                0 <= b < spans.insert(q, x).len() && #[trigger] spans.insert(q, x)[b]
+                    == #[trigger] spans[a],
+        forall|b: int|
+            0 <= b < spans.insert(q, x).len() ==> #[trigger] spans.insert(q, x)[b] == x || exists|
+                a: int,
+            | 0 <= a < spans.len() && spans.insert(q, x)[b] == #[trigger] spans[a],
+{
+    spans.insert_ensures(q, x);
+    let new = spans.insert(q, x);
+    assert(new[q] == x);
+    assert forall|a: int| 0 <= a < spans.len() implies exists|b: int|
+        0 <= b < new.len() && #[trigger] new[b] == #[trigger] spans[a] by {
+        if a < q {
+            assert(new[a] == spans[a]);
+        } else {
+            assert(new[a + 1] == spans[a]);
+        }
+    }
+    assert forall|b: int| 0 <= b < new.len() implies #[trigger] new[b] == x || exists|a: int|
+        0 <= a < spans.len() && new[b] == #[trigger] spans[a] by {
+        if b < q {
+            assert(new[b] == spans[b]);
+        } else if b > q {
+            assert(new[b] == spans[b - 1]);
+        }
+    }
+}
+
+/// An ECS error that overlaps none added is added in its place: the errors added stay
+/// pairwise disjoint, with their ends rising.
+fn add_error(added: &mut Vec<(u64, u64)>, start: u64, end: u64)
+    requires
+        rising(old(added)@),
+        start <= end,
+        forall|a: int| 0 <= a < old(added).len() ==> !crosses(#[trigger] old(added)@[a], (start, end)),
+    ensures
+        rising(final(added)@),
+        exists|b: int| 0 <= b < final(added).len() && #[trigger] final(added)@[b] == (start, end),
+        forall|a: int|
+            0 <= a < old(added).len() ==> exists|b: int|
+                0 <= b < final(added).len() && #[trigger] final(added)@[b] == #[trigger] old(added)@[a],
+        forall|b: int|
+            0 <= b < final(added).len() ==> #[trigger] final(added)@[b] == (start, end) || exists|
+                a: int,
+            | 0 <= a < old(added).len() && final(added)@[b] == #[trigger] old(added)@[a],
+{
+    proof {
+        assert forall|t: int, u: int| 0 <= t < u < added.len() implies !before(
+            #[trigger] added@[u],
+            #[trigger] added@[t],
+        ) by {
+            assert(before(added@[t], added@[u]));
+        }
+    }
+    let q = lower(added, start, end);
+    let ghost old_added = added@;
+    proof {
+        lemma_rising_insert(old_added, q as int, (start, end));
+        lemma_insert_members(old_added, q as int, (start, end));
+    }
+    added.insert(q, (start, end));
+}
+
+/// The first half of a turn for ECS diagnostic `j`: an error is dropped when a kept error
+/// overlaps it, else the hints it overlaps give way to it.
+#[expect(clippy::too_many_arguments, reason = "the merge's state, apart for the proof")]
+fn yield_to(
+    items: &[Item],
+    Ghost(found): Ghost<usize>,
+    j: usize,
+    engine: &[(u64, u64)],
+    reach: &[u64],
+    added: &[(u64, u64)],
+    keep: &mut Vec<bool>,
+    counts: &mut Vec<usize>,
+    hints: &mut Vec<usize>,
+) -> (r: (bool, usize))
+    requires
+        found <= j < items.len(),
+        old(keep).len() == j,
+        ids_below(items@),
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> old(keep)@[k],
+        indexes(engine@, reach@, items@, found as int),
+        rising(added@),
+        adds(added@, old(keep)@, items@, found as int),
+        hints_kept(old(hints)@, old(keep)@, items@),
+        counts_kept(old(counts)@, old(keep)@, items@),
+    ensures
+        final(keep).len() == j,
+        r.0 == (items@[j as int].kind == ERROR && exists|t: int|
+            0 <= t < kept(old(keep)@).len() && #[trigger] blocks(
+                items@,
+                kept(old(keep)@)[t],
+                items@[j as int],
+            )),
+        kept(final(keep)@) == if items@[j as int].kind == ERROR && !r.0 {
+            kept(old(keep)@).filter(survives(items@, items@[j as int]))
+        } else {
+            kept(old(keep)@)
+        },
+        items@[j as int].kind == ERROR && !r.0 ==> forall|a: int|
+            0 <= a < added.len() ==> !crosses(#[trigger] added@[a], span(items@[j as int])),
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> final(keep)@[k],
+        adds(added@, final(keep)@, items@, found as int),
+        hints_kept(final(hints)@, final(keep)@, items@),
+        counts_kept(final(counts)@, final(keep)@, items@),
+{
+    let ghost s = kept(keep@);
+    let ghost d = items@[j as int];
+    if items[j].kind != ERROR {
+        return (false, 0);
+    }
+    let (start, end) = (items[j].start, items[j].end);
+    proof {
+        lemma_blocked(items@, found as int, keep@, engine@, reach@, added@, d);
+    }
+    if crosses_engine(engine, reach, start, end) || crosses_added(added, start, end) {
+        return (true, 0);
+    }
+    let ghost keep0 = keep@;
+    let steps = give_way(items, j, keep, counts, hints);
+    proof {
+        lemma_kept_filter(keep0, survives(items@, d));
+        assert forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR implies keep@[k] by {
+            assert(keep0[k]);
+        }
+        assert forall|k: int|
+            found <= k < keep.len() && keep@[k] && (#[trigger] items@[k]).kind == ERROR implies exists|
+            a: int,
+        | 0 <= a < added.len() && #[trigger] added@[a] == span(items@[k]) by {
+            assert(keep0[k]);
+        }
+        assert forall|a: int| 0 <= a < added.len() implies #[trigger] ecs_error(
+            added@,
+            keep@,
+            items@,
+            found as int,
+            a,
+        ) by {
+            assert(ecs_error(added@, keep0, items@, found as int, a));
+            let k = choose|k: int|
+                found <= k < keep0.len() && keep0[k] && items@[k].kind == ERROR && #[trigger] items@[k].start
+                    == added@[a].0 && items@[k].end == added@[a].1;
+            assert(keep@[k]);
+        }
+    }
+    (false, steps)
+}
+
+/// A flag pushed for a diagnostic that is not an error kept leaves the ranges added as they are.
+proof fn lemma_adds_keep(
+    added: Seq<(u64, u64)>,
+    keep: Seq<bool>,
+    all: Seq<Item>,
+    found: int,
+    b: bool,
+)
+    requires
+        adds(added, keep, all, found),
+        0 <= found <= keep.len() < all.len(),
+        !(b && all[keep.len() as int].kind == ERROR),
+    ensures
+        adds(added, keep.push(b), all, found),
+{
+    let next = keep.push(b);
+    assert forall|k: int|
+        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|a: int|
+        0 <= a < added.len() && #[trigger] added[a] == span(all[k]) by {
+        assert(keep[k]);
+    }
+    assert forall|a: int| 0 <= a < added.len() implies #[trigger] ecs_error(added, next, all, found, a) by {
+        assert(ecs_error(added, keep, all, found, a));
+        let k = choose|k: int|
+            found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
+                == added[a].0 && all[k].end == added[a].1;
+        assert(next[k]);
+    }
+}
+
+/// An ECS error kept adds its range.
+proof fn lemma_adds_error(
+    added: Seq<(u64, u64)>,
+    more: Seq<(u64, u64)>,
+    keep: Seq<bool>,
+    all: Seq<Item>,
+    found: int,
+)
+    requires
+        adds(added, keep, all, found),
+        0 <= found <= keep.len() < all.len(),
+        all[keep.len() as int].kind == ERROR,
+        exists|b: int| 0 <= b < more.len() && #[trigger] more[b] == span(all[keep.len() as int]),
+        forall|a: int|
+            0 <= a < added.len() ==> exists|b: int| 0 <= b < more.len() && #[trigger] more[b] == #[trigger] added[a],
+        forall|b: int|
+            0 <= b < more.len() ==> #[trigger] more[b] == span(all[keep.len() as int]) || exists|a: int|
+                0 <= a < added.len() && more[b] == #[trigger] added[a],
+    ensures
+        adds(more, keep.push(true), all, found),
+{
+    let next = keep.push(true);
+    let j = keep.len() as int;
+    assert forall|k: int|
+        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|a: int|
+        0 <= a < more.len() && #[trigger] more[a] == span(all[k]) by {
+        if k < j {
+            assert(keep[k]);
+            let a = choose|a: int| 0 <= a < added.len() && #[trigger] added[a] == span(all[k]);
+            assert(exists|b: int| 0 <= b < more.len() && #[trigger] more[b] == added[a]);
+        }
+    }
+    assert forall|b: int| 0 <= b < more.len() implies #[trigger] ecs_error(more, next, all, found, b) by {
+        if more[b] == span(all[j]) {
+            assert(next[j] && all[j].kind == ERROR);
+            assert(all[j].start == more[b].0);
+        } else {
+            let a = choose|a: int| 0 <= a < added.len() && more[b] == #[trigger] added[a];
+            assert(ecs_error(added, keep, all, found, a));
+            let k = choose|k: int|
+                found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
+                    == added[a].0 && all[k].end == added[a].1;
+            assert(next[k]);
+        }
+    }
+}
+
+/// A flag pushed for a diagnostic that is not a hint kept leaves the hints as they are.
+proof fn lemma_hints_keep(hints: Seq<usize>, keep: Seq<bool>, all: Seq<Item>, b: bool)
+    requires
+        hints_kept(hints, keep, all),
+        keep.len() < all.len(),
+        !(b && all[keep.len() as int].kind == HINT),
+    ensures
+        hints_kept(hints, keep.push(b), all),
+{
+    let next = keep.push(b);
+    assert forall|a: int| 0 <= a < hints.len() implies hints[a] < next.len() && next[#[trigger] hints[a] as int]
+        && all[hints[a] as int].kind == HINT by {
+        assert(keep[hints[a] as int]);
+    }
+    assert forall|k: int|
+        0 <= k < next.len() && next[k] && (#[trigger] all[k]).kind == HINT implies exists|a: int|
+        0 <= a < hints.len() && #[trigger] hints[a] == k by {
+        assert(keep[k]);
+    }
+}
+
+/// A hint kept joins the hints, last.
+proof fn lemma_hints_hint(hints: Seq<usize>, keep: Seq<bool>, all: Seq<Item>)
+    requires
+        hints_kept(hints, keep, all),
+        keep.len() < all.len(),
+        keep.len() <= usize::MAX,
+        all[keep.len() as int].kind == HINT,
+    ensures
+        hints_kept(hints.push(keep.len() as usize), keep.push(true), all),
+{
+    let next = keep.push(true);
+    let more = hints.push(keep.len() as usize);
+    assert forall|a: int| 0 <= a < more.len() implies more[a] < next.len() && next[#[trigger] more[a] as int]
+        && all[more[a] as int].kind == HINT by {
+        if a < hints.len() {
+            assert(more[a] == hints[a]);
+            assert(keep[hints[a] as int]);
+        }
+    }
+    assert forall|a: int, c: int| 0 <= a < c < more.len() implies #[trigger] more[a] < #[trigger] more[c] by {
+        if c < hints.len() {
+            assert(hints[a] < hints[c]);
+        } else {
+            assert(more[a] == hints[a]);
+            assert(keep[hints[a] as int]);
+        }
+    }
+    assert forall|k: int|
+        0 <= k < next.len() && next[k] && (#[trigger] all[k]).kind == HINT implies exists|a: int|
+        0 <= a < more.len() && #[trigger] more[a] == k by {
+        if k == keep.len() {
+            assert(more[hints.len() as int] == k);
+        } else {
+            assert(keep[k]);
+            let a = choose|a: int| 0 <= a < hints.len() && #[trigger] hints[a] == k;
+            assert(more[a] == k);
+        }
+    }
+}
+
+/// A flag pushed counts once for its identity when set.
+proof fn lemma_counts_push(counts: Seq<usize>, keep: Seq<bool>, all: Seq<Item>, b: bool)
+    requires
+        counts_kept(counts, keep, all),
+        keep.len() < all.len() <= usize::MAX,
+        all[keep.len() as int].id < all.len(),
+        b ==> counts[all[keep.len() as int].id as int] == 0,
+    ensures
+        counts_kept(
+            if b {
+                counts.update(all[keep.len() as int].id as int, 1)
+            } else {
+                counts
+            },
+            keep.push(b),
+            all,
+        ),
+{
+    let x = all[keep.len() as int].id;
+    let next = if b {
+        counts.update(x as int, 1)
+    } else {
+        counts
+    };
+    assert forall|y: int| 0 <= y < next.len() implies #[trigger] next[y] == count(
+        keep.push(b),
+        all,
+        y as usize,
+    ) by {
+        lemma_count_push(keep, all, b, y as usize);
+        assert(counts[y] == count(keep, all, y as usize));
+        if y == x as int {
+            assert(y as usize == x);
+        } else {
+            assert(y as usize != x);
+        }
+    }
+}
+
+/// The second half of a turn for ECS diagnostic `j`: unless it is `blocked`, it is added
+/// when no diagnostic kept has its code, range and message.
+#[expect(clippy::too_many_arguments, reason = "the merge's state, apart for the proof")]
+fn add_one(
+    items: &[Item],
+    Ghost(found): Ghost<usize>,
+    j: usize,
+    blocked: bool,
+    keep: &mut Vec<bool>,
+    counts: &mut Vec<usize>,
+    hints: &mut Vec<usize>,
+    added: &mut Vec<(u64, u64)>,
+)
+    requires
+        found <= j < items.len(),
+        old(keep).len() == j,
+        ids_below(items@),
+        upright(items@, found as int),
+        blocked ==> items@[j as int].kind == ERROR,
+        items@[j as int].kind == ERROR && !blocked ==> forall|a: int|
+            0 <= a < old(added).len() ==> !crosses(#[trigger] old(added)@[a], span(items@[j as int])),
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> old(keep)@[k],
+        rising(old(added)@),
+        adds(old(added)@, old(keep)@, items@, found as int),
+        hints_kept(old(hints)@, old(keep)@, items@),
+        counts_kept(old(counts)@, old(keep)@, items@),
+    ensures
+        final(keep).len() == j + 1,
+        kept(final(keep)@) == if blocked || has_id(items@, kept(old(keep)@), items@[j as int].id) {
+            kept(old(keep)@)
+        } else {
+            kept(old(keep)@).push(j as int)
+        },
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> final(keep)@[k],
+        rising(final(added)@),
+        adds(final(added)@, final(keep)@, items@, found as int),
+        hints_kept(final(hints)@, final(keep)@, items@),
+        counts_kept(final(counts)@, final(keep)@, items@),
+{
+    let kind = items[j].kind;
+    let id = items[j].id;
+    proof {
+        lemma_has_id(keep@, items@, id);
+    }
+    let ghost keep1 = keep@;
+    let ghost added1 = added@;
+    let ghost hints1 = hints@;
+    let ghost counts1 = counts@;
+    let add = !blocked && counts[id] == 0;
+    proof {
+        lemma_kept_push(keep1, add);
+        lemma_counts_push(counts1, keep1, items@, add);
+    }
+    keep.push(add);
+    if add {
+        counts.set(id, 1);
+    }
+    if add && kind == ERROR {
+        add_error(added, items[j].start, items[j].end);
+        proof {
+            lemma_adds_error(added1, added@, keep1, items@, found as int);
+            lemma_hints_keep(hints1, keep1, items@, add);
+        };
+    } else if add && kind == HINT {
+        hints.push(j);
+        proof {
+            lemma_adds_keep(added1, keep1, items@, found as int, add);
+            lemma_hints_hint(hints1, keep1, items@);
+        };
+    } else {
+        proof {
+            lemma_adds_keep(added1, keep1, items@, found as int, add);
+            lemma_hints_keep(hints1, keep1, items@, add);
+        };
+    }
+}
+
+/// One turn of `merge_pairwise`'s loop, for ECS diagnostic `j`, on the indexes.
+#[expect(clippy::too_many_arguments, reason = "the merge's state, apart for the proof")]
+fn merge_one(
+    items: &[Item],
+    Ghost(found): Ghost<usize>,
+    j: usize,
+    engine: &[(u64, u64)],
+    reach: &[u64],
+    keep: &mut Vec<bool>,
+    counts: &mut Vec<usize>,
+    hints: &mut Vec<usize>,
+    added: &mut Vec<(u64, u64)>,
+) -> (steps: usize)
+    requires
+        found <= j < items.len(),
+        old(keep).len() == j,
+        ids_below(items@),
+        upright(items@, found as int),
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> old(keep)@[k],
+        indexes(engine@, reach@, items@, found as int),
+        rising(old(added)@),
+        adds(old(added)@, old(keep)@, items@, found as int),
+        hints_kept(old(hints)@, old(keep)@, items@),
+        counts_kept(old(counts)@, old(keep)@, items@),
+    ensures
+        final(keep).len() == j + 1,
+        kept(final(keep)@) == step(items@, kept(old(keep)@), j as int),
+        forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> final(keep)@[k],
+        rising(final(added)@),
+        adds(final(added)@, final(keep)@, items@, found as int),
+        hints_kept(final(hints)@, final(keep)@, items@),
+        counts_kept(final(counts)@, final(keep)@, items@),
+{
+    let (blocked, steps) = yield_to(items, Ghost(found), j, engine, reach, added, keep, counts, hints);
+    add_one(items, Ghost(found), j, blocked, keep, counts, hints, added);
+    steps
+}
+
+/// `merge`'s kernel: which of `items` (the engine's `found` diagnostics, then the ECS ones)
+/// it keeps, with the hint comparisons it made. `order` is the engine's errors by start then
+/// end; the kernel checks it, as it does that every identity is below `items.len()` and that
+/// no ECS error is inverted (its end before its start), and says `None` when one is not so,
+/// for the pairwise merge to take over.
+pub(crate) fn merge_kept(items: &[Item], found: usize, order: &[usize]) -> (r: Option<
+    (Vec<bool>, usize),
+>)
+    ensures
+        r is Some ==> r->Some_0.0@.len() == items.len() && kept(r->Some_0.0@) == pairwise(
+            items@,
+            found as int,
+            items.len() as int,
+        ),
+{
+    if !admits(items, found) {
+        return None;
+    }
+    let (engine, reach) = index_engine(items, found, order)?;
+    let n = items.len();
+    let (mut keep, mut counts, mut hints) = keep_engine(items, found);
+    let mut added: Vec<(u64, u64)> = Vec::new();
+    let mut steps = 0usize;
+    let mut j = found;
+    while j < n
+        invariant
+            found <= j <= n == items.len(),
+            keep.len() == j,
+            kept(keep@) == pairwise(items@, found as int, j as int),
+            ids_below(items@),
+            upright(items@, found as int),
+            forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> keep@[k],
+            indexes(engine@, reach@, items@, found as int),
+            rising(added@),
+            adds(added@, keep@, items@, found as int),
+            hints_kept(hints@, keep@, items@),
+            counts_kept(counts@, keep@, items@),
+        decreases n - j,
+    {
+        let more = merge_one(
+            items,
+            Ghost(found),
+            j,
+            &engine,
+            &reach,
+            &mut keep,
+            &mut counts,
+            &mut hints,
+            &mut added,
+        );
+        steps = steps.saturating_add(more);
+        j += 1;
+    }
+    Some((keep, steps))
+}
+
+} // verus!
+
 /// Add the ECS diagnostics to an engine's own. An ECS error where the engine
 /// already reports an error says the same thing and is dropped; the
 /// engine's hints at an ECS error (a type the engine could only suspect)
@@ -487,100 +2248,56 @@ fn merge_steps() -> usize {
 /// Each ECS diagnostic is checked against indexes, not against every finding:
 /// a query with thousands of findings (one per element of a long `in` list)
 /// took a minute when each was compared with all the others. The result is
-/// the one the pairwise comparison gives, in the same order.
+/// the one the pairwise comparison gives, in the same order: proved, with the
+/// errors added kept disjoint (`merge_kept`, `cargo xtask verify`).
 pub fn merge(found: &mut Vec<Diagnostic>, ecs: Vec<Diagnostic>) {
     MERGE_STEPS.set(MERGE_STEPS.get() + found.len() + ecs.len());
-    type Key = (u32, u32);
-    let key = |p: opentide_core::Position| (p.line, p.character);
-    let span = |r: Range| (key(r.start), key(r.end));
-    let id = |d: &Diagnostic| (d.code.clone(), d.range, d.message.clone());
-    // The index of the ECS errors added relies on their ends rising with their starts, which
-    // an inverted range (its end before its start) breaks: those are compared pairwise.
-    if ecs
-        .iter()
-        .any(|d| d.severity == Severity::Error && key(d.range.end) < key(d.range.start))
-    {
-        merge_pairwise(found, ecs);
+    if ecs.is_empty() {
         return;
     }
-
-    // The engine's errors, by start, each with the largest end up to it: an error overlaps
-    // `start..end` when one starting before `end` ends after `start`.
-    let mut engine: Vec<(Key, Key)> = found
+    let at = |p: opentide_core::Position| key(p.line, p.character);
+    // Each code, range and message, numbered as it first appears.
+    let mut ids: HashMap<(&str, Range, &str), usize> =
+        HashMap::with_capacity(found.len() + ecs.len());
+    let items: Vec<Item> = found
         .iter()
-        .filter(|f| f.severity == Severity::Error)
-        .map(|f| span(f.range))
-        .collect();
-    engine.sort_unstable();
-    let reach: Vec<Key> = engine
-        .iter()
-        .scan((0, 0), |max, &(_, end)| {
-            *max = (*max).max(end);
-            Some(*max)
+        .chain(&ecs)
+        .map(|d| {
+            let next = ids.len();
+            let id = *ids
+                .entry((d.code.as_str(), d.range, d.message.as_str()))
+                .or_insert(next);
+            let kind = match d.severity {
+                Severity::Error => ERROR,
+                Severity::Hint => HINT,
+                Severity::Warning | Severity::Information => OTHER,
+            };
+            Item {
+                kind,
+                id,
+                start: at(d.range.start),
+                end: at(d.range.end),
+            }
         })
         .collect();
-    // Every error's range, for `overlaps`' equal-ranges case.
-    let mut errors: HashSet<(Key, Key)> = engine.iter().copied().collect();
-    // The ECS errors added: none overlaps another, so by start their ends rise too, and the
-    // last one starting before `end` is the one that can overlap.
-    let mut added: BTreeSet<(Key, Key)> = BTreeSet::new();
-    let overlaps_error =
-        |errors: &HashSet<(Key, Key)>, added: &BTreeSet<(Key, Key)>, (start, end): (Key, Key)| {
-            errors.contains(&(start, end))
-                || engine
-                    .partition_point(|&(s, _)| s < end)
-                    .checked_sub(1)
-                    .is_some_and(|last| reach[last] > start)
-                || added
-                    .range(..(end, (0, 0)))
-                    .next_back()
-                    .is_some_and(|&(_, e)| e > start)
-        };
-
-    let mut live: HashMap<(String, Range, String), usize> = HashMap::new();
-    for f in found.iter() {
-        *live.entry(id(f)).or_default() += 1;
-    }
-    let mut hints: Vec<usize> = (0..found.len())
-        .filter(|&i| found[i].severity == Severity::Hint)
+    // The engine's errors by start, then end: `merge_kept` checks the order.
+    let mut order: Vec<usize> = (0..found.len())
+        .filter(|&i| items[i].kind == ERROR)
         .collect();
-    let mut removed = vec![false; found.len()];
-    for d in ecs {
-        if d.severity == Severity::Error {
-            if overlaps_error(&errors, &added, span(d.range)) {
-                continue;
-            }
-            hints.retain(|&i| {
-                MERGE_STEPS.set(MERGE_STEPS.get() + 1);
-                if overlaps(found[i].range, d.range) {
-                    removed[i] = true;
-                    if let Some(n) = live.get_mut(&id(&found[i])) {
-                        *n -= 1;
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-        let entry = live.entry(id(&d)).or_default();
-        if *entry == 0 {
-            *entry += 1;
-            if d.severity == Severity::Error {
-                errors.insert(span(d.range));
-                added.insert(span(d.range));
-            } else if d.severity == Severity::Hint {
-                hints.push(found.len());
-            }
-            removed.push(false);
-            found.push(d);
-        }
-    }
-    let mut i = 0;
-    found.retain(|_| {
-        i += 1;
-        !removed[i - 1]
-    });
+    order.sort_unstable_by_key(|&i| (items[i].start, items[i].end));
+    let Some((keep, steps)) = merge_kept(&items, found.len(), &order) else {
+        merge_pairwise(found, ecs);
+        return;
+    };
+    MERGE_STEPS.set(MERGE_STEPS.get() + steps);
+    let (engine, added) = keep.split_at(found.len());
+    let mut flags = engine.iter();
+    found.retain(|_| flags.next().copied().unwrap_or(true));
+    found.extend(
+        ecs.into_iter()
+            .zip(added)
+            .filter_map(|(d, &kept)| kept.then_some(d)),
+    );
 }
 
 #[cfg(test)]

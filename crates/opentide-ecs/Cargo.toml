@@ -19,6 +19,12 @@ opentide-core.workspace = true
 strsim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 
 [build-dependencies]
 opentide-dataset = { workspace = true, features = ["encode"] }
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

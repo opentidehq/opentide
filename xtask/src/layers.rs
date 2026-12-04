@@ -980,7 +980,7 @@ mod tests {
         ("opentide-dataset", &[]),
         ("opentide-parse", &[]),
         ("opentide-highlight", &[("opentide-core", None)]),
-        ("opentide-ecs", &[("opentide-core", None)]),
+        ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
         (
             "opentide-kql",
             &[
@@ -1004,6 +1004,7 @@ mod tests {
                 ("opentide-ecs", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
                 ("vstd", None),
             ],
         ),

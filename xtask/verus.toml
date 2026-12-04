@@ -45,10 +45,14 @@ verified = [
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).
   "opentide-kql",
+  # `lib`: the sorted catalog's search and prefix block; `check`: `merge`
+  # is the pairwise merge, the errors added disjoint with rising ends (#2638).
+  "opentide-ecs",
   # `check`: datetimes and epochs: Hinnant's day count is the plain one,
   # the instant is increasing, the zone taken off once, no overflow (#2646).
   "opentide-exabeam",
-  # `ecs`: `\uXXXX` decodes only four hex digits (#2640).
+  # `ecs`: `\uXXXX` decodes only four hex digits (#2640); `check`: the
+  # error spans are sorted and disjoint, found by start and by end (#2638).
   "opentide-kuery",
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642).

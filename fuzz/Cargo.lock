@@ -2827,6 +2827,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -2955,6 +2956,7 @@ dependencies = [
  "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "vstd",

@@ -19,6 +19,9 @@
 
 use serde::Deserialize;
 use std::sync::OnceLock;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 mod check;
 
@@ -81,20 +84,471 @@ pub fn version() -> &'static str {
     if c.tag.is_empty() { &c.source } else { &c.tag }
 }
 
-pub fn field(name: &str) -> Option<&'static EcsField> {
-    let all = fields();
-    all.binary_search_by(|f| f.name.as_str().cmp(name))
-        .ok()
-        .map(|i| &all[i])
+/// The catalog's names, in its order, checked strictly sorted once
+/// ([`Names::new`]): the proved searches below read them.
+#[expect(
+    clippy::expect_used,
+    reason = "checks the catalog compiled in with include_str!: an unsorted catalog fails the tests, never a user's document"
+)]
+fn names() -> &'static Names {
+    static NAMES: OnceLock<Names> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        Names::new(fields().iter().map(|f| f.name.as_str()).collect())
+            .expect("data/catalogs/ecs/fields.json is sorted by name")
+    })
 }
 
-/// Fields whose name starts with `prefix`.
-pub fn with_prefix(prefix: &str) -> &'static [EcsField] {
-    let all = fields();
-    let start = all.partition_point(|f| f.name.as_str() < prefix);
-    let end = start + all[start..].partition_point(|f| f.name.starts_with(prefix));
-    &all[start..end]
+/// The field named `name`, if the catalog has it ([`Names::find`]).
+pub fn field(name: &str) -> Option<&'static EcsField> {
+    fields().get(names().find(name)?)
 }
+
+/// Fields whose name starts with `prefix`: one block of the sorted catalog
+/// ([`Names::prefix_block`]).
+pub fn with_prefix(prefix: &str) -> &'static [EcsField] {
+    let (start, end) = names().prefix_block(prefix);
+    fields().get(start..end).unwrap_or_default()
+}
+
+verus! {
+
+/// `a` sorts before `b`: the byte-wise order of `str`'s `Ord`.
+pub open spec fn lex_lt(a: Seq<u8>, b: Seq<u8>) -> bool
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        b.len() > 0
+    } else if b.len() == 0 {
+        false
+    } else if a[0] != b[0] {
+        a[0] < b[0]
+    } else {
+        lex_lt(a.drop_first(), b.drop_first())
+    }
+}
+
+/// `s` starts with `p`.
+pub open spec fn has_prefix(s: Seq<u8>, p: Seq<u8>) -> bool {
+    p.len() <= s.len() && s.take(p.len() as int) == p
+}
+
+/// Every name sorts before every later one: strictly sorted, so no name
+/// twice.
+pub open spec fn strictly_sorted(names: Seq<&str>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < names.len() ==> lex_lt(
+            #[trigger] names[i].spec_bytes(),
+            #[trigger] names[j].spec_bytes(),
+        )
+}
+
+/// No text sorts before itself.
+proof fn lemma_lex_irreflexive(a: Seq<u8>)
+    ensures
+        !lex_lt(a, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_lex_irreflexive(a.drop_first());
+    }
+}
+
+/// The order is transitive.
+proof fn lemma_lex_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    requires
+        lex_lt(a, b),
+        lex_lt(b, c),
+    ensures
+        lex_lt(a, c),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && c.len() > 0 && a[0] == b[0] && b[0] == c[0] {
+        lemma_lex_transitive(a.drop_first(), b.drop_first(), c.drop_first());
+    }
+}
+
+/// A text never sorts before its own prefix.
+proof fn lemma_prefix_not_before(s: Seq<u8>, p: Seq<u8>)
+    requires
+        has_prefix(s, p),
+    ensures
+        !lex_lt(s, p),
+    decreases p.len(),
+{
+    if p.len() > 0 {
+        assert(s[0] == s.take(p.len() as int)[0]);
+        assert(s.drop_first().take(p.len() - 1) =~= p.drop_first()) by {
+            assert forall|k: int| 0 <= k < p.len() - 1 implies s.drop_first().take(p.len() - 1)[k]
+                == #[trigger] p.drop_first()[k] by {
+                assert(s.take(p.len() as int)[k + 1] == p[k + 1]);
+            }
+        }
+        lemma_prefix_not_before(s.drop_first(), p.drop_first());
+    }
+}
+
+/// A text between `p` and one that starts with `p` starts with `p` too: the
+/// names with a prefix are one block of a sorted list.
+proof fn lemma_prefix_between(p: Seq<u8>, y: Seq<u8>, z: Seq<u8>)
+    requires
+        !lex_lt(y, p),
+        lex_lt(y, z),
+        has_prefix(z, p),
+    ensures
+        has_prefix(y, p),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(y.take(0) =~= p);
+    } else {
+        assert(z[0] == z.take(p.len() as int)[0]);
+        let (p1, y1, z1) = (p.drop_first(), y.drop_first(), z.drop_first());
+        assert(z1.take(p1.len() as int) =~= p1) by {
+            assert forall|k: int| 0 <= k < p1.len() implies z1.take(p1.len() as int)[k]
+                == #[trigger] p1[k] by {
+                assert(z.take(p.len() as int)[k + 1] == p[k + 1]);
+            }
+        }
+        lemma_prefix_between(p1, y1, z1);
+        assert(y.take(p.len() as int) =~= p) by {
+            assert forall|k: int| 0 <= k < p.len() implies y.take(p.len() as int)[k]
+                == #[trigger] p[k] by {
+                if k > 0 {
+                    assert(y1.take(p1.len() as int)[k - 1] == p1[k - 1]);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `a` sorts before `b`.
+fn less(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == lex_lt(a@, b@),
+{
+    let mut i = 0;
+    proof {
+        assert(a@.skip(0) =~= a@);
+        assert(b@.skip(0) =~= b@);
+    }
+    while i < a.len() && i < b.len() && a[i] == b[i]
+        invariant
+            i <= a@.len(),
+            i <= b@.len(),
+            lex_lt(a@, b@) == lex_lt(a@.skip(i as int), b@.skip(i as int)),
+        decreases a@.len() - i,
+    {
+        proof {
+            assert(a@.skip(i as int).drop_first() =~= a@.skip(i + 1));
+            assert(b@.skip(i as int).drop_first() =~= b@.skip(i + 1));
+        }
+        i += 1;
+    }
+    if i < a.len() && i < b.len() {
+        proof {
+            assert(a@.skip(i as int)[0] == a@[i as int]);
+            assert(b@.skip(i as int)[0] == b@[i as int]);
+        }
+        a[i] < b[i]
+    } else {
+        i == a.len() && i < b.len()
+    }
+}
+
+/// Whether `s` starts with `p`.
+fn starts_with(s: &[u8], p: &[u8]) -> (r: bool)
+    ensures
+        r == has_prefix(s@, p@),
+{
+    if p.len() > s.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < p.len()
+        invariant
+            p@.len() <= s@.len(),
+            i <= p@.len(),
+            forall|k: int| 0 <= k < i ==> s@[k] == p@[k],
+        decreases p@.len() - i,
+    {
+        if s[i] != p[i] {
+            proof {
+                assert(s@.take(p@.len() as int)[i as int] != p@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(s@.take(p@.len() as int) =~= p@);
+    }
+    true
+}
+
+/// A catalog's names, strictly sorted: the bound the searches rely on is
+/// the type's invariant, checked once by [`Names::new`].
+pub struct Names {
+    names: Vec<&'static str>,
+}
+
+impl Names {
+    /// The names, in order.
+    pub closed spec fn view(self) -> Seq<&'static str> {
+        self.names@
+    }
+
+    /// Every `Names` is strictly sorted.
+    #[verifier::type_invariant]
+    spec fn sorted(self) -> bool {
+        strictly_sorted(self.names@)
+    }
+
+    /// `names`, when they are strictly sorted: `None` otherwise.
+    #[must_use]
+    pub fn new(names: Vec<&'static str>) -> (r: Option<Self>)
+        ensures
+            r is Some <==> strictly_sorted(names@),
+            r matches Some(n) ==> n@ == names@,
+    {
+        let mut i = 1;
+        while i < names.len()
+            invariant
+                1 <= i,
+                forall|a: int, b: int|
+                    0 <= a < b < i && b < names@.len() ==> lex_lt(
+                        #[trigger] names@[a].spec_bytes(),
+                        #[trigger] names@[b].spec_bytes(),
+                    ),
+            decreases names@.len() - i,
+        {
+            if !less(names[i - 1].as_bytes(), names[i].as_bytes()) {
+                return None;
+            }
+            proof {
+                assert forall|a: int, b: int|
+                    0 <= a < b < i + 1 && b < names@.len() implies lex_lt(
+                    #[trigger] names@[a].spec_bytes(),
+                    #[trigger] names@[b].spec_bytes(),
+                ) by {
+                    if b == i && a < i - 1 {
+                        lemma_lex_transitive(
+                            names@[a].spec_bytes(),
+                            names@[i - 1].spec_bytes(),
+                            names@[b].spec_bytes(),
+                        );
+                    }
+                }
+            }
+            i += 1;
+        }
+        Some(Self { names })
+    }
+
+    /// The first index whose name does not sort before `key`.
+    fn lower_bound(&self, key: &[u8]) -> (r: usize)
+        ensures
+            r <= self@.len(),
+            forall|k: int| 0 <= k < r ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+            forall|k: int| r <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let mut lo = 0;
+        let mut hi = self.names.len();
+        while lo < hi
+            invariant
+                lo <= hi <= self@.len(),
+                strictly_sorted(self@),
+                forall|k: int| 0 <= k < lo ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+                forall|k: int|
+                    hi <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+            decreases hi - lo,
+        {
+            let mid = lo + (hi - lo) / 2;
+            if less(self.names[mid].as_bytes(), key) {
+                proof {
+                    assert forall|k: int| 0 <= k < mid + 1 implies lex_lt(
+                        #[trigger] self@[k].spec_bytes(),
+                        key@,
+                    ) by {
+                        if k < mid {
+                            lemma_lex_transitive(
+                                self@[k].spec_bytes(),
+                                self@[mid as int].spec_bytes(),
+                                key@,
+                            );
+                        }
+                    }
+                }
+                lo = mid + 1;
+            } else {
+                proof {
+                    assert forall|k: int| mid <= k < self@.len() implies !lex_lt(
+                        #[trigger] self@[k].spec_bytes(),
+                        key@,
+                    ) by {
+                        if k > mid && lex_lt(self@[k].spec_bytes(), key@) {
+                            lemma_lex_transitive(
+                                self@[mid as int].spec_bytes(),
+                                self@[k].spec_bytes(),
+                                key@,
+                            );
+                        }
+                    }
+                }
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Where `name` is.
+    ///
+    /// Proved (#2638): `Some(i)` exactly when name `i` is `name`; `None`
+    /// when no name is.
+    pub fn find(&self, name: &str) -> (r: Option<usize>)
+        ensures
+            r matches Some(i) ==> i < self@.len() && self@[i as int].spec_bytes()
+                == name.spec_bytes(),
+            r is None ==> forall|k: int|
+                0 <= k < self@.len() ==> #[trigger] self@[k].spec_bytes() != name.spec_bytes(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let key = name.as_bytes();
+        let i = self.lower_bound(key);
+        if i < self.names.len() && !less(key, self.names[i].as_bytes()) {
+            proof {
+                lex_total(self@[i as int].spec_bytes(), key@);
+            }
+            return Some(i);
+        }
+        proof {
+            assert forall|k: int| 0 <= k < self@.len() implies #[trigger] self@[k].spec_bytes()
+                != name.spec_bytes() by {
+                if k < i {
+                    if self@[k].spec_bytes() == key@ {
+                        lemma_lex_irreflexive(key@);
+                    }
+                } else if self@[k].spec_bytes() == key@ {
+                    if k > i {
+                        assert(lex_lt(self@[i as int].spec_bytes(), self@[k].spec_bytes()));
+                    } else {
+                        lemma_lex_irreflexive(key@);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The block of names that start with `prefix`.
+    ///
+    /// Proved (#2638): `(start, end)` with name `i` in `start..end` exactly
+    /// when it starts with `prefix`.
+    pub fn prefix_block(&self, prefix: &str) -> (r: (usize, usize))
+        ensures
+            r.0 <= r.1 <= self@.len(),
+            forall|k: int|
+                0 <= k < self@.len() ==> (r.0 <= k < r.1 <==> has_prefix(
+                    #[trigger] self@[k].spec_bytes(),
+                    prefix.spec_bytes(),
+                )),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let p = prefix.as_bytes();
+        let start = self.lower_bound(p);
+        let mut lo = start;
+        let mut hi = self.names.len();
+        while lo < hi
+            invariant
+                start <= lo <= hi <= self@.len(),
+                strictly_sorted(self@),
+                forall|k: int| 0 <= k < start ==> lex_lt(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int|
+                    start <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int| start <= k < lo ==> has_prefix(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int|
+                    hi <= k < self@.len() ==> !has_prefix(#[trigger] self@[k].spec_bytes(), p@),
+            decreases hi - lo,
+        {
+            let mid = lo + (hi - lo) / 2;
+            if starts_with(self.names[mid].as_bytes(), p) {
+                proof {
+                    assert forall|k: int| start <= k < mid + 1 implies has_prefix(
+                        #[trigger] self@[k].spec_bytes(),
+                        p@,
+                    ) by {
+                        if k < mid {
+                            lemma_prefix_between(
+                                p@,
+                                self@[k].spec_bytes(),
+                                self@[mid as int].spec_bytes(),
+                            );
+                        }
+                    }
+                }
+                lo = mid + 1;
+            } else {
+                proof {
+                    assert forall|k: int| mid <= k < self@.len() implies !has_prefix(
+                        #[trigger] self@[k].spec_bytes(),
+                        p@,
+                    ) by {
+                        if k > mid && has_prefix(self@[k].spec_bytes(), p@) {
+                            lemma_prefix_between(
+                                p@,
+                                self@[mid as int].spec_bytes(),
+                                self@[k].spec_bytes(),
+                            );
+                        }
+                    }
+                }
+                hi = mid;
+            }
+        }
+        proof {
+            assert forall|k: int| 0 <= k < start implies !has_prefix(
+                #[trigger] self@[k].spec_bytes(),
+                p@,
+            ) by {
+                if has_prefix(self@[k].spec_bytes(), p@) {
+                    lemma_prefix_not_before(self@[k].spec_bytes(), p@);
+                }
+            }
+        }
+        (start, lo)
+    }
+}
+
+/// Two texts neither of which sorts before the other are equal.
+proof fn lex_total(a: Seq<u8>, b: Seq<u8>)
+    requires
+        !lex_lt(a, b),
+        !lex_lt(b, a),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 || b.len() == 0 {
+        assert(a =~= b);
+    } else {
+        lex_total(a.drop_first(), b.drop_first());
+        assert(a =~= b) by {
+            assert forall|k: int| 0 <= k < a.len() implies #[trigger] a[k] == b[k] by {
+                if k > 0 {
+                    assert(a.drop_first()[k - 1] == b.drop_first()[k - 1]);
+                }
+            }
+        }
+    }
+}
+
+} // verus!
 
 /// Field-set roots (`process`, `event`, …) and top-level fields
 /// (`@timestamp`, `message`), for completion before anything is typed.
