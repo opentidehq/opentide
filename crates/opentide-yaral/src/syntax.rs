@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(ALL.last().copied(), Some(K::LITERAL));
         assert!(K::BANG.is_token() && !K::ERROR.is_token());
         assert!(K::WINDOW_END_KW.is_keyword() && !K::EVERY_KW.is_keyword());
-        // A `TokenSet` panics on a kind past its capacity; the tokens are below `ERROR`.
+        // `SyntaxKind::set` takes a token kind only if it is below `TokenSet::CAPACITY`; the tokens are below `ERROR`.
         assert!((K::ERROR as usize) <= usize::from(TokenSet::CAPACITY));
         assert_eq!(
             <Lang as rowan::Language>::kind_from_raw(K::LITERAL.raw()),
