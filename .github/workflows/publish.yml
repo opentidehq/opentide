@@ -1134,18 +1134,20 @@ jobs:
             echo "next trails latest for ${#lagging[@]} packages: the npm-dist-tags job moves it."
           fi
 
-  # After a release, `next` follows it on every package (npm-dist-tags.yml):
-  # trusted publishing covers `npm publish` only, so this one step uses the
-  # npm-dist-tags environment's token. A candidate moves `next` by publishing.
+  # After a release, `next` follows it on every package (npm-dist-tags.yml),
+  # with trusted publishing: npm checks the calling workflow, so publish.yml's
+  # publisher on each package moves the tag once it has "Allow npm dist-tag"
+  # on. A candidate moves `next` by publishing.
   npm-dist-tags:
     name: npm next follows the release
     needs: [guard, npm]
     if: needs.guard.outputs.channel == 'release'
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/npm-dist-tags.yml
     with:
       version: ${{ needs.guard.outputs.version }}
-      from_release: true
-    secrets: inherit
 
   # What the registries now serve installs and runs: pip from PyPI (a
   # candidate's pre-release by its exact version, which pip installs without

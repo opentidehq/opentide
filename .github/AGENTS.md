@@ -301,8 +301,9 @@ trigger stays harmless.
 - [`release-pipeline.yml`](workflows/release-pipeline.yml): the one release pipeline (above), which
   ci.yml's release tier and publish.yml's `build` call.
 - [`npm-dist-tags.yml`](workflows/npm-dist-tags.yml): after a final release, points npm's `next` at
-  it on every package, with the `npm-dist-tags` environment's token (trusted publishing covers
-  `npm publish` only). publish.yml calls it; Run workflow with a version runs it alone.
+  it on every package, with trusted publishing (no token; each package's `publish.yml` publisher
+  needs **Allow npm dist-tag**, `docs/internal/publishing.md`). publish.yml calls it; Run workflow
+  with a version runs it alone, which needs a publisher naming `npm-dist-tags.yml`.
 - [`nightly.yml`](workflows/nightly.yml): the nightly set (above), which ci.yml's `nightly` job
   calls; Run workflow runs it alone (its `features` input is changes.py's, which ci.yml passes).
 - [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target (`seconds`, ten minutes by
@@ -381,8 +382,8 @@ a public candidate the guard also checks, before anything is built, that every n
 exists on npm (the registry's JSON, no login: `docs/internal/publishing.md`, "The npm pre-flight
 check"; trusted-publisher configuration cannot be read without one and is not checked), and refuses a
 resume of a candidate before `v1.0.0-rc.3`. The `npm` job never moves `next` backwards, checks every
-package's dist-tags, and names the packages a maintainer must move with `npm dist-tag add` after a
-final release (trusted publishing covers `npm publish` only). The
+package's dist-tags, and names the packages whose `next` trails `latest` after a final release, which
+the `npm-dist-tags` job then moves with trusted publishing. The
 GitHub Release carries `opentide-wasm32-wasip1.wasm`, the command line as one WASI module for the VS
 Code extension (built by `release-pipeline.yml`'s `wasm` job with the release's
 `OPENTIDE_BUILD_VERSION`, run under wasmtime before it is an asset, a *product* asset for the licence scan). `dry_run` publishes nothing;
