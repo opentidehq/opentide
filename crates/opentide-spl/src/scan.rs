@@ -3,6 +3,9 @@
 //! authored text and never rewrite it.
 
 use super::Catalog;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 pub(crate) fn split_segments(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     let bytes = source.as_bytes();
@@ -70,35 +73,6 @@ pub(crate) fn cut(source: &str, start: usize, end: usize) -> &str {
     text.unwrap_or_default()
 }
 
-pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
-    if let Some(next) = skip_comment(source, i, end) {
-        return Some(next);
-    }
-    let bytes = source.as_bytes();
-    if i >= end {
-        return None;
-    }
-    if bytes[i] == b'"' || bytes[i] == b'\'' {
-        return Some(end_quoted(bytes, i, end));
-    }
-    if bytes[i] == b'`' {
-        return Some(end_of_macro(bytes, i, end));
-    }
-    None
-}
-
-pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    if i + 3 <= end && &bytes[i..i + 3] == b"```" {
-        let mut j = i + 3;
-        while j + 3 <= end && &bytes[j..j + 3] != b"```" {
-            j += 1;
-        }
-        return Some((j + 3).min(end));
-    }
-    None
-}
-
 pub(crate) fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> usize {
     let bytes = source.as_bytes();
     loop {
@@ -126,29 +100,362 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
     Some((i, j))
 }
 
-pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < end {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == quote {
-            return (i + 1).min(end);
-        }
-        i += 1;
-    }
-    end
+verus! {
+
+// The scans of hidden text, the stage and bracket scans, and the plan's walk
+// are proved with Verus (#2668, `.agents/skills/verus/SKILL.md`). For every
+// text and bounds none panics (an `end` past the text is read as its end);
+// `skip_hidden` is `skip_ref`, which skips only from a quote or a backtick,
+// always forward and no further than `end`.
+
+/// Whether hidden text can start at a byte: a quote, or a backtick (a macro,
+/// or a comment's three).
+pub open spec fn opens_hidden(c: u8) -> bool {
+    c == 0x22u8 || c == 0x27u8 || c == 0x60u8
 }
 
-pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> usize {
+/// `end`, no further than the end of the text.
+pub open spec fn stop_at(b: Seq<u8>, end: int) -> int {
+    if end < b.len() {
+        end
+    } else {
+        b.len() as int
+    }
+}
+
+/// Whether three backticks start at `j`.
+pub open spec fn ticks(b: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 3 <= b.len() && b[j] == 0x60u8 && b[j + 1] == 0x60u8 && b[j + 2] == 0x60u8
+}
+
+/// The end of a comment's body from `j`: after the first three backticks
+/// that end before `stop`, or `stop`.
+pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if stop - j >= 3 && j >= 0 {
+        if ticks(b, j) {
+            j + 3
+        } else {
+            comment_close(b, j + 1, stop)
+        }
+    } else {
+        stop
+    }
+}
+
+/// The reference comment scan: the end of the ```` ``` ```` comment at `i`.
+pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
+    let stop = stop_at(b, end);
+    if 0 <= i && stop - i >= 3 && ticks(b, i) {
+        Some(comment_close(b, i + 3, stop))
+    } else {
+        None
+    }
+}
+
+/// The end of a quoted string's body from `j`, closed by `quote`, `\`
+/// escaping the byte after it.
+pub open spec fn quote_close(b: Seq<u8>, j: int, stop: int, quote: u8) -> int
+    decreases stop - j,
+{
+    if j < 0 || j >= stop || stop > b.len() {
+        stop
+    } else if b[j] == 0x5Cu8 {
+        if stop - j <= 2 {
+            stop
+        } else {
+            quote_close(b, j + 2, stop, quote)
+        }
+    } else if b[j] == quote {
+        j + 1
+    } else {
+        quote_close(b, j + 1, stop, quote)
+    }
+}
+
+/// The reference quoted-string scan from the quote at `start`.
+pub open spec fn quoted_ref(b: Seq<u8>, start: int, end: int) -> int {
+    let stop = stop_at(b, end);
+    if start < 0 || start >= stop {
+        stop
+    } else {
+        quote_close(b, start + 1, stop, b[start])
+    }
+}
+
+/// The end of a macro's body from `j`: after the first backtick, or `stop`.
+pub open spec fn macro_close(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if j < 0 || j >= stop || stop > b.len() {
+        stop
+    } else if b[j] == 0x60u8 {
+        j + 1
+    } else {
+        macro_close(b, j + 1, stop)
+    }
+}
+
+/// The reference macro scan from the backtick at `start`.
+pub open spec fn macro_ref(b: Seq<u8>, start: int, end: int) -> int {
+    let stop = stop_at(b, end);
+    if start < 0 || start >= stop {
+        stop
+    } else {
+        macro_close(b, start + 1, stop)
+    }
+}
+
+/// The reference hidden-text scan: what `skip_hidden` returns.
+pub open spec fn skip_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
+    let stop = stop_at(b, end);
+    if comment_ref(b, i, end) is Some {
+        comment_ref(b, i, end)
+    } else if i < 0 || i >= stop {
+        None
+    } else if b[i] == 0x22u8 || b[i] == 0x27u8 {
+        Some(quoted_ref(b, i, stop))
+    } else if b[i] == 0x60u8 {
+        Some(macro_ref(b, i, stop))
+    } else {
+        None
+    }
+}
+
+/// An index the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j <= stop,
+    ensures
+        j < comment_close(b, j, stop) <= stop || (comment_close(b, j, stop) == stop && stop - j < 3),
+    decreases stop - j,
+{
+    if stop - j >= 3 && !ticks(b, j) {
+        lemma_comment_close(b, j + 1, stop);
+    }
+}
+
+proof fn lemma_quote_close(b: Seq<u8>, j: int, stop: int, quote: u8)
+    requires
+        0 <= j,
+    ensures
+        j <= stop ==> j <= quote_close(b, j, stop, quote) <= stop,
+        j > stop ==> quote_close(b, j, stop, quote) == stop,
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() {
+        if b[j] == 0x5Cu8 {
+            if stop - j > 2 {
+                lemma_quote_close(b, j + 2, stop, quote);
+            }
+        } else if b[j] != quote {
+            lemma_quote_close(b, j + 1, stop, quote);
+        }
+    }
+}
+
+proof fn lemma_macro_close(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j,
+    ensures
+        j <= stop ==> j <= macro_close(b, j, stop) <= stop,
+        j > stop ==> macro_close(b, j, stop) == stop,
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() && b[j] != 0x60u8 {
+        lemma_macro_close(b, j + 1, stop);
+    }
+}
+
+/// `skip_ref` skips only from a quote or a backtick, forward, and no further
+/// than `end` (and the text).
+pub proof fn lemma_skip_ref(b: Seq<u8>, i: int, end: int)
+    ensures
+        skip_ref(b, i, end) matches Some(n) ==> 0 <= i < n && n <= end && n <= b.len() && i
+            < b.len() && opens_hidden(b[i]),
+{
+    let stop = stop_at(b, end);
+    if 0 <= i && stop - i >= 3 && ticks(b, i) {
+        lemma_comment_close(b, i + 3, stop);
+    } else if 0 <= i < stop {
+        lemma_quote_close(b, i + 1, stop, b[i]);
+        lemma_macro_close(b, i + 1, stop);
+    }
+}
+
+/// `end`, no further than the end of `bytes`: a scan never reads past the
+/// text.
+fn within(bytes: &[u8], end: usize) -> (r: usize)
+    ensures
+        r == stop_at(bytes@, end as int),
+{
+    if end < bytes.len() {
+        end
+    } else {
+        bytes.len()
+    }
+}
+
+/// The end of the hidden text (a comment, a quoted string, a macro) that
+/// starts at `i`, before `end`; `None` if none starts there.
+pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        opt(r) == skip_ref(source.spec_bytes(), i as int, end as int),
+        r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len() && opens_hidden(
+            source.spec_bytes()[i as int],
+        ),
+{
+    proof {
+        lemma_skip_ref(source.spec_bytes(), i as int, end as int);
+    }
+    if let Some(next) = skip_comment(source, i, end) {
+        return Some(next);
+    }
+    let bytes = source.as_bytes();
+    let stop = within(bytes, end);
+    if i >= stop {
+        return None;
+    }
+    if bytes[i] == b'"' || bytes[i] == b'\'' {
+        return Some(end_quoted(bytes, i, stop));
+    }
+    if bytes[i] == b'`' {
+        return Some(end_of_macro(bytes, i, stop));
+    }
+    None
+}
+
+/// The end of the ```` ``` ```` comment that starts at `i`, or `end` if it
+/// is not closed before; `None` if none starts there.
+pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        opt(r) == comment_ref(source.spec_bytes(), i as int, end as int),
+        r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len()
+            && source.spec_bytes()[i as int] == 0x60u8,
+{
+    let bytes = source.as_bytes();
+    let stop = within(bytes, end);
+    if i < stop && stop - i >= 3 && bytes[i] == b'`' && bytes[i + 1] == b'`' && bytes[i + 2] == b'`' {
+        let mut j = i + 3;
+        while stop - j >= 3 && !(bytes[j] == b'`' && bytes[j + 1] == b'`' && bytes[j + 2] == b'`')
+            invariant
+                i + 3 <= j <= stop,
+                stop <= bytes@.len(),
+                stop == stop_at(bytes@, end as int),
+                comment_close(bytes@, j as int, stop as int) == comment_close(
+                    bytes@,
+                    i + 3,
+                    stop as int,
+                ),
+            decreases stop - j,
+        {
+            j += 1;
+        }
+        proof {
+            lemma_comment_close(bytes@, i + 3, stop as int);
+        }
+        return Some(
+            if stop - j >= 3 {
+                j + 3
+            } else {
+                stop
+            },
+        );
+    }
+    None
+}
+
+/// The end of the quoted string that starts at `start` (its quote, `\`
+/// escaping the byte after it), or `end` if it is not closed before.
+pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
+    ensures
+        r == quoted_ref(bytes@, start as int, end as int),
+        r <= end,
+        start < end && start < bytes@.len() ==> start < r,
+{
+    let stop = within(bytes, end);
+    if start >= stop {
+        return stop;
+    }
+    let quote = bytes[start];
     let mut i = start + 1;
-    while i < end && bytes[i] != b'`' {
+    proof {
+        lemma_quote_close(bytes@, i as int, stop as int, quote);
+    }
+    while i < stop
+        invariant
+            start < i <= stop,
+            stop <= end,
+            stop <= bytes@.len(),
+            stop == stop_at(bytes@, end as int),
+            quote == bytes@[start as int],
+            quote_close(bytes@, i as int, stop as int, quote) == quote_close(
+                bytes@,
+                start + 1,
+                stop as int,
+                quote,
+            ),
+        decreases stop - i,
+    {
+        if bytes[i] == b'\\' {
+            if stop - i <= 2 {
+                return stop;
+            }
+            i += 2;
+        } else if bytes[i] == quote {
+            return i + 1;
+        } else {
+            i += 1;
+        }
+    }
+    stop
+}
+
+/// The end of the macro that starts at the backtick at `start`, or `end` if
+/// it is not closed before.
+pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
+    ensures
+        r == macro_ref(bytes@, start as int, end as int),
+        r <= end,
+        start < end && start < bytes@.len() ==> start < r,
+{
+    let stop = within(bytes, end);
+    if start >= stop {
+        return stop;
+    }
+    let mut i = start + 1;
+    proof {
+        lemma_macro_close(bytes@, i as int, stop as int);
+    }
+    while i < stop && bytes[i] != b'`'
+        invariant
+            start < i <= stop,
+            stop <= bytes@.len(),
+            macro_close(bytes@, i as int, stop as int) == macro_close(
+                bytes@,
+                start + 1,
+                stop as int,
+            ),
+        decreases stop - i,
+    {
         i += 1;
     }
-    (i + 1).min(end)
+    if i < stop {
+        i + 1
+    } else {
+        stop
+    }
 }
+
+} // verus!
 
 /// The end of the `[ ... ]` subsearch that opens at `start` (past its `]`).
 pub(crate) fn end_of_brackets(source: &str, start: usize, end: usize) -> usize {
@@ -216,12 +523,12 @@ pub(crate) fn is_field(source: &str, at: usize, end: usize) -> bool {
     matches!(source.as_bytes().get(i), Some(b'=' | b'!' | b'<' | b'>'))
 }
 
-/// Subsearches nested deeper than the parser accepts (its `MAX_DEPTH` over
-/// what one subsearch costs: 256 levels) are not walked: the parser has
-/// reported the query, and every level a walk descends rescans the text
-/// inside it.
-pub(crate) const MAX_SUBSEARCH_DEPTH: usize =
-    (crate::parser::MAX_DEPTH / crate::parser::SUBSEARCH_WEIGHT_LEVELS) as usize;
+// The walk's depth cut is the parser's: its `MAX_DEPTH` over what one
+// subsearch costs.
+const _: () = assert!(
+    MAX_SUBSEARCH_DEPTH
+        == (crate::parser::MAX_DEPTH / crate::parser::SUBSEARCH_WEIGHT_LEVELS) as usize
+);
 
 /// When a stage's subsearches are walked: before its own checks or after.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,122 +538,1635 @@ pub(crate) enum Order {
 }
 
 /// What a walk skips as text that cannot open or close a subsearch or end a
-/// stage (comments, quoted strings, macros): `skip_hidden`'s shape. Hidden
-/// text starts with a quote or a backtick (a comment's three of them): a
-/// `Hidden` gives `None` at any other byte, so a scan calls it only at those
-/// ([`next_stop`]).
+/// stage (comments, quoted strings, macros): `skip_hidden`'s shape, as the
+/// tests' byte-by-byte references take it.
+#[cfg(test)]
 pub(crate) type Hidden = fn(&str, usize, usize) -> Option<usize>;
 
-/// Bytes a scan stops at: those [`Hidden`] text starts with, and `extra`.
-const fn stops(extra: &[u8]) -> [bool; 256] {
-    let mut table = [false; 256];
-    table[b'"' as usize] = true;
-    table[b'\'' as usize] = true;
-    table[b'`' as usize] = true;
-    let mut k = 0;
-    while k < extra.len() {
-        table[extra[k] as usize] = true;
-        k += 1;
-    }
-    table
+verus! {
+
+broadcast use {
+    vstd::std_specs::hash::group_hash_axioms,
+    vstd::std_specs::hash::axiom_usize_obeys_hash_table_key_model,
+    vstd::std_specs::hash::axiom_random_state_builds_valid_hashers,
+    vstd::laws_eq::group_laws_eq,
+};
+
+/// The hidden-text rule a walk skips with: `skip_hidden`. A closed set, so
+/// the proof reads what each does; tests add the copies they check against.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HiddenRule {
+    /// `skip_hidden`: comments, quoted strings and macros.
+    Scan,
+    /// The search operators' copy of the rule, as it was.
+    #[cfg(test)]
+    Own,
+    /// `skip_hidden`, counting the bytes it is asked at.
+    #[cfg(test)]
+    Counting,
 }
 
-/// Where [`bracket_pairs`] stops: hidden text and brackets.
-const PAIR_STOPS: [bool; 256] = stops(b"[]");
-/// Where [`top_level`] stops: hidden text, a stage's `|` and a `[`.
-const STAGE_STOPS: [bool; 256] = stops(b"|[");
+/// The end of the hidden text `rule` finds at `i`, before `end`.
+pub(crate) fn hides(rule: HiddenRule, source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        opt(r) == skip_ref(source.spec_bytes(), i as int, end as int),
+{
+    match rule {
+        HiddenRule::Scan => skip_hidden(source, i, end),
+        #[cfg(test)]
+        HiddenRule::Own => crate::search_operators::skip_hidden_own(source, i, end),
+        #[cfg(test)]
+        HiddenRule::Counting => plan_tests::counting(source, i, end),
+    }
+}
 
-/// The first byte of `i..end` in `stops`, or `end`: the bytes between are
-/// neither hidden text nor anything the scan reads (ADR 0014 §4: the walk
-/// called its [`Hidden`] at every byte).
-fn next_stop(bytes: &[u8], i: usize, end: usize, stops: &[bool; 256]) -> usize {
-    bytes[i..end]
-        .iter()
-        .position(|&b| stops[usize::from(b)])
-        .map_or(end, |at| i + at)
+/// Where `bracket_pairs` stops: hidden text and brackets.
+pub open spec fn pair_stop(c: u8) -> bool {
+    opens_hidden(c) || c == 0x5Bu8 || c == 0x5Du8
+}
+
+/// Where `top_level` stops: hidden text, a stage's `|` and a `[`.
+pub open spec fn stage_stop(c: u8) -> bool {
+    opens_hidden(c) || c == 0x7Cu8 || c == 0x5Bu8
+}
+
+/// The first byte of `i..end` that `bracket_pairs` stops at, or `end`.
+fn next_pair_stop(bytes: &[u8], i: usize, end: usize) -> (r: usize)
+    requires
+        i <= end <= bytes@.len(),
+    ensures
+        i <= r <= end,
+        r < end ==> pair_stop(bytes@[r as int]),
+        forall|k: int| i <= k < r ==> !pair_stop(#[trigger] bytes@[k]),
+{
+    let mut j = i;
+    while j < end && !matches!(bytes[j], b'"' | b'\'' | b'`' | b'[' | b']')
+        invariant
+            i <= j <= end <= bytes@.len(),
+            forall|k: int| i <= k < j ==> !pair_stop(#[trigger] bytes@[k]),
+        decreases end - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The first byte of `i..end` that `top_level` stops at, or `end`.
+fn next_stage_stop(bytes: &[u8], i: usize, end: usize) -> (r: usize)
+    requires
+        i <= end <= bytes@.len(),
+    ensures
+        i <= r <= end,
+        r < end ==> stage_stop(bytes@[r as int]),
+        forall|k: int| i <= k < r ==> !stage_stop(#[trigger] bytes@[k]),
+{
+    let mut j = i;
+    while j < end && !matches!(bytes[j], b'"' | b'\'' | b'`' | b'|' | b'[')
+        invariant
+            i <= j <= end <= bytes@.len(),
+            forall|k: int| i <= k < j ==> !stage_stop(#[trigger] bytes@[k]),
+        decreases end - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The byte-by-byte bracket scan (the tests' `bracket_pairs_bytewise`) from
+/// `i`, with the `[`s still open and the pairs found.
+pub open spec fn pairs_scan(
+    b: Seq<u8>,
+    i: int,
+    end: int,
+    open: Seq<usize>,
+    pairs: Map<usize, usize>,
+) -> Map<usize, usize>
+    decreases end - i,
+{
+    if i < 0 || i >= end || end > b.len() {
+        pairs
+    } else {
+        match skip_ref(b, i, end) {
+            Some(n) => if i < n <= end {
+                pairs_scan(b, n, end, open, pairs)
+            } else {
+                pairs
+            },
+            None => if b[i] == 0x5Bu8 {
+                pairs_scan(b, i + 1, end, open.push(i as usize), pairs)
+            } else if b[i] == 0x5Du8 && open.len() > 0 {
+                pairs_scan(b, i + 1, end, open.drop_last(), pairs.insert(open.last(), i as usize))
+            } else {
+                pairs_scan(b, i + 1, end, open, pairs)
+            },
+        }
+    }
+}
+
+/// The reference bracket pairs of `start..end`.
+pub open spec fn pairs_ref(b: Seq<u8>, start: int, end: int) -> Map<usize, usize> {
+    pairs_scan(b, start, stop_at(b, end), Seq::empty(), Map::empty())
+}
+
+/// Pairs nest: each closes after it opens, and two pairs are disjoint or
+/// one is inside the other.
+pub open spec fn nested(pairs: Map<usize, usize>) -> bool {
+    &&& forall|a: usize| #[trigger] pairs.contains_key(a) ==> a < pairs[a]
+    &&& forall|a: usize, c: usize|
+        #[trigger] pairs.contains_key(a) && #[trigger] pairs.contains_key(c) && a < c ==> pairs[a]
+            < c || pairs[c] < pairs[a]
+}
+
+/// The scan's state: the open `[`s rise, are before `i`, and lie outside
+/// every pair found; the pairs found close before `i` and nest.
+pub open spec fn pairs_state(open: Seq<usize>, pairs: Map<usize, usize>, i: int) -> bool {
+    &&& forall|k: int| 0 <= k < open.len() ==> #[trigger] open[k] < i
+    &&& forall|k: int, l: int| 0 <= k < l < open.len() ==> #[trigger] open[k] < #[trigger] open[l]
+    &&& nested(pairs)
+    &&& forall|a: usize| #[trigger] pairs.contains_key(a) ==> pairs[a] < i
+    &&& forall|k: int, a: usize|
+        0 <= k < open.len() && #[trigger] pairs.contains_key(a) ==> pairs[a] < #[trigger] open[k]
+            || open[k] < a
+}
+
+/// Bytes the scan does not stop at change nothing.
+proof fn lemma_pairs_jump(
+    b: Seq<u8>,
+    i: int,
+    j: int,
+    end: int,
+    open: Seq<usize>,
+    pairs: Map<usize, usize>,
+)
+    requires
+        0 <= i <= j <= end <= b.len(),
+        forall|k: int| i <= k < j ==> !pair_stop(#[trigger] b[k]),
+    ensures
+        pairs_scan(b, i, end, open, pairs) == pairs_scan(b, j, end, open, pairs),
+    decreases j - i,
+{
+    if i < j {
+        lemma_skip_ref(b, i, end);
+        assert(!pair_stop(b[i]));
+        lemma_pairs_jump(b, i + 1, j, end, open, pairs);
+    }
 }
 
 /// Every `[` of `start..end` and the `]` that closes it, found in one pass;
 /// a `[` never closed is absent.
-fn bracket_pairs(
+pub(crate) fn bracket_pairs(
     source: &str,
     (start, end): (usize, usize),
-    hidden: Hidden,
-) -> std::collections::HashMap<usize, usize> {
+    rule: HiddenRule,
+) -> (r: std::collections::HashMap<usize, usize>)
+    ensures
+        r@ == pairs_ref(source.spec_bytes(), start as int, end as int),
+        nested(r@),
+        vstd::std_specs::hash::hash_map_inv(&r),
+{
     let bytes = source.as_bytes();
-    let (mut open, mut pairs) = (Vec::new(), std::collections::HashMap::new());
+    let ghost b = bytes@;
+    let stop = within(bytes, end);
+    let mut open: Vec<usize> = Vec::new();
+    let mut pairs = std::collections::HashMap::new();
     let mut i = start;
-    while i < end {
-        i = next_stop(bytes, i, end, &PAIR_STOPS);
-        if i >= end {
-            break;
+    while i < stop
+        invariant
+            b == bytes@,
+            b == source.spec_bytes(),
+            stop == stop_at(b, end as int),
+            stop <= b.len(),
+            start <= i,
+            vstd::std_specs::hash::hash_map_inv(&pairs),
+            pairs_state(open@, pairs@, i as int),
+            pairs_scan(b, i as int, stop as int, open@, pairs@) == pairs_ref(b, start as int, end as int),
+        decreases stop - i,
+    {
+        let j = next_pair_stop(bytes, i, stop);
+        proof {
+            lemma_pairs_jump(b, i as int, j as int, stop as int, open@, pairs@);
         }
-        if let Some(next) = hidden(source, i, end) {
-            i = next;
-            continue;
-        }
-        match bytes[i] {
-            b'[' => open.push(i),
-            b']' => {
-                if let Some(at) = open.pop() {
-                    pairs.insert(at, i);
-                }
+        i = j;
+        if i < stop {
+            proof {
+                lemma_skip_ref(b, i as int, stop as int);
             }
-            _ => {}
+            match hides(rule, source, i, stop) {
+                Some(next) => {
+                    i = next;
+                },
+                None => {
+                    if bytes[i] == b'[' {
+                        open.push(i);
+                    } else if bytes[i] == b']' {
+                        let ghost was = open@;
+                        let ghost found = pairs@;
+                        if let Some(at) = open.pop() {
+                            pairs.insert(at, i);
+                            proof {
+                                assert(pairs@ == found.insert(at, i));
+                                assert(at == was.last());
+                                assert(open@ == was.drop_last());
+                                assert forall|k: int| 0 <= k < was.len() implies #[trigger] was[k] <= at by {
+                                    if k < was.len() - 1 {
+                                        assert(was[k] < was[was.len() - 1]);
+                                    }
+                                }
+                                assert forall|k: int, a: usize|
+                                    0 <= k < open@.len() && #[trigger] pairs@.contains_key(a) implies pairs@[a]
+                                    < #[trigger] open@[k] || open@[k] < a by {
+                                    assert(open@[k] == was[k]);
+                                    assert(was[k] < at);
+                                    if a != at {
+                                        assert(found.contains_key(a));
+                                    }
+                                }
+                                assert forall|a: usize, c: usize|
+                                    #[trigger] pairs@.contains_key(a) && #[trigger] pairs@.contains_key(c)
+                                        && a < c implies pairs@[a] < c || pairs@[c] < pairs@[a] by {
+                                    if a == at {
+                                        assert(found.contains_key(c));
+                                    } else if c == at {
+                                        assert(found.contains_key(a));
+                                    }
+                                }
+                            };
+                        }
+                    }
+                    i += 1;
+                },
+            }
         }
-        i += 1;
+    }
+    proof {
+        assert(pairs_scan(b, i as int, stop as int, open@, pairs@) == pairs@);
     }
     pairs
 }
 
+/// The byte-by-byte stage scan (the tests' `top_level_bytewise`) from `i`,
+/// with the spans found and where the stage being read started; where its
+/// loop ends.
+pub open spec fn stages_scan(
+    b: Seq<u8>,
+    i: int,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+    out: Seq<(usize, usize)>,
+    stage_start: usize,
+) -> (Seq<(usize, usize)>, usize)
+    decreases end - i,
+{
+    if i < 0 || i >= end || end > b.len() {
+        (out, stage_start)
+    } else {
+        match skip_ref(b, i, end) {
+            Some(n) => if i < n <= end {
+                stages_scan(b, n, end, inner, pairs, out, stage_start)
+            } else {
+                (out, stage_start)
+            },
+            None => if b[i] == 0x7Cu8 && !inner {
+                stages_scan(
+                    b,
+                    i + 1,
+                    end,
+                    inner,
+                    pairs,
+                    out.push((stage_start, i as usize)),
+                    (i + 1) as usize,
+                )
+            } else if b[i] == 0x5Bu8 {
+                if pairs.contains_key(i as usize) && i <= pairs[i as usize] < end {
+                    stages_scan(
+                        b,
+                        pairs[i as usize] + 1,
+                        end,
+                        inner,
+                        pairs,
+                        if inner {
+                            out.push(((i + 1) as usize, pairs[i as usize]))
+                        } else {
+                            out
+                        },
+                        stage_start,
+                    )
+                } else {
+                    (out, stage_start)
+                }
+            } else {
+                stages_scan(b, i + 1, end, inner, pairs, out, stage_start)
+            },
+        }
+    }
+}
+
+/// The reference stages (or, with `inner`, subsearches) of `start..end`.
+pub open spec fn stages_ref(
+    b: Seq<u8>,
+    start: usize,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+) -> Seq<(usize, usize)> {
+    let stop = stop_at(b, end);
+    let (out, stage_start) = stages_scan(b, start as int, stop, inner, pairs, Seq::empty(), start);
+    if !inner && stage_start < stop {
+        out.push((stage_start, stop as usize))
+    } else {
+        out
+    }
+}
+
+proof fn lemma_stages_jump(
+    b: Seq<u8>,
+    i: int,
+    j: int,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+    out: Seq<(usize, usize)>,
+    stage_start: usize,
+)
+    requires
+        0 <= i <= j <= end <= b.len(),
+        forall|k: int| i <= k < j ==> !stage_stop(#[trigger] b[k]),
+    ensures
+        stages_scan(b, i, end, inner, pairs, out, stage_start) == stages_scan(
+            b,
+            j,
+            end,
+            inner,
+            pairs,
+            out,
+            stage_start,
+        ),
+    decreases j - i,
+{
+    if i < j {
+        lemma_skip_ref(b, i, end);
+        assert(!stage_stop(b[i]));
+        lemma_stages_jump(b, i + 1, j, end, inner, pairs, out, stage_start);
+    }
+}
+
 /// The stages of `start..end` and, with `inner`, the subsearches of it, at
-/// its top level: a subsearch is jumped over by its pair, never rescanned
-/// (each level of a walk read all the text nested inside it). After a `[`
-/// never closed nothing splits, and it opens no subsearch, as before.
+/// its top level (`stages_ref`): a subsearch is jumped over by its pair,
+/// never rescanned (each level of a walk read all the text nested inside
+/// it). After a `[` never closed nothing splits, and it opens no subsearch,
+/// as before.
+#[expect(clippy::collapsible_match, reason = "Verus takes no match guards with bindings here")]
 fn top_level(
     source: &str,
     (start, end): (usize, usize),
-    hidden: Hidden,
+    rule: HiddenRule,
     pairs: &std::collections::HashMap<usize, usize>,
     inner: bool,
-) -> Vec<(usize, usize)> {
-    #[cfg(test)]
-    TOP_LEVELS.set(TOP_LEVELS.get() + 1);
+) -> (r: Vec<(usize, usize)>)
+    requires
+        vstd::std_specs::hash::hash_map_inv(pairs),
+    ensures
+        r@ == stages_ref(source.spec_bytes(), start, end as int, inner, pairs@),
+{
     let bytes = source.as_bytes();
-    let (mut out, mut stage_start, mut i) = (Vec::new(), start, start);
-    while i < end {
-        i = next_stop(bytes, i, end, &STAGE_STOPS);
-        if i >= end {
-            break;
-        }
-        if let Some(next) = hidden(source, i, end) {
-            i = next;
-            continue;
-        }
-        match bytes[i] {
-            b'|' if !inner => {
-                out.push((stage_start, i));
-                stage_start = i + 1;
-            }
-            b'[' => match pairs.get(&i) {
-                Some(&close) if close < end => {
-                    if inner {
-                        out.push((i + 1, close));
-                    }
-                    i = close + 1;
-                    continue;
-                }
-                _ => break,
+    let ghost b = bytes@;
+    let stop = within(bytes, end);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut stage_start = start;
+    let mut i = start;
+    // A `[` never closed: nothing after it splits.
+    let mut cut = false;
+    while !cut && i < stop
+        invariant
+            b == bytes@,
+            b == source.spec_bytes(),
+            stop == stop_at(b, end as int),
+            stop <= b.len(),
+            start <= i,
+            vstd::std_specs::hash::hash_map_inv(pairs),
+            cut ==> i < stop,
+            stages_scan(b, start as int, stop as int, inner, pairs@, Seq::empty(), start) == if cut {
+                (out@, stage_start)
+            } else {
+                stages_scan(b, i as int, stop as int, inner, pairs@, out@, stage_start)
             },
-            _ => {}
+        decreases stop - i + if cut { 0int } else { 1int },
+    {
+        let j = next_stage_stop(bytes, i, stop);
+        proof {
+            lemma_stages_jump(b, i as int, j as int, stop as int, inner, pairs@, out@, stage_start);
         }
-        i += 1;
+        i = j;
+        if i < stop {
+            proof {
+                lemma_skip_ref(b, i as int, stop as int);
+            }
+            match hides(rule, source, i, stop) {
+                Some(next) => {
+                    i = next;
+                },
+                None => {
+                    if bytes[i] == b'|' && !inner {
+                        out.push((stage_start, i));
+                        stage_start = i + 1;
+                        i += 1;
+                    } else if bytes[i] == b'[' {
+                        match pairs.get(&i) {
+                            Some(&close) => {
+                                if i <= close && close < stop {
+                                    if inner {
+                                        out.push((i + 1, close));
+                                    }
+                                    i = close + 1;
+                                } else {
+                                    cut = true;
+                                }
+                            },
+                            None => {
+                                cut = true;
+                            },
+                        }
+                    } else {
+                        i += 1;
+                    }
+                },
+            }
+        }
     }
-    if !inner && stage_start < end {
-        out.push((stage_start, end));
+    if !inner && stage_start < stop {
+        out.push((stage_start, stop));
     }
     out
 }
+
+} // verus!
+
+verus! {
+
+/// Subsearches nested deeper than the parser accepts (its `MAX_DEPTH` over
+/// what one subsearch costs: 256 levels) are not walked: the parser has
+/// reported the query, and every level a walk descends rescans the text
+/// inside it.
+pub(crate) const MAX_SUBSEARCH_DEPTH: usize = 256;
+
+/// A pipeline of a [`Plan`]: its stages, and for each stage the pipelines of
+/// its subsearches.
+pub(crate) type Pipeline = (Vec<(usize, usize)>, Vec<Vec<usize>>);
+
+/// The subsearches of `stage` in a pipeline at `depth`: none past
+/// `MAX_SUBSEARCH_DEPTH`.
+pub(crate) open spec fn subs_of(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    stage: (usize, usize),
+    depth: int,
+) -> Seq<(usize, usize)> {
+    if depth > MAX_SUBSEARCH_DEPTH {
+        Seq::empty()
+    } else {
+        stages_ref(b, stage.0, stage.1 as int, true, pairs)
+    }
+}
+
+/// Pipeline `id` of plan `p` is the pipeline `range` at `depth`: its stages
+/// are the range's, each stage's subsearches are later pipelines of the plan,
+/// each built from its subsearch.
+pub(crate) open spec fn built(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+) -> bool
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
+{
+    &&& 0 <= id < p.len()
+    &&& p[id].0@ == stages_ref(b, range.0, range.1 as int, false, pairs)
+    &&& p[id].1@.len() == p[id].0@.len()
+    &&& forall|k: int|
+        0 <= k < p[id].1@.len() ==> #[trigger] p[id].1@[k]@.len() == subs_of(
+            b,
+            pairs,
+            p[id].0@[k],
+            depth,
+        ).len()
+    &&& forall|k: int, c: int|
+        0 <= k < p[id].1@.len() && 0 <= c < p[id].1@[k]@.len() ==> {
+            &&& id < #[trigger] p[id].1@[k]@[c] < p.len()
+            &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                b,
+                pairs,
+                p,
+                p[id].1@[k]@[c] as int,
+                subs_of(b, pairs, p[id].0@[k], depth)[c],
+                depth + 1,
+            ))
+        }
+}
+
+/// The scanning walk of the pipeline `range` at `depth`, as the tests'
+/// `walk_scanning` makes it: `(stages, -1)` opens a pipeline with its
+/// stages, `(stages, k)` checks its stage `k`, the subsearches after the
+/// stage (`first`) or before it.
+pub(crate) open spec fn scan_ref(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    range: (usize, usize),
+    depth: int,
+    first: bool,
+) -> Seq<(Seq<(usize, usize)>, int)>
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 3int, 0int,
+{
+    let stages = stages_ref(b, range.0, range.1 as int, false, pairs);
+    seq![(stages, -1int)] + scan_stages(b, pairs, stages, 0, depth, first)
+}
+
+/// The scanning walk's events of `stages` from stage `k` on.
+pub(crate) open spec fn scan_stages(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    stages: Seq<(usize, usize)>,
+    k: int,
+    depth: int,
+    first: bool,
+) -> Seq<(Seq<(usize, usize)>, int)>
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 2int, stages.len() - k,
+{
+    if 0 <= k < stages.len() {
+        let subs = scan_subs(b, pairs, subs_of(b, pairs, stages[k], depth), 0, depth, first);
+        (if first {
+            seq![(stages, k)] + subs
+        } else {
+            subs + seq![(stages, k)]
+        }) + scan_stages(b, pairs, stages, k + 1, depth, first)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The scanning walks of subsearches `subs` from the `c`th on.
+pub(crate) open spec fn scan_subs(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    subs: Seq<(usize, usize)>,
+    c: int,
+    depth: int,
+    first: bool,
+) -> Seq<(Seq<(usize, usize)>, int)>
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 1int, subs.len() - c,
+{
+    if 0 <= c < subs.len() && depth <= MAX_SUBSEARCH_DEPTH {
+        scan_ref(b, pairs, subs[c], depth + 1, first) + scan_subs(
+            b,
+            pairs,
+            subs,
+            c + 1,
+            depth,
+            first,
+        )
+    } else {
+        Seq::empty()
+    }
+}
+
+/// How many stages pipeline `id` of a plan has.
+pub(crate) open spec fn stage_count(p: Seq<Pipeline>, id: int) -> int {
+    if 0 <= id < p.len() {
+        p[id].0@.len() as int
+    } else {
+        0
+    }
+}
+
+/// The pipelines of the subsearches of stage `k` of pipeline `id`.
+pub(crate) open spec fn children(p: Seq<Pipeline>, id: int, k: int) -> Seq<usize> {
+    if 0 <= id < p.len() && 0 <= k < p[id].1@.len() {
+        p[id].1@[k]@
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The plan's walk of pipeline `id`, a recursion over its subsearches:
+/// `(id, -1)` opens it, `(id, k)` checks its stage `k`, the subsearches'
+/// walks after the stage (`first`) or before it. A subsearch that is not a
+/// later pipeline of the plan is not walked (a built plan has none).
+pub(crate) open spec fn walk_ref(p: Seq<Pipeline>, id: int, first: bool) -> Seq<(int, int)>
+    decreases p.len() - id, 3int, 0int,
+{
+    if 0 <= id < p.len() {
+        seq![(id, -1int)] + stages_from(p, id, 0, first)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The events of the stages of pipeline `id` from stage `k` on.
+pub(crate) open spec fn stages_from(p: Seq<Pipeline>, id: int, k: int, first: bool) -> Seq<
+    (int, int),
+>
+    decreases p.len() - id, 2int, stage_count(p, id) - k,
+{
+    if 0 <= id < p.len() && 0 <= k < stage_count(p, id) {
+        stage_events(p, id, k, first) + stages_from(p, id, k + 1, first)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The events of stage `k` of pipeline `id`: the stage and its subsearches.
+pub(crate) open spec fn stage_events(p: Seq<Pipeline>, id: int, k: int, first: bool) -> Seq<
+    (int, int),
+>
+    decreases p.len() - id, 1int, 0int,
+{
+    if 0 <= id < p.len() {
+        if first {
+            seq![(id, k)] + children_from(p, id, k, 0, first)
+        } else {
+            children_from(p, id, k, 0, first) + seq![(id, k)]
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The walks of the subsearches of stage `k` of pipeline `id` from the
+/// `c`th on.
+pub(crate) open spec fn children_from(p: Seq<Pipeline>, id: int, k: int, c: int, first: bool) -> Seq<
+    (int, int),
+>
+    decreases p.len() - id, 0int, children(p, id, k).len() - c,
+{
+    if 0 <= id < p.len() && 0 <= c < children(p, id, k).len() {
+        let child = children(p, id, k)[c] as int;
+        (if id < child < p.len() {
+            walk_ref(p, child, first)
+        } else {
+            Seq::empty()
+        }) + children_from(p, id, k, c + 1, first)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What a plan's walk hands its callbacks: the stages of the pipeline, and
+/// the stage (`-1`: the pipeline opens).
+pub(crate) open spec fn contents(p: Seq<Pipeline>, events: Seq<(int, int)>) -> Seq<
+    (Seq<(usize, usize)>, int),
+> {
+    events.map_values(|e: (int, int)| (p[e.0].0@, e.1))
+}
+
+proof fn lemma_contents_add(p: Seq<Pipeline>, a: Seq<(int, int)>, c: Seq<(int, int)>)
+    ensures
+        contents(p, a + c) == contents(p, a) + contents(p, c),
+{
+    assert(contents(p, a + c) =~= contents(p, a) + contents(p, c));
+}
+
+/// A built pipeline stays built in a plan that only adds pipelines after
+/// its own subtree or changes ones before it.
+proof fn lemma_built_kept(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    q: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+)
+    requires
+        built(b, pairs, p, id, range, depth),
+        p.len() <= q.len(),
+        forall|i: int| 0 <= i < p.len() ==> #[trigger] q[i] == p[i],
+    ensures
+        built(b, pairs, q, id, range, depth),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
+{
+    assert(q[id] == p[id]);
+    assert forall|k: int, c: int|
+        0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
+            &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
+            &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                b,
+                pairs,
+                q,
+                q[id].1@[k]@[c] as int,
+                subs_of(b, pairs, q[id].0@[k], depth)[c],
+                depth + 1,
+            ))
+        } by {
+        let child = p[id].1@[k]@[c] as int;
+        assert(id < child < p.len());
+        if depth <= MAX_SUBSEARCH_DEPTH {
+            lemma_built_kept(
+                b,
+                pairs,
+                p,
+                q,
+                child,
+                subs_of(b, pairs, p[id].0@[k], depth)[c],
+                depth + 1,
+            );
+        }
+    }
+}
+
+/// A built pipeline's walk hands out the scanning walk's events.
+proof fn lemma_walk_scans(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+    first: bool,
+)
+    requires
+        built(b, pairs, p, id, range, depth),
+    ensures
+        contents(p, walk_ref(p, id, first)) == scan_ref(b, pairs, range, depth, first),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 3int, 0int,
+{
+    let stages = p[id].0@;
+    lemma_stages_scan(b, pairs, p, id, range, depth, first, 0);
+    lemma_contents_add(p, seq![(id, -1int)], stages_from(p, id, 0, first));
+    assert(contents(p, seq![(id, -1int)]) =~= seq![(stages, -1int)]);
+}
+
+proof fn lemma_stages_scan(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+    first: bool,
+    k: int,
+)
+    requires
+        built(b, pairs, p, id, range, depth),
+        0 <= k,
+    ensures
+        contents(p, stages_from(p, id, k, first)) == scan_stages(
+            b,
+            pairs,
+            p[id].0@,
+            k,
+            depth,
+            first,
+        ),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 2int, p[id].0@.len() - k,
+{
+    let stages = p[id].0@;
+    assert(stage_count(p, id) == stages.len());
+    if k < stages.len() {
+        assert(stages_from(p, id, k, first) == stage_events(p, id, k, first) + stages_from(
+            p,
+            id,
+            k + 1,
+            first,
+        ));
+        lemma_stages_scan(b, pairs, p, id, range, depth, first, k + 1);
+        lemma_subs_scan(b, pairs, p, id, range, depth, first, k, 0);
+        let kids = children_from(p, id, k, 0, first);
+        let me = seq![(id, k)];
+        assert(contents(p, me) =~= seq![(stages, k)]);
+        if first {
+            lemma_contents_add(p, me, kids);
+            lemma_contents_add(p, me + kids, stages_from(p, id, k + 1, first));
+        } else {
+            lemma_contents_add(p, kids, me);
+            lemma_contents_add(p, kids + me, stages_from(p, id, k + 1, first));
+        }
+    } else {
+        assert(contents(p, stages_from(p, id, k, first)) =~= Seq::empty());
+    }
+}
+
+proof fn lemma_subs_scan(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+    first: bool,
+    k: int,
+    c: int,
+)
+    requires
+        built(b, pairs, p, id, range, depth),
+        0 <= k < p[id].0@.len(),
+        0 <= c,
+    ensures
+        contents(p, children_from(p, id, k, c, first)) == scan_subs(
+            b,
+            pairs,
+            subs_of(b, pairs, p[id].0@[k], depth),
+            c,
+            depth,
+            first,
+        ),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth, 1int, p[id].1@[k]@.len() - c,
+{
+    let subs = subs_of(b, pairs, p[id].0@[k], depth);
+    let kids = children(p, id, k);
+    assert(kids.len() == subs.len());
+    if c < kids.len() {
+        let child = kids[c] as int;
+        assert(id < child < p.len());
+        // Past the depth cut a pipeline has no subsearches.
+        assert(depth <= MAX_SUBSEARCH_DEPTH);
+        lemma_walk_scans(b, pairs, p, child, subs[c], depth + 1, first);
+        lemma_subs_scan(b, pairs, p, id, range, depth, first, k, c + 1);
+        lemma_contents_add(p, walk_ref(p, child, first), children_from(p, id, k, c + 1, first));
+    } else {
+        assert(contents(p, children_from(p, id, k, c, first)) =~= Seq::empty());
+    }
+}
+
+/// Plans the pipeline `range` at `depth`, its subsearches after it: it is
+/// pipeline `frames.len()` on entry. `scans` counts the stage scans.
+#[expect(clippy::too_many_lines, reason = "two loops and the invariants they carry")]
+fn plan_pipeline(
+    source: &str,
+    range: (usize, usize),
+    rule: HiddenRule,
+    pairs: &std::collections::HashMap<usize, usize>,
+    depth: usize,
+    frames: &mut Vec<Pipeline>,
+    scans: &mut usize,
+)
+    requires
+        vstd::std_specs::hash::hash_map_inv(pairs),
+        1 <= depth <= MAX_SUBSEARCH_DEPTH + 1,
+    ensures
+        final(frames)@.len() > old(frames)@.len(),
+        forall|i: int| 0 <= i < old(frames)@.len() ==> #[trigger] final(frames)@[i] == old(frames)@[i],
+        built(
+            source.spec_bytes(),
+            pairs@,
+            final(frames)@,
+            old(frames)@.len() as int,
+            range,
+            depth as int,
+        ),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
+{
+    let ghost b = source.spec_bytes();
+    let ghost start = frames@;
+    let id = frames.len();
+    let stages = top_level(source, range, rule, pairs, false);
+    if *scans < usize::MAX {
+        *scans += 1;
+    }
+    frames.push((Vec::new(), Vec::new()));
+    let mut subs: Vec<Vec<usize>> = Vec::with_capacity(stages.len());
+    let mut k = 0;
+    while k < stages.len()
+        invariant
+            vstd::std_specs::hash::hash_map_inv(pairs),
+            1 <= depth <= MAX_SUBSEARCH_DEPTH + 1,
+            b == source.spec_bytes(),
+            id == start.len(),
+            k <= stages@.len(),
+            subs@.len() == k,
+            frames@.len() > id,
+            forall|i: int| 0 <= i < id ==> #[trigger] frames@[i] == start[i],
+            forall|j: int|
+                0 <= j < k ==> #[trigger] subs@[j]@.len() == subs_of(
+                    b,
+                    pairs@,
+                    stages@[j],
+                    depth as int,
+                ).len(),
+            forall|j: int, c: int|
+                0 <= j < k && 0 <= c < subs@[j]@.len() ==> {
+                    &&& id < #[trigger] subs@[j]@[c] < frames@.len()
+                    &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                        b,
+                        pairs@,
+                        frames@,
+                        subs@[j]@[c] as int,
+                        subs_of(b, pairs@, stages@[j], depth as int)[c],
+                        depth + 1,
+                    ))
+                },
+        decreases stages@.len() - k,
+    {
+        let stage = stages[k];
+        let inner = if depth > MAX_SUBSEARCH_DEPTH {
+            Vec::new()
+        } else {
+            if *scans < usize::MAX {
+        *scans += 1;
+    }
+            top_level(source, stage, rule, pairs, true)
+        };
+        proof {
+            assert(inner@ == subs_of(b, pairs@, stage, depth as int));
+        }
+        let mut ids: Vec<usize> = Vec::with_capacity(inner.len());
+        let mut c = 0;
+        while c < inner.len()
+            invariant
+                vstd::std_specs::hash::hash_map_inv(pairs),
+                1 <= depth <= MAX_SUBSEARCH_DEPTH + 1,
+                b == source.spec_bytes(),
+                id == start.len(),
+                k < stages@.len(),
+                stage == stages@[k as int],
+                subs@.len() == k,
+                inner@ == subs_of(b, pairs@, stage, depth as int),
+                c <= inner@.len(),
+                ids@.len() == c,
+                frames@.len() > id,
+                forall|i: int| 0 <= i < id ==> #[trigger] frames@[i] == start[i],
+                forall|j: int|
+                    0 <= j < k ==> #[trigger] subs@[j]@.len() == subs_of(
+                        b,
+                        pairs@,
+                        stages@[j],
+                        depth as int,
+                    ).len(),
+                forall|j: int, d: int|
+                    0 <= j < k && 0 <= d < subs@[j]@.len() ==> {
+                        &&& id < #[trigger] subs@[j]@[d] < frames@.len()
+                        &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                            b,
+                            pairs@,
+                            frames@,
+                            subs@[j]@[d] as int,
+                            subs_of(b, pairs@, stages@[j], depth as int)[d],
+                            depth + 1,
+                        ))
+                    },
+                forall|d: int|
+                    0 <= d < c ==> {
+                        &&& id < #[trigger] ids@[d] < frames@.len()
+                        &&& built(b, pairs@, frames@, ids@[d] as int, inner@[d], depth + 1)
+                    },
+            decreases inner@.len() - c,
+        {
+            let ghost before = frames@;
+            ids.push(frames.len());
+            plan_pipeline(source, inner[c], rule, pairs, depth + 1, frames, scans);
+            proof {
+                let after = frames@;
+                assert forall|j: int, d: int|
+                    0 <= j < k && 0 <= d < subs@[j]@.len() implies {
+                        &&& id < #[trigger] subs@[j]@[d] < after.len()
+                        &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                            b,
+                            pairs@,
+                            after,
+                            subs@[j]@[d] as int,
+                            subs_of(b, pairs@, stages@[j], depth as int)[d],
+                            depth + 1,
+                        ))
+                    } by {
+                    if depth <= MAX_SUBSEARCH_DEPTH {
+                        lemma_built_kept(
+                            b,
+                            pairs@,
+                            before,
+                            after,
+                            subs@[j]@[d] as int,
+                            subs_of(b, pairs@, stages@[j], depth as int)[d],
+                            depth + 1,
+                        );
+                    }
+                }
+                assert forall|d: int| 0 <= d < c + 1 implies {
+                    &&& id < #[trigger] ids@[d] < after.len()
+                    &&& built(b, pairs@, after, ids@[d] as int, inner@[d], depth + 1)
+                } by {
+                    if d < c {
+                        lemma_built_kept(
+                            b,
+                            pairs@,
+                            before,
+                            after,
+                            ids@[d] as int,
+                            inner@[d],
+                            depth + 1,
+                        );
+                    }
+                }
+            }
+            c += 1;
+        }
+        let ghost done = subs@;
+        subs.push(ids);
+        proof {
+            assert forall|j: int| 0 <= j < k + 1 implies #[trigger] subs@[j]@.len() == subs_of(
+                b,
+                pairs@,
+                stages@[j],
+                depth as int,
+            ).len() by {
+                if j < k {
+                    assert(subs@[j] == done[j]);
+                }
+            }
+            assert forall|j: int, d: int| 0 <= j < k + 1 && 0 <= d < subs@[j]@.len() implies {
+                &&& id < #[trigger] subs@[j]@[d] < frames@.len()
+                &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                    b,
+                    pairs@,
+                    frames@,
+                    subs@[j]@[d] as int,
+                    subs_of(b, pairs@, stages@[j], depth as int)[d],
+                    depth + 1,
+                ))
+            } by {
+                if j < k {
+                    assert(subs@[j] == done[j]);
+                }
+            }
+        }
+        k += 1;
+    }
+    let ghost before = frames@;
+    frames.set(id, (stages, subs));
+    proof {
+        let after = frames@;
+        assert(after[id as int].0@ == stages@);
+        assert forall|k: int, c: int|
+            0 <= k < after[id as int].1@.len() && 0 <= c < after[id as int].1@[k]@.len() implies {
+                &&& id < #[trigger] after[id as int].1@[k]@[c] < after.len()
+                &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                    b,
+                    pairs@,
+                    after,
+                    after[id as int].1@[k]@[c] as int,
+                    subs_of(b, pairs@, after[id as int].0@[k], depth as int)[c],
+                    depth + 1,
+                ))
+            } by {
+            if depth <= MAX_SUBSEARCH_DEPTH {
+                lemma_built_kept_after(
+                    b,
+                    pairs@,
+                    before,
+                    after,
+                    after[id as int].1@[k]@[c] as int,
+                    subs_of(b, pairs@, after[id as int].0@[k], depth as int)[c],
+                    depth + 1,
+                    id as int,
+                );
+            }
+        }
+    };
+}
+
+/// A built pipeline stays built when a pipeline before it changes.
+proof fn lemma_built_kept_after(
+    b: Seq<u8>,
+    pairs: Map<usize, usize>,
+    p: Seq<Pipeline>,
+    q: Seq<Pipeline>,
+    id: int,
+    range: (usize, usize),
+    depth: int,
+    changed: int,
+)
+    requires
+        built(b, pairs, p, id, range, depth),
+        changed < id,
+        q.len() == p.len(),
+        forall|i: int| 0 <= i < p.len() && i != changed ==> #[trigger] q[i] == p[i],
+    ensures
+        built(b, pairs, q, id, range, depth),
+    decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
+{
+    assert(q[id] == p[id]);
+    assert forall|k: int, c: int|
+        0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
+            &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
+            &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+                b,
+                pairs,
+                q,
+                q[id].1@[k]@[c] as int,
+                subs_of(b, pairs, q[id].0@[k], depth)[c],
+                depth + 1,
+            ))
+        } by {
+        if depth <= MAX_SUBSEARCH_DEPTH {
+            lemma_built_kept_after(
+                b,
+                pairs,
+                p,
+                q,
+                p[id].1@[k]@[c] as int,
+                subs_of(b, pairs, p[id].0@[k], depth)[c],
+                depth + 1,
+                changed,
+            );
+        }
+    }
+}
+
+/// The plan of `start..end` of `source`: its bracket pairs and its
+/// pipelines, the outer one first, whose walk in either order hands out
+/// what the scanning walk did (`scan_ref`). `scans` counts the stage scans.
+fn plan_of(source: &str, (start, end): (usize, usize), rule: HiddenRule) -> (r: (
+    std::collections::HashMap<usize, usize>,
+    Vec<Pipeline>,
+    usize,
+))
+    ensures
+        r.0@ == pairs_ref(source.spec_bytes(), start as int, end as int),
+        r.1@.len() > 0,
+        built(source.spec_bytes(), r.0@, r.1@, 0, (start, end), 1),
+        forall|first: bool|
+            contents(r.1@, #[trigger] walk_ref(r.1@, 0, first)) == scan_ref(
+                source.spec_bytes(),
+                r.0@,
+                (start, end),
+                1,
+                first,
+            ),
+{
+    let pairs = bracket_pairs(source, (start, end), rule);
+    let mut frames = Vec::new();
+    let mut scans = 0;
+    plan_pipeline(source, (start, end), rule, &pairs, 1, &mut frames, &mut scans);
+    proof {
+        assert forall|first: bool|
+            contents(frames@, #[trigger] walk_ref(frames@, 0, first)) == scan_ref(
+                source.spec_bytes(),
+                pairs@,
+                (start, end),
+                1,
+                first,
+            ) by {
+            lemma_walk_scans(source.spec_bytes(), pairs@, frames@, 0, (start, end), 1, first);
+        }
+    }
+    (pairs, frames, scans)
+}
+
+/// One open pipeline of a walk: its pipeline in the plan, its state, the
+/// stage being walked and how many of that stage's subsearches are open
+/// already (`None`: the stage is not started).
+pub(crate) struct Frame<S> {
+    pub(crate) id: usize,
+    pub(crate) state: S,
+    pub(crate) next: usize,
+    pub(crate) inner: Option<usize>,
+}
+
+/// What is left of the walk of an open pipeline.
+#[verifier::opaque]
+pub(crate) open spec fn rest(
+    p: Seq<Pipeline>,
+    id: int,
+    next: int,
+    inner: Option<usize>,
+    first: bool,
+) -> Seq<(int, int)> {
+    if 0 <= id < p.len() && 0 <= next < stage_count(p, id) {
+        match inner {
+            None => stage_events(p, id, next, first) + stages_from(p, id, next + 1, first),
+            Some(c) => children_from(p, id, next, c as int, first) + (if first {
+                Seq::empty()
+            } else {
+                seq![(id, next)]
+            }) + stages_from(p, id, next + 1, first),
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What is left of a walk whose open pipelines are `frames`, the innermost
+/// last.
+pub(crate) open spec fn left<S>(p: Seq<Pipeline>, frames: Seq<Frame<S>>, first: bool) -> Seq<
+    (int, int),
+>
+    decreases frames.len(),
+{
+    if frames.len() == 0 {
+        Seq::empty()
+    } else {
+        let f = frames.last();
+        rest(p, f.id as int, f.next as int, f.inner, first) + left(p, frames.drop_last(), first)
+    }
+}
+
+/// What is left of a pipeline's walk once its stage `next` starts.
+proof fn lemma_rest_open(p: Seq<Pipeline>, id: int, next: int, first: bool)
+    requires
+        0 <= id < p.len(),
+        0 <= next < stage_count(p, id),
+    ensures
+        rest(p, id, next, None, first) == (if first {
+            seq![(id, next)]
+        } else {
+            Seq::empty()
+        }) + rest(p, id, next, Some(0usize), first),
+{
+    reveal(rest);
+    assert(rest(p, id, next, None, first) =~= (if first {
+        seq![(id, next)]
+    } else {
+        Seq::empty()
+    }) + rest(p, id, next, Some(0usize), first));
+}
+
+/// What is left of a pipeline's walk once its stage's `c`th subsearch opens.
+proof fn lemma_rest_child(p: Seq<Pipeline>, id: int, next: int, c: usize, d: usize, first: bool)
+    requires
+        0 <= id < p.len(),
+        0 <= next < stage_count(p, id),
+        c < children(p, id, next).len(),
+        d == c + 1,
+    ensures
+        ({
+            let child = children(p, id, next)[c as int] as int;
+            rest(p, id, next, Some(c), first) == (if id < child < p.len() {
+                walk_ref(p, child, first)
+            } else {
+                Seq::empty()
+            }) + rest(p, id, next, Some(d), first)
+        }),
+{
+    reveal(rest);
+    let child = children(p, id, next)[c as int] as int;
+    let walked = if id < child < p.len() {
+        walk_ref(p, child, first)
+    } else {
+        Seq::empty()
+    };
+    assert(children_from(p, id, next, c as int, first) == walked + children_from(
+        p,
+        id,
+        next,
+        d as int,
+        first,
+    ));
+    assert(rest(p, id, next, Some(c), first) =~= walked + rest(p, id, next, Some(d), first));
+}
+
+/// What is left of a pipeline's walk once its stage's subsearches are done.
+proof fn lemma_rest_close(p: Seq<Pipeline>, id: int, next: int, c: usize, first: bool)
+    requires
+        0 <= id < p.len(),
+        0 <= next < stage_count(p, id),
+        c >= children(p, id, next).len(),
+    ensures
+        rest(p, id, next, Some(c), first) == (if first {
+            Seq::empty()
+        } else {
+            seq![(id, next)]
+        }) + rest(p, id, next + 1, None, first),
+{
+    reveal(rest);
+    assert(children_from(p, id, next, c as int, first) =~= Seq::empty());
+    if next + 1 < stage_count(p, id) {
+        assert(rest(p, id, next + 1, None, first) == stages_from(p, id, next + 1, first));
+    } else {
+        assert(stages_from(p, id, next + 1, first) =~= Seq::empty());
+        assert(rest(p, id, next + 1, None, first) =~= Seq::empty());
+    }
+    assert(rest(p, id, next, Some(c), first) =~= (if first {
+        Seq::empty()
+    } else {
+        seq![(id, next)]
+    }) + rest(p, id, next + 1, None, first));
+}
+
+/// Nothing is left of a pipeline walked to its end.
+proof fn lemma_rest_done(p: Seq<Pipeline>, id: int, next: int, inner: Option<usize>, first: bool)
+    requires
+        !(0 <= id < p.len() && 0 <= next < stage_count(p, id)),
+    ensures
+        rest(p, id, next, inner, first) == Seq::<(int, int)>::empty(),
+{
+    reveal(rest);
+}
+
+/// What is left of a walk with one more open pipeline.
+proof fn lemma_left_push<S>(p: Seq<Pipeline>, frames: Seq<Frame<S>>, f: Frame<S>, first: bool)
+    ensures
+        left(p, frames.push(f), first) == rest(p, f.id as int, f.next as int, f.inner, first)
+            + left(p, frames, first),
+{
+    assert(frames.push(f).drop_last() =~= frames);
+}
+
+/// What a step of the walk asks of its caller.
+pub(crate) enum Step {
+    /// The walk is over.
+    Done,
+    /// The innermost pipeline is walked and closed: step again.
+    Leave,
+    /// Check stage `at` (its range) with the state of frame `top`.
+    Stage(usize, usize, (usize, usize)),
+    /// Open pipeline `child` ([`Walker::open`]).
+    Enter(usize),
+}
+
+/// The walk of a plan, a step at a time, on a stack of its own: the open
+/// pipelines, and the events handed out so far (ghost).
+pub(crate) struct Walker<S> {
+    pub(crate) frames: Vec<Frame<S>>,
+    pub(crate) trace: Ghost<Seq<(int, int)>>,
+}
+
+impl<S> Walker<S> {
+    /// The events so far and those left make the plan's walk.
+    pub(crate) open spec fn inv(&self, p: Seq<Pipeline>, first: bool) -> bool {
+        self.trace@ + left(p, self.frames@, first) == walk_ref(p, 0, first)
+    }
+
+    /// The walk of `plan`, its outer pipeline opened with `state`.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: the proof reads `plan` and `first`, a build erases them")
+    )]
+    #[expect(clippy::vec_init_then_push, reason = "Verus reads `push`, not `vec!`")]
+    pub(crate) fn new(plan: &[Pipeline], first: bool, state: S) -> (w: Self)
+        requires
+            plan@.len() > 0,
+        ensures
+            w.inv(plan@, first),
+            w.trace@ == seq![(0int, -1int)],
+    {
+        let ghost p = plan@;
+        let mut frames = Vec::new();
+        frames.push(Frame { id: 0, state, next: 0, inner: None });
+        let ghost opened: Seq<(int, int)> = seq![(0int, -1int)];
+        let w = Walker { frames, trace: Ghost(opened) };
+        proof {
+            reveal(rest);
+            assert(w.frames@.drop_last() =~= Seq::<Frame<S>>::empty());
+            assert(left(p, w.frames@.drop_last(), first) == Seq::<(int, int)>::empty());
+            assert(left(p, w.frames@, first) == rest(p, 0, 0, None, first) + left(
+                p,
+                w.frames@.drop_last(),
+                first,
+            ));
+            assert(walk_ref(p, 0, first) == seq![(0int, -1int)] + stages_from(p, 0, 0, first));
+            if 0 < stage_count(p, 0) {
+                assert(rest(p, 0, 0, None, first) == stages_from(p, 0, 0, first));
+            } else {
+                assert(stages_from(p, 0, 0, first) =~= Seq::empty());
+            }
+            assert(w.trace@ + left(p, w.frames@, first) =~= walk_ref(p, 0, first));
+        }
+        w
+    }
+
+    /// One step of the walk. `Stage` adds its event to the trace, `Enter`
+    /// asks for one ([`Walker::open`]), `Leave` closes a pipeline; `Done`
+    /// ends the walk, its trace the plan's whole walk. Each step hands out
+    /// an event or closes a pipeline its caller opened, so a walk ends.
+    #[expect(clippy::too_many_lines, reason = "one loop over a pipeline's steps, and its proof")]
+    pub(crate) fn step(&mut self, plan: &[Pipeline], first: bool) -> (r: Step)
+        requires
+            old(self).inv(plan@, first),
+        ensures
+            match r {
+                Step::Done => final(self).trace@ == walk_ref(plan@, 0, first),
+                Step::Leave => {
+                    &&& final(self).inv(plan@, first)
+                    &&& final(self).trace@ == old(self).trace@
+                    &&& final(self).frames@.len() < old(self).frames@.len()
+                },
+                Step::Stage(top, at, range) => {
+                    &&& final(self).inv(plan@, first)
+                    &&& final(self).frames@.len() == old(self).frames@.len()
+                    &&& top < final(self).frames@.len()
+                    &&& final(self).frames@[top as int].id < plan@.len()
+                    &&& at < plan@[final(self).frames@[top as int].id as int].0@.len()
+                    &&& range == plan@[final(self).frames@[top as int].id as int].0@[at as int]
+                    &&& final(self).trace@ == old(self).trace@ + seq![
+                        (final(self).frames@[top as int].id as int, at as int),
+                    ]
+                },
+                Step::Enter(child) => {
+                    &&& child < plan@.len()
+                    &&& final(self).trace@ == old(self).trace@
+                    &&& final(self).frames@.len() == old(self).frames@.len()
+                    &&& final(self).trace@ + seq![(child as int, -1int)] + stages_from(
+                        plan@,
+                        child as int,
+                        0,
+                        first,
+                    ) + left(plan@, final(self).frames@, first) == walk_ref(plan@, 0, first)
+                },
+            },
+    {
+        let ghost p = plan@;
+        let ghost before = self.frames@;
+        let ghost t = self.trace@;
+        let Some(mut frame) = self.frames.pop() else {
+            proof {
+                assert(t + Seq::<(int, int)>::empty() =~= t);
+            }
+            return Step::Done;
+        };
+        let ghost below = left(p, self.frames@, first);
+        proof {
+            assert(self.frames@ == before.drop_last());
+            assert(frame == before.last());
+        }
+        let id = frame.id;
+        if id >= plan.len() {
+            // Not a pipeline of the plan (a walk opens none): nothing to walk.
+            proof {
+                lemma_rest_done(p, id as int, frame.next as int, frame.inner, first);
+                assert(t + Seq::<(int, int)>::empty() + below =~= t + below);
+            }
+            return Step::Leave;
+        }
+        let stages = &plan[id].0;
+        let subs = &plan[id].1;
+        loop
+            invariant
+                p == plan@,
+                id < p.len(),
+                stages@ == p[id as int].0@,
+                subs@ == p[id as int].1@,
+                frame.id == id,
+                t == old(self).trace@,
+                before == old(self).frames@,
+                self.trace@ == t,
+                self.frames@ == before.drop_last(),
+                before.len() > 0,
+                below == left(p, self.frames@, first),
+                t + rest(p, id as int, frame.next as int, frame.inner, first) + below == walk_ref(
+                    p,
+                    0,
+                    first,
+                ),
+            decreases
+                stage_count(p, id as int) - frame.next,
+                if frame.inner is None {
+                    1int
+                } else {
+                    0int
+                },
+                children(p, id as int, frame.next as int).len() - match frame.inner {
+                    Some(c) => c as int,
+                    None => 0int,
+                },
+        {
+            let next = frame.next;
+            if next >= stages.len() {
+                // The pipeline is walked: what is left is its parent's.
+                proof {
+                    lemma_rest_done(p, id as int, next as int, frame.inner, first);
+                    assert(t + Seq::<(int, int)>::empty() + below =~= t + below);
+                }
+                return Step::Leave;
+            }
+            let range = stages[next];
+            let ghost now = frame;
+            match frame.inner {
+                None => {
+                    frame.inner = Some(0);
+                    proof {
+                        lemma_rest_open(p, id as int, next as int, first);
+                    }
+                    if first {
+                        self.frames.push(frame);
+                        let top = self.frames.len() - 1;
+                        self.trace = Ghost(t + seq![(id as int, next as int)]);
+                        proof {
+                            lemma_left_push(p, before.drop_last(), frame, first);
+                            assert(self.trace@ + left(p, self.frames@, first) =~= t + rest(
+                                p,
+                                id as int,
+                                next as int,
+                                now.inner,
+                                first,
+                            ) + below);
+                        }
+                        return Step::Stage(top, next, range);
+                    }
+                    proof {
+                        assert(t + rest(p, id as int, next as int, frame.inner, first) + below
+                            =~= t + rest(p, id as int, next as int, now.inner, first) + below);
+                    };
+                },
+                Some(c) => {
+                    let count = if next < subs.len() {
+                        subs[next].len()
+                    } else {
+                        0
+                    };
+                    proof {
+                        assert(count == children(p, id as int, next as int).len());
+                    }
+                    if c < count {
+                        let child = subs[next][c];
+                        frame.inner = Some(c + 1);
+                        proof {
+                            lemma_rest_child(p, id as int, next as int, c, (c + 1) as usize, first);
+                        }
+                        if id < child && child < plan.len() {
+                            self.frames.push(frame);
+                            proof {
+                                lemma_left_push(p, before.drop_last(), frame, first);
+                                assert(walk_ref(p, child as int, first) == seq![(child as int, -1int)]
+                                    + stages_from(p, child as int, 0, first));
+                                assert(t + seq![(child as int, -1int)] + stages_from(
+                                    p,
+                                    child as int,
+                                    0,
+                                    first,
+                                ) + left(p, self.frames@, first) =~= t + rest(
+                                    p,
+                                    id as int,
+                                    next as int,
+                                    now.inner,
+                                    first,
+                                ) + below);
+                            }
+                            return Step::Enter(child);
+                        }
+                        proof {
+                            assert(t + rest(p, id as int, next as int, frame.inner, first) + below
+                                =~= t + rest(p, id as int, next as int, now.inner, first) + below);
+                        };
+                    } else {
+                        frame.inner = None;
+                        frame.next = next + 1;
+                        proof {
+                            lemma_rest_close(p, id as int, next as int, c, first);
+                        }
+                        if !first {
+                            self.frames.push(frame);
+                            let top = self.frames.len() - 1;
+                            self.trace = Ghost(t + seq![(id as int, next as int)]);
+                            proof {
+                                lemma_left_push(p, before.drop_last(), frame, first);
+                                assert(self.trace@ + left(p, self.frames@, first) =~= t + rest(
+                                    p,
+                                    id as int,
+                                    next as int,
+                                    now.inner,
+                                    first,
+                                ) + below);
+                            }
+                            return Step::Stage(top, next, range);
+                        }
+                        proof {
+                            assert(t + rest(p, id as int, next as int + 1, None, first) + below
+                                =~= t + rest(p, id as int, next as int, now.inner, first) + below);
+                        };
+                    }
+                },
+            }
+        }
+    }
+
+    /// Opens pipeline `child`, as the last step asked, with `state`.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: the proof reads `plan` and `first`, a build erases them")
+    )]
+    pub(crate) fn open(&mut self, plan: &[Pipeline], first: bool, child: usize, state: S)
+        requires
+            old(self).trace@ + seq![(child as int, -1int)] + stages_from(
+                plan@,
+                child as int,
+                0,
+                first,
+            ) + left(plan@, old(self).frames@, first) == walk_ref(plan@, 0, first),
+        ensures
+            final(self).inv(plan@, first),
+            final(self).trace@ == old(self).trace@ + seq![(child as int, -1int)],
+            final(self).frames@.len() == old(self).frames@.len() + 1,
+    {
+        let ghost p = plan@;
+        let ghost below = self.frames@;
+        let ghost t = self.trace@;
+        self.frames.push(Frame { id: child, state, next: 0, inner: None });
+        self.trace = Ghost(t + seq![(child as int, -1int)]);
+        proof {
+            reveal(rest);
+            assert(self.frames@.drop_last() == below);
+            if 0 <= child < p.len() && 0 < stage_count(p, child as int) {
+                assert(rest(p, child as int, 0, None, first) == stages_from(p, child as int, 0, first));
+            } else {
+                assert(stages_from(p, child as int, 0, first) =~= Seq::empty());
+            }
+            assert(self.trace@ + left(p, self.frames@, first) =~= t + seq![(child as int, -1int)]
+                + stages_from(p, child as int, 0, first) + left(p, below, first));
+        };
+    }
+}
+
+} // verus!
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -419,7 +2239,7 @@ pub(crate) fn closing_bracket(source: &str, open: usize) -> Option<usize> {
 pub(crate) fn walk_pipelines<S>(
     source: &str,
     (start, end): (usize, usize),
-    hidden: Hidden,
+    hidden: HiddenRule,
     order: Order,
     enter: impl FnMut(&[(usize, usize)]) -> S,
     stage: impl FnMut(&mut S, usize, (usize, usize)),
@@ -445,71 +2265,47 @@ pub(crate) struct Plan {
     at: usize,
     len: usize,
     range: (usize, usize),
-    hidden: usize,
+    hidden: HiddenRule,
     pairs: std::rc::Rc<std::collections::HashMap<usize, usize>>,
     /// Each pipeline: its stages, and for each stage the pipelines of its
     /// subsearches (indices into `frames`). The first is the outer one.
     frames: Vec<Pipeline>,
 }
 
-/// A pipeline of a [`Plan`]: its stages, and for each stage the pipelines of
-/// its subsearches.
-type Pipeline = (Vec<(usize, usize)>, Vec<Vec<usize>>);
-
 impl Plan {
     /// Scans `start..end` of `source` as [`walk_pipelines`] does, every
-    /// subsearch to [`MAX_SUBSEARCH_DEPTH`].
-    fn new(source: &str, (start, end): (usize, usize), hidden: Hidden) -> Self {
-        let pairs = std::rc::Rc::new(bracket_pairs(source, (start, end), hidden));
-        let mut frames = vec![(
-            top_level(source, (start, end), hidden, &pairs, false),
-            Vec::new(),
-        )];
-        // Each pipeline and its depth, the outer one at 1.
-        let mut todo = vec![(0usize, 1usize)];
-        while let Some((at, depth)) = todo.pop() {
-            let mut subs = Vec::with_capacity(frames[at].0.len());
-            for index in 0..frames[at].0.len() {
-                let range = frames[at].0[index];
-                let inner = if depth > MAX_SUBSEARCH_DEPTH {
-                    Vec::new()
-                } else {
-                    top_level(source, range, hidden, &pairs, true)
-                };
-                let mut ids = Vec::with_capacity(inner.len());
-                for sub in inner {
-                    ids.push(frames.len());
-                    todo.push((frames.len(), depth + 1));
-                    frames.push((top_level(source, sub, hidden, &pairs, false), Vec::new()));
-                }
-                subs.push(ids);
-            }
-            frames[at].1 = subs;
-        }
+    /// subsearch to [`MAX_SUBSEARCH_DEPTH`] (`plan_of`).
+    fn new(source: &str, (start, end): (usize, usize), hidden: HiddenRule) -> Self {
+        let (pairs, frames, scans) = plan_of(source, (start, end), hidden);
+        #[cfg(test)]
+        TOP_LEVELS.set(TOP_LEVELS.get() + scans);
+        #[cfg(not(test))]
+        let _ = scans;
         Self {
             at: source.as_ptr() as usize,
             len: source.len(),
             range: (start, end),
-            // A function's address names it here: one rule is in use, and a
-            // copy of it at another address would only miss the plan and scan
+            // Another rule (the tests' copies) only misses the plan and scans
             // again, to the same result (the plan tests hold that).
-            hidden: hidden as usize,
-            pairs,
+            hidden,
+            pairs: std::rc::Rc::new(pairs),
             frames,
         }
     }
 
     /// Whether this plan is of `range` of this very `source` (its address
     /// and length, while the analysis that installed it borrows it).
-    fn serves(&self, source: &str, range: (usize, usize), hidden: Hidden) -> bool {
+    fn serves(&self, source: &str, range: (usize, usize), hidden: HiddenRule) -> bool {
         self.at == source.as_ptr() as usize
             && self.len == source.len()
             && self.range == range
-            && self.hidden == hidden as usize
+            && self.hidden == hidden
     }
 
     /// The walk: `enter` opens a pipeline, `stage` checks a stage, depth
-    /// first and in order, the subsearches before or after their stage.
+    /// first and in order, the subsearches before or after their stage. The
+    /// steps are `Walker`'s, proved to hand out the plan's walk; this keeps
+    /// the callbacks and the pairs the stages read.
     fn walk<S>(
         &self,
         source: &str,
@@ -519,35 +2315,27 @@ impl Plan {
     ) {
         // The stages' own scans jump over a subsearch by it too ([`closing_bracket`]).
         let _installed = Installed::new(source, std::rc::Rc::clone(&self.pairs));
-        // Each open pipeline: its plan, its state, the stage being walked and
-        // how many of that stage's subsearches are open already.
-        let mut frames: Vec<(usize, S, usize, Option<usize>)> =
-            vec![(0, enter(&self.frames[0].0), 0, None)];
-        while let Some(top) = frames.len().checked_sub(1) {
-            let (id, walked, next, inner) = &mut frames[top];
-            let (stages, subs) = &self.frames[*id];
-            let Some(&range) = stages.get(*next) else {
-                frames.pop();
-                continue;
-            };
-            let at = *next;
-            let opened = inner.get_or_insert_with(|| {
-                if order == Order::StageFirst {
-                    stage(walked, at, range);
+        let Some((outer, _)) = self.frames.first() else {
+            return;
+        };
+        let first = order == Order::StageFirst;
+        let mut walker = Walker::new(&self.frames, first, enter(outer));
+        loop {
+            match walker.step(&self.frames, first) {
+                Step::Done => return,
+                Step::Leave => {}
+                Step::Stage(top, at, range) => {
+                    if let Some(frame) = walker.frames.get_mut(top) {
+                        stage(&mut frame.state, at, range);
+                    }
                 }
-                0
-            });
-            if let Some(&child) = subs[at].get(*opened) {
-                *opened += 1;
-                let entered = enter(&self.frames[child].0);
-                frames.push((child, entered, 0, None));
-                continue;
+                Step::Enter(child) => {
+                    if let Some((stages, _)) = self.frames.get(child) {
+                        let entered = enter(stages);
+                        walker.open(&self.frames, first, child, entered);
+                    }
+                }
             }
-            *inner = None;
-            if order == Order::SubsearchesFirst {
-                stage(walked, at, range);
-            }
-            *next += 1;
         }
     }
 }
@@ -566,7 +2354,7 @@ pub(crate) struct PlanScope<'a>(Option<std::rc::Rc<Plan>>, std::marker::PhantomD
 /// alike (perf, CIM, declared datasets and the search operators). The scope
 /// borrows `source`, so the plan, keyed by its address, cannot outlive it.
 pub(crate) fn plan_scope(source: &str) -> PlanScope<'_> {
-    let plan = std::rc::Rc::new(Plan::new(source, (0, source.len()), skip_hidden));
+    let plan = std::rc::Rc::new(Plan::new(source, (0, source.len()), HiddenRule::Scan));
     PlanScope(
         PLAN.with(|p| p.replace(Some(plan))),
         std::marker::PhantomData,
@@ -808,22 +2596,25 @@ mod plan_tests {
     /// order, with the same subsearch brackets installed (ADR 0014 §5).
     #[test]
     fn a_plan_walks_as_the_scanning_walk() {
-        let rules: [Hidden; 2] = [skip_hidden, crate::search_operators::skip_hidden_own];
+        let rules: [(Hidden, HiddenRule); 2] = [
+            (skip_hidden, HiddenRule::Scan),
+            (crate::search_operators::skip_hidden_own, HiddenRule::Own),
+        ];
         for source in texts() {
-            for hidden in rules {
+            for (hidden, rule) in rules {
                 for order in [Order::StageFirst, Order::SubsearchesFirst] {
                     let scanned = record(&source, order, |s, o, e, st| {
                         walk_scanning(s, (0, s.len()), hidden, o, e, st);
                     });
                     let planned = record(&source, order, |s, o, e, st| {
-                        Plan::new(s, (0, s.len()), hidden).walk(s, o, e, st);
+                        Plan::new(s, (0, s.len()), rule).walk(s, o, e, st);
                     });
                     assert_eq!(planned, scanned, "{source:?}");
                     // Installed for the analysis's rule: another rule's walk
                     // misses it and scans its own, to the same result.
                     let _scope = plan_scope(&source);
                     let installed = record(&source, order, |s, o, e, st| {
-                        walk_pipelines(s, (0, s.len()), hidden, o, e, st);
+                        walk_pipelines(s, (0, s.len()), rule, o, e, st);
                     });
                     assert_eq!(installed, scanned, "{source:?}");
                 }
@@ -839,7 +2630,7 @@ mod plan_tests {
     fn an_analysis_scans_its_pipelines_once() {
         let source = SAMPLES[1];
         let before = top_levels();
-        let _ = Plan::new(source, (0, source.len()), skip_hidden);
+        let _ = Plan::new(source, (0, source.len()), HiddenRule::Scan);
         let once = top_levels() - before;
         let before = top_levels();
         crate::analyze(source);
@@ -896,7 +2687,7 @@ mod plan_tests {
         static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn counting(source: &str, i: usize, end: usize) -> Option<usize> {
+    pub(super) fn counting(source: &str, i: usize, end: usize) -> Option<usize> {
         ASKED.set(ASKED.get() + 1);
         skip_hidden(source, i, end)
     }
@@ -908,7 +2699,7 @@ mod plan_tests {
     fn a_scan_asks_its_rule_only_where_hidden_text_can_start() {
         for source in texts() {
             let range = (0, source.len());
-            let pairs = bracket_pairs(&source, range, skip_hidden);
+            let pairs = bracket_pairs(&source, range, HiddenRule::Scan);
             assert_eq!(
                 pairs,
                 bracket_pairs_bytewise(&source, range, skip_hidden),
@@ -916,17 +2707,17 @@ mod plan_tests {
             );
             for inner in [false, true] {
                 assert_eq!(
-                    top_level(&source, range, skip_hidden, &pairs, inner),
+                    top_level(&source, range, HiddenRule::Scan, &pairs, inner),
                     top_level_bytewise(&source, range, skip_hidden, &pairs, inner),
                     "{source:?}"
                 );
             }
             let stops = source
                 .bytes()
-                .filter(|&b| PAIR_STOPS[usize::from(b)] || STAGE_STOPS[usize::from(b)])
+                .filter(|&b| matches!(b, b'"' | b'\'' | b'`' | b'[' | b']' | b'|'))
                 .count();
             ASKED.set(0);
-            let _ = Plan::new(&source, range, counting);
+            let _ = Plan::new(&source, range, HiddenRule::Counting);
             let asked = ASKED.get();
             assert!(
                 asked <= 3 * stops.max(1),

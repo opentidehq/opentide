@@ -29,6 +29,7 @@ use rowan::NodeOrToken;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use vstd::prelude::*;
 
 /// Which use the query is checked for (exabeam-1.0, "Profiles").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -460,10 +461,6 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     }
 }
 
-/// RE2's largest repetition count.
-const RE2_MAX_REPEAT: u32 = 1000;
-/// RE2's deepest nesting of groups.
-const RE2_MAX_DEPTH: u32 = 1000;
 /// RE2's ASCII classes, `[[:alpha:]]`.
 const POSIX_CLASSES: [&str; 14] = [
     "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
@@ -539,277 +536,1040 @@ impl std::fmt::Display for Re2Refusal {
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
 ///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
-)]
+///
+/// The rewrite is `rewrite`'s, over the pattern's characters, which Verus
+/// proves (#2647); this reads the names a refusal quotes.
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
+    match rewrite(&chars, &mut out) {
+        Ok(()) => Ok(out),
+        Err(refused) => Err(refused.named(&chars)),
+    }
+}
+
+impl Refused {
+    /// The refusal, with the names it quotes read from `chars`.
+    fn named(self, chars: &[char]) -> Re2Refusal {
+        let name = |from: usize, to: usize| -> String {
+            chars.get(from..to).unwrap_or_default().iter().collect()
+        };
+        match self {
+            Self::TrailingBackslash => Re2Refusal::TrailingBackslash,
+            Self::QuoteInClass => Re2Refusal::QuoteInClass,
+            Self::BackReference => Re2Refusal::BackReference,
+            Self::MissingBrace => Re2Refusal::MissingBrace,
+            Self::PosixClass(from, to) => Re2Refusal::PosixClass(name(from, to)),
+            Self::PossessiveQuantifier => Re2Refusal::PossessiveQuantifier,
+            Self::BadRepetition(operator) => Re2Refusal::BadRepetition(operator),
+            Self::RepetitionTooLarge => Re2Refusal::RepetitionTooLarge,
+            Self::LookAround => Re2Refusal::LookAround,
+            Self::AtomicGroup => Re2Refusal::AtomicGroup,
+            Self::GroupName(from, to) => Re2Refusal::GroupName(name(from, to)),
+            Self::DuplicateGroupName(from, to) => Re2Refusal::DuplicateGroupName(name(from, to)),
+            Self::TooDeep => Re2Refusal::TooDeep,
+            Self::Flag(flag) => Re2Refusal::Flag(flag),
+        }
+    }
+}
+
+/// Whether `chars[from..to]` names one of RE2's ASCII classes
+/// (`POSIX_CLASSES`).
+fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
+    chars.get(from..to).is_some_and(|name| {
+        POSIX_CLASSES
+            .iter()
+            .any(|class| class.chars().eq(name.iter().copied()))
+    })
+}
+
+verus! {
+
+/// RE2's largest repetition count.
+const RE2_MAX_REPEAT: u32 = 1000;
+
+/// RE2's deepest nesting of groups.
+const RE2_MAX_DEPTH: u32 = 1000;
+
+/// Why RE2 refuses a pattern, as `rewrite` finds it: a `Re2Refusal` with
+/// the span of the name it quotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    TrailingBackslash,
+    QuoteInClass,
+    BackReference,
+    MissingBrace,
+    PosixClass(usize, usize),
+    PossessiveQuantifier,
+    BadRepetition(char),
+    RepetitionTooLarge,
+    LookAround,
+    AtomicGroup,
+    GroupName(usize, usize),
+    DuplicateGroupName(usize, usize),
+    TooDeep,
+    Flag(char),
+}
+
+/// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a
+/// table, uninterpreted in the proof of `rewrite` (its answer only picks a
+/// refusal).
+#[verifier::external_body]
+fn is_posix_class(chars: &[char], from: usize, to: usize) -> bool {
+    posix_class(chars, from, to)
+}
+
+/// The upper-case hex digit of `d`, below 16.
+pub open spec fn hex_digit(d: nat) -> char {
+    if d < 10 {
+        ((48 + d) as u8) as char
+    } else {
+        ((55 + d) as u8) as char
+    }
+}
+
+/// The upper-case hex digits of `v`, without leading zeros.
+pub open spec fn hex_digits(v: nat) -> Seq<char>
+    decreases v,
+{
+    if v < 16 {
+        seq![hex_digit(v)]
+    } else {
+        hex_digits(v / 16).push(hex_digit(v % 16))
+    }
+}
+
+/// `\x{H}`: the code point `v` as the `regex` crate reads it, `H` its
+/// upper-case hex digits.
+pub open spec fn hex(v: nat) -> Seq<char> {
+    seq!['\\', 'x', '{'] + hex_digits(v) + seq!['}']
+}
+
+/// An octal digit.
+pub open spec fn is_octal(c: char) -> bool {
+    matches!(c, '0'..='7')
+}
+
+/// The value of octal digits, the most significant first.
+pub open spec fn octal(digits: Seq<char>) -> nat
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        octal(digits.drop_last()) * 8 + (digits.last() as u32 - 48) as nat
+    }
+}
+
+/// An octal escape: a backslash and one to three octal digits (`\012`).
+pub open spec fn is_octal_escape(piece: Seq<char>) -> bool {
+    &&& 2 <= piece.len() <= 4
+    &&& piece[0] == '\\'
+    &&& forall|k: int| 1 <= k < piece.len() ==> is_octal(#[trigger] piece[k])
+}
+
+/// What the rewrite writes for a piece of the pattern: the piece as written; a
+/// literal escaped with a backslash (`{` as `\{`) or as its code point (`]` as
+/// `\x{5D}`); an escaped character as its code point (`\.` as `\x{2E}`); an
+/// octal escape as the code point it names (`\012` as `\x{A}`); nothing for
+/// the `\Q` and `\E` that quote the characters between them (each written as
+/// its code point); and `(?P<n_` for the opening `(?<` or `(?P<` of a named
+/// group, whose name the `regex` crate wants to start with a letter.
+pub open spec fn renders(piece: Seq<char>, out: Seq<char>) -> bool {
+    ||| out == piece
+    ||| piece.len() == 1 && out == seq!['\\', piece[0]]
+    ||| piece.len() == 1 && out == hex(piece[0] as u32 as nat)
+    ||| piece.len() == 2 && piece[0] == '\\' && out == hex(piece[1] as u32 as nat)
+    ||| is_octal_escape(piece) && out == hex(octal(piece.drop_first()))
+    ||| (piece == seq!['\\', 'Q'] || piece == seq!['\\', 'E']) && out.len() == 0
+    ||| (piece == seq!['(', '?', '<'] || piece == seq!['(', '?', 'P', '<']) && out == seq![
+        '(',
+        '?',
+        'P',
+        '<',
+        'n',
+        '_',
+    ]
+}
+
+/// The pieces `ps`, one after the other.
+pub open spec fn concat(ps: Seq<Seq<char>>) -> Seq<char>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        concat(ps.drop_last()) + ps.last()
+    }
+}
+
+/// `out` is `pattern` rewritten piece by piece: the pieces `ps` make up the
+/// pattern, and `os`, what the rewrite writes for each, the output.
+pub open spec fn rewritten_by(
+    ps: Seq<Seq<char>>,
+    os: Seq<Seq<char>>,
+    pattern: Seq<char>,
+    out: Seq<char>,
+) -> bool {
+    &&& ps.len() == os.len()
+    &&& concat(ps) == pattern
+    &&& concat(os) == out
+    &&& forall|k: int| 0 <= k < ps.len() ==> renders(#[trigger] ps[k], os[k])
+}
+
+/// `out` is `pattern` rewritten, piece by piece (`renders`): every character
+/// of the pattern is kept, as itself, escaped, or as its code point, but for
+/// the syntax of `\Q`, `\E`, an octal escape and a named group's opening.
+pub open spec fn rewrites(pattern: Seq<char>, out: Seq<char>) -> bool {
+    exists|ps: Seq<Seq<char>>, os: Seq<Seq<char>>| #[trigger] rewritten_by(ps, os, pattern, out)
+}
+
+/// The empty pattern is the empty output.
+proof fn lemma_rewrites_empty()
+    ensures
+        rewrites(Seq::empty(), Seq::empty()),
+{
+    let ps = Seq::<Seq<char>>::empty();
+    assert(rewritten_by(ps, ps, Seq::empty(), Seq::empty()));
+}
+
+/// A rewritten pattern and one more piece, rendered.
+proof fn lemma_rewrites_step(pattern: Seq<char>, out: Seq<char>, piece: Seq<char>, o: Seq<char>)
+    requires
+        rewrites(pattern, out),
+        renders(piece, o),
+    ensures
+        rewrites(pattern + piece, out + o),
+{
+    let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>|
+        #[trigger] rewritten_by(ps, os, pattern, out);
+    let (ps2, os2) = (ps.push(piece), os.push(o));
+    assert(ps2.drop_last() =~= ps);
+    assert(os2.drop_last() =~= os);
+    assert forall|k: int| 0 <= k < ps2.len() implies renders(#[trigger] ps2[k], os2[k]) by {
+        if k < ps.len() {
+            assert(ps2[k] == ps[k] && os2[k] == os[k]);
+        }
+    }
+    assert(rewritten_by(ps2, os2, pattern + piece, out + o));
+}
+
+/// The rewrite of `chars[..i]` and the piece `chars[i..j]`, rendered as `o`.
+proof fn lemma_piece(chars: Seq<char>, i: int, j: int, out: Seq<char>, o: Seq<char>)
+    requires
+        0 <= i <= j <= chars.len(),
+        rewrites(chars.take(i), out),
+        renders(chars.subrange(i, j), o),
+    ensures
+        rewrites(chars.take(j), out + o),
+{
+    lemma_rewrites_step(chars.take(i), out, chars.subrange(i, j), o);
+    assert(chars.take(i) + chars.subrange(i, j) =~= chars.take(j));
+}
+
+/// The upper-case hex digit of `d`.
+#[expect(clippy::cast_possible_truncation, reason = "`d < 16`")]
+fn hex_digit_of(d: u32) -> (c: char)
+    requires
+        d < 16,
+    ensures
+        c == hex_digit(d as nat),
+{
+    let b: u8 = if d < 10 {
+        48 + d as u8
+    } else {
+        55 + d as u8
+    };
+    b as char
+}
+
+/// Appends the hex digits of `v`.
+fn push_hex_digits(out: &mut String, v: u32)
+    ensures
+        final(out)@ == old(out)@ + hex_digits(v as nat),
+    decreases v,
+{
+    if v >= 16 {
+        push_hex_digits(out, v / 16);
+    }
+    let ghost before = out@;
+    out.push(hex_digit_of(v % 16));
+    proof {
+        if v >= 16 {
+            assert(out@ =~= old(out)@ + hex_digits(v as nat));
+        } else {
+            assert(out@ =~= old(out)@ + hex_digits(v as nat));
+        }
+    };
+}
+
+/// Appends `\x{H}`, `v` in upper-case hex.
+fn push_hex(out: &mut String, v: u32)
+    ensures
+        final(out)@ == old(out)@ + hex(v as nat),
+{
+    out.push('\\');
+    out.push('x');
+    out.push('{');
+    push_hex_digits(out, v);
+    out.push('}');
+    assert(out@ =~= old(out)@ + hex(v as nat));
+}
+
+/// Appends `chars[from..to]`.
+fn push_chars(out: &mut String, chars: &[char], from: usize, to: usize)
+    requires
+        from <= to <= chars@.len(),
+    ensures
+        final(out)@ == old(out)@ + chars@.subrange(from as int, to as int),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            from <= k <= to <= chars@.len(),
+            out@ == old(out)@ + chars@.subrange(from as int, k as int),
+        decreases to - k,
+    {
+        out.push(chars[k]);
+        k += 1;
+        assert(out@ =~= old(out)@ + chars@.subrange(from as int, k as int));
+    }
+}
+
+/// The first `c` at or after `from`.
+fn find_char(chars: &[char], from: usize, c: char) -> (r: Option<usize>)
+    ensures
+        r matches Some(at) ==> from <= at < chars@.len() && chars@[at as int] == c,
+{
+    let mut at = from;
+    while at < chars.len()
+        invariant
+            from <= at,
+        decreases chars@.len() - at,
+    {
+        if chars[at] == c {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The first `:]` at or after `from`: where a POSIX class's name ends.
+fn find_posix_end(chars: &[char], from: usize) -> (r: Option<usize>)
+    ensures
+        r matches Some(at) ==> from <= at && at + 2 <= chars@.len(),
+{
+    let mut at = from;
+    while at < chars.len() && chars.len() - at >= 2
+        invariant
+            from <= at,
+        decreases chars@.len() - at,
+    {
+        if chars[at] == ':' && chars[at + 1] == ']' {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Whether every character of `chars[from..to]` is an ASCII lower-case letter.
+fn all_lower(chars: &[char], from: usize, to: usize) -> bool
+    requires
+        to <= chars@.len(),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        if !chars[k].is_ascii_lowercase() {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `chars[from..to]` is a name RE2 takes for a group: ASCII letters,
+/// digits and `_`, at least one.
+fn is_group_name(chars: &[char], from: usize, to: usize) -> bool
+    requires
+        to <= chars@.len(),
+{
+    if from >= to {
+        return false;
+    }
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        if !(chars[k].is_ascii_alphanumeric() || chars[k] == '_') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Every name span in `names` lies inside a pattern of `len` characters.
+pub open spec fn names_within(names: Seq<(usize, usize)>, len: int) -> bool {
+    forall|n: int| 0 <= n < names.len() ==> #[trigger] names[n].0 <= names[n].1 <= len
+}
+
+/// Whether a group already took the name `chars[from..to]`.
+fn named_before(chars: &[char], names: &[(usize, usize)], from: usize, to: usize) -> bool
+    requires
+        from <= to <= chars@.len(),
+        names_within(names@, chars@.len() as int),
+{
+    let mut n = 0;
+    while n < names.len()
+        invariant
+            from <= to <= chars@.len(),
+            names_within(names@, chars@.len() as int),
+        decreases names@.len() - n,
+    {
+        let (a, b) = names[n];
+        if b - a == to - from {
+            let mut k = 0;
+            while k < to - from && chars[a + k] == chars[from + k]
+                invariant
+                    0 <= k <= to - from,
+                    b - a == to - from,
+                    a <= b <= chars@.len(),
+                    from <= to <= chars@.len(),
+                decreases to - from - k,
+            {
+                k += 1;
+            }
+            if k == to - from {
+                return true;
+            }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// The first flag of `chars[from..to]` RE2 does not have (`i`, `m`, `s`, `U`,
+/// and `-` before the ones turned off).
+fn bad_flag(chars: &[char], from: usize, to: usize) -> Option<char>
+    requires
+        to <= chars@.len(),
+{
+    let mut k = from;
+    while k < to
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    {
+        let f = chars[k];
+        if !(f == 'i' || f == 'm' || f == 's' || f == 'U' || f == '-') {
+            return Some(f);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The digits at `from`: where they end, and their value, `u32::MAX` past
+/// it; `None` for no digit.
+fn digits(chars: &[char], from: usize) -> (r: (usize, Option<u32>))
+    requires
+        from <= chars@.len(),
+    ensures
+        from <= r.0 <= chars@.len(),
+        r.1 is None <==> r.0 == from,
+{
+    let mut at = from;
+    let mut value: u32 = 0;
+    let mut over = false;
+    while at < chars.len() && chars[at].is_ascii_digit()
+        invariant
+            from <= at <= chars@.len(),
+        decreases chars@.len() - at,
+    {
+        let d = chars[at] as u32 - '0' as u32;
+        if !over {
+            if value > 429_496_729 || (value == 429_496_729 && d > 5) {
+                over = true;
+            } else {
+                value = value * 10 + d;
+            }
+        }
+        at += 1;
+    }
+    if at == from {
+        (at, None)
+    } else if over {
+        (at, Some(u32::MAX))
+    } else {
+        (at, Some(value))
+    }
+}
+
+/// `{n}`, `{n,}` or `{n,m}` at `at`: the index after `}` and the counts.
+fn repetition_at(chars: &[char], at: usize) -> (r: Option<(usize, u32, Option<u32>)>)
+    requires
+        at < chars@.len(),
+    ensures
+        r matches Some(found) ==> at < found.0 <= chars@.len(),
+{
+    let len = chars.len();
+    let (i, low) = digits(chars, at + 1);
+    let low = low?;
+    if i >= len {
+        return None;
+    }
+    let (i, high) = if chars[i] == '}' {
+        (i, Some(low))
+    } else if chars[i] == ',' {
+        if i + 1 < len && chars[i + 1] == '}' {
+            (i + 1, None)
+        } else {
+            let (j, high) = digits(chars, i + 1);
+            (j, Some(high?))
+        }
+    } else {
+        return None;
+    };
+    if i >= len || chars[i] != '}' {
+        return None;
+    }
+    Some((i + 1, low, high))
+}
+
+/// The value of the octal digits `chars[from..to]`, one to three of them.
+fn octal_value(chars: &[char], from: usize, to: usize) -> (v: u32)
+    requires
+        from < to <= chars@.len(),
+        to - from <= 3,
+        forall|k: int| from <= k < to ==> is_octal(#[trigger] chars@[k]),
+    ensures
+        v as nat == octal(chars@.subrange(from as int, to as int)),
+{
+    let mut v: u32 = 0;
+    let mut k = from;
+    while k < to
+        invariant
+            from <= k <= to <= chars@.len(),
+            to - from <= 3,
+            forall|m: int| from <= m < to ==> is_octal(#[trigger] chars@[m]),
+            v as nat == octal(chars@.subrange(from as int, k as int)),
+            k - from == 0 ==> v == 0,
+            k - from == 1 ==> v < 8,
+            k - from == 2 ==> v < 64,
+            k - from == 3 ==> v < 512,
+        decreases to - k,
+    {
+        let d = chars[k] as u32 - '0' as u32;
+        proof {
+            assert(is_octal(chars@[k as int]));
+            assert(chars@.subrange(from as int, k + 1).drop_last() =~= chars@.subrange(
+                from as int,
+                k as int,
+            ));
+        }
+        v = v * 8 + d;
+        k += 1;
+    }
+    v
+}
+
+/// What a step of `rewrite` needs of the pattern before `i` and the output:
+/// the one is the other rewritten.
+pub open spec fn done(chars: Seq<char>, i: int, out: Seq<char>) -> bool {
+    0 <= i <= chars.len() && rewrites(chars.take(i), out)
+}
+
+/// The escape that starts with the `\` at `i`, rewritten: the index after it,
+/// or why RE2 refuses it.
+fn escape(chars: &[char], i: usize, in_class: bool, out: &mut String) -> (r: Result<usize, Refused>)
+    requires
+        i < chars@.len(),
+        chars@[i as int] == '\\',
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(j) ==> i < j && done(chars@, j as int, final(out)@),
+{
+    let len = chars.len();
+    let ghost before = out@;
+    if i + 1 >= len {
+        return Err(Refused::TrailingBackslash);
+    }
+    let next = chars[i + 1];
+    if next == 'Q' && in_class {
+        return Err(Refused::QuoteInClass);
+    }
+    if next.is_ascii_digit() {
+        // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
+        // (up to three digits); any other digit is a back-reference.
+        if next == '0' || (next <= '7' && i + 2 < len && is_octal_char(chars[i + 2])) {
+            let mut j = i + 2;
+            while j - i < 4 && j < len && is_octal_char(chars[j])
+                invariant
+                    i + 2 <= j <= i + 4,
+                    j <= len == chars@.len(),
+                    forall|k: int| i + 1 <= k < j ==> is_octal(#[trigger] chars@[k]),
+                decreases i + 4 - j,
+            {
+                j += 1;
+            }
+            let code = octal_value(chars, i + 1, j);
+            push_hex(out, code);
+            proof {
+                let piece = chars@.subrange(i as int, j as int);
+                assert(piece.drop_first() =~= chars@.subrange(i + 1, j as int));
+                assert(is_octal_escape(piece));
+                lemma_piece(chars@, i as int, j as int, before, hex(code as nat));
+            }
+            return Ok(j);
+        }
+        return Err(Refused::BackReference);
+    }
+    if next == 'Q' {
+        // `\Q…\E` (or to the end): every character is literal.
+        proof {
+            assert(chars@.subrange(i as int, i + 2) =~= seq!['\\', 'Q']);
+            lemma_piece(chars@, i as int, i + 2, before, Seq::empty());
+            assert(before + Seq::empty() =~= before);
+        }
+        let mut j = i + 2;
+        while j < len && !(chars[j] == '\\' && j + 1 < len && chars[j + 1] == 'E')
+            invariant
+                len == chars@.len(),
+                i + 2 <= j <= len,
+                done(chars@, j as int, out@),
+            decreases len - j,
+        {
+            let ghost was = out@;
+            push_hex(out, chars[j] as u32);
+            proof {
+                lemma_piece(chars@, j as int, j + 1, was, hex(chars@[j as int] as u32 as nat));
+            }
+            j += 1;
+        }
+        if j < len {
+            proof {
+                assert(chars@.subrange(j as int, j + 2) =~= seq!['\\', 'E']);
+                lemma_piece(chars@, j as int, j + 2, out@, Seq::empty());
+                assert(out@ + Seq::empty() =~= out@);
+            }
+            return Ok(j + 2);
+        }
+        return Ok(len);
+    }
+    if (next == 'p' || next == 'P' || next == 'x') && i + 2 < len && chars[i + 2] == '{' {
+        // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
+        let Some(close) = find_char(chars, i + 3, '}') else {
+            return Err(Refused::MissingBrace);
+        };
+        push_chars(out, chars, i, close + 1);
+        proof {
+            lemma_piece(chars@, i as int, close + 1, before, chars@.subrange(i as int, close + 1));
+        }
+        return Ok(close + 1);
+    }
+    if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
+        push_hex(out, next as u32);
+        proof {
+            lemma_piece(chars@, i as int, i + 2, before, hex(next as u32 as nat));
+        };
+    } else {
+        out.push(chars[i]);
+        out.push(next);
+        proof {
+            assert(out@ =~= before + chars@.subrange(i as int, i + 2));
+            lemma_piece(chars@, i as int, i + 2, before, chars@.subrange(i as int, i + 2));
+        };
+    }
+    Ok(i + 2)
+}
+
+/// The character at `i`, inside a character class, rewritten: the index
+/// after what it read, whether it closed the class, or why RE2 refuses it.
+fn class_item(chars: &[char], i: usize, out: &mut String) -> (r: Result<(usize, bool), Refused>)
+    requires
+        i < chars@.len(),
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(next) ==> i < next.0 && done(chars@, next.0 as int, final(out)@),
+{
+    let len = chars.len();
+    let c = chars[i];
+    let ghost before = out@;
+    if c == '[' && i + 1 < len && chars[i + 1] == ':' {
+        // A POSIX class `[:alpha:]` inside a class.
+        if let Some(end) = find_posix_end(chars, i + 2) {
+            let from = if end > i + 2 && chars[i + 2] == '^' {
+                i + 3
+            } else {
+                i + 2
+            };
+            if all_lower(chars, from, end) && !is_posix_class(chars, from, end) {
+                return Err(Refused::PosixClass(from, end));
+            }
+            push_chars(out, chars, i, end + 2);
+            proof {
+                lemma_piece(chars@, i as int, end + 2, before, chars@.subrange(i as int, end + 2));
+            }
+            return Ok((end + 2, false));
+        }
+        out.push('\\');
+        out.push('[');
+        proof {
+            assert(out@ =~= before + seq!['\\', chars@[i as int]]);
+            lemma_piece(chars@, i as int, i + 1, before, seq!['\\', chars@[i as int]]);
+        };
+    } else if c == '[' || c == '&' || c == '~' {
+        // A literal in RE2; nesting or a set operation (`&&`, `~~`) for the
+        // `regex` crate.
+        push_hex(out, c as u32);
+        proof {
+            lemma_piece(chars@, i as int, i + 1, before, hex(c as u32 as nat));
+        };
+    } else {
+        out.push(c);
+        proof {
+            assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+            lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+        };
+    }
+    Ok((i + 1, c == ']'))
+}
+
+/// The group, or the flags, that `(?` opens at `i`, rewritten: the index after
+/// what it read, or why RE2 refuses it. A named group adds its name to
+/// `names`, and a group one to `depth`.
+#[expect(
+    clippy::too_many_lines,
+    clippy::collapsible_if,
+    reason = "one branch per kind of group, as RE2 reads them; Verus takes no let-chains"
+)]
+fn group(
+    chars: &[char],
+    i: usize,
+    names: &mut Vec<(usize, usize)>,
+    depth: &mut u32,
+    out: &mut String,
+) -> (r: Result<usize, Refused>)
+    requires
+        i + 1 < chars@.len(),
+        chars@[i as int] == '(',
+        chars@[i + 1] == '?',
+        *old(depth) <= RE2_MAX_DEPTH,
+        names_within(old(names)@, chars@.len() as int),
+        done(chars@, i as int, old(out)@),
+    ensures
+        r matches Ok(j) ==> i < j && done(chars@, j as int, final(out)@),
+        *final(depth) <= RE2_MAX_DEPTH,
+        names_within(final(names)@, chars@.len() as int),
+{
+    let len = chars.len();
+    let ghost before = out@;
+    let has_a0 = i + 2 < len;
+    let a0 = if has_a0 {
+        chars[i + 2]
+    } else {
+        '\0'
+    };
+    let has_a1 = len - i > 3;
+    let a1 = if has_a1 {
+        chars[i + 3]
+    } else {
+        '\0'
+    };
+    if has_a0 && (a0 == '=' || a0 == '!' || (a0 == '<' && has_a1 && (a1 == '=' || a1 == '!'))) {
+        return Err(Refused::LookAround);
+    }
+    if has_a0 && a0 == '>' {
+        return Err(Refused::AtomicGroup);
+    }
+    if has_a0 && (a0 == '<' || (a0 == 'P' && has_a1 && a1 == '<')) {
+        // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the `regex`
+        // crate wants a letter or `_` first, so it gets `n_`.
+        let start = if a0 == '<' {
+            i + 3
+        } else {
+            i + 4
+        };
+        let Some(close) = find_char(chars, start, '>') else {
+            return Err(Refused::GroupName(start, start));
+        };
+        if !is_group_name(chars, start, close) {
+            return Err(Refused::GroupName(start, close));
+        }
+        if named_before(chars, names, start, close) {
+            return Err(Refused::DuplicateGroupName(start, close));
+        }
+        out.push('(');
+        out.push('?');
+        out.push('P');
+        out.push('<');
+        out.push('n');
+        out.push('_');
+        proof {
+            let piece = chars@.subrange(i as int, start as int);
+            if a0 == '<' {
+                assert(piece =~= seq!['(', '?', '<']);
+            } else {
+                assert(piece =~= seq!['(', '?', 'P', '<']);
+            }
+            assert(out@ =~= before + seq!['(', '?', 'P', '<', 'n', '_']);
+            lemma_piece(chars@, i as int, start as int, before, seq!['(', '?', 'P', '<', 'n', '_']);
+        }
+        let ghost was = out@;
+        push_chars(out, chars, start, close + 1);
+        proof {
+            lemma_piece(chars@, start as int, close + 1, was, chars@.subrange(start as int, close + 1));
+        }
+        let ghost named = names@;
+        names.push((start, close));
+        proof {
+            assert forall|n: int| 0 <= n < names@.len() implies #[trigger] names@[n].0
+                <= names@[n].1 <= chars@.len() by {
+                assert(named.len() + 1 == names@.len());
+                if n < named.len() {
+                    assert(names@[n] == named[n]);
+                }
+            }
+        }
+        if *depth >= RE2_MAX_DEPTH {
+            return Err(Refused::TooDeep);
+        }
+        *depth += 1;
+        return Ok(close + 1);
+    }
+    // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
+    let mut j = i + 2;
+    while j < len && (chars[j].is_ascii_alphabetic() || chars[j] == '-')
+        invariant
+            i + 2 <= j <= len == chars@.len(),
+            names_within(names@, chars@.len() as int),
+        decreases len - j,
+    {
+        j += 1;
+    }
+    if j > i + 2 && j < len && (chars[j] == ':' || chars[j] == ')') && chars[i + 2] != 'P' {
+        if let Some(bad) = bad_flag(chars, i + 2, j) {
+            return Err(Refused::Flag(bad));
+        }
+    }
+    if j < len && chars[j] == ')' {
+        // `(?i)`: flags from here on, not a group.
+        push_chars(out, chars, i, j + 1);
+        proof {
+            lemma_piece(chars@, i as int, j + 1, before, chars@.subrange(i as int, j + 1));
+        }
+        return Ok(j + 1);
+    }
+    if *depth >= RE2_MAX_DEPTH {
+        return Err(Refused::TooDeep);
+    }
+    *depth += 1;
+    out.push('(');
+    proof {
+        assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+        lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+    }
+    Ok(i + 1)
+}
+
+/// `pattern` (its characters) as the `regex` crate's parser reads the same RE2
+/// syntax, written to `out`, or why RE2 refuses it: `re2_rewrite`'s kernel.
+///
+/// Proved (#2647): no pattern panics it: every index stays inside the
+/// pattern, every count fits, and the cursor only moves forward (over
+/// characters, so it is always on a char boundary of the text). When it
+/// takes the pattern, `out` is the pattern rewritten piece by piece
+/// (`rewrites`): every character is kept, as itself, escaped with a
+/// backslash, or as `\x{its code point}`, but for the syntax of `\Q` and `\E`,
+/// an octal escape (written as the code point it names) and a named group's
+/// `(?<` (written `(?P<n_`).
+#[expect(clippy::too_many_lines, reason = "one branch per character of RE2's syntax")]
+fn rewrite(chars: &[char], out: &mut String) -> (r: Result<(), Refused>)
+    requires
+        old(out)@.len() == 0,
+    ensures
+        r is Ok ==> rewrites(chars@, final(out)@),
+{
+    let len = chars.len();
     let mut i = 0;
-    let mut class_depth = 0usize;
+    let mut in_class = false;
     // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
     let mut repeated = false;
     let mut depth = 0u32;
-    let mut names: Vec<String> = Vec::new();
-    let escape = |c: char, out: &mut String| out.push_str(&format!("\\x{{{:X}}}", c as u32));
-    while i < chars.len() {
+    let mut names: Vec<(usize, usize)> = Vec::new();
+    proof {
+        lemma_rewrites_empty();
+        assert(chars@.take(0) =~= Seq::<char>::empty());
+        assert(out@ =~= Seq::<char>::empty());
+    }
+    while i < len
+        invariant
+            len == chars@.len(),
+            done(chars@, i as int, out@),
+            depth <= RE2_MAX_DEPTH,
+            names_within(names@, len as int),
+        decreases len - i,
+    {
         let c = chars[i];
+        let ghost before = out@;
         if c == '\\' {
-            let Some(&next) = chars.get(i + 1) else {
-                return Err(Re2Refusal::TrailingBackslash);
-            };
-            if next == 'Q' && class_depth > 0 {
-                return Err(Re2Refusal::QuoteInClass);
-            }
-            if next.is_ascii_digit() {
-                // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
-                // (up to three digits); any other digit is a back-reference.
-                let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
-                if next == '0' || (next <= '7' && octal(i + 2)) {
-                    let mut j = i + 2;
-                    while j < i + 4 && octal(j) {
-                        j += 1;
-                    }
-                    let digits: String = chars[i + 1..j].iter().collect();
-                    let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
-                    out.push_str(&format!("\\x{{{code:X}}}"));
-                    i = j;
-                    repeated = false;
-                    continue;
-                }
-                return Err(Re2Refusal::BackReference);
-            }
-            if next == 'Q' {
-                // `\Q…\E` (or to the end): every character is literal.
-                let mut j = i + 2;
-                while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
-                    escape(chars[j], &mut out);
-                    j += 1;
-                }
-                i = (j + 2).min(chars.len());
-                repeated = false;
-                continue;
-            }
-            if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
-                // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
-                let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
-                    return Err(Re2Refusal::MissingBrace);
-                };
-                out.extend(&chars[i..=close]);
-                i = close + 1;
-                repeated = false;
-                continue;
-            }
-            if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
-                escape(next, &mut out);
-            } else {
-                out.push(c);
-                out.push(next);
-            }
-            i += 2;
+            i = escape(chars, i, in_class, out)?;
             repeated = false;
             continue;
         }
-        if class_depth > 0 {
-            match c {
-                '[' if chars.get(i + 1) == Some(&':') => {
-                    // A POSIX class `[:alpha:]` inside a class.
-                    if let Some(end) = (i + 2..chars.len().saturating_sub(1))
-                        .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
-                    {
-                        let name: String = chars[i + 2..end].iter().collect();
-                        let name = name.strip_prefix('^').unwrap_or(&name);
-                        if name.chars().all(|c| c.is_ascii_lowercase())
-                            && !POSIX_CLASSES.contains(&name)
-                        {
-                            return Err(Re2Refusal::PosixClass(name.to_owned()));
-                        }
-                        out.extend(&chars[i..end + 2]);
-                        i = end + 2;
-                        continue;
-                    }
-                    out.push_str("\\[");
-                }
-                // A literal in RE2; nesting or a set operation (`&&`, `~~`)
-                // for the `regex` crate.
-                '[' | '&' | '~' => escape(c, &mut out),
-                ']' => {
-                    class_depth -= 1;
-                    out.push(c);
-                }
-                _ => out.push(c),
-            }
-            i += 1;
+        if in_class {
+            let (next, closes) = class_item(chars, i, out)?;
+            i = next;
+            in_class = !closes;
             continue;
         }
-        match c {
-            '[' => {
-                class_depth = 1;
-                out.push(c);
-                i += 1;
-                // `[]` and `[^]` start with a literal `]`.
-                if chars.get(i) == Some(&'^') {
-                    out.push('^');
-                    i += 1;
-                }
-                if chars.get(i) == Some(&']') {
-                    out.push_str("\\]");
-                    i += 1;
-                }
-                repeated = false;
-                continue;
+        if c == '[' {
+            in_class = true;
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
             }
-            '*' | '+' | '?' => {
-                if repeated {
-                    if c == '+' {
-                        return Err(Re2Refusal::PossessiveQuantifier);
-                    }
-                    return Err(Re2Refusal::BadRepetition(c));
+            i += 1;
+            // `[]` and `[^]` start with a literal `]`.
+            if i < len && chars[i] == '^' {
+                let ghost was = out@;
+                out.push('^');
+                proof {
+                    assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                    lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
                 }
-                out.push(c);
                 i += 1;
-                if chars.get(i) == Some(&'?') {
+            }
+            if i < len && chars[i] == ']' {
+                let ghost was = out@;
+                out.push('\\');
+                out.push(']');
+                proof {
+                    assert(out@ =~= was + seq!['\\', chars@[i as int]]);
+                    lemma_piece(chars@, i as int, i + 1, was, seq!['\\', chars@[i as int]]);
+                }
+                i += 1;
+            }
+            repeated = false;
+            continue;
+        }
+        if c == '*' || c == '+' || c == '?' {
+            if repeated {
+                if c == '+' {
+                    return Err(Refused::PossessiveQuantifier);
+                }
+                return Err(Refused::BadRepetition(c));
+            }
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+            }
+            i += 1;
+            if i < len && chars[i] == '?' {
+                let ghost was = out@;
+                out.push('?');
+                proof {
+                    assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                    lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
+                }
+                i += 1;
+            }
+            repeated = true;
+            continue;
+        }
+        if c == '(' && i + 1 < len && chars[i + 1] == '?' {
+            i = group(chars, i, &mut names, &mut depth, out)?;
+            repeated = false;
+            continue;
+        }
+        if c == '{' {
+            if let Some((end, low, high)) = repetition_at(chars, i) {
+                if repeated {
+                    return Err(Refused::BadRepetition('{'));
+                }
+                let too_high = match high {
+                    Some(h) => h > RE2_MAX_REPEAT,
+                    None => false,
+                };
+                if low > RE2_MAX_REPEAT || too_high {
+                    return Err(Refused::RepetitionTooLarge);
+                }
+                push_chars(out, chars, i, end);
+                proof {
+                    lemma_piece(chars@, i as int, end as int, before, chars@.subrange(i as int, end as int));
+                }
+                i = end;
+                if i < len && chars[i] == '?' {
+                    let ghost was = out@;
                     out.push('?');
+                    proof {
+                        assert(out@ =~= was + chars@.subrange(i as int, i + 1));
+                        lemma_piece(chars@, i as int, i + 1, was, chars@.subrange(i as int, i + 1));
+                    }
                     i += 1;
                 }
                 repeated = true;
                 continue;
             }
-            '{' => {
-                if let Some((end, low, high)) = repetition_at(&chars, i) {
-                    if repeated {
-                        return Err(Re2Refusal::BadRepetition('{'));
-                    }
-                    if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
-                        return Err(Re2Refusal::RepetitionTooLarge);
-                    }
-                    out.extend(&chars[i..end]);
-                    i = end;
-                    if chars.get(i) == Some(&'?') {
-                        out.push('?');
-                        i += 1;
-                    }
-                    repeated = true;
-                    continue;
-                }
-                out.push_str("\\{");
-            }
+            out.push('\\');
+            out.push('{');
+            proof {
+                assert(out@ =~= before + seq!['\\', chars@[i as int]]);
+                lemma_piece(chars@, i as int, i + 1, before, seq!['\\', chars@[i as int]]);
+            };
+        } else if c == ']' || c == '}' {
             // Literals in RE2 outside a class.
-            ']' | '}' => escape(c, &mut out),
-            '(' if chars.get(i + 1) == Some(&'?') => {
-                let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
-                if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
-                    return Err(Re2Refusal::LookAround);
-                }
-                if after.starts_with('>') {
-                    return Err(Re2Refusal::AtomicGroup);
-                }
-                if after.starts_with('<') || after == "P<" {
-                    // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
-                    // `regex` crate wants a letter or `_` first, so it gets `n_`.
-                    let start = i + if after.starts_with('<') { 3 } else { 4 };
-                    let close = (start..chars.len()).find(|&j| chars[j] == '>');
-                    let name: String =
-                        close.map_or(String::new(), |c| chars[start..c].iter().collect());
-                    if name.is_empty()
-                        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        return Err(Re2Refusal::GroupName(name));
-                    }
-                    if names.contains(&name) {
-                        return Err(Re2Refusal::DuplicateGroupName(name));
-                    }
-                    out.push_str(&format!("(?P<n_{name}>"));
-                    names.push(name);
-                    depth += 1;
-                    if depth > RE2_MAX_DEPTH {
-                        return Err(Re2Refusal::TooDeep);
-                    }
-                    i = close.map_or(chars.len(), |c| c + 1);
-                    repeated = false;
-                    continue;
-                }
-                // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
-                let mut j = i + 2;
-                while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
-                    j += 1;
-                }
-                if j > i + 2
-                    && matches!(chars.get(j), Some(':' | ')'))
-                    && chars[i + 2] != 'P'
-                    && let Some(bad) = chars[i + 2..j]
-                        .iter()
-                        .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
-                {
-                    return Err(Re2Refusal::Flag(*bad));
-                }
-                if chars.get(j) == Some(&')') {
-                    // `(?i)`: flags from here on, not a group.
-                    out.extend(&chars[i..=j]);
-                    i = j + 1;
-                    repeated = false;
-                    continue;
+            push_hex(out, c as u32);
+            proof {
+                lemma_piece(chars@, i as int, i + 1, before, hex(c as u32 as nat));
+            };
+        } else {
+            if c == '(' {
+                if depth >= RE2_MAX_DEPTH {
+                    return Err(Refused::TooDeep);
                 }
                 depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
+            } else if c == ')' {
+                depth = if depth > 0 {
+                    depth - 1
+                } else {
+                    0
+                };
             }
-            '(' => {
-                depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                out.push(c);
-            }
-            _ => out.push(c),
+            out.push(c);
+            proof {
+                assert(out@ =~= before + chars@.subrange(i as int, i + 1));
+                lemma_piece(chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+            };
         }
         repeated = false;
         i += 1;
     }
-    Ok(out)
+    proof {
+        assert(chars@.take(len as int) =~= chars@);
+    }
+    Ok(())
 }
 
-/// `{n}`, `{n,}` or `{n,m}` at `at`: the index after `}` and the counts.
-fn repetition_at(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)> {
-    let mut i = at + 1;
-    let digits = |i: &mut usize| -> Option<u32> {
-        let start = *i;
-        while *i < chars.len() && chars[*i].is_ascii_digit() {
-            *i += 1;
-        }
-        (*i > start).then(|| {
-            chars[start..*i]
-                .iter()
-                .collect::<String>()
-                .parse()
-                .unwrap_or(u32::MAX)
-        })
-    };
-    let low = digits(&mut i)?;
-    let high = match chars.get(i)? {
-        '}' => Some(low),
-        ',' => {
-            i += 1;
-            if chars.get(i) == Some(&'}') {
-                None
-            } else {
-                Some(digits(&mut i)?)
-            }
-        }
-        _ => return None,
-    };
-    if chars.get(i) != Some(&'}') {
-        return None;
-    }
-    Some((i + 1, low, high))
+/// An octal digit.
+fn is_octal_char(c: char) -> (r: bool)
+    ensures
+        r == is_octal(c),
+{
+    matches!(c, '0'..='7')
 }
+
+} // verus!
 
 /// The parser's error on one line: its kind, without the pattern it repeats.
 fn re2_message(err: &regex_syntax::Error) -> String {
@@ -2557,6 +3317,373 @@ mod unit {
         assert!(is_datetime("2026-11-01T00:00:00Z"));
         assert!(is_datetime("2026-11-01T00:00:00.123+01:00"));
         assert!(!is_datetime("2026-11-01"));
+    }
+
+    /// `re2_rewrite` before its kernel was proved (#2647), kept to check the
+    /// kernel against.
+    #[expect(clippy::too_many_lines, reason = "the old code, kept whole")]
+    fn re2_rewrite_as_before(pattern: &str) -> Result<String, Re2Refusal> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::with_capacity(pattern.len() + 8);
+        let mut i = 0;
+        let mut class_depth = 0usize;
+        // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
+        let mut repeated = false;
+        let mut depth = 0u32;
+        let mut names: Vec<String> = Vec::new();
+        let escape = |c: char, out: &mut String| out.push_str(&format!("\\x{{{:X}}}", c as u32));
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' {
+                let Some(&next) = chars.get(i + 1) else {
+                    return Err(Re2Refusal::TrailingBackslash);
+                };
+                if next == 'Q' && class_depth > 0 {
+                    return Err(Re2Refusal::QuoteInClass);
+                }
+                if next.is_ascii_digit() {
+                    // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
+                    // (up to three digits); any other digit is a back-reference.
+                    let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
+                    if next == '0' || (next <= '7' && octal(i + 2)) {
+                        let mut j = i + 2;
+                        while j < i + 4 && octal(j) {
+                            j += 1;
+                        }
+                        let digits: String = chars[i + 1..j].iter().collect();
+                        let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
+                        out.push_str(&format!("\\x{{{code:X}}}"));
+                        i = j;
+                        repeated = false;
+                        continue;
+                    }
+                    return Err(Re2Refusal::BackReference);
+                }
+                if next == 'Q' {
+                    // `\Q…\E` (or to the end): every character is literal.
+                    let mut j = i + 2;
+                    while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
+                        escape(chars[j], &mut out);
+                        j += 1;
+                    }
+                    i = (j + 2).min(chars.len());
+                    repeated = false;
+                    continue;
+                }
+                if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
+                    // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
+                    let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
+                        return Err(Re2Refusal::MissingBrace);
+                    };
+                    out.extend(&chars[i..=close]);
+                    i = close + 1;
+                    repeated = false;
+                    continue;
+                }
+                if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
+                    escape(next, &mut out);
+                } else {
+                    out.push(c);
+                    out.push(next);
+                }
+                i += 2;
+                repeated = false;
+                continue;
+            }
+            if class_depth > 0 {
+                match c {
+                    '[' if chars.get(i + 1) == Some(&':') => {
+                        // A POSIX class `[:alpha:]` inside a class.
+                        if let Some(end) = (i + 2..chars.len().saturating_sub(1))
+                            .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
+                        {
+                            let name: String = chars[i + 2..end].iter().collect();
+                            let name = name.strip_prefix('^').unwrap_or(&name);
+                            if name.chars().all(|c| c.is_ascii_lowercase())
+                                && !POSIX_CLASSES.contains(&name)
+                            {
+                                return Err(Re2Refusal::PosixClass(name.to_owned()));
+                            }
+                            out.extend(&chars[i..end + 2]);
+                            i = end + 2;
+                            continue;
+                        }
+                        out.push_str("\\[");
+                    }
+                    // A literal in RE2; nesting or a set operation (`&&`, `~~`)
+                    // for the `regex` crate.
+                    '[' | '&' | '~' => escape(c, &mut out),
+                    ']' => {
+                        class_depth -= 1;
+                        out.push(c);
+                    }
+                    _ => out.push(c),
+                }
+                i += 1;
+                continue;
+            }
+            match c {
+                '[' => {
+                    class_depth = 1;
+                    out.push(c);
+                    i += 1;
+                    // `[]` and `[^]` start with a literal `]`.
+                    if chars.get(i) == Some(&'^') {
+                        out.push('^');
+                        i += 1;
+                    }
+                    if chars.get(i) == Some(&']') {
+                        out.push_str("\\]");
+                        i += 1;
+                    }
+                    repeated = false;
+                    continue;
+                }
+                '*' | '+' | '?' => {
+                    if repeated {
+                        if c == '+' {
+                            return Err(Re2Refusal::PossessiveQuantifier);
+                        }
+                        return Err(Re2Refusal::BadRepetition(c));
+                    }
+                    out.push(c);
+                    i += 1;
+                    if chars.get(i) == Some(&'?') {
+                        out.push('?');
+                        i += 1;
+                    }
+                    repeated = true;
+                    continue;
+                }
+                '{' => {
+                    if let Some((end, low, high)) = repetition_at_as_before(&chars, i) {
+                        if repeated {
+                            return Err(Re2Refusal::BadRepetition('{'));
+                        }
+                        if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
+                            return Err(Re2Refusal::RepetitionTooLarge);
+                        }
+                        out.extend(&chars[i..end]);
+                        i = end;
+                        if chars.get(i) == Some(&'?') {
+                            out.push('?');
+                            i += 1;
+                        }
+                        repeated = true;
+                        continue;
+                    }
+                    out.push_str("\\{");
+                }
+                // Literals in RE2 outside a class.
+                ']' | '}' => escape(c, &mut out),
+                '(' if chars.get(i + 1) == Some(&'?') => {
+                    let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
+                    if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
+                        return Err(Re2Refusal::LookAround);
+                    }
+                    if after.starts_with('>') {
+                        return Err(Re2Refusal::AtomicGroup);
+                    }
+                    if after.starts_with('<') || after == "P<" {
+                        // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
+                        // `regex` crate wants a letter or `_` first, so it gets `n_`.
+                        let start = i + if after.starts_with('<') { 3 } else { 4 };
+                        let close = (start..chars.len()).find(|&j| chars[j] == '>');
+                        let name: String =
+                            close.map_or(String::new(), |c| chars[start..c].iter().collect());
+                        if name.is_empty()
+                            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        {
+                            return Err(Re2Refusal::GroupName(name));
+                        }
+                        if names.contains(&name) {
+                            return Err(Re2Refusal::DuplicateGroupName(name));
+                        }
+                        out.push_str(&format!("(?P<n_{name}>"));
+                        names.push(name);
+                        depth += 1;
+                        if depth > RE2_MAX_DEPTH {
+                            return Err(Re2Refusal::TooDeep);
+                        }
+                        i = close.map_or(chars.len(), |c| c + 1);
+                        repeated = false;
+                        continue;
+                    }
+                    // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
+                    let mut j = i + 2;
+                    while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
+                        j += 1;
+                    }
+                    if j > i + 2
+                        && matches!(chars.get(j), Some(':' | ')'))
+                        && chars[i + 2] != 'P'
+                        && let Some(bad) = chars[i + 2..j]
+                            .iter()
+                            .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
+                    {
+                        return Err(Re2Refusal::Flag(*bad));
+                    }
+                    if chars.get(j) == Some(&')') {
+                        // `(?i)`: flags from here on, not a group.
+                        out.extend(&chars[i..=j]);
+                        i = j + 1;
+                        repeated = false;
+                        continue;
+                    }
+                    depth += 1;
+                    if depth > RE2_MAX_DEPTH {
+                        return Err(Re2Refusal::TooDeep);
+                    }
+                    out.push(c);
+                }
+                '(' => {
+                    depth += 1;
+                    if depth > RE2_MAX_DEPTH {
+                        return Err(Re2Refusal::TooDeep);
+                    }
+                    out.push(c);
+                }
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+            repeated = false;
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// `repetition_at` before its kernel was proved (#2647).
+    fn repetition_at_as_before(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)> {
+        let mut i = at + 1;
+        let digits = |i: &mut usize| -> Option<u32> {
+            let start = *i;
+            while *i < chars.len() && chars[*i].is_ascii_digit() {
+                *i += 1;
+            }
+            (*i > start).then(|| {
+                chars[start..*i]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(u32::MAX)
+            })
+        };
+        let low = digits(&mut i)?;
+        let high = match chars.get(i)? {
+            '}' => Some(low),
+            ',' => {
+                i += 1;
+                if chars.get(i) == Some(&'}') {
+                    None
+                } else {
+                    Some(digits(&mut i)?)
+                }
+            }
+            _ => return None,
+        };
+        if chars.get(i) != Some(&'}') {
+            return None;
+        }
+        Some((i + 1, low, high))
+    }
+
+    #[test]
+    fn the_re2_kernel_rewrites_as_before() {
+        let alphabet = [
+            "\\",
+            "[",
+            "]",
+            "(",
+            ")",
+            "?",
+            "*",
+            "+",
+            "{",
+            "}",
+            ",",
+            "0",
+            "1",
+            "7",
+            "8",
+            "9",
+            "12",
+            "1001",
+            "99999999999",
+            ":",
+            "^",
+            "<",
+            ">",
+            "P",
+            "Q",
+            "E",
+            "x",
+            "p",
+            "=",
+            "!",
+            "a",
+            "i",
+            "U",
+            "z",
+            "-",
+            "_",
+            "&",
+            "~",
+            "'",
+            " ",
+            "\u{e9}",
+            "\u{1F600}",
+            "[:alpha:]",
+            "[:foo:]",
+            "(?P<",
+            "(?<",
+            "\\Q",
+            "\\E",
+            "\\x{",
+            "\\p{",
+        ];
+        let mut seed: u32 = 11;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize
+        };
+        let samples = [
+            "",
+            "a{2}{3}",
+            "(?P<x>a)(?<x>b)",
+            "[[:^alpha:]]",
+            "[]a]",
+            "[^]a]",
+            r"\Qa.b\E+",
+            r"\0\17\777\8",
+            "(?i-s:a)",
+            "(?x)a",
+            "a{1,1001}",
+            "\\",
+            r"\p{Greek",
+            "(?<=a)",
+        ];
+        for pattern in samples {
+            assert_eq!(
+                re2_rewrite(pattern),
+                re2_rewrite_as_before(pattern),
+                "{pattern:?}"
+            );
+        }
+        for _ in 0..20_000 {
+            let n = next() % 12;
+            let pattern: std::string::String =
+                (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
+            assert_eq!(
+                re2_rewrite(&pattern),
+                re2_rewrite_as_before(&pattern),
+                "{pattern:?}"
+            );
+        }
+        let deep = "(".repeat(1001);
+        assert_eq!(re2_rewrite(&deep), re2_rewrite_as_before(&deep));
     }
 
     #[test]

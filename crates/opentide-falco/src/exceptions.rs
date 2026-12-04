@@ -352,7 +352,7 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         };
         // Compile the exception's text as Falco does, inside the rule.
         let expanded = expand_lists(&icond, ctx);
-        match crate::lower::parse_plain(&expanded.text) {
+        match crate::lower::parse_plain(expanded.text()) {
             Err(e) => push(
                 "values",
                 codes::FALCO_EXCEPTION,

@@ -23,6 +23,7 @@ use crate::connector::{
     columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::paging;
 use crate::reply::{Member, lenient};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
@@ -555,9 +556,7 @@ impl Search<'_> {
     async fn pages(&self, results: &str) -> Result<Vec<Row>, ConnectorError> {
         let (cx, org, request) = (self.cx, self.org, self.request);
         let wanted = request.limit.saturating_add(1);
-        let mut found: Vec<Row> = Vec::new();
-        let mut current: usize = 0;
-        'pages: loop {
+        read_pages(wanted, |current| async move {
             let page = CarbonBlack::call(
                 cx,
                 org,
@@ -581,25 +580,77 @@ impl Search<'_> {
                     ),
                 });
             };
-            let (total, items) = page_of(&body);
-            if items.is_empty() && current < total {
-                break;
-            }
-            for item in items {
-                found.push(match item {
-                    Json::Object(document) => flatten(&document),
-                    _ => Row::new(),
-                });
-                current += 1;
-                if found.len() >= wanted {
-                    break 'pages;
+            Ok(page_of(&body))
+        })
+        .await
+    }
+}
+
+/// The rows of a listing that wants `wanted`, read with `fetch` (from an
+/// offset, the page's total and items) until it has them or the server has
+/// no more. The rows to keep and whether to read on are the pager's proved
+/// step (`paging::Rows`): at most `wanted` pages are read, whatever the
+/// server answers. A row is held once by its `process_guid` (`paging::Seen`,
+/// proved: an id is new once): a process search answers one aggregated
+/// document per process, so a row whose process is already held is one the
+/// server repeated, and is dropped. A page identical to the one before (a
+/// server that ignores `start`) is not kept and ends the listing, as does a
+/// page that brings no new row.
+async fn read_pages<F, Fut>(wanted: usize, mut fetch: F) -> Result<Vec<Row>, ConnectorError>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<(usize, Vec<Json>), ConnectorError>>,
+{
+    let mut found: Vec<Row> = Vec::new();
+    let mut rows = paging::Rows::new(wanted);
+    let mut seen = paging::Seen::new();
+    let mut previous: Option<Vec<Json>> = None;
+    let mut current: usize = 0;
+    loop {
+        let (total, items) = fetch(current).await?;
+        let repeated = previous.as_ref() == Some(&items);
+        let left = rows.left();
+        let mut kept = 0;
+        if !repeated {
+            for item in &items {
+                if kept == left {
+                    break;
+                }
+                current = current.saturating_add(1);
+                let fresh = match process_guid(item) {
+                    Some(guid) => {
+                        let fresh;
+                        (seen, fresh) = seen.first_time(guid.to_owned());
+                        fresh
+                    }
+                    None => true,
+                };
+                if fresh {
+                    found.push(match item {
+                        Json::Object(document) => flatten(document),
+                        _ => Row::new(),
+                    });
+                    kept += 1;
                 }
             }
-            if current >= total {
-                break;
-            }
         }
-        Ok(found)
+        let (_, more) = rows.page(kept, current < total, repeated);
+        if !more {
+            break;
+        }
+        previous = Some(items);
+    }
+    Ok(found)
+}
+
+/// A process search result's `process_guid`, when it has one as text.
+fn process_guid(item: &Json) -> Option<&str> {
+    match item {
+        Json::Object(document) => match document.get("process_guid") {
+            Some(Json::Str(guid)) => Some(guid),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -1077,6 +1128,64 @@ mod tests {
     // The bodies' bytes, keys in the sorted order the `serde_json::Map`s that
     // built them before wrote: the cassettes compare JSON bodies as data, so
     // these pin the order.
+    /// A server that ignores `start` answers its first page to every read:
+    /// the repeat is not kept and ends the listing (#2659), where the rows
+    /// of every repeat were held until the limit.
+    #[test]
+    fn a_server_that_ignores_start_has_its_rows_held_once() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let page: Vec<Json> = (1..=2)
+            .map(|pid| Json::Object([("pid".to_owned(), Json::Int(pid))].into_iter().collect()))
+            .collect();
+        let found = crate::runtime::block_on(read_pages(5, |start| {
+            asked.borrow_mut().push(start);
+            let page = page.clone();
+            async move { Ok((10, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(*asked.borrow(), [0, 2]);
+        // A server that pages as asked is read to the limit.
+        let found = crate::runtime::block_on(read_pages(5, |start| {
+            let page: Vec<Json> = (start..10)
+                .take(2)
+                .map(|pid| Json::Int(i64::try_from(pid).unwrap()))
+                .collect();
+            async move { Ok((10, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.len(), 5);
+    }
+
+    /// A server whose pages overlap repeats rows across pages: each process
+    /// is held once by its `process_guid` (#2659), and the positions read
+    /// still advance past the repeats.
+    #[test]
+    fn a_row_repeated_across_pages_is_held_once() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let row = |n: usize| {
+            Json::Object(
+                [("process_guid".to_owned(), Json::Str(format!("guid-{n}")))]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        // Each page starts one row before the offset asked for.
+        let found = crate::runtime::block_on(read_pages(4, |start| {
+            asked.borrow_mut().push(start);
+            let page: Vec<Json> = (start.saturating_sub(1)..6).take(2).map(row).collect();
+            async move { Ok((6, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        let guids: Vec<&Json> = found.iter().map(|row| &row["process_guid"]).collect();
+        let expected: Vec<Json> = (0..4).map(|n| Json::Str(format!("guid-{n}"))).collect();
+        assert_eq!(guids, expected.iter().collect::<Vec<_>>());
+        assert_eq!(*asked.borrow(), [0, 2, 4]);
+    }
+
     /// An answer read as the object type `T`, as a process search reads it.
     fn read<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
         crate::reply::read(text.as_bytes()).unwrap()

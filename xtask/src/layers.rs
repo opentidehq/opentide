@@ -995,6 +995,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1022,6 +1023,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1030,6 +1033,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1038,6 +1043,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1054,6 +1061,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1062,6 +1070,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1144,7 +1154,10 @@ mod tests {
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[]),
         ("opentide-cassette", &[]),
-        ("opentide-connectors", &[("opentide-workspace", None)]),
+        (
+            "opentide-connectors",
+            &[("opentide-workspace", None), ("vstd", None)],
+        ),
         ("opentide-workspace", &[("opentide-schema", None)]),
         (
             "opentide-compile",

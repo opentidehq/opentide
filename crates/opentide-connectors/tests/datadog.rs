@@ -687,6 +687,43 @@ async fn a_long_or_endless_rate_limit_fails_the_rule() {
     assert_eq!(stand.slept(), vec![Duration::from_secs(1); 3]);
 }
 
+/// One request is sent at most four times, whatever mix of gateway
+/// failures and rate limits answers it (#2629): the resends share one
+/// budget of three, so a 502 then three 429s fail the rule, where seven
+/// sends were made before.
+#[tokio::test]
+async fn gateway_failures_and_rate_limits_share_one_budget_of_resends() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "1"))
+        .up_to_n_times(3)
+        .expect(3)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(7)))
+        .expect(0)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+    assert_eq!(failure_code(&outcome), Some("datadog_rate_limited"));
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(1)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_gateway_failure_of_a_read_is_retried_on_the_shared_policy() {
     let stand = Stand::start().await;
@@ -897,6 +934,66 @@ async fn a_query_pages_through_logs_search() {
     );
     assert_eq!(outcome.rows[0]["service"], Json::Str("okta".into()));
     assert_eq!(outcome.language.as_deref(), Some("datadog"));
+}
+
+/// A cursor that brings an event again (a page that overlaps the one
+/// before) has it held once, by its `id` (#2659).
+#[tokio::test]
+async fn an_event_a_cursor_brings_again_is_held_once() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(serde_json::json!({"page": {"limit": 4}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e1"), event("e2")],
+            "meta": {"page": {"after": "cursor-2"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 2, "cursor": "cursor-2"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e2"), event("e3")],
+            "meta": {"page": {"after": "cursor-3"}},
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_partial_json(
+            serde_json::json!({"page": {"limit": 1, "cursor": "cursor-3"}}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e4")],
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest {
+        limit: 3,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = Datadog::new()
+        .query_runner()
+        .unwrap()
+        .run(stand.cx(), &request)
+        .await
+        .unwrap();
+    let ids: Vec<&Json> = outcome.rows.iter().map(|row| &row["id"]).collect();
+    assert_eq!(
+        ids,
+        [
+            &Json::Str("e1".into()),
+            &Json::Str("e2".into()),
+            &Json::Str("e3".into())
+        ]
+    );
+    assert!(outcome.truncated);
 }
 
 #[tokio::test]
