@@ -1024,7 +1024,11 @@ impl Builder {
                 self.heaviest_alias.map(|(_, mark)| mark),
             ));
         }
-        Ok(self.writer.finish(self.root))
+        let mut tree = self.writer.finish(self.root);
+        // Every node expands to at most the root's size, within `limit`: the bound a walk over
+        // the document spends ([`crate::tree::Node::expansion_bound`]).
+        tree.expansion = limit;
+        Ok(tree)
     }
 
     /// A scalar event: its resolved value, the text as written for a plain

@@ -60,4 +60,9 @@ verified = [
   # `walk`: the single walk is the preorder, with its ancestors; `tree`: the
   # replay is lossless whatever the events.
   "opentide-parse",
+  # `platforms`: the registry's identifiers are unique and round-trip;
+  # the platforms' windows and durations: total and saturating;
+  # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
+  # versions order by number and read back, and migration moves forward and ends.
+  "opentide-schema",
 ]
