@@ -22,7 +22,7 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_parse::{Event, Grammar, Input, Lexeme, TokenSet, build};
+use opentide_parse::{Event, Grammar, Input, Lexeme, build, token_set};
 use rowan::{SyntaxKind, TextRange, TextSize};
 use std::time::{Duration, Instant};
 
@@ -146,7 +146,7 @@ impl Timed {
         let grammar = Grammar {
             eof: EOF,
             error: ERROR,
-            trivia: TokenSet::new(&[WS]),
+            trivia: token_set![WS],
             max_depth: 8,
         };
         let (source, lexemes, events) = &self.input;

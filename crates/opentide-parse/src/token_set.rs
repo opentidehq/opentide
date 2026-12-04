@@ -1,11 +1,14 @@
-//! [`TokenSet`]: a set of token kinds, as a fixed bitset.
+//! [`TokenSet`]: a set of token kinds, as a fixed bitset, and [`TokenKind`],
+//! a kind a set can hold.
 //!
-//! Proved with Verus (#2588, `.agents/skills/verus/SKILL.md`): the set's
-//! view is the kinds below [`TokenSet::CAPACITY`] whose bit is set, and
-//! [`TokenSet::with`], [`TokenSet::union`], [`TokenSet::contains`] and
-//! [`TokenSet::is_empty`] are insert, union, membership and emptiness of that
-//! view, for every set and every kind (`cargo xtask verify`). A normal build
-//! erases the specs and proofs.
+//! Proved with Verus (#2588, `.agents/skills/verus/SKILL.md`): a
+//! [`TokenKind`] is always below [`TokenSet::CAPACITY`] (a type invariant:
+//! [`TokenKind::new`] says no to any other kind), the set's view is the kinds
+//! whose bit is set, and [`TokenSet::of`], [`TokenSet::with`],
+//! [`TokenSet::union`], [`TokenSet::contains`] and [`TokenSet::is_empty`] are
+//! the set of a list (when every kind fits), insert, union, membership and emptiness of that view,
+//! for every set and every kind (`cargo xtask verify`). None of them can
+//! panic. A normal build erases the specs and proofs.
 
 use rowan::SyntaxKind;
 use std::fmt;
@@ -108,10 +111,53 @@ proof fn lemma_zero_iff_no_bit(w: u64)
     }
 }
 
+/// A kind a [`TokenSet`] can hold: one below [`TokenSet::CAPACITY`]. A
+/// language numbers its token kinds first, so every token kind is one; its
+/// node kinds may go past the capacity. Only [`TokenKind::new`] makes one, so
+/// a set never meets a kind it cannot hold.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TokenKind(u16);
+
+impl TokenKind {
+    /// The kind's number.
+    pub closed spec fn view(self) -> u16 {
+        self.0
+    }
+
+    /// Every `TokenKind` fits a set.
+    #[verifier::type_invariant]
+    spec fn fits(self) -> bool {
+        self.0 < 512
+    }
+
+    /// `kind`, when a set can hold it: `None` for a kind at or past
+    /// [`TokenSet::CAPACITY`].
+    #[must_use]
+    pub const fn new(kind: SyntaxKind) -> (r: Option<Self>)
+        ensures
+            (kind.0 < 512) == (r is Some),
+            r is Some ==> r->Some_0@ == kind.0,
+    {
+        if kind.0 < TokenSet::CAPACITY {
+            Some(Self(kind.0))
+        } else {
+            None
+        }
+    }
+
+    /// The kind as rowan numbers it.
+    #[must_use]
+    pub const fn kind(self) -> (r: SyntaxKind)
+        ensures
+            r.0 == self@,
+    {
+        SyntaxKind(self.0)
+    }
+}
+
 /// A set of token kinds: what the parser looked for at a failure, and the
-/// recovery sets a grammar stops at. It holds kinds below
-/// [`TokenSet::CAPACITY`]; a language numbers its token kinds first, so its
-/// node kinds may go past it.
+/// recovery sets a grammar stops at. It holds [`TokenKind`]s: kinds below
+/// [`TokenSet::CAPACITY`].
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TokenSet([u64; WORDS]);
 
@@ -125,26 +171,84 @@ impl TokenSet {
         ISet::new(|k: u16| k < 512 && bit(self.0[(k / 64) as int], (k % 64) as u64))
     }
 
-    /// This set and `kind`, a kind the set can hold: [`TokenSet::with`]
-    /// checks that it does.
-    pub(crate) const fn insert(self, kind: SyntaxKind) -> (r: Self)
-        requires
-            kind.0 < 512,
+    /// No kind.
+    const fn empty() -> (r: Self)
         ensures
-            r@ == self@.insert(kind.0),
+            r@ == ISet::<u16>::empty(),
     {
+        let r = Self([0, 0, 0, 0, 0, 0, 0, 0]);
+        proof {
+            lemma_zero_iff_no_bit(0);
+            assert(r@ =~= ISet::<u16>::empty());
+        }
+        r
+    }
+
+    /// The set of `kinds`, when a set can hold every one of them: `None`
+    /// when one is at or past [`TokenSet::CAPACITY`]. For a set written in
+    /// the source, [`token_set!`](crate::token_set) checks that at build time.
+    #[must_use]
+    pub const fn of(kinds: &[SyntaxKind]) -> (r: Option<Self>)
+        ensures
+            (forall|i: int| 0 <= i < kinds@.len() ==> #[trigger] kinds@[i].0 < 512) == (r is Some),
+            r is Some ==> forall|k: u16| #[trigger]
+                r->Some_0@.contains(k) <==> exists|i: int|
+                    0 <= i < kinds@.len() && #[trigger] kinds@[i].0 == k,
+    {
+        let mut set = Self::empty();
+        let mut i = 0;
+        while i < kinds.len()
+            invariant
+                0 <= i <= kinds@.len(),
+                forall|j: int| 0 <= j < i ==> #[trigger] kinds@[j].0 < 512,
+                forall|k: u16| #[trigger]
+                    set@.contains(k) <==> exists|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k,
+            decreases kinds@.len() - i,
+        {
+            let Some(kind) = TokenKind::new(kinds[i]) else {
+                return None;
+            };
+            let ghost before = set;
+            set = set.with(kind);
+            proof {
+                assert forall|k: u16| #[trigger]
+                    set@.contains(k) <==> exists|j: int|
+                        0 <= j < i + 1 && #[trigger] kinds@[j].0 == k by {
+                    if before@.contains(k) {
+                        let j = choose|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k;
+                        assert(0 <= j < i + 1 && kinds@[j].0 == k);
+                    }
+                    if k == kinds@[i as int].0 {
+                        assert(0 <= i < i + 1 && kinds@[i as int].0 == k);
+                    }
+                }
+            }
+            i += 1;
+        }
+        Some(set)
+    }
+
+    /// This set and `kind`.
+    #[must_use]
+    pub const fn with(self, kind: TokenKind) -> (r: Self)
+        ensures
+            r@ == self@.insert(kind@),
+    {
+        proof {
+            use_type_invariant(kind);
+        }
         let mut words = self.0;
         let w = (kind.0 / 64) as usize;
         let k = (kind.0 % 64) as u64;
         words[w] = words[w] | (1u64 << k);
         let r = Self(words);
         proof {
-            assert forall|j: u16| #[trigger] r@.contains(j) == self@.insert(kind.0).contains(j) by {
+            assert forall|j: u16| #[trigger] r@.contains(j) == self@.insert(kind@).contains(j) by {
                 if j < 512 && j / 64 == kind.0 / 64 {
                     lemma_set_bit(self.0[w as int], k, (j % 64) as u64);
                 }
             }
-            assert(r@ =~= self@.insert(kind.0));
+            assert(r@ =~= self@.insert(kind@));
         }
         r
     }
@@ -238,39 +342,7 @@ const _: () = assert!(TokenSet::CAPACITY as usize == WORDS * 64);
 
 impl TokenSet {
     /// No kind.
-    pub const EMPTY: Self = Self([0; WORDS]);
-
-    /// The set of `kinds`.
-    ///
-    /// # Panics
-    ///
-    /// When a kind is [`TokenSet::CAPACITY`] or more: a set never drops a kind
-    /// silently. In a `const` item that is a compile error; at run time it
-    /// fails the first test that reaches the kind.
-    pub const fn new(kinds: &[SyntaxKind]) -> Self {
-        let mut set = Self::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            set = set.with(kinds[i]);
-            i += 1;
-        }
-        set
-    }
-
-    /// This set and `kind` ([`TokenSet::insert`], proved, once the kind is
-    /// checked to fit).
-    ///
-    /// # Panics
-    ///
-    /// As [`TokenSet::new`], when `kind` does not fit.
-    #[must_use]
-    pub const fn with(self, kind: SyntaxKind) -> Self {
-        assert!(
-            kind.0 < Self::CAPACITY,
-            "a token kind does not fit a TokenSet: number token kinds below TokenSet::CAPACITY"
-        );
-        self.insert(kind)
-    }
+    pub const EMPTY: Self = Self::empty();
 
     /// The number of kinds in the set.
     pub fn len(self) -> usize {
@@ -297,6 +369,44 @@ impl TokenSet {
     }
 }
 
+/// The [`TokenSet`] of token kinds known at build time, evaluated in a
+/// `const` block: a kind at or past [`TokenSet::CAPACITY`] (a node kind) fails
+/// the build, so it never panics a run. Kinds only known at run time go
+/// through [`TokenKind::new`].
+///
+/// ```
+/// use opentide_parse::token_set;
+/// use rowan::SyntaxKind;
+///
+/// const PIPE: SyntaxKind = SyntaxKind(7);
+/// let stop = token_set![PIPE, SyntaxKind(9)];
+/// assert!(stop.contains(PIPE));
+/// ```
+///
+/// ```compile_fail
+/// use opentide_parse::token_set;
+/// let _ = token_set![rowan::SyntaxKind(512)];
+/// ```
+#[macro_export]
+macro_rules! token_set {
+    ($($kind:expr),* $(,)?) => {
+        const {
+            match $crate::TokenSet::of(&[$($kind),*]) {
+                ::core::option::Option::Some(set) => set,
+                ::core::option::Option::None => ::core::panic!(
+                    "a kind at or past TokenSet::CAPACITY in token_set!: a set holds token kinds"
+                ),
+            }
+        }
+    };
+}
+
+impl fmt::Debug for TokenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TokenKind").field(&self.0).finish()
+    }
+}
+
 impl fmt::Debug for TokenSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set().entries(self.iter().map(|k| k.0)).finish()
@@ -307,13 +417,21 @@ impl fmt::Debug for TokenSet {
 mod tests {
     use super::*;
 
+    fn token(kind: u16) -> TokenKind {
+        TokenKind::new(SyntaxKind(kind)).unwrap()
+    }
+
+    fn set(kinds: &[u16]) -> TokenSet {
+        TokenSet::of(&kinds.iter().map(|&k| SyntaxKind(k)).collect::<Vec<_>>()).unwrap()
+    }
+
     #[test]
     fn every_word_boundary_is_held() {
-        let edges = [0, 1, 63, 64, 65, 127, 128, 255, 256, 511].map(SyntaxKind);
-        let set = TokenSet::new(&edges);
-        assert_eq!(set.iter().collect::<Vec<_>>(), edges);
+        let edges = [0, 1, 63, 64, 65, 127, 128, 255, 256, 511];
+        let set = set(&edges);
+        assert_eq!(set.iter().collect::<Vec<_>>(), edges.map(SyntaxKind));
         assert_eq!(set.len(), edges.len());
-        for kind in edges {
+        for kind in edges.map(SyntaxKind) {
             assert!(set.contains(kind), "{kind:?}");
         }
         for kind in [2, 62, 66, 129, 254, 257, 510].map(SyntaxKind) {
@@ -322,30 +440,31 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_past_the_capacity_is_never_contained() {
+    fn a_kind_past_the_capacity_is_no_token_kind_and_never_contained() {
         assert_eq!(TokenSet::CAPACITY, 512);
-        let full = (0..TokenSet::CAPACITY).fold(TokenSet::EMPTY, |s, k| s.with(SyntaxKind(k)));
+        assert_eq!(token(511).kind(), SyntaxKind(511));
+        assert_eq!(TokenKind::new(SyntaxKind(512)), None);
+        assert_eq!(TokenKind::new(SyntaxKind(u16::MAX)), None);
+        let full = (0..TokenSet::CAPACITY).fold(TokenSet::EMPTY, |s, k| s.with(token(k)));
         assert_eq!(full.len(), 512);
         assert!(!full.contains(SyntaxKind(512)));
         assert!(!full.contains(SyntaxKind(u16::MAX)));
-    }
-
-    #[test]
-    #[should_panic(expected = "does not fit a TokenSet")]
-    fn a_kind_past_the_capacity_is_refused_not_dropped() {
-        let _ = TokenSet::new(&[SyntaxKind(1), SyntaxKind(512)]);
+        assert_eq!(TokenSet::of(&[SyntaxKind(1), SyntaxKind(512)]), None);
+        assert_eq!(token_set![SyntaxKind(1), SyntaxKind(511)], set(&[1, 511]));
     }
 
     #[test]
     fn union_and_emptiness() {
-        let a = TokenSet::new(&[SyntaxKind(3), SyntaxKind(300)]);
-        let b = TokenSet::new(&[SyntaxKind(3), SyntaxKind(70)]);
+        let a = set(&[3, 300]);
+        let b = set(&[3, 70]);
         assert_eq!(
             a.union(b).iter().collect::<Vec<_>>(),
             [3, 70, 300].map(SyntaxKind)
         );
         assert!(TokenSet::EMPTY.is_empty());
+        assert!(set(&[]).is_empty());
         assert!(!a.is_empty());
         assert_eq!(format!("{a:?}"), "{3, 300}");
+        assert_eq!(format!("{:?}", token(7)), "TokenKind(7)");
     }
 }

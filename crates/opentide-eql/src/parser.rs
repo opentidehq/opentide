@@ -14,8 +14,8 @@
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
-    CompletedMarker, Grammar, Input, Lexeme, Parse, Parser, TokenSet, build, debug_errors,
-    debug_tree,
+    CompletedMarker, Grammar, Input, Lexeme, Parse, Parser, TokenKind, TokenSet, build,
+    debug_errors, debug_tree,
 };
 
 /// Nesting deeper than this is one error. A level is a parenthesis, a call, a sign, a `not`, a
@@ -155,7 +155,7 @@ pub fn parse(source: &str) -> Parse {
         if at(&mut p, K::PIPE) {
             pipe_stage(&mut p);
         } else {
-            p.err_until(UNEXPECTED, K::set(&[K::PIPE]));
+            p.err_until(UNEXPECTED, const { K::set(&[K::PIPE]) });
         }
     }
     root.complete(&mut p, K::SOURCE_FILE.raw());
@@ -412,7 +412,7 @@ fn pipe_stage(p: &mut Parser<'_>) {
         list(p);
     }
     if !p.at_eof() && !at(p, K::PIPE) {
-        p.err_until(UNEXPECTED, K::set(&[K::PIPE]));
+        p.err_until(UNEXPECTED, const { K::set(&[K::PIPE]) });
     }
     m.complete(p, K::PIPE_STAGE.raw());
 }
@@ -487,8 +487,8 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
 #[inline(never)]
 fn expect_infix(p: &mut Parser<'_>, min: u8, ceiling: u8) {
     let levels = [
-        (OR, K::set(&[K::OR_KW])),
-        (AND, K::set(&[K::AND_KW])),
+        (OR, const { K::set(&[K::OR_KW]) }),
+        (AND, const { K::set(&[K::AND_KW]) }),
         (COMPARISON, COMPARISON_OPS),
         (ADDITIVE, ADDITIVE_OPS),
         (MULTIPLICATIVE, MULTIPLICATIVE_OPS),
@@ -566,15 +566,19 @@ fn predicate(p: &mut Parser<'_>, subject: CompletedMarker) -> CompletedMarker {
 fn tilde_operator(p: &mut Parser<'_>, n: usize) -> Option<K> {
     let kind = K::from_raw(p.nth(n));
     if n == 0 {
-        p.at_set(K::set(&[
-            K::IN_KW,
-            K::IN_TILDE,
-            K::COLON,
-            K::LIKE_KW,
-            K::LIKE_TILDE,
-            K::REGEX_KW,
-            K::REGEX_TILDE,
-        ]));
+        p.at_set(
+            const {
+                K::set(&[
+                    K::IN_KW,
+                    K::IN_TILDE,
+                    K::COLON,
+                    K::LIKE_KW,
+                    K::LIKE_TILDE,
+                    K::REGEX_KW,
+                    K::REGEX_TILDE,
+                ])
+            },
+        );
     }
     match kind {
         K::IN_KW | K::COLON | K::LIKE_KW | K::REGEX_KW => Some(kind),
@@ -608,8 +612,11 @@ fn parenthesized_list(p: &mut Parser<'_>, expressions: bool) {
 
 /// `)` or `]`; anything before it is one error node.
 fn close(p: &mut Parser<'_>, kind: K) {
-    if !at(p, kind) && !p.at_eof() && !p.at_set(K::set(&[K::PIPE, K::R_BRACK])) {
-        p.err_until(UNEXPECTED, K::set(&[kind, K::PIPE, K::R_BRACK]));
+    let stop = const { K::set(&[K::PIPE, K::R_BRACK]) };
+    if !at(p, kind) && !p.at_eof() && !p.at_set(stop) {
+        // `kind` is a closing token; a node kind is never the current token.
+        let stop = TokenKind::new(kind.raw()).map_or(stop, |kind| stop.with(kind));
+        p.err_until(UNEXPECTED, stop);
     }
     expect(p, kind);
 }
@@ -670,7 +677,8 @@ fn missing_expression(p: &mut Parser<'_>, min: u8) {
     let mut start = EXPR_START;
     if min > COMPARISON {
         start = TokenSet::EMPTY;
-        for kind in EXPR_START.iter().filter(|&k| k != K::NOT_KW.raw()) {
+        let kinds = EXPR_START.iter().filter(|&k| k != K::NOT_KW.raw());
+        for kind in kinds.filter_map(TokenKind::new) {
             start = start.with(kind);
         }
     }
