@@ -41,6 +41,8 @@ re-run and whatever the new `vstd` renamed fixed.
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | `TokenSet`'s view is the kinds below `CAPACITY` whose bit is set; `insert` (behind `with`'s capacity check), `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
 | `opentide-core` | `spec` | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
+| `opentide-core` | `yara` | `escape_string` writes each character's escape in order; the result is a well-formed YARA string body (no raw ASCII control character, no `"` or `\` outside an escape) that YARA reads back as the text without its `\r` ([#2606](https://github.com/opentidehq/opentide/issues/2606)) |
+| `opentide-core` | `text` | `hex` writes two lowercase digits a byte, high nibble first; `universal_newlines` is the text with each `\r\n` and lone `\r` as `\n`, and borrows exactly when the text has no `\r`; `with_newlines_of` writes each `\n` of the text not already after a `\r` as `\r\n` when the original has a CRLF, and leaves it as written otherwise; `fill` replaces each closed `{name}` whose name `values` gives with its value and keeps every other character, an unknown or unclosed placeholder included ([#2606](https://github.com/opentidehq/opentide/issues/2606)) |
 
 ## The trusted base
 
