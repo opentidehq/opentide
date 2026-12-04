@@ -2776,6 +2776,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]
@@ -2839,8 +2840,10 @@ dependencies = [
  "opentide-highlight",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
+ "vstd",
 ]
 
 [[package]]
@@ -2857,6 +2860,7 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -2934,6 +2938,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3028,6 +3033,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "opentide-spec"
+version = "1.2.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]
