@@ -321,12 +321,12 @@ pub(super) fn tenantless(
 /// Each platform's tenants and the rules each takes.
 pub(super) type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
 
-/// Why a rule reaches no tenant: the block and status the routing read,
-/// or the reason it could not read them.
+/// Why a rule reaches no tenant: the status the routing read (its block
+/// is read again for a rule that reaches none, so a run keeps no copy of
+/// every rule's block), or the reason it could not read them.
 enum Unread {
-    /// The rule's block on the platform, its status and their strategy.
+    /// The rule's status on the platform and its strategy.
     Block {
-        block: CJson,
         status: String,
         strategy: StatusStrategy,
     },
@@ -369,15 +369,22 @@ pub(super) fn targets(
             };
             (read, Unread::Reason(reason))
         };
+        // The rule's block on the platform; `None` when the index does not
+        // hold the rule.
+        let block_of = |uuid: &String| -> Option<CJson> {
+            let rule = index.get("rule", uuid).and_then(|object| object.root())?;
+            Some(
+                CJson::from_node(rule)
+                    .get("configurations")
+                    .and_then(|configurations| configurations.get(platform))
+                    .cloned()
+                    .unwrap_or(CJson::Null),
+            )
+        };
         let read = |uuid: &String| -> (plan::RuleRead, Unread) {
-            let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
+            let Some(block) = block_of(uuid) else {
                 return unread(plan::UNREAD_REASON.to_owned());
             };
-            let block = CJson::from_node(rule)
-                .get("configurations")
-                .and_then(|configurations| configurations.get(platform))
-                .cloned()
-                .unwrap_or(CJson::Null);
             // The status as the plan read it (`select`): a number is its text.
             let status = block
                 .get("status")
@@ -390,11 +397,7 @@ pub(super) fn targets(
                         listed: plan::listed_tenants(&block),
                         strategy: Some(strategy),
                     };
-                    let why = Unread::Block {
-                        block,
-                        status,
-                        strategy,
-                    };
+                    let why = Unread::Block { status, strategy };
                     (read, why)
                 }
                 Err(error) => unread(format!("not sent: {error}")),
@@ -421,13 +424,12 @@ pub(super) fn targets(
         for (uuid, unread) in listed {
             let reason = match unread {
                 Unread::Reason(reason) => reason.clone(),
-                Unread::Block {
-                    block,
-                    status,
-                    strategy,
-                } => plan::unrouted_reason(
-                    platform, &tenants, block, status, *strategy, runs, args.wide,
-                ),
+                Unread::Block { status, strategy } => {
+                    let block = block_of(uuid).unwrap_or(CJson::Null);
+                    plan::unrouted_reason(
+                        platform, &tenants, &block, status, *strategy, runs, args.wide,
+                    )
+                }
             };
             unrouted.push((
                 platform.clone(),
