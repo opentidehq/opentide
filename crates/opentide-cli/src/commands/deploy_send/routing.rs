@@ -348,7 +348,14 @@ pub(super) fn targets(
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
         for uuid in uuids {
+            // A rule the index does not hold, or whose status names no
+            // strategy, is reported as not sent, never dropped (#2618).
             let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
+                unrouted.push((
+                    platform.clone(),
+                    opentide_compile::rule::canonical_uuid(uuid),
+                    plan::UNREAD_REASON.to_owned(),
+                ));
                 continue;
             };
             let block = CJson::from_node(rule)
@@ -356,12 +363,22 @@ pub(super) fn targets(
                 .and_then(|configurations| configurations.get(platform))
                 .cloned()
                 .unwrap_or(CJson::Null);
+            // The status as the plan read it (`select`): a number is its text.
             let status = block
                 .get("status")
-                .and_then(CJson::as_str)
+                .filter(|status| status.is_filled())
+                .map(CJson::to_text)
                 .unwrap_or_default();
-            let Ok(rule_strategy) = owned.statuses.strategy(status) else {
-                continue;
+            let rule_strategy = match owned.statuses.strategy(&status) {
+                Ok(strategy) => strategy,
+                Err(error) => {
+                    unrouted.push((
+                        platform.clone(),
+                        opentide_compile::rule::canonical_uuid(uuid),
+                        format!("not sent: {error}"),
+                    ));
+                    continue;
+                }
             };
             let routed = plan::rule_tenants(&tenants, &block, rule_strategy, runs, args.wide);
             if routed.is_empty() {
@@ -372,7 +389,7 @@ pub(super) fn targets(
                         platform,
                         &tenants,
                         &block,
-                        status,
+                        &status,
                         rule_strategy,
                         runs,
                         args.wide,

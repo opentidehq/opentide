@@ -678,6 +678,11 @@ pub fn unrouted_reason(
     }
 }
 
+/// Why a planned rule the workspace's index does not hold is not sent: the
+/// run routes a rule by the block the index reads (#2618).
+pub const UNREAD_REASON: &str =
+    "not sent: the workspace index holds no rule with this uuid";
+
 /// One rule on one tenant (`PlannedChange`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
