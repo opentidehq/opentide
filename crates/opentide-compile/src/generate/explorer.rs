@@ -299,7 +299,7 @@ fn strings(items: Vec<String>) -> Json {
 
 /// One object's summary, its fields in a fixed order.
 fn summary(
-    index: &Index,
+    walks: &crate::attack::Resolver<'_>,
     uuid: &str,
     body: &Json,
     kind: &str,
@@ -319,7 +319,7 @@ fn summary(
         .unwrap_or_else(|| Json::from(uuid));
     // Resolved for every object, rules included (their techniques are read
     // below instead), so an object the walk cannot read fails the run.
-    let resolved = crate::attack::techniques(index, uuid).map_err(Cause::from)?;
+    let resolved = walks.techniques(uuid).map_err(Cause::from)?;
     // A rule covers its own techniques and those it inherits, as `info coverage` counts them.
     let techniques = match rules.get(uuid).filter(|_| kind == "rule") {
         Some(found) => found.own.iter().chain(&found.inherited).cloned().collect(),
@@ -382,13 +382,14 @@ pub fn bundle(index: &Index, generated_at: &str) -> Result<Json, PhaseError> {
     let chains = chaining(bucket("threat"));
     let staging = staging_index(bucket("rule"));
     let rule_techniques = opentide_workspace::coverage::rule_technique_index(index);
+    let walks = crate::attack::Resolver::new(index);
     let mut summaries = Vec::new();
     for (uuid, body) in &flat {
         let Some(kind) = infer_type(body) else {
             continue;
         };
         summaries.push(
-            summary(index, uuid, body, &kind, &flat, &rule_techniques)
+            summary(&walks, uuid, body, &kind, &flat, &rule_techniques)
                 .map_err(|cause| PhaseError::rendering(uuid, &cause))?,
         );
     }

@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Entry, Vocabularies, Vocabulary};
 use opentide_workspace::Index;
-use vstd::hash_set::StringHashSet;
+use vstd::hash_set::{HashSetWithView, StringHashSet};
 use vstd::prelude::*;
 
 /// The vocabulary field of ATT&CK techniques.
@@ -38,10 +38,34 @@ fn strings(node: Option<Node<'_>>) -> Vec<String> {
 /// its threats', a threat's `mitre_attack`; each list de-duplicated in order.
 /// An object the index does not hold resolves to none.
 pub fn techniques(index: &Index, uuid: &str) -> Result<Vec<String>, MissingKey> {
-    let objects = Indexed { index };
-    match objects.find(uuid) {
-        Some(root) => walk(&objects, objects.count(), root).map_err(MissingKey),
-        None => Ok(Vec::new()),
+    Resolver::new(index).techniques(uuid)
+}
+
+/// Resolves techniques over one index ([`techniques`]): built once, then
+/// asked for each object, so a run that resolves every object counts the
+/// index's objects once.
+pub struct Resolver<'i> {
+    objects: Indexed<'i>,
+}
+
+impl<'i> Resolver<'i> {
+    /// The resolver of `index`.
+    pub fn new(index: &'i Index) -> Self {
+        Self {
+            objects: Indexed::new(index),
+        }
+    }
+
+    /// The techniques `uuid` resolves to ([`techniques`]).
+    ///
+    /// # Errors
+    ///
+    /// [`MissingKey`]: an object the walk reads lacks a key it requires.
+    pub fn techniques(&self, uuid: &str) -> Result<Vec<String>, MissingKey> {
+        match self.objects.find(uuid) {
+            Some(root) => walk(&self.objects, self.objects.count, root).map_err(MissingKey),
+            None => Ok(Vec::new()),
+        }
     }
 }
 
@@ -58,11 +82,9 @@ pub struct Read {
     pub missing: Option<String>,
 }
 
-/// Objects a walk reads, by position: `0` to below [`Objects::count`].
+/// Objects a walk reads, by position: `0` to below the count the walk is
+/// given.
 pub trait Objects {
-    /// How many objects there are.
-    fn count(&self) -> usize;
-
     /// What the object at `at` holds and links to.
     fn read(&self, at: usize) -> Read;
 }
@@ -309,15 +331,9 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
     ensures
         exists|entered: Seq<usize>, reads: Seq<Read>| result_of(root, count, entered, reads, r),
 {
-    let mut marks: Vec<bool> = Vec::with_capacity(count);
-    while marks.len() < count
-        invariant
-            marks@.len() <= count,
-            forall|p: int| 0 <= p < marks@.len() ==> !#[trigger] marks@[p],
-        decreases count - marks@.len(),
-    {
-        marks.push(false);
-    }
+    // The objects entered: a set, so a walk costs what it reads, not the
+    // index's size (a `Vec<bool>` of `count` made `generate` quadratic).
+    let mut marks: HashSetWithView<usize> = HashSetWithView::new();
     let mut stack: Vec<usize> = Vec::new();
     stack.push(root);
     let mut seen = StringHashSet::new();
@@ -326,9 +342,9 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
     let ghost mut reads: Seq<Read> = Seq::empty();
     while !stack.is_empty()
         invariant
-            marks@.len() == count,
+            marks.well_formed(),
             walked(root, count, entered, reads),
-            forall|p: int| 0 <= p < count ==> (#[trigger] marks@[p] <==> entered.contains(p as usize)),
+            forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p),
             forall|k: int| 0 <= k < reads.len() ==> (#[trigger] reads[k]).missing is None,
             forall|i: int| 0 <= i < stack@.len() ==> waits(root, reads, #[trigger] stack@[i]),
             forall|k: int, m: int|
@@ -356,8 +372,8 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
             None => root,
         };
         assert(stack@ == before.drop_last());
-        if at < count && !marks[at] {
-            marks.set(at, true);
+        if at < count && !marks.contains(&at) {
+            marks.insert(at);
             let read = objects.read(at);
             let ghost old_entered = entered;
             let ghost old_reads = reads;
@@ -366,17 +382,15 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
                 lemma_enter(root, count, entered, reads, at, read);
                 entered = entered.push(at);
                 reads = reads.push(read);
-                assert forall|p: int| 0 <= p < count implies (#[trigger] marks@[p] <==> entered.contains(
-                    p as usize,
-                )) by {
+                assert forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p) by {
                     if p == at {
                         assert(entered[entered.len() - 1] == at);
-                    } else if old_entered.contains(p as usize) {
-                        let k = choose|k: int| 0 <= k < old_entered.len() && old_entered[k] == p as usize;
-                        assert(entered[k] == p as usize);
-                    } else if entered.contains(p as usize) {
-                        let k = choose|k: int| 0 <= k < entered.len() && entered[k] == p as usize;
-                        assert(old_entered[k] == p as usize);
+                    } else if old_entered.contains(p) {
+                        let k = choose|k: int| 0 <= k < old_entered.len() && old_entered[k] == p;
+                        assert(entered[k] == p);
+                    } else if entered.contains(p) {
+                        let k = choose|k: int| 0 <= k < entered.len() && entered[k] == p;
+                        assert(old_entered[k] == p);
                     }
                 }
             }
@@ -522,7 +536,7 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
                     if !entered.contains(target) {
                         let i = choose|i: int| 0 <= i < before.len() && before[i] == target;
                         if i == before.len() - 1 {
-                            assert(marks@[target as int]);
+                            assert(marks@.contains(target));
                         } else {
                             assert(stack@[i] == target);
                         }
@@ -548,9 +562,17 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
 /// signals.
 struct Indexed<'i> {
     index: &'i Index,
+    /// How many objects there are, counted once.
+    count: usize,
 }
 
-impl Indexed<'_> {
+impl<'i> Indexed<'i> {
+    /// The objects of `index`.
+    fn new(index: &'i Index) -> Self {
+        let count = index.objects.values().map(IndexMap::len).sum::<usize>() + index.signals.len();
+        Self { index, count }
+    }
+
     /// The position of `uuid`: in the first family that files it (`get_type`),
     /// else among the signals.
     fn find(&self, uuid: &str) -> Option<usize> {
@@ -590,15 +612,6 @@ impl Indexed<'_> {
 }
 
 impl Objects for Indexed<'_> {
-    fn count(&self) -> usize {
-        self.index
-            .objects
-            .values()
-            .map(IndexMap::len)
-            .sum::<usize>()
-            + self.index.signals.len()
-    }
-
     fn read(&self, at: usize) -> Read {
         let Some((family, uuid, Some(body))) = self.at(at) else {
             return Read::default();
@@ -871,6 +884,27 @@ mod tests {
         objects.push(threat("t1", "T1059"));
         let index = index_from(&objects);
         assert_eq!(techniques(&index, "o0").unwrap(), ["T1059"]);
+    }
+
+    /// Objects `0 -> 1 -> 0` with techniques `T0` and `T1`.
+    struct Two;
+
+    impl Objects for Two {
+        fn read(&self, at: usize) -> Read {
+            Read {
+                techniques: vec![format!("T{at}")],
+                links: vec![1 - at],
+                missing: None,
+            }
+        }
+    }
+
+    /// A walk costs what it reads, not the count of objects: `generate`
+    /// walks from every object, so a cost in the count was quadratic. The
+    /// old walk allocated a mark for each of the 2^40 objects here.
+    #[test]
+    fn a_walk_costs_what_it_reads() {
+        assert_eq!(walk(&Two, 1 << 40, 0).unwrap(), ["T0", "T1"]);
     }
 
     /// Objects reached twice without a cycle give what they did when each
