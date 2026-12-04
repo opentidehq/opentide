@@ -719,4 +719,27 @@ pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
     lemma_char_end(bytes, at);
 }
 
+/// The value of an ASCII hex digit (`0`-`9`, `a`-`f`, `A`-`F`), and `None`
+/// for any other byte: no sign, no blank, no `0x`.
+pub open spec fn hex_digit(b: u8) -> Option<u8> {
+    if 0x30 <= b <= 0x39 {
+        Some((b - 0x30) as u8)
+    } else if 0x61 <= b <= 0x66 {
+        Some((b - 0x61 + 10) as u8)
+    } else if 0x41 <= b <= 0x46 {
+        Some((b - 0x41 + 10) as u8)
+    } else {
+        None
+    }
+}
+
+/// Two hex digits `h1 h2` read as one byte, `16·h1 + h2`; `None` unless both
+/// are hex digits (an escape such as `\xHH`).
+pub open spec fn hex_pair(a: u8, b: u8) -> Option<u8> {
+    match (hex_digit(a), hex_digit(b)) {
+        (Some(x), Some(y)) => Some((16 * x + y) as u8),
+        _ => None,
+    }
+}
+
 } // verus!
