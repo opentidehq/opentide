@@ -629,6 +629,8 @@ objective:
         #search_string: false
         #trigger_condition: false
         #trigger_time: false
+    #allowed:
+      #- 
   #correlation_search: false
 
 ━━━ ws/.opentide/templates/platforms/sysdig.template.yaml · created 0644
@@ -999,6 +1001,8 @@ configurations:
           #search_string: false
           #trigger_condition: false
           #trigger_time: false
+      #allowed:
+        #- 
     #correlation_search: false
   #sentinel_one:
     #enabled: false
@@ -1840,6 +1844,8 @@ configurations:
           #search_string: false
           #trigger_condition: false
           #trigger_time: false
+      #allowed:
+        #- 
     #correlation_search: false
   #sentinel_one:
     #enabled: false
@@ -2867,6 +2873,8 @@ threat:
             "          #search_string: false",
             "          #trigger_condition: false",
             "          #trigger_time: false",
+            "      #allowed:",
+            "        #- ",
             "    #correlation_search: false",
             "  #sentinel_one:",
             "    #enabled: false",
@@ -3960,6 +3968,8 @@ threat:
             "        #search_string: false",
             "        #trigger_condition: false",
             "        #trigger_time: false",
+            "    #allowed:",
+            "      #- ",
             "  #correlation_search: false"
         ]
     },

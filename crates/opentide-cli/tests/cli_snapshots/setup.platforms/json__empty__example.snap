@@ -43,14 +43,20 @@ and threat intelligence across the enterprise. With Microsoft Sentinel, you
 get a single solution for attack detection, threat visibility, proactive
 hunting, and threat response."""
 
+# Modifiers edit a rule's block for one tenant before it deploys. The conditions
+# pick the rules (status, tenants, flags, all of which must hold; or default = true
+# alone); the tables edit the block's own fields: set, fill (only where the field
+# is absent or null), prefix and suffix (free text), unset (field = true).
+# `opentide validate` checks every path and value against the block's model.
 #[[modifiers]]
 #name = "Modifier Demo"
 #description = "Example of using modifiers as a development lifecycle automation"
 #[modifiers.conditions]
 #status = ["STAGING"]
-#[modifiers.modifications]
+#[modifiers.set]
 #alert.severity = "Informational"
-#alert.title = "prefix::Staging "
+#[modifiers.prefix]
+#alert.title = "[Staging] "
 
 #[[tenants]]
 #name = "Tenant"
@@ -97,43 +103,31 @@ visualize your data to quickly act on insights from across your technology lands
 # actions_enabled = ["notable"]
 # default_actions = ["notable"]
 
+# Modifiers edit a rule's block for one tenant before it deploys. The conditions
+# pick the rules (status, tenants, flags, all of which must hold; or default = true
+# alone); the tables edit the block's own fields: set, fill (only where the field
+# is absent or null), prefix and suffix (free text), unset (field = true).
+# `opentide validate` checks every path and value against the block's model.
+# A savedsearches.conf key no field sets goes under advanced, quoted:
+# advanced."key". actions.allowed narrows the tenant's actions_enabled ([] for none).
+
 # [[modifiers]]
-# name = "Example Modifier"
-# description = "Example deployment modifier"
+# name = "Development"
+# description = "Rules in development trigger no action, at the lowest severity"
 # [modifiers.conditions]
 # status = ["DEVELOPMENT"]
-# [modifiers.modifications]
-# allowed_actions = false
-# "alert.severity" = 1
+# [modifiers.set]
+# actions.allowed = []
+# trigger.severity = 1
 
 # [[modifiers]]
 # name = "Platform Defaults"
-# description = "Default Splunk parameters applied to all rules"
+# description = "Settings for every rule that leaves them unset"
 # [modifiers.conditions]
 # default = true
-# [modifiers.modifications]
-# "request.ui_dispatch_app" = "SplunkEnterpriseSecuritySuite"
-# "dispatch.latest_time" = "-5m@m"
-# "dispatch.index_latest" = ""
-# disabled = "false"
-# description = "Default description for an alert"
-# cron_schedule = "0 * * * *"
-# "alert.severity" = "3"
-# "alert.suppress.fields" = ""
-# is_scheduled = "true"
-# "action.customsearchbuilder.spec" = "{}"
-# "action.notable.param.verbose" = "0"
-# "action.notable.param.security_domain" = "threat"
-# "alert.digest_mode" = "1"
-# "alert.expires" = "2h"
-# "alert.suppress" = "0"
-# "alert.track" = "1"
-# alert_comparator = "greater than"
-# alert_threshold = "0"
-# alert_type = "number of events"
-# realtime_schedule = "0"
-# "request.ui_dispatch_view" = "search"
-# schedule_window = "auto"
-# schedule_priority = "default"
-# "dispatch.earliest_time" = ""
-# "dispatch.index_earliest" = ""
+# [modifiers.fill]
+# scheduling.expires = "2h"
+# advanced."request.ui_dispatch_app" = "SplunkEnterpriseSecuritySuite"
+# advanced."request.ui_dispatch_view" = "search"
+# advanced."schedule_window" = "auto"
+# advanced."schedule_priority" = "default"
