@@ -37,4 +37,7 @@ verified = [
   "opentide-spec",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
+  # `fix` (the --fix splice), `paths`, `fs::normalise`, `state::shard`,
+  # `workspace::index` (the incremental index) and `lint::stems`.
+  "opentide-workspace",
 ]

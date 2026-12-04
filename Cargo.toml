@@ -72,6 +72,8 @@ opentide-datadog = { path = "crates/opentide-datadog", version = "=1.2.0" }
 opentide-schema = { path = "crates/opentide-schema", version = "=1.2.0" }
 opentide-schema-derive = { path = "crates/opentide-schema-derive", version = "=1.2.0" }
 opentide-workspace = { path = "crates/opentide-workspace", version = "=1.2.0" }
+# The Verus proofs' shared ghost specs (#2588): erased from a normal build.
+opentide-spec = { path = "crates/opentide-spec", version = "=1.2.0" }
 # Without its default `terminal` feature (the terminal UI and the wizard's
 # prompts): the facade's `plugins` feature needs the engines, not a terminal;
 # its `cli` feature turns `terminal` on.

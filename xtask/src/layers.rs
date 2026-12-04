@@ -1140,7 +1140,14 @@ mod tests {
         ("opentide-cli", &[]),
         ("opentide-cassette", &[]),
         ("opentide-connectors", &[("opentide-workspace", None)]),
-        ("opentide-workspace", &[("opentide-schema", None)]),
+        (
+            "opentide-workspace",
+            &[
+                ("opentide-schema", None),
+                ("opentide-spec", None),
+                ("vstd", None),
+            ],
+        ),
         (
             "opentide-compile",
             &[

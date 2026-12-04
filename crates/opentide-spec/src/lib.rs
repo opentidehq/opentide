@@ -183,4 +183,289 @@ pub proof fn lemma_sorted_disjoint_from_neighbours(spans: Seq<(nat, nat)>)
     }
 }
 
+
+/// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits
+/// as byte ranges, #2619).
+pub struct SpliceEdit<T> {
+    /// The first element replaced.
+    pub start: int,
+    /// One past the last element replaced.
+    pub end: int,
+    /// What takes its place.
+    pub insert: Seq<T>,
+}
+
+/// `t` with `e` applied.
+pub open spec fn apply_edit<T>(t: Seq<T>, e: SpliceEdit<T>) -> Seq<T> {
+    splice(t, e.start, e.end, e.insert)
+}
+
+/// Edits listed right to left, each well formed and ending where or before
+/// the one before it starts: two never overlap, and spans that only touch
+/// (`end == start`) are not overlapping.
+pub open spec fn descending_apart<T>(es: Seq<SpliceEdit<T>>) -> bool {
+    &&& forall|i: int| 0 <= i < es.len() ==> 0 <= (#[trigger] es[i]).start <= es[i].end
+    &&& forall|i: int| 0 <= i < es.len() - 1 ==> (#[trigger] es[i + 1]).end <= es[i].start
+}
+
+/// The edits one by one, in list order: each applied to the text the
+/// ones before it left.
+pub open spec fn applied<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>) -> Seq<T>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        t
+    } else {
+        apply_edit(applied(t, es.drop_last()), es.last())
+    }
+}
+
+/// The edits all at once, cut out of the original: the text between them
+/// (the gaps, read from the original) with each edit's insert in its place.
+/// `from` is where the next gap starts; the edits are right to left.
+pub open spec fn cut_from<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int) -> Seq<T>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        t.skip(from)
+    } else {
+        let e = es.last();
+        t.subrange(from, e.start) + e.insert + cut_from(t, es.drop_last(), e.end)
+    }
+}
+
+/// How much longer the text gets with all of `es` applied.
+pub open spec fn growth<T>(es: Seq<SpliceEdit<T>>) -> int
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        0
+    } else {
+        growth(es.drop_last()) + es.last().insert.len() - (es.last().end - es.last().start)
+    }
+}
+
+/// How far the original's position `p` moves: by the growth of every edit
+/// that ends at or before it.
+pub open spec fn shift<T>(es: Seq<SpliceEdit<T>>, p: int) -> int
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        0
+    } else {
+        shift(es.drop_last(), p) + if es.last().end <= p {
+            es.last().insert.len() - (es.last().end - es.last().start)
+        } else {
+            0
+        }
+    }
+}
+
+/// Whether edit `e` replaces the element at `p`.
+pub open spec fn covers<T>(e: SpliceEdit<T>, p: int) -> bool {
+    e.start <= p < e.end
+}
+
+/// Right to left, every edit ends where or before every edit before it
+/// starts.
+pub proof fn lemma_apart_all<T>(es: Seq<SpliceEdit<T>>)
+    requires
+        descending_apart(es),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < es.len() ==> (#[trigger] es[j]).end <= (#[trigger] es[i]).start,
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        let init = es.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies 0 <= (#[trigger] init[i]).start
+            <= init[i].end by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() - 1 implies (#[trigger] init[i + 1]).end
+            <= init[i].start by {
+            assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
+        }
+        lemma_apart_all(init);
+        assert forall|i: int, j: int| 0 <= i < j < es.len() implies (#[trigger] es[j]).end
+            <= (#[trigger] es[i]).start by {
+            if j < es.len() - 1 {
+                assert(init[i] == es[i] && init[j] == es[j]);
+            } else if i < j - 1 {
+                assert(init[i] == es[i] && init[j - 1] == es[j - 1]);
+                assert(es[(j - 1) + 1].end <= es[j - 1].start);
+                assert(es[j - 1].start <= es[j - 1].end);
+                assert(es[j - 1].end <= es[i].start);
+            }
+        }
+    }
+}
+
+/// No element is replaced by two edits.
+pub proof fn lemma_no_overlap<T>(es: Seq<SpliceEdit<T>>, i: int, j: int, p: int)
+    requires
+        descending_apart(es),
+        0 <= i < j < es.len(),
+    ensures
+        !(covers(es[i], p) && covers(es[j], p)),
+{
+    lemma_apart_all(es);
+}
+
+/// Applying the edits one by one, right to left, is cutting them all out of
+/// the original at once. `from` bounds the text left alone below the edits.
+pub proof fn lemma_applied_is_cut<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int)
+    requires
+        descending_apart(es),
+        forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).end <= t.len(),
+        0 <= from <= t.len(),
+        forall|i: int| 0 <= i < es.len() ==> from <= (#[trigger] es[i]).start,
+    ensures
+        applied(t, es) == t.take(from) + cut_from(t, es, from),
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        assert(t =~= t.take(from) + t.skip(from));
+    } else {
+        let init = es.drop_last();
+        let e = es.last();
+        assert forall|i: int| 0 <= i < init.len() implies 0 <= (#[trigger] init[i]).start
+            <= init[i].end by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() - 1 implies (#[trigger] init[i + 1]).end
+            <= init[i].start by {
+            assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
+        }
+        lemma_apart_all(es);
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
+            by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
+            by {
+            assert(init[i] == es[i]);
+            assert(es[es.len() - 1].end <= es[i].start);
+        }
+        lemma_applied_is_cut(t, init, e.end);
+        let rest = cut_from(t, init, e.end);
+        let before = applied(t, init);
+        assert(before == t.take(e.end) + rest);
+        assert(before.take(e.start) =~= t.take(e.start));
+        assert(before.skip(e.end) =~= rest);
+        assert(applied(t, es) =~= t.take(e.start) + e.insert + rest);
+        assert(t.take(from) + t.subrange(from, e.start) =~= t.take(e.start));
+        assert(t.take(from) + cut_from(t, es, from) =~= t.take(e.start) + e.insert + rest);
+    }
+}
+
+/// The length of the cut: the text less the part before `from`, plus the
+/// edits' growth.
+pub proof fn lemma_cut_len<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int)
+    requires
+        descending_apart(es),
+        forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).end <= t.len(),
+        0 <= from <= t.len(),
+        forall|i: int| 0 <= i < es.len() ==> from <= (#[trigger] es[i]).start,
+    ensures
+        cut_from(t, es, from).len() == t.len() - from + growth(es),
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        let init = es.drop_last();
+        let e = es.last();
+        assert forall|i: int| 0 <= i < init.len() implies 0 <= (#[trigger] init[i]).start
+            <= init[i].end by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() - 1 implies (#[trigger] init[i + 1]).end
+            <= init[i].start by {
+            assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
+        }
+        lemma_apart_all(es);
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
+            by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
+            by {
+            assert(init[i] == es[i]);
+            assert(es[es.len() - 1].end <= es[i].start);
+        }
+        lemma_cut_len(t, init, e.end);
+    }
+}
+
+/// Every element outside every edit is kept, in order: it is in the cut at
+/// its own position moved by the growth of the edits before it.
+pub proof fn lemma_outside_kept<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int, p: int)
+    requires
+        descending_apart(es),
+        forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).end <= t.len(),
+        0 <= from <= p < t.len(),
+        forall|i: int| 0 <= i < es.len() ==> from <= (#[trigger] es[i]).start,
+        forall|i: int| 0 <= i < es.len() ==> !covers(#[trigger] es[i], p),
+    ensures
+        0 <= p - from + shift(es, p) < cut_from(t, es, from).len(),
+        cut_from(t, es, from)[p - from + shift(es, p)] == t[p],
+    decreases es.len(),
+{
+    lemma_cut_len(t, es, from);
+    if es.len() == 0 {
+    } else {
+        let init = es.drop_last();
+        let e = es.last();
+        assert forall|i: int| 0 <= i < init.len() implies 0 <= (#[trigger] init[i]).start
+            <= init[i].end by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() - 1 implies (#[trigger] init[i + 1]).end
+            <= init[i].start by {
+            assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
+        }
+        lemma_apart_all(es);
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
+            by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
+            by {
+            assert(init[i] == es[i]);
+            assert(es[es.len() - 1].end <= es[i].start);
+        }
+        if p < e.start {
+            lemma_shift_zero(init, p);
+        } else {
+            assert(e.end <= p);
+            assert forall|i: int| 0 <= i < init.len() implies !covers(#[trigger] init[i], p) by {
+                assert(init[i] == es[i]);
+            }
+            lemma_outside_kept(t, init, e.end, p);
+            lemma_cut_len(t, init, e.end);
+        }
+    }
+}
+
+/// Edits all starting past `p` do not move it.
+proof fn lemma_shift_zero<T>(es: Seq<SpliceEdit<T>>, p: int)
+    requires
+        forall|i: int| 0 <= i < es.len() ==> p < (#[trigger] es[i]).start,
+        forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).start <= es[i].end,
+    ensures
+        shift(es, p) == 0,
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        let init = es.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies p < (#[trigger] init[i]).start by {
+            assert(init[i] == es[i]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).start
+            <= init[i].end by {
+            assert(init[i] == es[i]);
+        }
+        lemma_shift_zero(init, p);
+    }
+}
+
 } // verus!
