@@ -1162,7 +1162,7 @@ mod tests {
     /// The WHATWG URL path-segment percent-encode set, the one
     /// `url::Url::path_segments_mut().push` applies: controls, space,
     /// `"#<>?`{}`, `/`, `\` and `%` escaped, every other ASCII character kept.
-    /// The oracle [`seg`] is held to; `\` separates segments of an `http(s)`
+    /// The reference reading [`seg`] is held to; `\` separates segments of an `http(s)`
     /// path as `/` does (#2602).
     const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
         .add(b' ')
