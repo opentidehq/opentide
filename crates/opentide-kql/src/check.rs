@@ -17,8 +17,9 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::rc::Rc;
+use vstd::prelude::*;
 
 /// An analysis on the new parser.
 pub(crate) struct Analysis {
@@ -703,14 +704,1127 @@ fn is_fuzzy_union(union: &ast::UnionOperator) -> bool {
     })
 }
 
+verus! {
+
+/// Depths of a preorder: the first node at the top, each next one at most
+/// one level below the one before it.
+pub(crate) open spec fn preorder(ds: Seq<usize>) -> bool {
+    forall|i: int|
+        0 <= i < ds.len() ==> #[trigger] ds[i] as int <= if i == 0 {
+            0
+        } else {
+            ds[i - 1] + 1
+        }
+}
+
+/// Node `j` is `i` or above it: every node after `j`, up to `i`, is deeper.
+pub(crate) open spec fn covers(ds: Seq<usize>, j: int, i: int) -> bool {
+    0 <= j <= i < ds.len() && forall|k: int| j < k <= i ==> ds[j] < #[trigger] ds[k]
+}
+
+/// Node `j` is an ancestor of node `i`.
+pub(crate) open spec fn is_ancestor(ds: Seq<usize>, j: int, i: int) -> bool {
+    j < i && covers(ds, j, i)
+}
+
+/// Layer `l` is on the way down from layer `at` to layer 0.
+pub(crate) open spec fn in_chain(below: Seq<usize>, at: int, l: int) -> bool
+    decreases at,
+{
+    if at == l {
+        true
+    } else if at <= 0 || at >= below.len() || below[at] >= at {
+        false
+    } else {
+        in_chain(below, below[at] as int, l)
+    }
+}
+
+/// What a walk of the nodes whose depths are `ds` holds: each node's parent,
+/// and the layers of names over it. A function definition with tabular
+/// parameters (`opens`) adds a layer over the scope it is in, for the nodes
+/// below it; each layer holds its own parameters only, and links to the
+/// layer below (#1424).
+pub(crate) open spec fn scopes_hold(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    parent: Seq<Option<usize>>,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+) -> bool {
+    &&& opens.len() == ds.len() && parent.len() == ds.len() && scope.len() == ds.len()
+    &&& below.len() == node.len() && below.len() >= 1 && below[0] == 0
+    &&& forall|l: int|
+        1 <= l < below.len() ==> (#[trigger] below[l]) < l && node[l] < ds.len() && opens[node[l]
+            as int]
+    &&& forall|j: int| 0 <= j < ds.len() && #[trigger] opens[j] ==> exists|l: int|
+        1 <= l < below.len() && #[trigger] node[l] == j
+    &&& forall|i: int|
+        0 <= i < ds.len() ==> match #[trigger] parent[i] {
+            Some(j) => is_ancestor(ds, j as int, i) && ds[j as int] + 1 == ds[i],
+            None => ds[i] == 0,
+        }
+    &&& forall|i: int| 0 <= i < ds.len() ==> (#[trigger] scope[i]) < below.len()
+    &&& forall|i: int, l: int|
+        0 <= i < ds.len() && 1 <= l < below.len() ==> (in_chain(below, #[trigger] scope[i] as int, l)
+            <==> is_ancestor(ds, #[trigger] node[l] as int, i))
+}
+
+/// The scopes of a walk's nodes: each node's parent, and the layers of the
+/// functions over it. Built by [`scope_walk`] alone, which proves
+/// [`scopes_hold`] of it.
+pub(crate) struct ScopeWalk {
+    /// Each node's parent, by index; `None` at the top.
+    parent: Vec<Option<usize>>,
+    /// The innermost layer over each node: 0 (no function's), or a layer.
+    scope: Vec<usize>,
+    /// Each layer's layer below; layer 0, the query's own, is its own.
+    below: Vec<usize>,
+    /// Each layer's function definition, by index (layer 0: none, 0).
+    node: Vec<usize>,
+    /// The depths the walk read.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a build erases it")
+    )]
+    depths: Ghost<Seq<usize>>,
+    /// Which nodes add a layer.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a build erases it")
+    )]
+    opens: Ghost<Seq<bool>>,
+}
+
+impl ScopeWalk {
+    /// What the walk holds.
+    #[verifier::type_invariant]
+    spec fn holds(self) -> bool {
+        scopes_hold(self.depths@, self.opens@, self.parent@, self.scope@, self.below@, self.node@)
+    }
+
+    /// The depths the walk read.
+    pub(crate) closed spec fn depths(self) -> Seq<usize> {
+        self.depths@
+    }
+
+    /// Which nodes add a layer.
+    pub(crate) closed spec fn opens(self) -> Seq<bool> {
+        self.opens@
+    }
+
+    /// Node `i`'s parent: `None` at the top, and past the last node.
+    ///
+    /// Proved (#2671): the true parent, the last node before `i` one level
+    /// up (the old `debug_assert` that the depths are a preorder is
+    /// [`scope_walk`]'s `None`).
+    pub(crate) fn parent(&self, i: usize) -> (r: Option<usize>)
+        ensures
+            i < self.depths().len() ==> match r {
+                Some(j) => is_ancestor(self.depths(), j as int, i as int) && self.depths()[j as int]
+                    + 1 == self.depths()[i as int],
+                None => self.depths()[i as int] == 0,
+            },
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        if i < self.parent.len() {
+            self.parent[i]
+        } else {
+            None
+        }
+    }
+
+    /// The function definitions over node `i` that add a layer, innermost
+    /// first; none past the last node.
+    ///
+    /// Proved (#2671): exactly the ancestors of `i` that add a layer, so a
+    /// name binds in `i`'s scope when it is a `let` or a tabular parameter of
+    /// one of them, as the copy-per-scope version read it (#1424).
+    pub(crate) fn functions_over(&self, i: usize) -> (r: Vec<usize>)
+        ensures
+            i < self.depths().len() ==> forall|j: usize|
+                #[trigger] r@.contains(j) <==> (j < self.depths().len() && self.opens()[j as int]
+                    && is_ancestor(self.depths(), j as int, i as int)),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let mut out: Vec<usize> = Vec::new();
+        if i >= self.scope.len() {
+            return out;
+        }
+        let ghost start = self.scope@[i as int] as int;
+        let ghost below = self.below@;
+        let ghost node = self.node@;
+        let ghost mut seen: Seq<int> = Seq::empty();
+        let mut at = self.scope[i];
+        while at != 0
+            invariant
+                below == self.below@,
+                node == self.node@,
+                below.len() == node.len(),
+                forall|l: int| 1 <= l < below.len() ==> #[trigger] below[l] < l,
+                at < below.len(),
+                out@.len() == seen.len(),
+                forall|k: int|
+                    0 <= k < seen.len() ==> 1 <= #[trigger] seen[k] < below.len() && out@[k]
+                        == node[seen[k]],
+                forall|l: int|
+                    1 <= l < below.len() ==> (#[trigger] in_chain(below, start, l) <==> (in_chain(
+                        below,
+                        at as int,
+                        l,
+                    ) || seen.contains(l))),
+            decreases at,
+        {
+            let ghost was = seen;
+            proof {
+                seen = seen.push(at as int);
+                assert(seen[was.len() as int] == at);
+                assert forall|k: int| 0 <= k < was.len() implies #[trigger] seen[k] == was[k] by {}
+                assert forall|l: int| 1 <= l < below.len() implies #[trigger] seen.contains(l) == (
+                was.contains(l) || l == at) by {
+                    if was.contains(l) {
+                        let k = choose|k: int| 0 <= k < was.len() && was[k] == l;
+                        assert(seen[k] == l);
+                    }
+                    if seen.contains(l) && l != at {
+                        let k = choose|k: int| 0 <= k < seen.len() && seen[k] == l;
+                        assert(k != was.len());
+                        assert(was[k] == l);
+                    }
+                }
+                assert forall|l: int| 1 <= l < below.len() && l != at implies #[trigger] in_chain(
+                    below,
+                    at as int,
+                    l,
+                ) == in_chain(below, below[at as int] as int, l) by {}
+            }
+            out.push(self.node[at]);
+            at = self.below[at];
+        }
+        proof {
+            let ds = self.depths@;
+            let opens = self.opens@;
+            assert forall|j: usize| #[trigger]
+                out@.contains(j) <==> (j < ds.len() && opens[j as int] && is_ancestor(
+                    ds,
+                    j as int,
+                    i as int,
+                )) by {
+                if out@.contains(j) {
+                    let k = choose|k: int| 0 <= k < out@.len() && out@[k] == j;
+                    let l = seen[k];
+                    assert(seen.contains(l));
+                    assert(in_chain(below, start, l));
+                    assert(node[l] == j);
+                    assert(below[l] < l);
+                    assert(self.scope@[i as int] as int == start);
+                }
+                if j < ds.len() && opens[j as int] && is_ancestor(ds, j as int, i as int) {
+                    let l = choose|l: int| 1 <= l < below.len() && #[trigger] node[l] == j as int;
+                    assert(self.scope@[i as int] as int == start);
+                    assert(in_chain(below, start, l));
+                    assert(!in_chain(below, 0, l));
+                    assert(seen.contains(l));
+                    let k = choose|k: int| 0 <= k < seen.len() && seen[k] == l;
+                    assert(out@[k] == node[seen[k]]);
+                    assert(out@[k] == j);
+                }
+            }
+        }
+        out
+    }
+
+    /// The `union`s whose options the table references read, by index, each
+    /// once and in order: the parents of the nodes `is_table` marks that
+    /// `is_union` marks.
+    ///
+    /// Proved (#2671): strictly increasing, so each `union`'s options are
+    /// read at most once (#2402), and exactly those parents.
+    pub(crate) fn unions_to_read(&self, is_union: &[bool], is_table: &[bool]) -> (r: Vec<usize>)
+        ensures
+            forall|a: int, b: int| 0 <= a < b < r@.len() ==> r@[a] < r@[b],
+            forall|p: usize| #[trigger]
+                r@.contains(p) <==> (p < is_union@.len() && is_union@[p as int] && exists|i: int|
+                    0 <= i < self.depths().len() && i < is_table@.len() && #[trigger] is_table@[i]
+                        && self.parents()[i] == Some(p)),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let len = self.parent.len();
+        let mut asked: Vec<bool> = Vec::new();
+        while asked.len() < len
+            invariant
+                len == self.parent@.len(),
+                asked@.len() <= len,
+                forall|p: int| 0 <= p < asked@.len() ==> !#[trigger] asked@[p],
+            decreases len - asked@.len(),
+        {
+            asked.push(false);
+        }
+        let mut i = 0;
+        while i < len
+            invariant
+                len == self.parent@.len(),
+                len == self.depths@.len(),
+                asked@.len() == len,
+                0 <= i <= len,
+                forall|k: int|
+                    0 <= k < len ==> match #[trigger] self.parent@[k] {
+                        Some(j) => j < k,
+                        None => true,
+                    },
+                forall|p: int|
+                    0 <= p < len ==> (#[trigger] asked@[p] <==> (p < is_union@.len()
+                        && is_union@[p] && exists|k: int|
+                        0 <= k < i && k < is_table@.len() && #[trigger] is_table@[k]
+                            && self.parent@[k] == Some(p as usize))),
+            decreases len - i,
+        {
+            // `len` for no parent: no union's index.
+            let p = match self.parent[i] {
+                Some(p) => p,
+                None => len,
+            };
+            if p < len && i < is_table.len() && is_table[i] && p < is_union.len() && is_union[p] {
+                asked.set(p, true);
+            }
+            i += 1;
+        }
+        let mut out: Vec<usize> = Vec::new();
+        let mut p = 0;
+        while p < len
+            invariant
+                asked@.len() == len,
+                0 <= p <= len,
+                forall|a: int, b: int| 0 <= a < b < out@.len() ==> out@[a] < out@[b],
+                forall|a: int| 0 <= a < out@.len() ==> #[trigger] out@[a] < p,
+                forall|q: usize| #[trigger]
+                    out@.contains(q) <==> (q < p && asked@[q as int]),
+            decreases len - p,
+        {
+            if asked[p] {
+                let ghost was = out@;
+                out.push(p);
+                proof {
+                    assert forall|q: usize| #[trigger]
+                        out@.contains(q) <==> (q < p + 1 && asked@[q as int]) by {
+                        if q == p {
+                            assert(out@[was.len() as int] == p);
+                        }
+                        if was.contains(q) {
+                            let k = choose|k: int| 0 <= k < was.len() && was[k] == q;
+                            assert(out@[k] == was[k]);
+                        }
+                        if out@.contains(q) && q != p {
+                            let k = choose|k: int| 0 <= k < out@.len() && out@[k] == q;
+                            assert(k < was.len());
+                        }
+                    }
+                };
+            }
+            p += 1;
+        }
+        out
+    }
+
+    /// Each node's parent.
+    pub(crate) closed spec fn parents(self) -> Seq<Option<usize>> {
+        self.parent@
+    }
+}
+
+/// The chain from a layer with one more layer added is the chain it was.
+proof fn lemma_chain_push(below: Seq<usize>, x: usize, at: int, l: int)
+    requires
+        0 <= at < below.len(),
+    ensures
+        in_chain(below.push(x), at, l) == in_chain(below, at, l),
+    decreases at,
+{
+    if at != l && at > 0 && below[at] < at {
+        lemma_chain_push(below, x, below[at] as int, l);
+    }
+}
+
+/// A chain only goes down: every layer on it is at most where it starts.
+proof fn lemma_chain_down(below: Seq<usize>, at: int, l: int)
+    requires
+        in_chain(below, at, l),
+    ensures
+        l <= at,
+    decreases at,
+{
+    if at != l {
+        lemma_chain_down(below, below[at] as int, l);
+    }
+}
+
+/// The chain from the top of `open` holds exactly layer 0 and the layers on
+/// `open`.
+proof fn lemma_chain_of_open(below: Seq<usize>, open: Seq<(usize, usize)>, l: int)
+    requires
+        forall|t: int| 0 <= t < open.len() ==> 1 <= (#[trigger] open[t]).1 < below.len(),
+        open.len() > 0 ==> below[open[0].1 as int] == 0,
+        forall|t: int, u: int|
+            0 <= t && u == t + 1 && u < open.len() ==> #[trigger] below[open[u].1 as int] == (
+            #[trigger] open[t]).1,
+        forall|t: int, u: int|
+            0 <= t < u < open.len() ==> (#[trigger] open[t]).1 < (#[trigger] open[u]).1,
+        0 <= l,
+    ensures
+        in_chain(below, if open.len() == 0 { 0 } else { open.last().1 as int }, l) == (l == 0
+            || exists|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l),
+    decreases open.len(),
+{
+    if open.len() > 0 {
+        let init = open.drop_last();
+        assert forall|t: int| 0 <= t < init.len() implies #[trigger] init[t] == open[t] by {}
+        assert forall|t: int, u: int|
+            0 <= t && u == t + 1 && u < init.len() implies #[trigger] below[init[u].1 as int] == (
+            #[trigger] init[t]).1 by {
+            assert(init[u] == open[u] && init[t] == open[t]);
+        }
+        if init.len() > 0 {
+            assert(init[0] == open[0]);
+        }
+        assert forall|t: int, u: int| 0 <= t < u < init.len() implies (#[trigger] init[t]).1 < (
+        #[trigger] init[u]).1 by {
+            assert(init[t] == open[t] && init[u] == open[u]);
+        }
+        lemma_chain_of_open(below, init, l);
+        let top = open.last().1 as int;
+        if l != top {
+            if open.len() == 1 {
+                assert(below[top] == 0);
+                assert(in_chain(below, 0, l) == (l == 0));
+            } else {
+                assert(open[open.len() - 2] == init.last());
+                assert(below[open[open.len() - 1].1 as int] == open[open.len() - 2].1);
+                assert(below[top] == init.last().1);
+                assert(init.last().1 < top);
+            }
+            if exists|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l {
+                let t = choose|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l;
+                assert(init[t] == open[t]);
+            }
+            if exists|t: int| 0 <= t < init.len() && (#[trigger] init[t]).1 == l {
+                let t = choose|t: int| 0 <= t < init.len() && (#[trigger] init[t]).1 == l;
+                assert(open[t] == init[t]);
+            }
+        } else {
+            assert(open[open.len() - 1].1 == l);
+        }
+    }
+}
+
+/// The layers after the nodes before `index`: each over a lower one, for a
+/// function before it that opens one, in walk order; one for each.
+#[verifier::opaque]
+spec fn layers_ok(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    below: Seq<usize>,
+    node: Seq<usize>,
+) -> bool {
+    &&& forall|l: int|
+        1 <= l < below.len() ==> (#[trigger] below[l]) < l && 0 <= node[l] < index && opens[node[l]
+            as int]
+    &&& forall|l: int, m: int| 1 <= l < m < below.len() ==> #[trigger] node[l] < #[trigger] node[m]
+    &&& forall|j: int| 0 <= j < index && #[trigger] opens[j] ==> exists|l: int|
+        1 <= l < below.len() && #[trigger] node[l] == j
+}
+
+/// The parents of the nodes before `index`.
+#[verifier::opaque]
+spec fn parents_ok(ds: Seq<usize>, index: int, parent: Seq<Option<usize>>) -> bool {
+    forall|i: int|
+        0 <= i < index ==> match #[trigger] parent[i] {
+            Some(j) => is_ancestor(ds, j as int, i) && ds[j as int] + 1 == ds[i],
+            None => ds[i] == 0,
+        }
+}
+
+/// The scopes of the nodes before `index`: the chain from each holds the
+/// layers of the functions over it.
+#[verifier::opaque]
+spec fn scopes_ok(
+    ds: Seq<usize>,
+    index: int,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+) -> bool {
+    &&& forall|i: int| 0 <= i < index ==> (#[trigger] scope[i]) < below.len()
+    &&& forall|i: int, l: int|
+        0 <= i < index && 1 <= l < below.len() ==> (in_chain(below, #[trigger] scope[i] as int, l)
+            <==> is_ancestor(ds, #[trigger] node[l] as int, i))
+}
+
+/// The path to the node before `index`: its ancestors at each depth, and
+/// itself.
+#[verifier::opaque]
+spec fn path_ok(ds: Seq<usize>, index: int, path: Seq<usize>) -> bool {
+    forall|d: int|
+        0 <= d < path.len() ==> (#[trigger] path[d]) < index && ds[path[d] as int] == d && covers(
+            ds,
+            path[d] as int,
+            index - 1,
+        )
+}
+
+/// The open layers, outermost first: (the depth of the function, its layer),
+/// each function over or at the node before `index`.
+#[verifier::opaque]
+spec fn open_ok(
+    ds: Seq<usize>,
+    index: int,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+) -> bool {
+    &&& forall|t: int|
+        0 <= t < open.len() ==> 1 <= (#[trigger] open[t]).1 < below.len() && open[t].0
+            == ds[node[open[t].1 as int] as int] && covers(ds, node[open[t].1 as int] as int, index - 1)
+    &&& open.len() > 0 ==> below[open[0].1 as int] == 0
+    &&& forall|t: int, u: int|
+        0 <= t && u == t + 1 && u < open.len() ==> #[trigger] below[open[u].1 as int] == (
+        #[trigger] open[t]).1
+    &&& forall|t: int, u: int|
+        0 <= t < u < open.len() ==> (#[trigger] open[t]).1 < (#[trigger] open[u]).1
+}
+
+/// Every function that opens a layer over or at the node before `index`, and
+/// is less deep than `bound`, is on `open`.
+#[verifier::opaque]
+spec fn open_complete(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+    bound: int,
+) -> bool {
+    forall|j: int|
+        0 <= j < index && #[trigger] opens[j] && covers(ds, j, index - 1) && ds[j] < bound
+            ==> exists|t: int| 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j
+}
+
+/// What holds of the walk after the nodes before `index`, but the open
+/// layers.
+spec fn frame(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    parent: Seq<Option<usize>>,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    path: Seq<usize>,
+) -> bool {
+    &&& 0 <= index <= ds.len() && opens.len() == ds.len()
+    &&& parent.len() == index && scope.len() == index
+    &&& below.len() == node.len() && below.len() >= 1 && below[0] == 0
+    &&& path.len() == if index == 0 {
+        0
+    } else {
+        ds[index - 1] + 1
+    }
+    &&& layers_ok(ds, opens, index, below, node)
+    &&& parents_ok(ds, index, parent)
+    &&& scopes_ok(ds, index, scope, below, node)
+    &&& path_ok(ds, index, path)
+}
+
+/// No depth reaches this bound: `open_complete` with it holds every function.
+spec const ANY_DEPTH: int = usize::MAX as int + 1;
+
+/// Popping a function no deeper than `depth` keeps the open layers and every
+/// function less deep than `depth`.
+proof fn lemma_pop(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+    depth: int,
+)
+    requires
+        open.len() > 0,
+        open.last().0 >= depth,
+        open_ok(ds, index, below, node, open),
+        open_complete(ds, opens, index, node, open, depth),
+    ensures
+        open_ok(ds, index, below, node, open.drop_last()),
+        open_complete(ds, opens, index, node, open.drop_last(), depth),
+{
+    reveal(open_ok);
+    reveal(open_complete);
+    let init = open.drop_last();
+    assert forall|t: int| 0 <= t < init.len() implies #[trigger] init[t] == open[t] by {}
+    assert forall|t: int, u: int|
+        0 <= t && u == t + 1 && u < init.len() implies #[trigger] below[init[u].1 as int] == (
+        #[trigger] init[t]).1 by {
+        assert(init[u] == open[u] && init[t] == open[t]);
+    }
+    assert forall|t: int, u: int|
+        0 <= t < u < init.len() implies (#[trigger] init[t]).1 < (#[trigger] init[u]).1 by {
+        assert(init[u] == open[u] && init[t] == open[t]);
+    }
+    assert forall|j: int|
+        0 <= j < index && #[trigger] opens[j] && covers(ds, j, index - 1) && ds[j] < depth
+            implies exists|t: int| 0 <= t < init.len() && node[(#[trigger] init[t]).1 as int] == j by {
+        let t = choose|t: int| 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j;
+        assert(t != open.len() - 1);
+        assert(init[t] == open[t]);
+    }
+}
+
+/// `open_complete` for a lower bound.
+proof fn lemma_complete_under(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+    depth: int,
+)
+    requires
+        open_complete(ds, opens, index, node, open, ANY_DEPTH),
+        depth <= ANY_DEPTH,
+    ensures
+        open_complete(ds, opens, index, node, open, depth),
+{
+    reveal(open_complete);
+}
+
+/// One node's parent and path.
+proof fn lemma_step_tree(ds: Seq<usize>, index: int, parent: Seq<Option<usize>>, path: Seq<usize>)
+    requires
+        0 <= index < ds.len(),
+        index <= usize::MAX,
+        parent.len() == index,
+        path.len() == if index == 0 {
+            0
+        } else {
+            ds[index - 1] + 1
+        },
+        ds[index] <= path.len(),
+        parents_ok(ds, index, parent),
+        path_ok(ds, index, path),
+    ensures
+        parents_ok(
+            ds,
+            index + 1,
+            parent.push(
+                if ds[index] == 0 {
+                    None
+                } else {
+                    Some(path[ds[index] - 1])
+                },
+            ),
+        ),
+        path_ok(ds, index + 1, path.take(ds[index] as int).push(index as usize)),
+{
+    reveal(parents_ok);
+    reveal(path_ok);
+    let depth = ds[index] as int;
+    let up = if depth == 0 {
+        None
+    } else {
+        Some(path[depth - 1])
+    };
+    let p2 = parent.push(up);
+    if depth > 0 {
+        let j = path[depth - 1] as int;
+        assert(covers(ds, j, index - 1));
+        assert forall|k: int| j < k <= index implies ds[j] < #[trigger] ds[k] by {}
+    }
+    assert forall|i: int| 0 <= i < index + 1 implies match #[trigger] p2[i] {
+        Some(j) => is_ancestor(ds, j as int, i) && ds[j as int] + 1 == ds[i],
+        None => ds[i] == 0,
+    } by {
+        if i < index {
+            assert(p2[i] == parent[i]);
+        }
+    }
+    let q = path.take(depth).push(index as usize);
+    assert forall|d: int| 0 <= d < q.len() implies (#[trigger] q[d]) < index + 1 && ds[q[d] as int]
+        == d && covers(ds, q[d] as int, index) by {
+        if d < depth {
+            assert(q[d] == path[d]);
+            let j = path[d] as int;
+            assert(covers(ds, j, index - 1));
+            assert forall|k: int| j < k <= index implies ds[j] < #[trigger] ds[k] by {}
+        } else {
+            assert(q[d] == index);
+        }
+    }
+}
+
+/// The open layers left after the pops are over this node, every function
+/// over it is on them, and the chain from their top holds exactly the layers
+/// of the functions over it.
+proof fn lemma_step_open(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+)
+    requires
+        0 <= index < ds.len(),
+        opens.len() == ds.len(),
+        below.len() == node.len(),
+        below.len() >= 1,
+        layers_ok(ds, opens, index, below, node),
+        open_ok(ds, index, below, node, open),
+        open_complete(ds, opens, index, node, open, ds[index] as int),
+        open.len() > 0 ==> open.last().0 < ds[index],
+    ensures
+        open_ok(ds, index + 1, below, node, open),
+        forall|j: int|
+            0 <= j < index && #[trigger] opens[j] && covers(ds, j, index) ==> exists|t: int|
+                0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j,
+        ({
+            let here = if open.len() == 0 {
+                0
+            } else {
+                open.last().1 as int
+            };
+            &&& here < below.len()
+            &&& forall|l: int|
+                1 <= l < below.len() ==> (in_chain(below, here, l) <==> is_ancestor(
+                    ds,
+                    #[trigger] node[l] as int,
+                    index,
+                ))
+        }),
+{
+    reveal(layers_ok);
+    reveal(open_ok);
+    reveal(open_complete);
+    let depth = ds[index] as int;
+    // Less deep than this node, all of them: the top is, and depths rise.
+    assert forall|t: int| 0 <= t < open.len() implies (#[trigger] open[t]).0 < depth by {
+        let last = open.len() - 1;
+        if t < last {
+            let a = node[open[t].1 as int] as int;
+            let b = node[open[last].1 as int] as int;
+            assert(open[t].1 < open[last].1);
+            assert(a < b);
+            assert(covers(ds, a, index - 1));
+            assert(covers(ds, b, index - 1));
+            assert(ds[a] < ds[b]);
+        }
+    }
+    assert forall|t: int| 0 <= t < open.len() implies covers(
+        ds,
+        node[(#[trigger] open[t]).1 as int] as int,
+        index,
+    ) by {
+        let j = node[open[t].1 as int] as int;
+        assert(covers(ds, j, index - 1));
+        assert forall|k: int| j < k <= index implies ds[j] < #[trigger] ds[k] by {}
+    }
+    assert forall|j: int|
+        0 <= j < index && #[trigger] opens[j] && covers(ds, j, index) implies exists|t: int|
+        0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j by {
+        assert(covers(ds, j, index - 1));
+        assert(ds[j] < ds[index]);
+    }
+    let here = if open.len() == 0 {
+        0
+    } else {
+        open.last().1 as int
+    };
+    if open.len() > 0 {
+        assert(open[open.len() - 1].1 < below.len());
+    }
+    assert forall|l: int| 1 <= l < below.len() implies (in_chain(below, here, l) <==> is_ancestor(
+        ds,
+        #[trigger] node[l] as int,
+        index,
+    )) by {
+        lemma_chain_of_open(below, open, l);
+        assert(below[l] < l);
+        if is_ancestor(ds, node[l] as int, index) {
+            let j = node[l] as int;
+            let t = choose|t: int| 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j;
+            let m = open[t].1 as int;
+            if m < l {
+                assert(node[m] < node[l]);
+            } else if l < m {
+                assert(node[l] < node[m]);
+            }
+        }
+        if exists|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l {
+            let t = choose|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l;
+            assert(covers(ds, node[l] as int, index));
+        }
+    }
+}
+
+/// This node's scope.
+proof fn lemma_step_scope(
+    ds: Seq<usize>,
+    index: int,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    here: usize,
+)
+    requires
+        scope.len() == index,
+        scopes_ok(ds, index, scope, below, node),
+        here < below.len(),
+        forall|l: int|
+            1 <= l < below.len() ==> (in_chain(below, here as int, l) <==> is_ancestor(
+                ds,
+                #[trigger] node[l] as int,
+                index,
+            )),
+    ensures
+        scopes_ok(ds, index + 1, scope.push(here), below, node),
+{
+    reveal(scopes_ok);
+    let s2 = scope.push(here);
+    assert forall|i: int| 0 <= i < index implies #[trigger] s2[i] == scope[i] by {}
+    assert(s2[index] == here);
+}
+
+/// A function definition that opens a layer: the layer, over this node's
+/// scope, and on `open`.
+proof fn lemma_add_layer(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+)
+    requires
+        0 <= index < ds.len(),
+        index <= usize::MAX,
+        opens.len() == ds.len(),
+        opens[index],
+        below.len() == node.len(),
+        1 <= below.len() < usize::MAX,
+        scope.len() == index + 1,
+        layers_ok(ds, opens, index, below, node),
+        scopes_ok(ds, index + 1, scope, below, node),
+        open_ok(ds, index + 1, below, node, open),
+        forall|j: int|
+            0 <= j < index && #[trigger] opens[j] && covers(ds, j, index) ==> exists|t: int|
+                0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j,
+        open.len() > 0 ==> open.last().1 < below.len(),
+    ensures
+        ({
+            let here = if open.len() == 0 {
+                0usize
+            } else {
+                open.last().1
+            };
+            let layer = below.len() as usize;
+            let below2 = below.push(here);
+            let node2 = node.push(index as usize);
+            let open2 = open.push((ds[index], layer));
+            &&& layers_ok(ds, opens, index + 1, below2, node2)
+            &&& scopes_ok(ds, index + 1, scope, below2, node2)
+            &&& open_ok(ds, index + 1, below2, node2, open2)
+            &&& open_complete(ds, opens, index + 1, node2, open2, ANY_DEPTH)
+        }),
+{
+    reveal(layers_ok);
+    reveal(scopes_ok);
+    reveal(open_ok);
+    reveal(open_complete);
+    let here = if open.len() == 0 {
+        0usize
+    } else {
+        open.last().1
+    };
+    let big = below.len() as int;
+    let layer = big as usize;
+    let below2 = below.push(here);
+    let node2 = node.push(index as usize);
+    let open2 = open.push((ds[index], layer));
+    assert(below2[big] == here && node2[big] == index);
+    assert forall|l: int| 0 <= l < big implies #[trigger] below2[l] == below[l] by {}
+    assert forall|l: int| 0 <= l < big implies #[trigger] node2[l] == node[l] by {}
+    assert forall|t: int| 0 <= t < open.len() implies #[trigger] open2[t] == open[t] by {}
+    assert(open2[open.len() as int] == (ds[index], layer));
+    // Layers.
+    assert forall|l: int, m: int| 1 <= l < m < below2.len() implies #[trigger] node2[l]
+        < #[trigger] node2[m] by {
+        if m == big {
+            assert(below[l] < l);
+        } else {
+            assert(node[l] < node[m]);
+        }
+    }
+    assert forall|j: int| 0 <= j < index + 1 && #[trigger] opens[j] implies exists|l: int|
+        1 <= l < below2.len() && #[trigger] node2[l] == j by {
+        if j < index {
+            let l = choose|l: int| 1 <= l < below.len() && #[trigger] node[l] == j;
+            assert(node2[l] == j);
+        } else {
+            assert(1 <= big < below2.len() && node2[big] == j);
+        }
+    }
+    // The old chains are as they were, and none reaches the new layer.
+    assert forall|i: int, l: int|
+        0 <= i < index + 1 && 1 <= l < below2.len() implies (in_chain(
+        below2,
+        #[trigger] scope[i] as int,
+        l,
+    ) <==> is_ancestor(ds, #[trigger] node2[l] as int, i)) by {
+        lemma_chain_push(below, here, scope[i] as int, l);
+        if l == big && in_chain(below, scope[i] as int, l) {
+            lemma_chain_down(below, scope[i] as int, l);
+        }
+    }
+    // The new layer is on `open`, over the old top.
+    assert forall|t: int|
+        0 <= t < open2.len() implies 1 <= (#[trigger] open2[t]).1 < below2.len() && open2[t].0
+        == ds[node2[open2[t].1 as int] as int] && covers(ds, node2[open2[t].1 as int] as int, index)
+        by {
+        if t < open.len() {
+            assert(open2[t] == open[t]);
+        }
+    }
+    assert forall|t: int, u: int|
+        0 <= t && u == t + 1 && u < open2.len() implies #[trigger] below2[open2[u].1 as int] == (
+        #[trigger] open2[t]).1 by {
+        assert(open2[t] == open[t]);
+        if u < open.len() {
+            assert(open2[u] == open[u]);
+            assert(below[open[u].1 as int] == open[t].1);
+        } else {
+            assert(open[t] == open.last());
+        }
+    }
+    if open.len() > 0 {
+        assert(open2[0] == open[0]);
+    }
+    assert forall|t: int, u: int| 0 <= t < u < open2.len() implies (#[trigger] open2[t]).1 < (
+    #[trigger] open2[u]).1 by {}
+    assert forall|j: int|
+        0 <= j < index + 1 && #[trigger] opens[j] && covers(ds, j, index) && ds[j] < ANY_DEPTH
+            implies exists|t: int| 0 <= t < open2.len() && node2[(#[trigger] open2[t]).1 as int]
+        == j by {
+        if j == index {
+            assert(node2[open2[open.len() as int].1 as int] == j);
+        } else {
+            let t = choose|t: int| 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j;
+            assert(open2[t] == open[t]);
+        }
+    }
+}
+
+/// A node that opens no layer.
+proof fn lemma_no_layer(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    index: int,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    open: Seq<(usize, usize)>,
+)
+    requires
+        0 <= index < ds.len(),
+        opens.len() == ds.len(),
+        !opens[index],
+        layers_ok(ds, opens, index, below, node),
+        forall|j: int|
+            0 <= j < index && #[trigger] opens[j] && covers(ds, j, index) ==> exists|t: int|
+                0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j,
+    ensures
+        layers_ok(ds, opens, index + 1, below, node),
+        open_complete(ds, opens, index + 1, node, open, ANY_DEPTH),
+{
+    reveal(layers_ok);
+    reveal(open_complete);
+}
+
+/// The whole walk.
+proof fn lemma_finish(
+    ds: Seq<usize>,
+    opens: Seq<bool>,
+    parent: Seq<Option<usize>>,
+    scope: Seq<usize>,
+    below: Seq<usize>,
+    node: Seq<usize>,
+    path: Seq<usize>,
+)
+    requires
+        frame(ds, opens, ds.len() as int, parent, scope, below, node, path),
+    ensures
+        scopes_hold(ds, opens, parent, scope, below, node),
+{
+    reveal(layers_ok);
+    reveal(parents_ok);
+    reveal(scopes_ok);
+}
+
+/// The scopes of the nodes whose depths are `depths` (a walk's, in
+/// preorder) and of which `opens` add a layer; `None` when the depths are
+/// not a preorder (no walk gives one) or the two lengths differ.
+///
+/// Proved (#2671): `Some` exactly for a preorder, and then [`scopes_hold`]:
+/// each node's parent is its true parent (the replaced `debug_assert`), and
+/// the chain of layers from its scope down to 0 holds exactly the layers of
+/// the functions over it.
+#[expect(clippy::too_many_lines, reason = "one loop and the proof steps between its lines")]
+pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWalk>)
+    ensures
+        r is Some <==> (depths@.len() == opens@.len() && preorder(depths@)),
+        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens@,
+{
+    if depths.len() != opens.len() {
+        return None;
+    }
+    let ghost ds = depths@;
+    let mut parent: Vec<Option<usize>> = Vec::new();
+    let mut scope: Vec<usize> = Vec::new();
+    let mut below: Vec<usize> = Vec::new();
+    below.push(0);
+    let mut node: Vec<usize> = Vec::new();
+    node.push(0);
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
+    let mut index = 0;
+    proof {
+        reveal(layers_ok);
+        reveal(parents_ok);
+        reveal(scopes_ok);
+        reveal(path_ok);
+        reveal(open_ok);
+        reveal(open_complete);
+        assert(below@[0] == 0);
+    }
+    while index < depths.len()
+        invariant
+            ds == depths@,
+            frame(ds, opens@, index as int, parent@, scope@, below@, node@, path@),
+            open_ok(ds, index as int, below@, node@, open@),
+            open_complete(ds, opens@, index as int, node@, open@, ANY_DEPTH),
+            index > 0 ==> ds[0] == 0,
+            forall|h: int, i: int|
+                0 <= h && i == h + 1 && i < index ==> #[trigger] ds[i] <= #[trigger] ds[h] + 1,
+        decreases depths@.len() - index,
+    {
+        let depth = depths[index];
+        if depth > path.len() {
+            // A node two levels below the one before it: not a preorder.
+            proof {
+                if index > 0 {
+                    assert(!(ds[index as int] as int <= ds[index - 1] + 1));
+                }
+            }
+            return None;
+        }
+        proof {
+            lemma_complete_under(ds, opens@, index as int, node@, open@, depth as int);
+        }
+        // The functions over the last node that are not over this one.
+        while !open.is_empty() && open[open.len() - 1].0 >= depth
+            invariant
+                ds == depths@,
+                index < ds.len(),
+                depth == ds[index as int],
+                frame(ds, opens@, index as int, parent@, scope@, below@, node@, path@),
+                open_ok(ds, index as int, below@, node@, open@),
+                open_complete(ds, opens@, index as int, node@, open@, depth as int),
+            decreases open@.len(),
+        {
+            let ghost before = open@;
+            open.pop();
+            proof {
+                lemma_pop(ds, opens@, index as int, below@, node@, before, depth as int);
+                assert(open@ =~= before.drop_last());
+            };
+        }
+        let ghost path0 = path@;
+        let ghost parent0 = parent@;
+        let ghost scope0 = scope@;
+        path.truncate(depth);
+        let up = if depth == 0 {
+            None
+        } else {
+            Some(path[depth - 1])
+        };
+        parent.push(up);
+        path.push(index);
+        let here = if open.is_empty() {
+            0
+        } else {
+            open[open.len() - 1].1
+        };
+        scope.push(here);
+        proof {
+            let i = index as int;
+            assert(path@ =~= path0.take(depth as int).push(index));
+            if depth > 0 {
+                assert(up == Some(path0[depth - 1]));
+            }
+            lemma_step_tree(ds, i, parent0, path0);
+            lemma_step_open(ds, opens@, i, below@, node@, open@);
+            lemma_step_scope(ds, i, scope0, below@, node@, here);
+            reveal(open_ok);
+        }
+        if opens[index] {
+            let ghost below0 = below@;
+            let ghost node0 = node@;
+            let ghost open0 = open@;
+            below.push(here);
+            node.push(index);
+            let layer = below.len() - 1;
+            open.push((depth, layer));
+            proof {
+                lemma_add_layer(ds, opens@, index as int, scope@, below0, node0, open0);
+            };
+        } else {
+            proof {
+                lemma_no_layer(ds, opens@, index as int, below@, node@, open@);
+            };
+        }
+        index += 1;
+    }
+    proof {
+        lemma_finish(ds, opens@, parent@, scope@, below@, node@, path@);
+        assert forall|i: int| 0 <= i < ds.len() implies #[trigger] ds[i] as int <= if i == 0 {
+            0
+        } else {
+            ds[i - 1] + 1
+        } by {
+            if i > 0 {
+                assert(ds[i] <= ds[i - 1] + 1);
+            }
+        }
+    }
+    Some(ScopeWalk { parent, scope, below, node, depths: Ghost(depths@), opens: Ghost(opens@) })
+}
+
+} // verus!
+
 /// The tables a query reads: a source, a join or lookup side, a union leg.
-/// Reads the walk's nodes, in preorder with their depths, with a stack of
-/// scopes: a function definition with tabular parameters adds their names to
-/// its body's `let` names, as a layer over the scope it is in, for the nodes
-/// below it (deeper, until the depth comes back to its own). Each layer holds
-/// its own parameters only: copying the scope's names for each function made
-/// `n` functions with tabular parameters quadratic (#1424). Returns how many
-/// names the layers hold, the work count a test bounds.
+/// Reads the walk's nodes, in preorder with their depths, through
+/// [`scope_walk`]: a function definition with tabular parameters adds their
+/// names to its body's `let` names, as a layer over the scope it is in, for
+/// the nodes below it (deeper, until the depth comes back to its own). Each
+/// layer holds its own parameters only: copying the scope's names for each
+/// function made `n` functions with tabular parameters quadratic (#1424).
+/// Returns how many names the layers hold, the work count a test bounds.
 fn tables(
     nodes: &[SyntaxNode],
     depths: &[usize],
@@ -722,75 +1836,75 @@ fn tables(
     if catalog.tables.is_empty() {
         return 0;
     }
-    // (the layer it is over, its parameters). Layer 0 holds no names: the
-    // walk ends there, at the query's `lets`.
-    let mut scopes: Vec<(usize, BTreeSet<String>)> = vec![(0, BTreeSet::new())];
-    let binds = |scopes: &[(usize, BTreeSet<String>)], mut at: usize, name: &str| loop {
-        if scopes[at].1.contains(name) {
-            return true;
-        }
-        if at == 0 {
-            return lets.contains(name);
-        }
-        at = scopes[at].0;
+    let count = nodes.len().min(depths.len());
+    let (nodes, depths) = (&nodes[..count], &depths[..count]);
+    // Each function definition's tabular parameters, when it has some: its layer.
+    let params: Vec<Option<BTreeSet<String>>> = nodes
+        .iter()
+        .map(|node| {
+            if node.kind() != K::FUNCTION_DEFINITION {
+                return None;
+            }
+            let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
+            (!names.is_empty()).then(|| names.into_iter().collect())
+        })
+        .collect();
+    let opens: Vec<bool> = params.iter().map(Option::is_some).collect();
+    // `analyze`'s walk gives a preorder: no other order has scopes to read.
+    let Some(walk) = scope_walk(depths, &opens) else {
+        return 0;
     };
-    // The open function scopes, (the depth of their definition, the layer),
-    // and the node at each depth of the path to the current one.
-    let mut open: Vec<(usize, usize)> = Vec::new();
-    let mut path: Vec<usize> = Vec::new();
-    // Whether each `union` asked about is fuzzy, by its index: reading its
-    // options for each leg made `n` legs quadratic (#2402: `operator_options`
-    // walks all of the union's children), and legs with unions between them
-    // defeat a single remembered answer.
-    let mut fuzzy_union: HashMap<usize, bool> = HashMap::new();
-    for (index, (node, &depth)) in nodes.iter().zip(depths).enumerate() {
-        while open.last().is_some_and(|&(at, _)| at >= depth) {
-            open.pop();
-        }
-        // Preorder: a node is at most one level below the one before it.
-        debug_assert!(depth <= path.len(), "a node deeper than its parent");
-        path.truncate(depth);
-        path.push(index);
-        let scope = open.last().map_or(0, |&(_, layer)| layer);
-        match node.kind() {
-            K::FUNCTION_DEFINITION => {
-                let params = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
-                if !params.is_empty() {
-                    scopes.push((scope, params.into_iter().collect()));
-                    open.push((depth, scopes.len() - 1));
-                }
-            }
-            K::TABLE_REF => {
-                let parent_index = depth.checked_sub(1).and_then(|d| path.get(d)).copied();
-                let parent = parent_index.map(|i| &nodes[i]);
-                let fuzzy = match (parent_index, parent) {
-                    (Some(at), Some(p)) if ast::UnionOperator::can_cast(p.kind()) => {
-                        *fuzzy_union.entry(at).or_insert_with(|| {
-                            with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false)
-                        })
-                    }
-                    _ => false,
-                };
-                // Another database's table (`database("d").T`) is not this
-                // workspace's to check.
-                let elsewhere = parent.is_some_and(|p| ast::QualifiedTable::can_cast(p.kind()));
-                if !fuzzy
-                    && !elsewhere
-                    && let Some(name) = with_ast(node, |t: ast::TableRef| t.table()).flatten()
-                {
-                    check_table_named(
-                        crate::schema::unquote_name(name.text()),
-                        range_of(lines, node.text_range()),
-                        catalog,
-                        |name| binds(&scopes, scope, name),
-                        out,
-                    );
-                }
-            }
-            _ => {}
+    // Whether each `union` a leg asks about is fuzzy, by its index, read once
+    // (#2402: `operator_options` walks all of the union's children, so reading
+    // it for each leg made `n` legs quadratic).
+    let is_union: Vec<bool> = nodes
+        .iter()
+        .map(|node| ast::UnionOperator::can_cast(node.kind()))
+        .collect();
+    let is_table: Vec<bool> = nodes
+        .iter()
+        .map(|node| node.kind() == K::TABLE_REF)
+        .collect();
+    let mut fuzzy = vec![false; count];
+    for at in walk.unions_to_read(&is_union, &is_table) {
+        if let (Some(slot), Some(union)) = (fuzzy.get_mut(at), nodes.get(at)) {
+            *slot = with_ast(union, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false);
         }
     }
-    scopes.iter().map(|(_, names)| names.len()).sum()
+    for (index, node) in nodes.iter().enumerate() {
+        if node.kind() != K::TABLE_REF {
+            continue;
+        }
+        let parent_index = walk.parent(index);
+        let parent = parent_index.and_then(|i| nodes.get(i));
+        let fuzzy = parent_index.is_some_and(|i| fuzzy.get(i).copied().unwrap_or(false));
+        // Another database's table (`database("d").T`) is not this
+        // workspace's to check.
+        let elsewhere = parent.is_some_and(|p| ast::QualifiedTable::can_cast(p.kind()));
+        if !fuzzy
+            && !elsewhere
+            && let Some(name) = with_ast(node, |t: ast::TableRef| t.table()).flatten()
+        {
+            let over = walk.functions_over(index);
+            let binds = |name: &str| {
+                lets.contains(name)
+                    || over.iter().any(|&j| {
+                        params
+                            .get(j)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|names| names.contains(name))
+                    })
+            };
+            check_table_named(
+                crate::schema::unquote_name(name.text()),
+                range_of(lines, node.text_range()),
+                catalog,
+                binds,
+                out,
+            );
+        }
+    }
+    params.iter().flatten().map(BTreeSet::len).sum()
 }
 
 #[cfg(test)]

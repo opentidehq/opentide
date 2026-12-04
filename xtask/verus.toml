@@ -40,6 +40,9 @@ verified = [
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667).
   "opentide-esql",
+  # `check`: the tables' scopes, each node's parent and the functions over
+  # it, read from an abstract preorder (#2671).
+  "opentide-kql",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans) the other proofs use.
   "opentide-spec",
