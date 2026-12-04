@@ -23,73 +23,16 @@ use std::sync::{Arc, OnceLock};
 
 use crate::node::Mark;
 
-/// A node's index in its tree's records.
-type NodeId = u32;
+mod arena;
 
-// The kinds a record holds, in its low four bits.
-const NULL: u32 = 0;
-const BOOL: u32 = 1;
-const INT: u32 = 2;
-const FLOAT: u32 = 3;
-const STR: u32 = 4;
-const DATETIME: u32 = 5;
-const SEQ: u32 = 6;
-const MAP: u32 = 7;
-const KIND_MASK: u32 = 0b1111;
-/// Set on a node an alias refers to, so a copy keeps it shared.
-const SHARED: u32 = 1 << 4;
-const WRITTEN_SHIFT: u32 = 5;
-/// The longest written text a record holds: 27 bits.
-const MAX_WRITTEN: u32 = (1 << (32 - WRITTEN_SHIFT)) - 1;
-/// No written text.
-const NO_WRITTEN: u32 = u32::MAX;
-
-/// One node: what it holds and where it is. 40 bytes, where an `Arc<Node>` took 88 and an
-/// allocation of its own.
-#[derive(Clone, Copy, Debug)]
-struct Rec {
-    /// The `i64`, the `f64`'s bits, a boolean, a string's `(offset, len)` in the text, or a
-    /// collection's `(first, len)` in the children (a mapping's `len` counts entries).
-    payload: u64,
-    start: Mark,
-    end: Mark,
-    /// The kind, the shared flag and the written text's length.
-    meta: u32,
-    /// Where the written text starts in the text buffer, or [`NO_WRITTEN`].
-    written: u32,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Rec>() == 40);
-
-/// The two `u32`s of a payload, as indexes.
-fn pair(payload: u64) -> (usize, usize) {
-    let half = |bits: u64| u32::try_from(bits & u64::from(u32::MAX)).unwrap_or(0) as usize;
-    (half(payload >> 32), half(payload))
-}
-
-fn pack(first: u32, len: u32) -> u64 {
-    (u64::from(first) << 32) | u64::from(len)
-}
-
-/// A tree past what its `u32` indexes hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Overflow;
-
-/// `n` as an index, below `u32::MAX` (kept free as "none").
-fn small(n: usize) -> Result<u32, Overflow> {
-    u32::try_from(n)
-        .ok()
-        .filter(|&n| n != u32::MAX)
-        .ok_or(Overflow)
-}
+pub(crate) use arena::{BOOL, FLOAT, INT, KIND_MASK, MAP, NULL, Overflow, SEQ, SHARED, Writer};
+use arena::{Bits, DATETIME, NodeId, Nodes, Rec, STR};
 
 /// One document's nodes, and the text they were read from.
 #[derive(Default)]
 pub(crate) struct Tree {
-    recs: Vec<Rec>,
-    kids: Vec<NodeId>,
-    text: String,
+    /// The records, children and text, in bounds ([`arena`]).
+    nodes: Nodes,
     pub(crate) root: Option<NodeId>,
     /// The text the document was read from, without its BOM; empty for a tree built by hand.
     pub(crate) source: String,
@@ -102,26 +45,11 @@ pub(crate) struct Tree {
 
 impl Tree {
     fn rec(&self, id: NodeId) -> &Rec {
-        &self.recs[id as usize]
-    }
-
-    fn kind(&self, id: NodeId) -> u32 {
-        self.rec(id).meta & KIND_MASK
-    }
-
-    fn string(&self, (offset, len): (usize, usize)) -> &str {
-        self.text.get(offset..offset + len).unwrap_or_default()
+        self.nodes.rec(id)
     }
 
     fn children(&self, id: NodeId) -> &[NodeId] {
-        let rec = self.rec(id);
-        let (first, len) = pair(rec.payload);
-        let len = if rec.meta & KIND_MASK == MAP {
-            len * 2
-        } else {
-            len
-        };
-        self.kids.get(first..first + len).unwrap_or_default()
+        self.nodes.children(id)
     }
 
     /// Sets the source and its line tables.
@@ -136,9 +64,7 @@ impl Tree {
     /// The nodes alone, without a source, rooted at `root`.
     pub(crate) fn nodes_at(&self, root: NodeId) -> Self {
         Self {
-            recs: self.recs.clone(),
-            kids: self.kids.clone(),
-            text: self.text.clone(),
+            nodes: self.nodes.duplicate(),
             root: Some(root),
             ..Self::default()
         }
@@ -147,16 +73,14 @@ impl Tree {
     /// The bytes the node buffers hold.
     #[cfg(test)]
     fn capacity_bytes(&self) -> usize {
-        self.recs.capacity() * std::mem::size_of::<Rec>()
-            + self.kids.capacity() * std::mem::size_of::<NodeId>()
-            + self.text.capacity()
+        self.nodes.capacity_bytes()
     }
 }
 
 impl fmt::Debug for Tree {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tree")
-            .field("nodes", &self.recs.len())
+            .field("nodes", &self.nodes.len())
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -179,83 +103,10 @@ pub enum Scalar<'a> {
     Datetime(&'a str),
 }
 
-/// Writes a tree's records: the YAML loader and [`Builder`] both write through it. Children are
-/// collected on a scratch stack and moved, contiguous, into the children buffer when their
-/// collection closes.
-#[derive(Default)]
-pub(crate) struct Writer {
-    tree: Tree,
-    stack: Vec<NodeId>,
-}
-
+/// What the writer's records hold of a node, read back while a tree is written and when one is
+/// copied. Its methods that write are proved ([`arena`]); these read and combine them.
 impl Writer {
-    /// A writer with room for the nodes of a document of `source_len` bytes: the bench workspace
-    /// holds about one node per 15 bytes, so the buffers do not grow by doubling.
-    pub(crate) fn for_source(source_len: usize) -> Self {
-        let mut writer = Self::default();
-        writer.tree.recs.reserve(source_len / 12);
-        writer.tree.kids.reserve(source_len / 12);
-        writer.tree.text.reserve(source_len / 2);
-        writer
-    }
-
-    /// `text`, appended to the text buffer: its offset and length.
-    pub(crate) fn push_text(&mut self, text: &str) -> Result<(u32, u32), Overflow> {
-        let offset = small(self.tree.text.len())?;
-        let len = small(text.len())?;
-        small(self.tree.text.len() + text.len())?;
-        self.tree.text.push_str(text);
-        Ok((offset, len))
-    }
-
-    /// The text at `range` of the text buffer.
-    pub(crate) fn text(&self, (offset, len): (u32, u32)) -> &str {
-        self.tree.string((offset as usize, len as usize))
-    }
-
-    /// A scalar's kind and payload, its string written into the text buffer.
-    fn encode(&mut self, scalar: Scalar<'_>) -> Result<(u32, u64), Overflow> {
-        Ok(match scalar {
-            Scalar::Null => (NULL, 0),
-            Scalar::Bool(flag) => (BOOL, u64::from(flag)),
-            Scalar::Int(integer) => (INT, u64::from_ne_bytes(integer.to_ne_bytes())),
-            Scalar::Float(float) => (FLOAT, float.to_bits()),
-            Scalar::Str(text) => {
-                let (offset, len) = self.push_text(text)?;
-                (STR, pack(offset, len))
-            }
-            Scalar::Datetime(text) => {
-                let (offset, len) = self.push_text(text)?;
-                (DATETIME, pack(offset, len))
-            }
-        })
-    }
-
-    fn record(
-        &mut self,
-        kind: u32,
-        payload: u64,
-        start: Mark,
-        end: Mark,
-        written: Option<(u32, u32)>,
-    ) -> Result<NodeId, Overflow> {
-        let id = small(self.tree.recs.len())?;
-        let (written, written_len) = match written {
-            Some((offset, len)) if len <= MAX_WRITTEN => (offset, len),
-            Some(_) => return Err(Overflow),
-            None => (NO_WRITTEN, 0),
-        };
-        self.tree.recs.push(Rec {
-            payload,
-            start,
-            end,
-            meta: kind | (written_len << WRITTEN_SHIFT),
-            written,
-        });
-        Ok(id)
-    }
-
-    /// A scalar node, with its written text (a range [`Self::push_text`] returned).
+    /// A scalar node, with its written text (a range [`Writer::push_text`] returned).
     pub(crate) fn scalar(
         &mut self,
         scalar: Scalar<'_>,
@@ -263,92 +114,53 @@ impl Writer {
         end: Mark,
         written: Option<(u32, u32)>,
     ) -> Result<NodeId, Overflow> {
-        let (kind, payload) = self.encode(scalar)?;
-        self.record(kind, payload, start, end, written)
-    }
-
-    /// A string node whose text is `range` of the text buffer, already written.
-    pub(crate) fn string_at(
-        &mut self,
-        (offset, len): (u32, u32),
-        start: Mark,
-        end: Mark,
-    ) -> Result<NodeId, Overflow> {
-        self.record(STR, pack(offset, len), start, end, None)
-    }
-
-    /// Where the children of a collection opened now start on the scratch stack.
-    pub(crate) fn begin(&self) -> usize {
-        self.stack.len()
-    }
-
-    /// How many children the collection opened at `base` holds so far.
-    pub(crate) fn pending(&self, base: usize) -> usize {
-        self.stack.len().saturating_sub(base)
-    }
-
-    /// `id` as the next child of the collection open.
-    pub(crate) fn push_child(&mut self, id: NodeId) {
-        self.stack.push(id);
+        let bits = match scalar {
+            Scalar::Null => Bits::Null,
+            Scalar::Bool(flag) => Bits::Bool(flag),
+            Scalar::Int(integer) => Bits::Int(u64::from_ne_bytes(integer.to_ne_bytes())),
+            Scalar::Float(float) => Bits::Float(float.to_bits()),
+            Scalar::Str(text) => {
+                let range = self.push_text(text)?;
+                return self.text_node(false, range, start, end, written);
+            }
+            Scalar::Datetime(text) => {
+                let range = self.push_text(text)?;
+                return self.text_node(true, range, start, end, written);
+            }
+        };
+        self.bits(bits, start, end, written)
     }
 
     /// Whether `id` is a sequence or a mapping.
     pub(crate) fn is_collection(&self, id: NodeId) -> bool {
-        matches!(self.tree.kind(id), SEQ | MAP)
+        matches!(self.rec(id).meta & KIND_MASK, SEQ | MAP)
     }
 
     /// The value of the scalar `id`, while the tree is written: what a key is compared by.
     pub(crate) fn key(&self, id: NodeId) -> Option<KeyRef<'_>> {
-        let rec = self.tree.rec(id);
+        let rec = self.rec(id);
         Some(match rec.meta & KIND_MASK {
             NULL => KeyRef::Null,
             BOOL => KeyRef::Bool(rec.payload != 0),
             INT => KeyRef::Int(i64::from_ne_bytes(rec.payload.to_ne_bytes())),
             FLOAT => KeyRef::Float(rec.payload),
-            STR => KeyRef::Str(self.tree.string(pair(rec.payload))),
+            STR => KeyRef::Str(self.str_of(id)),
             _ => return None,
         })
     }
 
     /// Where the node `id` starts.
     pub(crate) fn start(&self, id: NodeId) -> Mark {
-        self.tree.rec(id).start
-    }
-
-    /// Closes the collection opened at `base`: a mapping when `map`.
-    pub(crate) fn close(
-        &mut self,
-        map: bool,
-        base: usize,
-        start: Mark,
-        end: Mark,
-    ) -> Result<NodeId, Overflow> {
-        let first = small(self.tree.kids.len())?;
-        let count = self.pending(base);
-        small(self.tree.kids.len() + count)?;
-        self.tree.kids.extend(self.stack.drain(base..));
-        let (kind, len) = if map {
-            (MAP, small(count / 2)?)
-        } else {
-            (SEQ, small(count)?)
-        };
-        self.record(kind, pack(first, len), start, end, None)
-    }
-
-    /// Marks `id` shared: an alias refers to it.
-    pub(crate) fn share(&mut self, id: NodeId) {
-        if let Some(rec) = self.tree.recs.get_mut(id as usize) {
-            rec.meta |= SHARED;
-        }
+        self.rec(id).start
     }
 
     /// The tree, its buffers cut to what they hold.
-    pub(crate) fn finish(mut self, root: Option<NodeId>) -> Tree {
-        self.tree.root = root;
-        self.tree.recs.shrink_to_fit();
-        self.tree.kids.shrink_to_fit();
-        self.tree.text.shrink_to_fit();
-        self.tree
+    pub(crate) fn finish(self, root: Option<NodeId>) -> Tree {
+        Tree {
+            nodes: self.into_nodes(),
+            root,
+            ..Tree::default()
+        }
     }
 
     /// Copies `node`, of another tree, as a new node of this one, without recursion. A shared
@@ -383,7 +195,7 @@ impl Writer {
                     None
                 }
                 _ => {
-                    let copied = self.copy_scalar(tree, &rec)?;
+                    let copied = self.copy_scalar(tree, current)?;
                     if shared {
                         memo.insert(key(current), copied);
                     }
@@ -419,23 +231,27 @@ impl Writer {
         }
     }
 
-    fn copy_scalar(&mut self, tree: &Tree, rec: &Rec) -> Result<NodeId, Overflow> {
+    /// Copies the scalar `id` of `tree`, its text and its written text included.
+    fn copy_scalar(&mut self, tree: &Tree, id: NodeId) -> Result<NodeId, Overflow> {
+        let rec = tree.rec(id);
         let kind = rec.meta & KIND_MASK;
-        let payload = match kind {
-            STR | DATETIME => {
-                let (offset, len) = self.push_text(tree.string(pair(rec.payload)))?;
-                pack(offset, len)
-            }
-            _ => rec.payload,
+        let text = match kind {
+            STR | DATETIME => Some(self.push_text(tree.nodes.str_of(id))?),
+            _ => None,
         };
-        let written =
-            match rec.written {
-                NO_WRITTEN => None,
-                offset => Some(self.push_text(
-                    tree.string((offset as usize, (rec.meta >> WRITTEN_SHIFT) as usize)),
-                )?),
-            };
-        let id = self.record(kind, payload, rec.start, rec.end, written)?;
+        let written = match tree.nodes.written_of(id) {
+            None => None,
+            Some(written) => Some(self.push_text(written)?),
+        };
+        let id = match (text, kind) {
+            (Some(range), _) => {
+                self.text_node(kind == DATETIME, range, rec.start, rec.end, written)
+            }
+            (None, BOOL) => self.bits(Bits::Bool(rec.payload != 0), rec.start, rec.end, written),
+            (None, INT) => self.bits(Bits::Int(rec.payload), rec.start, rec.end, written),
+            (None, FLOAT) => self.bits(Bits::Float(rec.payload), rec.start, rec.end, written),
+            (None, _) => self.bits(Bits::Null, rec.start, rec.end, written),
+        }?;
         if rec.meta & SHARED != 0 {
             self.share(id);
         }
@@ -597,8 +413,8 @@ impl<'a> Node<'a> {
             BOOL => Value::Bool(rec.payload != 0),
             INT => Value::Int(i64::from_ne_bytes(rec.payload.to_ne_bytes())),
             FLOAT => Value::Float(f64::from_bits(rec.payload)),
-            STR => Value::Str(tree.string(pair(rec.payload))),
-            DATETIME => Value::Datetime(tree.string(pair(rec.payload))),
+            STR => Value::Str(tree.nodes.str_of(self.id)),
+            DATETIME => Value::Datetime(tree.nodes.str_of(self.id)),
             SEQ => Value::Seq(Items {
                 tree: self.tree,
                 ids: tree.children(self.id),
@@ -629,9 +445,7 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn text(self) -> Option<&'a str> {
         let tree: &'a Tree = self.tree;
-        let rec = tree.rec(self.id);
-        (rec.written != NO_WRITTEN)
-            .then(|| tree.string((rec.written as usize, (rec.meta >> WRITTEN_SHIFT) as usize)))
+        tree.nodes.written_of(self.id)
     }
 
     /// The text, for a string.
@@ -1201,7 +1015,7 @@ impl Builder {
         if open.map && self.writer.pending(open.base) % 2 == 1 {
             self.fail(BuildError::KeyWithoutValue);
             // The key goes, so the mapping keeps whole entries.
-            self.writer.stack.pop();
+            self.writer.pop_child();
         }
         let made = self
             .writer
@@ -1463,7 +1277,7 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_eq!(detached.node(), metadata);
         assert_eq!(detached.node().get("uuid").unwrap().text(), Some("0x1F"));
         assert!(!detached.node().is_same(metadata));
-        assert!(detached.tree.recs.len() < metadata.to_ref().tree.recs.len());
+        assert!(detached.tree.nodes.len() < metadata.to_ref().tree.nodes.len());
         assert!(detached.tree.source.is_empty());
     }
 
@@ -1485,7 +1299,7 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         let built = b.finish().unwrap();
         assert_eq!(built.node(), root);
         // The nodes written (about 50), not the 11,110 the aliases expand to.
-        assert!(built.tree.recs.len() < 100, "{}", built.tree.recs.len());
+        assert!(built.tree.nodes.len() < 100, "{}", built.tree.nodes.len());
         let l3 = built.node().get("l3").unwrap().items().unwrap();
         assert!(l3.get(0).unwrap().is_same(l3.get(9).unwrap()));
         let l0 = built.node().get("l0").unwrap();

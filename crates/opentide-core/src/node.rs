@@ -75,6 +75,10 @@ pub use mark::Mark;
 /// [`Mark`], in a module of its own: its fields are private to the rest of
 /// `node` too.
 mod mark {
+    use vstd::prelude::*;
+
+    verus! {
+
     /// A position in the document: lines and columns from 1, columns in Unicode
     /// code points, as the CLI prints them.
     ///
@@ -88,6 +92,8 @@ mod mark {
         line: u32,
         column: u32,
     }
+
+    } // verus!
 
     impl Mark {
         /// The position at `index` (in code points), on `line` (from 1), in
