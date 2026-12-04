@@ -147,7 +147,7 @@ pub open spec fn number_of(digits: Seq<u8>) -> Option<u32> {
     }
 }
 
-/// The decimal digits of `n`, without a leading zero: what `{}` writes.
+/// The decimal digits of `n`, without a leading zero.
 pub open spec fn digits_of(n: nat) -> Seq<u8>
     decreases n,
 {
@@ -161,6 +161,134 @@ pub open spec fn digits_of(n: nat) -> Seq<u8>
 /// `major.minor`, as `Display` writes a version.
 pub open spec fn written(version: Version) -> Seq<u8> {
     digits_of(version.major as nat) + seq![0x2Eu8] + digits_of(version.minor as nat)
+}
+
+/// `10` to the power `k`.
+pub open spec fn pow10(k: nat) -> nat
+    decreases k,
+{
+    if k == 0 {
+        1
+    } else {
+        10 * pow10((k - 1) as nat)
+    }
+}
+
+/// The longest text `Display` writes: ten digits, `.`, ten digits.
+pub const WRITTEN_MAX: usize = 21;
+
+/// Writes the digits of `n` into `buffer`, ending before `end`: where they
+/// start. Nothing at or after `end` changes.
+fn put_digits(buffer: &mut [u8; WRITTEN_MAX], end: usize, n: u32) -> (start: usize)
+    requires
+        10 <= end <= WRITTEN_MAX,
+    ensures
+        end - 10 <= start < end,
+        final(buffer)@.subrange(start as int, end as int) == digits_of(n as nat),
+        final(buffer)@.subrange(end as int, WRITTEN_MAX as int) == old(buffer)@.subrange(
+            end as int,
+            WRITTEN_MAX as int,
+        ),
+{
+    proof {
+        reveal_with_fuel(pow10, 11);
+        assert(pow10(10) == 10_000_000_000);
+    }
+    let ghost tail = buffer@.subrange(end as int, WRITTEN_MAX as int);
+    let mut at = end;
+    let mut m = n;
+    loop
+        invariant
+            10 <= end <= WRITTEN_MAX,
+            end - 10 <= at <= end,
+            buffer@.len() == WRITTEN_MAX,
+            at == end ==> m == n,
+            at < end ==> m > 0,
+            (m as nat) < pow10((at - (end - 10)) as nat),
+            digits_of(n as nat) == digits_of(m as nat) + buffer@.subrange(at as int, end as int),
+            buffer@.subrange(end as int, WRITTEN_MAX as int) == tail,
+            tail == old(buffer)@.subrange(end as int, WRITTEN_MAX as int),
+        decreases at,
+    {
+        proof {
+            if at == end - 10 {
+                assert(pow10(0) == 1);
+            }
+        }
+        let ghost before = buffer@;
+        let digit = (m % 10) as u8 + b'0';
+        at -= 1;
+        buffer[at] = digit;
+        proof {
+            assert(buffer@.subrange(at as int, end as int) =~= seq![digit] + before.subrange(
+                at + 1,
+                end as int,
+            ));
+            assert(buffer@.subrange(end as int, WRITTEN_MAX as int) =~= before.subrange(
+                end as int,
+                WRITTEN_MAX as int,
+            ));
+            let k = (at + 1 - (end - 10)) as nat;
+            assert((m / 10) as nat * 10 < pow10(k)) by (nonlinear_arith)
+                requires
+                    (m as nat) < pow10(k),
+            ;
+            assert(pow10(k) == 10 * pow10((k - 1) as nat));
+            assert(((m / 10) as nat) < pow10((k - 1) as nat)) by (nonlinear_arith)
+                requires
+                    (m / 10) as nat * 10 < 10 * pow10((k - 1) as nat),
+            ;
+            if m >= 10 {
+                assert(digits_of(m as nat) == digits_of((m / 10) as nat).push(digit));
+                assert(digits_of(m as nat) + before.subrange(at + 1, end as int) =~= digits_of(
+                    (m / 10) as nat,
+                ) + buffer@.subrange(at as int, end as int));
+            } else {
+                assert(digits_of(m as nat) == seq![digit]);
+            }
+        }
+        m /= 10;
+        if m == 0 {
+            proof {
+                assert(digits_of(0) == seq![0x30u8]);
+            }
+            return at;
+        }
+    }
+}
+
+/// Writes `version` into `buffer` as `Display` writes it, `written`: where
+/// the text starts. Proved, so `Display` writes what `parse_version` reads
+/// back (`lemma_round_trip`).
+pub fn write_version(version: Version, buffer: &mut [u8; WRITTEN_MAX]) -> (start: usize)
+    ensures
+        start < WRITTEN_MAX,
+        final(buffer)@.subrange(start as int, WRITTEN_MAX as int) == written(version),
+{
+    let dot = put_digits(buffer, WRITTEN_MAX, version.minor);
+    let ghost minor = buffer@.subrange(dot as int, WRITTEN_MAX as int);
+    buffer[dot - 1] = b'.';
+    let ghost after_dot = buffer@;
+    assert(after_dot.subrange(dot as int, WRITTEN_MAX as int) =~= minor);
+    let start = put_digits(buffer, dot - 1, version.major);
+    proof {
+        let all = buffer@.subrange(start as int, WRITTEN_MAX as int);
+        let rest = buffer@.subrange((dot - 1) as int, WRITTEN_MAX as int);
+        assert(rest =~= after_dot.subrange((dot - 1) as int, WRITTEN_MAX as int));
+        assert(rest =~= seq![0x2Eu8] + minor);
+        assert(all =~= buffer@.subrange(start as int, (dot - 1) as int) + rest);
+    }
+    start
+}
+
+/// The text a `write_version` left in `buffer` from `start`.
+pub fn written_text(buffer: &[u8; WRITTEN_MAX], start: usize) -> (r: &[u8])
+    requires
+        start <= WRITTEN_MAX,
+    ensures
+        r@ == buffer@.subrange(start as int, WRITTEN_MAX as int),
+{
+    vstd::slice::slice_subrange(buffer.as_slice(), start, WRITTEN_MAX)
 }
 
 /// Whether `i` is where the first `.` of `text` is.
@@ -441,8 +569,17 @@ impl FromStr for Version {
 }
 
 impl fmt::Display for Version {
+    /// `major.minor`: the bytes `write_version` is proved to write
+    /// (`written`), which `parse_version` is proved to read back. The text
+    /// is ASCII digits and a `.`, so it is UTF-8; passing it to the
+    /// formatter is the one step outside the proof.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
+        let mut buffer = [0; WRITTEN_MAX];
+        let start = write_version(*self, &mut buffer);
+        match std::str::from_utf8(written_text(&buffer, start)) {
+            Ok(text) => f.write_str(text),
+            Err(_) => Err(fmt::Error),
+        }
     }
 }
 
@@ -555,10 +692,11 @@ mod tests {
     /// number is ASCII digits within `u32`, leading zeros allowed.
     #[test]
     fn versions_read_back_from_what_they_write() {
-        for major in [0, 1, 9, 10, 99, 100, 4_294_967_295] {
+        for major in [0, 1, 9, 10, 99, 100, 1_000_000_000, 4_294_967_295] {
             for minor in [0, 1, 9, 10, 4_294_967_295] {
                 let version = Version::new(major, minor);
                 let text = version.to_string();
+                assert_eq!(text, format!("{major}.{minor}"));
                 assert_eq!(parse_version(text.as_bytes()), Some(version), "{text}");
                 assert_eq!(text.parse::<Version>().unwrap(), version);
             }
