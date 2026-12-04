@@ -275,7 +275,100 @@ impl Budget {
     }
 }
 
+/// The nodes a walk over a node tree may still enter, out of its limit: the
+/// visit budget of the walks that read a whole tree, every alias expanded
+/// (`configuration::repr::node`, `AsData`'s `Serialize`,
+/// `configuration::merge::to_json`).
+///
+/// Proved with Verus (#2625): the nodes entered never pass the limit, and
+/// never decrease; [`Visits::enter`] says yes exactly while one is left,
+/// counting it, and no once the limit is reached, counting nothing. Each walk
+/// enters a node only on a yes, and stops its siblings and ancestors on a no,
+/// so it enters at most `limit` nodes and is refused at most once.
+#[derive(Debug, Clone, Copy)]
+pub struct Visits {
+    left: u64,
+    limit: u64,
+}
+
+impl Visits {
+    /// The nodes entered so far.
+    pub closed spec fn entered(self) -> nat {
+        (self.limit - self.left) as nat
+    }
+
+    /// The most nodes the walk may enter.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// Never more left than the limit.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.left <= self.limit
+    }
+
+    /// A walk that may enter `limit` nodes, none entered yet.
+    pub const fn new(limit: u64) -> (r: Self)
+        ensures
+            r.entered() == 0,
+            r.limit() == limit,
+    {
+        Self { left: limit, limit }
+    }
+
+    /// Enters one node: `true` while the limit is not reached, counting it;
+    /// `false` once it is, counting nothing, so the walk stops there.
+    pub fn enter(&mut self) -> (r: bool)
+        ensures
+            r == (old(self).entered() < old(self).limit()),
+            r ==> final(self).entered() == old(self).entered() + 1,
+            !r ==> final(self).entered() == old(self).entered(),
+            final(self).limit() == old(self).limit(),
+            old(self).entered() <= final(self).entered() <= final(self).limit(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        true
+    }
+
+    /// The nodes entered so far: never past [`Visits::limit_count`].
+    pub const fn entered_count(self) -> (r: u64)
+        ensures
+            r == self.entered(),
+            r <= self.limit(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.limit - self.left
+    }
+
+    /// The most nodes the walk may enter.
+    pub const fn limit_count(self) -> (r: u64)
+        ensures
+            r == self.limit(),
+    {
+        self.limit
+    }
+}
+
 } // verus!
+
+impl Visits {
+    /// The visit budget of a walk from `node`: its tree's
+    /// [`Node::expansion_bound`], at least every node the walk can meet (for a
+    /// loaded document the loader's cap), so no tree a loader or a builder made
+    /// is cut short.
+    pub fn for_node(node: Node<'_>) -> Self {
+        Self::new(node.expansion_bound())
+    }
+}
 
 impl Default for Budget {
     /// A full budget: [`Budget::new`].
