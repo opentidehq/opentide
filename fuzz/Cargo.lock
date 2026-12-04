@@ -2816,6 +2816,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "thiserror 2.0.21",
+ "vstd",
  "zstd",
 ]
 
