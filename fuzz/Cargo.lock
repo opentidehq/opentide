@@ -3065,6 +3065,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "strsim",
