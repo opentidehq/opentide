@@ -133,7 +133,7 @@ fn utf8_units(c: char) -> (n: usize)
     }
 }
 
-/// The char index of `position` in `text` ([`position_index`]) and its byte
+/// The char index of `position` in `text` (`position_index`) and its byte
 /// offset, in one scan.
 #[expect(
     clippy::cast_lossless,

@@ -1287,7 +1287,7 @@ fn width(b: u8) -> (r: usize)
 /// The word tables of `text`, `(word_before, word_at)`: `word_at[i]` when the
 /// character that starts at byte `i` makes a word, `word_before[i]` when the
 /// one that ends there does. An ASCII byte makes a word exactly when it is a
-/// letter, a digit, `_` or `-` ([`ascii_word`]); another character when
+/// letter, a digit, `_` or `-` (`ascii_word`); another character when
 /// `char::is_alphanumeric` says so. Every flag sits on a char boundary.
 pub fn word_tables(text: &str) -> (r: (Vec<bool>, Vec<bool>))
     ensures
