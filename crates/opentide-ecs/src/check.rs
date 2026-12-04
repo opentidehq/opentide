@@ -935,34 +935,120 @@ fn crosses_engine(engine: &[(u64, u64)], reach: &[u64], start: u64, end: u64) ->
     false
 }
 
+/// The spans before `p` start before `end`, those from `p` on do not.
+pub(crate) open spec fn split_before(spans: Seq<(u64, u64)>, end: u64, p: int) -> bool {
+    &&& 0 <= p <= spans.len()
+    &&& forall|t: int| 0 <= t < p ==> (#[trigger] spans[t]).0 < end
+    &&& forall|t: int| p <= t < spans.len() ==> (#[trigger] spans[t]).0 >= end
+}
+
+/// The ECS errors added, in order by start, then end: a `BTreeSet`, whose order on
+/// `(u64, u64)` is `before`'s, so an error is added in O(log n), never by shifting the others.
+/// Trusted (docs/internal/proofs.md): its view is what it holds, in its order.
+#[verifier::external_body]
+pub(crate) struct Added {
+    set: std::collections::BTreeSet<(u64, u64)>,
+}
+
+/// The spans an `Added` holds, in its order.
+pub(crate) uninterp spec fn added_view(a: &Added) -> Seq<(u64, u64)>;
+
+impl View for Added {
+    type V = Seq<(u64, u64)>;
+
+    closed spec fn view(&self) -> Seq<(u64, u64)> {
+        added_view(self)
+    }
+}
+
+impl Added {
+    /// None added.
+    #[verifier::external_body]
+    fn new() -> (r: Self)
+        ensures
+            r@ == Seq::<(u64, u64)>::empty(),
+    {
+        Added { set: std::collections::BTreeSet::new() }
+    }
+
+    /// The last span, in order, to start before `end` (`split_before` at its position plus
+    /// one), or `None` when none does.
+    #[verifier::external_body]
+    fn last_before(&self, end: u64) -> (r: Option<(u64, u64)>)
+        requires
+            ordered(self@),
+        ensures
+            r matches Some(x) ==> exists|p: int|
+                #[trigger] split_before(self@, end, p) && 0 < p && self@[p - 1] == x,
+            r is None ==> split_before(self@, end, 0),
+    {
+        self.set.range(..(end, 0)).next_back().copied()
+    }
+
+    /// Whether `(start, end)` is one of the spans.
+    #[verifier::external_body]
+    fn contains(&self, start: u64, end: u64) -> (r: bool)
+        ensures
+            r == exists|t: int| 0 <= t < self@.len() && #[trigger] self@[t] == (start, end),
+    {
+        self.set.contains(&(start, end))
+    }
+
+    /// Adds `x`, which it does not hold, in its place: after the spans before it.
+    #[verifier::external_body]
+    fn insert(&mut self, x: (u64, u64))
+        requires
+            ordered(old(self)@),
+            forall|t: int| 0 <= t < old(self)@.len() ==> #[trigger] old(self)@[t] != x,
+        ensures
+            exists|q: int|
+                0 <= q <= old(self)@.len() && (forall|t: int|
+                    0 <= t < q ==> before(#[trigger] old(self)@[t], x)) && (forall|t: int|
+                    q <= t < old(self)@.len() ==> !before(#[trigger] old(self)@[t], x))
+                    && final(self)@ == old(self)@.insert(q, x),
+    {
+        self.set.insert(x);
+    }
+}
+
 /// Whether one of the errors added overlaps `(start, end)`: the last to start before `end`
 /// reaches furthest, as their ends rise.
-fn crosses_added(added: &[(u64, u64)], start: u64, end: u64) -> (r: bool)
+fn crosses_added(added: &Added, start: u64, end: u64) -> (r: bool)
     requires
         rising(added@),
     ensures
-        r == exists|t: int| 0 <= t < added.len() && crosses(#[trigger] added@[t], (start, end)),
+        r == exists|t: int| 0 <= t < added@.len() && crosses(#[trigger] added@[t], (start, end)),
 {
     proof {
-        assert forall|t: int, u: int| 0 <= t < u < added.len() implies !before(
+        assert forall|t: int, u: int| 0 <= t < u < added@.len() implies !before(
             #[trigger] added@[u],
             #[trigger] added@[t],
         ) by {
             assert(before(added@[t], added@[u]));
         }
     }
-    let p = starting_before(added, end);
-    if p > 0 && added[p - 1].1 > start {
+    let last = added.last_before(end);
+    let ghost p: int = match last {
+        Some(x) => choose|p: int|
+            #[trigger] split_before(added@, end, p) && 0 < p && added@[p - 1] == x,
+        None => 0,
+    };
+    assert(split_before(added@, end, p));
+    let reach = match last {
+        Some(x) => x.1 > start,
+        None => false,
+    };
+    if reach {
         assert(crosses(added@[p - 1], (start, end)));
         return true;
     }
-    if holds(added, start, end) {
-        let ghost u = choose|u: int| 0 <= u < added.len() && #[trigger] added@[u] == (start, end);
+    if added.contains(start, end) {
+        let ghost u = choose|u: int| 0 <= u < added@.len() && #[trigger] added@[u] == (start, end);
         assert(crosses(added@[u], (start, end)));
         return true;
     }
     proof {
-        assert forall|t: int| 0 <= t < added.len() implies !crosses(
+        assert forall|t: int| 0 <= t < added@.len() implies !crosses(
             #[trigger] added@[t],
             (start, end),
         ) by {
@@ -1771,37 +1857,47 @@ proof fn lemma_insert_members(spans: Seq<(u64, u64)>, q: int, x: (u64, u64))
 
 /// An ECS error that overlaps none added is added in its place: the errors added stay
 /// pairwise disjoint, with their ends rising.
-fn add_error(added: &mut Vec<(u64, u64)>, start: u64, end: u64)
+fn add_error(added: &mut Added, start: u64, end: u64)
     requires
         rising(old(added)@),
         start <= end,
-        forall|a: int| 0 <= a < old(added).len() ==> !crosses(#[trigger] old(added)@[a], (start, end)),
+        forall|a: int| 0 <= a < old(added)@.len() ==> !crosses(#[trigger] old(added)@[a], (start, end)),
     ensures
         rising(final(added)@),
-        exists|b: int| 0 <= b < final(added).len() && #[trigger] final(added)@[b] == (start, end),
+        exists|b: int| 0 <= b < final(added)@.len() && #[trigger] final(added)@[b] == (start, end),
         forall|a: int|
-            0 <= a < old(added).len() ==> exists|b: int|
-                0 <= b < final(added).len() && #[trigger] final(added)@[b] == #[trigger] old(added)@[a],
+            0 <= a < old(added)@.len() ==> exists|b: int|
+                0 <= b < final(added)@.len() && #[trigger] final(added)@[b] == #[trigger] old(added)@[a],
         forall|b: int|
-            0 <= b < final(added).len() ==> #[trigger] final(added)@[b] == (start, end) || exists|
+            0 <= b < final(added)@.len() ==> #[trigger] final(added)@[b] == (start, end) || exists|
                 a: int,
-            | 0 <= a < old(added).len() && final(added)@[b] == #[trigger] old(added)@[a],
+            | 0 <= a < old(added)@.len() && final(added)@[b] == #[trigger] old(added)@[a],
 {
-    proof {
-        assert forall|t: int, u: int| 0 <= t < u < added.len() implies !before(
-            #[trigger] added@[u],
-            #[trigger] added@[t],
-        ) by {
-            assert(before(added@[t], added@[u]));
-        }
-    }
-    let q = lower(added, start, end);
     let ghost old_added = added@;
     proof {
-        lemma_rising_insert(old_added, q as int, (start, end));
-        lemma_insert_members(old_added, q as int, (start, end));
+        assert forall|t: int, u: int| 0 <= t < u < old_added.len() implies !before(
+            #[trigger] old_added[u],
+            #[trigger] old_added[t],
+        ) by {
+            assert(before(old_added[t], old_added[u]));
+        }
+        assert forall|t: int| 0 <= t < old_added.len() implies #[trigger] old_added[t] != (
+            start,
+            end,
+        ) by {
+            assert(!crosses(old_added[t], (start, end)));
+        }
     }
-    added.insert(q, (start, end));
+    added.insert((start, end));
+    proof {
+        let q = choose|q: int|
+            0 <= q <= old_added.len() && (forall|t: int|
+                0 <= t < q ==> before(#[trigger] old_added[t], (start, end))) && (forall|t: int|
+                q <= t < old_added.len() ==> !before(#[trigger] old_added[t], (start, end)))
+                && added@ == old_added.insert(q, (start, end));
+        lemma_rising_insert(old_added, q, (start, end));
+        lemma_insert_members(old_added, q, (start, end));
+    };
 }
 
 /// The first half of a turn for ECS diagnostic `j`: an error is dropped when a kept error
@@ -1813,7 +1909,7 @@ fn yield_to(
     j: usize,
     engine: &[(u64, u64)],
     reach: &[u64],
-    added: &[(u64, u64)],
+    added: &Added,
     keep: &mut Vec<bool>,
     counts: &mut Vec<usize>,
     hints: &mut Vec<usize>,
@@ -1842,7 +1938,7 @@ fn yield_to(
             kept(old(keep)@)
         },
         items@[j as int].kind == ERROR && !r.0 ==> forall|a: int|
-            0 <= a < added.len() ==> !crosses(#[trigger] added@[a], span(items@[j as int])),
+            0 <= a < added@.len() ==> !crosses(#[trigger] added@[a], span(items@[j as int])),
         forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> final(keep)@[k],
         adds(added@, final(keep)@, items@, found as int),
         hints_kept(final(hints)@, final(keep)@, items@),
@@ -1870,10 +1966,10 @@ fn yield_to(
         assert forall|k: int|
             found <= k < keep.len() && keep@[k] && (#[trigger] items@[k]).kind == ERROR implies exists|
             a: int,
-        | 0 <= a < added.len() && #[trigger] added@[a] == span(items@[k]) by {
+        | 0 <= a < added@.len() && #[trigger] added@[a] == span(items@[k]) by {
             assert(keep0[k]);
         }
-        assert forall|a: int| 0 <= a < added.len() implies #[trigger] ecs_error(
+        assert forall|a: int| 0 <= a < added@.len() implies #[trigger] ecs_error(
             added@,
             keep@,
             items@,
@@ -2078,7 +2174,7 @@ fn add_one(
     keep: &mut Vec<bool>,
     counts: &mut Vec<usize>,
     hints: &mut Vec<usize>,
-    added: &mut Vec<(u64, u64)>,
+    added: &mut Added,
 )
     requires
         found <= j < items.len(),
@@ -2087,7 +2183,7 @@ fn add_one(
         upright(items@, found as int),
         blocked ==> items@[j as int].kind == ERROR,
         items@[j as int].kind == ERROR && !blocked ==> forall|a: int|
-            0 <= a < old(added).len() ==> !crosses(#[trigger] old(added)@[a], span(items@[j as int])),
+            0 <= a < old(added)@.len() ==> !crosses(#[trigger] old(added)@[a], span(items@[j as int])),
         forall|k: int| 0 <= k < found && (#[trigger] items@[k]).kind == ERROR ==> old(keep)@[k],
         rising(old(added)@),
         adds(old(added)@, old(keep)@, items@, found as int),
@@ -2155,7 +2251,7 @@ fn merge_one(
     keep: &mut Vec<bool>,
     counts: &mut Vec<usize>,
     hints: &mut Vec<usize>,
-    added: &mut Vec<(u64, u64)>,
+    added: &mut Added,
 ) -> (steps: usize)
     requires
         found <= j < items.len(),
@@ -2203,7 +2299,7 @@ pub(crate) fn merge_kept(items: &[Item], found: usize, order: &[usize]) -> (r: O
     let (engine, reach) = index_engine(items, found, order)?;
     let n = items.len();
     let (mut keep, mut counts, mut hints) = keep_engine(items, found);
-    let mut added: Vec<(u64, u64)> = Vec::new();
+    let mut added = Added::new();
     let mut steps = 0usize;
     let mut j = found;
     while j < n
@@ -2412,6 +2508,24 @@ mod tests {
         assert!(
             large < small * 8,
             "{small} steps for 1,000, {large} for 4,000"
+        );
+        // The ECS errors in reverse order of position: each is added before all the others,
+        // which an insertion that shifts the errors added made quadratic.
+        let reversed = |n: u32| {
+            let ecs: Vec<Diagnostic> = (0..n)
+                .rev()
+                .map(|i| Diagnostic::error(codes::ECS_TYPE_MISMATCH, "t", at(i)))
+                .collect();
+            let mut found = Vec::new();
+            let before = merge_steps();
+            merge(&mut found, ecs);
+            assert_eq!(found.len(), n as usize);
+            merge_steps() - before
+        };
+        let (small, large) = (reversed(1_000), reversed(4_000));
+        assert!(
+            large < small * 8,
+            "{small} steps for 1,000 in reverse, {large} for 4,000"
         );
     }
 
