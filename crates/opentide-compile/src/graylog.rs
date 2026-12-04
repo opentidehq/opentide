@@ -175,6 +175,8 @@ const V7_2: Version = Version(7, 2, 0);
 
 /// The definition fields a version takes only from a release on: below it,
 /// [`compile_definition`] leaves them out and Graylog would drop them.
+// The releases are written out rather than `V7_1` and `V7_2`: the specs
+// read this public table, and Verus refuses a private constant in it.
 pub const FIELDS_SINCE: [(&str, Version); 3] = [
     ("event_summary_template", Version(7, 1, 0)),
     ("tags", Version(7, 2, 0)),
