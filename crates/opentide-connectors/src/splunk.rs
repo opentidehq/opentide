@@ -284,6 +284,9 @@ fn entity_name(name: &str) -> String {
     byte_serialize(name.as_bytes()).collect()
 }
 
+/// The path of the saved searches under a namespace.
+const SAVED_SEARCHES: &str = "saved/searches/";
+
 /// A saved search the tenant holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSearch {
@@ -711,12 +714,17 @@ impl Splunk {
                 .filter(|(key, _)| key.as_str() != "search")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        let path = saved
-            .path
-            .split('/')
-            .map(|segment| seg(segment).to_string())
-            .collect::<Vec<_>>()
-            .join("/");
+        // The path is percent-decoded (`entity_path`): the name after
+        // `saved/searches/` is one segment whatever it holds, a `/` included.
+        let path = match saved.path.strip_prefix(SAVED_SEARCHES) {
+            Some(name) => format!("{SAVED_SEARCHES}{}", seg(name)),
+            None => saved
+                .path
+                .split('/')
+                .map(|segment| seg(segment).to_string())
+                .collect::<Vec<_>>()
+                .join("/"),
+        };
         let path = format!("{}{path}", Self::namespace(cx)?);
         let reply = Self::send(
             cx,
@@ -823,7 +831,7 @@ impl Splunk {
             .filter(|entry| entry.key("app").is_none_or(|found| found == app))
             .filter_map(|entry| {
                 let saved = SavedSearch::from_entry(entry)?;
-                let name = saved.path.strip_prefix("saved/searches/")?.to_owned();
+                let name = saved.path.strip_prefix(SAVED_SEARCHES)?.to_owned();
                 Some((name, entry.key("owner")))
             })
             .filter(|(name, _)| name != keep)
