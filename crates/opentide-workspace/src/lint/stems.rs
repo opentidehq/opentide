@@ -126,6 +126,16 @@ pub open spec fn device(stem: Seq<char>) -> bool {
     device_base(base(stem))
 }
 
+/// `stem`, or `_` and `stem` when it names a Windows device
+/// (`device_safe`).
+pub open spec fn device_safe_spec(stem: Seq<char>) -> Seq<char> {
+    if device(stem) {
+        seq!['_'] + stem
+    } else {
+        stem
+    }
+}
+
 /// A stem a file can be named: not empty, no forbidden or control character,
 /// neither starting nor ending with a space or a dot, and not a Windows
 /// device.
@@ -699,6 +709,8 @@ pub fn slug_chars(name: &[char]) -> (r: Vec<char>)
 /// and `_` before a Windows device name.
 pub fn slugify_chars(name: &[char]) -> (r: Vec<char>)
     ensures
+        exists|s: Seq<char>|
+            (is_slug(s) || s == object_text()) && r@ == #[trigger] device_safe_spec(s),
         valid_stem(r@),
         !ends_with_spec(r@, debug_infix()),
         r.len() <= (if name.len() < 6 {
@@ -730,8 +742,18 @@ pub fn slugify_chars(name: &[char]) -> (r: Vec<char>)
             }
         }
         lemma_device_safe_valid(stem@);
+        assert(is_slug(stem@) || stem@ == object_text()) by {
+            if body.len() == 0 {
+                assert(stem@ =~= object_text());
+            }
+        }
     }
-    device_safe_chars(&stem)
+    let r = device_safe_chars(&stem);
+    proof {
+        let s = stem@;
+        assert((is_slug(s) || s == object_text()) && r@ == device_safe_spec(s));
+    }
+    r
 }
 
 /// `.debug` ends `s[lo..hi]`.
