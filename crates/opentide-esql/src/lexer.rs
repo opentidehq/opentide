@@ -619,10 +619,12 @@ proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
 
 /// A string literal at the start of `rest` (which begins with `"`): a
 /// triple-quoted one on one line, or a double-quoted one with escapes. With
-/// none, whether the double-quoted reading ran to the end of `rest` (a
-/// backslash that is its last byte is such a reading: it has nothing to
-/// escape, and nothing after it to stop at).
-fn string(rest: &str) -> Result<usize, bool> {
+/// none, the offset the double-quoted reading failed at: a line break, a
+/// backslash before one or last in `rest` (it has nothing to escape), or the
+/// end of `rest`. Every later `"` before it is one the reading took as an
+/// escape (`\"`), and the reading from it is that one's from the next byte on,
+/// so it fails at the same offset ([`Driver::string_miss`]).
+fn string(rest: &str) -> Result<usize, usize> {
     let bytes = rest.as_bytes();
     if rest.starts_with("\"\"\"") {
         // The body holds no line break and no run of three quotes.
@@ -643,13 +645,12 @@ fn string(rest: &str) -> Result<usize, bool> {
     while let Some(&b) = bytes.get(i) {
         match b {
             b'"' => return Ok(i + 1),
-            b'\\' if i + 1 == bytes.len() => return Err(true),
             b'\\' if bytes.get(i + 1).is_some_and(|&n| n != b'\n') => i += 2,
-            b'\\' | b'\r' | b'\n' => return Err(false),
+            b'\\' | b'\r' | b'\n' => return Err(i),
             _ => i += 1,
         }
     }
-    Err(true)
+    Err(bytes.len())
 }
 
 /// A quoted identifier at the start of `rest` (which begins with a backtick):
@@ -679,6 +680,12 @@ fn quoted_identifier(rest: &str) -> Option<usize> {
     end
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes the string scans read on this thread (a work count, not a wall clock).
+    static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct Driver<'s> {
     source: &'s str,
     pos: usize,
@@ -693,11 +700,11 @@ struct Driver<'s> {
     /// `*/` after it, so none follows, and a later `/*` would not close
     /// either. Without it, `/*` repeated is read quadratically.
     no_block_close: bool,
-    /// Whether a `"` began a string that ran to the end of the source: every
-    /// later `"` is one the reading took as an escape (`\"`), and the reading
-    /// from it is that one's from the next byte on, so it finds no close
-    /// either. Without it, `\"` repeated after a `"` is read quadratically.
-    no_string_close: bool,
+    /// Where a `"` began a string that failed: no `"` from `.0` to before `.1` (the offset the
+    /// reading failed at) closes one, for every later `"` there is one the reading took as an
+    /// escape (`\"`), and the reading from it is that one's from the next byte on. Without it,
+    /// `\"` repeated after a `"` is read quadratically.
+    string_miss: (usize, usize),
     /// What the readings of block comments may still cost (reading steps).
     budget: usize,
 }
@@ -722,10 +729,14 @@ impl Driver<'_> {
                 None => self.no_block_close = true,
             }
         }
-        if rest.starts_with('"') && !self.no_string_close {
-            match string(rest) {
+        let (miss_from, miss_to) = self.string_miss;
+        if rest.starts_with('"') && !(miss_from <= self.pos && self.pos < miss_to) {
+            let scanned = string(rest);
+            #[cfg(test)]
+            STRING_READS.with(|n| n.set(n.get() + scanned.unwrap_or_else(|failed| failed + 1)));
+            match scanned {
                 Ok(len) => return (K::STRING_LIT, len),
-                Err(at_end) => self.no_string_close = at_end,
+                Err(failed) => self.string_miss = (self.pos, self.pos + failed),
             }
         }
         let (text_kind, len) = match self.frame.mode {
@@ -909,7 +920,7 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
         seen: 0,
         after_in: false,
         no_block_close: false,
-        no_string_close: false,
+        string_miss: (0, 0),
         budget: 16 * source.len() + 200_000,
     };
     let mut out = Vec::new();
@@ -948,24 +959,27 @@ mod tests {
             .collect()
     }
 
-    /// What `no_string_close` rests on: a reading that ran to the end of the text
-    /// (`Err(true)`) means no later `"` closes one either. Every text of up to
-    /// eight bytes of quotes, backslashes, line breaks and a letter.
+    /// What `string_miss` rests on: where a reading failed (`Err(failed)`), no `"` before that
+    /// offset closes a string either. Every text of up to eight bytes of quotes, backslashes,
+    /// line breaks and a letter.
     #[test]
-    fn a_reading_to_the_end_leaves_no_later_string() {
+    fn a_failed_reading_leaves_no_later_string_before_it() {
         let alphabet = ['"', '\\', 'a', '\n', '\r'];
-        let mut ran_to_the_end = 0;
+        let mut failed_before_a_quote = 0;
         for len in 1..=8_u32 {
             for n in 0..alphabet.len().pow(len) {
                 let source: String = (0..len)
                     .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
                     .collect();
                 for (at, _) in source.match_indices('"') {
-                    if string(crate::cut(&source, at, source.len())) != Err(true) {
+                    let Err(failed) = string(crate::cut(&source, at, source.len())) else {
                         continue;
-                    }
-                    ran_to_the_end += 1;
-                    for (later, _) in source.match_indices('"').filter(|&(l, _)| l > at) {
+                    };
+                    for (later, _) in source
+                        .match_indices('"')
+                        .filter(|&(l, _)| at < l && l < at + failed)
+                    {
+                        failed_before_a_quote += 1;
                         assert!(
                             string(crate::cut(&source, later, source.len())).is_err(),
                             "{source:?}: {at}, {later}"
@@ -974,10 +988,33 @@ mod tests {
                 }
             }
         }
-        assert!(ran_to_the_end > 1_000, "{ran_to_the_end}");
-        // A backslash that ends the text ran to the end; one before a line break did not.
-        assert_eq!(string("\"a\\"), Err(true));
-        assert_eq!(string("\"a\\\n"), Err(false));
+        assert!(failed_before_a_quote > 1_000, "{failed_before_a_quote}");
+        // A backslash that ends the text, or one before a line break, is where the reading failed.
+        assert_eq!(string("\"a\\"), Err(2));
+        assert_eq!(string("\"a\\\n"), Err(2));
+        assert_eq!(string("\"a\n"), Err(2));
+        assert_eq!(string("\"a"), Err(2));
+    }
+
+    /// `\"` repeated, then a backslash and a line feed: the reading from the first `"` fails at
+    /// the end of the line, and so would the reading from each `\"` after it. The lexer reads
+    /// the line once (it read it once per quote, quadratically, before #2639).
+    #[test]
+    fn a_string_cut_by_a_line_break_is_read_once() {
+        for pairs in [1_000_usize, 10_000, 20_000] {
+            let source = format!("FROM a | WHERE x == \"{}\\\n", "\\\"".repeat(pairs));
+            STRING_READS.with(|n| n.set(0));
+            let lexemes = lex(&source);
+            let reads = STRING_READS.with(std::cell::Cell::get);
+            assert!(
+                reads <= 2 * source.len(),
+                "{pairs}: {reads} reads, {} bytes",
+                source.len()
+            );
+            // The lexemes still tile the source.
+            let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
+            assert_eq!(end, source.len());
+        }
     }
 
     #[test]
