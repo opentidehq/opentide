@@ -239,7 +239,7 @@ pub fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
     let spans = line_spans(text);
     let (start, end) = byte_range(text, &spans, edit)?;
     let spliced = Splicer::new(text.as_bytes()).replace(start, end, edit.replacement.as_bytes())?;
-    let updated = String::from_utf8(spliced.text().to_vec()).ok()?;
+    let updated = String::from_utf8(spliced.into_text()).ok()?;
     Some((updated, crate::cut(text, start, end).to_owned()))
 }
 
@@ -355,6 +355,23 @@ impl Splicer {
             assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
         }
         self.text.as_slice()
+    }
+
+    /// The text now, given up: no copy (`plan_file`'s last step).
+    pub fn into_text(self) -> (r: Vec<u8>)
+        ensures
+            r@ == self@,
+            r@ == cut_from(self.original(), self.kept(), 0),
+    {
+        proof {
+            use_type_invariant(&self);
+            let es = self.kept@;
+            let t = self.original@;
+            assert(t.take(0) =~= Seq::<u8>::empty());
+            lemma_applied_is_cut(t, es, 0);
+            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+        }
+        self.text
     }
 
     /// The text with `start..end` replaced by `insert`, kept as an edit;
@@ -587,11 +604,15 @@ fn plan_file(
             after: edit.replacement.clone(),
         });
     }
-    let text = String::from_utf8(splicer.text().to_vec()).ok()?;
+    let text = String::from_utf8(splicer.into_text()).ok()?;
     let first = kept.first()?;
     let file = PlannedFile {
         path: first.path.clone(),
-        after: format!("{bom}{text}"),
+        after: if bom.is_empty() {
+            text
+        } else {
+            format!("{bom}{text}")
+        },
         before: original,
     };
     Some((file, kept))
