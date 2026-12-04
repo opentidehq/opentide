@@ -100,40 +100,52 @@ fn ident_tail(lex: &mut Lexer<'_, Expr>) {
 /// (a backslash escapes any character but a line break), or `None` when it
 /// is not closed. In a search a `'` string that a word continues
 /// (`'ab'cd`) is that word, as the longest match was in the old lexer.
-fn string_len(s: &str, in_search: bool, dead: &mut [bool; 2]) -> Option<usize> {
+///
+/// `s` starts at `pos` of the source. A scan that finds no closing quote
+/// records where it stopped (`miss`, per quote: no quote from `.0` to before
+/// `.1`): the scan went past every later quote of the same kind before that
+/// offset as one a backslash escaped, and from the byte after it the scan
+/// is that one's, so it fails at the same offset. It is not repeated, so a
+/// source of unclosed quotes stays linear.
+fn string_len(
+    s: &str,
+    in_search: bool,
+    miss: &mut [(usize, usize); 2],
+    pos: usize,
+) -> Option<usize> {
     let bytes = s.as_bytes();
     let quote = *bytes.first()?;
     if quote != b'"' && quote != b'\'' {
         return None;
     }
-    // A scan that found no closing quote would find none from any later
-    // quote of the same kind either (it ends in the same state), so it is
-    // not repeated: a source of unclosed quotes stays linear.
     let kind = usize::from(quote == b'\'');
-    if dead[kind] {
+    let (from, to) = miss[kind];
+    if from <= pos && pos < to {
         return None;
     }
     let mut i = 1;
     let end = loop {
         match bytes.get(i) {
             None => {
-                dead[kind] = true;
+                miss[kind] = (pos, pos + bytes.len());
+                count_string_reads(i);
                 return None;
             }
             Some(b'\\') => match bytes.get(i + 1) {
                 Some(&c) if c != b'\n' => i += 2,
-                None => {
-                    dead[kind] = true;
+                // A backslash that ends the text, or one before a line break,
+                // ends this string where it stands.
+                _ => {
+                    miss[kind] = (pos, pos + i);
+                    count_string_reads(i + 1);
                     return None;
                 }
-                // A line break after the backslash ends this string only: a
-                // later quote may close.
-                Some(_) => return None,
             },
             Some(&c) if c == quote => break i + 1,
             Some(_) => i += 1,
         }
     };
+    count_string_reads(end);
     if quote == b'\'' && in_search {
         let next = s.get(end..)?.chars().next();
         if next.is_some_and(|c| !c.is_whitespace() && !"\"()[]|=<>!,`".contains(c)) {
@@ -428,12 +440,15 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
 /// that something follows.
 ///
 /// Returns the length (when there is a compound), how far the scan went, and
-/// whether it met a quoted part or an escape: with none, no start before the
-/// end of the scan can make a compound either, which lets the caller skip
-/// them (a run of `a=a=a=` stays linear).
-fn compound_len(s: &str) -> (Option<usize>, usize, bool) {
+/// the offset of its first quoted part or escape (the end of the scan when it
+/// met none). A scan that found no compound met at most one quoted part, and
+/// that is its last: a start between the scan's start and that offset walks
+/// the same characters to it, and no compound either, which lets the caller
+/// skip them (a run of `a=a=a=`, with or without a quoted part at its end,
+/// stays linear).
+fn compound_len(s: &str) -> (Option<usize>, usize, usize) {
     let bytes = s.as_bytes();
-    let (mut i, mut previous_quoted, mut found, mut quoted_any) = (0, false, false, false);
+    let (mut i, mut previous_quoted, mut found, mut first_quoted) = (0, false, false, None);
     while i < bytes.len() {
         #[expect(
             clippy::string_slice,
@@ -472,10 +487,12 @@ fn compound_len(s: &str) -> (Option<usize>, usize, bool) {
             found = true;
         }
         previous_quoted = quoted;
-        quoted_any |= quoted;
+        if quoted {
+            first_quoted.get_or_insert(i);
+        }
         i += len;
     }
-    (found.then_some(i), i, quoted_any)
+    (found.then_some(i), i, first_quoted.unwrap_or(i))
 }
 
 /// How a stage's tokens are lexed, from its command.
@@ -694,14 +711,31 @@ fn operator_follows(rest: &str) -> bool {
     rest.starts_with(['=', '<', '>', '!']) || rest.trim_start().starts_with(['=', '!'])
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes the compound scans read on this thread (a work count, not a wall clock).
+    static COMPOUND_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The bytes the string scans read on this thread.
+    static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `n` bytes read by a string scan, in a test build.
+fn count_string_reads(n: usize) {
+    #[cfg(test)]
+    STRING_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 struct Driver<'s> {
     source: &'s str,
     frames: Vec<Frame>,
     /// The next significant token is the raw text of a directive.
     raw: bool,
-    /// Whether an unclosed `"` or `'` was met: no later one closes.
-    dead_quotes: [bool; 2],
-    /// No compound value starts before this offset (a scan found no quote).
+    /// Where a `"` (`[0]`) or `'` (`[1]`) began a string that failed: no quote of the kind
+    /// from `.0` to before `.1` closes one (`string_len`).
+    quote_miss: [(usize, usize); 2],
+    /// No compound value starts before this offset (`compound_len`).
     no_compound_until: usize,
 }
 
@@ -750,7 +784,7 @@ impl Driver<'_> {
             (f.mode(), ctx)
         };
         match mode {
-            Paren::Expr => self.expr_token(rest, first_char),
+            Paren::Expr => self.expr_token(rest, pos, first_char),
             Paren::Search | Paren::List => self.search_token(rest, pos, first_char, ctx),
         }
     }
@@ -782,8 +816,8 @@ impl Driver<'_> {
     }
 
     /// A token inside an expression's parentheses.
-    fn expr_token(&mut self, rest: &str, first_char: usize) -> (K, usize) {
-        if let Some(len) = string_len(rest, false, &mut self.dead_quotes) {
+    fn expr_token(&mut self, rest: &str, pos: usize, first_char: usize) -> (K, usize) {
+        if let Some(len) = string_len(rest, false, &mut self.quote_miss, pos) {
             return (K::STRING_TOKEN, len);
         }
         let mut lexer = Expr::lexer(rest);
@@ -813,15 +847,17 @@ impl Driver<'_> {
             return (K::PREFIX_FIELD, len);
         }
         if ctx.after_equals && ctx.class != Class::Search && pos >= self.no_compound_until {
-            let (found, scanned, quoted) = compound_len(rest);
+            let (found, scanned, clear) = compound_len(rest);
+            #[cfg(test)]
+            COMPOUND_READS.with(|n| n.set(n.get() + scanned));
+            #[cfg(not(test))]
+            let _ = scanned;
             if let Some(len) = found {
                 return (K::STRING_TOKEN, len);
             }
-            if !quoted {
-                self.no_compound_until = pos + scanned;
-            }
+            self.no_compound_until = pos + clear;
         }
-        if let Some(len) = string_len(rest, true, &mut self.dead_quotes) {
+        if let Some(len) = string_len(rest, true, &mut self.quote_miss, pos) {
             return (K::STRING_TOKEN, len);
         }
         if ctx.class != Class::Search && !ctx.at_start {
@@ -1161,7 +1197,7 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
         source,
         frames: vec![Frame::new(true)],
         raw: false,
-        dead_quotes: [false; 2],
+        quote_miss: [(0, 0); 2],
         no_compound_until: 0,
     };
     let mut out = Vec::with_capacity(source.len() / 4 + 1);
@@ -1358,6 +1394,137 @@ mod tests {
         }
     }
 
+    /// What `string_len`'s memo rests on: where a scan found no closing quote and stopped, no
+    /// quote of its kind before that offset closes one either (a quote there is one a backslash
+    /// escaped, and the scan from it is the same scan). Every text of up to eight bytes of
+    /// quotes, backslashes, line breaks and a letter, in a search and in an expression.
+    #[test]
+    fn a_failed_string_leaves_no_later_quote_before_it() {
+        let alphabet = ['"', '\'', '\\', 'a', '\n'];
+        let mut skipped = 0;
+        for len in 1..=8_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for in_search in [false, true] {
+                    for (at, quote) in source.match_indices(['"', '\'']) {
+                        let mut miss = [(0, 0); 2];
+                        let kind = usize::from(quote == "'");
+                        string_len(source.split_at(at).1, in_search, &mut miss, at);
+                        let (from, to) = miss[kind];
+                        if (from, to) == (0, 0) {
+                            continue;
+                        }
+                        assert_eq!(from, at, "{source:?}");
+                        for (later, _) in source
+                            .match_indices(quote)
+                            .filter(|&(l, _)| at < l && l < to)
+                        {
+                            skipped += 1;
+                            assert!(
+                                string_len(
+                                    source.split_at(later).1,
+                                    in_search,
+                                    &mut [(0, 0); 2],
+                                    later
+                                )
+                                .is_none(),
+                                "{source:?}: {at}, {later}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(skipped > 1_000, "{skipped}");
+    }
+
+    /// What `compound_len`'s memo rests on: where a scan found no compound, no start between its
+    /// start and its first quoted part or escape finds one either. Every text of up to eight
+    /// bytes of quotes, backslashes, `=`, a space and a letter.
+    #[test]
+    fn no_compound_before_the_first_quoted_part_of_a_scan_that_found_none() {
+        let alphabet = ['"', '\\', '=', ' ', 'a', 'é'];
+        let mut skipped = 0;
+        for len in 1..=7_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let (found, _, clear) = compound_len(&source);
+                if found.is_some() {
+                    continue;
+                }
+                for start in source
+                    .char_indices()
+                    .map(|(i, _)| i)
+                    .filter(|&i| 0 < i && i < clear)
+                {
+                    skipped += 1;
+                    assert_eq!(
+                        compound_len(source.split_at(start).1).0,
+                        None,
+                        "{source:?} at {start}"
+                    );
+                }
+            }
+        }
+        assert!(skipped > 1_000, "{skipped}");
+    }
+
+    /// `\"` repeated, then a backslash and a line feed: the scan from the first quote stops
+    /// at the line break, and so would the scan from each `\"` after it (a backslash before a
+    /// line break did not make the scan remember where it stopped: quadratic before #2639).
+    #[test]
+    fn a_string_cut_by_a_line_break_is_read_once() {
+        for (head, quote) in [
+            ("index=main x=", '"'),
+            ("| eval x=if(a=", '"'),
+            ("index=main x=", '\''),
+        ] {
+            for pairs in [1_000_usize, 10_000, 20_000] {
+                let source = format!("{head}{quote}{}\\\n", format!("\\{quote}").repeat(pairs));
+                STRING_READS.with(|n| n.set(0));
+                let lexemes = lex(&source);
+                let reads = STRING_READS.with(std::cell::Cell::get);
+                assert!(
+                    reads <= 2 * source.len(),
+                    "{pairs}: {reads} reads, {} bytes",
+                    source.len()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
+            }
+        }
+    }
+
+    /// `a=` repeated, then a quoted part: no compound starts from the first `=`, and none
+    /// from any `=` after it before the quoted part, so the scan is not repeated (it was from
+    /// each `=`: quadratic before #2639).
+    #[test]
+    fn a_compound_scan_that_ends_in_a_quoted_part_is_read_once() {
+        for tail in ["\"b\"", "\"b\" "] {
+            for pairs in [1_000_usize, 10_000, 20_000] {
+                let source = format!("| inputlookup x={}{tail}", "a=".repeat(pairs));
+                COMPOUND_READS.with(|n| n.set(0));
+                let lexemes = lex(&source);
+                let reads = COMPOUND_READS.with(std::cell::Cell::get);
+                assert!(
+                    reads <= 2 * source.len(),
+                    "{pairs}: {reads} reads, {} bytes",
+                    source.len()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
+            }
+        }
+    }
+
     #[test]
     fn scans_read_multi_byte_text() {
         assert_eq!(callword_len("now()😀"), Some(5));
@@ -1367,9 +1534,14 @@ mod tests {
         assert_eq!(term_text_len("😀|x"), "😀".len());
         assert_eq!(
             compound_len("a=\"é\"😀\\é x"),
-            (Some("a=\"é\"😀\\é".len()), "a=\"é\"😀\\é".len(), true)
+            (Some("a=\"é\"😀\\é".len()), "a=\"é\"😀\\é".len(), 2)
         );
-        assert_eq!(compound_len("é😀 x"), (None, "é😀".len(), false));
+        assert_eq!(compound_len("é😀 x"), (None, "é😀".len(), "é😀".len()));
+        // A quoted part last: no compound, and no start before it makes one.
+        assert_eq!(
+            compound_len("é=a\"b\" x"),
+            (None, "é=a\"b\"".len(), "é=a".len())
+        );
         assert_eq!(after_first("😀é"), "é");
         assert_eq!(after_first(""), "");
         // A word cut at its quote, and at a `+` after its first character.
