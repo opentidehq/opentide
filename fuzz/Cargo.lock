@@ -3006,6 +3006,7 @@ dependencies = [
  "opentide-highlight",
  "opentide-kuery",
  "opentide-parse",
+ "opentide-spec",
  "rowan",
  "serde",
  "strsim",
