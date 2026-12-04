@@ -190,8 +190,8 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
     assert "maturin build --locked --profile dev" in native
 
 
-def test_the_website_guard_runs_the_websites_one_check_on_this_runs_docs() -> None:
-    """opentidehq/website syncs docs/ every hour and takes a tree only when its
+def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> None:
+    """opentidehq/website syncs docs/ and lists crates/ every hour, and takes a tree only when its
     `pnpm check:upstream` passes; `website` runs that command on this run's own
     tree (not the branch the website's .gitmodules names), so a tree the site
     would hold back fails the pull request. The checks are the website's
@@ -212,10 +212,12 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_docs() -> No
     assert checkouts["website"]["ref"] == "main"
     assert checkouts["website/vendor/specifications"]["repository"] == "opentidehq/specifications"
     assert checkouts["website/vendor/specifications"]["ref"] == "main"
-    # This run's tree, a git checkout of docs/: no other repository, no other ref.
+    # This run's whole tree, a git checkout: no other repository, no other ref,
+    # and not sparse. The site reads crates/*/Cargo.toml as well as docs/; a
+    # docs-only checkout let a crate change pass a guard the sync then failed.
     ours = checkouts["website/vendor/opentide"]
     assert "repository" not in ours and "ref" not in ours
-    assert ours["sparse-checkout"] == "docs"
+    assert "sparse-checkout" not in ours
     runs = [
         (str(step["run"]).strip(), step.get("working-directory"))
         for step in job["steps"]
