@@ -855,12 +855,6 @@ verus! {
 // one character class that looks past it, the field characters' "beyond
 // Latin-1", reads the second byte of a two-byte character.
 
-// rowan's lexeme, opaque: the driver reads only the span `emit` gave it.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExLexeme(Lexeme);
-
 // The kinds, as they are: the driver matches on them.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]

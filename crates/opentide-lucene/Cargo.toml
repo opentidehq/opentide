@@ -23,6 +23,8 @@ opentide-highlight.workspace = true
 opentide-parse.workspace = true
 rowan.workspace = true
 serde.workspace = true
+# The Verus proofs' shared ghost specifications: erased from a normal build.
+opentide-spec.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 

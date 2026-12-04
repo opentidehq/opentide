@@ -135,6 +135,12 @@ pub struct ExTextSize(TextSize);
 #[verifier::external_body]
 pub struct ExInput<'s>(Input<'s>);
 
+// A lexeme, opaque: the proofs read only the span `push_lexeme` gave it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExLexeme(Lexeme);
+
 /// How many lexemes `input` has. Trusted, with [`lexeme_text`]: what
 /// `Input::len` and `Input::text_at` read (docs/internal/proofs.md).
 pub uninterp spec fn lexeme_count(input: Input<'_>) -> nat;
