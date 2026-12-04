@@ -1,6 +1,7 @@
 //! The [`Parser`] a grammar drives, its [`Marker`]s and the [`Event`]s it
 //! records.
 
+use crate::fuel::Fuel;
 use crate::{Input, TokenKind, TokenSet};
 use rowan::{SyntaxKind, TextRange};
 use std::cell::Cell;
@@ -100,9 +101,9 @@ pub struct Parser<'i> {
     pos: usize,
     events: Vec<Event>,
     expected: TokenSet,
-    fuel: Cell<u32>,
-    full_fuel: u32,
-    stalled: Cell<bool>,
+    /// The fuel guard ([`Fuel`]): a look-up burns a unit, a token consumed
+    /// refills it. A `Cell`, since look-ups take `&self`.
+    fuel: Cell<Fuel>,
     stall_reported: bool,
     /// Whether [`Parser::finish`] panics after a stall: in debug builds, so
     /// tests catch the grammar bug.
@@ -134,9 +135,7 @@ impl<'i> Parser<'i> {
             pos: 0,
             events: Vec::new(),
             expected: TokenSet::EMPTY,
-            fuel: Cell::new(fuel),
-            full_fuel: fuel,
-            stalled: Cell::new(false),
+            fuel: Cell::new(Fuel::new(fuel)),
             stall_reported: false,
             panic_on_stall: cfg!(debug_assertions),
             depth: 0,
@@ -149,12 +148,9 @@ impl<'i> Parser<'i> {
     /// The kind of the `n`th significant token ahead; end of input past the
     /// last one, and once the parser has stalled.
     pub fn nth(&self, n: usize) -> SyntaxKind {
-        let fuel = self.fuel.get();
-        if fuel == 0 {
-            self.stalled.set(true);
+        if !self.look() {
             return self.input.grammar.eof;
         }
-        self.fuel.set(fuel - 1);
         self.input
             .significant(self.pos + n)
             .map_or(self.input.grammar.eof, |l| l.kind)
@@ -168,7 +164,7 @@ impl<'i> Parser<'i> {
     /// The text of the `n`th significant token ahead (`""` past the last):
     /// for contextual keywords, which a language lexes as words.
     pub fn nth_text(&self, n: usize) -> &'i str {
-        if self.stalled.get() {
+        if self.stalled() {
             return "";
         }
         self.input
@@ -195,13 +191,7 @@ impl<'i> Parser<'i> {
     pub fn nth_range(&self, n: usize) -> Option<TextRange> {
         // Look-ahead like `nth`: it burns fuel, so a loop that only reads
         // ranges stalls instead of hanging.
-        let fuel = self.fuel.get();
-        if fuel == 0 {
-            self.stalled.set(true);
-        } else {
-            self.fuel.set(fuel - 1);
-        }
-        if self.stalled.get() {
+        if !self.look() {
             return None;
         }
         self.input.significant(self.pos + n).map(|l| l.range)
@@ -248,13 +238,13 @@ impl<'i> Parser<'i> {
     /// Nothing at end of input, or once the parser has stalled.
     pub fn bump_as(&mut self, kind: SyntaxKind) {
         self.check_stall();
-        if self.stalled.get() || self.pos >= self.input.significant.len() {
+        if self.stalled() || self.pos >= self.input.significant.len() {
             return;
         }
         self.events.push(Event::Token { kind });
         self.pos += 1;
         self.expected = TokenSet::EMPTY;
-        self.fuel.set(self.full_fuel);
+        self.fuel.set(self.fuel.get().progress());
     }
 
     /// Consumes the current token if it is `kind`.
@@ -422,7 +412,15 @@ impl<'i> Parser<'i> {
 
     /// Whether the fuel guard has fired.
     pub fn stalled(&self) -> bool {
-        self.stalled.get()
+        self.fuel.get().stalled()
+    }
+
+    /// One look-up's fuel (the glue to the proved [`Fuel::look`]): `false`
+    /// once it has run out, and on every look-up after.
+    fn look(&self) -> bool {
+        let (fuel, found) = self.fuel.get().look();
+        self.fuel.set(fuel);
+        found
     }
 
     /// The events, for [`build`](crate::build).
@@ -456,7 +454,7 @@ impl<'i> Parser<'i> {
     /// The first call that may record after the fuel ran out records the
     /// stall, once, and stops every later error.
     fn check_stall(&mut self) {
-        if self.stalled.get() && !self.stall_reported {
+        if self.stalled() && !self.stall_reported {
             self.stall_reported = true;
             self.push_error(ErrorKind::Stalled, STALLED.to_owned(), false);
             self.poisoned = true;

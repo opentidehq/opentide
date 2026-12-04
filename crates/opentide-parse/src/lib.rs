@@ -55,6 +55,7 @@ pub mod ast;
 pub mod conformance;
 
 mod debug;
+mod fuel;
 mod green;
 mod input;
 mod memo;
