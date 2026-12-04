@@ -21,7 +21,9 @@ use opentide_parse::{Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
+use opentide_spec::{
+    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, white_space_at,
+};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -901,27 +903,8 @@ verus! {
 // last, and a start before that part walks the same units to it
 // (`lemma_compound_same`), so the memo skips only starts that find none.
 // White space is read from the bytes of its UTF-8 encoding
-// (`white_space_at`), which a test holds to `char::is_whitespace` for every
+// (`opentide_spec::white_space_at`), which a test holds to `char::is_whitespace` for every
 // `char`: nothing at this edge is trusted.
-
-/// Whether a white-space character starts at `i` of `b`: Unicode's
-/// `White_Space` (`char::is_whitespace`), as UTF-8 bytes. U+0009 to U+000D,
-/// U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
-/// U+205F and U+3000.
-pub open spec fn white_space_at(b: Seq<u8>, i: int) -> bool {
-    &&& 0 <= i < b.len()
-    &&& {
-        let c = b[i];
-        ||| 0x09u8 <= c <= 0x0Du8
-        ||| c == 0x20u8
-        ||| c == 0xC2u8 && i + 1 < b.len() && (b[i + 1] == 0x85u8 || b[i + 1] == 0xA0u8)
-        ||| c == 0xE1u8 && i + 2 < b.len() && b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8
-        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
-            <= 0x8Au8 || b[i + 2] == 0xA8u8 || b[i + 2] == 0xA9u8 || b[i + 2] == 0xAFu8)
-        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
-        ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
-    }
-}
 
 /// `white_space_at`, read.
 #[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]

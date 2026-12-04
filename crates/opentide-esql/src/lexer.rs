@@ -20,13 +20,17 @@ use opentide_parse::{Lexeme, push_lexeme};
 use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    CommentReading, comment_end, comment_run, comment_step, lemma_ascii_char, push_reading,
+    CommentReading, comment_end, comment_run, comment_step, lead_width, lemma_ascii_char,
+    lemma_char_end, push_reading, white_space_at,
 };
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
+use vstd::utf8::{
+    encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
+};
 
 /// The tokens of expressions (and the punctuation every mode shares).
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +125,8 @@ impl Tok {
     }
 }
 
+verus! {
+
 /// How the operands of a command are lexed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -143,6 +149,8 @@ enum Mode {
     /// After `LOOKUP`, `LEFT`, `RIGHT` or `FULL`: `JOIN` comes next.
     JoinKw,
 }
+
+} // verus!
 
 /// What a command needs of the lexer beyond its mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,13 +219,18 @@ fn mode_of(word: &str, query: bool, top: bool) -> Option<Frame> {
 }
 
 /// The length of the text at the start of `rest` made of characters `ok`
-/// takes.
+/// takes: the scan as it was before it was proved (#2639), kept as the tests'
+/// reference for `take_text`.
+#[cfg(test)]
 fn take(rest: &str, ok: impl Fn(char) -> bool) -> usize {
     rest.find(|c| !ok(c)).unwrap_or(rest.len())
 }
 
 /// An index pattern: runs of characters other than ``:"=|,[]/()`` and
-/// whitespace, where a `/` joins the next character unless that is `*`.
+/// whitespace, where a `/` joins the next character unless that is `*`. The
+/// scan as it was before it was proved (#2639), kept as the tests' reference
+/// for `source_text_at`.
+#[cfg(test)]
 fn source_text(rest: &str) -> usize {
     let plain = |c: char| !c.is_whitespace() && !":\"=|,[]/()".contains(c);
     let mut end = 0;
@@ -1047,6 +1060,7 @@ impl Skip {
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>| #[trigger] memo_ok(r, b),
+            r.last@ == 0,
     {
         let r = Skip { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), last: Ghost(0) };
         proof {
@@ -1250,6 +1264,10 @@ fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r:
             e as int,
         ),
         final(memo).reads@ == old(memo).reads@ + dq_read(*old(memo), s.spec_bytes(), start as int),
+        final(memo).last@ == match r.0 {
+            Some(e) => e as int,
+            None => start as int + 1,
+        },
         final(triple).reads@ == old(triple).reads@ + tq_read(
             *old(memo),
             *old(triple),
@@ -1346,7 +1364,7 @@ fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r:
 /// backslash before one or last in `rest` (it has nothing to escape), or the
 /// end of `rest`. Every later `"` before it is one the reading took as an
 /// escape (`\"`), and the reading from it is that one's from the next byte on,
-/// so it fails at the same offset ([`Driver::string_miss`]).
+/// so it fails at the same offset (`Scans::string_miss`).
 #[cfg(test)]
 fn string(rest: &str) -> Result<usize, usize> {
     let bytes = rest.as_bytes();
@@ -1379,7 +1397,10 @@ fn string(rest: &str) -> Result<usize, usize> {
 
 /// A quoted identifier at the start of `rest` (which begins with a backtick):
 /// one or more characters, a doubled backtick standing for one; the longest
-/// reading wins, so a backtick that could close it ends it.
+/// reading wins, so a backtick that could close it ends it. The scan as it was
+/// before it was proved (#2639), kept as the tests' reference for
+/// `quoted_identifier_at`.
+#[cfg(test)]
 fn quoted_identifier(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let (mut i, mut count, mut end) = (1, 0, None);
@@ -1410,8 +1431,12 @@ thread_local! {
     static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-struct Driver<'s> {
+/// Where the pipeline is: the mode of the operands and the frames of the
+/// parentheses around it. `follow` moves it on after every token; `token`
+/// reads only its mode.
+struct Modes<'s> {
     source: &'s str,
+    /// The end of the last token.
     pos: usize,
     frame: Frame,
     stack: Vec<Frame>,
@@ -1420,109 +1445,9 @@ struct Driver<'s> {
     seen: usize,
     /// Whether the last token that is not trivia was the word `in`.
     after_in: bool,
-    /// Whether a `/*` found no close: the plain-text reading closes at any
-    /// `*/` after it, so none follows, and a later `/*` would not close
-    /// either. Without it, `/*` repeated is read quadratically.
-    no_block_close: bool,
-    /// Where a `"` began a string that failed: no `"` from `.0` to before `.1` (the offset the
-    /// reading failed at) closes one, for every later `"` there is one the reading took as an
-    /// escape (`\"`), and the reading from it is that one's from the next byte on. Without it,
-    /// `\"` repeated after a `"` is read quadratically.
-    string_miss: Skip,
-    /// Where a `"""` began a string that failed: none from `.lo` to before `.hi` (the end of
-    /// the line it read) closes one.
-    triple_miss: Triple,
-    /// What the readings of block comments may still cost (reading steps).
-    budget: usize,
 }
 
-impl Driver<'_> {
-    /// The next token's kind and length.
-    fn token(&mut self) -> (K, usize) {
-        // `pos` is the end of the last token, whose length is a whole
-        // number of characters.
-        let rest = crate::cut(self.source, self.pos, self.source.len());
-        let spaces = take(rest, char::is_whitespace);
-        if spaces > 0 {
-            return (K::WHITESPACE, spaces);
-        }
-        if rest.starts_with("//") {
-            return (K::COMMENT, rest.find(['\r', '\n']).unwrap_or(rest.len()));
-        }
-        if rest.starts_with("/*") && !self.no_block_close {
-            // Past the budget, the first `*/`'s end, as the grammar reads it.
-            match block_comment(rest.as_bytes(), &mut self.budget).0 {
-                Some(len) => return (K::COMMENT, len),
-                None => self.no_block_close = true,
-            }
-        }
-        if rest.starts_with('"') {
-            // The scan is `string_at`, proved (#2639); a string it finds ends where it says.
-            let (end, read) = string_at(
-                self.source,
-                self.pos,
-                &mut self.string_miss,
-                &mut self.triple_miss,
-            );
-            #[cfg(test)]
-            STRING_READS.with(|n| n.set(n.get() + read));
-            #[cfg(not(test))]
-            let _ = read;
-            if let Some(end) = end {
-                return (K::STRING_LIT, end - self.pos);
-            }
-        }
-        let (text_kind, len) = match self.frame.mode {
-            Mode::StartQuery | Mode::StartCommand => (
-                K::COMMAND_WORD,
-                take(rest, |c| !c.is_whitespace() && !"[]()/|\"".contains(c)),
-            ),
-            Mode::Source => (K::SOURCE_TEXT, source_text(rest)),
-            Mode::Policy => (
-                K::POLICY_PART,
-                take(rest, |c| !" \t\r\n\\/?\"<>|,#:()".contains(c)),
-            ),
-            Mode::Unknown => (
-                K::UNKNOWN_WORD,
-                take(rest, |c| !c.is_whitespace() && !"|\"".contains(c)),
-            ),
-            Mode::Promql => (
-                K::PROMQL_WORD,
-                take(rest, |c| !c.is_whitespace() && !"|()\"".contains(c)),
-            ),
-            Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, 0),
-        };
-        if len > 0 {
-            return (text_kind, len);
-        }
-        if rest.starts_with('`')
-            && let Some(len) = quoted_identifier(rest)
-        {
-            return (K::QUOTED_IDENT, len);
-        }
-        let mut lexer = Tok::lexer(rest);
-        match lexer.next() {
-            Some(Ok(tok)) => {
-                let mut len = lexer.span().end;
-                if self.frame.mode == Mode::Names && matches!(tok, Tok::Word | Tok::Star) {
-                    len += take(crate::cut(rest, len, rest.len()), |c| {
-                        c.is_ascii_alphanumeric() || c == '_' || c == '*'
-                    });
-                }
-                let kind = if self.frame.mode == Mode::Names && tok == Tok::Star {
-                    K::WORD
-                } else {
-                    tok.kind()
-                };
-                (kind, len)
-            }
-            _ => (
-                K::ERROR_TOKEN,
-                rest.chars().next().map_or(1, char::len_utf8),
-            ),
-        }
-    }
-
+impl Modes<'_> {
     /// Updates the mode for `kind` (the text is `text`) and returns the kind
     /// the lexeme gets.
     fn follow(&mut self, kind: K, text: &str) -> K {
@@ -1645,59 +1570,49 @@ impl Driver<'_> {
 
 verus! {
 
-// The driver's loop is proved with Verus too (#2639): every position it moves
-// to is a char boundary of the source, every lexeme it pushes starts where the
-// last one ended and ends after it starts, and the last ends at the source's
-// end, so the lexemes tile the source (`lex`), whatever the scanners return:
-// a token's length is taken as `snap` takes it (at least one byte, inside the
-// source, on a char boundary), and the scanners' ends are those boundaries
-// already (`cut` checks it in a debug build; the tests run every scanner).
+// The driver is proved with Verus too (#2639). `token` is every scanner of
+// the lexer, over the source's bytes: whatever mode the pipeline is in, the
+// token it returns is at least one byte long and ends on a char boundary
+// inside the source, and `lex`'s loop moves from token to token, so the
+// lexemes tile the source. The modes (`Modes`, `follow`) pick which scanner
+// reads and are outside the proof, which claims nothing of them. One call is
+// trusted: logos's longest match of the expression tokens, each of which is
+// ASCII text (`tok_at`). White space is read from its UTF-8 bytes
+// (`opentide_spec::white_space_at`), which a test holds to
+// `char::is_whitespace` for every `char`.
 
-// The kinds, opaque: the loop only hands them from the scanners to `emit`.
+// The kinds, as they are: `token` names them.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
-#[verifier::external_body]
 pub struct ExSyntaxKind(K);
 
-// The driver, opaque: the loop reaches it through `scan` and `follow`.
+// The modes, opaque: `token` reads their mode, `follow` moves them on.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
-pub struct ExDriver<'s>(Driver<'s>);
+pub struct ExModes<'s>(Modes<'s>);
 
-/// A driver at the start of `source`. Trusted: the driver's state is outside
-/// the proof, which claims nothing of it (docs/internal/proofs.md).
+/// The modes at the start of `source`. Trusted, with `mode` and `follow`:
+/// the modes are outside the proof, which claims nothing of them
+/// (docs/internal/proofs.md).
 #[verifier::external_body]
-fn new_driver(source: &str) -> (d: Driver<'_>) {
-    Driver {
-        source,
-        pos: 0,
-        frame: START_QUERY,
-        stack: Vec::new(),
-        seen: 0,
-        after_in: false,
-        no_block_close: false,
-        string_miss: Skip::new(),
-        triple_miss: Triple::new(),
-        budget: 16 * source.len() + 200_000,
-    }
+fn new_modes(source: &str) -> (m: Modes<'_>) {
+    Modes { source, pos: 0, frame: START_QUERY, stack: Vec::new(), seen: 0, after_in: false }
 }
 
-/// The next token's kind and length from `pos`. Trusted, with `new_driver`:
-/// nothing is claimed of the length, which `snap` makes fit.
+/// The mode the next token is read in.
 #[verifier::external_body]
-fn scan(driver: &mut Driver<'_>, pos: usize) -> (r: (K, usize)) {
-    driver.pos = pos;
-    driver.token()
+fn mode(modes: &Modes<'_>) -> Mode {
+    modes.frame.mode
 }
 
-/// Moves the driver past the token `pos..end` and returns the kind the lexeme
-/// gets. Trusted, with `new_driver`.
+/// Moves the modes past the token `pos..end` and returns the kind the lexeme
+/// gets.
 #[verifier::external_body]
-fn follow(driver: &mut Driver<'_>, kind: K, pos: usize, end: usize) -> (r: K) {
-    let text = crate::cut(driver.source, pos, end);
-    driver.pos = end;
-    driver.follow(kind, text)
+fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
+    let text = crate::cut(modes.source, pos, end);
+    modes.pos = end;
+    modes.follow(kind, text)
 }
 
 /// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
@@ -1718,6 +1633,37 @@ fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
     push_lexeme(out, raw(kind), start, end);
 }
 
+/// The expression token at `pos` of `s`, logos's longest match (`Tok`): its
+/// kind, whether it is a word or a `*` (a name pattern goes on after one),
+/// whether it is a `*`, and its length. Trusted: logos is outside the proof;
+/// every token `Tok` matches is non-empty ASCII text (docs/internal/proofs.md).
+#[verifier::external_body]
+fn tok_at(s: &str, pos: usize) -> (r: Option<(K, bool, bool, usize)>)
+    ensures
+        r matches Some(t) ==> 0 < t.3 && pos + t.3 <= s.spec_bytes().len() && forall|j: int|
+            pos <= j < pos + t.3 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
+{
+    let mut lexer = Tok::lexer(s.get(pos..).unwrap_or(""));
+    match lexer.next() {
+        Some(Ok(tok)) => Some((
+            tok.kind(),
+            matches!(tok, Tok::Word | Tok::Star),
+            tok == Tok::Star,
+            lexer.span().end,
+        )),
+        _ => None,
+    }
+}
+
+/// Counts `n` bytes read by a string scan, in a test build.
+#[verifier::external_body]
+fn count_string_reads(n: usize) {
+    #[cfg(test)]
+    STRING_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 /// The length of `s` in bytes.
 #[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
 fn text_len(s: &str) -> (r: usize)
@@ -1727,42 +1673,423 @@ fn text_len(s: &str) -> (r: usize)
     s.as_bytes().len()
 }
 
-/// Where the token of `len` bytes from `pos` ends: at least one byte on, and
-/// on a char boundary inside the source, at or after `pos + len`.
-fn snap(s: &str, pos: usize, len: usize) -> (end: usize)
+/// How many bytes the UTF-8 character whose lead byte is `c` takes.
+fn lead_width_of(c: u8) -> (r: usize)
+    ensures
+        r == lead_width(c),
+{
+    if c < 0x80 {
+        1
+    } else if c < 0xE0 {
+        2
+    } else if c < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// `white_space_at`, read.
+#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
+fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
+    ensures
+        r == white_space_at(b@, i as int),
+{
+    let len = b.len();
+    if i >= len {
+        return false;
+    }
+    let c = b[i];
+    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
+        return true;
+    }
+    if c == 0xC2 {
+        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
+    }
+    if len - i <= 2 {
+        return false;
+    }
+    let (second, third) = (b[i + 1], b[i + 2]);
+    match c {
+        0xE1 => second == 0x9A && third == 0x80,
+        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8A) || third == 0xA8 || third
+            == 0xA9 || third == 0xAF)) || (second == 0x81 && third == 0x9F),
+        0xE3 => second == 0x80 && third == 0x80,
+        _ => false,
+    }
+}
+
+/// Whether `c` is one of the bytes of `set`.
+fn in_set(set: &[u8], c: u8) -> bool {
+    let mut i = 0;
+    while i < set.len()
+        decreases set.len() - i,
+    {
+        if set[i] == c {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The character that starts at char boundary `i` of `s` ends on a char
+/// boundary inside it.
+proof fn lemma_step(s: &str, i: int)
     requires
-        pos < s.spec_bytes().len(),
+        0 <= i < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i),
+    ensures
+        i + lead_width(s.spec_bytes()[i]) <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i + lead_width(s.spec_bytes()[i])),
+{
+    encode_utf8_valid_utf8(s@);
+    lemma_char_end(s.spec_bytes(), i);
+}
+
+/// Where the text from `pos` that a scan takes ends: every character but an
+/// ASCII byte of `stop` and, when `ws`, white space, each taken whole. The
+/// end is a char boundary.
+fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool) -> (end: usize)
+    requires
+        pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
-        pos < end <= s.spec_bytes().len(),
+        pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
 {
-    let n = text_len(s);
-    proof {
-        encode_utf8_valid_utf8(s@);
-        is_char_boundary_start_end_of_seq(s.spec_bytes());
-    }
-    let mut end = if len < n - pos {
-        pos + if len == 0 {
-            1
-        } else {
-            len
-        }
-    } else {
-        n
-    };
-    while end < n && !s.is_char_boundary(end)
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    while i < n
         invariant
             n == s.spec_bytes().len(),
-            pos < end <= n,
-            is_char_boundary(s.spec_bytes(), n as int),
-        decreases n - end,
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+        decreases n - i,
     {
-        end += 1;
+        let byte = b[i];
+        if (byte < 0x80 && in_set(stop, byte)) || (ws && is_white_space_at(b, i)) {
+            break;
+        }
+        proof {
+            lemma_step(s, i as int);
+        }
+        i += lead_width_of(byte);
+    }
+    i
+}
+
+/// Where the white space from `pos` ends: every white-space character, each
+/// taken whole. The end is a char boundary.
+fn take_spaces(s: &str, pos: usize) -> (end: usize)
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    while i < n && is_white_space_at(b, i)
+        invariant
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+        decreases n - i,
+    {
+        proof {
+            lemma_step(s, i as int);
+        }
+        i += lead_width_of(b[i]);
+    }
+    i
+}
+
+/// Whether the character at char boundary `i` of `b` belongs to an index
+/// pattern: not white space, and none of ``:"=|,[]/()``.
+fn plain_at(b: &[u8], i: usize) -> bool {
+    i < b.len() && !(b[i] < 0x80 && in_set(b":\"=|,[]/()", b[i])) && !is_white_space_at(b, i)
+}
+
+/// Where the index pattern from `pos` ends (`source_text`): plain characters,
+/// and a `/` that joins the plain character after it unless that is `*`.
+fn source_text_at(s: &str, pos: usize) -> (end: usize)
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    while i < n
+        invariant
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+        decreases n - i,
+    {
+        if plain_at(b, i) {
+            proof {
+                lemma_step(s, i as int);
+            }
+            i += lead_width_of(b[i]);
+        } else if b[i] == b'/' && i + 1 < n && plain_at(b, i + 1) && b[i + 1] != b'*' {
+            proof {
+                encode_utf8_valid_utf8(s@);
+                lemma_ascii_char(s.spec_bytes(), i as int);
+                lemma_step(s, i + 1);
+            }
+            i += 1 + lead_width_of(b[i + 1]);
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// The end of the quoted identifier at the backtick at `pos`
+/// (`quoted_identifier`): one or more characters, a doubled backtick
+/// standing for one; the longest reading wins, so a backtick that could
+/// close it ends it.
+fn quoted_identifier_at(s: &str, pos: usize) -> (r: Option<usize>)
+    requires
+        pos < s.spec_bytes().len(),
+        s.spec_bytes()[pos as int] == 0x60u8,
+    ensures
+        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    proof {
+        encode_utf8_valid_utf8(s@);
+        lemma_ascii_char(s.spec_bytes(), pos as int);
+    }
+    let mut i = pos + 1;
+    let mut any = false;
+    let mut end: Option<usize> = None;
+    while i < n
+        invariant
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            valid_utf8(b@),
+            pos < i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+            end matches Some(e) ==> pos < e <= n && is_char_boundary(s.spec_bytes(), e as int),
+        decreases n - i,
+    {
+        if b[i] == b'`' {
+            proof {
+                lemma_ascii_char(b@, i as int);
+            }
+            if any {
+                end = Some(i + 1);
+            }
+            if !(i + 1 < n && b[i + 1] == b'`') {
+                break;
+            }
+            proof {
+                lemma_ascii_char(b@, i + 1);
+            }
+            i += 2;
+        } else {
+            proof {
+                lemma_step(s, i as int);
+            }
+            i += lead_width_of(b[i]);
+        }
+        any = true;
     }
     end
 }
 
+/// What the scans remember between tokens: the string memos, whether a `/*`
+/// found no close (the plain-text reading closes at any `*/` after it, so
+/// none follows, and a later `/*` would not close either: without it, `/*`
+/// repeated is read quadratically), and what the readings of block comments
+/// may still cost (reading steps).
+struct Scans {
+    string_miss: Skip,
+    triple_miss: Triple,
+    no_block_close: bool,
+    budget: usize,
+}
+
+/// The scans' memos are true of the source, and the next token starts at or
+/// after the last string scan's end (`pos`).
+spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
+    &&& memo_ok(m.string_miss, b)
+    &&& triple_ok(m.triple_miss, b, m.string_miss.last@)
+    &&& m.string_miss.last@ <= pos
+}
+
+impl Scans {
+    /// The scans of a source of `len` bytes, which remember nothing yet.
+    fn new(len: usize) -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0),
+    {
+        Scans {
+            string_miss: Skip::new(),
+            triple_miss: Triple::new(),
+            no_block_close: false,
+            budget: len.saturating_mul(16).saturating_add(200_000),
+        }
+    }
+}
+
+/// The token at `pos` of `s` in `mode`: its kind and length. Every token is
+/// at least one byte long and ends on a char boundary inside the source,
+/// whatever the mode, and the scans' memos stay true.
+#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        scans_ok(*old(scans), s.spec_bytes(), pos as int),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    proof {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+    }
+    let spaces = take_spaces(s, pos);
+    if spaces > pos {
+        return (K::WHITESPACE, spaces - pos);
+    }
+    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'/' {
+        let mut i = pos + 2;
+        while i < n && b[i] != b'\r' && b[i] != b'\n'
+            invariant
+                n == s.spec_bytes().len(),
+                b@ == s.spec_bytes(),
+                pos + 2 <= i <= n,
+            decreases n - i,
+        {
+            i += 1;
+        }
+        proof {
+            if i < n {
+                lemma_ascii_char(b@, i as int);
+            }
+        }
+        return (K::COMMENT, i - pos);
+    }
+    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' && !scans.no_block_close {
+        // Past the budget, the first `*/`'s end, as the grammar reads it.
+        let rest = slice_subrange(b, pos, n);
+        match block_comment(rest, &mut scans.budget).0 {
+            Some(len) => {
+                proof {
+                    assert(b@[pos + len - 1] == rest@[len - 1]);
+                    lemma_ascii_char(b@, pos + len - 1);
+                }
+                return (K::COMMENT, len);
+            },
+            None => scans.no_block_close = true,
+        }
+    }
+    if b[pos] == b'"' {
+        // The scan is `string_at`, proved; a string it finds ends where it says.
+        let (end, read) = string_at(s, pos, &mut scans.string_miss, &mut scans.triple_miss);
+        count_string_reads(read);
+        if let Some(end) = end {
+            return (K::STRING_LIT, end - pos);
+        }
+    }
+    let (text_kind, end) = match mode {
+        Mode::StartQuery | Mode::StartCommand => (
+            K::COMMAND_WORD,
+            take_text(s, pos, b"[]()/|\"", true),
+        ),
+        Mode::Source => (K::SOURCE_TEXT, source_text_at(s, pos)),
+        Mode::Policy => (K::POLICY_PART, take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false)),
+        Mode::Unknown => (K::UNKNOWN_WORD, take_text(s, pos, b"|\"", true)),
+        Mode::Promql => (K::PROMQL_WORD, take_text(s, pos, b"|()\"", true)),
+        Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
+    };
+    if end > pos {
+        return (text_kind, end - pos);
+    }
+    if b[pos] == b'`' {
+        if let Some(end) = quoted_identifier_at(s, pos) {
+            return (K::QUOTED_IDENT, end - pos);
+        }
+    }
+    expression_token(s, pos, matches!(mode, Mode::Names))
+}
+
+/// The expression token at `pos` of `s` (`tok_at`), or a character no token
+/// takes; in a name pattern (`names`) a word or `*` goes on over letters,
+/// digits, `_` and `*`.
+fn expression_token(s: &str, pos: usize, names: bool) -> (r: (K, usize))
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    proof {
+        encode_utf8_valid_utf8(s@);
+    }
+    match tok_at(s, pos) {
+        Some((kind, word_or_star, star, len)) => {
+            proof {
+                lemma_ascii_char(b@, pos + len - 1);
+            }
+            let mut end = pos + len;
+            if names && word_or_star {
+                while end < n && (b[end] == b'_' || b[end] == b'*' || (b'0' <= b[end] && b[end]
+                    <= b'9') || (b'a' <= b[end] && b[end] <= b'z') || (b'A' <= b[end] && b[end]
+                    <= b'Z'))
+                    invariant
+                        n == s.spec_bytes().len(),
+                        b@ == s.spec_bytes(),
+                        valid_utf8(b@),
+                        pos < end <= n,
+                        is_char_boundary(b@, end as int),
+                    decreases n - end,
+                {
+                    proof {
+                        lemma_ascii_char(b@, end as int);
+                    }
+                    end += 1;
+                }
+            }
+            let kind = if names && star {
+                K::WORD
+            } else {
+                kind
+            };
+            (kind, end - pos)
+        },
+        None => {
+            proof {
+                lemma_step(s, pos as int);
+            }
+            (K::ERROR_TOKEN, lead_width_of(b[pos]))
+        },
+    }
+}
 
 /// The lexemes of `source`: they tile it, trivia included.
 pub fn lex(source: &str) -> (r: Vec<Lexeme>)
@@ -1770,7 +2097,8 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
         tiled(r@, source.spec_bytes()),
 {
     let n = text_len(source);
-    let mut driver = new_driver(source);
+    let mut modes = new_modes(source);
+    let mut scans = Scans::new(n);
     let mut out: Vec<Lexeme> = Vec::new();
     let mut pos = 0;
     let ghost mut spans: Seq<(int, int)> = Seq::empty();
@@ -1783,14 +2111,15 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
             n == source.spec_bytes().len(),
             pos <= n,
             is_char_boundary(source.spec_bytes(), pos as int),
+            scans_ok(scans, source.spec_bytes(), pos as int),
             out@.len() == spans.len(),
             forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
             tiles(spans, source.spec_bytes(), pos as int),
         decreases n - pos,
     {
-        let (kind, len) = scan(&mut driver, pos);
-        let end = snap(source, pos, len);
-        let kind = follow(&mut driver, kind, pos, end);
+        let (kind, len) = token(source, pos, mode(&modes), &mut scans);
+        let end = pos + len;
+        let kind = follow(&mut modes, kind, pos, end);
         let ghost before = out@;
         emit(&mut out, kind, pos, end);
         proof {
@@ -1829,6 +2158,76 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
+    /// for every `char`, alone and with a character after it.
+    #[test]
+    fn white_space_at_is_char_is_whitespace() {
+        let mut buf = [0_u8; 8];
+        for c in '\0'..=char::MAX {
+            let n = c.encode_utf8(&mut buf).len();
+            buf[n] = b'a';
+            assert_eq!(is_white_space_at(&buf[..n], 0), c.is_whitespace(), "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..=n], 0), c.is_whitespace(), "{c:?}");
+        }
+    }
+
+    /// The proved text scans are the scans as they were (`take`, `source_text`,
+    /// `quoted_identifier`), from every character of every text of up to six characters of
+    /// white space (ASCII and not), the scans' stop characters, a letter and `é`.
+    #[test]
+    fn the_proved_text_scans_are_the_reference() {
+        let alphabet = [
+            ' ', '\u{3000}', '\n', '/', '*', '"', '|', ':', '`', '(', '<', 'a', 'é',
+        ];
+        type Mode = (&'static [u8], bool, fn(char) -> bool);
+        let modes: [Mode; 4] = [
+            (b"[]()/|\"", true, |c| {
+                !c.is_whitespace() && !"[]()/|\"".contains(c)
+            }),
+            (b" \t\r\n\\/?\"<>|,#:()", false, |c| {
+                !" \t\r\n\\/?\"<>|,#:()".contains(c)
+            }),
+            (b"|\"", true, |c| !c.is_whitespace() && !"|\"".contains(c)),
+            (b"|()\"", true, |c| {
+                !c.is_whitespace() && !"|()\"".contains(c)
+            }),
+        ];
+        for len in 1..=6_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for (at, c) in source.char_indices() {
+                    let rest = source.split_at(at).1;
+                    assert_eq!(
+                        take_spaces(&source, at) - at,
+                        take(rest, char::is_whitespace),
+                        "{source:?} at {at}"
+                    );
+                    for (k, (stop, ws, ok)) in modes.iter().enumerate() {
+                        assert_eq!(
+                            take_text(&source, at, stop, *ws) - at,
+                            take(rest, ok),
+                            "{source:?} at {at}, mode {k}"
+                        );
+                    }
+                    assert_eq!(
+                        source_text_at(&source, at) - at,
+                        source_text(rest),
+                        "{source:?} at {at}"
+                    );
+                    if c == '`' {
+                        assert_eq!(
+                            quoted_identifier_at(&source, at).map(|e| e - at),
+                            quoted_identifier(rest),
+                            "{source:?} at {at}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// What `string_miss` rests on: where a reading failed (`Err(failed)`), no `"` before that
