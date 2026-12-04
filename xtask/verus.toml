@@ -40,7 +40,8 @@ verified = [
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
   # back, the line table and the converters (#2604); `duration`: the Elastic
   # and ISO 8601 duration arithmetic (#2607); `falco`: the list expansion
-  # (#2608).
+  # (#2608); `suggest`: the bag distance below the edit distance, and the
+  # total tie order (#2609).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
