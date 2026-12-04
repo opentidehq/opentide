@@ -5,33 +5,593 @@
 //! once, in preorder (tokens in document order), from one stack, and hands
 //! each to the caller with its depth, so the caller can run its checks on the
 //! nodes and gather its highlight from the tokens in the same pass.
+//!
+//! Proved with Verus (#2637, `.agents/skills/verus/SKILL.md`) over an
+//! abstract tree, each element's `Shape` and `path`: the elements
+//! [`walk_once`] hands out, with their depths, are exactly `preorder` of
+//! the root's shape (every element once, a node before its children, the
+//! children in order, each at its depth), given rowan's child iterator as
+//! trusted (`push_children`, docs/internal/proofs.md). A caller that keeps
+//! an [`Ancestors`] as its documentation says gets, at each element, the
+//! paths of exactly its ancestors, root first (`lemma_ancestors`).
 
 use rowan::{Language, NodeOrToken, SyntaxElement, SyntaxNode};
+#[cfg(verus_keep_ghost)]
+use rowan::{SyntaxKind, SyntaxToken};
+use vstd::prelude::*;
 
-/// Visits every element of `root`, `root` first, in preorder: a node before
-/// its children, the children in order, so the tokens come in document
-/// order. `root` can be any node of a tree, not only its root: the walk
-/// stays below it. `visit` gets each element and its depth, the number of
-/// nodes above it (`root` is at 0). A caller that needs the ancestors keeps them
-/// in an [`Ancestors`], cut to the depth at each element.
-pub fn walk_once<L: Language>(
-    root: &SyntaxNode<L>,
-    mut visit: impl FnMut(SyntaxElement<L>, usize),
-) {
-    let mut stack: Vec<(SyntaxElement<L>, usize)> = vec![(NodeOrToken::Node(root.clone()), 0)];
-    while let Some((element, depth)) = stack.pop() {
-        if let NodeOrToken::Node(node) = &element {
-            // The children go on the stack in order and are reversed in
-            // place, so the first pops first: no scratch vector to fill and
-            // drain (a second copy of every element, #2507).
-            let start = stack.len();
-            stack.extend(node.children_with_tokens().map(|c| (c, depth + 1)));
-            if let Some(pushed) = stack.get_mut(start..) {
-                pushed.reverse();
-            }
+verus! {
+
+// rowan's `Language` and its cursors, opaque: what a proof knows of an
+// element is its `shape` and `path`. Trusted: docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_trait_specification]
+pub trait ExLanguage: Sized + Copy + core::fmt::Debug + Eq + Ord + core::hash::Hash {
+    type ExternalTraitSpecificationFor: Language;
+
+    type Kind: Sized + Copy + core::fmt::Debug + Eq + Ord + core::hash::Hash;
+
+    fn kind_from_raw(raw: SyntaxKind) -> Self::Kind;
+
+    fn kind_to_raw(kind: Self::Kind) -> SyntaxKind;
+}
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(L)]
+pub struct ExSyntaxNode<L: Language>(SyntaxNode<L>);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(L)]
+pub struct ExSyntaxToken<L: Language>(SyntaxToken<L>);
+
+/// The shape of an element's subtree: whether it is a node, and its
+/// children's shapes in order (a token has none).
+#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
+pub ghost struct Shape {
+    /// Whether the element is a node.
+    pub node: bool,
+    /// The children, in order.
+    pub kids: Seq<Shape>,
+}
+
+/// The shape of `e`'s subtree in rowan's tree. Trusted, with [`path`] and
+/// `push_children` (docs/internal/proofs.md).
+pub uninterp spec fn shape<L: Language>(e: SyntaxElement<L>) -> Shape;
+
+/// Where `e` is in its tree: the child indices from the root. Two elements
+/// of a tree are at different paths.
+pub uninterp spec fn path<L: Language>(e: SyntaxElement<L>) -> Seq<nat>;
+
+/// How many levels a shape has below its top.
+pub open spec fn height(t: Shape) -> nat
+    decreases t, 0int,
+{
+    forest_height(t.kids, 0)
+}
+
+/// The tallest of `ts[i..]`, one level up.
+pub open spec fn forest_height(ts: Seq<Shape>, i: nat) -> nat
+    decreases ts, ts.len() - i,
+{
+    if i >= ts.len() {
+        0
+    } else {
+        let h = height(ts[i as int]) + 1;
+        let rest = forest_height(ts, i + 1);
+        if h >= rest {
+            h
+        } else {
+            rest
         }
-        visit(element, depth);
     }
+}
+
+/// A token has no children, and the same holds all the way down.
+pub open spec fn shape_wf(t: Shape) -> bool
+    decreases t, 0int,
+{
+    (!t.node ==> t.kids.len() == 0) && forest_wf(t.kids, 0)
+}
+
+/// Every shape of `ts[i..]` is well formed.
+pub open spec fn forest_wf(ts: Seq<Shape>, i: nat) -> bool
+    decreases ts, ts.len() - i,
+{
+    i >= ts.len() || (shape_wf(ts[i as int]) && forest_wf(ts, i + 1))
+}
+
+/// What a walk visits of an element: its path, its depth and whether it is
+/// a node.
+#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
+pub type Entry = (Seq<nat>, nat, bool);
+
+/// The elements of the subtree of shape `t` at path `p` and depth `d`, in
+/// preorder: the element, then each child's subtree in order, one level
+/// deeper.
+pub open spec fn preorder(t: Shape, p: Seq<nat>, d: nat) -> Seq<Entry>
+    decreases t, 0int,
+{
+    seq![(p, d, t.node)] + forest(t.kids, p, d + 1, 0)
+}
+
+/// The subtrees of the children `ts[i..]` of the element at path `p`, at
+/// depth `d`, in preorder.
+pub open spec fn forest(ts: Seq<Shape>, p: Seq<nat>, d: nat, i: nat) -> Seq<Entry>
+    decreases ts, ts.len() - i,
+{
+    if i >= ts.len() {
+        Seq::empty()
+    } else {
+        preorder(ts[i as int], p.push(i), d) + forest(ts, p, d, i + 1)
+    }
+}
+
+/// What rowan's elements are known to be. Trusted (docs/internal/proofs.md):
+/// an element is a node exactly when its shape says so, a token has no
+/// children, and no tree in memory has `usize::MAX` levels.
+#[verifier::external_body]
+pub proof fn axiom_rowan_shape<L: Language>(e: SyntaxElement<L>)
+    ensures
+        shape(e).node == (e is Node),
+        shape_wf(shape(e)),
+        height(shape(e)) < usize::MAX,
+{
+}
+
+/// rowan's child iterator: the children of `node`, pushed on `stack` last
+/// first at `depth`, so the first pops first. Trusted
+/// (docs/internal/proofs.md): `children_with_tokens` yields each child once,
+/// in order.
+#[verifier::external_body]
+fn push_children<L: Language>(
+    node: &SyntaxNode<L>,
+    depth: usize,
+    stack: &mut Vec<(SyntaxElement<L>, usize)>,
+)
+    ensures
+        ({
+            let kids = shape(NodeOrToken::Node(*node)).kids;
+            let n = old(stack)@.len();
+            &&& final(stack)@.len() == n + kids.len()
+            &&& final(stack)@.take(n as int) == old(stack)@
+            &&& forall|i: int|
+                0 <= i < kids.len() ==> {
+                    let c = #[trigger] final(stack)@[n + kids.len() - 1 - i];
+                    &&& c.1 == depth
+                    &&& shape(c.0) == kids[i]
+                    &&& path(c.0) == path(NodeOrToken::Node(*node)).push(i as nat)
+                }
+        }),
+{
+    // The children go on the stack in order and are reversed in place, so
+    // the first pops first: no scratch vector to fill and drain (a second
+    // copy of every element, #2507).
+    let start = stack.len();
+    stack.extend(node.children_with_tokens().map(|c| (c, depth)));
+    if let Some(pushed) = stack.get_mut(start..) {
+        pushed.reverse();
+    }
+}
+
+/// A clone of `n`: the same cursor (rowan's clone shares it). Trusted:
+/// docs/internal/proofs.md.
+#[verifier::external_body]
+fn clone_node<L: Language>(n: &SyntaxNode<L>) -> (r: SyntaxNode<L>)
+    ensures
+        r == *n,
+{
+    n.clone()
+}
+
+/// What is left to visit of a walk's stack, top first: the subtree of each
+/// element in preorder, from its depth.
+pub open spec fn pending<L: Language>(stack: Seq<(SyntaxElement<L>, usize)>) -> Seq<Entry>
+    decreases stack.len(),
+{
+    if stack.len() == 0 {
+        Seq::empty()
+    } else {
+        let (e, d) = stack.last();
+        preorder(shape(e), path(e), d as nat) + pending(stack.drop_last())
+    }
+}
+
+/// The entry of an element a walk hands out at depth `d`.
+pub open spec fn entry<L: Language>(e: SyntaxElement<L>, d: usize) -> Entry {
+    (path(e), d as nat, shape(e).node)
+}
+
+/// A child is at least one level shorter than its parent.
+proof fn lemma_kid_height(t: Shape, i: int)
+    requires
+        0 <= i < t.kids.len(),
+    ensures
+        height(t.kids[i]) + 1 <= height(t),
+{
+    lemma_forest_height(t.kids, 0, i);
+}
+
+/// The tallest of `ts[j..]` is at least each of them, one level up.
+proof fn lemma_forest_height(ts: Seq<Shape>, j: nat, i: int)
+    requires
+        j <= i < ts.len(),
+    ensures
+        height(ts[i]) + 1 <= forest_height(ts, j),
+    decreases ts.len() - j,
+{
+    if j < i {
+        lemma_forest_height(ts, j + 1, i);
+    }
+}
+
+/// Pushing a node's children last first, at one level deeper, leaves its
+/// children's subtrees to visit, in order, before the rest.
+proof fn lemma_push_children<L: Language>(
+    base: Seq<(SyntaxElement<L>, usize)>,
+    stack: Seq<(SyntaxElement<L>, usize)>,
+    kids: Seq<Shape>,
+    p: Seq<nat>,
+    d: usize,
+    j: nat,
+)
+    requires
+        j <= kids.len(),
+        stack.len() == base.len() + kids.len() - j,
+        stack.take(base.len() as int) == base,
+        forall|i: int|
+            j <= i < kids.len() ==> {
+                let c = #[trigger] stack[base.len() + kids.len() - 1 - i];
+                &&& c.1 == d
+                &&& shape(c.0) == kids[i]
+                &&& path(c.0) == p.push(i as nat)
+            },
+    ensures
+        pending(stack) == forest(kids, p, d as nat, j) + pending(base),
+    decreases kids.len() - j,
+{
+    if j == kids.len() {
+        assert(stack =~= base);
+        assert(forest(kids, p, d as nat, j) =~= Seq::<Entry>::empty());
+        assert(Seq::<Entry>::empty() + pending(base) =~= pending(base));
+    } else {
+        let shorter = stack.drop_last();
+        assert(shorter.take(base.len() as int) =~= base);
+        assert forall|i: int| j + 1 <= i < kids.len() implies {
+            let c = #[trigger] shorter[base.len() + kids.len() - 1 - i];
+            &&& c.1 == d
+            &&& shape(c.0) == kids[i]
+            &&& path(c.0) == p.push(i as nat)
+        } by {
+            assert(shorter[base.len() + kids.len() - 1 - i] == stack[base.len() + kids.len() - 1
+                - i]);
+        }
+        lemma_push_children(base, shorter, kids, p, d, j + 1);
+        let top = stack[base.len() + kids.len() - 1 - j];
+        assert(stack.last() == top);
+        assert(pending(stack) == preorder(kids[j as int], p.push(j), d as nat) + pending(shorter));
+        assert(pending(stack) =~= forest(kids, p, d as nat, j) + pending(base));
+    }
+}
+
+/// The walk's stack: each element and its depth, the next to visit last.
+#[verifier::reject_recursive_types(L)]
+pub(crate) struct Walk<L: Language> {
+    stack: Vec<(SyntaxElement<L>, usize)>,
+}
+
+impl<L: Language> Walk<L> {
+    /// What is left to visit, in order.
+    pub closed spec fn rest(&self) -> Seq<Entry> {
+        pending(self.stack@)
+    }
+
+    /// No element on the stack can push a depth past `usize::MAX`.
+    pub closed spec fn inv(&self) -> bool {
+        forall|i: int|
+            0 <= i < self.stack@.len() ==> {
+                let (e, d) = #[trigger] self.stack@[i];
+                d + height(shape(e)) < usize::MAX
+            }
+    }
+
+    /// A walk of `root`'s subtree, `root` at depth 0.
+    pub(crate) fn new(root: &SyntaxNode<L>) -> (r: Self)
+        ensures
+            r.inv(),
+            r.rest() == preorder(
+                shape(NodeOrToken::Node(*root)),
+                path(NodeOrToken::Node(*root)),
+                0,
+            ),
+    {
+        let e = NodeOrToken::Node(clone_node(root));
+        proof {
+            axiom_rowan_shape(e);
+        }
+        let r = Self { stack: vec![(e, 0)] };
+        proof {
+            assert(r.stack@.drop_last() =~= Seq::<(SyntaxElement<L>, usize)>::empty());
+            assert(r.stack@.last() == (e, 0usize));
+            let t = shape(e);
+            assert(pending(r.stack@.drop_last()) == Seq::<Entry>::empty());
+            assert(pending(r.stack@) == preorder(t, path(e), 0) + Seq::<Entry>::empty());
+            assert(pending(r.stack@) =~= preorder(t, path(e), 0));
+        }
+        r
+    }
+
+    /// The next element and its depth: the first of `Walk::rest`, which
+    /// it leaves; `None` when nothing is left.
+    pub(crate) fn next(&mut self) -> (r: Option<(SyntaxElement<L>, usize)>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            match r {
+                None => old(self).rest().len() == 0,
+                Some((e, d)) => {
+                    &&& old(self).rest().len() > 0
+                    &&& old(self).rest()[0] == entry(e, d)
+                    &&& final(self).rest() == old(self).rest().skip(1)
+                },
+            },
+    {
+        let ghost before = self.stack@;
+        match self.stack.pop() {
+            None => {
+                proof {
+                    assert(before.len() == 0);
+                }
+                None
+            },
+            Some((element, depth)) => {
+                let ghost base = self.stack@;
+                let ghost t = shape(element);
+                proof {
+                    assert(before.last() == (element, depth));
+                    assert(base =~= before.drop_last());
+                    assert(depth + height(t) < usize::MAX);
+                    axiom_rowan_shape(element);
+                }
+                if let NodeOrToken::Node(node) = &element {
+                    push_children(node, depth + 1, &mut self.stack);
+                    proof {
+                        assert(NodeOrToken::Node(*node) == element);
+                        lemma_push_children(
+                            base,
+                            self.stack@,
+                            t.kids,
+                            path(element),
+                            (depth + 1) as usize,
+                            0,
+                        );
+                        assert forall|i: int| 0 <= i < self.stack@.len() implies {
+                            let (e, d) = #[trigger] self.stack@[i];
+                            d + height(shape(e)) < usize::MAX
+                        } by {
+                            if i < base.len() {
+                                assert(self.stack@[i] == self.stack@.take(base.len() as int)[i]);
+                                assert(self.stack@[i] == before[i]);
+                            } else {
+                                let k = base.len() + t.kids.len() - 1 - i;
+                                assert(i == base.len() + t.kids.len() - 1 - k);
+                                lemma_kid_height(t, k);
+                            }
+                        }
+                    };
+                } else {
+                    proof {
+                        assert(t.kids.len() == 0);
+                        assert(self.stack@ =~= base);
+                        assert(forall|i: int| 0 <= i < base.len() ==> base[i] == before[i]);
+                    };
+                }
+                proof {
+                    assert(pending(before) == preorder(t, path(element), depth as nat) + pending(
+                        base,
+                    ));
+                    assert(forest(t.kids, path(element), depth as nat + 1, 0) + pending(base)
+                        =~= pending(before).skip(1));
+                    if t.kids.len() == 0 {
+                        assert(forest(t.kids, path(element), depth as nat + 1, 0) =~= Seq::<
+                            Entry,
+                        >::empty());
+                        assert(pending(self.stack@) =~= pending(before).skip(1));
+                    }
+                }
+                Some((element, depth))
+            },
+        }
+    }
+}
+
+/// The paths of the `d` ancestors of the element at path `p` at depth `d`,
+/// root first: the prefixes of `p` one to `d` levels shorter.
+pub open spec fn ancestors(p: Seq<nat>, d: nat) -> Seq<Seq<nat>> {
+    Seq::new(d, |i: int| p.take(p.len() - d + i))
+}
+
+/// What an [`Ancestors`] holds after a caller cut it to each entry's depth
+/// and pushed each node, from `s`: what its documentation asks.
+pub open spec fn kept(s: Seq<Seq<nat>>, entries: Seq<Entry>) -> Seq<Seq<nat>>
+    decreases entries.len(),
+{
+    if entries.len() == 0 {
+        s
+    } else {
+        let before = kept(s, entries.drop_last());
+        let (p, d, node) = entries.last();
+        let cut = before.take(d as int);
+        if node {
+            cut.push(p)
+        } else {
+            cut
+        }
+    }
+}
+
+/// Every element of the subtree has its ancestors kept when the walk
+/// reaches it: an [`Ancestors`] cut to the depth gives exactly them.
+pub open spec fn keeps_ancestors(s: Seq<Seq<nat>>, entries: Seq<Entry>) -> bool {
+    forall|k: int|
+        0 <= k < entries.len() ==> {
+            let (p, d, _) = #[trigger] entries[k];
+            let held = kept(s, entries.take(k));
+            held.len() >= d && held.take(d as int) == ancestors(p, d)
+        }
+}
+
+proof fn lemma_kept_concat(s: Seq<Seq<nat>>, a: Seq<Entry>, b: Seq<Entry>)
+    ensures
+        kept(s, a + b) == kept(kept(s, a), b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_kept_concat(s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+/// The ancestors of a child are the parent's and the parent.
+proof fn lemma_ancestors_push(p: Seq<nat>, d: nat, i: nat)
+    requires
+        d <= p.len(),
+    ensures
+        ancestors(p.push(i), d + 1) == ancestors(p, d).push(p),
+{
+    let q = p.push(i);
+    assert forall|k: int| 0 <= k < d + 1 implies #[trigger] ancestors(q, d + 1)[k] == ancestors(
+        p,
+        d,
+    ).push(p)[k] by {
+        assert(q.take(q.len() - (d + 1) + k) =~= p.take(p.len() - d + k));
+    }
+    assert(ancestors(q, d + 1) =~= ancestors(p, d).push(p));
+}
+
+/// Keeping ancestors over `a` then over `b` keeps them over `a + b`.
+proof fn lemma_keeps_concat(s: Seq<Seq<nat>>, a: Seq<Entry>, b: Seq<Entry>)
+    requires
+        keeps_ancestors(s, a),
+        keeps_ancestors(kept(s, a), b),
+    ensures
+        keeps_ancestors(s, a + b),
+{
+    let all = a + b;
+    assert forall|k: int| 0 <= k < all.len() implies {
+        let (q, e, _) = #[trigger] all[k];
+        let held = kept(s, all.take(k));
+        held.len() >= e && held.take(e as int) == ancestors(q, e)
+    } by {
+        if k < a.len() {
+            assert(all[k] == a[k]);
+            assert(all.take(k) =~= a.take(k));
+        } else {
+            let j = k - a.len();
+            assert(all[k] == b[j]);
+            assert(all.take(k) =~= a + b.take(j));
+            lemma_kept_concat(s, a, b.take(j));
+        }
+    }
+}
+
+/// The walk of a subtree keeps the ancestors of each of its elements, from
+/// a state that holds the subtree root's, and leaves those.
+proof fn lemma_keeps_preorder(t: Shape, p: Seq<nat>, d: nat, s: Seq<Seq<nat>>)
+    requires
+        shape_wf(t),
+        d <= p.len(),
+        s.len() >= d,
+        s.take(d as int) == ancestors(p, d),
+    ensures
+        keeps_ancestors(s, preorder(t, p, d)),
+        kept(s, preorder(t, p, d)).len() >= d,
+        kept(s, preorder(t, p, d)).take(d as int) == ancestors(p, d),
+    decreases t, 0int,
+{
+    let head = seq![(p, d, t.node)];
+    assert(head.drop_last() =~= Seq::<Entry>::empty());
+    assert(kept(s, head.drop_last()) == s);
+    assert(head.last() == (p, d, t.node));
+    let s1 = kept(s, head);
+    assert(s1 == if t.node {
+        s.take(d as int).push(p)
+    } else {
+        s.take(d as int)
+    });
+    assert(keeps_ancestors(s, head)) by {
+        assert(head.take(0) =~= Seq::<Entry>::empty());
+    }
+    let rest = forest(t.kids, p, d + 1, 0);
+    assert(preorder(t, p, d) == head + rest);
+    let s2 = kept(s1, rest);
+    if t.node {
+        lemma_ancestors_push(p, d, 0);
+        assert(s1.take(d as int + 1) =~= ancestors(p, d).push(p));
+        lemma_keeps_forest(t.kids, p, d + 1, 0, s1);
+        assert(s2.take(d as int + 1).take(d as int) =~= s2.take(d as int));
+        assert(ancestors(p, d).push(p).take(d as int) =~= ancestors(p, d));
+    } else {
+        assert(rest =~= Seq::<Entry>::empty());
+        assert(s2 == s1);
+        assert(s1.take(d as int) =~= s1);
+    }
+    lemma_kept_concat(s, head, rest);
+    lemma_keeps_concat(s, head, rest);
+}
+
+/// [`lemma_keeps_preorder`] for the children `ts[i..]` of the node at path
+/// `p`, at depth `d` (one below the node), from a state that holds their
+/// ancestors.
+proof fn lemma_keeps_forest(ts: Seq<Shape>, p: Seq<nat>, d: nat, i: nat, s: Seq<Seq<nat>>)
+    requires
+        forest_wf(ts, i),
+        d >= 1,
+        d - 1 <= p.len(),
+        s.len() >= d,
+        s.take(d as int) == ancestors(p, (d - 1) as nat).push(p),
+    ensures
+        keeps_ancestors(s, forest(ts, p, d, i)),
+        kept(s, forest(ts, p, d, i)).len() >= d,
+        kept(s, forest(ts, p, d, i)).take(d as int) == s.take(d as int),
+    decreases ts, ts.len() - i,
+{
+    if i >= ts.len() {
+        assert(forest(ts, p, d, i) =~= Seq::<Entry>::empty());
+    } else {
+        let q = p.push(i);
+        lemma_ancestors_push(p, (d - 1) as nat, i);
+        let first = preorder(ts[i as int], q, d);
+        lemma_keeps_preorder(ts[i as int], q, d, s);
+        let s1 = kept(s, first);
+        lemma_keeps_forest(ts, p, d, i + 1, s1);
+        let rest = forest(ts, p, d, i + 1);
+        let all = forest(ts, p, d, i);
+        assert(all == first + rest);
+        lemma_kept_concat(s, first, rest);
+        lemma_keeps_concat(s, first, rest);
+    }
+}
+
+/// A caller that keeps an [`Ancestors`] as its documentation says, over the
+/// elements a walk hands out ([`Walk::rest`] at the start), finds at each
+/// element exactly the paths of its ancestors, root first, when it cuts to
+/// the element's depth: never fewer pushed than the depth (the debug
+/// assertion of [`Ancestors::at`] never fires).
+pub proof fn lemma_ancestors(t: Shape, p: Seq<nat>)
+    requires
+        shape_wf(t),
+    ensures
+        keeps_ancestors(Seq::empty(), preorder(t, p, 0)),
+{
+    assert(Seq::<Seq<nat>>::empty().take(0) =~= ancestors(p, 0));
+    lemma_keeps_preorder(t, p, 0, Seq::empty());
 }
 
 /// The nodes above the element a [`walk_once`] visits, in a caller's own
@@ -42,6 +602,51 @@ pub fn walk_once<L: Language>(
 /// few ancestors.
 #[derive(Debug)]
 pub struct Ancestors<T>(Vec<T>);
+
+impl<T> Ancestors<T> {
+    /// The nodes it holds, root first.
+    pub closed spec fn view(&self) -> Seq<T> {
+        self.0@
+    }
+
+    /// Cuts the stack to its first `depth` nodes, when it has more.
+    fn cut(&mut self, depth: usize)
+        ensures
+            depth <= old(self)@.len() ==> final(self)@ == old(self)@.take(depth as int),
+            depth > old(self)@.len() ==> final(self)@ == old(self)@,
+    {
+        self.0.truncate(depth);
+    }
+
+    /// Enters a node: the elements below it have it as their last ancestor.
+    pub fn push(&mut self, node: T)
+        ensures
+            final(self)@ == old(self)@.push(node),
+    {
+        self.0.push(node);
+    }
+}
+
+} // verus!
+
+/// Visits every element of `root`, `root` first, in preorder: a node before
+/// its children, the children in order, so the tokens come in document
+/// order. `root` can be any node of a tree, not only its root: the walk
+/// stays below it. `visit` gets each element and its depth, the number of
+/// nodes above it (`root` is at 0). A caller that needs the ancestors keeps them
+/// in an [`Ancestors`], cut to the depth at each element.
+///
+/// The order is proved (`Walk::next`, `preorder`): each element once, a
+/// node before its children, each at its depth.
+pub fn walk_once<L: Language>(
+    root: &SyntaxNode<L>,
+    mut visit: impl FnMut(SyntaxElement<L>, usize),
+) {
+    let mut walk = Walk::new(root);
+    while let Some((element, depth)) = walk.next() {
+        visit(element, depth);
+    }
+}
 
 impl<T> Default for Ancestors<T> {
     fn default() -> Self {
@@ -60,13 +665,8 @@ impl<T> Ancestors<T> {
             "Ancestors::at({depth}) with {} pushed: push every node the walk enters",
             self.0.len()
         );
-        self.0.truncate(depth);
+        self.cut(depth);
         &self.0
-    }
-
-    /// Enters a node: the elements below it have it as their last ancestor.
-    pub fn push(&mut self, node: T) {
-        self.0.push(node);
     }
 }
 
