@@ -351,6 +351,44 @@ pub proof fn lemma_tiles_push(spans: Seq<(int, int)>, b: Seq<u8>, pos: int, end:
     }
 }
 
+/// The lexemes of a tiling are in order: each starts at or after the end of
+/// every one before it, so their starts increase strictly. A callback logos
+/// runs for a token runs at the token's start, so each scan a language's
+/// callbacks make over one `lex` starts further on than the last (error
+/// tokens included: `lex` resumes the same lexer state after them).
+pub proof fn lemma_tiles_ordered(spans: Seq<(int, int)>, b: Seq<u8>, pos: int)
+    requires
+        tiles(spans, b, pos),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < spans.len() ==> #[trigger] spans[i].1 <= #[trigger] spans[j].0,
+        forall|i: int, j: int|
+            0 <= i < j < spans.len() ==> #[trigger] spans[i].0 < #[trigger] spans[j].0,
+{
+    assert forall|i: int, j: int| 0 <= i < j < spans.len() implies #[trigger] spans[i].1
+        <= #[trigger] spans[j].0 by {
+        lemma_tiles_gap(spans, b, pos, i, j);
+    }
+}
+
+/// `lemma_tiles_ordered`, for one pair, by induction on the distance.
+proof fn lemma_tiles_gap(spans: Seq<(int, int)>, b: Seq<u8>, pos: int, i: int, j: int)
+    requires
+        tiles(spans, b, pos),
+        0 <= i < j < spans.len(),
+    ensures
+        spans[i].1 <= spans[j].0,
+    decreases j - i,
+{
+    if j > i + 1 {
+        lemma_tiles_gap(spans, b, pos, i, j - 1);
+        assert(spans[j - 1].0 < spans[j - 1].1);
+        assert(spans[j - 1].1 == spans[j].0);
+    } else {
+        assert(spans[i].1 == spans[i + 1].0);
+    }
+}
+
 /// The length of `s` in bytes.
 #[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
 fn text_len(s: &str) -> (r: usize)
