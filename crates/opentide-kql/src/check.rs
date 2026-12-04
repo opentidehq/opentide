@@ -59,7 +59,7 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     let mut error_tokens = ErrorTokens::default();
     // Each node's depth, beside it: the tables' scopes are rebuilt from it,
     // and `walk_nodes` proves the depths a `preorder`.
-    let (nodes, depths) = walk_nodes(&root, &mut |element: &SyntaxElement, _depth| {
+    let walked = walk_nodes(&root, &mut |element: &SyntaxElement, _depth| {
         #[cfg(test)]
         tests::VISITS.set(tests::VISITS.get() + 1);
         highlight_span(element, &mut spans);
@@ -67,27 +67,27 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
             error_tokens.see(token, at);
         }
     });
+    let nodes = walked.nodes();
     let mut diagnostics = Vec::new();
     if let Some(error) = parsed.errors.first() {
         diagnostics.push(syntax_error(&lines, &error_tokens, error));
     }
-    let hir = lower_nodes(&nodes, source);
-    control_commands(&nodes, &lines, &mut diagnostics);
-    operators(&nodes, &lines, catalog, &mut diagnostics);
-    let lets = let_names(&nodes);
-    functions(&nodes, &lines, catalog, &lets, &mut diagnostics);
-    scalar_operators(&nodes, &lines, catalog, &mut diagnostics);
-    let _ = tables(&nodes, &depths, &lines, catalog, &lets, &mut diagnostics);
+    let hir = lower_nodes(nodes, source);
+    control_commands(nodes, &lines, &mut diagnostics);
+    operators(nodes, &lines, catalog, &mut diagnostics);
+    let lets = let_names(nodes);
+    functions(nodes, &lines, catalog, &lets, &mut diagnostics);
+    scalar_operators(nodes, &lines, catalog, &mut diagnostics);
+    let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
     // What the later passes need of the nodes, taken now, so that the nodes
     // are freed before the column pass.
-    let pipes = pipelines(&nodes, parsed.errors.is_empty());
+    let pipes = pipelines(nodes, parsed.errors.is_empty());
     let whole = if parsed.errors.is_empty() {
         Vec::new()
     } else {
-        whole_unknown_operators(&nodes, &lines)
+        whole_unknown_operators(nodes, &lines)
     };
-    drop(nodes);
-    drop(depths);
+    drop(walked);
     let columns =
         schema::new_tree::analyze(&root, source, &lines, catalog, parsed.errors.is_empty());
     diagnostics.extend(columns.diagnostics.iter().cloned());
@@ -709,17 +709,14 @@ verus! {
 /// preorder, and the nodes kept, each with its depth beside it.
 ///
 /// Proved (#2671): the depths are a [`preorder`], the nodes' depths along
-/// the walk of `root` (`lemma_node_depths_preorder`), so [`scope_walk`] on
-/// them is `Some`.
+/// the walk of `root` (`lemma_node_depths_preorder`): [`Walked`]'s type
+/// invariant, so [`walked_scopes`] on it is `Some`.
 fn walk_nodes<L: rowan::Language, F: FnMut(&rowan::SyntaxElement<L>, usize)>(
     root: &rowan::SyntaxNode<L>,
     visit: &mut F,
-) -> (r: (Vec<rowan::SyntaxNode<L>>, Vec<usize>))
+) -> (r: Walked<rowan::SyntaxNode<L>>)
     requires
         forall|g: F, e: &rowan::SyntaxElement<L>, d: usize| call_requires(g, (e, d)),
-    ensures
-        r.0@.len() == r.1@.len(),
-        preorder(r.1@),
 {
     let mut nodes: Vec<rowan::SyntaxNode<L>> = Vec::new();
     let mut depths: Vec<usize> = Vec::new();
@@ -788,7 +785,82 @@ fn walk_nodes<L: rowan::Language, F: FnMut(&rowan::SyntaxElement<L>, usize)>(
             }
         }
     }
-    (nodes, depths)
+    Walked { nodes, depths }
+}
+
+/// The nodes of `analyze`'s walk, in preorder, each with its depth. Built
+/// by [`walk_nodes`] alone: its type invariant is that the depths are a
+/// [`preorder`], one per node.
+#[verifier::reject_recursive_types(N)]
+pub(crate) struct Walked<N> {
+    nodes: Vec<N>,
+    depths: Vec<usize>,
+}
+
+impl<N> Walked<N> {
+    /// One depth per node, and the depths a preorder.
+    #[verifier::type_invariant]
+    spec fn holds(self) -> bool {
+        self.nodes@.len() == self.depths@.len() && preorder(self.depths@)
+    }
+
+    /// The depths, one per node.
+    pub(crate) closed spec fn depths(self) -> Seq<usize> {
+        self.depths@
+    }
+
+    /// The nodes, in preorder.
+    pub(crate) fn nodes(&self) -> &[N] {
+        self.nodes.as_slice()
+    }
+}
+
+/// The tables' scopes of a walk ([`scope_walk`]), and each node's layer:
+/// `layer` of the node (a function definition's tabular parameters), or no
+/// list at all when `any` is false (no node can open one).
+///
+/// Proved (#2671): `Some` for every walk, on its depths: they are a
+/// preorder and `opens` is one per node or empty ([`Walked`]'s invariant),
+/// so [`ScopeWalk`]'s parents, functions over each node and `union`s to read
+/// hold for every tree.
+pub(crate) fn walked_scopes<N, T, F: FnMut(&N) -> Option<T>>(
+    walked: &Walked<N>,
+    any: bool,
+    layer: &mut F,
+) -> (r: (Option<ScopeWalk>, Vec<Option<T>>))
+    requires
+        forall|g: F, n: &N| call_requires(g, (n,)),
+    ensures
+        r.0 is Some,
+        r.0 matches Some(w) ==> w.depths() == walked.depths(),
+        r.1@.len() == 0 || r.1@.len() == walked.depths().len(),
+{
+    proof {
+        use_type_invariant(walked);
+    }
+    let len = walked.nodes.len();
+    let mut params: Vec<Option<T>> = Vec::new();
+    let mut opens: Vec<bool> = Vec::new();
+    if any {
+        params = Vec::with_capacity(len);
+        opens = Vec::with_capacity(len);
+        let mut i = 0;
+        while i < len
+            invariant
+                i <= len,
+                len == walked.nodes@.len(),
+                params@.len() == i,
+                opens@.len() == i,
+                forall|g: F, n: &N| call_requires(g, (n,)),
+            decreases len - i,
+        {
+            let p = layer(&walked.nodes[i]);
+            opens.push(p.is_some());
+            params.push(p);
+            i += 1;
+        }
+    }
+    (scope_walk(walked.depths.as_slice(), opens.as_slice()), params)
 }
 
 /// Depths of a preorder: the first node at the top, each next one at most
@@ -2142,8 +2214,7 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
 /// function made `n` functions with tabular parameters quadratic (#1424).
 /// Returns how many names the layers hold, the work count a test bounds.
 fn tables(
-    nodes: &[SyntaxNode],
-    depths: &[usize],
+    walked: &Walked<SyntaxNode>,
     lines: &LineIndex,
     catalog: &Catalog,
     lets: &BTreeSet<String>,
@@ -2152,34 +2223,23 @@ fn tables(
     if catalog.tables.is_empty() {
         return 0;
     }
-    let count = nodes.len().min(depths.len());
-    let (nodes, depths) = (&nodes[..count], &depths[..count]);
+    let nodes = walked.nodes();
+    let count = nodes.len();
     // Each function definition's tabular parameters, when it has some: its
     // layer. A query with no function definition allocates neither list.
-    let (params, opens): (Vec<Option<BTreeSet<String>>>, Vec<bool>) = if nodes
+    let any = nodes
         .iter()
-        .any(|node| node.kind() == K::FUNCTION_DEFINITION)
-    {
-        let params: Vec<Option<BTreeSet<String>>> = nodes
-            .iter()
-            .map(|node| {
-                if node.kind() != K::FUNCTION_DEFINITION {
-                    return None;
-                }
-                let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
-                (!names.is_empty()).then(|| names.into_iter().collect())
-            })
-            .collect();
-        let opens = params.iter().map(Option::is_some).collect();
-        (params, opens)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    // `walk_nodes` proves `analyze`'s depths a preorder (#2671), and a prefix
-    // of one is one; `opens` is empty or one per node: so this is `Some` for
-    // every tree, and `None` (no table checked) only for depths from
-    // elsewhere.
-    let Some(walk) = scope_walk(depths, &opens) else {
+        .any(|node| node.kind() == K::FUNCTION_DEFINITION);
+    let (walk, params) = walked_scopes(walked, any, &mut |node: &SyntaxNode| {
+        if node.kind() != K::FUNCTION_DEFINITION {
+            return None;
+        }
+        let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
+        (!names.is_empty()).then(|| names.into_iter().collect::<BTreeSet<String>>())
+    });
+    // `Some` for every tree (proved, `walked_scopes`): the `None` path, which
+    // checks no table, stays total.
+    let Some(walk) = walk else {
         return 0;
     };
     // Whether each `union` a leg asks about is fuzzy, by its index, read once
@@ -2247,12 +2307,6 @@ fn tables(
 mod tests {
     use super::*;
     use crate::Dialect;
-
-    /// A tree's nodes in preorder and their depths, as `analyze`'s walk
-    /// gives them.
-    fn nodes_and_depths(root: &SyntaxNode) -> (Vec<SyntaxNode>, Vec<usize>) {
-        walk_nodes(root, &mut |_: &SyntaxElement, _| {})
-    }
 
     thread_local! {
         /// The times a `union`'s options were read on this thread (#2402).
@@ -2351,17 +2405,10 @@ mod tests {
         let catalog = Catalog::for_workspace(Dialect::Sentinel, &source);
         let parsed = parse_once(&source);
         let root = SyntaxNode::new_root(parsed.green.clone());
-        let (nodes, depths) = nodes_and_depths(&root);
-        let lets = let_names(&nodes);
+        let walked = walk_nodes(&root, &mut |_: &SyntaxElement, _| {});
+        let lets = let_names(walked.nodes());
         let mut out = Vec::new();
-        let held = tables(
-            &nodes,
-            &depths,
-            &LineIndex::new(&source),
-            &catalog,
-            &lets,
-            &mut out,
-        );
+        let held = tables(&walked, &LineIndex::new(&source), &catalog, &lets, &mut out);
         assert_eq!(held, n + 2);
         // A parameter is not a table; an unknown name still is reported.
         assert!(out.iter().all(|d| !d.message.contains("'T'")), "{out:?}");
