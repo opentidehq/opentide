@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **The "did you mean" bounds and order are proved** ([#2609](https://github.com/opentidehq/opentide/issues/2609)). `suggest::bag_distance` is proved to be the characters one spelling has that the other lacks, never more than the optimal string alignment distance, so the bag cut in `Candidates::ranked` never drops a candidate the edit distance keeps; the tie order is proved total over distinct candidates, so a ranking never depends on the order the candidates came in. `max_edits` now states its bound in its contract. No behaviour changes.
