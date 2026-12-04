@@ -24,6 +24,14 @@ mod deploy;
 #[cfg(any(target_os = "wasi", test))]
 pub(crate) mod fetch;
 mod graph;
+#[cfg_attr(
+    not(any(target_os = "wasi", test)),
+    expect(
+        dead_code,
+        reason = "only the WASI build and the tests read the client by lines"
+    )
+)]
+mod line;
 mod plugin;
 mod queries;
 mod resources;
@@ -539,9 +547,7 @@ pub(crate) mod interactive {
                 // A last message without its newline is framed now: the
                 // transport would add it only once the pipe ends, after this
                 // message's answer, which it would never write.
-                if line.last() != Some(&b'\n') {
-                    line.push(b'\n');
-                }
+                super::line::terminate(&mut line);
                 let id = request_id(&line);
                 input.begin(id.as_ref());
                 seen.expect();
