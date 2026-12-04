@@ -378,16 +378,151 @@ fn with_crlf(text: &str) -> (out: String)
     out
 }
 
+/// The line ending `newline_of` gives a file `t`: `\r\n` when it has a
+/// CRLF, else `\n`.
+pub open spec fn newline_spec(t: Seq<char>) -> Seq<char> {
+    if has_crlf(t) {
+        seq!['\r', '\n']
+    } else {
+        seq!['\n']
+    }
+}
+
+/// `t` with every line break (`\r\n`, a lone `\r`, `\n`) written as `nl`,
+/// from the left.
+pub open spec fn breaks_as(t: Seq<char>, nl: Seq<char>) -> Seq<char>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        seq![]
+    } else if t[0] == '\r' && t.len() >= 2 && t[1] == '\n' {
+        nl + breaks_as(t.skip(2), nl)
+    } else if t[0] == '\r' || t[0] == '\n' {
+        nl + breaks_as(t.skip(1), nl)
+    } else {
+        seq![t[0]] + breaks_as(t.skip(1), nl)
+    }
+}
+
+/// `u` with each `\n` written as `nl`.
+pub open spec fn lf_as(u: Seq<char>, nl: Seq<char>) -> Seq<char>
+    decreases u.len(),
+{
+    if u.len() == 0 {
+        seq![]
+    } else if u[0] == '\n' {
+        nl + lf_as(u.skip(1), nl)
+    } else {
+        seq![u[0]] + lf_as(u.skip(1), nl)
+    }
+}
+
+/// A line break of `t` is one `\n` of `universal(t)`: writing each line
+/// break as `nl` is writing each `\n` of the universal reading as `nl`.
+proof fn lemma_breaks_as_universal(t: Seq<char>, nl: Seq<char>)
+    ensures
+        breaks_as(t, nl) == lf_as(universal(t), nl),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let step = if t[0] == '\r' && t.len() >= 2 && t[1] == '\n' {
+            2int
+        } else {
+            1int
+        };
+        lemma_breaks_as_universal(t.skip(step), nl);
+        let rest = universal(t.skip(step));
+        let head = if t[0] == '\r' {
+            '\n'
+        } else {
+            t[0]
+        };
+        assert(universal(t) == seq![head] + rest);
+        assert((seq![head] + rest)[0] == head);
+        assert((seq![head] + rest).skip(1) =~= rest);
+    }
+}
+
+/// `lf_as` is built from the right too.
+proof fn lemma_lf_as_push(u: Seq<char>, c: char, nl: Seq<char>)
+    ensures
+        lf_as(u.push(c), nl) == lf_as(u, nl) + (if c == '\n' {
+            nl
+        } else {
+            seq![c]
+        }),
+    decreases u.len(),
+{
+    let tail = if c == '\n' {
+        nl
+    } else {
+        seq![c]
+    };
+    if u.len() == 0 {
+        assert(seq![c].skip(1) =~= Seq::<char>::empty());
+        assert(u.push(c) =~= seq![c]);
+        assert(lf_as(Seq::<char>::empty(), nl) == Seq::<char>::empty());
+        assert(tail + Seq::<char>::empty() =~= tail);
+        assert(Seq::<char>::empty() + tail =~= tail);
+    } else {
+        lemma_lf_as_push(u.skip(1), c, nl);
+        assert(u.push(c).skip(1) =~= u.skip(1).push(c));
+        assert(u.push(c)[0] == u[0]);
+        let head = if u[0] == '\n' {
+            nl
+        } else {
+            seq![u[0]]
+        };
+        assert(head + (lf_as(u.skip(1), nl) + tail) =~= (head + lf_as(u.skip(1), nl)) + tail);
+    }
+}
+
+/// Text without a `\r`: `crlf` writes each `\n` as `\r\n`.
+proof fn lemma_crlf_without_cr(u: Seq<char>)
+    requires
+        !u.contains('\r'),
+    ensures
+        crlf(u) == lf_as(u, seq!['\r', '\n']),
+    decreases u.len(),
+{
+    if u.len() > 0 {
+        let p = u.drop_last();
+        assert(!p.contains('\r')) by {
+            if p.contains('\r') {
+                let j = choose|j: int| 0 <= j < p.len() && p[j] == '\r';
+                assert(u[j] == '\r');
+            }
+        }
+        if u.len() >= 2 {
+            assert(u[u.len() - 2] != '\r') by {
+                assert(u.contains(u[u.len() - 2]));
+            }
+        }
+        lemma_crlf_without_cr(p);
+        lemma_lf_as_push(p, u.last(), seq!['\r', '\n']);
+        assert(p.push(u.last()) =~= u);
+        assert(crlf(p).push(u.last()) =~= crlf(p) + seq![u.last()]);
+    }
+}
+
+/// `\n` written as `\n` is the text itself.
+proof fn lemma_lf_as_lf(u: Seq<char>)
+    ensures
+        lf_as(u, seq!['\n']) == u,
+    decreases u.len(),
+{
+    if u.len() > 0 {
+        lemma_lf_as_lf(u.skip(1));
+        assert(seq![u[0]] + u.skip(1) =~= u);
+    }
+}
+
 /// The line ending a file uses: `"\r\n"` when it has one CRLF, else
 /// `"\n"`.
 #[must_use]
 pub fn newline_of(text: &str) -> (r: &'static str)
     ensures
-        r@ == (if has_crlf(text@) {
-            seq!['\r', '\n']
-        } else {
-            seq!['\n']
-        }),
+        r@ == newline_spec(text@),
 {
     proof {
         reveal_strlit("\r\n");
@@ -399,20 +534,23 @@ pub fn newline_of(text: &str) -> (r: &'static str)
 /// `written`, text an editor produced from `original`, in `original`'s line
 /// ending (`newline_of`): every line break of `written` (`\r\n`, a lone
 /// `\r`, `\n`) is written as it. Read with universal newlines first, so text
-/// without a `\r` is not copied in an LF file.
+/// without a `\r` is not copied in an LF file. Proved: `breaks_as`, every
+/// other character kept.
 #[must_use]
 pub fn with_newlines_of(written: String, original: &str) -> (out: String)
     ensures
-        out@ == (if has_crlf(original@) {
-            crlf(universal(written@))
-        } else {
-            universal(written@)
-        }),
+        out@ == breaks_as(written@, newline_spec(original@)),
 {
+    let ghost t = written@;
     let text = match universal_newlines_owned(written.as_str()) {
         Some(text) => text,
         None => written,
     };
+    proof {
+        lemma_breaks_as_universal(t, newline_spec(original@));
+        lemma_crlf_without_cr(text@);
+        lemma_lf_as_lf(text@);
+    }
     if contains_crlf(original) {
         with_crlf(text.as_str())
     } else {
