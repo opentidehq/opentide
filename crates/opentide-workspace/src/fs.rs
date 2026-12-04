@@ -1108,6 +1108,32 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    proptest! {
+        /// The same on Windows, with prefixes: a `..` never pops a prefix
+        /// or a root (the model's `kept`). No `/` inside a verbatim path,
+        /// where it is part of a name that `PathBuf::push` would take for a
+        /// root (docs/internal/proofs.md).
+        #[test]
+        fn normalise_is_what_it_was_and_idempotent_on_windows(
+            prefix in prop::sample::select(vec![
+                "", "C:", "C:\\", "\\\\?\\C:\\", "\\\\server\\share\\", "\\",
+            ]),
+            segments in prop::collection::vec(
+                prop::sample::select(vec!["a", "b", "..", ".", "", "c.yaml", "\\"]),
+                0..9,
+            ),
+        ) {
+            let path = PathBuf::from(format!("{prefix}{}", segments.join("\\")));
+            let once = normalise(&path);
+            prop_assert_eq!(&once, &normalise_by_popping(&path));
+            prop_assert!(once
+                .components()
+                .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)));
+            prop_assert_eq!(normalise(&once), once);
+        }
+    }
+
     #[test]
     fn memory_fs_writes_lists_renames_and_removes() {
         let fs = MemoryFs::new();
