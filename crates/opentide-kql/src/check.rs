@@ -6,6 +6,7 @@
 
 use crate::highlight::highlight_span;
 use crate::parser::parse_once;
+use crate::syntax::SyntaxElement;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
 use crate::{
@@ -16,6 +17,12 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
+use opentide_parse::walk::Walk;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::walk::{
+    axiom_rowan_shape, entry, lemma_node_depths_preorder, node_depths, path, preorder as wpreorder,
+    shape,
+};
 use rowan::NodeOrToken;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -47,26 +54,17 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     // column pass (which follows each pipeline's structure with its scope,
     // not the tree's order) and the error path's lookups still step through
     // the tree themselves.
-    let mut nodes: Vec<SyntaxNode> = Vec::new();
     let mut spans = Vec::new();
     let at = parsed.errors.first().map(|error| error.gap.end());
     let mut error_tokens = ErrorTokens::default();
-    // Each node's depth, beside it: the tables' scopes are rebuilt from it.
-    let mut depths: Vec<usize> = Vec::new();
-    opentide_parse::walk_once(&root, |element, depth| {
+    // Each node's depth, beside it: the tables' scopes are rebuilt from it,
+    // and `walk_nodes` proves the depths a `preorder`.
+    let (nodes, depths) = walk_nodes(&root, &mut |element: &SyntaxElement, _depth| {
         #[cfg(test)]
         tests::VISITS.set(tests::VISITS.get() + 1);
-        highlight_span(&element, &mut spans);
-        match element {
-            NodeOrToken::Node(node) => {
-                nodes.push(node);
-                depths.push(depth);
-            }
-            NodeOrToken::Token(token) => {
-                if let Some(at) = at {
-                    error_tokens.see(&token, at);
-                }
-            }
+        highlight_span(element, &mut spans);
+        if let (NodeOrToken::Token(token), Some(at)) = (element, at) {
+            error_tokens.see(token, at);
         }
     });
     let mut diagnostics = Vec::new();
@@ -705,6 +703,93 @@ fn is_fuzzy_union(union: &ast::UnionOperator) -> bool {
 }
 
 verus! {
+
+/// One walk of the tree under `root` (ADR 0014 §5a), on
+/// [`opentide_parse::walk::Walk`]: each element and its depth to `visit`, in
+/// preorder, and the nodes kept, each with its depth beside it.
+///
+/// Proved (#2671): the depths are a [`preorder`], the nodes' depths along
+/// the walk of `root` (`lemma_node_depths_preorder`), so [`scope_walk`] on
+/// them is `Some`.
+fn walk_nodes<L: rowan::Language, F: FnMut(&rowan::SyntaxElement<L>, usize)>(
+    root: &rowan::SyntaxNode<L>,
+    visit: &mut F,
+) -> (r: (Vec<rowan::SyntaxNode<L>>, Vec<usize>))
+    requires
+        forall|g: F, e: &rowan::SyntaxElement<L>, d: usize| call_requires(g, (e, d)),
+    ensures
+        r.0@.len() == r.1@.len(),
+        preorder(r.1@),
+{
+    let mut nodes: Vec<rowan::SyntaxNode<L>> = Vec::new();
+    let mut depths: Vec<usize> = Vec::new();
+    let mut walk = Walk::new(root);
+    loop
+        invariant_except_break
+            walk.inv(),
+        invariant
+            walk.whole() == wpreorder(
+                shape(NodeOrToken::Node(*root)),
+                path(NodeOrToken::Node(*root)),
+                0,
+            ),
+            nodes@.len() == depths@.len(),
+            depths@.len() == node_depths(walk.visited()).len(),
+            forall|i: int|
+                0 <= i < depths@.len() ==> #[trigger] depths@[i] as nat == node_depths(
+                    walk.visited(),
+                )[i],
+            forall|g: F, e: &rowan::SyntaxElement<L>, d: usize| call_requires(g, (e, d)),
+        ensures
+            walk.visited() == walk.whole(),
+        decreases walk.whole().len() - walk.visited().len(),
+    {
+        proof {
+            walk.lemma_visited_prefix();
+        }
+        let ghost seen = walk.visited();
+        match walk.next() {
+            None => break,
+            Some((element, depth)) => {
+                let ghost nd = node_depths(seen);
+                proof {
+                    axiom_rowan_shape(element);
+                    assert(walk.visited().drop_last() =~= seen);
+                    assert(walk.visited().last() == entry(element, depth));
+                }
+                visit(&element, depth);
+                if let NodeOrToken::Node(node) = element {
+                    nodes.push(node);
+                    depths.push(depth);
+                    proof {
+                        assert(node_depths(walk.visited()) =~= nd.push(depth as nat));
+                    };
+                } else {
+                    proof {
+                        assert(node_depths(walk.visited()) =~= nd);
+                    };
+                }
+            },
+        }
+    }
+    proof {
+        let t = shape(NodeOrToken::Node(*root));
+        axiom_rowan_shape(NodeOrToken::Node(*root));
+        lemma_node_depths_preorder(t, path(NodeOrToken::Node(*root)));
+        let nd = node_depths(wpreorder(t, path(NodeOrToken::Node(*root)), 0));
+        assert forall|i: int| 0 <= i < depths@.len() implies #[trigger] depths@[i] as int <= if i
+            == 0 {
+            0
+        } else {
+            depths@[i - 1] + 1
+        } by {
+            if i > 0 {
+                assert(depths@[i - 1] as nat == nd[i - 1]);
+            }
+        }
+    }
+    (nodes, depths)
+}
 
 /// Depths of a preorder: the first node at the top, each next one at most
 /// one level below the one before it.
@@ -2090,7 +2175,10 @@ fn tables(
     } else {
         (Vec::new(), Vec::new())
     };
-    // `analyze`'s walk gives a preorder: no other order has scopes to read.
+    // `walk_nodes` proves `analyze`'s depths a preorder (#2671), and a prefix
+    // of one is one; `opens` is empty or one per node: so this is `Some` for
+    // every tree, and `None` (no table checked) only for depths from
+    // elsewhere.
     let Some(walk) = scope_walk(depths, &opens) else {
         return 0;
     };
@@ -2163,14 +2251,7 @@ mod tests {
     /// A tree's nodes in preorder and their depths, as `analyze`'s walk
     /// gives them.
     fn nodes_and_depths(root: &SyntaxNode) -> (Vec<SyntaxNode>, Vec<usize>) {
-        let (mut nodes, mut depths) = (Vec::new(), Vec::new());
-        opentide_parse::walk_once(root, |element, depth| {
-            if let NodeOrToken::Node(node) = element {
-                nodes.push(node);
-                depths.push(depth);
-            }
-        });
-        (nodes, depths)
+        walk_nodes(root, &mut |_: &SyntaxElement, _| {})
     }
 
     thread_local! {
