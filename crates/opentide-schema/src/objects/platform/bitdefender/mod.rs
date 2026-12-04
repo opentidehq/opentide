@@ -20,7 +20,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_white_space;
 
-use crate::chars::chars_of;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -671,17 +670,13 @@ pub fn normalise(text: &str) -> (r: String)
         forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
         r@.len() == 0 || !is_white_space(r@[0]),
 {
-    let chars = chars_of(text);
     let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len()
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: text.chars()
         invariant
-            0 <= i <= chars@.len(),
-            chars@ == text@,
-            out@ == normalise_spec(chars@.take(i as int)),
-        decreases chars.len() - i,
+            read == iter.history(),
+            out@ == normalise_spec(read),
     {
-        let c = chars[i];
         let m = if c == '<' {
             '\u{2039}'
         } else if c == '>' {
@@ -695,18 +690,16 @@ pub fn normalise(text: &str) -> (r: String)
         };
         proof {
             lemma_replacement(c);
-            let before = chars@.take(i as int);
-            assert(chars@.take(i as int + 1) =~= before.push(c));
-            assert(replaced(before.push(c)) =~= replaced(before).push(m));
-            lemma_trimmed_start_push(replaced(before), m);
+            assert(replaced(read.push(c)) =~= replaced(read).push(m));
+            lemma_trimmed_start_push(replaced(read), m);
+            read = read.push(c);
         }
         if !(out.is_empty() && m.is_whitespace()) {
             out.push(m);
         }
-        i += 1;
     }
     proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
+        assert(read =~= text@);
         let all = replaced(text@);
         lemma_trimmed_start(all);
         assert forall|i: int| 0 <= i < out@.len() implies !refused(#[trigger] out@[i]) by {
@@ -723,26 +716,41 @@ pub fn cut(text: &str, limit: usize) -> (r: String)
     ensures
         r@ == cut_spec(text@, limit as int),
 {
-    let chars = chars_of(text);
-    let n = if chars.len() < limit { chars.len() } else { limit };
     let mut out = String::new();
-    let mut i = 0;
-    while i < n
+    let mut n: usize = 0;
+    let mut chars = text.chars();
+    let mut done = false;
+    while n < limit && !done
         invariant
-            0 <= i <= n <= chars@.len(),
-            n == if (chars@.len() as int) < limit { chars@.len() as int } else { limit as int },
-            out@ == chars@.take(i as int),
-        decreases n - i,
+            n <= limit,
+            n <= text@.len(),
+            out@ =~= text@.take(n as int),
+            vstd::std_specs::iter::IteratorSpec::remaining(&chars) == text@.skip(n as int),
+            done ==> n == text@.len(),
+        decreases text@.len() - n + if done {
+            0int
+        } else {
+            1int
+        },
     {
-        out.push(chars[i]);
-        proof {
-            assert(chars@.take(i as int + 1) =~= chars@.take(i as int).push(chars@[i as int]));
+        match chars.next() {
+            Some(c) => {
+                proof {
+                    assert(text@.skip(n as int)[0] == text@[n as int]);
+                    assert(text@.skip(n as int).drop_first() =~= text@.skip(n as int + 1));
+                    assert(text@.take(n as int + 1) =~= text@.take(n as int).push(c));
+                }
+                out.push(c);
+                n += 1;
+            },
+            None => {
+                done = true;
+            },
         }
-        i += 1;
     }
     proof {
-        if chars@.len() <= limit {
-            assert(chars@.take(n as int) =~= chars@);
+        if done || n == text@.len() {
+            assert(text@.take(n as int) =~= text@);
         }
     }
     out

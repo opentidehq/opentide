@@ -32,7 +32,6 @@ use crate::proofs::{decimal, is_digit};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::typed::set;
 use crate::{Context, attack, typed};
-use opentide_schema::chars::chars_of;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::to_ascii_lowercase;
@@ -725,23 +724,19 @@ fn lower(text: &str) -> (out: Vec<char>)
         out@ == lowered(text@),
         out@.len() >= text@.len(),
 {
-    let chars = chars_of(text);
     let mut out: Vec<char> = Vec::new();
-    let mut i = 0;
-    while i < chars.len()
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: text.chars()
         invariant
-            0 <= i <= chars@.len(),
-            chars@ == text@,
-            out@ == lowered(chars@.take(i as int)),
-            out@.len() >= i,
-        decreases chars.len() - i,
+            read == iter.history(),
+            out@ == lowered(read),
+            out@.len() >= read.len(),
     {
-        let c = chars[i];
-        let ghost before = chars@.take(i as int);
+        let ghost before = read;
         proof {
-            assert(chars@.take(i as int + 1) =~= before.push(c));
             assert(before.push(c).drop_last() =~= before);
             assert(before.push(c).last() == c);
+            read = before.push(c);
         }
         if c.is_ascii() {
             out.push(c.to_ascii_lowercase());
@@ -767,10 +762,9 @@ fn lower(text: &str) -> (out: Vec<char>)
                 assert(more@.take(more@.len() as int) =~= more@);
             }
         }
-        i += 1;
     }
     proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
+        assert(read =~= text@);
     }
     out
 }

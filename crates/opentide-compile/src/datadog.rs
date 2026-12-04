@@ -16,12 +16,12 @@
 //! and `learningMethod: duration` is the one `new_value` learning the RFC
 //! maps.
 
-use opentide_schema::chars::chars_of;
 use opentide_schema::objects::platform::datadog::{
     DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_NEW_VALUE_LEARNING,
     DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection, DatadogMethod, DatadogQuery,
     anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem, window_seconds,
 };
+use opentide_schema::std_specs::string_with_capacity;
 use opentide_schema::vocab::technique;
 use serde::Serialize;
 use vstd::prelude::*;
@@ -524,34 +524,40 @@ pub fn escape_template(text: &str) -> (r: String)
         spaces_inserted(text@, r@),
         no_doubled_brace(r@),
 {
-    let chars = chars_of(text);
-    let mut escaped = String::new();
-    let mut i = 0;
-    while i < chars.len()
+    let mut escaped = string_with_capacity(text.len());
+    let mut previous: Option<char> = None;
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: text.chars()
         invariant
-            0 <= i <= chars@.len(),
-            chars@ == text@,
-            escaped@ == escape_spec(chars@.take(i as int)),
-        decreases chars.len() - i,
+            read == iter.history(),
+            escaped@ == escape_spec(read),
+            previous == if read.len() > 0 {
+                Some(read.last())
+            } else {
+                None::<char>
+            },
     {
-        let c = chars[i];
         proof {
-            let before = chars@.take(i as int);
-            assert(chars@.take(i as int + 1) =~= before.push(c));
-            assert(before.push(c).drop_last() =~= before);
-            assert(before.push(c).last() == c);
-            if i > 0 {
-                assert(before.push(c)[before.len() as int - 1] == chars@[i as int - 1]);
+            let next = read.push(c);
+            assert(next.drop_last() =~= read);
+            assert(next.last() == c);
+            if read.len() > 0 {
+                assert(next[read.len() - 1] == read.last());
             }
+            read = next;
         }
-        if (c == '{' || c == '}') && i > 0 && chars[i - 1] == c {
+        let doubled = match previous {
+            Some(p) => p == c,
+            None => false,
+        };
+        if (c == '{' || c == '}') && doubled {
             escaped.push(' ');
         }
         escaped.push(c);
-        i += 1;
+        previous = Some(c);
     }
     proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
+        assert(read =~= text@);
         lemma_escape(text@);
     }
     escaped

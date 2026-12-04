@@ -3,7 +3,7 @@
 //! after it.
 
 use indexmap::IndexMap;
-use opentide_schema::chars::chars_of;
+use opentide_schema::std_specs::string_with_capacity;
 use vstd::prelude::*;
 
 use crate::json::Json;
@@ -181,24 +181,19 @@ pub fn kql_string(value: &str) -> (r: String)
         kql_read(r@.skip(1)) == Some((value@, (r@.len() - 1) as nat)),
         forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
 {
-    let chars = chars_of(value);
-    let mut out = String::new();
+    let mut out = string_with_capacity(value.len().saturating_add(2));
     out.push('"');
-    let mut i = 0;
-    while i < chars.len()
+    let ghost mut read: Seq<char> = Seq::empty();
+    for c in iter: value.chars()
         invariant
-            0 <= i <= chars@.len(),
-            chars@ == value@,
-            out@ == seq!['"'] + kql_body(chars@.take(i as int)),
-        decreases chars.len() - i,
+            read == iter.history(),
+            out@ == seq!['"'] + kql_body(read),
     {
-        let c = chars[i];
         proof {
-            let before = chars@.take(i as int);
-            assert(chars@.take(i as int + 1) =~= before.push(c));
-            lemma_kql_body_push(before, c);
-            assert(seq!['"'] + (kql_body(before) + kql_escape(c)) =~= (seq!['"'] + kql_body(before))
+            lemma_kql_body_push(read, c);
+            assert(seq!['"'] + (kql_body(read) + kql_escape(c)) =~= (seq!['"'] + kql_body(read))
                 + kql_escape(c));
+            read = read.push(c);
         }
         if c == '\\' {
             out.push('\\');
@@ -218,11 +213,10 @@ pub fn kql_string(value: &str) -> (r: String)
         } else {
             out.push(c);
         }
-        i += 1;
     }
     out.push('"');
     proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
+        assert(read =~= value@);
         let body = kql_body(value@);
         assert(out@ =~= seq!['"'] + body + seq!['"']);
         lemma_kql_read_body(value@, Seq::empty());

@@ -2,10 +2,9 @@
 //! that would read back as another type (`true`, `null`, `12`, `.inf`) is
 //! quoted, so [`super::load`] reads back the same value.
 
+use crate::std_specs::string_with_capacity;
 use serde::Serialize;
 use vstd::prelude::*;
-
-use crate::chars::chars_of;
 
 /// Why a value could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -564,32 +563,25 @@ pub fn double_quoted(text: &str) -> (r: String)
         yaml_read(r@.skip(1)) == Some((points(text@), (r@.len() - 1) as nat)),
         forall|i: int| 0 <= i < r@.len() ==> printable(#[trigger] r@[i]),
 {
-    let chars = chars_of(text);
-    let mut out = String::new();
+    let mut out = string_with_capacity(text.len().saturating_add(2));
     out.push('"');
-    let mut i = 0;
-    while i < chars.len()
+    let ghost mut read: Seq<char> = Seq::empty();
+    for ch in iter: text.chars()
         invariant
-            0 <= i <= chars@.len(),
-            chars@ == text@,
-            out@ == seq!['"'] + yaml_body(chars@.take(i as int)),
-        decreases chars.len() - i,
+            read == iter.history(),
+            out@ == seq!['"'] + yaml_body(read),
     {
-        let ch = chars[i];
         proof {
-            let before = chars@.take(i as int);
-            assert(chars@.take(i as int + 1) =~= before.push(ch));
-            lemma_yaml_body_push(before, ch);
-            assert(seq!['"'] + (yaml_body(before) + yaml_escape(ch)) =~= (seq!['"'] + yaml_body(
-                before,
-            )) + yaml_escape(ch));
+            lemma_yaml_body_push(read, ch);
+            assert(seq!['"'] + (yaml_body(read) + yaml_escape(ch)) =~= (seq!['"'] + yaml_body(read))
+                + yaml_escape(ch));
+            read = read.push(ch);
         }
         push_escape(&mut out, ch);
-        i += 1;
     }
     out.push('"');
     proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
+        assert(read =~= text@);
         let body = yaml_body(text@);
         assert(out@ =~= seq!['"'] + body + seq!['"']);
         lemma_yaml_read_body(text@, Seq::empty());
