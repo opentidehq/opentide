@@ -7,7 +7,8 @@
 use opentide_compile::json::Json;
 
 use super::defender::{self, Addressed};
-use super::sentinel::{file_stem, flat_rule, render, unique_stem};
+use super::sentinel::{file_stem, flat_rule, render};
+use super::stem::claim;
 use super::{need_text, rule_yaml, unwritable_reason};
 
 /// One thing an import does.
@@ -52,6 +53,15 @@ pub struct Plan {
     pub failed: Option<String>,
 }
 
+/// A rule left out because every file name tried is taken: `unique_stem`
+/// holds fewer names than the counters it tries, so no run meets this.
+fn no_free_name(name: String) -> Item {
+    Item::Skipped {
+        name,
+        reason: "no free file name".to_owned(),
+    }
+}
+
 /// The rules of a tenant of Sentinel, each as a file or a skip. *written* holds
 /// the (lowercased) stems of the files this run already planned, which a stem
 /// must not repeat; the files of this plan are added.
@@ -87,8 +97,10 @@ pub fn sentinel(listed: &[Json], tenant: &str, written: &mut Vec<String>) -> Pla
             continue;
         }
         let stem = file_stem(&field("display_name"), tenant, &field("name"));
-        let stem = unique_stem(stem, &field("name"), written);
-        written.push(stem.to_lowercase());
+        let Some(stem) = claim(&stem, &field("name"), written) else {
+            plan.items.push(no_free_name(display_name));
+            continue;
+        };
         plan.items.push(Item::File { stem, text });
     }
     plan
@@ -215,8 +227,10 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
                 continue;
             }
         };
-        let filename = unique_stem(filename, &uuid, &written);
-        written.push(filename.to_lowercase());
+        let Some(filename) = claim(&filename, &uuid, &mut written) else {
+            plan.items.push(no_free_name(shown.to_owned()));
+            continue;
+        };
         plan.items.push(Item::File {
             stem: filename,
             text: body,
@@ -258,8 +272,10 @@ pub fn elastic_page(rules: &[Json], include_prebuilt: bool, written: &mut Vec<St
             .and_then(|metadata| metadata.get("uuid"))
             .map(Json::to_text)
             .unwrap_or_default();
-        let stem = unique_stem(elastic::filename(&name), &uuid, written);
-        written.push(stem.to_lowercase());
+        let Some(stem) = claim(&elastic::filename(&name), &uuid, written) else {
+            plan.items.push(no_free_name(name));
+            continue;
+        };
         plan.items.push(Item::File { stem, text });
     }
     plan
