@@ -730,12 +730,7 @@ fn scalar_value<'t>(
                 },
             );
         }
-        let plain_integer = is_core_integer(&text);
-        let value = resolve_plain(text);
-        if plain_integer && !matches!(value, Parsed::Int(_)) {
-            return Err(TagRefusal::OutOfRange);
-        }
-        return Ok(value);
+        return plain_value(text);
     };
     if is_non_specific(tag) {
         return Ok(Parsed::Str(text));
@@ -766,6 +761,35 @@ fn scalar_value<'t>(
     }
 }
 
+/// An untagged plain scalar's value under the core schema, as
+/// [`integer::typed`] decides it from saphyr's reading: a core integer is an
+/// `i64` or refused (never a rounded float), text that saphyr reads as an
+/// integer but the core schema does not write as one (`0x-A`) is a string,
+/// and saphyr's null, boolean or float is kept. An empty scalar is `null`.
+fn plain_value(text: Cow<'_, str>) -> Result<Parsed<'_>, TagRefusal> {
+    if text.is_empty() {
+        return Ok(Parsed::Null);
+    }
+    let core = is_core_integer(&text);
+    let read = from_scalar(Scalar::parse_from_cow(Cow::Borrowed(text.as_ref())));
+    let kind = match read {
+        Parsed::Null => integer::Read::Null,
+        Parsed::Bool(_) => integer::Read::Bool,
+        Parsed::Int(_) => integer::Read::Int,
+        Parsed::Float(_) => integer::Read::Float,
+        Parsed::Str(_) => integer::Read::Str,
+    };
+    match (integer::typed(core, kind), read) {
+        (integer::Typed::OutOfRange, _) => Err(TagRefusal::OutOfRange),
+        (integer::Typed::Read, Parsed::Null) => Ok(Parsed::Null),
+        (integer::Typed::Read, Parsed::Bool(flag)) => Ok(Parsed::Bool(flag)),
+        (integer::Typed::Read, Parsed::Int(integer)) => Ok(Parsed::Int(integer)),
+        (integer::Typed::Read, Parsed::Float(float)) => Ok(Parsed::Float(float)),
+        // `typed` keeps no string of saphyr's: a string is the text itself.
+        (integer::Typed::Text | integer::Typed::Read, _) => Ok(Parsed::Str(text)),
+    }
+}
+
 /// A plain scalar's value under the core schema: saphyr's resolution, except
 /// that an integer must be written as the core schema writes one. saphyr
 /// parses `0x`/`0o` digits with Rust's `from_str_radix`, which takes a sign
@@ -789,18 +813,174 @@ fn resolve_plain(text: Cow<'_, str>) -> Parsed<'_> {
 /// Whether `text` is an integer of the core schema (`[-+]?[0-9]+`,
 /// `0o[0-7]+`, `0x[0-9a-fA-F]+`). saphyr reads one beyond 64 bits as an
 /// approximate float, or as a string; the loader refuses it instead.
+///
+/// Proved (`integer::core_integer`): exactly the grammar of
+/// `integer::is_core_integer`, so `0x-A` and `0o+7` are strings.
 fn is_core_integer(text: &str) -> bool {
-    let all = |digits: &str, valid: fn(&u8) -> bool| {
-        !digits.is_empty() && digits.bytes().all(|b| valid(&b))
-    };
-    if let Some(digits) = text.strip_prefix("0o") {
-        return all(digits, u8::is_ascii_digit) && !digits.contains(['8', '9']);
+    integer::core_integer(text.as_bytes())
+}
+
+/// The core schema's integers, as bytes: the grammar and its proof (#2611).
+mod integer {
+    use vstd::prelude::*;
+
+    verus! {
+
+    /// A digit of `base` (8, 10 or 16; hex digits in either case).
+    pub open spec fn is_digit(base: u8, c: u8) -> bool {
+        if base == 8 {
+            0x30 <= c <= 0x37
+        } else if base == 10 {
+            0x30 <= c <= 0x39
+        } else {
+            (0x30 <= c <= 0x39) || (0x61 <= c <= 0x66) || (0x41 <= c <= 0x46)
+        }
     }
-    if let Some(digits) = text.strip_prefix("0x") {
-        return all(digits, u8::is_ascii_hexdigit);
+
+    /// One digit of `base` or more, and nothing else.
+    pub open spec fn all_digits(base: u8, b: Seq<u8>) -> bool {
+        b.len() > 0 && forall|i: int| 0 <= i < b.len() ==> #[trigger] is_digit(base, b[i])
     }
-    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
-    all(digits, u8::is_ascii_digit)
+
+    /// The core schema's integer grammar: `0o[0-7]+`, `0x[0-9a-fA-F]+`, or
+    /// `[-+]?[0-9]+` (YAML 1.2.2, 10.3.2). Text that starts `0o` or `0x` is
+    /// only ever the octal or hexadecimal form.
+    pub open spec fn is_core_integer(b: Seq<u8>) -> bool {
+        if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x6F {
+            all_digits(8, b.skip(2))
+        } else if b.len() >= 2 && b[0] == 0x30 && b[1] == 0x78 {
+            all_digits(16, b.skip(2))
+        } else if b.len() >= 1 && (b[0] == 0x2D || b[0] == 0x2B) {
+            all_digits(10, b.skip(1))
+        } else {
+            all_digits(10, b)
+        }
+    }
+
+    /// `0x-A` and `0o+7`, which Rust's `from_str_radix` reads after the
+    /// prefix, are not core integers: the loader keeps them as strings.
+    pub proof fn lemma_signed_radix_is_text()
+        ensures
+            !is_core_integer(seq![0x30u8, 0x78, 0x2D, 0x41]),
+            !is_core_integer(seq![0x30u8, 0x6F, 0x2B, 0x37]),
+    {
+        assert(!is_digit(16, 0x2D));
+        assert(seq![0x30u8, 0x78, 0x2D, 0x41].skip(2)[0] == 0x2D);
+        assert(!is_digit(8, 0x2B));
+        assert(seq![0x30u8, 0x6F, 0x2B, 0x37].skip(2)[0] == 0x2B);
+    }
+
+    /// [`is_digit`].
+    #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
+    fn digit(base: u8, c: u8) -> (r: bool)
+        ensures
+            r == is_digit(base, c),
+    {
+        if base == 8 {
+            b'0' <= c && c <= b'7'
+        } else if base == 10 {
+            b'0' <= c && c <= b'9'
+        } else {
+            (b'0' <= c && c <= b'9') || (b'a' <= c && c <= b'f') || (b'A' <= c && c <= b'F')
+        }
+    }
+
+    /// [`all_digits`] of `b` from `from`.
+    fn digits_from(base: u8, b: &[u8], from: usize) -> (r: bool)
+        requires
+            from <= b@.len(),
+        ensures
+            r == all_digits(base, b@.skip(from as int)),
+    {
+        if from >= b.len() {
+            return false;
+        }
+        let mut i = from;
+        while i < b.len()
+            invariant
+                from <= i <= b@.len(),
+                forall|k: int| from <= k < i ==> #[trigger] is_digit(base, b@[k]),
+            decreases b.len() - i,
+        {
+            if !digit(base, b[i]) {
+                assert(b@.skip(from as int)[i - from] == b@[i as int]);
+                return false;
+            }
+            i += 1;
+        }
+        assert forall|k: int| 0 <= k < b@.skip(from as int).len() implies #[trigger] is_digit(
+            base,
+            b@.skip(from as int)[k],
+        ) by {
+            assert(b@.skip(from as int)[k] == b@[from + k]);
+        }
+        true
+    }
+
+    /// How saphyr reads a plain scalar: the kind of the value it gives.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Read {
+        Null,
+        Bool,
+        Int,
+        Float,
+        Str,
+    }
+
+    /// What the loader keeps of an untagged plain scalar.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Typed {
+        /// saphyr's value.
+        Read,
+        /// The text, as a string.
+        Text,
+        /// Refused: a core integer past 64 bits.
+        OutOfRange,
+    }
+
+    /// What the loader keeps of an untagged plain scalar saphyr reads as
+    /// `read`, `core` when its text is a core integer ([`is_core_integer`]).
+    ///
+    /// Proved: an integer is only ever a core integer's; a core integer is an
+    /// integer or refused, never a float or a string; other text keeps saphyr's
+    /// null, boolean or float, and is a string otherwise.
+    pub(crate) fn typed(core: bool, read: Read) -> (r: Typed)
+        ensures
+            r == Typed::Read && read == Read::Int ==> core,
+            core ==> (r == Typed::Read && read == Read::Int) || r == Typed::OutOfRange,
+            !core ==> r != Typed::OutOfRange,
+            !core && r == Typed::Read ==> read != Read::Int && read != Read::Str,
+            !core && read != Read::Int && read != Read::Str ==> r == Typed::Read,
+    {
+        match (core, read) {
+            (true, Read::Int) => Typed::Read,
+            (true, _) => Typed::OutOfRange,
+            (false, Read::Int | Read::Str) => Typed::Text,
+            (false, Read::Null | Read::Bool | Read::Float) => Typed::Read,
+        }
+    }
+
+    /// Whether `b` is a core integer ([`is_core_integer`]).
+    pub(crate) fn core_integer(b: &[u8]) -> (r: bool)
+        ensures
+            r == is_core_integer(b@),
+    {
+        let n = b.len();
+        if n >= 2 && b[0] == b'0' && b[1] == b'o' {
+            digits_from(8, b, 2)
+        } else if n >= 2 && b[0] == b'0' && b[1] == b'x' {
+            digits_from(16, b, 2)
+        } else if n >= 1 && (b[0] == b'-' || b[0] == b'+') {
+            digits_from(10, b, 1)
+        } else {
+            proof {
+                assert(b@.skip(0) =~= b@);
+            }
+            digits_from(10, b, 0)
+        }
+    }
+
+    } // verus!
 }
 
 fn from_scalar(scalar: Scalar<'_>) -> Parsed<'_> {
