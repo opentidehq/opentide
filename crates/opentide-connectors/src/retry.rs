@@ -247,21 +247,19 @@ pub fn backoff_nanos(base: u128, retry: u32) -> (r: u128)
 /// A wait is given exactly when `may_resend` allows it and fewer than
 /// `max_retries` resends were made; it is the backoff, a `Retry-After`
 /// honoured (on 429 and 503, and on a rate limit), or a rate limit's
-/// `base`; every one but that last is at most [`MAX_BACKOFF_NANOS`].
+/// `base` honoured; every one is at most [`MAX_BACKOFF_NANOS`].
 pub fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, retried: u32) -> (w:
     Option<u128>)
     ensures
         w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
         w matches Some(d) ==> match ended {
             Ended::RateLimited { retry_after: Some(asked) } => d == honoured(asked as int),
-            Ended::RateLimited { retry_after: None } => d == base,
+            Ended::RateLimited { retry_after: None } => d == honoured(base as int),
             Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status == 503 =>
                 d == honoured(asked as int),
             _ => d == backoff_of(base as int, retried as nat),
         },
-        w matches Some(d) ==> (d <= MAX_BACKOFF_NANOS || ended == (Ended::RateLimited {
-            retry_after: None,
-        })),
+        w matches Some(d) ==> d <= MAX_BACKOFF_NANOS,
 {
     if retried >= max_retries {
         return None;
@@ -279,7 +277,7 @@ pub fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, 
         },
         Ended::RateLimited { retry_after } => match retry_after {
             Some(asked) => Some(honour(asked)),
-            None => Some(base),
+            None => Some(honour(base)),
         },
         Ended::Failed => None,
     }
@@ -370,9 +368,7 @@ impl Resends {
                     final(self).idempotent(),
                     #[trigger] final(self).resent()[i],
                 ),
-            w matches Some(d) ==> (d <= MAX_BACKOFF_NANOS || ended == (Ended::RateLimited {
-                retry_after: None,
-            })),
+            w matches Some(d) ==> d <= MAX_BACKOFF_NANOS,
     {
         proof {
             use_type_invariant(&*self);
@@ -554,7 +550,8 @@ pub enum Attempt<T> {
 
 impl RetryPolicy {
     /// A rate limit's policy: up to *max_retries* resends, each after the
-    /// answer's `Retry-After` (at most [`MAX_BACKOFF`]), else after *wait*.
+    /// answer's `Retry-After`, else after *wait*; either at most
+    /// [`MAX_BACKOFF`].
     pub const fn rate_limited(max_retries: u32, wait: Duration) -> Self {
         Self {
             max_retries,
@@ -564,8 +561,8 @@ impl RetryPolicy {
 
     /// The wait before resending a rate-limited request after *retried*
     /// resends, or `None` when they are spent: the `Retry-After` it was
-    /// answered with ([`parse_retry_after`]), else `base_delay`
-    /// ([`wait_nanos`] on [`Ended::RateLimited`]).
+    /// answered with ([`parse_retry_after`]), else `base_delay`, at most
+    /// [`MAX_BACKOFF`] ([`wait_nanos`] on [`Ended::RateLimited`]).
     pub fn rate_limit_wait(
         &self,
         retry_after: Option<&str>,
@@ -836,5 +833,22 @@ mod tests {
             Some(Duration::from_secs(60))
         );
         assert_eq!(policy.rate_limit_wait(Some("7"), 2, now()), None);
+    }
+
+    /// A rate limit with no usable `Retry-After` waits its policy's wait,
+    /// at most [`MAX_BACKOFF`] like every other wait (#2629, #2622): a
+    /// policy built with `Duration::MAX` no longer waits forever.
+    #[test]
+    fn a_rate_limits_default_wait_is_capped() {
+        let policy = RetryPolicy::rate_limited(2, Duration::MAX);
+        assert_eq!(policy.rate_limit_wait(None, 0, now()), Some(MAX_BACKOFF));
+        assert_eq!(
+            policy.rate_limit_wait(Some("soon"), 1, now()),
+            Some(MAX_BACKOFF)
+        );
+        assert_eq!(
+            RetryPolicy::rate_limited(2, Duration::from_secs(121)).rate_limit_wait(None, 0, now()),
+            Some(MAX_BACKOFF)
+        );
     }
 }
