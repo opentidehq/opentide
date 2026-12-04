@@ -37,9 +37,13 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
             '\'' => out.push('\''),
             '\\' => out.push('\\'),
             'u' => {
-                let rest: String = chars.by_ref().take_while(|c| *c != '}').collect();
-                let hex = rest.strip_prefix('{')?;
+                // `\u{` and 2 to 8 hex digits and `}`, as `check_string` takes it (#2670).
+                let (hex, after) = chars.as_str().strip_prefix('{')?.split_once('}')?;
+                if !(2..=8).contains(&hex.len()) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
                 out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                chars = after.chars();
             }
             _ => return None,
         }

@@ -140,6 +140,26 @@ fn a_unicode_escape_that_is_no_character_is_an_error() {
     }
 }
 
+/// #2670: `string_value` decoded `\u{1}`, `\u{+41}`, nine digits and an unclosed `\u{41`,
+/// which the check refuses (and Elasticsearch with it), so the regex checks warned about a
+/// value the query cannot have. The decoder fails exactly when the check reports an error.
+#[test]
+fn a_malformed_unicode_escape_has_no_value() {
+    for escape in [r"\u{1}", r"\u{+41}", r"\u{000000041}", r"\u{41"] {
+        let src = format!(r#"process where a regex "^x{escape}""#);
+        assert_eq!(
+            codes_of(&src),
+            vec![codes::EQL_PARSE_ERROR.to_string()],
+            "{src}"
+        );
+        assert_eq!(
+            crate::regex::string_value(&format!("\"x{escape}\"")),
+            None,
+            "{escape}"
+        );
+    }
+}
+
 #[test]
 fn cidr_match_on_a_non_ip_ecs_field_is_a_hint() {
     let found = with_severity(r#"network where cidrMatch(host.name, "10.0.0.0/8")"#);
