@@ -127,6 +127,23 @@ pub(crate) fn build_with_limit(
 /// of the [`Parser`](crate::Parser) that it neutralised.
 pub(crate) fn note_repair() {
     REPAIRS.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_REPAIRS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// This thread's repairs, for this crate's tests: `cargo test` runs them
+    /// as threads of one process, so [`repairs`] can move under a test that
+    /// counts its own (another test's repair lands in between).
+    static THREAD_REPAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The repairs made on this thread (tests only): exact where [`repairs`],
+/// shared by every test thread, is not.
+#[cfg(test)]
+pub(crate) fn thread_repairs() -> usize {
+    THREAD_REPAIRS.with(std::cell::Cell::get)
 }
 
 /// How many repairs [`build`] and the [`Parser`](crate::Parser) made.
@@ -1150,21 +1167,20 @@ mod tests {
         let input = input("ab");
         let token = || Event::Token { kind: WORD };
         let events = vec![start(ROOT), token(), token(), Event::Finish];
-        let before = repairs();
+        let before = thread_repairs();
         let parse = build(&input, events.clone());
         assert_eq!(parse.green.to_string(), "ab");
         assert!(!repaired(&input, events).1);
-        // Other tests' repairs may land in between, never fewer.
-        assert!(repairs() >= before);
+        assert_eq!(thread_repairs(), before);
     }
 
     #[test]
     fn build_counts_its_repairs() {
         let input = input("a");
-        let before = repairs();
+        let before = thread_repairs();
         let parse = build(&input, vec![Event::Token { kind: WORD }]);
         assert_eq!(parse.green.to_string(), "a");
-        assert!(repairs() > before);
+        assert_eq!(thread_repairs(), before + 1);
     }
 
     #[test]
