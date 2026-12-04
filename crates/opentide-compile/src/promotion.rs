@@ -277,6 +277,55 @@ pub open spec fn value_start(s: Seq<u8>, start: int) -> int {
     }
 }
 
+/// Whether the node written from `start` is an anchor or an alias: past
+/// its tag and the blanks after it (`!!str &a STAGING`), a `&` or a `*`.
+pub open spec fn anchored_at(s: Seq<u8>, start: int) -> bool {
+    let at = value_start(s, start);
+    0 <= at < s.len() && (s[at] == 0x26 || s[at] == 0x2a)
+}
+
+/// Where the value written from `start` starts (`value_start`): past a tag
+/// and the blanks after it.
+fn value_start_at(s: &[u8], start: usize) -> (r: usize)
+    ensures
+        r == value_start(s@, start as int),
+        start <= r,
+{
+    if start < s.len() && s[start] == b'!' {
+        let mut i = start;
+        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n')
+            invariant
+                start <= i <= s@.len(),
+                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
+            decreases s@.len() - i,
+        {
+            i += 1;
+        }
+        let mut j = i;
+        while j < s.len() && (s[j] == b' ' || s[j] == b'\t')
+            invariant
+                i <= j <= s@.len(),
+                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
+            decreases s@.len() - j,
+        {
+            j += 1;
+        }
+        j
+    } else {
+        start
+    }
+}
+
+/// Whether the node written from `start` is an anchor or an alias
+/// (`anchored_at`): a `&` or a `*` once a tag is passed (#2620).
+pub fn anchored(s: &[u8], start: usize) -> (r: bool)
+    ensures
+        r == anchored_at(s@, start as int),
+{
+    let at = value_start_at(s, start);
+    at < s.len() && (s[at] == b'&' || s[at] == b'*')
+}
+
 /// Where the scalar written from `start` ends (`scalar_end`): past its tag,
 /// a double-quoted one after its closing `"`, a single-quoted one after its
 /// closing `'`, either `end` when it never closes; a plain one at `plain`
@@ -344,29 +393,7 @@ pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> (r: us
         r == scalar_end_spec(s@, start as int, end as int, plain as int),
         (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
 {
-    let mut at = start;
-    if start < s.len() && s[start] == b'!' {
-        let mut i = start;
-        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n')
-            invariant
-                start <= i <= s@.len(),
-                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
-            decreases s@.len() - i,
-        {
-            i += 1;
-        }
-        let mut j = i;
-        while j < s.len() && (s[j] == b' ' || s[j] == b'\t')
-            invariant
-                i <= j <= s@.len(),
-                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
-            decreases s@.len() - j,
-        {
-            j += 1;
-        }
-        at = j;
-    }
-    assert(at == value_start(s@, start as int));
+    let at = value_start_at(s, start);
     if at < s.len() && s[at] == b'"' {
         proof {
             lemma_double_close(s@, at + 1);
@@ -933,19 +960,17 @@ fn platform_status_spans<'d>(
             continue;
         }
         // An alias is its anchor's node, and an anchored scalar
-        // starts at its `&name`: rewriting either changes another
-        // value or breaks the alias.
-        let first = source
-            .get(offsets.byte(value.start().index())..)
-            .and_then(|rest| rest.chars().next());
+        // starts at its `&name`, after its tag if it has one
+        // (`!!str &s STAGING`, `anchored`, proved): rewriting either
+        // changes another value or breaks the alias.
+        let start = offsets.byte(value.start().index());
         let repeated = seen.iter().any(|taken| taken.is_same(value));
         seen.push(value);
-        if repeated || matches!(first, Some('&' | '*')) {
+        if repeated || anchored(source.as_bytes(), start) {
             return Err(Error::Refused(format!(
                 "configurations.{name}.status is an anchor or an alias"
             )));
         }
-        let start = offsets.byte(value.start().index());
         let end = scalar_end(source, start, offsets.byte(value.end().index()));
         spans.push((start, end, name.clone(), string_key));
     }
@@ -1168,6 +1193,34 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    /// #2620: an anchor after a tag (`!!str &s STAGING`) is an anchor too:
+    /// the rewrite would drop it (and break an alias to it), so it is
+    /// refused, as an anchor before the tag is.
+    #[test]
+    fn a_tagged_anchor_is_refused() {
+        let refused = Err(Error::Refused(
+            "configurations.splunk.status is an anchor or an alias".into(),
+        ));
+        for status in [
+            "!!str &s STAGING",
+            "!!str  &s 'STAGING'",
+            "&s !!str STAGING",
+        ] {
+            let alone = format!("name: R\nconfigurations:\n  splunk:\n    status: {status}\n");
+            assert_eq!(
+                promote(&alone, &["STAGING"], "PRODUCTION"),
+                refused,
+                "{status}"
+            );
+            let aliased = format!("{alone}other: *s\n");
+            assert_eq!(
+                promote(&aliased, &["STAGING"], "PRODUCTION"),
+                refused,
+                "{status}"
+            );
+        }
     }
 
     #[test]
