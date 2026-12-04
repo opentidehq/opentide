@@ -404,6 +404,9 @@ impl Resends {
 
 } // verus!
 
+// The kernel's nanoseconds are the constant it names.
+const _: () = assert!(MAX_BACKOFF.as_nanos() == MAX_BACKOFF_NANOS);
+
 impl std::fmt::Debug for Resends {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Resends")
