@@ -3,13 +3,14 @@
 //! models arrive (UC-1.4, #810).
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
+use serde::ser::{self, Serialize, SerializeMap, SerializeSeq, Serializer};
 
-use crate::from_node::{Context, FromNode};
+use crate::from_node::{Context, FromNode, Visits};
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 /// Any YAML value, unchecked. Two values are equal when their trees are,
@@ -52,10 +53,24 @@ impl JsonSchema for Any {
 }
 
 /// One node as serde data: the same shape the document has.
-struct AsData<'a>(Node<'a>);
+///
+/// The walk enters each node through the shared [`Visits`], with the tree's
+/// [`Node::expansion_bound`] as its budget (#2625): at least every node it
+/// meets, so nothing a loader made is refused; past it, the serializer gets
+/// an error and the walk enters nothing more.
+struct AsData<'a, 'v>(Node<'a>, &'v Cell<Visits>);
 
-impl Serialize for AsData<'_> {
+impl Serialize for AsData<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut visits = self.1.get();
+        let entered = visits.enter();
+        self.1.set(visits);
+        if !entered {
+            return Err(ser::Error::custom(format_args!(
+                "the value expands to more than {} nodes",
+                visits.limit_count()
+            )));
+        }
         match self.0.value() {
             Value::Null => serializer.serialize_unit(),
             Value::Bool(flag) => serializer.serialize_bool(flag),
@@ -67,14 +82,14 @@ impl Serialize for AsData<'_> {
             Value::Seq(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {
-                    seq.serialize_element(&AsData(item))?;
+                    seq.serialize_element(&AsData(item, self.1))?;
                 }
                 seq.end()
             }
             Value::Map(entries) => {
                 let mut map = serializer.serialize_map(Some(entries.len()))?;
                 for entry in entries.iter() {
-                    map.serialize_entry(&AsData(entry.key), &AsData(entry.value))?;
+                    map.serialize_entry(&AsData(entry.key, self.1), &AsData(entry.value, self.1))?;
                 }
                 map.end()
             }
@@ -82,9 +97,19 @@ impl Serialize for AsData<'_> {
     }
 }
 
+/// `node` as serde data, entering at most `visits`' limit of nodes.
+fn serialize_within<S: Serializer>(
+    node: Node<'_>,
+    visits: &Cell<Visits>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    AsData(node, visits).serialize(serializer)
+}
+
 impl Serialize for Any {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AsData(self.0.node()).serialize(serializer)
+        let node = self.0.node();
+        serialize_within(node, &Cell::new(Visits::for_node(node)), serializer)
     }
 }
 
@@ -181,6 +206,31 @@ mod tests {
         let mut builder = Builder::new();
         builder.scalar(scalar);
         builder.finish().unwrap()
+    }
+
+    #[test]
+    fn a_walk_past_its_budget_stops_at_the_budget() {
+        let bomb = load(
+            "a: &a [x, x, x, x, x, x, x, x, x, x]\n\
+             b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
+             c: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n",
+        )
+        .unwrap();
+        let c = bomb.root_node().unwrap().get("c").unwrap();
+        let visits = Cell::new(Visits::new(50));
+        let mut out = Vec::new();
+        let refused =
+            serialize_within(c, &visits, &mut serde_json::Serializer::new(&mut out)).unwrap_err();
+        assert_eq!(visits.get().entered_count(), 50);
+        assert!(
+            refused
+                .to_string()
+                .contains("expands to more than 50 nodes"),
+            "{refused}"
+        );
+        // Within the tree's own bound, the whole tree is written.
+        let whole = serde_json::to_value(Any(c.to_ref())).unwrap();
+        assert_eq!(whole.to_string().matches('x').count(), 1000);
     }
 
     #[test]

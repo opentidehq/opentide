@@ -3157,6 +3157,7 @@ dependencies = [
  "opentide-kql",
  "opentide-kuery",
  "opentide-lucene",
+ "opentide-parse",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -3355,6 +3356,7 @@ dependencies = [
  "compact_str",
  "indexmap",
  "memchr",
+ "opentide-spec",
  "pulldown-cmark",
  "regex",
  "saphyr",
@@ -3367,6 +3369,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "uuid",
+ "vstd",
 ]
 
 [[package]]
@@ -3504,6 +3507,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3652,6 +3656,7 @@ dependencies = [
  "titlecase",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]

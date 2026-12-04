@@ -14,7 +14,16 @@
 //! `metadata.schema`, so the object still fails
 //! (`tests/oracle/objects_cases.toml`, `unknown-revision`).
 
+#![cfg_attr(
+    verus_keep_ghost,
+    expect(
+        missing_docs,
+        reason = "Verus adds an undocumented accessor for each enum variant's field"
+    )
+)]
+
 use serde::Serialize;
+use vstd::prelude::*;
 
 use super::{Kind, Revision, SchemaId, lookup, newest};
 use crate::error::{ErrorKind, ExpectedType, ValueRule, codes};
@@ -24,9 +33,36 @@ use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
 use crate::tree::{Node, Value};
 use crate::{PathSegment, SchemaError};
 
+verus! {
+
+// The models are plain data to the proofs: what a step does to a revision
+// (`crate::migration`) never looks inside one.
+/// `RuleV1_0`, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExRuleV1_0(RuleV1_0);
+
+/// `RuleV1_1`, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExRuleV1_1(RuleV1_1);
+
+/// `ThreatVectorV1_0`, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExThreatVectorV1_0(ThreatVectorV1_0);
+
+/// `ObjectiveV1_0`, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExObjectiveV1_0(ObjectiveV1_0);
+
 /// One Tide object, as the revision its `metadata.schema` names.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TideObject {
     /// `rule::1.0`.
     RuleV1_0(Box<RuleV1_0>),
@@ -36,6 +72,20 @@ pub enum TideObject {
     ThreatV1_0(Box<ThreatVectorV1_0>),
     /// `objective::1.0`.
     ObjectiveV1_0(Box<ObjectiveV1_0>),
+}
+
+} // verus!
+
+/// The model alone, as `#[serde(untagged)]` writes a newtype variant.
+impl Serialize for TideObject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::RuleV1_0(rule) => rule.serialize(serializer),
+            Self::RuleV1_1(rule) => rule.serialize(serializer),
+            Self::ThreatV1_0(threat) => threat.serialize(serializer),
+            Self::ObjectiveV1_0(objective) => objective.serialize(serializer),
+        }
+    }
 }
 
 impl TideObject {

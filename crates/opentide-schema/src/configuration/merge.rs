@@ -5,6 +5,7 @@
 
 use serde_json::{Map, Value as Json};
 
+use crate::from_node::Visits;
 use crate::tree::{Builder, Node, NodeRef, Value};
 
 /// An empty table.
@@ -132,8 +133,23 @@ pub fn get<'n>(node: Node<'n>, key: &str) -> Option<Node<'n>> {
 /// The tree as JSON: tables as objects, arrays as arrays, a date or time as
 /// its TOML text, and a float that JSON cannot hold (`inf`, `-inf`, `nan`) as
 /// that word.
+///
+/// The walk enters each node through [`Visits`], with the tree's
+/// [`Node::expansion_bound`] as its budget (#2625): at least every node it
+/// meets, so nothing a loader made is cut short; a tree past it is written up
+/// to the budget, `null` where the walk stopped and its collections ended
+/// there.
 pub fn to_json(node: Node<'_>) -> Json {
-    match node.value() {
+    within(node, &mut Visits::for_node(node)).0
+}
+
+/// [`to_json`], entering at most `visits`' limit of nodes; `false` with the
+/// JSON once the budget is spent, so the caller enters no further sibling.
+fn within(node: Node<'_>, visits: &mut Visits) -> (Json, bool) {
+    if !visits.enter() {
+        return (Json::Null, false);
+    }
+    let json = match node.value() {
         Value::Null => Json::Null,
         Value::Bool(flag) => Json::Bool(flag),
         Value::Int(integer) => Json::from(integer),
@@ -153,15 +169,34 @@ pub fn to_json(node: Node<'_>) -> Json {
             Json::Number,
         ),
         Value::Str(text) | Value::Datetime(text) => Json::String(text.to_owned()),
-        Value::Seq(items) => Json::Array(items.iter().map(to_json).collect()),
+        Value::Seq(items) => {
+            let mut array = Vec::with_capacity(items.len());
+            for item in items {
+                let (json, whole) = within(item, visits);
+                array.push(json);
+                if !whole {
+                    return (Json::Array(array), false);
+                }
+            }
+            Json::Array(array)
+        }
         Value::Map(entries) => {
             let mut map = Map::new();
             for entry in entries {
-                map.insert(entry.key.to_string(), to_json(entry.value));
+                // The key is written as its text, not walked: it is entered as one node.
+                if !visits.enter() {
+                    return (Json::Object(map), false);
+                }
+                let (json, whole) = within(entry.value, visits);
+                map.insert(entry.key.to_string(), json);
+                if !whole {
+                    return (Json::Object(map), false);
+                }
             }
             Json::Object(map)
         }
-    }
+    };
+    (json, true)
 }
 
 #[cfg(test)]
@@ -169,6 +204,28 @@ mod tests {
     use super::*;
     use crate::configuration::toml::parse;
     use crate::node::Mark;
+
+    #[test]
+    fn a_walk_past_its_budget_stops_at_the_budget() {
+        let bomb = crate::node::load(
+            "a: &a [x, x, x, x, x, x, x, x, x, x]\n\
+             b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
+             c: {k: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]}\n",
+        )
+        .unwrap();
+        let c = bomb.root_node().unwrap().get("c").unwrap();
+        let mut visits = Visits::new(50);
+        let (json, whole) = within(c, &mut visits);
+        assert!(!whole);
+        assert_eq!(visits.entered_count(), 50);
+        // `c`, its key, the list, one `b` and five `a`s, then the 41 strings
+        // they reach first, and `null` where the walk stopped.
+        let text = json.to_string();
+        assert_eq!(text.matches('x').count(), 50 - 9);
+        assert!(text.ends_with("\"x\",null]]]}"), "{text}");
+        // Within the tree's own bound, the whole tree is written.
+        assert_eq!(to_json(c).to_string().matches('x').count(), 1000);
+    }
 
     #[test]
     fn tables_merge_and_everything_else_replaces() {

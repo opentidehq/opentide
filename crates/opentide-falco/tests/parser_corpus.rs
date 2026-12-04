@@ -61,10 +61,13 @@ fn broken(name: &str) -> bool {
 
 #[test]
 fn the_tree_holds_every_byte_of_every_condition() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     for (name, condition) in conditions() {
         let (text, _, _) = debug_roundtrip(&condition);
         assert_eq!(text, condition, "{name}");
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }
 
 #[test]

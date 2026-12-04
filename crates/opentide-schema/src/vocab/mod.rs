@@ -44,7 +44,9 @@ pub use document::{
     Description, Descriptions, Entry, KeyKind, Metadata, SUFFIX, Stage, Vocabulary,
 };
 pub use error::VocabError;
-pub use version::{Contract, Version, VocabRef};
+#[cfg(verus_keep_ghost)]
+pub use version::lemma_key_identifies;
+pub use version::{Contract, Version, VocabRef, parse_number, parse_version};
 
 /// The object families whose workspace objects form vocabularies of their
 /// own, keyed by UUID (`CORE_OBJECT_TYPES`).

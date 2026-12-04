@@ -426,7 +426,6 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        # The schema is below the verified connectors: their proofs run too.
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
         ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),

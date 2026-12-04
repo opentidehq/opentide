@@ -906,7 +906,8 @@ pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) ->
 /// exclusive, so a span whose last character is a line's newline (an
 /// "unexpected end" after `| where (`) ends at column 1 of the next line,
 /// which holds none of it: it ends on the line before, after that line's
-/// last character.
+/// last character. `opentide_core::end_on_last_line` (proved with Verus,
+/// #2604) never moves the end before the start.
 fn span_end(
     line: usize,
     column: usize,
@@ -914,26 +915,19 @@ fn span_end(
     end_column: usize,
     text: &str,
 ) -> (usize, usize) {
-    if end_column != 1 || end_line <= line {
-        return (end_line, end_column);
-    }
-    let last = end_line - 1;
-    match text.split('\n').nth(last.wrapping_sub(1)) {
-        Some(content) if last > 0 => {
-            let length = content
+    let last = end_line.wrapping_sub(1);
+    // The chars of line `last`, without its `\r`, when the end moves there.
+    let last_length = (end_column == 1 && end_line > line && last > 0)
+        .then(|| text.split('\n').nth(last - 1))
+        .flatten()
+        .map(|content| {
+            content
                 .strip_suffix('\r')
                 .unwrap_or(content)
                 .chars()
-                .count();
-            if last == line {
-                (last, (length + 1).max(column + 1))
-            } else {
-                (last, length + 1)
-            }
-        }
-        _ if last == line => (line, column + 1),
-        _ => (end_line, end_column),
-    }
+                .count()
+        });
+    opentide_core::end_on_last_line(line, column, end_line, end_column, last_length)
 }
 
 /// The help line of an engine finding: `did you mean …?` when its code
