@@ -10,7 +10,9 @@
 //! [`FAR_NANOS`]: none of them can overflow or panic, and each is monotone
 //! in its arguments (`cargo xtask verify`). [`sum`], [`times`], [`horizon`]
 //! and [`deadline_after`] are the thin edge that turns a `Duration` into
-//! nanoseconds and back ([`duration`]), and adds the horizon to the clock.
+//! nanoseconds (`Duration::as_nanos`) and back ([`duration`]: the proved
+//! split [`split_nanos`], then `Duration::new`), and adds the horizon to the
+//! clock (`Instant::checked_add`).
 //! A normal build erases the specs and proofs.
 
 use std::time::Duration;
@@ -25,6 +27,9 @@ pub const NANOS_PER_SEC: u128 = 1_000_000_000;
 /// The longest `Duration` in nanoseconds: `u64::MAX` seconds and
 /// 999 999 999 nanoseconds.
 pub const MAX_NANOS: u128 = 18_446_744_073_709_551_615_999_999_999;
+
+/// The most whole seconds a `Duration` holds: `u64::MAX`.
+pub const MAX_SECS: u128 = 18_446_744_073_709_551_615;
 
 /// The farthest a deadline is set from now, in nanoseconds: 30 years,
 /// tokio's own far future.
@@ -160,6 +165,57 @@ pub proof fn lemma_monotone(a: int, b: int, c: int, k: int)
     ;
 }
 
+/// `n` nanoseconds as whole seconds and the nanoseconds under one, when
+/// the seconds fit a `u64` (`n` is at most [`MAX_NANOS`]): `s * 10^9 + sub
+/// == n`, `sub < 10^9`. `None` past the longest `Duration`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "proved: the seconds fit a `u64` and the nanoseconds are under 10^9"
+)]
+pub fn split_nanos(n: u128) -> (r: Option<(u64, u32)>)
+    ensures
+        r is Some <==> n <= MAX_NANOS,
+        r matches Some((s, sub)) ==> s as int * NANOS_PER_SEC as int + sub as int == n as int
+            && sub < NANOS_PER_SEC,
+{
+    let seconds = n / NANOS_PER_SEC;
+    let sub = n % NANOS_PER_SEC;
+    proof {
+        assert(seconds * NANOS_PER_SEC + sub == n && sub < NANOS_PER_SEC) by (nonlinear_arith)
+            requires
+                seconds == n / NANOS_PER_SEC,
+                sub == n % NANOS_PER_SEC,
+        {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(
+                n as int,
+                NANOS_PER_SEC as int,
+            );
+        }
+        assert(MAX_NANOS == u64::MAX as int * NANOS_PER_SEC + (NANOS_PER_SEC - 1));
+        if seconds <= MAX_SECS {
+            assert(n <= MAX_NANOS) by (nonlinear_arith)
+                requires
+                    n == seconds * NANOS_PER_SEC + sub,
+                    seconds <= u64::MAX,
+                    sub < NANOS_PER_SEC,
+                    MAX_NANOS == u64::MAX * NANOS_PER_SEC + (NANOS_PER_SEC - 1),
+            ;
+        } else {
+            assert(n > MAX_NANOS) by (nonlinear_arith)
+                requires
+                    n == seconds * NANOS_PER_SEC + sub,
+                    seconds >= u64::MAX + 1,
+                    MAX_NANOS == u64::MAX * NANOS_PER_SEC + (NANOS_PER_SEC - 1),
+            ;
+        }
+    }
+    if seconds > MAX_SECS {
+        None
+    } else {
+        Some((seconds as u64, sub as u32))
+    }
+}
+
 } // verus!
 
 /// `d` in nanoseconds: at most [`MAX_NANOS`].
@@ -172,13 +228,11 @@ pub fn nanos(d: Duration) -> u128 {
 /// of [`nanos`] on every value it gives.
 #[must_use]
 pub fn duration(n: u128) -> Duration {
-    match (
-        u64::try_from(n / NANOS_PER_SEC),
-        u32::try_from(n % NANOS_PER_SEC),
-    ) {
-        // Below a second's nanoseconds: `Duration::new` carries nothing.
-        (Ok(seconds), Ok(sub)) => Duration::new(seconds, sub),
-        _ => Duration::MAX,
+    // The split is proved ([`split_nanos`]); below a second's nanoseconds,
+    // `Duration::new` carries nothing, so it cannot panic.
+    match split_nanos(n) {
+        Some((seconds, sub)) => Duration::new(seconds, sub),
+        None => Duration::MAX,
     }
 }
 
