@@ -1407,15 +1407,20 @@ pub async fn run_query(
             &request.text,
             request.window.start,
             request.window.end,
-            wanted - rows.len(),
+            crate::paging::rows_left(wanted, rows.len()),
             &request.index,
             cursor.as_deref(),
         );
         let (page, next) = page_rows(&search(session, &body, request.timeout).await?);
-        let empty = page.is_empty();
+        // Read on only after a page that brought rows, while fewer than
+        // `wanted` are held (`paging::reads_more`, proved): at most `wanted`
+        // pages, whatever the cursor says.
+        let before = rows.len();
         rows.extend(page);
         match next {
-            Some(next) if !empty && rows.len() < wanted => cursor = Some(next),
+            Some(next) if crate::paging::reads_more(wanted, before, rows.len(), true) => {
+                cursor = Some(next);
+            }
             _ => break,
         }
     }

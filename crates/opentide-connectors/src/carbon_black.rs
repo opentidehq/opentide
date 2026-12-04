@@ -23,6 +23,7 @@ use crate::connector::{
     columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::paging;
 use crate::reply::{Member, lenient};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
@@ -557,7 +558,7 @@ impl Search<'_> {
         let wanted = request.limit.saturating_add(1);
         let mut found: Vec<Row> = Vec::new();
         let mut current: usize = 0;
-        'pages: loop {
+        loop {
             let page = CarbonBlack::call(
                 cx,
                 org,
@@ -582,20 +583,18 @@ impl Search<'_> {
                 });
             };
             let (total, items) = page_of(&body);
-            if items.is_empty() && current < total {
-                break;
-            }
-            for item in items {
+            // The rows still wanted, and whether to read on, are the pager's
+            // proved steps (`paging`): every page read brings a row, so at
+            // most `wanted` pages are, whatever the server answers.
+            let before = found.len();
+            for item in items.into_iter().take(paging::rows_left(wanted, before)) {
                 found.push(match item {
                     Json::Object(document) => flatten(&document),
                     _ => Row::new(),
                 });
                 current += 1;
-                if found.len() >= wanted {
-                    break 'pages;
-                }
             }
-            if current >= total {
+            if !paging::reads_more(wanted, before, found.len(), current < total) {
                 break;
             }
         }
