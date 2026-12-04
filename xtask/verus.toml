@@ -92,6 +92,8 @@ verified = [
   # versions order by number and read back, and migration moves forward and ends.
   "opentide-schema",
   # `lexer`: the string, regular expression and block comment scans' memo
-  # answers as the scans without it do, within one read per byte (#2639).
+  # answers as the scans without it do, within one read per byte (#2639);
+  # `check::support`: the RE2 rewrite of a pattern panics on none, and keeps
+  # every character it takes (#2647).
   "opentide-yaral",
 ]
