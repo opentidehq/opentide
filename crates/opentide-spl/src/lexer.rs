@@ -21,12 +21,14 @@ use opentide_parse::{Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::lemma_ascii_char;
+use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
+use vstd::utf8::{
+    encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
+};
 
 /// What a backtick starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -890,7 +892,417 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
     i
 }
 
-/// The length of the option value at the start of `s` that is built from
+verus! {
+
+// The compound scan and its memo are proved with Verus (#2639): `compound_scan`
+// is `compound_ref`, a reference scan over the source's bytes, and
+// `compound_at` returns what the scan from its position finds, whatever its
+// memo says: a scan that finds no compound met at most one quoted part, its
+// last, and a start before that part walks the same units to it
+// (`lemma_compound_same`), so the memo skips only starts that find none.
+// White space is read from the bytes of its UTF-8 encoding
+// (`white_space_at`), which a test holds to `char::is_whitespace` for every
+// `char`: nothing at this edge is trusted.
+
+/// Whether a white-space character starts at `i` of `b`: Unicode's
+/// `White_Space` (`char::is_whitespace`), as UTF-8 bytes. U+0009 to U+000D,
+/// U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+/// U+205F and U+3000.
+pub open spec fn white_space_at(b: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i < b.len()
+    &&& {
+        let c = b[i];
+        ||| 0x09u8 <= c <= 0x0Du8
+        ||| c == 0x20u8
+        ||| c == 0xC2u8 && i + 1 < b.len() && (b[i + 1] == 0x85u8 || b[i + 1] == 0xA0u8)
+        ||| c == 0xE1u8 && i + 2 < b.len() && b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
+            <= 0x8Au8 || b[i + 2] == 0xA8u8 || b[i + 2] == 0xA9u8 || b[i + 2] == 0xAFu8)
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
+        ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
+    }
+}
+
+/// `white_space_at`, read.
+#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
+fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
+    ensures
+        r == white_space_at(b@, i as int),
+{
+    let len = b.len();
+    if i >= len {
+        return false;
+    }
+    let c = b[i];
+    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
+        return true;
+    }
+    if c == 0xC2 {
+        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
+    }
+    if len - i <= 2 {
+        return false;
+    }
+    let (second, third) = (b[i + 1], b[i + 2]);
+    match c {
+        0xE1 => second == 0x9A && third == 0x80,
+        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8A) || third == 0xA8 || third
+            == 0xA9 || third == 0xAF)) || (second == 0x81 && third == 0x9F),
+        0xE3 => second == 0x80 && third == 0x80,
+        _ => false,
+    }
+}
+
+/// Where the quoted part read from `j` (after its opening `"`) closes: the
+/// offset of its closing quote; a backslash takes the byte after it unless
+/// that is a line feed or the end, and none closes it then.
+pub open spec fn part_close(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        None
+    } else if b[j] == 0x22u8 {
+        Some(j)
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+            part_close(b, j + 2)
+        } else {
+            None
+        }
+    } else {
+        part_close(b, j + 1)
+    }
+}
+
+/// The unit of a compound value at `i`: its length, and whether it is a
+/// quoted part or an escape; none where the value ends (a quoted part that
+/// does not close, a backslash before a line feed or the end, `|`, `[`, `]`,
+/// a backtick, white space, or the end).
+pub open spec fn unit_at(b: Seq<u8>, i: int) -> Option<(int, bool)> {
+    if i < 0 || i >= b.len() {
+        None
+    } else if b[i] == 0x22u8 {
+        match part_close(b, i + 1) {
+            Some(j) => Some((j + 1 - i, true)),
+            None => None,
+        }
+    } else if b[i] == 0x5Cu8 {
+        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+            Some((1 + lead_width(b[i + 1]), true))
+        } else {
+            None
+        }
+    } else if b[i] == 0x7Cu8 || b[i] == 0x5Bu8 || b[i] == 0x5Du8 || b[i] == 0x60u8 {
+        None
+    } else if white_space_at(b, i) {
+        None
+    } else {
+        Some((lead_width(b[i]), false))
+    }
+}
+
+/// The compound scan from `i`, after units whose last was quoted (`prev`):
+/// whether a unit followed a quoted one (`found`, a compound), where the
+/// value ends, and the offset of its first quoted unit.
+pub open spec fn compound_run(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>) -> (
+    bool,
+    int,
+    Option<int>,
+)
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => (found, i, first),
+        Some((l, q)) => if l <= 0 || i + l > b.len() {
+            (found, i, first)
+        } else {
+            compound_run(
+                b,
+                i + l,
+                q,
+                found || prev,
+                if first is None && q {
+                    Some(i)
+                } else {
+                    first
+                },
+            )
+        },
+    }
+}
+
+/// The reference compound scan from `p`: `compound_len` of the text from `p`.
+pub open spec fn compound_ref(b: Seq<u8>, p: int) -> (bool, int, Option<int>) {
+    compound_run(b, p, false, false, None)
+}
+
+/// Where a start no longer walks the scan's units: its first quoted unit, or
+/// where the value ends.
+pub open spec fn clear_of(r: (bool, int, Option<int>)) -> int {
+    match r.2 {
+        Some(q) => q,
+        None => r.1,
+    }
+}
+
+/// A first quoted unit, once found, stays the first.
+proof fn lemma_first_kept(b: Seq<u8>, i: int, prev: bool, found: bool, q: int)
+    ensures
+        compound_run(b, i, prev, found, Some(q)).2 == Some(q),
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => {},
+        Some((l, qq)) => if l > 0 && i + l <= b.len() {
+            lemma_first_kept(b, i + l, qq, found || prev, q);
+        },
+    }
+}
+
+/// From a char boundary `p` between `i` and the first quoted unit of the
+/// scan from `i`, the scan is the one from `i`: the units before that unit
+/// are characters, each walked whole.
+proof fn lemma_compound_same(b: Seq<u8>, i: int, p: int)
+    requires
+        valid_utf8(b),
+        0 <= i <= p <= b.len(),
+        is_char_boundary(b, i),
+        is_char_boundary(b, p),
+        p <= clear_of(compound_ref(b, i)),
+    ensures
+        compound_ref(b, p) == compound_ref(b, i),
+    decreases p - i,
+{
+    if i < p {
+        match unit_at(b, i) {
+            None => {},
+            Some((l, q)) => {
+                if q {
+                    lemma_first_kept(b, i + l, true, false, i);
+                } else {
+                    assert(l == lead_width(b[i]));
+                    lemma_char_end(b, i);
+                    lemma_char_within(b, i, p);
+                    lemma_compound_same(b, i + l, p);
+                }
+            },
+        }
+    }
+}
+
+/// The compound scan from `start`: `compound_ref`, as `(found, end, clear)`,
+/// with `end` where the value ends and `clear` its first quoted unit (or the
+/// end), both char boundaries inside the source.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names of the reference scan it is proved against"
+)]
+fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
+    requires
+        start <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), start as int),
+    ensures
+        r.0 == compound_ref(s.spec_bytes(), start as int).0,
+        r.1 == compound_ref(s.spec_bytes(), start as int).1,
+        r.2 == clear_of(compound_ref(s.spec_bytes(), start as int)),
+        start <= r.2 <= r.1 <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.1 as int),
+{
+    let b = s.as_bytes();
+    let len = b.len();
+    let ghost bs = b@;
+    proof {
+        encode_utf8_valid_utf8(s@);
+    }
+    let (mut i, mut prev, mut found, mut first) = (start, false, false, None::<usize>);
+    loop
+        invariant
+            len == bs.len(),
+            b@ == bs,
+            bs == s.spec_bytes(),
+            valid_utf8(bs),
+            start <= i <= len,
+            is_char_boundary(bs, i as int),
+            compound_run(bs, i as int, prev, found, opt(first)) == compound_ref(bs, start as int),
+            first matches Some(q) ==> start <= q <= i,
+        ensures
+            compound_run(bs, i as int, prev, found, opt(first)) == compound_ref(bs, start as int),
+            compound_ref(bs, start as int) == (found, i as int, opt(first)),
+            start <= i <= len,
+            is_char_boundary(bs, i as int),
+            first matches Some(q) ==> start <= q <= i,
+        decreases len - i,
+    {
+        if i >= len {
+            break;
+        }
+        let c = b[i];
+        let (width, quoted) = if c == b'"' {
+            let mut j = i + 1;
+            while j < len && b[j] != b'"'
+                invariant
+                    len == bs.len(),
+                    b@ == bs,
+                    i < j <= len,
+                    part_close(bs, j as int) == part_close(bs, i + 1),
+                decreases len - j,
+            {
+                if b[j] == b'\\' {
+                    if j + 1 < len && b[j + 1] != b'\n' {
+                        j += 2;
+                    } else {
+                        j = len;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            if j >= len {
+                break;
+            }
+            proof {
+                lemma_ascii_char(bs, j as int);
+            }
+            (j + 1 - i, true)
+        } else if c == b'\\' {
+            if i + 1 < len && b[i + 1] != b'\n' {
+                proof {
+                    lemma_ascii_char(bs, i as int);
+                    lemma_char_end(bs, i + 1);
+                }
+                (1 + lead_width_of(b[i + 1]), true)
+            } else {
+                break;
+            }
+        } else if c == b'|' || c == b'[' || c == b']' || c == b'`' || is_white_space_at(b, i) {
+            break;
+        } else {
+            proof {
+                lemma_char_end(bs, i as int);
+            }
+            (lead_width_of(c), false)
+        };
+        if prev {
+            found = true;
+        }
+        prev = quoted;
+        if quoted && first.is_none() {
+            first = Some(i);
+        }
+        i += width;
+    }
+    let clear = match first {
+        Some(q) => q,
+        None => i,
+    };
+    (found, i, clear)
+}
+
+/// How many bytes the UTF-8 character whose lead byte is `c` takes.
+fn lead_width_of(c: u8) -> (r: usize)
+    ensures
+        r == lead_width(c),
+{
+    if c < 0x80 {
+        1
+    } else if c < 0xE0 {
+        2
+    } else if c < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Where no compound value starts: from no char boundary in `lo..hi`.
+#[derive(Clone, Copy)]
+struct NoCompound {
+    lo: usize,
+    hi: usize,
+}
+
+/// No compound scan from a char boundary in `lo..hi` finds one.
+#[verifier::opaque]
+spec fn none_from(b: Seq<u8>, lo: int, hi: int) -> bool {
+    forall|p: int|
+        lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
+}
+
+/// What the memo says of the source is true.
+spec fn compound_ok(m: NoCompound, b: Seq<u8>) -> bool {
+    m.lo <= m.hi <= b.len() && none_from(b, m.lo as int, m.hi as int)
+}
+
+impl NoCompound {
+    /// The memo that says nothing.
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] compound_ok(r, b),
+    {
+        let r = NoCompound { lo: 0, hi: 0 };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] compound_ok(r, b) by {
+                reveal(none_from);
+            }
+        }
+        r
+    }
+}
+
+/// The compound value at `pos` of `s`, the text of `compound_len`: its length
+/// when the scan from `pos` finds one (`compound_ref`), and the bytes read. A
+/// scan that finds none records the starts before its first quoted unit, and
+/// a later start among them is not scanned: the memo skips only starts that
+/// find none, so the answer is the scan's whatever the memo holds. A position
+/// that is no char boundary is an empty text (`tail`), which holds none.
+fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>, usize))
+    requires
+        compound_ok(*old(memo), s.spec_bytes()),
+    ensures
+        compound_ok(*final(memo), s.spec_bytes()),
+        r.0 matches Some(n) ==> pos <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            pos as int,
+        ) && compound_ref(s.spec_bytes(), pos as int).0 && n == compound_ref(
+            s.spec_bytes(),
+            pos as int,
+        ).1 - pos && is_char_boundary(s.spec_bytes(), pos + n),
+        r.0 is None ==> !(pos <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            pos as int,
+        ) && compound_ref(s.spec_bytes(), pos as int).0),
+{
+    let b = s.as_bytes();
+    if pos > b.len() || !s.is_char_boundary(pos) {
+        return (None, 0);
+    }
+    if memo.lo <= pos && pos < memo.hi {
+        proof {
+            reveal(none_from);
+        }
+        return (None, 0);
+    }
+    let (found, end, clear) = compound_scan(s, pos);
+    if found {
+        return (Some(end - pos), end - pos);
+    }
+    proof {
+        encode_utf8_valid_utf8(s@);
+        reveal(none_from);
+        assert forall|p: int|
+            pos <= p < clear && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
+            lemma_compound_same(b@, pos as int, p);
+        }
+    }
+    memo.lo = pos;
+    memo.hi = clear;
+    (None, end - pos)
+}
+
+} // verus!
+
+/// The compound scan as it was before it was proved (#2639), kept as the tests' reference:
+/// the length of the option value at the start of `s` that is built from
 /// quoted and bare parts with no space between them, read as one argument
 /// (`reset_after="("x==\"y\"")"`): any run of quoted strings, escapes and
 /// characters that break no argument, with a quoted string or an escape
@@ -903,6 +1315,7 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
 /// the same characters to it, and no compound either, which lets the caller
 /// skip them (a run of `a=a=a=`, with or without a quoted part at its end,
 /// stays linear).
+#[cfg(test)]
 fn compound_len(s: &str) -> (Option<usize>, usize, usize) {
     let bytes = s.as_bytes();
     let (mut i, mut previous_quoted, mut found, mut first_quoted) = (0, false, false, None);
@@ -1199,8 +1612,8 @@ struct Driver<'s> {
     /// Where a `"` (`[0]`) or `'` (`[1]`) began a string that failed: no quote of the kind
     /// from `.0` to before `.1` closes one (`string_len`).
     quote_miss: QuoteMemo,
-    /// No compound value starts before this offset (`compound_len`).
-    no_compound_until: usize,
+    /// Where no compound value starts (`compound_at`).
+    no_compound: NoCompound,
 }
 
 impl Driver<'_> {
@@ -1306,8 +1719,9 @@ impl Driver<'_> {
         {
             return (K::PREFIX_FIELD, len);
         }
-        if ctx.after_equals && ctx.class != Class::Search && pos >= self.no_compound_until {
-            let (found, scanned, clear) = compound_len(rest);
+        if ctx.after_equals && ctx.class != Class::Search {
+            // The scan is `compound_at`, proved (#2639), with its memo.
+            let (found, scanned) = compound_at(self.source, pos, &mut self.no_compound);
             #[cfg(test)]
             COMPOUND_READS.with(|n| n.set(n.get() + scanned));
             #[cfg(not(test))]
@@ -1315,7 +1729,6 @@ impl Driver<'_> {
             if let Some(len) = found {
                 return (K::STRING_TOKEN, len);
             }
-            self.no_compound_until = pos + clear;
         }
         if let Some(len) = string_len(self.source, pos, true, &mut self.quote_miss) {
             return (K::STRING_TOKEN, len);
@@ -1677,7 +2090,7 @@ fn new_driver(source: &str) -> (d: Driver<'_>) {
         frames: vec![Frame::new(true)],
         raw: false,
         quote_miss: QuoteMemo::new(),
-        no_compound_until: 0,
+        no_compound: NoCompound::new(),
     }
 }
 
@@ -2093,6 +2506,55 @@ mod tests {
             }
         }
         assert!(skipped > 1_000, "{skipped}");
+    }
+
+    /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
+    /// for every `char`, alone and with a character after it.
+    #[test]
+    fn white_space_at_is_char_is_whitespace() {
+        let mut buf = [0_u8; 8];
+        for c in '\0'..=char::MAX {
+            let n = c.encode_utf8(&mut buf).len();
+            buf[n] = b'a';
+            assert_eq!(is_white_space_at(&buf[..n], 0), c.is_whitespace(), "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..=n], 0), c.is_whitespace(), "{c:?}");
+        }
+    }
+
+    /// The proved compound scan is the reference (`compound_len`, the scan as it was), alone
+    /// and with one memo kept across every start of the text, as the driver keeps it. Every
+    /// text of up to seven characters of quotes, backslashes, `=`, a space, a letter, `é`,
+    /// U+3000 and a line feed.
+    #[test]
+    fn the_proved_compound_scan_is_the_reference_with_and_without_its_memo() {
+        let alphabet = ['"', '\\', '=', ' ', 'a', 'é', '\u{3000}', '\n'];
+        for len in 1..=7_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let mut kept = NoCompound::new();
+                for (at, _) in source.char_indices() {
+                    let (reference, scanned, clear) = compound_len(source.split_at(at).1);
+                    let (found, end, first) = compound_scan(&source, at);
+                    assert_eq!(
+                        (found.then_some(end - at), end - at, first - at),
+                        (reference, scanned, clear),
+                        "{source:?} at {at}"
+                    );
+                    assert_eq!(
+                        compound_at(&source, at, &mut NoCompound::new()).0,
+                        reference,
+                        "{source:?} at {at}"
+                    );
+                    assert_eq!(
+                        compound_at(&source, at, &mut kept).0,
+                        reference,
+                        "{source:?} at {at}, with the memo"
+                    );
+                }
+            }
+        }
     }
 
     /// `\"` repeated, then a backslash and a line feed: the scan from the first quote stops
