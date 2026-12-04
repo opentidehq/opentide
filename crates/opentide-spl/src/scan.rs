@@ -102,11 +102,11 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
 
 verus! {
 
-// `skip_hidden` and the scans it calls are proved with Verus (#2668,
-// `.agents/skills/verus/SKILL.md`): for every text and bounds, none panics
-// (`end` past the text is read as the text's end), `skip_hidden` skips only
-// from a quote or a backtick, and every skip ends after where it started and
-// no further than `end`.
+// The scans of hidden text, the stage and bracket scans, and the plan's walk
+// are proved with Verus (#2668, `.agents/skills/verus/SKILL.md`). For every
+// text and bounds none panics (an `end` past the text is read as its end);
+// `skip_hidden` is `skip_ref`, which skips only from a quote or a backtick,
+// always forward and no further than `end`.
 
 /// Whether hidden text can start at a byte: a quote, or a backtick (a macro,
 /// or a comment's three).
@@ -114,13 +114,188 @@ pub open spec fn opens_hidden(c: u8) -> bool {
     c == 0x22u8 || c == 0x27u8 || c == 0x60u8
 }
 
+/// `end`, no further than the end of the text.
+pub open spec fn stop_at(b: Seq<u8>, end: int) -> int {
+    if end < b.len() {
+        end
+    } else {
+        b.len() as int
+    }
+}
+
+/// Whether three backticks start at `j`.
+pub open spec fn ticks(b: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 3 <= b.len() && b[j] == 0x60u8 && b[j + 1] == 0x60u8 && b[j + 2] == 0x60u8
+}
+
+/// The end of a comment's body from `j`: after the first three backticks
+/// that end before `stop`, or `stop`.
+pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if stop - j >= 3 && j >= 0 {
+        if ticks(b, j) {
+            j + 3
+        } else {
+            comment_close(b, j + 1, stop)
+        }
+    } else {
+        stop
+    }
+}
+
+/// The reference comment scan: the end of the ```` ``` ```` comment at `i`.
+pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
+    let stop = stop_at(b, end);
+    if 0 <= i && stop - i >= 3 && ticks(b, i) {
+        Some(comment_close(b, i + 3, stop))
+    } else {
+        None
+    }
+}
+
+/// The end of a quoted string's body from `j`, closed by `quote`, `\`
+/// escaping the byte after it.
+pub open spec fn quote_close(b: Seq<u8>, j: int, stop: int, quote: u8) -> int
+    decreases stop - j,
+{
+    if j < 0 || j >= stop || stop > b.len() {
+        stop
+    } else if b[j] == 0x5Cu8 {
+        if stop - j <= 2 {
+            stop
+        } else {
+            quote_close(b, j + 2, stop, quote)
+        }
+    } else if b[j] == quote {
+        j + 1
+    } else {
+        quote_close(b, j + 1, stop, quote)
+    }
+}
+
+/// The reference quoted-string scan from the quote at `start`.
+pub open spec fn quoted_ref(b: Seq<u8>, start: int, end: int) -> int {
+    let stop = stop_at(b, end);
+    if start < 0 || start >= stop {
+        stop
+    } else {
+        quote_close(b, start + 1, stop, b[start])
+    }
+}
+
+/// The end of a macro's body from `j`: after the first backtick, or `stop`.
+pub open spec fn macro_close(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if j < 0 || j >= stop || stop > b.len() {
+        stop
+    } else if b[j] == 0x60u8 {
+        j + 1
+    } else {
+        macro_close(b, j + 1, stop)
+    }
+}
+
+/// The reference macro scan from the backtick at `start`.
+pub open spec fn macro_ref(b: Seq<u8>, start: int, end: int) -> int {
+    let stop = stop_at(b, end);
+    if start < 0 || start >= stop {
+        stop
+    } else {
+        macro_close(b, start + 1, stop)
+    }
+}
+
+/// The reference hidden-text scan: what `skip_hidden` returns.
+pub open spec fn skip_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
+    let stop = stop_at(b, end);
+    if comment_ref(b, i, end) is Some {
+        comment_ref(b, i, end)
+    } else if i < 0 || i >= stop {
+        None
+    } else if b[i] == 0x22u8 || b[i] == 0x27u8 {
+        Some(quoted_ref(b, i, stop))
+    } else if b[i] == 0x60u8 {
+        Some(macro_ref(b, i, stop))
+    } else {
+        None
+    }
+}
+
+/// An index the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j <= stop,
+    ensures
+        j < comment_close(b, j, stop) <= stop || (comment_close(b, j, stop) == stop && stop - j < 3),
+    decreases stop - j,
+{
+    if stop - j >= 3 && !ticks(b, j) {
+        lemma_comment_close(b, j + 1, stop);
+    }
+}
+
+proof fn lemma_quote_close(b: Seq<u8>, j: int, stop: int, quote: u8)
+    requires
+        0 <= j,
+    ensures
+        j <= stop ==> j <= quote_close(b, j, stop, quote) <= stop,
+        j > stop ==> quote_close(b, j, stop, quote) == stop,
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() {
+        if b[j] == 0x5Cu8 {
+            if stop - j > 2 {
+                lemma_quote_close(b, j + 2, stop, quote);
+            }
+        } else if b[j] != quote {
+            lemma_quote_close(b, j + 1, stop, quote);
+        }
+    }
+}
+
+proof fn lemma_macro_close(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j,
+    ensures
+        j <= stop ==> j <= macro_close(b, j, stop) <= stop,
+        j > stop ==> macro_close(b, j, stop) == stop,
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() && b[j] != 0x60u8 {
+        lemma_macro_close(b, j + 1, stop);
+    }
+}
+
+/// `skip_ref` skips only from a quote or a backtick, forward, and no further
+/// than `end` (and the text).
+pub proof fn lemma_skip_ref(b: Seq<u8>, i: int, end: int)
+    ensures
+        skip_ref(b, i, end) matches Some(n) ==> 0 <= i < n && n <= end && n <= b.len() && i
+            < b.len() && opens_hidden(b[i]),
+{
+    let stop = stop_at(b, end);
+    if 0 <= i && stop - i >= 3 && ticks(b, i) {
+        lemma_comment_close(b, i + 3, stop);
+    } else if 0 <= i < stop {
+        lemma_quote_close(b, i + 1, stop, b[i]);
+        lemma_macro_close(b, i + 1, stop);
+    }
+}
+
 /// `end`, no further than the end of `bytes`: a scan never reads past the
 /// text.
 fn within(bytes: &[u8], end: usize) -> (r: usize)
     ensures
-        r <= end,
-        r <= bytes@.len(),
-        r == end || r == bytes@.len(),
+        r == stop_at(bytes@, end as int),
 {
     if end < bytes.len() {
         end
@@ -133,10 +308,14 @@ fn within(bytes: &[u8], end: usize) -> (r: usize)
 /// starts at `i`, before `end`; `None` if none starts there.
 pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usize>)
     ensures
+        opt(r) == skip_ref(source.spec_bytes(), i as int, end as int),
         r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len() && opens_hidden(
             source.spec_bytes()[i as int],
         ),
 {
+    proof {
+        lemma_skip_ref(source.spec_bytes(), i as int, end as int);
+    }
     if let Some(next) = skip_comment(source, i, end) {
         return Some(next);
     }
@@ -158,6 +337,7 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usiz
 /// is not closed before; `None` if none starts there.
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usize>)
     ensures
+        opt(r) == comment_ref(source.spec_bytes(), i as int, end as int),
         r matches Some(next) ==> i < next <= end && i < source.spec_bytes().len()
             && source.spec_bytes()[i as int] == 0x60u8,
 {
@@ -169,9 +349,18 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
             invariant
                 i + 3 <= j <= stop,
                 stop <= bytes@.len(),
+                stop == stop_at(bytes@, end as int),
+                comment_close(bytes@, j as int, stop as int) == comment_close(
+                    bytes@,
+                    i + 3,
+                    stop as int,
+                ),
             decreases stop - j,
         {
             j += 1;
+        }
+        proof {
+            lemma_comment_close(bytes@, i + 3, stop as int);
         }
         return Some(
             if stop - j >= 3 {
@@ -188,6 +377,7 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
 /// escaping the byte after it), or `end` if it is not closed before.
 pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
     ensures
+        r == quoted_ref(bytes@, start as int, end as int),
         r <= end,
         start < end && start < bytes@.len() ==> start < r,
 {
@@ -197,11 +387,22 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
     }
     let quote = bytes[start];
     let mut i = start + 1;
+    proof {
+        lemma_quote_close(bytes@, i as int, stop as int, quote);
+    }
     while i < stop
         invariant
             start < i <= stop,
             stop <= end,
             stop <= bytes@.len(),
+            stop == stop_at(bytes@, end as int),
+            quote == bytes@[start as int],
+            quote_close(bytes@, i as int, stop as int, quote) == quote_close(
+                bytes@,
+                start + 1,
+                stop as int,
+                quote,
+            ),
         decreases stop - i,
     {
         if bytes[i] == b'\\' {
@@ -222,6 +423,7 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
 /// it is not closed before.
 pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
     ensures
+        r == macro_ref(bytes@, start as int, end as int),
         r <= end,
         start < end && start < bytes@.len() ==> start < r,
 {
@@ -230,10 +432,18 @@ pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
         return stop;
     }
     let mut i = start + 1;
+    proof {
+        lemma_macro_close(bytes@, i as int, stop as int);
+    }
     while i < stop && bytes[i] != b'`'
         invariant
             start < i <= stop,
             stop <= bytes@.len(),
+            macro_close(bytes@, i as int, stop as int) == macro_close(
+                bytes@,
+                start + 1,
+                stop as int,
+            ),
         decreases stop - i,
     {
         i += 1;
@@ -244,7 +454,6 @@ pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
         stop
     }
 }
-
 
 } // verus!
 
@@ -329,73 +538,466 @@ pub(crate) enum Order {
 }
 
 /// What a walk skips as text that cannot open or close a subsearch or end a
-/// stage (comments, quoted strings, macros): `skip_hidden`'s shape. Hidden
-/// text starts with a quote or a backtick (a comment's three of them): a
-/// `Hidden` gives `None` at any other byte, so a scan calls it only at those
-/// ([`next_stop`]).
+/// stage (comments, quoted strings, macros): `skip_hidden`'s shape, as the
+/// tests' byte-by-byte references take it.
+#[cfg(test)]
 pub(crate) type Hidden = fn(&str, usize, usize) -> Option<usize>;
 
-/// Bytes a scan stops at: those [`Hidden`] text starts with, and `extra`.
-const fn stops(extra: &[u8]) -> [bool; 256] {
-    let mut table = [false; 256];
-    table[b'"' as usize] = true;
-    table[b'\'' as usize] = true;
-    table[b'`' as usize] = true;
-    let mut k = 0;
-    while k < extra.len() {
-        table[extra[k] as usize] = true;
-        k += 1;
-    }
-    table
+verus! {
+
+broadcast use {
+    vstd::std_specs::hash::group_hash_axioms,
+    vstd::std_specs::hash::axiom_usize_obeys_hash_table_key_model,
+    vstd::std_specs::hash::axiom_random_state_builds_valid_hashers,
+    vstd::laws_eq::group_laws_eq,
+};
+
+/// The hidden-text rule a walk skips with: `skip_hidden`. A closed set, so
+/// the proof reads what each does; tests add the copies they check against.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HiddenRule {
+    /// `skip_hidden`: comments, quoted strings and macros.
+    Scan,
+    /// The search operators' copy of the rule, as it was.
+    #[cfg(test)]
+    Own,
+    /// `skip_hidden`, counting the bytes it is asked at.
+    #[cfg(test)]
+    Counting,
 }
 
-/// Where [`bracket_pairs`] stops: hidden text and brackets.
-const PAIR_STOPS: [bool; 256] = stops(b"[]");
-/// Where [`top_level`] stops: hidden text, a stage's `|` and a `[`.
-const STAGE_STOPS: [bool; 256] = stops(b"|[");
+/// The end of the hidden text `rule` finds at `i`, before `end`.
+pub(crate) fn hides(rule: HiddenRule, source: &str, i: usize, end: usize) -> (r: Option<usize>)
+    ensures
+        opt(r) == skip_ref(source.spec_bytes(), i as int, end as int),
+{
+    match rule {
+        HiddenRule::Scan => skip_hidden(source, i, end),
+        #[cfg(test)]
+        HiddenRule::Own => crate::search_operators::skip_hidden_own(source, i, end),
+        #[cfg(test)]
+        HiddenRule::Counting => plan_tests::counting(source, i, end),
+    }
+}
 
-/// The first byte of `i..end` in `stops`, or `end`: the bytes between are
-/// neither hidden text nor anything the scan reads (ADR 0014 §4: the walk
-/// called its [`Hidden`] at every byte).
-fn next_stop(bytes: &[u8], i: usize, end: usize, stops: &[bool; 256]) -> usize {
-    bytes[i..end]
-        .iter()
-        .position(|&b| stops[usize::from(b)])
-        .map_or(end, |at| i + at)
+/// Where `bracket_pairs` stops: hidden text and brackets.
+pub open spec fn pair_stop(c: u8) -> bool {
+    opens_hidden(c) || c == 0x5Bu8 || c == 0x5Du8
+}
+
+/// Where `top_level` stops: hidden text, a stage's `|` and a `[`.
+pub open spec fn stage_stop(c: u8) -> bool {
+    opens_hidden(c) || c == 0x7Cu8 || c == 0x5Bu8
+}
+
+/// The first byte of `i..end` that `bracket_pairs` stops at, or `end`.
+fn next_pair_stop(bytes: &[u8], i: usize, end: usize) -> (r: usize)
+    requires
+        i <= end <= bytes@.len(),
+    ensures
+        i <= r <= end,
+        r < end ==> pair_stop(bytes@[r as int]),
+        forall|k: int| i <= k < r ==> !pair_stop(#[trigger] bytes@[k]),
+{
+    let mut j = i;
+    while j < end && !matches!(bytes[j], b'"' | b'\'' | b'`' | b'[' | b']')
+        invariant
+            i <= j <= end <= bytes@.len(),
+            forall|k: int| i <= k < j ==> !pair_stop(#[trigger] bytes@[k]),
+        decreases end - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The first byte of `i..end` that `top_level` stops at, or `end`.
+fn next_stage_stop(bytes: &[u8], i: usize, end: usize) -> (r: usize)
+    requires
+        i <= end <= bytes@.len(),
+    ensures
+        i <= r <= end,
+        r < end ==> stage_stop(bytes@[r as int]),
+        forall|k: int| i <= k < r ==> !stage_stop(#[trigger] bytes@[k]),
+{
+    let mut j = i;
+    while j < end && !matches!(bytes[j], b'"' | b'\'' | b'`' | b'|' | b'[')
+        invariant
+            i <= j <= end <= bytes@.len(),
+            forall|k: int| i <= k < j ==> !stage_stop(#[trigger] bytes@[k]),
+        decreases end - j,
+    {
+        j += 1;
+    }
+    j
+}
+
+/// The byte-by-byte bracket scan (the tests' `bracket_pairs_bytewise`) from
+/// `i`, with the `[`s still open and the pairs found.
+pub open spec fn pairs_scan(
+    b: Seq<u8>,
+    i: int,
+    end: int,
+    open: Seq<usize>,
+    pairs: Map<usize, usize>,
+) -> Map<usize, usize>
+    decreases end - i,
+{
+    if i < 0 || i >= end || end > b.len() {
+        pairs
+    } else {
+        match skip_ref(b, i, end) {
+            Some(n) => if i < n <= end {
+                pairs_scan(b, n, end, open, pairs)
+            } else {
+                pairs
+            },
+            None => if b[i] == 0x5Bu8 {
+                pairs_scan(b, i + 1, end, open.push(i as usize), pairs)
+            } else if b[i] == 0x5Du8 && open.len() > 0 {
+                pairs_scan(b, i + 1, end, open.drop_last(), pairs.insert(open.last(), i as usize))
+            } else {
+                pairs_scan(b, i + 1, end, open, pairs)
+            },
+        }
+    }
+}
+
+/// The reference bracket pairs of `start..end`.
+pub open spec fn pairs_ref(b: Seq<u8>, start: int, end: int) -> Map<usize, usize> {
+    pairs_scan(b, start, stop_at(b, end), Seq::empty(), Map::empty())
+}
+
+/// Pairs nest: each closes after it opens, and two pairs are disjoint or
+/// one is inside the other.
+pub open spec fn nested(pairs: Map<usize, usize>) -> bool {
+    &&& forall|a: usize| #[trigger] pairs.contains_key(a) ==> a < pairs[a]
+    &&& forall|a: usize, c: usize|
+        #[trigger] pairs.contains_key(a) && #[trigger] pairs.contains_key(c) && a < c ==> pairs[a]
+            < c || pairs[c] < pairs[a]
+}
+
+/// The scan's state: the open `[`s rise, are before `i`, and lie outside
+/// every pair found; the pairs found close before `i` and nest.
+pub open spec fn pairs_state(open: Seq<usize>, pairs: Map<usize, usize>, i: int) -> bool {
+    &&& forall|k: int| 0 <= k < open.len() ==> #[trigger] open[k] < i
+    &&& forall|k: int, l: int| 0 <= k < l < open.len() ==> #[trigger] open[k] < #[trigger] open[l]
+    &&& nested(pairs)
+    &&& forall|a: usize| #[trigger] pairs.contains_key(a) ==> pairs[a] < i
+    &&& forall|k: int, a: usize|
+        0 <= k < open.len() && #[trigger] pairs.contains_key(a) ==> pairs[a] < #[trigger] open[k]
+            || open[k] < a
+}
+
+/// Bytes the scan does not stop at change nothing.
+proof fn lemma_pairs_jump(
+    b: Seq<u8>,
+    i: int,
+    j: int,
+    end: int,
+    open: Seq<usize>,
+    pairs: Map<usize, usize>,
+)
+    requires
+        0 <= i <= j <= end <= b.len(),
+        forall|k: int| i <= k < j ==> !pair_stop(#[trigger] b[k]),
+    ensures
+        pairs_scan(b, i, end, open, pairs) == pairs_scan(b, j, end, open, pairs),
+    decreases j - i,
+{
+    if i < j {
+        lemma_skip_ref(b, i, end);
+        assert(!pair_stop(b[i]));
+        lemma_pairs_jump(b, i + 1, j, end, open, pairs);
+    }
 }
 
 /// Every `[` of `start..end` and the `]` that closes it, found in one pass;
 /// a `[` never closed is absent.
-fn bracket_pairs(
+pub(crate) fn bracket_pairs(
     source: &str,
     (start, end): (usize, usize),
-    hidden: Hidden,
-) -> std::collections::HashMap<usize, usize> {
+    rule: HiddenRule,
+) -> (r: std::collections::HashMap<usize, usize>)
+    ensures
+        r@ == pairs_ref(source.spec_bytes(), start as int, end as int),
+        nested(r@),
+        vstd::std_specs::hash::hash_map_inv(&r),
+{
     let bytes = source.as_bytes();
-    let (mut open, mut pairs) = (Vec::new(), std::collections::HashMap::new());
+    let ghost b = bytes@;
+    let stop = within(bytes, end);
+    let mut open: Vec<usize> = Vec::new();
+    let mut pairs = std::collections::HashMap::new();
     let mut i = start;
-    while i < end {
-        i = next_stop(bytes, i, end, &PAIR_STOPS);
-        if i >= end {
-            break;
+    while i < stop
+        invariant
+            b == bytes@,
+            b == source.spec_bytes(),
+            stop == stop_at(b, end as int),
+            stop <= b.len(),
+            start <= i,
+            vstd::std_specs::hash::hash_map_inv(&pairs),
+            pairs_state(open@, pairs@, i as int),
+            pairs_scan(b, i as int, stop as int, open@, pairs@) == pairs_ref(b, start as int, end as int),
+        decreases stop - i,
+    {
+        let j = next_pair_stop(bytes, i, stop);
+        proof {
+            lemma_pairs_jump(b, i as int, j as int, stop as int, open@, pairs@);
         }
-        if let Some(next) = hidden(source, i, end) {
-            i = next;
-            continue;
-        }
-        match bytes[i] {
-            b'[' => open.push(i),
-            b']' => {
-                if let Some(at) = open.pop() {
-                    pairs.insert(at, i);
-                }
+        i = j;
+        if i < stop {
+            proof {
+                lemma_skip_ref(b, i as int, stop as int);
             }
-            _ => {}
+            match hides(rule, source, i, stop) {
+                Some(next) => {
+                    i = next;
+                },
+                None => {
+                    if bytes[i] == b'[' {
+                        open.push(i);
+                    } else if bytes[i] == b']' {
+                        let ghost was = open@;
+                        let ghost found = pairs@;
+                        if let Some(at) = open.pop() {
+                            pairs.insert(at, i);
+                            proof {
+                                assert(pairs@ == found.insert(at, i));
+                                assert(at == was.last());
+                                assert(open@ == was.drop_last());
+                                assert forall|k: int| 0 <= k < was.len() implies #[trigger] was[k] <= at by {
+                                    if k < was.len() - 1 {
+                                        assert(was[k] < was[was.len() - 1]);
+                                    }
+                                }
+                                assert forall|k: int, a: usize|
+                                    0 <= k < open@.len() && #[trigger] pairs@.contains_key(a) implies pairs@[a]
+                                    < #[trigger] open@[k] || open@[k] < a by {
+                                    assert(open@[k] == was[k]);
+                                    assert(was[k] < at);
+                                    if a != at {
+                                        assert(found.contains_key(a));
+                                    }
+                                }
+                                assert forall|a: usize, c: usize|
+                                    #[trigger] pairs@.contains_key(a) && #[trigger] pairs@.contains_key(c)
+                                        && a < c implies pairs@[a] < c || pairs@[c] < pairs@[a] by {
+                                    if a == at {
+                                        assert(found.contains_key(c));
+                                    } else if c == at {
+                                        assert(found.contains_key(a));
+                                    }
+                                }
+                            };
+                        }
+                    }
+                    i += 1;
+                },
+            }
         }
-        i += 1;
+    }
+    proof {
+        assert(pairs_scan(b, i as int, stop as int, open@, pairs@) == pairs@);
     }
     pairs
 }
+
+/// The byte-by-byte stage scan (the tests' `top_level_bytewise`) from `i`,
+/// with the spans found and where the stage being read started; where its
+/// loop ends.
+pub open spec fn stages_scan(
+    b: Seq<u8>,
+    i: int,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+    out: Seq<(usize, usize)>,
+    stage_start: usize,
+) -> (Seq<(usize, usize)>, usize)
+    decreases end - i,
+{
+    if i < 0 || i >= end || end > b.len() {
+        (out, stage_start)
+    } else {
+        match skip_ref(b, i, end) {
+            Some(n) => if i < n <= end {
+                stages_scan(b, n, end, inner, pairs, out, stage_start)
+            } else {
+                (out, stage_start)
+            },
+            None => if b[i] == 0x7Cu8 && !inner {
+                stages_scan(
+                    b,
+                    i + 1,
+                    end,
+                    inner,
+                    pairs,
+                    out.push((stage_start, i as usize)),
+                    (i + 1) as usize,
+                )
+            } else if b[i] == 0x5Bu8 {
+                if pairs.contains_key(i as usize) && i <= pairs[i as usize] < end {
+                    stages_scan(
+                        b,
+                        pairs[i as usize] + 1,
+                        end,
+                        inner,
+                        pairs,
+                        if inner {
+                            out.push(((i + 1) as usize, pairs[i as usize]))
+                        } else {
+                            out
+                        },
+                        stage_start,
+                    )
+                } else {
+                    (out, stage_start)
+                }
+            } else {
+                stages_scan(b, i + 1, end, inner, pairs, out, stage_start)
+            },
+        }
+    }
+}
+
+/// The reference stages (or, with `inner`, subsearches) of `start..end`.
+pub open spec fn stages_ref(
+    b: Seq<u8>,
+    start: usize,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+) -> Seq<(usize, usize)> {
+    let stop = stop_at(b, end);
+    let (out, stage_start) = stages_scan(b, start as int, stop, inner, pairs, Seq::empty(), start);
+    if !inner && stage_start < stop {
+        out.push((stage_start, stop as usize))
+    } else {
+        out
+    }
+}
+
+proof fn lemma_stages_jump(
+    b: Seq<u8>,
+    i: int,
+    j: int,
+    end: int,
+    inner: bool,
+    pairs: Map<usize, usize>,
+    out: Seq<(usize, usize)>,
+    stage_start: usize,
+)
+    requires
+        0 <= i <= j <= end <= b.len(),
+        forall|k: int| i <= k < j ==> !stage_stop(#[trigger] b[k]),
+    ensures
+        stages_scan(b, i, end, inner, pairs, out, stage_start) == stages_scan(
+            b,
+            j,
+            end,
+            inner,
+            pairs,
+            out,
+            stage_start,
+        ),
+    decreases j - i,
+{
+    if i < j {
+        lemma_skip_ref(b, i, end);
+        assert(!stage_stop(b[i]));
+        lemma_stages_jump(b, i + 1, j, end, inner, pairs, out, stage_start);
+    }
+}
+
+/// The stages of `start..end` and, with `inner`, the subsearches of it, at
+/// its top level: `stages_ref`.
+#[expect(clippy::collapsible_match, reason = "Verus takes no match guards with bindings here")]
+fn top_level_kernel(
+    source: &str,
+    (start, end): (usize, usize),
+    rule: HiddenRule,
+    pairs: &std::collections::HashMap<usize, usize>,
+    inner: bool,
+) -> (r: Vec<(usize, usize)>)
+    requires
+        vstd::std_specs::hash::hash_map_inv(pairs),
+    ensures
+        r@ == stages_ref(source.spec_bytes(), start, end as int, inner, pairs@),
+{
+    let bytes = source.as_bytes();
+    let ghost b = bytes@;
+    let stop = within(bytes, end);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut stage_start = start;
+    let mut i = start;
+    // A `[` never closed: nothing after it splits.
+    let mut cut = false;
+    while !cut && i < stop
+        invariant
+            b == bytes@,
+            b == source.spec_bytes(),
+            stop == stop_at(b, end as int),
+            stop <= b.len(),
+            start <= i,
+            vstd::std_specs::hash::hash_map_inv(pairs),
+            cut ==> i < stop,
+            stages_scan(b, start as int, stop as int, inner, pairs@, Seq::empty(), start) == if cut {
+                (out@, stage_start)
+            } else {
+                stages_scan(b, i as int, stop as int, inner, pairs@, out@, stage_start)
+            },
+        decreases stop - i + if cut { 0int } else { 1int },
+    {
+        let j = next_stage_stop(bytes, i, stop);
+        proof {
+            lemma_stages_jump(b, i as int, j as int, stop as int, inner, pairs@, out@, stage_start);
+        }
+        i = j;
+        if i < stop {
+            proof {
+                lemma_skip_ref(b, i as int, stop as int);
+            }
+            match hides(rule, source, i, stop) {
+                Some(next) => {
+                    i = next;
+                },
+                None => {
+                    if bytes[i] == b'|' && !inner {
+                        out.push((stage_start, i));
+                        stage_start = i + 1;
+                        i += 1;
+                    } else if bytes[i] == b'[' {
+                        match pairs.get(&i) {
+                            Some(&close) => {
+                                if i <= close && close < stop {
+                                    if inner {
+                                        out.push((i + 1, close));
+                                    }
+                                    i = close + 1;
+                                } else {
+                                    cut = true;
+                                }
+                            },
+                            None => {
+                                cut = true;
+                            },
+                        }
+                    } else {
+                        i += 1;
+                    }
+                },
+            }
+        }
+    }
+    if !inner && stage_start < stop {
+        out.push((stage_start, stop));
+    }
+    out
+}
+
+} // verus!
 
 /// The stages of `start..end` and, with `inner`, the subsearches of it, at
 /// its top level: a subsearch is jumped over by its pair, never rescanned
@@ -403,47 +1005,14 @@ fn bracket_pairs(
 /// never closed nothing splits, and it opens no subsearch, as before.
 fn top_level(
     source: &str,
-    (start, end): (usize, usize),
-    hidden: Hidden,
+    range: (usize, usize),
+    rule: HiddenRule,
     pairs: &std::collections::HashMap<usize, usize>,
     inner: bool,
 ) -> Vec<(usize, usize)> {
     #[cfg(test)]
     TOP_LEVELS.set(TOP_LEVELS.get() + 1);
-    let bytes = source.as_bytes();
-    let (mut out, mut stage_start, mut i) = (Vec::new(), start, start);
-    while i < end {
-        i = next_stop(bytes, i, end, &STAGE_STOPS);
-        if i >= end {
-            break;
-        }
-        if let Some(next) = hidden(source, i, end) {
-            i = next;
-            continue;
-        }
-        match bytes[i] {
-            b'|' if !inner => {
-                out.push((stage_start, i));
-                stage_start = i + 1;
-            }
-            b'[' => match pairs.get(&i) {
-                Some(&close) if close < end => {
-                    if inner {
-                        out.push((i + 1, close));
-                    }
-                    i = close + 1;
-                    continue;
-                }
-                _ => break,
-            },
-            _ => {}
-        }
-        i += 1;
-    }
-    if !inner && stage_start < end {
-        out.push((stage_start, end));
-    }
-    out
+    top_level_kernel(source, range, rule, pairs, inner)
 }
 
 #[cfg(debug_assertions)]
@@ -517,7 +1086,7 @@ pub(crate) fn closing_bracket(source: &str, open: usize) -> Option<usize> {
 pub(crate) fn walk_pipelines<S>(
     source: &str,
     (start, end): (usize, usize),
-    hidden: Hidden,
+    hidden: HiddenRule,
     order: Order,
     enter: impl FnMut(&[(usize, usize)]) -> S,
     stage: impl FnMut(&mut S, usize, (usize, usize)),
@@ -543,7 +1112,7 @@ pub(crate) struct Plan {
     at: usize,
     len: usize,
     range: (usize, usize),
-    hidden: usize,
+    hidden: HiddenRule,
     pairs: std::rc::Rc<std::collections::HashMap<usize, usize>>,
     /// Each pipeline: its stages, and for each stage the pipelines of its
     /// subsearches (indices into `frames`). The first is the outer one.
@@ -557,7 +1126,7 @@ type Pipeline = (Vec<(usize, usize)>, Vec<Vec<usize>>);
 impl Plan {
     /// Scans `start..end` of `source` as [`walk_pipelines`] does, every
     /// subsearch to [`MAX_SUBSEARCH_DEPTH`].
-    fn new(source: &str, (start, end): (usize, usize), hidden: Hidden) -> Self {
+    fn new(source: &str, (start, end): (usize, usize), hidden: HiddenRule) -> Self {
         let pairs = std::rc::Rc::new(bracket_pairs(source, (start, end), hidden));
         let mut frames = vec![(
             top_level(source, (start, end), hidden, &pairs, false),
@@ -588,10 +1157,9 @@ impl Plan {
             at: source.as_ptr() as usize,
             len: source.len(),
             range: (start, end),
-            // A function's address names it here: one rule is in use, and a
-            // copy of it at another address would only miss the plan and scan
+            // Another rule (the tests' copies) only misses the plan and scans
             // again, to the same result (the plan tests hold that).
-            hidden: hidden as usize,
+            hidden,
             pairs,
             frames,
         }
@@ -599,11 +1167,11 @@ impl Plan {
 
     /// Whether this plan is of `range` of this very `source` (its address
     /// and length, while the analysis that installed it borrows it).
-    fn serves(&self, source: &str, range: (usize, usize), hidden: Hidden) -> bool {
+    fn serves(&self, source: &str, range: (usize, usize), hidden: HiddenRule) -> bool {
         self.at == source.as_ptr() as usize
             && self.len == source.len()
             && self.range == range
-            && self.hidden == hidden as usize
+            && self.hidden == hidden
     }
 
     /// The walk: `enter` opens a pipeline, `stage` checks a stage, depth
@@ -664,7 +1232,7 @@ pub(crate) struct PlanScope<'a>(Option<std::rc::Rc<Plan>>, std::marker::PhantomD
 /// alike (perf, CIM, declared datasets and the search operators). The scope
 /// borrows `source`, so the plan, keyed by its address, cannot outlive it.
 pub(crate) fn plan_scope(source: &str) -> PlanScope<'_> {
-    let plan = std::rc::Rc::new(Plan::new(source, (0, source.len()), skip_hidden));
+    let plan = std::rc::Rc::new(Plan::new(source, (0, source.len()), HiddenRule::Scan));
     PlanScope(
         PLAN.with(|p| p.replace(Some(plan))),
         std::marker::PhantomData,
@@ -906,22 +1474,25 @@ mod plan_tests {
     /// order, with the same subsearch brackets installed (ADR 0014 §5).
     #[test]
     fn a_plan_walks_as_the_scanning_walk() {
-        let rules: [Hidden; 2] = [skip_hidden, crate::search_operators::skip_hidden_own];
+        let rules: [(Hidden, HiddenRule); 2] = [
+            (skip_hidden, HiddenRule::Scan),
+            (crate::search_operators::skip_hidden_own, HiddenRule::Own),
+        ];
         for source in texts() {
-            for hidden in rules {
+            for (hidden, rule) in rules {
                 for order in [Order::StageFirst, Order::SubsearchesFirst] {
                     let scanned = record(&source, order, |s, o, e, st| {
                         walk_scanning(s, (0, s.len()), hidden, o, e, st);
                     });
                     let planned = record(&source, order, |s, o, e, st| {
-                        Plan::new(s, (0, s.len()), hidden).walk(s, o, e, st);
+                        Plan::new(s, (0, s.len()), rule).walk(s, o, e, st);
                     });
                     assert_eq!(planned, scanned, "{source:?}");
                     // Installed for the analysis's rule: another rule's walk
                     // misses it and scans its own, to the same result.
                     let _scope = plan_scope(&source);
                     let installed = record(&source, order, |s, o, e, st| {
-                        walk_pipelines(s, (0, s.len()), hidden, o, e, st);
+                        walk_pipelines(s, (0, s.len()), rule, o, e, st);
                     });
                     assert_eq!(installed, scanned, "{source:?}");
                 }
@@ -937,7 +1508,7 @@ mod plan_tests {
     fn an_analysis_scans_its_pipelines_once() {
         let source = SAMPLES[1];
         let before = top_levels();
-        let _ = Plan::new(source, (0, source.len()), skip_hidden);
+        let _ = Plan::new(source, (0, source.len()), HiddenRule::Scan);
         let once = top_levels() - before;
         let before = top_levels();
         crate::analyze(source);
@@ -994,7 +1565,7 @@ mod plan_tests {
         static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn counting(source: &str, i: usize, end: usize) -> Option<usize> {
+    pub(super) fn counting(source: &str, i: usize, end: usize) -> Option<usize> {
         ASKED.set(ASKED.get() + 1);
         skip_hidden(source, i, end)
     }
@@ -1006,7 +1577,7 @@ mod plan_tests {
     fn a_scan_asks_its_rule_only_where_hidden_text_can_start() {
         for source in texts() {
             let range = (0, source.len());
-            let pairs = bracket_pairs(&source, range, skip_hidden);
+            let pairs = bracket_pairs(&source, range, HiddenRule::Scan);
             assert_eq!(
                 pairs,
                 bracket_pairs_bytewise(&source, range, skip_hidden),
@@ -1014,17 +1585,17 @@ mod plan_tests {
             );
             for inner in [false, true] {
                 assert_eq!(
-                    top_level(&source, range, skip_hidden, &pairs, inner),
+                    top_level(&source, range, HiddenRule::Scan, &pairs, inner),
                     top_level_bytewise(&source, range, skip_hidden, &pairs, inner),
                     "{source:?}"
                 );
             }
             let stops = source
                 .bytes()
-                .filter(|&b| PAIR_STOPS[usize::from(b)] || STAGE_STOPS[usize::from(b)])
+                .filter(|&b| matches!(b, b'"' | b'\'' | b'`' | b'[' | b']' | b'|'))
                 .count();
             ASKED.set(0);
-            let _ = Plan::new(&source, range, counting);
+            let _ = Plan::new(&source, range, HiddenRule::Counting);
             let asked = ASKED.get();
             assert!(
                 asked <= 3 * stops.max(1),
