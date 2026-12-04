@@ -517,12 +517,16 @@ impl Context {
     /// of work, spent before `convert` runs. `None` once the budget is spent,
     /// without running `convert`.
     ///
-    /// Every conversion reaches a child through here (#2625): a list's items
-    /// (`Vec`), a mapping's entries (`string_map`), a model's fields
-    /// (`Fields::field`, which the derive calls) and the hand-written lists
-    /// of `objects::checks`. So a conversion reads at most [`BUDGET`]
-    /// children: each read is a `Work` of [`Budget::tick`], which says
-    /// `Work` at most [`BUDGET`] times.
+    /// Every conversion converts a child through here (#2625): a list's items
+    /// (`Vec`), a mapping's entries (`string_map`, `objects::checks`'
+    /// references, `configuration::models`' visibility columns), a model's
+    /// fields (`Fields::field`, which the derive calls) and `objects::checks`'
+    /// vocabulary lists. So a conversion reads at most [`BUDGET`] children:
+    /// each read is a `Work` of [`Budget::tick`], which says `Work` at most
+    /// [`BUDGET`] times. A union's trials, `Option` and `Box` convert the node
+    /// itself; `Fields`' key scans and a model's hooks and `with` functions
+    /// read the node they are given without a unit, and convert a child only
+    /// through here.
     pub fn child<'n, R>(
         &mut self,
         segment: PathSegment,
