@@ -511,10 +511,11 @@ def owning_crate(path: str, dirs: Mapping[str, str]) -> str | None:
 
 
 def everything(plan: Plan, members: Iterable[str], reason: str) -> Plan:
-    """Mark every area and every crate."""
+    """Mark every area and every crate, and every proof."""
     plan.areas.update(AREAS)
     plan.crates.update(members)
     plan.checks.update(CHECKS)
+    plan.proofs = None
     plan.checks.add("throughput")
     plan.reasons.append(reason)
     return plan

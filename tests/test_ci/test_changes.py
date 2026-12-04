@@ -636,6 +636,30 @@ def test_a_pull_request_proves_only_the_verified_crates_it_reaches(
     assert plan(*paths)["verify_packages"] == packages
 
 
+def test_a_release_pull_request_proves_every_verified_crate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release pull request checks everything (#2631): its `verify` job proves
+    every verified crate (no `-p`), even when its change reaches only one."""
+    monkeypatch.setattr(
+        changes, "changed_paths", lambda base, head: ["crates/opentide-connectors/src/lib.rs"]
+    )
+    env = {
+        "EVENT": "pull_request",
+        "BASE_SHA": "aaa",
+        "HEAD_SHA": "bbb",
+        "BASE_REF": "development",
+        "HEAD_REF": "release/1.0",
+        "LABELS": "[]",
+    }
+    result: Any = changes.plan_run(env, metadata())
+    assert result.release is True
+    dirs, _ = changes.workspace_graph(metadata())
+    outputs = result.outputs(dirs)
+    assert outputs["verify"] == "true"
+    assert outputs["verify_packages"] == ""
+
+
 def test_the_verify_job_passes_the_packages_to_the_command() -> None:
     """ci.yml hands `verify_packages` to `cargo xtask verify`, which keeps its
     pin check whatever it proves."""
