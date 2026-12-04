@@ -148,10 +148,14 @@ pub enum Tick {
 /// out. A trial conversion (a union member) works on a copy, which
 /// [`Budget::absorb`] folds back.
 ///
-/// Proved with Verus (#2625): a conversion does at most [`BUDGET`] units of
-/// work ([`Budget::tick`] says `Work` at most that many times, and absorbing a
-/// trial never gives work back), and once they are spent every tick says
-/// stop, `StopNow` (the one `Limit` error) exactly once.
+/// Proved with Verus (#2625): the work spent never decreases and never
+/// passes [`BUDGET`]; each `Work` of [`Budget::tick`] spends exactly one
+/// unit, so a budget says `Work` at most [`BUDGET`] times; absorbing a trial
+/// keeps the more spent of the two, so the work of a trial (a copy, ticked,
+/// then absorbed before the next copy is made) is the caller's; and once the
+/// units are spent every tick says stop, `StopNow` (the one `Limit` error)
+/// exactly once. [`Context::child`] reads a child only on a `Work`, so a
+/// conversion reads at most [`BUDGET`] children.
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
     remaining: usize,
@@ -226,6 +230,7 @@ impl Budget {
                 && final(self).stopped() == old(self).stopped(),
             r != Tick::Work ==> final(self).spent() == BUDGET && final(self).stopped(),
             (r == Tick::StopNow) == (old(self).spent() == BUDGET && !old(self).stopped()),
+            old(self).spent() <= final(self).spent() <= BUDGET,
     {
         proof {
             use_type_invariant(&*self);
@@ -253,6 +258,7 @@ impl Budget {
             }),
             final(self).stopped() == (old(self).stopped() || trial.stopped()),
             stops_now == (trial.stopped() && !old(self).stopped()),
+            old(self).spent() <= final(self).spent() <= BUDGET,
     {
         proof {
             use_type_invariant(&*self);
@@ -286,6 +292,9 @@ pub struct Context {
     errors: Vec<SchemaError>,
     budget: Budget,
     model_checks: bool,
+    /// The children read so far ([`Self::child`]), for the tests.
+    #[cfg(test)]
+    children: usize,
 }
 
 impl Default for Context {
@@ -302,6 +311,8 @@ impl Context {
             errors: Vec::new(),
             budget: Budget::new(),
             model_checks: true,
+            #[cfg(test)]
+            children: 0,
         }
     }
 
@@ -406,6 +417,39 @@ impl Context {
         self.at(PathSegment::Index(index), f)
     }
 
+    /// Converts `node`, a child of the value being converted (a list's
+    /// item, a mapping's entry, a model's field), under `segment`: one unit
+    /// of work, spent before `convert` runs. `None` once the budget is spent,
+    /// without running `convert`.
+    ///
+    /// Every conversion reaches a child through here (#2625): a list's items
+    /// (`Vec`), a mapping's entries (`string_map`), a model's fields
+    /// (`Fields::field`, which the derive calls) and the hand-written lists
+    /// of `objects::checks`. So a conversion reads at most [`BUDGET`]
+    /// children: each read is a `Work` of [`Budget::tick`], which says
+    /// `Work` at most [`BUDGET`] times.
+    pub fn child<'n, R>(
+        &mut self,
+        segment: PathSegment,
+        node: Node<'n>,
+        convert: impl FnOnce(Node<'n>, &mut Self) -> R,
+    ) -> Option<R> {
+        if !self.tick() {
+            return None;
+        }
+        #[cfg(test)]
+        {
+            self.children += 1;
+        }
+        Some(self.at(segment, |cx| convert(node, cx)))
+    }
+
+    /// How many children the conversion read ([`Self::child`]).
+    #[cfg(test)]
+    pub(crate) fn children(&self) -> usize {
+        self.children
+    }
+
     /// The errors reported, in order.
     pub fn into_errors(self) -> Vec<SchemaError> {
         self.errors
@@ -424,10 +468,16 @@ impl Context {
             errors: Vec::new(),
             budget: self.budget,
             model_checks: self.model_checks,
+            #[cfg(test)]
+            children: self.children,
         }
     }
 
     fn absorb_budget(&mut self, trial: &Self) {
+        #[cfg(test)]
+        {
+            self.children = self.children.max(trial.children);
+        }
         if self.budget.absorb(trial.budget) {
             self.report_limit();
         }
@@ -609,14 +659,14 @@ impl<'n> Fields<'n> {
         };
         self.used[index] = true;
         let value = self.entries.get(index)?.value;
-        cx.at_key(name, |cx| {
+        cx.child(PathSegment::Key(name.to_owned()), value, |value, cx| {
             if let Some(before) = before
                 && !before(value, cx)
             {
                 return None;
             }
             convert(value, cx)
-        })
+        })?
     }
 
     /// The entries no field took, in the document's order: `invalid_mapping_key` for
@@ -972,10 +1022,7 @@ impl<T: FromNode> FromNode for Vec<T> {
         let mut values = Vec::with_capacity(items.len());
         let mut ok = true;
         for (index, item) in items.iter().enumerate() {
-            if !cx.tick() {
-                return None;
-            }
-            match cx.at_index(index, |cx| T::from_node(item, cx)) {
+            match cx.child(PathSegment::Index(index), item, T::from_node)? {
                 Some(value) => values.push(value),
                 None => ok = false,
             }
@@ -1006,20 +1053,21 @@ fn string_map<V: FromNode, M: Default>(
     let mut values = M::default();
     let mut ok = true;
     for entry in entries {
-        if !cx.tick() {
-            return None;
-        }
-        let key = entry.key.to_string();
-        cx.at_key(&key, |cx| {
-            let name = cx.at_key("[key]", |cx| String::from_node(entry.key, cx));
-            let value = V::from_node(entry.value, cx);
-            match (name, value) {
-                (Some(name), Some(value)) => {
-                    insert(&mut values, name, value);
+        // An entry is one child: its key is read with its value.
+        cx.child(
+            PathSegment::Key(entry.key.to_string()),
+            entry.value,
+            |value, cx| {
+                let name = cx.at_key("[key]", |cx| String::from_node(entry.key, cx));
+                let value = V::from_node(value, cx);
+                match (name, value) {
+                    (Some(name), Some(value)) => {
+                        insert(&mut values, name, value);
+                    }
+                    _ => ok = false,
                 }
-                _ => ok = false,
-            }
-        });
+            },
+        )?;
     }
     ok.then_some(values)
 }
@@ -1073,6 +1121,77 @@ mod tests {
 
     fn texts(node: Node<'_>, cx: &mut Context) -> Option<Either> {
         Vec::<String>::from_node(node, cx).map(Either::Texts)
+    }
+
+    /// #2625: every child a conversion reads goes through `Context::child`,
+    /// so a tree of aliases far past the budget is read at most `BUDGET`
+    /// times, through lists, mappings and a union's trials alike, and the
+    /// conversion stops with its one `Limit`.
+    #[test]
+    fn a_conversion_reads_at_most_the_budget_of_children() {
+        // Past the budget, yet within the loader's alias budget (#1927):
+        // 21,000 written items, then five aliases of them.
+        let items = vec!["x"; 21_000].join(", ");
+        let text =
+            format!("l0: &l0 [{items}]\nroot: {{a: *l0, b: *l0, c: *l0, d: *l0, e: [*l0]}}\n");
+        let Ok(document) = load(&text) else {
+            panic!("the document loads");
+        };
+        let root = document.root_node().unwrap().get("root").unwrap();
+        let members = [
+            Member {
+                shape: <BTreeMap<String, Tree>>::shape,
+                convert: |node, cx| <BTreeMap<String, Tree>>::from_node(node, cx).map(|_| ()),
+            },
+            Member {
+                shape: <BTreeMap<String, Vec<String>>>::shape,
+                convert: |node, cx| {
+                    <BTreeMap<String, Vec<String>>>::from_node(node, cx).map(|_| ())
+                },
+            },
+        ];
+        let mut cx = Context::new();
+        assert_eq!(union_value(root, &mut cx, &members), None);
+        assert!(cx.children() <= BUDGET, "{}", cx.children());
+        assert!(cx.budget.is_stopped());
+        let errors = cx.into_errors();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|error| error.kind == ErrorKind::Limit)
+                .count(),
+            1
+        );
+    }
+
+    /// Any value, as deep as it goes: a mapping of these, a list of them, or
+    /// a string, each read by a union's trials.
+    #[derive(Debug)]
+    struct Tree(#[expect(dead_code, reason = "only the conversion's work is asserted")] u8);
+
+    impl FromNode for Tree {
+        fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+            union_value(
+                node,
+                cx,
+                &[
+                    Member {
+                        shape: <BTreeMap<String, Tree>>::shape,
+                        convert: |node, cx| {
+                            <BTreeMap<String, Tree>>::from_node(node, cx).map(|_| Tree(0))
+                        },
+                    },
+                    Member {
+                        shape: Vec::<Tree>::shape,
+                        convert: |node, cx| Vec::<Tree>::from_node(node, cx).map(|_| Tree(0)),
+                    },
+                    Member {
+                        shape: String::shape,
+                        convert: |node, cx| String::from_node(node, cx).map(|_| Tree(0)),
+                    },
+                ],
+            )
+        }
     }
 
     #[test]
