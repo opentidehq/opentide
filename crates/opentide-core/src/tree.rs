@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::node::Mark;
 
@@ -40,7 +40,7 @@ pub(crate) struct Tree {
     pub(crate) lines: Vec<(usize, usize)>,
     /// Each line as characters, made the first time a span reads it, so many errors on one
     /// long line (a flow mapping) read it once.
-    pub(crate) line_chars: Vec<OnceLock<Box<[char]>>>,
+    pub(crate) line_chars: Vec<crate::node::LineCell>,
 }
 
 impl Tree {
@@ -55,7 +55,7 @@ impl Tree {
     /// Sets the source and its line tables.
     pub(crate) fn set_source(&mut self, source: String) {
         self.lines = crate::node::split_lines(&source);
-        self.line_chars = std::iter::repeat_with(OnceLock::new)
+        self.line_chars = std::iter::repeat_with(crate::node::LineCell::default)
             .take(self.lines.len())
             .collect();
         self.source = source;

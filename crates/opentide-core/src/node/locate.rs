@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -139,40 +140,33 @@ impl Document {
         }
     }
 
-    /// Line `number` (from 1), as characters, made once per line.
+    /// Line `number` (from 1), as characters, made once per line: the
+    /// chars of its byte range (`split_lines`, proved), through
+    /// `LineCell::chars`.
     fn line_chars(&self, number: usize) -> Option<&[char]> {
         let index = number.checked_sub(1)?;
         let &(start, end) = self.tree.lines.get(index)?;
-        // `split_lines` cuts at ASCII line breaks: char boundaries (proved).
-        let line = self.tree.source.get(start..end);
-        debug_assert!(
-            line.is_some(),
-            "{start}..{end} in {} bytes",
-            self.tree.source.len()
-        );
-        let line = line?;
-        let chars = self
-            .tree
+        self.tree
             .line_chars
             .get(index)?
-            .get_or_init(|| line.chars().collect());
-        Some(chars)
+            .chars(&self.tree.source, start, end)
     }
 
     /// The span from `start` to `end` when both are on one line and it is not
-    /// empty; quotes around a scalar are left out ([`one_line_cols`]).
+    /// empty; quotes around a scalar are left out (`span_on_line`, proved: its
+    /// text is exactly the line's chars between its columns).
     fn one_line(&self, start: Mark, end: Mark, unquote: bool, found: bool) -> Option<Span> {
         if start.line() != end.line() || end.column() <= start.column() {
             return None;
         }
-        let text = self.line_chars(start.line())?;
-        let (first, last) = one_line_cols(text, start.column(), end.column(), unquote)?;
+        let line = self.line_chars(start.line())?;
+        let (first, last, text) = span_on_line(line, start.column(), end.column(), unquote)?;
         Some(Span {
             line: start.line(),
             column: first + 1,
             end_line: start.line(),
             end_column: last + 1,
-            text: text.get(first..last)?.iter().collect(),
+            text,
             found,
         })
     }
@@ -549,6 +543,76 @@ fn last_dash(text: &[char], upto: usize) -> (r: Option<usize>)
     None
 }
 
+/// The chars `first..last` of `line`, as a string.
+fn chars_between(line: &[char], first: usize, last: usize) -> (r: String)
+    requires
+        first <= last <= line@.len(),
+    ensures
+        r@ == line@.subrange(first as int, last as int),
+{
+    let mut text = String::new();
+    let mut at = first;
+    while at < last
+        invariant
+            first <= at <= last <= line@.len(),
+            text@ == line@.subrange(first as int, at as int),
+        decreases last - at,
+    {
+        text.push(line[at]);
+        at += 1;
+        assert(text@ =~= line@.subrange(first as int, at as int));
+    }
+    text
+}
+
+/// The span a finding takes on `line` from the 1-based columns `start_col`
+/// to `end_col` (`one_line_spec`): its columns from 0 (`last` exclusive) and
+/// its text, exactly the line's chars between them.
+pub(crate) fn span_on_line(line: &[char], start_col: usize, end_col: usize, unquote: bool) -> (r:
+    Option<(usize, usize, String)>)
+    ensures
+        r matches Some((first, last, text)) ==> first < last <= line@.len() && text@
+            == line@.subrange(first as int, last as int) && one_line_spec(
+            line@,
+            start_col as int,
+            end_col as int,
+            unquote,
+        ) == Some((first as int, last as int)),
+        r is None ==> one_line_spec(line@, start_col as int, end_col as int, unquote) is None,
+{
+    let (first, last) = one_line_cols(line, start_col, end_col, unquote)?;
+    Some((first, last, chars_between(line, first, last)))
+}
+
+/// A line's chars, made the first time a span reads the line, so many
+/// errors on one long line (a flow mapping) read it once.
+#[verifier::external_body]
+pub(crate) struct LineCell(OnceLock<Box<[char]>>);
+
+impl LineCell {
+    /// The chars of `source`'s bytes `start..end`: `None` unless both are
+    /// char boundaries in order. Trusted adapter: `str::get` and
+    /// `OnceLock::get_or_init`, which returns what its first call made; a
+    /// line's cell is filled only here, from that line's byte range
+    /// (`Tree::set_source` makes one cell a line of `split_lines`).
+    #[verifier::external_body]
+    pub(crate) fn chars<'a>(&'a self, source: &'a str, start: usize, end: usize) -> (r: Option<
+        &'a [char],
+    >)
+        ensures
+            r matches Some(chars) ==> start <= end && opentide_spec::char_boundary(
+                source@,
+                start as nat,
+            ) && opentide_spec::char_boundary(source@, end as nat) && chars@ == source@.subrange(
+                opentide_spec::chars_within(source@, start as nat) as int,
+                opentide_spec::chars_within(source@, end as nat) as int,
+            ),
+    {
+        let line = source.get(start..end)?;
+        Some(self.0.get_or_init(|| line.chars().collect()))
+    }
+}
+
 /// Whether byte `b` breaks a line in YAML: `\r` or `\n`.
 pub open spec fn is_break(b: u8) -> bool {
     b == 13 || b == 10
@@ -682,6 +746,18 @@ pub(crate) fn split_lines(source: &str) -> (lines: Vec<(usize, usize)>)
 }
 
 } // verus!
+
+impl Default for LineCell {
+    fn default() -> Self {
+        Self(OnceLock::new())
+    }
+}
+
+impl std::fmt::Debug for LineCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 #[cfg(test)]
 mod tests {

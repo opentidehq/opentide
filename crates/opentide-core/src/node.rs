@@ -55,7 +55,7 @@ use accounts::Accounts;
 /// A `String` that keeps up to 24 bytes inline ([`compact_str`]): what a mapping key is
 /// compared by while a document is read.
 pub use compact_str::CompactString;
-pub(crate) use locate::split_lines;
+pub(crate) use locate::{LineCell, split_lines};
 pub use locate::{Locator, Span};
 
 verus! {
@@ -79,11 +79,14 @@ pub const EXPANSION_FACTOR: u64 = 10;
 } // verus!
 
 pub use mark::Mark;
+use mark::Marks;
 
 /// [`Mark`], in a module of its own: its fields are private to the rest of
 /// `node` too.
 mod mark {
     use vstd::prelude::*;
+    #[cfg(verus_keep_ghost)]
+    use vstd::std_specs::iter::IteratorSpec;
 
     verus! {
 
@@ -99,6 +102,263 @@ mod mark {
         index: u32,
         line: u32,
         column: u32,
+    }
+
+    /// `n`, or `u32::MAX` past it: how a mark holds a position.
+    pub open spec fn small(n: int) -> u32 {
+        if n > u32::MAX {
+            u32::MAX
+        } else {
+            n as u32
+        }
+    }
+
+    /// Whether a line of `t` starts at char `k`: just after a line break
+    /// (`\n`, a `\r` not followed by `\n`, or the `\n` of a `\r\n`), as YAML
+    /// breaks lines.
+    pub open spec fn is_line_start(t: Seq<char>, k: int) -> bool {
+        0 < k <= t.len() && (t[k - 1] == '\n' || (t[k - 1] == '\r' && !(k < t.len() && t[k]
+            == '\n')))
+    }
+
+    /// How many lines of `t` start at chars `1..=k`.
+    pub open spec fn breaks_before(t: Seq<char>, k: int) -> int
+        decreases k,
+    {
+        if k <= 0 {
+            0
+        } else {
+            breaks_before(t, k - 1) + if is_line_start(t, k) {
+                1int
+            } else {
+                0int
+            }
+        }
+    }
+
+    /// Where the line of char `k` of `t` starts.
+    pub open spec fn last_start(t: Seq<char>, k: int) -> int
+        decreases k,
+    {
+        if k <= 0 {
+            0
+        } else if is_line_start(t, k) {
+            k
+        } else {
+            last_start(t, k - 1)
+        }
+    }
+
+    /// Line counts are not negative, and a line starts at or before its
+    /// chars.
+    pub proof fn lemma_line_bounds(t: Seq<char>, k: int)
+        ensures
+            breaks_before(t, k) >= 0,
+            k >= 0 ==> 0 <= last_start(t, k) <= k,
+        decreases k,
+    {
+        if k > 0 {
+            lemma_line_bounds(t, k - 1);
+        }
+    }
+
+    impl Mark {
+        /// The char index it holds.
+        pub closed spec fn index_of(&self) -> u32 {
+            self.index
+        }
+
+        /// The line it holds.
+        pub closed spec fn line_of(&self) -> u32 {
+            self.line
+        }
+
+        /// The column it holds.
+        pub closed spec fn column_of(&self) -> u32 {
+            self.column
+        }
+
+        /// Whether it is char `k` of `t`: its index, its line (1 and the
+        /// lines that start up to it) and its column (1 and the chars since
+        /// its line started), each held as `small`.
+        pub open spec fn is_at(&self, t: Seq<char>, k: int) -> bool {
+            &&& self.index_of() == small(k)
+            &&& self.line_of() == small(1 + breaks_before(t, k))
+            &&& self.column_of() == small(1 + k - last_start(t, k))
+        }
+    }
+
+    /// One more, or `u32::MAX` at it.
+    fn next_small(n: u32) -> (r: u32)
+        ensures
+            r == if n == u32::MAX {
+                u32::MAX
+            } else {
+                (n + 1) as u32
+            },
+    {
+        if n == u32::MAX {
+            u32::MAX
+        } else {
+            n + 1
+        }
+    }
+
+    /// The marks of a source, from char indexes alone: its line and column
+    /// are counted from the text, never taken from the parser. Reads the text
+    /// once while the indexes asked for grow, as the parser's events do, and
+    /// from its start again when one goes back.
+    pub(crate) struct Marks<'s> {
+        source: &'s str,
+        /// The chars after the one at `index`.
+        chars: std::str::Chars<'s>,
+        /// The char at `index`, `None` at the end.
+        next: Option<char>,
+        index: usize,
+        line: u32,
+        column: u32,
+        #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+        text: Ghost<Seq<char>>,
+    }
+
+    impl<'s> Marks<'s> {
+        /// The text.
+        pub(crate) closed spec fn text(&self) -> Seq<char> {
+            self.text@
+        }
+
+        /// The char the cursor is at.
+        pub(crate) closed spec fn at(&self) -> usize {
+            self.index
+        }
+
+        /// The cursor is at char `index`, with that char's line and column.
+        pub(crate) closed spec fn wf(&self) -> bool {
+            let t = self.text@;
+            &&& t == self.source@
+            &&& t.len() <= usize::MAX
+            &&& self.index <= t.len()
+            &&& self.next == if self.index < t.len() {
+                Some(t[self.index as int])
+            } else {
+                None
+            }
+            &&& self.index < t.len() ==> self.chars.remaining() == t.skip(self.index + 1)
+            &&& self.line == small(1 + breaks_before(t, self.index as int))
+            &&& self.column == small(1 + self.index - last_start(t, self.index as int))
+        }
+
+        /// The marks of `source`, from its first char.
+        #[expect(clippy::needless_as_bytes, reason = "Verus specifies `as_bytes`, not `str::len`")]
+        pub(crate) fn new(source: &'s str) -> (r: Self)
+            ensures
+                r.wf(),
+                r.text() == source@,
+                r.at() == 0,
+        {
+            let ghost t = source@;
+            proof {
+                opentide_spec::lemma_encode_utf8_len(t);
+                opentide_spec::lemma_lengths_bounded(t);
+            }
+            let _bytes = source.as_bytes().len();
+            assert(t.len() <= _bytes);
+            let mut chars = source.chars();
+            let next = chars.next();
+            proof {
+                if t.len() > 0 {
+                    assert(t.skip(0).skip(1) =~= t.skip(1));
+                }
+            }
+            Marks { source, chars, next, index: 0, line: 1, column: 1, text: Ghost(t) }
+        }
+
+        /// The mark of char `index`: of the text's end past it. Total.
+        #[expect(clippy::cast_possible_truncation, reason = "checked: at most `u32::MAX` where it is cast")]
+        pub(crate) fn mark(&mut self, index: usize) -> (r: Mark)
+            requires
+                old(self).wf(),
+            ensures
+                final(self).wf(),
+                final(self).text() == old(self).text(),
+                r.is_at(
+                    old(self).text(),
+                    if index < old(self).text().len() {
+                        index as int
+                    } else {
+                        old(self).text().len() as int
+                    },
+                ),
+        {
+            if index < self.index {
+                *self = Marks::new(self.source);
+            }
+            let ghost t = self.text@;
+            while self.index < index
+                invariant
+                    self.wf(),
+                    self.text@ == t,
+                    self.index <= index,
+                ensures
+                    self.wf(),
+                    self.text@ == t,
+                    self.index == if index < t.len() {
+                        index
+                    } else {
+                        t.len() as usize
+                    },
+                decreases t.len() - self.index,
+            {
+                let Some(c) = self.next else {
+                    break;
+                };
+                let after = self.chars.next();
+                let ghost k = self.index as int;
+                proof {
+                    if k + 1 < t.len() {
+                        assert(t.skip(k + 1).skip(1) =~= t.skip(k + 2));
+                        assert(t.skip(k + 1)[0] == t[k + 1]);
+                    }
+                }
+                // A line starts after `c` when it breaks one: `\n`, or a `\r`
+                // whose `\n` does not follow.
+                let breaks = match after {
+                    Some('\n') => c == '\n',
+                    _ => c == '\n' || c == '\r',
+                };
+                if breaks {
+                    self.line = next_small(self.line);
+                    self.column = 1;
+                } else {
+                    self.column = next_small(self.column);
+                }
+                self.index += 1;
+                self.next = after;
+                proof {
+                    lemma_line_bounds(t, k);
+                    assert(is_line_start(t, k + 1) == breaks);
+                    assert(self.next == if k + 1 < t.len() {
+                        Some(t[k + 1])
+                    } else {
+                        None
+                    });
+                    assert(self.index < t.len() ==> self.chars.remaining() == t.skip(self.index + 1));
+                    assert(breaks_before(t, k + 1) == breaks_before(t, k) + if breaks {
+                        1int
+                    } else {
+                        0int
+                    });
+                    assert(self.line == small(1 + breaks_before(t, k + 1)));
+                    assert(self.column == small(1 + (k + 1) - last_start(t, k + 1)));
+                };
+            }
+            let index = if self.index > u32::MAX as usize {
+                u32::MAX
+            } else {
+                self.index as u32
+            };
+            Mark { index, line: self.line, column: self.column }
+        }
     }
 
     } // verus!
@@ -128,10 +388,6 @@ mod mark {
         /// Column, from 1, in code points.
         pub fn column(self) -> usize {
             self.column as usize
-        }
-
-        pub(super) fn from_saphyr(marker: saphyr::Marker) -> Self {
-            Self::new(marker.index(), marker.line(), marker.col() + 1)
         }
     }
 }
@@ -206,13 +462,13 @@ impl LoadError {
         Self::new(kind, problem, Some(mark))
     }
 
-    fn from_scan(error: &ScanError) -> Self {
+    fn from_scan(error: &ScanError, mark: Mark) -> Self {
         let kind = if TAB_INDENTATION.contains(&error.info()) {
             LoadErrorKind::TabIndentation
         } else {
             LoadErrorKind::Syntax
         };
-        Self::at(kind, error.info(), Mark::from_saphyr(*error.marker()))
+        Self::at(kind, error.info(), mark)
     }
 }
 
@@ -1513,41 +1769,29 @@ fn never_closes(source: &str, at: usize) -> bool {
     true
 }
 
-/// The tab the scanner means when it reports one at `from`: the first tab
+/// The tab the scanner means when it reports one at `from`: the char index of the first tab
 /// at or after `from` with only blanks before it on its line, within the
 /// next lines. The scanner reports a tab used for indentation where it was
 /// reading on the line before (B9: `4:14` for a tab at `5:1`).
-fn tab_after(source: &str, from: Mark) -> Option<Mark> {
-    let mut line = from.line();
-    let mut column = from.column();
+fn tab_after(source: &str, from: Mark) -> Option<usize> {
     let mut previous = '\0';
     let mut indent = false;
     let mut breaks = 0;
     for (offset, character) in source.chars().skip(from.index()).enumerate() {
         match character {
-            '\t' if indent || offset == 0 => {
-                return Some(Mark::new(from.index() + offset, line, column));
-            }
+            '\t' if indent || offset == 0 => return Some(from.index() + offset),
             // The `\n` of a CRLF: the line was counted at its `\r`.
-            '\n' if previous == '\r' => {
-                previous = character;
-                continue;
-            }
+            '\n' if previous == '\r' => {}
             '\n' | '\r' => {
                 breaks += 1;
                 if breaks > 2 {
                     return None;
                 }
-                line += 1;
-                column = 1;
                 indent = true;
-                previous = character;
-                continue;
             }
             ' ' | '\t' => {}
             _ => indent = false,
         }
-        column += 1;
         previous = character;
     }
     None
@@ -1555,32 +1799,16 @@ fn tab_after(source: &str, from: Mark) -> Option<Mark> {
 
 /// The first character YAML 1.2 does not allow in a stream (§5.1: C0
 /// controls other than tab and line breaks, DEL, C1 controls other than NEL,
-/// U+FFFE and U+FFFF), with its position. saphyr reads them as text.
-fn non_printable(source: &str) -> Option<(char, Mark)> {
-    let mut line = 1;
-    let mut column = 1;
-    let mut previous = '\0';
-    for (index, character) in source.chars().enumerate() {
+/// U+FFFE and U+FFFF), with its char index. saphyr reads them as text.
+fn non_printable(source: &str) -> Option<(char, usize)> {
+    source.chars().enumerate().find_map(|(index, character)| {
         let printable = matches!(character, '\t' | '\n' | '\r' | '\u{85}')
             || ('\u{20}'..='\u{7e}').contains(&character)
             || ('\u{a0}'..='\u{d7ff}').contains(&character)
             || ('\u{e000}'..='\u{fffd}').contains(&character)
             || character >= '\u{10000}';
-        if !printable {
-            return Some((character, Mark::new(index, line, column)));
-        }
-        match character {
-            // The `\n` of a `\r\n`: the `\r` broke the line already.
-            '\n' if previous == '\r' => {}
-            '\n' | '\r' => {
-                line += 1;
-                column = 1;
-            }
-            _ => column += 1,
-        }
-        previous = character;
-    }
-    None
+        (!printable).then_some((character, index))
+    })
 }
 
 impl Builder {
@@ -1588,12 +1816,13 @@ impl Builder {
     /// reading (B9): a tab the scanner reports at the end of the line before
     /// it moves onto the tab, and a `[` or `{` still open is named.
     fn scan_error(&self, error: &ScanError, source: &str) -> LoadError {
-        let mut found = LoadError::from_scan(error);
+        let mut marks = Marks::new(source);
+        let mark = marks.mark(error.marker().index());
+        let mut found = LoadError::from_scan(error, mark);
         if error.info().contains("tab")
-            && let Some(mark) = found.mark
             && let Some(tab) = tab_after(source, mark)
         {
-            found.mark = Some(tab);
+            found.mark = Some(marks.mark(tab));
         }
         let open = self.accounts.innermost_first().find_map(|frame| {
             let start = frame.start;
@@ -1612,7 +1841,9 @@ impl Builder {
     }
 
     fn run(mut self, source: &str) -> Result<Tree, LoadError> {
-        if let Some((character, mark)) = non_printable(source) {
+        let mut marks = Marks::new(source);
+        if let Some((character, index)) = non_printable(source) {
+            let mark = marks.mark(index);
             return Err(LoadError::at(
                 LoadErrorKind::Syntax,
                 format!(
@@ -1634,8 +1865,8 @@ impl Builder {
         let unterminated_content = !last_line.trim_matches([' ', '\t']).is_empty();
         for event in Parser::new_from_str(source) {
             let (event, span) = event.map_err(|error| self.scan_error(&error, source))?;
-            let start = Mark::from_saphyr(span.start);
-            let end = Mark::from_saphyr(span.end);
+            let start = marks.mark(span.start.index());
+            let end = marks.mark(span.end.index());
             match event {
                 Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}
                 Event::DocumentStart(_) => {
@@ -2372,6 +2603,27 @@ mod tests {
         assert_eq!(seen.len(), TAB_INDENTATION.len(), "{seen:?}");
         // A syntax error that is not a tab in the indentation stays one.
         assert_eq!(load("a: [1\n").unwrap_err().kind, LoadErrorKind::Syntax);
+    }
+
+    #[test]
+    fn marks_count_lines_and_columns_from_the_text() {
+        let text = "a\r\nbé\rc\nd";
+        let mut marks = Marks::new(text);
+        let mut at = |index: usize| {
+            let mark = marks.mark(index);
+            (mark.index(), mark.line(), mark.column())
+        };
+        assert_eq!(at(0), (0, 1, 1));
+        assert_eq!(at(4), (4, 2, 2));
+        assert_eq!(at(6), (6, 3, 1));
+        assert_eq!(at(8), (8, 4, 1));
+        // Back, from the start again.
+        assert_eq!(at(3), (3, 2, 1));
+        // The `\n` of a CRLF is on its `\r`'s line.
+        assert_eq!(at(2), (2, 1, 3));
+        // Past the end: the end.
+        assert_eq!(at(99), (9, 4, 2));
+        assert_eq!(Marks::new("").mark(5).index(), 0);
     }
 
     #[test]
