@@ -190,81 +190,6 @@ pub proof fn lemma_sorted_disjoint_from_neighbours(spans: Seq<(nat, nat)>)
     }
 }
 
-
-/// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits
-/// as byte ranges, #2619).
-pub struct SpliceEdit<T> {
-    /// The first element replaced.
-    pub start: int,
-    /// One past the last element replaced.
-    pub end: int,
-    /// What takes its place.
-    pub insert: Seq<T>,
-}
-
-/// `t` with `e` applied.
-pub open spec fn apply_edit<T>(t: Seq<T>, e: SpliceEdit<T>) -> Seq<T> {
-    splice(t, e.start, e.end, e.insert)
-}
-
-/// Edits listed right to left, each well formed and ending where or before
-/// the one before it starts: two never overlap, and spans that only touch
-/// (`end == start`) are not overlapping.
-pub open spec fn descending_apart<T>(es: Seq<SpliceEdit<T>>) -> bool {
-    &&& forall|i: int| 0 <= i < es.len() ==> 0 <= (#[trigger] es[i]).start <= es[i].end
-    &&& forall|i: int| 0 <= i < es.len() - 1 ==> (#[trigger] es[i + 1]).end <= es[i].start
-}
-
-/// The edits one by one, in list order: each applied to the text the
-/// ones before it left.
-pub open spec fn applied<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>) -> Seq<T>
-    decreases es.len(),
-{
-    if es.len() == 0 {
-        t
-    } else {
-        apply_edit(applied(t, es.drop_last()), es.last())
-    }
-}
-
-/// The edits all at once, cut out of the original: the text between them
-/// (the gaps, read from the original) with each edit's insert in its place.
-/// `from` is where the next gap starts; the edits are right to left.
-pub open spec fn cut_from<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int) -> Seq<T>
-    decreases es.len(),
-{
-    if es.len() == 0 {
-        t.skip(from)
-    } else {
-        let e = es.last();
-        t.subrange(from, e.start) + e.insert + cut_from(t, es.drop_last(), e.end)
-    }
-}
-
-/// How much longer the text gets with all of `es` applied.
-pub open spec fn growth<T>(es: Seq<SpliceEdit<T>>) -> int
-    decreases es.len(),
-{
-    if es.len() == 0 {
-        0
-    } else {
-        growth(es.drop_last()) + es.last().insert.len() - (es.last().end - es.last().start)
-    }
-}
-
-/// How far the original's position `p` moves: by the growth of every edit
-/// that ends at or before it.
-pub open spec fn shift<T>(es: Seq<SpliceEdit<T>>, p: int) -> int
-    decreases es.len(),
-{
-    if es.len() == 0 {
-        0
-    } else {
-        shift(es.drop_last(), p) + if es.last().end <= p {
-            es.last().insert.len() - (es.last().end - es.last().start)
-        } else {
-            0
-
 /// The bytes `char::len_utf8` reads from a lead byte: what a UTF-8 decoder
 /// steps over.
 pub open spec fn lead_len(b: u8) -> nat {
@@ -449,6 +374,240 @@ pub proof fn lemma_chars_within(t: Seq<char>, o: nat)
             assert(t.take(k + 1) =~= d.take(k + 1));
         } else {
             assert(t.take(k + 1) =~= t);
+        }
+    }
+}
+
+/// Any `k` whose prefix fits in `o` bytes and whose next char does not is
+/// [`chars_within`].
+pub proof fn lemma_chars_within_unique(t: Seq<char>, o: nat, k: int)
+    requires
+        0 <= k <= t.len(),
+        utf8_len(t.take(k)) <= o,
+        k < t.len() ==> utf8_len(t.take(k + 1)) > o,
+    ensures
+        chars_within(t, o) == k,
+{
+    lemma_chars_within(t, o);
+    let c = chars_within(t, o) as int;
+    if c < k {
+        lemma_prefix_monotonic(t, c + 1, k);
+    } else if k < c {
+        lemma_prefix_monotonic(t, k + 1, c);
+    }
+}
+
+/// On a text without `\n` after `a`, the line stays and the column grows by
+/// the UTF-16 length of what follows.
+pub proof fn lemma_pos_of_line(t: Seq<char>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+        forall|i: int| a <= i < b ==> t[i] != '\n',
+    ensures
+        pos_of(t.take(b)) == (pos_of(t.take(a)).0, pos_of(t.take(a)).1 + utf16_len(
+            t.subrange(a, b),
+        )),
+    decreases b - a,
+{
+    if b > a {
+        lemma_pos_of_line(t, a, b - 1);
+        assert(t.take(b).drop_last() =~= t.take(b - 1));
+        assert(t.subrange(a, b).drop_last() =~= t.subrange(a, b - 1));
+    } else {
+        assert(t.subrange(a, b) =~= Seq::<char>::empty());
+    }
+}
+
+/// UTF-16 units after the first `a` chars: the column moves by them.
+pub proof fn lemma_utf16_split(t: Seq<char>, a: int, b: int)
+    requires
+        0 <= a <= b <= t.len(),
+    ensures
+        utf16_len(t.take(b)) == utf16_len(t.take(a)) + utf16_len(t.subrange(a, b)),
+        utf8_len(t.take(b)) == utf8_len(t.take(a)) + utf8_len(t.subrange(a, b)),
+{
+    assert(t.take(b) =~= t.take(a) + t.subrange(a, b));
+    lemma_utf16_len_concat(t.take(a), t.subrange(a, b));
+    lemma_utf8_len_concat(t.take(a), t.subrange(a, b));
+}
+
+/// ASCII text is one byte and one UTF-16 unit a char.
+pub proof fn lemma_ascii_lengths(s: Seq<char>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> (s[i] as u32) < 0x80,
+    ensures
+        utf8_len(s) == s.len(),
+        utf16_len(s) == s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_ascii_lengths(s.drop_last());
+    }
+}
+
+/// Byte offset `o` of `t` is a char boundary: the chars [`chars_within`] it
+/// covers end exactly there.
+pub open spec fn char_boundary(t: Seq<char>, o: nat) -> bool {
+    utf8_len(t.take(chars_within(t, o) as int)) == o
+}
+
+/// The start and the end of a text are char boundaries.
+pub proof fn lemma_boundary_ends(t: Seq<char>)
+    ensures
+        char_boundary(t, 0),
+        chars_within(t, 0) == 0,
+        char_boundary(t, utf8_len(t)),
+        chars_within(t, utf8_len(t)) == t.len(),
+{
+    assert(t.take(0) =~= Seq::<char>::empty());
+    if t.len() > 0 {
+        lemma_prefix_strict(t, 0, 1);
+    }
+    lemma_chars_within_unique(t, 0, 0);
+    assert(t.take(t.len() as int) =~= t);
+    lemma_chars_within_unique(t, utf8_len(t), t.len() as int);
+}
+
+/// Byte `p` of a text is in the char [`chars_within`] counts up to it: the
+/// byte `p` less that char's start of its encoding.
+pub proof fn lemma_byte_in_char(t: Seq<char>, p: int)
+    requires
+        0 <= p < utf8_len(t),
+    ensures
+        chars_within(t, p as nat) < t.len(),
+        utf8_len(t.take(chars_within(t, p as nat) as int)) <= p,
+        p < utf8_len(t.take(chars_within(t, p as nat) as int + 1)),
+        encode_utf8(t).len() == utf8_len(t),
+        encode_utf8(t)[p] == encode_scalar(t[chars_within(t, p as nat) as int] as u32)[p
+            - utf8_len(t.take(chars_within(t, p as nat) as int))],
+{
+    lemma_chars_within(t, p as nat);
+    let k = chars_within(t, p as nat) as int;
+    if k == t.len() {
+        assert(t.take(k) =~= t);
+    }
+    lemma_encode_utf8_take(t, k);
+    let s = utf8_len(t.take(k)) as int;
+    assert(encode_utf8(t)[s + (p - s)] == encode_scalar(t[k] as u32)[p - s]);
+}
+
+/// A byte below `0x80` is a whole char: a boundary before it and after it,
+/// and the char is the byte.
+pub proof fn lemma_ascii_byte(t: Seq<char>, p: int)
+    requires
+        0 <= p < utf8_len(t),
+        encode_utf8(t)[p] < 0x80,
+    ensures
+        char_boundary(t, p as nat),
+        char_boundary(t, (p + 1) as nat),
+        chars_within(t, (p + 1) as nat) == chars_within(t, p as nat) + 1,
+        t[chars_within(t, p as nat) as int] as u32 == encode_utf8(t)[p] as u32,
+{
+    lemma_byte_in_char(t, p);
+    let k = chars_within(t, p as nat) as int;
+    let s = utf8_len(t.take(k)) as int;
+    lemma_encode_scalar(t[k]);
+    lemma_encode_utf8_take(t, k);
+    if p > s {
+        assert(1 <= p - s < encode_scalar(t[k] as u32).len());
+        assert(is_continuation_byte(encode_scalar(t[k] as u32)[p - s]));
+    }
+    assert(p == s);
+    if k + 1 < t.len() {
+        lemma_prefix_strict(t, k + 1, k + 2);
+    }
+    lemma_chars_within_unique(t, (p + 1) as nat, k + 1);
+}
+
+/// The end of a text's first `k` chars is a char boundary, and the chars it
+/// covers are those `k`.
+pub proof fn lemma_prefix_boundary(t: Seq<char>, k: int)
+    requires
+        0 <= k <= t.len(),
+    ensures
+        chars_within(t, utf8_len(t.take(k))) == k,
+        char_boundary(t, utf8_len(t.take(k))),
+{
+    if k < t.len() {
+        lemma_prefix_strict(t, k, k + 1);
+    }
+    lemma_chars_within_unique(t, utf8_len(t.take(k)), k);
+}
+
+
+/// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits
+/// as byte ranges, #2619).
+pub struct SpliceEdit<T> {
+    /// The first element replaced.
+    pub start: int,
+    /// One past the last element replaced.
+    pub end: int,
+    /// What takes its place.
+    pub insert: Seq<T>,
+}
+
+/// `t` with `e` applied.
+pub open spec fn apply_edit<T>(t: Seq<T>, e: SpliceEdit<T>) -> Seq<T> {
+    splice(t, e.start, e.end, e.insert)
+}
+
+/// Edits listed right to left, each well formed and ending where or before
+/// the one before it starts: two never overlap, and spans that only touch
+/// (`end == start`) are not overlapping.
+pub open spec fn descending_apart<T>(es: Seq<SpliceEdit<T>>) -> bool {
+    &&& forall|i: int| 0 <= i < es.len() ==> 0 <= (#[trigger] es[i]).start <= es[i].end
+    &&& forall|i: int| 0 <= i < es.len() - 1 ==> (#[trigger] es[i + 1]).end <= es[i].start
+}
+
+/// The edits one by one, in list order: each applied to the text the
+/// ones before it left.
+pub open spec fn applied<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>) -> Seq<T>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        t
+    } else {
+        apply_edit(applied(t, es.drop_last()), es.last())
+    }
+}
+
+/// The edits all at once, cut out of the original: the text between them
+/// (the gaps, read from the original) with each edit's insert in its place.
+/// `from` is where the next gap starts; the edits are right to left.
+pub open spec fn cut_from<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int) -> Seq<T>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        t.skip(from)
+    } else {
+        let e = es.last();
+        t.subrange(from, e.start) + e.insert + cut_from(t, es.drop_last(), e.end)
+    }
+}
+
+/// How much longer the text gets with all of `es` applied.
+pub open spec fn growth<T>(es: Seq<SpliceEdit<T>>) -> int
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        0
+    } else {
+        growth(es.drop_last()) + es.last().insert.len() - (es.last().end - es.last().start)
+    }
+}
+
+/// How far the original's position `p` moves: by the growth of every edit
+/// that ends at or before it.
+pub open spec fn shift<T>(es: Seq<SpliceEdit<T>>, p: int) -> int
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        0
+    } else {
+        shift(es.drop_last(), p) + if es.last().end <= p {
+            es.last().insert.len() - (es.last().end - es.last().start)
+        } else {
+            0
         }
     }
 }
@@ -658,161 +817,6 @@ proof fn lemma_shift_zero<T>(es: Seq<SpliceEdit<T>>, p: int)
         }
         lemma_shift_zero(init, p);
     }
-
-/// Any `k` whose prefix fits in `o` bytes and whose next char does not is
-/// [`chars_within`].
-pub proof fn lemma_chars_within_unique(t: Seq<char>, o: nat, k: int)
-    requires
-        0 <= k <= t.len(),
-        utf8_len(t.take(k)) <= o,
-        k < t.len() ==> utf8_len(t.take(k + 1)) > o,
-    ensures
-        chars_within(t, o) == k,
-{
-    lemma_chars_within(t, o);
-    let c = chars_within(t, o) as int;
-    if c < k {
-        lemma_prefix_monotonic(t, c + 1, k);
-    } else if k < c {
-        lemma_prefix_monotonic(t, k + 1, c);
-    }
-}
-
-/// On a text without `\n` after `a`, the line stays and the column grows by
-/// the UTF-16 length of what follows.
-pub proof fn lemma_pos_of_line(t: Seq<char>, a: int, b: int)
-    requires
-        0 <= a <= b <= t.len(),
-        forall|i: int| a <= i < b ==> t[i] != '\n',
-    ensures
-        pos_of(t.take(b)) == (pos_of(t.take(a)).0, pos_of(t.take(a)).1 + utf16_len(
-            t.subrange(a, b),
-        )),
-    decreases b - a,
-{
-    if b > a {
-        lemma_pos_of_line(t, a, b - 1);
-        assert(t.take(b).drop_last() =~= t.take(b - 1));
-        assert(t.subrange(a, b).drop_last() =~= t.subrange(a, b - 1));
-    } else {
-        assert(t.subrange(a, b) =~= Seq::<char>::empty());
-    }
-}
-
-/// UTF-16 units after the first `a` chars: the column moves by them.
-pub proof fn lemma_utf16_split(t: Seq<char>, a: int, b: int)
-    requires
-        0 <= a <= b <= t.len(),
-    ensures
-        utf16_len(t.take(b)) == utf16_len(t.take(a)) + utf16_len(t.subrange(a, b)),
-        utf8_len(t.take(b)) == utf8_len(t.take(a)) + utf8_len(t.subrange(a, b)),
-{
-    assert(t.take(b) =~= t.take(a) + t.subrange(a, b));
-    lemma_utf16_len_concat(t.take(a), t.subrange(a, b));
-    lemma_utf8_len_concat(t.take(a), t.subrange(a, b));
-}
-
-/// ASCII text is one byte and one UTF-16 unit a char.
-pub proof fn lemma_ascii_lengths(s: Seq<char>)
-    requires
-        forall|i: int| 0 <= i < s.len() ==> (s[i] as u32) < 0x80,
-    ensures
-        utf8_len(s) == s.len(),
-        utf16_len(s) == s.len(),
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        lemma_ascii_lengths(s.drop_last());
-    }
-}
-
-/// Byte offset `o` of `t` is a char boundary: the chars [`chars_within`] it
-/// covers end exactly there.
-pub open spec fn char_boundary(t: Seq<char>, o: nat) -> bool {
-    utf8_len(t.take(chars_within(t, o) as int)) == o
-}
-
-/// The start and the end of a text are char boundaries.
-pub proof fn lemma_boundary_ends(t: Seq<char>)
-    ensures
-        char_boundary(t, 0),
-        chars_within(t, 0) == 0,
-        char_boundary(t, utf8_len(t)),
-        chars_within(t, utf8_len(t)) == t.len(),
-{
-    assert(t.take(0) =~= Seq::<char>::empty());
-    if t.len() > 0 {
-        lemma_prefix_strict(t, 0, 1);
-    }
-    lemma_chars_within_unique(t, 0, 0);
-    assert(t.take(t.len() as int) =~= t);
-    lemma_chars_within_unique(t, utf8_len(t), t.len() as int);
-}
-
-/// Byte `p` of a text is in the char [`chars_within`] counts up to it: the
-/// byte `p` less that char's start of its encoding.
-pub proof fn lemma_byte_in_char(t: Seq<char>, p: int)
-    requires
-        0 <= p < utf8_len(t),
-    ensures
-        chars_within(t, p as nat) < t.len(),
-        utf8_len(t.take(chars_within(t, p as nat) as int)) <= p,
-        p < utf8_len(t.take(chars_within(t, p as nat) as int + 1)),
-        encode_utf8(t).len() == utf8_len(t),
-        encode_utf8(t)[p] == encode_scalar(t[chars_within(t, p as nat) as int] as u32)[p
-            - utf8_len(t.take(chars_within(t, p as nat) as int))],
-{
-    lemma_chars_within(t, p as nat);
-    let k = chars_within(t, p as nat) as int;
-    if k == t.len() {
-        assert(t.take(k) =~= t);
-    }
-    lemma_encode_utf8_take(t, k);
-    let s = utf8_len(t.take(k)) as int;
-    assert(encode_utf8(t)[s + (p - s)] == encode_scalar(t[k] as u32)[p - s]);
-}
-
-/// A byte below `0x80` is a whole char: a boundary before it and after it,
-/// and the char is the byte.
-pub proof fn lemma_ascii_byte(t: Seq<char>, p: int)
-    requires
-        0 <= p < utf8_len(t),
-        encode_utf8(t)[p] < 0x80,
-    ensures
-        char_boundary(t, p as nat),
-        char_boundary(t, (p + 1) as nat),
-        chars_within(t, (p + 1) as nat) == chars_within(t, p as nat) + 1,
-        t[chars_within(t, p as nat) as int] as u32 == encode_utf8(t)[p] as u32,
-{
-    lemma_byte_in_char(t, p);
-    let k = chars_within(t, p as nat) as int;
-    let s = utf8_len(t.take(k)) as int;
-    lemma_encode_scalar(t[k]);
-    lemma_encode_utf8_take(t, k);
-    if p > s {
-        assert(1 <= p - s < encode_scalar(t[k] as u32).len());
-        assert(is_continuation_byte(encode_scalar(t[k] as u32)[p - s]));
-    }
-    assert(p == s);
-    if k + 1 < t.len() {
-        lemma_prefix_strict(t, k + 1, k + 2);
-    }
-    lemma_chars_within_unique(t, (p + 1) as nat, k + 1);
-}
-
-/// The end of a text's first `k` chars is a char boundary, and the chars it
-/// covers are those `k`.
-pub proof fn lemma_prefix_boundary(t: Seq<char>, k: int)
-    requires
-        0 <= k <= t.len(),
-    ensures
-        chars_within(t, utf8_len(t.take(k))) == k,
-        char_boundary(t, utf8_len(t.take(k))),
-{
-    if k < t.len() {
-        lemma_prefix_strict(t, k, k + 1);
-    }
-    lemma_chars_within_unique(t, utf8_len(t.take(k)), k);
 }
 
 } // verus!
