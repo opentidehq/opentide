@@ -235,7 +235,8 @@ fn offset(text: &str, spans: &[(usize, usize)], line: usize, column: usize) -> O
 /// `text` with `edit` applied, and the text it replaced; `None` when the
 /// edit does not fit the text. The edit may span lines; line breaks outside
 /// it are left as they are, so a CRLF file keeps its endings.
-pub fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
+#[cfg(test)]
+fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
     let spans = line_spans(text);
     let (start, end) = byte_range(text, &spans, edit)?;
     let spliced = Splicer::new(text.as_bytes()).replace(start, end, edit.replacement.as_bytes())?;
@@ -255,7 +256,7 @@ verus! {
 /// spans that only touch are not overlapping); the text is the original cut
 /// at all the edits at once (`cut_from`); and every byte outside every edit
 /// is in it, in order, moved by the growth of the edits before it.
-pub struct Splicer {
+pub(crate) struct Splicer {
     /// The text with the kept edits applied.
     text: Vec<u8>,
     /// Where the last kept edit starts, the end of the text before any: the
@@ -450,7 +451,7 @@ impl Splicer {
 /// The text left of an edit that starts at `p` ... outside every kept edit,
 /// every byte of the original is in the text, in order: at its own place
 /// moved by the growth of the edits before it.
-pub proof fn lemma_outside_bytes_kept(tracked s: &Splicer, p: int)
+pub(crate) proof fn lemma_outside_bytes_kept(tracked s: &Splicer, p: int)
     requires
         0 <= p < s.original().len(),
         forall|i: int| 0 <= i < s.kept().len() ==> !covers(#[trigger] s.kept()[i], p),
@@ -472,7 +473,7 @@ pub proof fn lemma_outside_bytes_kept(tracked s: &Splicer, p: int)
 
 /// The kept edits never overlap, and ones that only touch are not
 /// overlapping: no byte is in two of them.
-pub proof fn lemma_kept_never_overlap(tracked s: &Splicer, i: int, j: int, p: int)
+pub(crate) proof fn lemma_kept_never_overlap(tracked s: &Splicer, i: int, j: int, p: int)
     requires
         0 <= i < j < s.kept().len(),
     ensures

@@ -514,7 +514,7 @@ fn is_device_base(b: &[char]) -> (r: bool)
 }
 
 /// Whether Windows takes `stem` for a device, not a file.
-pub fn is_device_chars(stem: &[char]) -> (r: bool)
+pub(crate) fn is_device_chars(stem: &[char]) -> (r: bool)
     ensures
         r == device(stem@),
 {
@@ -541,7 +541,7 @@ pub fn is_device_chars(stem: &[char]) -> (r: bool)
 }
 
 /// `stem`, or `_` and `stem` when it names a Windows device.
-pub fn device_safe_chars(stem: &[char]) -> (r: Vec<char>)
+pub(crate) fn device_safe_chars(stem: &[char]) -> (r: Vec<char>)
     ensures
         r@ == if device(stem@) {
             seq!['_'] + stem@
@@ -727,7 +727,7 @@ proof fn lemma_ascii_bytes(s: Seq<char>)
     clippy::cast_possible_truncation,
     reason = "Verus reasons about the comparisons and the cast of a letter's code, not `RangeInclusive::contains`"
 )]
-pub fn slug_chars(name: &[char]) -> (r: Vec<char>)
+pub(crate) fn slug_chars(name: &[char]) -> (r: Vec<char>)
     ensures
         r.len() == 0 || is_slug(r@),
         r.len() <= name.len(),
@@ -814,7 +814,7 @@ pub fn slug_chars(name: &[char]) -> (r: Vec<char>)
 
 /// What a stem keeps of a name under `slug`, `object` when nothing is left,
 /// and `_` before a Windows device name.
-pub fn slugify_chars(name: &[char]) -> (r: Vec<char>)
+pub(crate) fn slugify_chars(name: &[char]) -> (r: Vec<char>)
     ensures
         exists|s: Seq<char>|
             (is_slug(s) || s == object_text()) && r@ == #[trigger] device_safe_spec(s),
@@ -944,7 +944,7 @@ fn ends_debug(s: &[char], lo: usize, hi: usize) -> (r: bool)
 /// The stem the `name` style asks for: the name less what a file name cannot hold,
 /// the spaces and dots around it and a trailing `.debug`; `None` when nothing
 /// is left.
-pub fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
+pub(crate) fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
     ensures
         r is Some ==> valid_stem(r->Some_0@),
         r is Some ==> !ends_with_spec(r->Some_0@, debug_infix()),
@@ -1118,7 +1118,7 @@ fn ends_with_suffix(name: &[char], k: usize) -> (r: bool)
 
 /// The first object suffix `name` ends with, in the order `split_object_name`
 /// tries them: the stem's length and the suffix's index.
-pub fn split_suffix(name: &[char]) -> (r: Option<(usize, usize)>)
+pub(crate) fn split_suffix(name: &[char]) -> (r: Option<(usize, usize)>)
     ensures
         r is None <==> first_suffix(name@, 0) is None,
         r is Some ==> first_suffix(name@, 0) == Some(r->Some_0.1 as int),
