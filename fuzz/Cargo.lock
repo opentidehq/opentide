@@ -2900,6 +2900,7 @@ dependencies = [
  "opentide-compile",
  "opentide-core",
  "opentide-lsp",
+ "opentide-parse",
  "opentide-schema",
  "opentide-workspace",
  "serde",

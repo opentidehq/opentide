@@ -117,6 +117,8 @@ pub ghost enum Op {
     Token { kind: u16, text: Seq<char> },
     /// [`Builder::start_node`].
     Start { kind: u16 },
+    /// [`Builder::wrap`].
+    Wrap { kind: u16 },
     /// [`Builder::finish_node`].
     Finish,
 }
@@ -132,8 +134,10 @@ pub ghost struct Plain {
 }
 
 /// One call to the plain builder: a token or a new node is a child of the
-/// open node; a finish makes the open node of its children. A finish with no
-/// node open changes nothing (the builder refuses one).
+/// open node; a wrap, with no node open, opens one around every element
+/// built; a finish makes the open node of its children. A finish or a wrap
+/// with no node open, or a wrap with one open, changes nothing (the builder
+/// refuses them).
 pub open spec fn step(s: Plain, op: Op) -> Plain {
     match op {
         Op::Token { kind, text } => Plain {
@@ -141,6 +145,11 @@ pub open spec fn step(s: Plain, op: Op) -> Plain {
             ..s
         },
         Op::Start { kind } => Plain { parents: s.parents.push((kind, s.children.len())), ..s },
+        Op::Wrap { kind } => if s.parents.len() == 0 {
+            Plain { parents: seq![(kind, 0nat)], ..s }
+        } else {
+            s
+        },
         Op::Finish => if s.parents.len() == 0 {
             s
         } else {
@@ -312,6 +321,9 @@ pub proof fn lemma_run_texts(ops: Seq<Op>)
                 assert(s.children.push(g) =~= s.children + seq![g]);
             },
             Op::Start { .. } => {
+                assert(token_texts(ops) =~= token_texts(before));
+            },
+            Op::Wrap { .. } => {
                 assert(token_texts(ops) =~= token_texts(before));
             },
             Op::Finish => {
@@ -776,6 +788,10 @@ impl<'a> Builder<'a> {
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Token { kind: kind.0, text: text@ }),
             token_texts(final(self).ops()) == token_texts(old(self).ops()) + text@,
+            run(final(self).ops()) == step(
+                run(old(self).ops()),
+                Op::Token { kind: kind.0, text: text@ },
+            ),
             old(self).interned_tokens() >= MAX_INTERNED ==> final(self).lookups() == old(
                 self,
             ).lookups(),
@@ -813,6 +829,7 @@ impl<'a> Builder<'a> {
             assert(self.ops@.drop_last() =~= old(self).ops@);
             assert(run(self.ops@).children =~= plain.children.push(g));
             lemma_token_texts_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
+            lemma_run_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
         };
     }
 
@@ -824,6 +841,7 @@ impl<'a> Builder<'a> {
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Start { kind: kind.0 }),
             token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Start { kind: kind.0 }),
             final(self).open_nodes() == old(self).open_nodes() + 1,
             final(self).lookups() == old(self).lookups(),
     {
@@ -832,6 +850,31 @@ impl<'a> Builder<'a> {
             self.ops@ = self.ops@.push(Op::Start { kind: kind.0 });
             assert(self.ops@.drop_last() =~= old(self).ops@);
             lemma_token_texts_push(old(self).ops@, Op::Start { kind: kind.0 });
+            lemma_run_push(old(self).ops@, Op::Start { kind: kind.0 });
+        };
+    }
+
+    /// With no node open, opens one of `kind` around every element built so
+    /// far: it becomes the root (rowan's `start_node_at` a checkpoint at the
+    /// start).
+    pub(crate) fn wrap(&mut self, kind: SyntaxKind)
+        requires
+            old(self).wf(),
+            run(old(self).ops()).parents.len() == 0,
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Wrap { kind: kind.0 }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Wrap { kind: kind.0 }),
+            final(self).open_nodes() == 1,
+            final(self).lookups() == old(self).lookups(),
+    {
+        self.parents.push((kind, 0));
+        proof {
+            self.ops@ = self.ops@.push(Op::Wrap { kind: kind.0 });
+            assert(self.ops@.drop_last() =~= old(self).ops@);
+            lemma_token_texts_push(old(self).ops@, Op::Wrap { kind: kind.0 });
+            lemma_run_push(old(self).ops@, Op::Wrap { kind: kind.0 });
         };
     }
 
@@ -845,6 +888,7 @@ impl<'a> Builder<'a> {
             final(self).wf(),
             final(self).ops() == old(self).ops().push(Op::Finish),
             token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Finish),
             old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
                 self,
             ).lookups(),
@@ -855,12 +899,14 @@ impl<'a> Builder<'a> {
                 self.ops@ = self.ops@.push(Op::Finish);
                 assert(self.ops@.drop_last() =~= old(self).ops@);
                 lemma_token_texts_push(old(self).ops@, Op::Finish);
+                lemma_run_push(old(self).ops@, Op::Finish);
             }
             return;
         }
         self.close_node();
         proof {
             lemma_token_texts_push(old(self).ops@, Op::Finish);
+            lemma_run_push(old(self).ops@, Op::Finish);
         };
     }
 

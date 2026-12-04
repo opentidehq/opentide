@@ -32,9 +32,10 @@ pub enum ErrorKind {
     /// engine bug (a loop that never advances). The rest of the input is one
     /// error node; debug builds panic in [`Parser::finish`].
     Stalled,
-    /// The events did not form one root node: an engine bug (a marker
-    /// completed twice, a token outside the root). The whole source is one
-    /// error node; debug builds panic in [`build`](crate::build).
+    /// Never recorded: [`build`](crate::build) is total (proved), and repairs
+    /// events that are not one root node instead of falling back with this
+    /// error ([`repairs`](crate::repairs) counts them). Kept so code that
+    /// matches on the kinds still compiles.
     Unbalanced,
 }
 

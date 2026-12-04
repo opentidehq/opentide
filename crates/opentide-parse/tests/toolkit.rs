@@ -319,7 +319,13 @@ fn parse_with(source: &str, grammar: impl FnOnce(&mut Parser<'_>)) -> (String, V
     let input = Input::new(source, toy_lex(source), self::grammar(8));
     let mut p = Parser::new(&input);
     grammar(&mut p);
+    let repairs = opentide_parse::repairs();
     let parse = build(&input, p.finish());
+    assert_eq!(
+        opentide_parse::repairs(),
+        repairs,
+        "the toy grammar's events took a repair"
+    );
     let node = rowan::SyntaxNode::<Toy>::new_root(parse.green);
     assert_eq!(node.to_string(), source, "lossless");
     (debug_tree(&node, name), parse.errors)

@@ -41,6 +41,8 @@ fn rejects(source: &str) -> bool {
 /// Every tree is lossless, of every file and of every line of one.
 #[test]
 fn every_file_and_line_parses_losslessly() {
+    // No parse takes a repair: the grammar's events are one balanced root.
+    let repairs = opentide_parse::repairs();
     let files = eql_files();
     assert!(files.len() > 150, "{} files", files.len());
     for path in &files {
@@ -49,6 +51,7 @@ fn every_file_and_line_parses_losslessly() {
             assert!(lossless(unit), "{}: {unit:?}", path.display());
         }
     }
+    assert_eq!(opentide_parse::repairs(), repairs, "a parse took a repair");
 }
 
 /// Hand-written cases of each construct, valid and broken: `(source, the parser rejects it)`.

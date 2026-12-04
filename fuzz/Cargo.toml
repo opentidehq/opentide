@@ -24,6 +24,8 @@ opentide-cli = { path = "../crates/opentide-cli" }
 opentide-compile = { path = "../crates/opentide-compile" }
 opentide-core = { path = "../crates/opentide-core" }
 opentide-lsp = { path = "../crates/opentide-lsp" }
+# `exercise` asserts that no parse took a repair (`repairs`).
+opentide-parse = { path = "../crates/opentide-parse" }
 # The fuzzer converts into the rule models, platform blocks included, and
 # ships nothing.
 opentide-schema = { path = "../crates/opentide-schema" }

@@ -69,7 +69,7 @@ pub use input::{Grammar, Input, Lexeme, lex};
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
 pub use token_set::{TokenKind, TokenSet};
-pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build};
+pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
 pub use walk::{Ancestors, walk_once};
 
 pub use logos;
