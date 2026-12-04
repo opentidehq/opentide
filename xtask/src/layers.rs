@@ -973,6 +973,8 @@ mod tests {
     /// members (from `cargo metadata`). `cargo xtask check-layers` reads the
     /// real graph; this copy lets a unit test change it.
     const WORKSPACE: &Graph<'static> = &[
+        // The Verus proofs' shared ghost specs (#2588): no workspace dependency.
+        ("opentide-spec", &[("vstd", None)]),
         ("opentide-core", &[]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.
         ("opentide-dataset", &[]),
@@ -1176,7 +1178,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 31);
+        assert_eq!(report.crates, 32);
     }
 
     #[test]
