@@ -261,23 +261,24 @@ impl HttpClient {
             ),
             error: self.error(failure, &url),
         };
-        for retried in 0..retry.max_retries {
+        // The policy's count of the sends (`retry::Resends`, proved): an
+        // attempt is followed by another only when `after` gives a wait, so
+        // at most `max_retries + 1` sends, each resend after an outcome
+        // `may_resend` allows.
+        let mut sends = retry.resends(idempotent);
+        while sends.may_follow() {
             let outcome = self
                 .attempt(request.clone(), cancel)
                 .await
                 .map_err(failed)?;
-            let Some(delay) = retry.wait_for(
-                idempotent,
-                retry_outcome(&outcome),
-                retried,
-                jiff::Timestamp::now(),
-            ) else {
+            let Some(delay) = sends.after(retry_outcome(&outcome).ended(jiff::Timestamp::now()))
+            else {
                 return outcome.map_err(unsent);
             };
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(failed(ConnectorError::Cancelled)),
-                () = tokio::time::sleep(delay) => {}
+                () = tokio::time::sleep(crate::deadline::duration(delay)) => {}
             }
         }
         self.attempt(request, cancel)

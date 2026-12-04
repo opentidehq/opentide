@@ -38,12 +38,29 @@
 //! first two wait with a policy of their own ([`RetryPolicy::rate_limited`],
 //! [`RetryPolicy::wait_out`]): a rate-limited request was not executed, so
 //! it is sent again whatever its method.
+//!
+//! Proved with Verus (#2629, `.agents/skills/verus/SKILL.md`): the policy is
+//! [`wait_nanos`], over the kernel's view of an attempt ([`Ended`]), and the
+//! send loops ([`HttpClient::send`](crate::HttpClient::send),
+//! [`RetryPolicy::wait_out`]) count their attempts with [`Resends`]. A wait
+//! is given only after an attempt `may_resend` allows (one that never left,
+//! one refused for a rate limit, or an idempotent request answered with a
+//! transient status), and only while fewer than `max_retries` resends were
+//! made, so a request is sent at most `max_retries + 1` times and a `POST`
+//! or `PATCH` the tenant answered, a 502 included, is sent once. Every
+//! backoff ([`backoff_nanos`]: `base_delay * 2^retry`, at most
+//! [`MAX_BACKOFF`], no overflow) and every `Retry-After` honoured
+//! ([`honour`]) is at most [`MAX_BACKOFF`] (`cargo xtask verify`). Reading
+//! the header (a number, an HTTP-date) and the HTTP stack are the edge,
+//! outside the proof. A normal build erases the specs and proofs.
 
 use std::time::Duration;
 
 use http::{Method, StatusCode};
 use tokio_util::sync::CancellationToken;
+use vstd::prelude::*;
 
+use crate::deadline::{NANOS_PER_SEC, duration, nanos};
 use crate::error::ConnectorError;
 use crate::pace::Clock;
 
@@ -53,6 +70,353 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(120);
 
 /// The standard policy's wait before its first retry.
 pub const STANDARD_FIRST_DELAY: Duration = Duration::from_millis(500);
+
+verus! {
+
+/// [`MAX_BACKOFF`] in nanoseconds.
+pub const MAX_BACKOFF_NANOS: u128 = 120_000_000_000;
+
+/// How an attempt ended, as the policy reads it: the kernel's view of an
+/// [`Outcome`], or of an [`Attempt::RateLimited`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// No connection was made: the request was not sent.
+    NotSent,
+    /// An answer: its status, and the wait its `Retry-After` asks, in
+    /// nanoseconds, when it has one that reads.
+    Answer {
+        /// Its status.
+        status: u16,
+        /// Its `Retry-After`, read ([`retry_after_nanos`]).
+        retry_after: Option<u128>,
+    },
+    /// The tenant refused the request for its rate limit, so did not
+    /// execute it, asking for this wait when it named one.
+    RateLimited {
+        /// Its `Retry-After`, read ([`retry_after_nanos`]).
+        retry_after: Option<u128>,
+    },
+    /// Any other failure, a read timeout or a refused certificate included.
+    Failed,
+}
+
+/// The smaller of `a` and `b`.
+pub open spec fn min(a: int, b: int) -> int {
+    if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The statuses that say a request may succeed if sent again.
+pub open spec fn transient(status: u16) -> bool {
+    status == 408 || status == 429 || status == 502 || status == 503 || status == 504
+}
+
+/// What may be sent again: a request that never left, one the tenant
+/// refused for its rate limit (it was not executed), or an idempotent one
+/// it answered with a transient status. Nothing else: a `POST` or `PATCH`
+/// that got any answer, a 502 included, reached the tenant.
+pub open spec fn may_resend(idempotent: bool, ended: Ended) -> bool {
+    match ended {
+        Ended::NotSent => true,
+        Ended::Answer { status, .. } => idempotent && transient(status),
+        Ended::RateLimited { .. } => true,
+        Ended::Failed => false,
+    }
+}
+
+/// `2^n`.
+pub open spec fn pow2(n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        1
+    } else {
+        2 * pow2((n - 1) as nat)
+    }
+}
+
+/// The backoff before retry `retry`: `base * 2^retry` nanoseconds, at most
+/// [`MAX_BACKOFF_NANOS`].
+pub open spec fn backoff_of(base: int, retry: nat) -> int {
+    min(base * pow2(retry), MAX_BACKOFF_NANOS as int)
+}
+
+/// The wait a `Retry-After` of `asked` nanoseconds is honoured with: at most
+/// [`MAX_BACKOFF_NANOS`].
+pub open spec fn honoured(asked: int) -> int {
+    min(asked, MAX_BACKOFF_NANOS as int)
+}
+
+/// `2^n` is positive and grows with `n`.
+proof fn lemma_pow2_grows(m: nat, n: nat)
+    requires
+        m <= n,
+    ensures
+        1 <= pow2(m) <= pow2(n),
+    decreases n,
+{
+    if n > m {
+        lemma_pow2_grows(m, (n - 1) as nat);
+    } else if n > 0 {
+        lemma_pow2_grows(0, (n - 1) as nat);
+    }
+}
+
+/// Whether `status` says the request may succeed if sent again.
+pub fn is_transient_status(status: u16) -> (r: bool)
+    ensures
+        r == transient(status),
+{
+    status == 408 || status == 429 || status == 502 || status == 503 || status == 504
+}
+
+/// The wait a `Retry-After` of `asked` nanoseconds is honoured with.
+pub fn honour(asked: u128) -> (r: u128)
+    ensures
+        r == honoured(asked as int),
+        r <= MAX_BACKOFF_NANOS,
+{
+    if asked < MAX_BACKOFF_NANOS {
+        asked
+    } else {
+        MAX_BACKOFF_NANOS
+    }
+}
+
+/// The wait before retry `retry` (0 for the first): `base * 2^retry`
+/// nanoseconds, at most [`MAX_BACKOFF_NANOS`], for every base and retry.
+pub fn backoff_nanos(base: u128, retry: u32) -> (r: u128)
+    ensures
+        r == backoff_of(base as int, retry as nat),
+        r <= MAX_BACKOFF_NANOS,
+{
+    proof {
+        lemma_pow2_grows(0, 0);
+    }
+    let mut delay = if base < MAX_BACKOFF_NANOS {
+        base
+    } else {
+        MAX_BACKOFF_NANOS
+    };
+    let mut i: u32 = 0;
+    // Doubled until the cap: a few dozen rounds at most for a base of one
+    // nanosecond, none for a zero base.
+    while i < retry && 0 < delay && delay < MAX_BACKOFF_NANOS
+        invariant
+            i <= retry,
+            delay == backoff_of(base as int, i as nat),
+        decreases retry - i,
+    {
+        proof {
+            lemma_pow2_grows(0, i as nat);
+            assert(base * pow2((i + 1) as nat) == 2 * (base * pow2(i as nat))) by (nonlinear_arith);
+        }
+        let doubled = delay * 2;
+        delay = if doubled < MAX_BACKOFF_NANOS {
+            doubled
+        } else {
+            MAX_BACKOFF_NANOS
+        };
+        i += 1;
+    }
+    proof {
+        lemma_pow2_grows(i as nat, retry as nat);
+        lemma_pow2_grows(0, i as nat);
+        if delay == 0 {
+            assert(base == 0) by (nonlinear_arith)
+                requires
+                    base * pow2(i as nat) == 0,
+                    pow2(i as nat) >= 1,
+            ;
+        }
+        assert(base * pow2(i as nat) <= base * pow2(retry as nat)) by (nonlinear_arith)
+            requires
+                pow2(i as nat) <= pow2(retry as nat),
+        ;
+    }
+    delay
+}
+
+/// The wait before sending a request again after `ended`, when `retried`
+/// resends were already made, on a policy of `max_retries` resends from a
+/// base of `base` nanoseconds: `None` when it is not sent again.
+///
+/// A wait is given exactly when `may_resend` allows it and fewer than
+/// `max_retries` resends were made; it is the backoff, a `Retry-After`
+/// honoured (on 429 and 503, and on a rate limit), or a rate limit's
+/// `base`; every one but that last is at most [`MAX_BACKOFF_NANOS`].
+pub fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, retried: u32) -> (w:
+    Option<u128>)
+    ensures
+        w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
+        w matches Some(d) ==> match ended {
+            Ended::RateLimited { retry_after: Some(asked) } => d == honoured(asked as int),
+            Ended::RateLimited { retry_after: None } => d == base,
+            Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status == 503 =>
+                d == honoured(asked as int),
+            _ => d == backoff_of(base as int, retried as nat),
+        },
+        w matches Some(d) ==> (d <= MAX_BACKOFF_NANOS || ended == (Ended::RateLimited {
+            retry_after: None,
+        })),
+{
+    if retried >= max_retries {
+        return None;
+    }
+    match ended {
+        Ended::NotSent => Some(backoff_nanos(base, retried)),
+        Ended::Answer { status, retry_after } => {
+            if !(idempotent && is_transient_status(status)) {
+                return None;
+            }
+            match retry_after {
+                Some(asked) if status == 429 || status == 503 => Some(honour(asked)),
+                _ => Some(backoff_nanos(base, retried)),
+            }
+        },
+        Ended::RateLimited { retry_after } => match retry_after {
+            Some(asked) => Some(honour(asked)),
+            None => Some(base),
+        },
+        Ended::Failed => None,
+    }
+}
+
+/// The sends of one request so far, as a send loop counts them: the loop
+/// sends, reads the attempt with [`Resends::after`], and sends again only
+/// when it gives a wait; [`Resends::may_follow`] says whether an attempt may
+/// still be followed by another (the loop moves the request into the one
+/// that may not).
+pub struct Resends {
+    max_retries: u32,
+    base: u128,
+    idempotent: bool,
+    retried: u32,
+    /// The attempts that were followed by a resend, in order.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
+    )]
+    resent: Ghost<Seq<Ended>>,
+}
+
+impl Resends {
+    /// The attempts so far that were sent again: every attempt but the
+    /// last.
+    pub closed spec fn resent(self) -> Seq<Ended> {
+        self.resent@
+    }
+
+    /// The resends the policy allows.
+    pub closed spec fn max_retries(self) -> nat {
+        self.max_retries as nat
+    }
+
+    /// Whether the request is idempotent.
+    pub closed spec fn idempotent(self) -> bool {
+        self.idempotent
+    }
+
+    /// At most `max_retries` resends, each after an attempt `may_resend`
+    /// allows: so at most `max_retries + 1` sends.
+    #[verifier::type_invariant]
+    spec fn counted(self) -> bool {
+        &&& self.retried <= self.max_retries
+        &&& self.resent@.len() == self.retried
+        &&& forall|i: int|
+            0 <= i < self.resent@.len() ==> may_resend(self.idempotent, #[trigger] self.resent@[i])
+    }
+
+    /// No attempt yet, on a policy of `max_retries` resends from a base of
+    /// `base` nanoseconds, for a request that is `idempotent` or not.
+    pub fn new(max_retries: u32, base: u128, idempotent: bool) -> (r: Self)
+        ensures
+            r.resent() == Seq::<Ended>::empty(),
+            r.max_retries() == max_retries,
+            r.idempotent() == idempotent,
+    {
+        Self { max_retries, base, idempotent, retried: 0, resent: Ghost(Seq::empty()) }
+    }
+
+    /// Whether the next attempt may be followed by another: fewer than
+    /// `max_retries` resends were made.
+    pub fn may_follow(&self) -> (r: bool)
+        ensures
+            r == (self.resent().len() < self.max_retries()),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.retried < self.max_retries
+    }
+
+    /// The wait before sending again after an attempt that `ended` so, and
+    /// that attempt counted as resent; `None` (and nothing counted) when it
+    /// is not sent again ([`wait_nanos`]).
+    pub fn after(&mut self, ended: Ended) -> (w: Option<u128>)
+        ensures
+            w is Some <==> (may_resend(old(self).idempotent(), ended) && old(self).resent().len()
+                < old(self).max_retries()),
+            w is Some ==> final(self).resent() == old(self).resent().push(ended),
+            w is None ==> final(self).resent() == old(self).resent(),
+            final(self).max_retries() == old(self).max_retries(),
+            final(self).idempotent() == old(self).idempotent(),
+            final(self).resent().len() <= final(self).max_retries(),
+            forall|i: int|
+                0 <= i < final(self).resent().len() ==> may_resend(
+                    final(self).idempotent(),
+                    #[trigger] final(self).resent()[i],
+                ),
+            w matches Some(d) ==> (d <= MAX_BACKOFF_NANOS || ended == (Ended::RateLimited {
+                retry_after: None,
+            })),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let w = wait_nanos(self.max_retries, self.base, self.idempotent, ended, self.retried);
+        if w.is_some() {
+            let ghost resent = self.resent@.push(ended);
+            proof {
+                assert forall|i: int| 0 <= i < resent.len() implies may_resend(
+                    self.idempotent,
+                    #[trigger] resent[i],
+                ) by {
+                    if i < self.resent@.len() {
+                        assert(resent[i] == self.resent@[i]);
+                    }
+                }
+            }
+            // One assignment: the count and the attempts move together.
+            *self = Self {
+                max_retries: self.max_retries,
+                base: self.base,
+                idempotent: self.idempotent,
+                retried: self.retried + 1,
+                resent: Ghost(resent),
+            };
+        }
+        proof {
+            use_type_invariant(&*self);
+        }
+        w
+    }
+}
+
+} // verus!
+
+impl std::fmt::Debug for Resends {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Resends")
+            .field("max_retries", &self.max_retries)
+            .field("retried", &self.retried)
+            .field("idempotent", &self.idempotent)
+            .finish_non_exhaustive()
+    }
+}
 
 /// How often, and after how long, a request is sent again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +445,24 @@ pub enum Outcome<'a> {
     Failed,
 }
 
+impl Outcome<'_> {
+    /// The kernel's view of the outcome ([`Ended`]): *now* reads a
+    /// `Retry-After` given as a date.
+    pub fn ended(self, now: jiff::Timestamp) -> Ended {
+        match self {
+            Outcome::Answer {
+                status,
+                retry_after,
+            } => Ended::Answer {
+                status: status.as_u16(),
+                retry_after: retry_after.and_then(|value| retry_after_nanos(value, now)),
+            },
+            Outcome::NotSent => Ended::NotSent,
+            Outcome::Failed => Ended::Failed,
+        }
+    }
+}
+
 impl RetryPolicy {
     /// No retry: the request is sent once.
     pub const fn none() -> Self {
@@ -98,6 +480,11 @@ impl RetryPolicy {
         }
     }
 
+    /// The sends of one request on this policy ([`Resends`]).
+    pub fn resends(&self, idempotent: bool) -> Resends {
+        Resends::new(self.max_retries, nanos(self.base_delay), idempotent)
+    }
+
     /// Whether sending *method* twice leaves the tenant as sending it once.
     pub fn is_idempotent(method: &Method) -> bool {
         [
@@ -112,22 +499,13 @@ impl RetryPolicy {
 
     /// Whether *status* says the request may succeed if sent again.
     pub fn is_transient(status: StatusCode) -> bool {
-        matches!(status.as_u16(), 408 | 429 | 502 | 503 | 504)
+        is_transient_status(status.as_u16())
     }
 
     /// The wait before retry number *retry* (0 for the first):
-    /// `base_delay * 2^retry`, at most [`MAX_BACKOFF`].
+    /// `base_delay * 2^retry`, at most [`MAX_BACKOFF`] ([`backoff_nanos`]).
     pub fn backoff(&self, retry: u32) -> Duration {
-        // Doubled until the cap: `2^retry` itself would overflow past 31
-        // retries, where a base of a few nanoseconds is still under it.
-        let mut delay = self.base_delay.min(MAX_BACKOFF);
-        for _ in 0..retry {
-            if delay.is_zero() || delay >= MAX_BACKOFF {
-                break;
-            }
-            delay = delay.saturating_mul(2);
-        }
-        delay.min(MAX_BACKOFF)
+        duration(backoff_nanos(nanos(self.base_delay), retry))
     }
 
     /// How long to wait before sending a *method* request again after
@@ -145,7 +523,7 @@ impl RetryPolicy {
 
     /// [`wait`](Self::wait) for a request whose idempotency is known
     /// ([`Request::is_idempotent`](crate::transport::Request::is_idempotent)):
-    /// a transient answer is retried only when *idempotent*.
+    /// a transient answer is retried only when *idempotent* ([`wait_nanos`]).
     pub fn wait_for(
         &self,
         idempotent: bool,
@@ -153,23 +531,14 @@ impl RetryPolicy {
         retried: u32,
         now: jiff::Timestamp,
     ) -> Option<Duration> {
-        if retried >= self.max_retries {
-            return None;
-        }
-        let backoff = self.backoff(retried);
-        match outcome {
-            Outcome::NotSent => Some(backoff),
-            Outcome::Answer {
-                status,
-                retry_after,
-            } if idempotent && Self::is_transient(status) => Some(
-                matches!(status.as_u16(), 429 | 503)
-                    .then(|| retry_after.and_then(|value| parse_retry_after(value, now)))
-                    .flatten()
-                    .unwrap_or(backoff),
-            ),
-            Outcome::Answer { .. } | Outcome::Failed => None,
-        }
+        wait_nanos(
+            self.max_retries,
+            nanos(self.base_delay),
+            idempotent,
+            outcome.ended(now),
+            retried,
+        )
+        .map(duration)
     }
 }
 
@@ -195,18 +564,22 @@ impl RetryPolicy {
 
     /// The wait before resending a rate-limited request after *retried*
     /// resends, or `None` when they are spent: the `Retry-After` it was
-    /// answered with ([`parse_retry_after`]), else `base_delay`.
+    /// answered with ([`parse_retry_after`]), else `base_delay`
+    /// ([`wait_nanos`] on [`Ended::RateLimited`]).
     pub fn rate_limit_wait(
         &self,
         retry_after: Option<&str>,
         retried: u32,
         now: jiff::Timestamp,
     ) -> Option<Duration> {
-        (retried < self.max_retries).then(|| {
-            retry_after
-                .and_then(|value| parse_retry_after(value, now))
-                .unwrap_or(self.base_delay)
-        })
+        wait_nanos(
+            self.max_retries,
+            nanos(self.base_delay),
+            false,
+            rate_limited(retry_after, now),
+            retried,
+        )
+        .map(duration)
     }
 
     /// Sends with *attempt* until the tenant takes the request, waiting on
@@ -229,20 +602,28 @@ impl RetryPolicy {
         Fut: Future<Output = Result<Attempt<T>, E>>,
         E: From<ConnectorError>,
     {
-        let mut retried = 0;
+        // Each rate-limited attempt is counted ([`Resends::after`]): at most
+        // `max_retries` resends.
+        let mut sends = self.resends(false);
         loop {
             let retry_after = match attempt().await? {
                 Attempt::Done(done) => return Ok(Some(done)),
                 Attempt::RateLimited(retry_after) => retry_after,
             };
             let Some(wait) =
-                self.rate_limit_wait(retry_after.as_deref(), retried, jiff::Timestamp::now())
+                sends.after(rate_limited(retry_after.as_deref(), jiff::Timestamp::now()))
             else {
                 return Ok(None);
             };
-            clock.sleep(wait, cancel).await?;
-            retried += 1;
+            clock.sleep(duration(wait), cancel).await?;
         }
+    }
+}
+
+/// A rate limit's refusal, as the kernel reads it.
+fn rate_limited(retry_after: Option<&str>, now: jiff::Timestamp) -> Ended {
+    Ended::RateLimited {
+        retry_after: retry_after.and_then(|value| retry_after_nanos(value, now)),
     }
 }
 
@@ -253,17 +634,25 @@ impl Default for RetryPolicy {
 }
 
 /// A `Retry-After` value (RFC 9110): seconds, or an HTTP-date (zero when
-/// past); at most [`MAX_BACKOFF`]. `None` when it is neither.
+/// past); at most [`MAX_BACKOFF`] ([`honour`]). `None` when it is neither.
 pub fn parse_retry_after(value: &str, now: jiff::Timestamp) -> Option<Duration> {
+    retry_after_nanos(value, now).map(|asked| duration(honour(asked)))
+}
+
+/// The wait a `Retry-After` value asks, in nanoseconds, before it is
+/// honoured ([`honour`]): seconds, or an HTTP-date (zero when past). `None`
+/// when it is neither.
+pub fn retry_after_nanos(value: &str, now: jiff::Timestamp) -> Option<u128> {
     let value = value.trim();
-    let seconds = match value.parse::<u64>() {
-        Ok(seconds) => Duration::from_secs(seconds),
+    match value.parse::<u64>() {
+        Ok(seconds) => Some(u128::from(seconds) * NANOS_PER_SEC),
         Err(_) => {
             let when = jiff::fmt::rfc2822::parse(value).ok()?.timestamp();
-            Duration::try_from(when.duration_since(now)).unwrap_or(Duration::ZERO)
+            Some(nanos(
+                Duration::try_from(when.duration_since(now)).unwrap_or(Duration::ZERO),
+            ))
         }
-    };
-    Some(seconds.min(MAX_BACKOFF))
+    }
 }
 
 #[cfg(test)]
