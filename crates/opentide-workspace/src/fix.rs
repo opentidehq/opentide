@@ -1222,6 +1222,25 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_places_every_edit_in_the_file_as_read() {
+        // #2619: the edits go in right to left, each placed at its finding's
+        // position in the file as read, whatever the edits to its right
+        // wrote; line breaks outside the edits (a lone `\r`, a CRLF) stay.
+        let fs = MemoryFs::new();
+        fs.write("/w/r.yaml", "a: [high,\r low]\r\nb: Mid\r\n");
+        let plan = plan(
+            &fs,
+            &[
+                finding("/w/r.yaml", true, vec![edit(1, 5, 9, "High")]),
+                finding("/w/r.yaml", true, vec![edit(2, 2, 5, "LO\n W")]),
+            ],
+        );
+        assert_eq!(plan.changes.len(), 2);
+        let file = &plan.files[Path::new("/w/r.yaml")];
+        assert_eq!(file.after, "a: [High,\r LO\n W]\r\nb: Mid\r\n");
+    }
+
+    #[test]
     fn a_plain_scalar_over_lines_folds_into_spaces() {
         // #1614: each line trimmed, joined by one space.
         assert_eq!(folded("a\n  b \nc"), "a b c");
