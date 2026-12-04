@@ -287,6 +287,9 @@ struct RegexScanner {
     body_len: usize,
     scan: RegexScan,
     masked: Vec<char>,
+    /// The characters `angle` read looking for an interval (a work count).
+    #[cfg(test)]
+    angle_reads: usize,
 }
 
 impl RegexScanner {
@@ -412,15 +415,24 @@ impl RegexScanner {
     }
 
     /// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not;
-    /// the position after it.
+    /// the position after it. An interval holds digits, signs and a `-`
+    /// alone, so the scan stops at the first other character: looking for the
+    /// `>` past it read the rest of the body again for every `<`.
     fn angle(&mut self, i: usize) -> usize {
         let chars = &self.chars;
-        let close = (i + 1..chars.len()).find(|&j| chars[j].1 == '>');
-        let interval = close.is_some_and(|j| {
+        let mut j = i + 1;
+        while j < chars.len() && matches!(chars[j].1, '0'..='9' | '+' | '-') {
+            j += 1;
+        }
+        #[cfg(test)]
+        {
+            self.angle_reads += j - i;
+        }
+        let interval = j < chars.len() && chars[j].1 == '>' && {
             let inner: String = chars[i + 1..j].iter().map(|c| c.1).collect();
             numeric_interval(&inner)
-        });
-        if let (true, Some(j)) = (interval, close) {
+        };
+        if interval {
             j + 1
         } else {
             let found = operator('<', self.byte(i), self.width(i, i + 1));
@@ -441,6 +453,8 @@ pub(crate) fn scan_regex(body: &str) -> RegexScan {
         body_len: body.len(),
         scan: RegexScan::default(),
         masked,
+        #[cfg(test)]
+        angle_reads: 0,
     };
     let mut i = 0;
     while i < scanner.chars.len() {
@@ -597,6 +611,54 @@ mod tests {
                 .diagnostics
                 .iter()
                 .all(|d| d.code != codes::GRAYLOG_OPEN_RANGE)
+        );
+    }
+
+    /// The characters `angle` reads over a whole scan of `body`.
+    fn angle_reads(body: &str) -> usize {
+        let chars: Vec<(usize, char)> = body.char_indices().collect();
+        let masked = chars.iter().map(|&(_, c)| c).collect();
+        let mut scanner = RegexScanner {
+            chars,
+            body_len: body.len(),
+            scan: RegexScan::default(),
+            masked,
+            angle_reads: 0,
+        };
+        let mut i = 0;
+        while i < scanner.chars.len() {
+            i = if scanner.chars[i].1 == '<' {
+                scanner.angle(i)
+            } else {
+                i + 1
+            };
+        }
+        scanner.angle_reads
+    }
+
+    #[test]
+    fn angles_are_read_in_linear_time() {
+        // Each `<` looked for its `>` to the end of the body: `<<<…<` read
+        // the body once per `<`.
+        for body in [
+            "<".repeat(4096),
+            "<".repeat(4096) + ">",
+            "<1".repeat(2048) + "-2>",
+        ] {
+            let reads = angle_reads(&body);
+            assert!(
+                reads <= 2 * body.len(),
+                "{reads} reads of {} chars",
+                body.len()
+            );
+        }
+        assert_eq!(
+            scan_regex("<<1-2><+3-4>x<5-6")
+                .operators
+                .iter()
+                .map(|f| f.at)
+                .collect::<Vec<_>>(),
+            [0, 13]
         );
     }
 

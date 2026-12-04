@@ -1,0 +1,2 @@
+#### `opentide-lucene`
+- **`analyze_with(…, Dialect::Graylog)` reads a regular expression's `<` in linear time** ([#2647](https://github.com/opentidehq/opentide/issues/2647)). Each `<` looked for a closing `>` to the end of the body before deciding whether it starts a numeric interval (`<1-5>`), so `/<<<…/` took time quadratic in its length; the scan now stops at the first character an interval cannot hold. The findings are unchanged.
