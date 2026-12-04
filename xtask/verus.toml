@@ -35,6 +35,8 @@ verified = [
   # `opentide_core::spec`: the shared ghost specs and lemmas (UTF-8 and
   # UTF-16 over `Seq`, splices, sorted disjoint spans) the other proofs use.
   "opentide-core",
+  # `columns`: KEEP and DROP patterns match as the reference glob (#2635).
+  "opentide-esql",
   # `token_set`: TokenSet is a set of kinds below CAPACITY.
   "opentide-parse",
 ]

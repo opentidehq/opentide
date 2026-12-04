@@ -17,6 +17,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock, RwLock};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The kind of dataset a log source's `name` is, by its `system`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -284,31 +287,466 @@ impl DeclaredDatasets {
     }
 }
 
+verus! {
+
+/// The leftmost occurrence of `needle` in `haystack`: memchr's substring
+/// search, linear in both lengths (`memchr::memmem::find`'s documented
+/// bound). Trusted, not proved: docs/internal/proofs.md.
+#[verifier::external_body]
+fn find(haystack: &[u8], needle: &[u8]) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(k) => occurs_at(haystack@, needle@, k as int) && forall|j: int|
+                0 <= j < k ==> !#[trigger] occurs_at(haystack@, needle@, j),
+            None => forall|j: int| !#[trigger] occurs_at(haystack@, needle@, j),
+        },
+{
+    memchr::memmem::find(haystack, needle)
+}
+
+/// The reference match of a glob: `p` is a pattern token by token, `None` a
+/// star that matches any run of bytes (none too) and `Some(b)` the byte `b`
+/// alone.
+pub open spec fn wild(p: Seq<Option<u8>>, t: Seq<u8>) -> bool
+    decreases p.len() + t.len(),
+{
+    if p.len() == 0 {
+        t.len() == 0
+    } else if p[0] is None {
+        wild(p.skip(1), t) || (t.len() > 0 && wild(p, t.skip(1)))
+    } else {
+        t.len() > 0 && p[0] == Some(t[0]) && wild(p.skip(1), t.skip(1))
+    }
+}
+
+/// The tokens of a pattern written as text: `*` is a star, any other byte
+/// is itself.
+pub open spec fn glob_tokens(p: Seq<u8>) -> Seq<Option<u8>> {
+    p.map_values(|b: u8| if b == 42u8 { None::<u8> } else { Some(b) })
+}
+
+/// The tokens of `s` read literally.
+pub open spec fn lit(s: Seq<u8>) -> Seq<Option<u8>> {
+    s.map_values(|b: u8| Some(b))
+}
+
+/// The tokens after text `i` of `texts`: `*texts[i + 1]*…*texts[n - 1]`.
+pub open spec fn after(texts: Seq<Seq<u8>>, i: int) -> Seq<Option<u8>>
+    decreases texts.len() - i,
+{
+    if i + 1 >= texts.len() {
+        Seq::empty()
+    } else {
+        seq![None::<u8>] + lit(texts[i + 1]) + after(texts, i + 1)
+    }
+}
+
+/// `texts[0]*texts[1]*…*texts[n - 1]`: the texts, read literally, joined by
+/// stars.
+pub open spec fn starred(texts: Seq<Seq<u8>>) -> Seq<Option<u8>> {
+    lit(texts[0]) + after(texts, 0)
+}
+
+/// The bytes of each slice.
+pub open spec fn views(texts: Seq<&[u8]>) -> Seq<Seq<u8>> {
+    texts.map_values(|s: &[u8]| s@)
+}
+
+/// Whether `needle` is in `haystack` at `k`.
+pub open spec fn occurs_at(haystack: Seq<u8>, needle: Seq<u8>, k: int) -> bool {
+    0 <= k && k + needle.len() <= haystack.len() && haystack.subrange(k, k + needle.len())
+        == needle
+}
+
+/// Literal bytes first: `t` starts with them and the rest matches what
+/// follows.
+proof fn lemma_lit_prefix(s: Seq<u8>, q: Seq<Option<u8>>, t: Seq<u8>)
+    ensures
+        wild(lit(s) + q, t) == (occurs_at(t, s, 0) && wild(q, t.skip(s.len() as int))),
+    decreases s.len(),
+{
+    let p = lit(s) + q;
+    if s.len() == 0 {
+        assert(p =~= q);
+        assert(t.skip(0) =~= t);
+        assert(t.subrange(0, 0) =~= s);
+    } else {
+        assert(p[0] == Some(s[0]));
+        assert(p.skip(1) =~= lit(s.skip(1)) + q);
+        if t.len() > 0 {
+            lemma_lit_prefix(s.skip(1), q, t.skip(1));
+            if s.len() <= t.len() {
+                assert(t.skip(1).skip(s.len() - 1) =~= t.skip(s.len() as int));
+            }
+            if occurs_at(t, s, 0) {
+                assert(t[0] == t.subrange(0, s.len() as int)[0]);
+                assert(t.skip(1).subrange(0, s.len() - 1) =~= t.subrange(0, s.len() as int).skip(1));
+            }
+            if t[0] == s[0] && occurs_at(t.skip(1), s.skip(1), 0) {
+                assert(t.subrange(0, s.len() as int) =~= seq![t[0]] + t.skip(1).subrange(0, s.len() - 1));
+                assert(s =~= seq![s[0]] + s.skip(1));
+            }
+        }
+    }
+}
+
+/// A star then `q` matches `t` when `q` matches the rest of `t` from `j`.
+proof fn lemma_star_intro(q: Seq<Option<u8>>, t: Seq<u8>, j: int)
+    requires
+        0 <= j <= t.len(),
+        wild(q, t.skip(j)),
+    ensures
+        wild(seq![None::<u8>] + q, t),
+    decreases j,
+{
+    let p = seq![None::<u8>] + q;
+    assert(p.skip(1) =~= q);
+    if j == 0 {
+        assert(t.skip(0) =~= t);
+    } else {
+        assert(t.skip(1).skip(j - 1) =~= t.skip(j));
+        lemma_star_intro(q, t.skip(1), j - 1);
+    }
+}
+
+/// A star then `q` matches `t` only where `q` matches the rest of `t` from
+/// some `j`: the witness.
+proof fn lemma_star_elim(q: Seq<Option<u8>>, t: Seq<u8>) -> (j: int)
+    requires
+        wild(seq![None::<u8>] + q, t),
+    ensures
+        0 <= j <= t.len(),
+        wild(q, t.skip(j)),
+    decreases t.len(),
+{
+    let p = seq![None::<u8>] + q;
+    assert(p.skip(1) =~= q);
+    if wild(q, t) {
+        assert(t.skip(0) =~= t);
+        0
+    } else {
+        let j = lemma_star_elim(q, t.skip(1));
+        assert(t.skip(1).skip(j) =~= t.skip(1 + j));
+        j + 1
+    }
+}
+
+/// The greedy step: after a star, a text found leftmost at `k` is where to
+/// go on from, when a star follows it (a later occurrence leaves less for
+/// the rest, which a star can skip anyway).
+proof fn lemma_leftmost(s: Seq<u8>, q: Seq<Option<u8>>, u: Seq<u8>, k: int)
+    requires
+        q.len() > 0,
+        q[0] is None,
+        occurs_at(u, s, k),
+        forall|j: int| 0 <= j < k ==> !#[trigger] occurs_at(u, s, j),
+    ensures
+        wild(seq![None::<u8>] + lit(s) + q, u) == wild(q, u.skip(k + s.len())),
+{
+    let p = seq![None::<u8>] + (lit(s) + q);
+    assert(seq![None::<u8>] + lit(s) + q =~= p);
+    let q2 = q.skip(1);
+    assert(q =~= seq![None::<u8>] + q2);
+    if wild(p, u) {
+        let j = lemma_star_elim(lit(s) + q, u);
+        lemma_lit_prefix(s, q, u.skip(j));
+        lemma_occurs_skip(u, s, j);
+        let j2 = lemma_star_elim(q2, u.skip(j).skip(s.len() as int));
+        assert(u.skip(j).skip(s.len() as int).skip(j2) =~= u.skip(k + s.len()).skip(
+            j + j2 - k,
+        ));
+        lemma_star_intro(q2, u.skip(k + s.len()), j + j2 - k);
+    }
+    if wild(q, u.skip(k + s.len())) {
+        lemma_occurs_skip(u, s, k);
+        assert(u.skip(k).skip(s.len() as int) =~= u.skip(k + s.len()));
+        lemma_lit_prefix(s, q, u.skip(k));
+        lemma_star_intro(lit(s) + q, u, k);
+    }
+}
+
+/// `s` is in `u` at `j` exactly when it is at the start of `u.skip(j)`.
+proof fn lemma_occurs_skip(u: Seq<u8>, s: Seq<u8>, j: int)
+    requires
+        0 <= j <= u.len(),
+    ensures
+        occurs_at(u, s, j) == occurs_at(u.skip(j), s, 0),
+{
+    if j + s.len() <= u.len() {
+        assert(u.skip(j).subrange(0, s.len() as int) =~= u.subrange(j, j + s.len()));
+    }
+}
+
+/// After a star, a text that is nowhere in `u` matches nothing.
+proof fn lemma_absent(s: Seq<u8>, q: Seq<Option<u8>>, u: Seq<u8>)
+    requires
+        forall|j: int| !#[trigger] occurs_at(u, s, j),
+    ensures
+        !wild(seq![None::<u8>] + lit(s) + q, u),
+{
+    assert(seq![None::<u8>] + lit(s) + q =~= seq![None::<u8>] + (lit(s) + q));
+    if wild(seq![None::<u8>] + (lit(s) + q), u) {
+        let j = lemma_star_elim(lit(s) + q, u);
+        lemma_lit_prefix(s, q, u.skip(j));
+        lemma_occurs_skip(u, s, j);
+        assert(!occurs_at(u, s, j));
+    }
+}
+
+/// A star then a last text: `u` ends with the text.
+proof fn lemma_last(s: Seq<u8>, u: Seq<u8>)
+    ensures
+        wild(seq![None::<u8>] + lit(s), u) == (s.len() <= u.len() && occurs_at(
+            u,
+            s,
+            u.len() - s.len(),
+        )),
+{
+    let e = Seq::<Option<u8>>::empty();
+    assert(lit(s) + e =~= lit(s));
+    if wild(seq![None::<u8>] + lit(s), u) {
+        let j = lemma_star_elim(lit(s), u);
+        lemma_lit_prefix(s, e, u.skip(j));
+        lemma_occurs_skip(u, s, j);
+    }
+    if s.len() <= u.len() && occurs_at(u, s, u.len() - s.len()) {
+        let j = u.len() - s.len();
+        lemma_occurs_skip(u, s, j);
+        lemma_lit_prefix(s, e, u.skip(j));
+        lemma_star_intro(lit(s), u, j);
+    }
+}
+
+/// The texts after text `i` once a text is added at the end.
+pub proof fn lemma_after_push(texts: Seq<Seq<u8>>, s: Seq<u8>, i: int)
+    requires
+        0 <= i < texts.len(),
+    ensures
+        after(texts.push(s), i) == after(texts, i) + seq![None::<u8>] + lit(s),
+    decreases texts.len() - i,
+{
+    let t2 = texts.push(s);
+    if i + 1 >= texts.len() {
+        assert(t2[i + 1] == s);
+        assert(after(t2, i + 1) =~= Seq::<Option<u8>>::empty());
+        assert(after(t2, i) =~= after(texts, i) + seq![None::<u8>] + lit(s));
+    } else {
+        lemma_after_push(texts, s, i + 1);
+        assert(t2[i + 1] == texts[i + 1]);
+        assert(after(t2, i) =~= after(texts, i) + seq![None::<u8>] + lit(s));
+    }
+}
+
+/// Adding a text at the end: `starred(texts.push(s))` is `starred(texts)`,
+/// a star, then `s`; from no text, `s` alone.
+pub proof fn lemma_starred_push(texts: Seq<Seq<u8>>, s: Seq<u8>)
+    ensures
+        starred(texts.push(s)) == (if texts.len() == 0 {
+            lit(s)
+        } else {
+            starred(texts) + seq![None::<u8>] + lit(s)
+        }),
+{
+    let t2 = texts.push(s);
+    if texts.len() == 0 {
+        assert(t2[0] == s);
+        assert(after(t2, 0) =~= Seq::<Option<u8>>::empty());
+        assert(starred(t2) =~= lit(s));
+    } else {
+        lemma_after_push(texts, s, 0);
+        assert(t2[0] == texts[0]);
+        assert(starred(t2) =~= starred(texts) + seq![None::<u8>] + lit(s));
+    }
+}
+
+/// Whether `t` holds `s` at `at`.
+fn has_at(t: &[u8], at: usize, s: &[u8]) -> (r: bool)
+    requires
+        at <= t@.len(),
+    ensures
+        r == occurs_at(t@, s@, at as int),
+{
+    let len = t.len();
+    if s.len() > len - at {
+        return false;
+    }
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            len == t@.len(),
+            0 <= i <= s@.len(),
+            at + s@.len() <= t@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] t@[at + j] == s@[j],
+        decreases s@.len() - i,
+    {
+        if t[at + i] != s[i] {
+            proof {
+                assert(t@.subrange(at as int, at + s@.len())[i as int] != s@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|j: int| 0 <= j < s@.len() implies #[trigger] t@.subrange(
+            at as int,
+            at + s@.len(),
+        )[j] == s@[j] by {
+            assert(t@[at + j] == s@[j]);
+        }
+        assert(t@.subrange(at as int, at + s@.len()) =~= s@);
+    }
+    true
+}
+
+/// Whether `t` matches `texts[0]*texts[1]*…*texts[n - 1]` (the texts read
+/// literally), in one pass: the first text starts `t`, each text between
+/// stars is found leftmost in what is left, and the last ends `t`. One
+/// search per text, each in what the last left.
+pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> (r: bool)
+    requires
+        texts@.len() >= 1,
+    ensures
+        r == wild(starred(views(texts@)), t@),
+{
+    let ghost tx = views(texts@);
+    let count = texts.len();
+    let first = texts[0];
+    proof {
+        assert(tx[0] == first@);
+        lemma_lit_prefix(first@, after(tx, 0), t@);
+    }
+    if !has_at(t, 0, first) {
+        return false;
+    }
+    let mut pos = first.len();
+    if count == 1 {
+        return pos == t.len();
+    }
+    let mut i = 1;
+    while i + 1 < count
+        invariant
+            texts@.len() == count,
+            tx == views(texts@),
+            1 <= i < count,
+            pos <= t@.len(),
+            wild(starred(tx), t@) == wild(after(tx, i - 1), t@.skip(pos as int)),
+        decreases count - i,
+    {
+        let text = texts[i];
+        let rest = vstd::slice::slice_subrange(t, pos, t.len());
+        proof {
+            assert(tx[i as int] == text@);
+            assert(rest@ =~= t@.skip(pos as int));
+            assert(after(tx, i as int)[0] == None::<u8>);
+        }
+        match find(rest, text) {
+            Some(at) => {
+                proof {
+                    lemma_leftmost(text@, after(tx, i as int), rest@, at as int);
+                    assert(rest@.skip(at + text@.len()) =~= t@.skip(pos + at + text@.len()));
+                }
+                pos = pos + at + text.len();
+            },
+            None => {
+                proof {
+                    lemma_absent(text@, after(tx, i as int), rest@);
+                }
+                return false;
+            },
+        }
+        i += 1;
+    }
+    let last = texts[count - 1];
+    proof {
+        assert(tx[count - 1] == last@);
+        assert(after(tx, count - 1) =~= Seq::<Option<u8>>::empty());
+        assert(after(tx, count - 2) =~= seq![None::<u8>] + lit(last@));
+        lemma_last(last@, t@.skip(pos as int));
+    }
+    if last.len() > t.len() - pos {
+        return false;
+    }
+    proof {
+        lemma_occurs_skip(t@, last@, (t@.len() - last@.len()) as int);
+        assert(t@.skip(pos as int).skip(t@.skip(pos as int).len() - last@.len()) =~= t@.skip(
+            t@.len() - last@.len(),
+        ));
+        lemma_occurs_skip(t@.skip(pos as int), last@, t@.skip(pos as int).len() - last@.len());
+    }
+    has_at(t, t.len() - last.len(), last)
+}
+
 /// `*` in `pattern` matches any run of characters (including none); every
 /// other character matches itself, case and all. The one copy: KQL's column
 /// patterns (`project-away Device*`) use it too (#1957).
 ///
-/// Each literal piece between the stars is found leftmost in what is left,
-/// the last one at the end: linear, and it allocates only the pieces' list.
-pub fn glob_matches(pattern: &str, text: &str) -> bool {
-    let mut pieces = pattern.split('*');
-    let first = pieces.next().unwrap_or_default();
-    let Some(mut rest) = text.strip_prefix(first) else {
-        return false;
-    };
-    let pieces: Vec<&str> = pieces.collect();
-    let Some((last, middle)) = pieces.split_last() else {
-        // No `*` at all: the pattern is a plain name.
-        return rest.is_empty();
-    };
-    for piece in middle {
-        match rest.split_once(piece) {
-            Some((_, after)) => rest = after,
-            None => return false,
+/// The pattern's texts between the stars go to [`texts_match`]: linear, and
+/// it allocates only the texts' list. Proved (#2635): the result is the
+/// reference match [`wild`] of the pattern's bytes, `*` a star. Over UTF-8
+/// that is the match by characters: a star's run ends where a literal
+/// character starts, and a character's bytes are found only where it is.
+pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
+    ensures
+        r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
+{
+    let p = pattern.as_bytes();
+    let mut texts: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < p.len()
+        invariant
+            0 <= start <= i <= p@.len(),
+            texts@.len() == 0 ==> start == 0,
+            glob_tokens(p@.take(i as int)) == (if texts@.len() == 0 {
+                lit(p@.subrange(start as int, i as int))
+            } else {
+                starred(views(texts@)) + seq![None::<u8>] + lit(p@.subrange(start as int, i as int))
+            }),
+        decreases p@.len() - i,
+    {
+        let ghost before = texts@;
+        proof {
+            assert(p@.take(i + 1) =~= p@.take(i as int).push(p@[i as int]));
+            assert(glob_tokens(p@.take(i + 1)) =~= glob_tokens(p@.take(i as int)).push(
+                if p@[i as int] == 42u8 { None::<u8> } else { Some(p@[i as int]) },
+            ));
         }
+        if p[i] == b'*' {
+            let piece = vstd::slice::slice_subrange(p, start, i);
+            texts.push(piece);
+            proof {
+                assert(views(texts@) =~= views(before).push(piece@));
+                lemma_starred_push(views(before), piece@);
+                assert(lit(p@.subrange((i + 1) as int, (i + 1) as int)) =~= Seq::<
+                    Option<u8>,
+                >::empty());
+            }
+            start = i + 1;
+        } else {
+            proof {
+                assert(p@.subrange(start as int, i + 1) =~= p@.subrange(start as int, i as int).push(
+                    p@[i as int],
+                ));
+                assert(lit(p@.subrange(start as int, i + 1)) =~= lit(
+                    p@.subrange(start as int, i as int),
+                ).push(Some(p@[i as int])));
+            };
+        }
+        i += 1;
     }
-    rest.ends_with(last)
+    let piece = vstd::slice::slice_subrange(p, start, p.len());
+    let ghost before = texts@;
+    texts.push(piece);
+    proof {
+        assert(p@.take(p@.len() as int) =~= p@);
+        assert(views(texts@) =~= views(before).push(piece@));
+        lemma_starred_push(views(before), piece@);
+    }
+    texts_match(texts.as_slice(), text.as_bytes())
 }
+
+} // verus!
 
 fn installed() -> &'static RwLock<Arc<DeclaredDatasets>> {
     static INSTALLED: OnceLock<RwLock<Arc<DeclaredDatasets>>> = OnceLock::new();

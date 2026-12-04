@@ -40,6 +40,8 @@ re-run and whatever the new `vstd` renamed fixed.
 | Crate | Module | Contract |
 |-------|--------|----------|
 | `opentide-parse` | `token_set` | `TokenSet`'s view is the kinds below `CAPACITY` whose bit is set; `insert` (behind `with`'s capacity check), `union`, `contains` and `is_empty` are insert, union, membership and emptiness of that view ([#2588](https://github.com/opentidehq/opentide/issues/2588)) |
+| `opentide-core` | `datasets` | `glob_matches` is the reference match `wild` (a star matches any run of bytes, every other byte itself) of the pattern's bytes, and `texts_match`, the one-pass matcher it and ES\|QL share (the first text a prefix, each middle text found leftmost, the last a suffix), is `wild` of the texts joined by stars: one search per text, each in what the last left ([#2635](https://github.com/opentidehq/opentide/issues/2635)) |
+| `opentide-esql` | `columns` | `Pattern::matches` is `wild` of the pattern's tokens (a text's UTF-8 bytes, a quoted `*` among them, and a star), through `texts_match`; `rank` is 1 for the lone `*` alone, 3 for a single text, 2 otherwise (`**` included), as Elasticsearch's `ExpressionBuilder` reads only the text `*` as the star ([#2635](https://github.com/opentidehq/opentide/issues/2635)) |
 | `opentide-core` | `spec` | Ghost specs the other proofs share: UTF-8 and UTF-16 lengths of a `Seq<char>` (additive over concatenation, monotonic over prefixes, one to four bytes and one or two units a char), splices and their undo, sorted disjoint spans from their neighbours |
 
 ## The trusted base
@@ -52,7 +54,9 @@ that a proof relies on is a review finding.
 | Verus (`rust_verify`, `verus_builtin_macros`) and the Rust compiler it drives | the verifier itself: it translates the code to the solver's logic, and erases ghost code from the build | the release in `xtask/verus.toml` |
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
 | `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
+| `memchr::memmem::find` returns the leftmost occurrence of the needle (`Some(0)` for an empty one), or `None` when there is none | the glob matchers' substring search: a verified search of our own would be quadratic on a long text, and the issue holds the matchers to linear time, which memchr documents (`O(needle + haystack)`); the match is proved given this | `#[verifier::external_body]` on `find` in `crates/opentide-core/src/datasets.rs` |
 | `rowan::SyntaxKind` is `pub struct SyntaxKind(pub u16)` | `TokenSet` reads the kind through its public field; Verus checks the declaration matches rowan's | `#[verifier::external_type_specification]` in `crates/opentide-parse/src/token_set.rs` |
 
-No `assume`, `admit`, `#[verifier::external_body]` or `assume_specification` is in a merged proof.
-A proof that needs one adds its row here, with its reason, in the same pull request.
+No `assume`, `admit` or `assume_specification` is in a merged proof, and the one
+`#[verifier::external_body]` is the row above. A proof that needs one adds its row here, with its
+reason, in the same pull request.
