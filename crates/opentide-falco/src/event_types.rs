@@ -746,7 +746,7 @@ impl<'a> EventCodes<'a> {
                 let expanded = expand_lists(&condition, self.ctx);
                 #[cfg(test)]
                 MACRO_PARSES.set(MACRO_PARSES.get() + 1);
-                crate::lower::parse_plain(&expanded.text).ok()
+                crate::lower::parse_plain(expanded.text()).ok()
             })
             .map(std::rc::Rc::new)
     }

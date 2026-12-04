@@ -48,6 +48,7 @@ verified = [
   "opentide-yara",
   # `expr`: libsinsp's unescaping, and escaping it reads back;
   # `event_types`: the evt.num comparisons decided for every event, and
-  # code sets are sets of the universe, `len` their count.
+  # code sets are sets of the universe, `len` their count; `loader`: list
+  # expansion is core's resolve_list, its offset maps in order and in range.
   "opentide-falco",
 ]

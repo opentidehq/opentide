@@ -476,7 +476,7 @@ fn a_list_expands_after_a_multi_byte_character() {
     let expand = |text: &str, name: &str| {
         let mut t = Expanded::new(text);
         resolve_list(&mut t, name, &["a".to_owned(), "b c".to_owned()]);
-        t.text
+        t.text().to_owned()
     };
     assert_eq!(expand("l é in (l)", "l"), "a, \"b c\" é in ( a, \"b c\" )");
     assert_eq!(expand("éx é (é)", "é"), "éx a, \"b c\" ( a, \"b c\" )");
@@ -609,7 +609,7 @@ mod event_code_tests {
                             .map(|m| m.condition.clone())
                     })?;
                     let expanded = expand_lists(&condition, self.ctx);
-                    let ast = crate::lower::parse_plain(&expanded.text).ok()?;
+                    let ast = crate::lower::parse_plain(expanded.text()).ok()?;
                     self.codes(&ast, negated, depth + 1)?
                 }
                 Expr::Binary {
@@ -700,7 +700,8 @@ mod event_code_tests {
                 all: Catalog::cached().all_codes.clone(),
             };
             for condition in conditions() {
-                let Ok(ast) = crate::lower::parse_plain(&expand_lists(&condition, ctx).text) else {
+                let Ok(ast) = crate::lower::parse_plain(expand_lists(&condition, ctx).text())
+                else {
                     continue;
                 };
                 for negated in [false, true] {
@@ -803,7 +804,7 @@ mod event_code_tests {
             .lists
             .insert("my_list".to_owned(), vec!["a".to_owned()]);
         let ast =
-            crate::lower::parse_plain(&expand_lists(condition, &block).text).expect("a condition");
+            crate::lower::parse_plain(expand_lists(condition, &block).text()).expect("a condition");
         let mut resolver = EventCodes::new(&block);
         let before = MACRO_PARSES.get();
         resolver.codes(&ast, false, 0);
@@ -882,11 +883,73 @@ fn a_nested_list_keeps_its_offsets_in_order() {
     let mut t = Expanded::new("x in (L1)");
     resolve_list(&mut t, "L1", &["p".to_owned(), "L2".to_owned()]);
     resolve_list(&mut t, "L2", &["q".to_owned()]);
-    assert_eq!(t.text, "x in ( p, q )");
+    assert_eq!(t.text(), "x in ( p, q )");
     let at = |start: usize, end: usize| t.original(crate::expr::Span { start, end });
-    let ends: Vec<usize> = (0..t.text.len()).map(|i| at(i, i + 1).1).collect();
+    let ends: Vec<usize> = (0..t.text().len()).map(|i| at(i, i + 1).1).collect();
     assert!(ends.is_sorted(), "{ends:?}");
     // The space before `q` stands in `L1`, as the comma before it does.
     assert_eq!(at(9, 10), (6, 8));
     assert_eq!(at(0, 10), (0, 8));
+}
+
+/// List expansion is core's `falco::resolve_list` (#2644): the proof holds
+/// the kernel to a transcription of it over characters (`loader::resolve`);
+/// this holds that transcription to core's own function.
+#[test]
+fn list_expansion_is_cores_resolve_list() {
+    let lists: &[&[&str]] = &[
+        &[],
+        &["a"],
+        &["a", "b c"],
+        &["\"q r\"", "'s t'", "é ü"],
+        &["l"],
+    ];
+    let cases = [
+        ("x in (l)", "l"),
+        ("x in (l, m)", "l"),
+        ("x in (m, l)", "l"),
+        ("x in ( l , m )", "l"),
+        ("l", "l"),
+        ("l and l", "l"),
+        ("ll in (l)", "l"),
+        ("x=l", "l"),
+        ("x in (l,l,l)", "l"),
+        ("l é in (l)", "l"),
+        ("éx é (é)", "é"),
+        ("😀x (😀)", "😀"),
+        ("x in (\tl\n)", "l"),
+        ("x in (a, l)", "l"),
+        ("(l)", "l"),
+        ("x in (l)", ""),
+        ("", "l"),
+    ];
+    for &(text, name) in &cases {
+        for items in lists {
+            let items: Vec<String> = items.iter().map(|&i| i.to_owned()).collect();
+            let mut t = Expanded::new(text);
+            resolve_list(&mut t, name, &items);
+            assert_eq!(
+                t.text(),
+                opentide_core::falco::resolve_list(text, name, &items),
+                "{text:?} {name:?} {items:?}"
+            );
+            let ends: Vec<(usize, usize)> = (0..t.text().len())
+                .map(|i| {
+                    t.original(crate::expr::Span {
+                        start: i,
+                        end: i + 1,
+                    })
+                })
+                .collect();
+            assert!(
+                ends.iter().map(|&(s, _)| s).is_sorted(),
+                "{text:?} {ends:?}"
+            );
+            assert!(
+                ends.iter().map(|&(_, e)| e).is_sorted(),
+                "{text:?} {ends:?}"
+            );
+            assert!(ends.iter().all(|&(s, e)| s <= e && e <= text.len()));
+        }
+    }
 }
