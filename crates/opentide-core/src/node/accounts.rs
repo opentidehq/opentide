@@ -686,10 +686,29 @@ impl<F> Accounts<F> {
         Some(node)
     }
 
+    /// The most nodes the document may expand to: `MAX_EXPANDED_NODES`, or
+    /// `EXPANSION_FACTOR` times the nodes written where that is more. A
+    /// document within it expands to at most this from any node, the bound a
+    /// walk over it spends.
+    pub(crate) fn limit(&self) -> (r: u64)
+        ensures
+            r == limit_of(self.written()),
+    {
+        let scaled = if self.written > u64::MAX / EXPANSION_FACTOR {
+            u64::MAX
+        } else {
+            self.written * EXPANSION_FACTOR
+        };
+        if scaled > MAX_EXPANDED_NODES {
+            scaled
+        } else {
+            MAX_EXPANDED_NODES
+        }
+    }
+
     /// The expanded size of the document, when it passes the limit
-    /// (`MAX_EXPANDED_NODES`, or `EXPANSION_FACTOR` times the nodes written):
-    /// the limit and the heaviest alias, the first of the largest expanded
-    /// size, with its position.
+    /// ([`Accounts::limit`]): the limit and the heaviest alias, the first of
+    /// the largest expanded size, with its position.
     pub(crate) fn expanded_past(&self) -> (r: Option<(u64, Option<(u64, Mark)>)>)
         requires
             self.wf(),
@@ -698,16 +717,7 @@ impl<F> Accounts<F> {
             r matches Some((limit, heaviest)) ==> limit == limit_of(self.written()) && heaviest
                 == self.heaviest(),
     {
-        let scaled = if self.written > u64::MAX / EXPANSION_FACTOR {
-            u64::MAX
-        } else {
-            self.written * EXPANSION_FACTOR
-        };
-        let limit = if scaled > MAX_EXPANDED_NODES {
-            scaled
-        } else {
-            MAX_EXPANDED_NODES
-        };
+        let limit = self.limit();
         if self.root_size <= limit {
             return None;
         }
