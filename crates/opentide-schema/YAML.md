@@ -303,7 +303,7 @@ Changelog: **Tide objects are read as YAML 1.2**. Changes how an existing worksp
 | Case | YAML | Oracle (PyYAML, YAML 1.1) | opentide-schema (saphyr, YAML 1.2) | |
 |---|---|---|---|---|
 | eof-block-scalar-without-line-break | `"a: \|\n x"` | {"a": "x"} | {"a": "x"} | same |
-| eof-fuzz-block-scalar-ends-the-file | `"a: tetx;0\|\n\|\n x\ty:"` | refused: while parsing a block mapping | refused: simple key expect ':' (line 3, column 6) | same |
+| eof-fuzz-block-scalar-ends-the-file | `"a: tetx;0\|\n\|\n x\ty:"` | refused: while parsing a block mapping | refused: simple key expect ':' (line 4, column 1) | same |
 | eof-folded-scalar-without-line-break | `"a: >\n x\n y"` | {"a": "x y"} | {"a": "x y"} | same |
 | eof-tag-before-comma | `"a: [!!str , x]\n"` | {"a": ["", "x"]} | {"a": ["", "x"]} | same |
 | eof-escape-at-end | `"a: \"x\\"` | refused: while parsing a quoted scalar | refused: while parsing a quoted scalar, found unknown escape character (line 1, column 4) | same |

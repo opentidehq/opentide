@@ -1,0 +1,948 @@
+//! The node arena of a YAML tree ([`super`], ADR 0019): the records, the children and the text
+//! buffer, and the one writer that fills them. Proved with Verus (#2605,
+//! `.agents/skills/verus/SKILL.md`):
+//!
+//! - [`pack`] and [`pair`] round-trip a record's two `u32`s, and a record's kind, shared bit and
+//!   written length never overlap in `meta` (`lemma_meta`);
+//! - every collection's children are a slice of the children buffer and every string range and
+//!   written text is a range of the text buffer that starts and ends on a char boundary
+//!   (`nodes_wf`); every child id is lower than its collection's, so the alias DAG has no
+//!   cycle and every walk down a tree ends;
+//! - [`Nodes`] holds that as its type invariant: [`Writer`] keeps it as its own invariant
+//!   (`Writer::wf`, an `ensures` of every method) and [`Writer::into_nodes`] is the one way to
+//!   make the records of a tree, so [`Nodes::children`], [`Nodes::str_of`] and
+//!   [`Nodes::written_of`] never take the `unwrap_or_default` fallback.
+//!
+//! The writer's methods take ranges and ids it returned itself (`requires`): the YAML loader and
+//! [`super::Builder`] pass nothing else. A normal build erases the specs and proofs.
+
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{
+    encode_utf8, encode_utf8_concat, encode_utf8_valid_utf8, is_char_boundary,
+    is_char_boundary_iff_not_is_continuation_byte, is_char_boundary_start_end_of_seq, valid_utf8,
+    valid_utf8_split,
+};
+
+use crate::node::Mark;
+
+verus! {
+
+/// A node's index in its tree's records.
+pub(crate) type NodeId = u32;
+
+// The kinds a record holds, in its low four bits.
+pub(crate) const NULL: u32 = 0;
+pub(crate) const BOOL: u32 = 1;
+pub(crate) const INT: u32 = 2;
+pub(crate) const FLOAT: u32 = 3;
+pub(crate) const STR: u32 = 4;
+pub(crate) const DATETIME: u32 = 5;
+pub(crate) const SEQ: u32 = 6;
+pub(crate) const MAP: u32 = 7;
+pub(crate) const KIND_MASK: u32 = 0b1111;
+/// Set on a node an alias refers to, so a copy keeps it shared.
+pub(crate) const SHARED: u32 = 0b1_0000;
+pub(crate) const WRITTEN_SHIFT: u32 = 5;
+/// The longest written text a record holds: 27 bits.
+pub(crate) const MAX_WRITTEN: u32 = 0x07FF_FFFF;
+/// No written text.
+pub(crate) const NO_WRITTEN: u32 = u32::MAX;
+
+/// One node: what it holds and where it is. 40 bytes, where an `Arc<Node>` took 88 and an
+/// allocation of its own.
+#[derive(Clone, Copy)]
+pub(crate) struct Rec {
+    /// The `i64`, the `f64`'s bits, a boolean, a string's `(offset, len)` in the text, or a
+    /// collection's `(first, len)` in the children (a mapping's `len` counts entries).
+    pub(crate) payload: u64,
+    pub(crate) start: Mark,
+    pub(crate) end: Mark,
+    /// The kind, the shared flag and the written text's length.
+    pub(crate) meta: u32,
+    /// Where the written text starts in the text buffer, or [`NO_WRITTEN`].
+    pub(crate) written: u32,
+}
+
+/// A record's kind.
+pub(crate) open spec fn kind_of(meta: u32) -> u32 {
+    meta & 0b1111u32
+}
+
+/// The length of a record's written text.
+pub(crate) open spec fn written_len(meta: u32) -> u32 {
+    meta >> 5u32
+}
+
+/// A payload's two `u32`s: a collection's first child and length, a string's offset and length.
+pub(crate) open spec fn pair_spec(payload: u64) -> (nat, nat) {
+    (((payload >> 32u64) as u32) as nat, (payload as u32) as nat)
+}
+
+/// A sequence or a mapping.
+pub(crate) open spec fn is_collection(kind: u32) -> bool {
+    kind == SEQ || kind == MAP
+}
+
+/// A string or a date-time: a range of the text buffer.
+pub(crate) open spec fn is_text(kind: u32) -> bool {
+    kind == STR || kind == DATETIME
+}
+
+/// How many ids a collection's children slice holds: a mapping's key and value alternate.
+pub(crate) open spec fn child_count(rec: Rec) -> nat {
+    if kind_of(rec.meta) == MAP {
+        2 * pair_spec(rec.payload).1
+    } else {
+        pair_spec(rec.payload).1
+    }
+}
+
+/// `len` bytes of `bytes` from `off`, starting and ending on a char boundary: a `&str` of it.
+pub(crate) open spec fn text_range(bytes: Seq<u8>, off: int, len: int) -> bool {
+    &&& 0 <= off && 0 <= len && off + len <= bytes.len()
+    &&& is_char_boundary(bytes, off)
+    &&& is_char_boundary(bytes, off + len)
+}
+
+/// Record `id` is in bounds: a known kind; a collection's children in the children buffer, each
+/// lower than `id`; a string's range and the written text's on char boundaries of the text.
+pub(crate) open spec fn rec_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, id: int) -> bool {
+    let rec = recs[id];
+    &&& kind_of(rec.meta) <= MAP
+    &&& is_collection(kind_of(rec.meta)) ==> {
+        &&& pair_spec(rec.payload).0 + child_count(rec) <= kids.len()
+        &&& forall|k: int|
+            pair_spec(rec.payload).0 <= k < pair_spec(rec.payload).0 + child_count(rec)
+                ==> #[trigger] kids[k] < id
+    }
+    &&& is_text(kind_of(rec.meta)) ==> text_range(
+        bytes,
+        pair_spec(rec.payload).0 as int,
+        pair_spec(rec.payload).1 as int,
+    )
+    &&& rec.written != NO_WRITTEN ==> text_range(
+        bytes,
+        rec.written as int,
+        written_len(rec.meta) as int,
+    )
+}
+
+/// A tree's buffers in bounds (`Tree::wf` of #2605): every id, child index and text offset fits
+/// a `u32`, and every record is [`rec_wf`].
+pub(crate) open spec fn nodes_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>) -> bool {
+    &&& recs.len() <= u32::MAX
+    &&& kids.len() < u32::MAX
+    &&& bytes.len() < u32::MAX
+    &&& forall|id: int| 0 <= id < recs.len() ==> #[trigger] rec_wf(recs, kids, bytes, id)
+}
+
+/// A record's kind, shared bit and written length never overlap: each reads back as written.
+pub(crate) proof fn lemma_meta(kind: u32, shared: u32, len: u32)
+    by (bit_vector)
+    requires
+        kind <= 15,
+        shared == 0 || shared == 16,
+        len <= 0x7FF_FFFF,
+    ensures
+        (kind | shared | (len << 5u32)) & 0b1111u32 == kind,
+        (kind | shared | (len << 5u32)) & 16u32 == shared,
+        (kind | shared | (len << 5u32)) >> 5u32 == len,
+{
+}
+
+/// Setting the shared bit keeps the kind and the written length.
+proof fn lemma_share(meta: u32)
+    by (bit_vector)
+    ensures
+        (meta | 16u32) & 0b1111u32 == meta & 0b1111u32,
+        (meta | 16u32) >> 5u32 == meta >> 5u32,
+{
+}
+
+/// [`pack`] then [`pair`] is the identity.
+pub(crate) proof fn lemma_pack(first: u32, len: u32)
+    by (bit_vector)
+    ensures
+        ((((first as u64) << 32u64) | (len as u64)) >> 32u64) as u32 == first,
+        (((first as u64) << 32u64) | (len as u64)) as u32 == len,
+{
+}
+
+/// The two `u32`s of a payload, as indexes.
+pub(crate) fn pair(payload: u64) -> (r: (usize, usize))
+    ensures
+        r.0 as nat == pair_spec(payload).0,
+        r.1 as nat == pair_spec(payload).1,
+{
+    #[expect(clippy::cast_possible_truncation, reason = "the halves of a `u64`")]
+    let (first, len) = ((payload >> 32) as u32, payload as u32);
+    (first as usize, len as usize)
+}
+
+/// Two `u32`s as a payload.
+pub(crate) fn pack(first: u32, len: u32) -> (r: u64)
+    ensures
+        pair_spec(r) == (first as nat, len as nat),
+{
+    proof {
+        lemma_pack(first, len);
+    }
+    (u64::from(first) << 32) | u64::from(len)
+}
+
+/// A tree past what its `u32` indexes hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Overflow;
+
+/// `n` as an index, below `u32::MAX` (kept free as "none").
+fn small(n: usize) -> (r: Result<u32, Overflow>)
+    ensures
+        r is Ok == (n < u32::MAX),
+        r is Ok ==> r->Ok_0 == n,
+{
+    match u32::try_from(n) {
+        Ok(n) if n != u32::MAX => Ok(n),
+        _ => Err(Overflow),
+    }
+}
+
+/// A char boundary of a text stays one when text is appended.
+proof fn lemma_boundary_append(a: Seq<char>, b: Seq<char>, i: int)
+    requires
+        0 <= i <= encode_utf8(a).len(),
+        is_char_boundary(encode_utf8(a), i),
+    ensures
+        is_char_boundary(encode_utf8(a + b), i),
+{
+    let (ea, eb) = (encode_utf8(a), encode_utf8(b));
+    encode_utf8_concat(a, b);
+    encode_utf8_valid_utf8(a);
+    encode_utf8_valid_utf8(b);
+    encode_utf8_valid_utf8(a + b);
+    let whole = encode_utf8(a + b);
+    if i < ea.len() {
+        is_char_boundary_iff_not_is_continuation_byte(ea, i);
+        is_char_boundary_iff_not_is_continuation_byte(whole, i);
+    } else if eb.len() == 0 {
+        is_char_boundary_start_end_of_seq(whole);
+    } else {
+        is_char_boundary_start_end_of_seq(eb);
+        is_char_boundary_iff_not_is_continuation_byte(eb, 0);
+        is_char_boundary_iff_not_is_continuation_byte(whole, i);
+        assert(whole[i] == eb[0]);
+    }
+}
+
+/// A char boundary at or after `off`, itself a boundary, is one of the text from `off`.
+proof fn lemma_boundary_suffix(bytes: Seq<u8>, off: int, j: int)
+    requires
+        valid_utf8(bytes),
+        0 <= off <= j <= bytes.len(),
+        is_char_boundary(bytes, off),
+        is_char_boundary(bytes, j),
+    ensures
+        valid_utf8(bytes.subrange(off, bytes.len() as int)),
+        is_char_boundary(bytes.subrange(off, bytes.len() as int), j - off),
+{
+    valid_utf8_split(bytes, off);
+    let rest = bytes.subrange(off, bytes.len() as int);
+    if j < bytes.len() {
+        is_char_boundary_iff_not_is_continuation_byte(bytes, j);
+        is_char_boundary_iff_not_is_continuation_byte(rest, j - off);
+        assert(rest[j - off] == bytes[j]);
+    } else {
+        is_char_boundary_start_end_of_seq(rest);
+    }
+}
+
+/// Appending `b` keeps every range of `a`'s text, and adds `b`'s own.
+proof fn lemma_append(a: Seq<char>, b: Seq<char>)
+    ensures
+        encode_utf8(a + b) == encode_utf8(a) + encode_utf8(b),
+        forall|off: int, len: int|
+            #[trigger] text_range(encode_utf8(a), off, len) ==> text_range(
+                encode_utf8(a + b),
+                off,
+                len,
+            ),
+        text_range(
+            encode_utf8(a + b),
+            encode_utf8(a).len() as int,
+            encode_utf8(b).len() as int,
+        ),
+{
+    encode_utf8_concat(a, b);
+    encode_utf8_valid_utf8(a);
+    encode_utf8_valid_utf8(a + b);
+    assert forall|off: int, len: int| #[trigger]
+        text_range(encode_utf8(a), off, len) implies text_range(encode_utf8(a + b), off, len) by {
+        lemma_boundary_append(a, b, off);
+        lemma_boundary_append(a, b, off + len);
+    }
+    is_char_boundary_start_end_of_seq(encode_utf8(a));
+    lemma_boundary_append(a, b, encode_utf8(a).len() as int);
+    is_char_boundary_start_end_of_seq(encode_utf8(a + b));
+}
+
+/// `items` with no spare capacity: the same items. Trusted (docs/internal/proofs.md): vstd
+/// has no specification of `Vec::shrink_to_fit`, which changes the capacity alone.
+#[verifier::external_body]
+fn shrink<T>(items: &mut Vec<T>)
+    ensures
+        final(items)@ == old(items)@,
+{
+    items.shrink_to_fit();
+}
+
+/// `text` with no spare capacity: the same text. Trusted, as [`shrink`].
+#[verifier::external_body]
+fn shrink_text(text: &mut String)
+    ensures
+        final(text)@ == old(text)@,
+{
+    text.shrink_to_fit();
+}
+
+/// `text` with room for `additional` more bytes: the same text. Trusted, as [`shrink`].
+#[verifier::external_body]
+fn reserve_text(text: &mut String, additional: usize)
+    ensures
+        final(text)@ == old(text)@,
+{
+    text.reserve(additional);
+}
+
+/// The `len` bytes of `text` from `off`, a range of it on char boundaries: the slice is
+/// always there, so no fallback is needed.
+fn slice(text: &str, off: usize, len: usize) -> (r: &str)
+    requires
+        text_range(encode_utf8(text@), off as int, len as int),
+    ensures
+        r.spec_bytes() == encode_utf8(text@).subrange(off as int, off + len),
+{
+    let (_, rest) = text.split_at(off);
+    proof {
+        let bytes = encode_utf8(text@);
+        assert(rest.spec_bytes() =~= bytes.subrange(off as int, bytes.len() as int));
+        encode_utf8_valid_utf8(text@);
+        lemma_boundary_suffix(bytes, off as int, (off + len) as int);
+    }
+    let (r, _) = rest.split_at(len);
+    assert(r.spec_bytes() =~= encode_utf8(text@).subrange(off as int, off + len));
+    r
+}
+
+/// One document's records, children and text, in bounds (`nodes_wf`): what a tree reads its
+/// nodes from. Made by [`Writer::into_nodes`] alone (and empty, or copied).
+pub(crate) struct Nodes {
+    recs: Vec<Rec>,
+    kids: Vec<NodeId>,
+    text: String,
+}
+
+impl Nodes {
+    /// The records, children and text are in bounds.
+    #[verifier::type_invariant]
+    spec fn inv(&self) -> bool {
+        nodes_wf(self.recs@, self.kids@, encode_utf8(self.text@))
+    }
+
+    /// The records.
+    pub(crate) closed spec fn recs(&self) -> Seq<Rec> {
+        self.recs@
+    }
+
+    /// No node.
+    pub(crate) fn new() -> Self {
+        let nodes = Nodes { recs: Vec::new(), kids: Vec::new(), text: String::new() };
+        proof {
+            assert(encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        }
+        nodes
+    }
+
+    /// The same nodes, in buffers of their own.
+    pub(crate) fn duplicate(&self) -> (r: Self)
+        ensures
+            r.recs() == self.recs(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let recs = self.recs.clone();
+        let kids = self.kids.clone();
+        let text = self.text.clone();
+        assert(recs@ =~= self.recs@);
+        assert(kids@ =~= self.kids@);
+        Nodes { recs, kids, text }
+    }
+
+    /// How many nodes.
+    pub(crate) fn len(&self) -> (r: usize)
+        ensures
+            r == self.recs().len(),
+    {
+        self.recs.len()
+    }
+
+    /// Node `id`'s record: `id` is one of the tree's (a tree's root, or a child read from it).
+    pub(crate) fn rec(&self, id: NodeId) -> (r: &Rec)
+        requires
+            (id as int) < self.recs().len(),
+        ensures
+            *r == self.recs()[id as int],
+    {
+        &self.recs[id as usize]
+    }
+
+    /// The children of the collection `id`: its items, or its keys and values alternating. Each is
+    /// lower than `id`, so a walk down the tree ends.
+    pub(crate) fn children(&self, id: NodeId) -> (r: &[NodeId])
+        requires
+            (id as int) < self.recs().len(),
+            is_collection(kind_of(self.recs()[id as int].meta)),
+        ensures
+            r@.len() == child_count(self.recs()[id as int]),
+            forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < id,
+    {
+        proof {
+            use_type_invariant(self);
+            assert(rec_wf(self.recs@, self.kids@, encode_utf8(self.text@), id as int));
+        }
+        let rec = &self.recs[id as usize];
+        let (first, len) = pair(rec.payload);
+        let len = if rec.meta & KIND_MASK == MAP {
+            len * 2
+        } else {
+            len
+        };
+        let r = self.kids.get(first..first + len).unwrap_or_default();
+        proof {
+            assert forall|k: int| 0 <= k < r@.len() implies #[trigger] r@[k] < id by {
+                assert(r@[k] == self.kids@[first + k]);
+            }
+        }
+        r
+    }
+
+    /// The text of the string or date-time `id`.
+    pub(crate) fn str_of(&self, id: NodeId) -> (r: &str)
+        requires
+            (id as int) < self.recs().len(),
+            is_text(kind_of(self.recs()[id as int].meta)),
+    {
+        proof {
+            use_type_invariant(self);
+            assert(rec_wf(self.recs@, self.kids@, encode_utf8(self.text@), id as int));
+        }
+        let (offset, len) = pair(self.recs[id as usize].payload);
+        slice(self.text.as_str(), offset, len)
+    }
+
+    /// The text YAML wrote for the plain null, boolean or number `id`, if it has one.
+    pub(crate) fn written_of(&self, id: NodeId) -> (r: Option<&str>)
+        requires
+            (id as int) < self.recs().len(),
+        ensures
+            r is Some == (self.recs()[id as int].written != NO_WRITTEN),
+    {
+        proof {
+            use_type_invariant(self);
+            assert(rec_wf(self.recs@, self.kids@, encode_utf8(self.text@), id as int));
+        }
+        let rec = &self.recs[id as usize];
+        if rec.written == NO_WRITTEN {
+            None
+        } else {
+            Some(slice(self.text.as_str(), rec.written as usize, (rec.meta >> WRITTEN_SHIFT) as usize))
+        }
+    }
+}
+
+/// A scalar's value as its record holds it, when it is not text.
+#[derive(Clone, Copy)]
+pub(crate) enum Bits {
+    Null,
+    Bool(bool),
+    /// The `i64`'s bits.
+    Int(u64),
+    /// The `f64`'s bits.
+    Float(u64),
+}
+
+/// Writes a tree's records: the YAML loader and [`super::Builder`] both write through it.
+/// Children are collected on a scratch stack and moved, contiguous, into the children buffer
+/// when their collection closes.
+pub(crate) struct Writer {
+    recs: Vec<Rec>,
+    kids: Vec<NodeId>,
+    text: String,
+    stack: Vec<NodeId>,
+}
+
+impl Writer {
+    /// The invariant every method keeps: the buffers are [`nodes_wf`], and every child on the
+    /// stack is a node already written.
+    pub(crate) closed spec fn wf(&self) -> bool {
+        &&& nodes_wf(self.recs@, self.kids@, encode_utf8(self.text@))
+        &&& forall|i: int| 0 <= i < self.stack@.len() ==> #[trigger] self.stack@[i] < self.recs@.len()
+    }
+
+    /// The nodes written so far.
+    pub(crate) closed spec fn count(&self) -> nat {
+        self.recs@.len()
+    }
+
+    /// The text buffer's bytes.
+    pub(crate) closed spec fn bytes(&self) -> Seq<u8> {
+        encode_utf8(self.text@)
+    }
+
+    /// The records.
+    pub(crate) closed spec fn recs(&self) -> Seq<Rec> {
+        self.recs@
+    }
+
+    /// The children of the collections open, on the scratch stack.
+    pub(crate) closed spec fn stack(&self) -> Seq<NodeId> {
+        self.stack@
+    }
+
+    /// A range [`Self::push_text`] returned: on char boundaries of the text.
+    pub(crate) open spec fn text_at(&self, range: (u32, u32)) -> bool {
+        text_range(self.bytes(), range.0 as int, range.1 as int)
+    }
+
+    /// An empty writer.
+    pub(crate) fn new() -> (w: Self)
+        ensures
+            w.wf(),
+            w.count() == 0,
+    {
+        let w = Writer { recs: Vec::new(), kids: Vec::new(), text: String::new(), stack: Vec::new() };
+        proof {
+            assert(encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        }
+        w
+    }
+
+    /// A writer with room for the nodes of a document of `source_len` bytes: the bench workspace
+    /// holds about one node per 15 bytes, so the buffers do not grow by doubling.
+    pub(crate) fn for_source(source_len: usize) -> (w: Self)
+        ensures
+            w.wf(),
+            w.count() == 0,
+    {
+        let mut writer = Self::new();
+        writer.recs.reserve(source_len / 12);
+        writer.kids.reserve(source_len / 12);
+        reserve_text(&mut writer.text, source_len / 2);
+        writer
+    }
+
+    /// `text`, appended to the text buffer: its offset and length.
+    pub(crate) fn push_text(&mut self, text: &str) -> (r: Result<(u32, u32), Overflow>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).count() == old(self).count(),
+            final(self).recs() == old(self).recs(),
+            forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
+            r is Ok ==> final(self).text_at(r->Ok_0) && final(self).bytes().subrange(
+                r->Ok_0.0 as int,
+                r->Ok_0.0 + r->Ok_0.1,
+            ) == text.spec_bytes(),
+    {
+        let offset = small(self.text.as_str().len())?;
+        // The bytes' length, which a proof bounds: `str::len`'s specification does not.
+        #[expect(clippy::needless_as_bytes, reason = "the slice's length is bounded in the proof")]
+        let len = small(text.as_bytes().len())?;
+        // `offset + len` is below `u32::MAX` too.
+        if len >= u32::MAX - offset {
+            return Err(Overflow);
+        }
+        let ghost before = self.text@;
+        self.text.push_str(text);
+        proof {
+            lemma_append(before, text@);
+            let bytes = encode_utf8(self.text@);
+            assert(offset == encode_utf8(before).len());
+            assert(len == encode_utf8(text@).len());
+            assert(bytes == encode_utf8(before) + encode_utf8(text@));
+            assert(bytes.subrange(offset as int, offset + len) =~= encode_utf8(text@));
+            assert forall|id: int| 0 <= id < self.recs@.len() implies #[trigger] rec_wf(
+                self.recs@,
+                self.kids@,
+                bytes,
+                id,
+            ) by {
+                assert(rec_wf(self.recs@, self.kids@, encode_utf8(before), id));
+            }
+        }
+        Ok((offset, len))
+    }
+
+    /// The text at `range` of the text buffer, a range [`Self::push_text`] returned.
+    pub(crate) fn text(&self, range: (u32, u32)) -> (r: &str)
+        requires
+            self.wf(),
+            self.text_at(range),
+        ensures
+            r.spec_bytes() == self.bytes().subrange(range.0 as int, range.0 + range.1),
+    {
+        slice(self.text.as_str(), range.0 as usize, range.1 as usize)
+    }
+
+    /// Record `id`, a node this writer wrote.
+    pub(crate) fn rec(&self, id: NodeId) -> (r: &Rec)
+        requires
+            (id as int) < self.count(),
+        ensures
+            *r == self.recs()[id as int],
+    {
+        &self.recs[id as usize]
+    }
+
+    /// The text of the string or date-time `id`, a node this writer wrote.
+    pub(crate) fn str_of(&self, id: NodeId) -> (r: &str)
+        requires
+            self.wf(),
+            (id as int) < self.count(),
+            is_text(kind_of(self.recs()[id as int].meta)),
+    {
+        proof {
+            assert(rec_wf(self.recs@, self.kids@, encode_utf8(self.text@), id as int));
+        }
+        let (offset, len) = pair(self.recs[id as usize].payload);
+        slice(self.text.as_str(), offset, len)
+    }
+
+    /// A new record, in bounds: the node's id.
+    fn record(
+        &mut self,
+        kind: u32,
+        payload: u64,
+        start: Mark,
+        end: Mark,
+        written: Option<(u32, u32)>,
+    ) -> (r: Result<NodeId, Overflow>)
+        requires
+            old(self).wf(),
+            kind <= MAP,
+            is_collection(kind) ==> {
+                let n = if kind == MAP {
+                    2 * pair_spec(payload).1
+                } else {
+                    pair_spec(payload).1
+                };
+                &&& pair_spec(payload).0 + n <= old(self).kids@.len()
+                &&& forall|k: int|
+                    pair_spec(payload).0 <= k < pair_spec(payload).0 + n ==> #[trigger] old(
+                        self,
+                    ).kids@[k] < old(self).recs@.len()
+            },
+            is_text(kind) ==> text_range(
+                old(self).bytes(),
+                pair_spec(payload).0 as int,
+                pair_spec(payload).1 as int,
+            ),
+            written matches Some(range) ==> old(self).text_at(range),
+        ensures
+            final(self).wf(),
+            final(self).kids@ == old(self).kids@,
+            final(self).text@ == old(self).text@,
+            final(self).stack@ == old(self).stack@,
+            r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            r is Err ==> final(self).recs() == old(self).recs(),
+    {
+        let id = small(self.recs.len())?;
+        let (written, written_len) = match written {
+            Some((offset, len)) if len <= MAX_WRITTEN => (offset, len),
+            Some(_) => return Err(Overflow),
+            None => (NO_WRITTEN, 0),
+        };
+        let meta = kind | (written_len << WRITTEN_SHIFT);
+        proof {
+            lemma_meta(kind, 0, written_len);
+            assert(kind | 0u32 == kind) by (bit_vector);
+        }
+        let ghost old_recs = self.recs@;
+        self.recs.push(Rec { payload, start, end, meta, written });
+        proof {
+            let bytes = encode_utf8(self.text@);
+            assert forall|i: int| 0 <= i < self.recs@.len() implies #[trigger] rec_wf(
+                self.recs@,
+                self.kids@,
+                bytes,
+                i,
+            ) by {
+                if i < old_recs.len() {
+                    assert(rec_wf(old_recs, self.kids@, bytes, i));
+                    assert(self.recs@[i] == old_recs[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < self.stack@.len() implies #[trigger] self.stack@[i]
+                < self.recs@.len() by {
+                assert(old(self).stack@[i] < old_recs.len());
+            }
+        }
+        Ok(id)
+    }
+
+    /// A scalar that is not text, with its written text (a range [`Self::push_text`] returned).
+    pub(crate) fn bits(
+        &mut self,
+        bits: Bits,
+        start: Mark,
+        end: Mark,
+        written: Option<(u32, u32)>,
+    ) -> (r: Result<NodeId, Overflow>)
+        requires
+            old(self).wf(),
+            written matches Some(range) ==> old(self).text_at(range),
+        ensures
+            final(self).wf(),
+            r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            r is Err ==> final(self).count() == old(self).count(),
+            forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
+    {
+        let (kind, payload) = match bits {
+            Bits::Null => (NULL, 0),
+            Bits::Bool(flag) => (BOOL, u64::from(flag)),
+            Bits::Int(bits) => (INT, bits),
+            Bits::Float(bits) => (FLOAT, bits),
+        };
+        self.record(kind, payload, start, end, written)
+    }
+
+    /// A string (or, with `datetime`, a date-time) whose text is `range` of the text buffer, a
+    /// range [`Self::push_text`] returned, with its written text.
+    pub(crate) fn text_node(
+        &mut self,
+        datetime: bool,
+        range: (u32, u32),
+        start: Mark,
+        end: Mark,
+        written: Option<(u32, u32)>,
+    ) -> (r: Result<NodeId, Overflow>)
+        requires
+            old(self).wf(),
+            old(self).text_at(range),
+            written matches Some(range) ==> old(self).text_at(range),
+        ensures
+            final(self).wf(),
+            r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            r is Err ==> final(self).count() == old(self).count(),
+            forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
+    {
+        let kind = if datetime {
+            DATETIME
+        } else {
+            STR
+        };
+        let payload = pack(range.0, range.1);
+        self.record(kind, payload, start, end, written)
+    }
+
+    /// A string node whose text is `range` of the text buffer, already written.
+    pub(crate) fn string_at(&mut self, range: (u32, u32), start: Mark, end: Mark) -> (r: Result<
+        NodeId,
+        Overflow,
+    >)
+        requires
+            old(self).wf(),
+            old(self).text_at(range),
+        ensures
+            final(self).wf(),
+            r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            r is Err ==> final(self).count() == old(self).count(),
+    {
+        self.text_node(false, range, start, end, None)
+    }
+
+    /// Where the children of a collection opened now start on the scratch stack.
+    pub(crate) fn begin(&self) -> (r: usize)
+        ensures
+            r == self.stack().len(),
+    {
+        self.stack.len()
+    }
+
+    /// How many children the collection opened at `base` holds so far.
+    pub(crate) fn pending(&self, base: usize) -> (r: usize)
+        ensures
+            r == if base <= self.stack().len() {
+                self.stack().len() - base
+            } else {
+                0
+            },
+    {
+        self.stack.len().saturating_sub(base)
+    }
+
+    /// `id`, a node this writer wrote, as the next child of the collection open.
+    pub(crate) fn push_child(&mut self, id: NodeId)
+        requires
+            old(self).wf(),
+            (id as int) < old(self).count(),
+        ensures
+            final(self).wf(),
+            final(self).count() == old(self).count(),
+            final(self).stack() == old(self).stack().push(id),
+    {
+        self.stack.push(id);
+    }
+
+    /// Drops the last child pushed: a mapping's key without a value.
+    pub(crate) fn pop_child(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).count() == old(self).count(),
+    {
+        self.stack.pop();
+    }
+
+    /// Closes the collection opened at `base`: a mapping when `map`. Its children are the ones
+    /// pushed since, each an earlier node, so the collection's id is above all of them.
+    pub(crate) fn close(&mut self, map: bool, base: usize, start: Mark, end: Mark) -> (r: Result<
+        NodeId,
+        Overflow,
+    >)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            r is Err ==> final(self).count() == old(self).count(),
+    {
+        let first = small(self.kids.len())?;
+        let stack_len = self.stack.len();
+        // `begin` gave `base`: the children pushed since are on the stack.
+        if base > stack_len {
+            return Err(Overflow);
+        }
+        let count = stack_len - base;
+        // `first + count` is below `u32::MAX` too.
+        if count >= (u32::MAX - first) as usize {
+            return Err(Overflow);
+        }
+        let (kind, len) = if map {
+            (MAP, small(count / 2)?)
+        } else {
+            (SEQ, small(count)?)
+        };
+        let ghost (old_kids, old_stack) = (self.kids@, self.stack@);
+        self.kids.extend_from_slice(&self.stack[base..]);
+        self.stack.truncate(base);
+        proof {
+            assert(self.kids@ =~= old_kids + old_stack.skip(base as int));
+            let bytes = encode_utf8(self.text@);
+            assert forall|id: int| 0 <= id < self.recs@.len() implies #[trigger] rec_wf(
+                self.recs@,
+                self.kids@,
+                bytes,
+                id,
+            ) by {
+                assert(rec_wf(self.recs@, old_kids, bytes, id));
+                let rec = self.recs@[id];
+                if is_collection(kind_of(rec.meta)) {
+                    assert forall|k: int|
+                        pair_spec(rec.payload).0 <= k < pair_spec(rec.payload).0 + child_count(rec)
+                        implies #[trigger] self.kids@[k] < id by {
+                        assert(self.kids@[k] == old_kids[k]);
+                    }
+                }
+            }
+            assert forall|k: int| first <= k < first + count implies #[trigger] self.kids@[k]
+                < self.recs@.len() by {
+                assert(self.kids@[k] == old_stack[base + (k - first)]);
+            }
+        }
+        self.record(kind, pack(first, len), start, end, None)
+    }
+
+    /// Marks `id` shared: an alias refers to it.
+    pub(crate) fn share(&mut self, id: NodeId)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).count() == old(self).count(),
+    {
+        if (id as usize) < self.recs.len() {
+            let mut rec = self.recs[id as usize];
+            proof {
+                lemma_share(rec.meta);
+            }
+            rec.meta |= SHARED;
+            let ghost old_recs = self.recs@;
+            self.recs.set(id as usize, rec);
+            proof {
+                let bytes = encode_utf8(self.text@);
+                assert forall|i: int| 0 <= i < self.recs@.len() implies #[trigger] rec_wf(
+                    self.recs@,
+                    self.kids@,
+                    bytes,
+                    i,
+                ) by {
+                    assert(rec_wf(old_recs, self.kids@, bytes, i));
+                }
+            };
+        }
+    }
+
+    /// The records of the tree written, its buffers cut to what they hold.
+    pub(crate) fn into_nodes(self) -> (r: Nodes)
+        requires
+            self.wf(),
+        ensures
+            r.recs() == self.recs(),
+    {
+        let mut recs = self.recs;
+        let mut kids = self.kids;
+        let mut text = self.text;
+        shrink(&mut recs);
+        shrink(&mut kids);
+        shrink_text(&mut text);
+        Nodes { recs, kids, text }
+    }
+}
+
+} // verus!
+
+impl Default for Nodes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Default for Writer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Nodes {
+    /// The bytes the node buffers hold.
+    #[cfg(test)]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.recs.capacity() * std::mem::size_of::<Rec>()
+            + self.kids.capacity() * std::mem::size_of::<NodeId>()
+            + self.text.capacity()
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Rec>() == 40);
+
+// The layout of `meta`, which the proofs read from the literals: the kind in bits 0 to 3, the
+// shared flag in bit 4, the written length in the 27 bits above.
+const _: () = assert!(
+    KIND_MASK == (1 << 4) - 1 && SHARED == 1 << 4 && MAX_WRITTEN == (1 << (32 - WRITTEN_SHIFT)) - 1
+);

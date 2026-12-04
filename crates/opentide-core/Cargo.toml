@@ -39,13 +39,16 @@ indexmap.workspace = true
 memchr = "2"
 # `node`: a string scalar of up to 24 bytes kept inline (`Value::Str`).
 compact_str = "0.9"
+# The Verus proofs (#2604, #2606, #2612, xtask/verus.toml): erased from a
+# normal build.
+vstd.workspace = true
+# The ghost specs the proofs share (positions, UTF-8 and UTF-16 lengths).
+opentide-spec.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 # `ids`: every crate's UUID reading and recognising (#1938).
 uuid.workspace = true
 strsim.workspace = true
-# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
-vstd.workspace = true
 # `markdown` (the `markdown` feature): Markdown read as plain text, the one
 # converter (#1957).
 pulldown-cmark = { workspace = true, optional = true }

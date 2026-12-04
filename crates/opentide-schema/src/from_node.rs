@@ -37,6 +37,8 @@
 
 use std::collections::BTreeMap;
 
+use vstd::prelude::*;
+
 use crate::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
 use crate::node::{Document, Mark};
 use crate::pins::Pins;
@@ -123,10 +125,259 @@ pub mod messages {
     }
 }
 
-/// How much work one conversion may do (nodes visited plus errors): far above
-/// any object file (the corpora's largest takes a few hundred), far below what
-/// a tree of nested aliases can demand.
+verus! {
+
+/// How much work one conversion may do: one unit per child read (a list's
+/// item, a mapping's entry, a model's field present) and per error. Far above
+/// any real file (the largest of the test corpora takes 239), far below what a
+/// tree of nested aliases can demand. A list of models costs each item and
+/// each field present: 20 000 items of three fields take 100 002 units.
 pub const BUDGET: usize = 100_000;
+
+/// What [`Budget::tick`] says of one unit of work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tick {
+    /// A unit was left: do the work.
+    Work,
+    /// The budget is spent, and its `Limit` error reported already: stop.
+    Stop,
+    /// The budget is spent, the first time it is asked: stop, and report
+    /// [`ErrorKind::Limit`] now.
+    StopNow,
+}
+
+/// The work a conversion has left, out of [`BUDGET`], and whether it ran
+/// out. A trial conversion (a union member) works on a copy, which
+/// [`Budget::absorb`] folds back.
+///
+/// Proved with Verus (#2625): the work spent never decreases and never
+/// passes [`BUDGET`]; each `Work` of [`Budget::tick`] spends exactly one
+/// unit, so a budget says `Work` at most [`BUDGET`] times; absorbing a trial
+/// keeps the more spent of the two, so the work of a trial (a copy, ticked,
+/// then absorbed before the next copy is made) is the caller's; and once the
+/// units are spent every tick says stop, `StopNow` (the one `Limit` error)
+/// exactly once. [`Context::child`] reads a child only on a `Work`, so a
+/// conversion reads at most [`BUDGET`] children.
+#[derive(Debug, Clone, Copy)]
+pub struct Budget {
+    remaining: usize,
+    stopped: bool,
+}
+
+impl Budget {
+    /// The units of work done so far: never past [`BUDGET`].
+    pub closed spec fn spent(self) -> nat {
+        (BUDGET - self.remaining) as nat
+    }
+
+    /// Whether the budget ran out and its `Limit` error was reported.
+    pub closed spec fn stopped(self) -> bool {
+        self.stopped
+    }
+
+    /// At most [`BUDGET`] units are left, and none once stopped.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.remaining <= BUDGET && (self.stopped ==> self.remaining == 0)
+    }
+
+    /// A conversion's whole budget: no work done.
+    pub const fn new() -> (r: Self)
+        ensures
+            r.spent() == 0,
+            !r.stopped(),
+    {
+        Self { remaining: BUDGET, stopped: false }
+    }
+
+    /// A budget with `remaining` units left, at most [`BUDGET`].
+    #[cfg(test)]
+    const fn left(remaining: usize) -> (r: Self)
+        ensures
+            !r.stopped(),
+    {
+        let remaining = if remaining < BUDGET {
+            remaining
+        } else {
+            BUDGET
+        };
+        Self { remaining, stopped: false }
+    }
+
+    /// The units left.
+    pub const fn remaining(self) -> (r: usize)
+        ensures
+            r == BUDGET - self.spent(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.remaining
+    }
+
+    /// Whether the budget ran out and its `Limit` error was reported.
+    pub const fn is_stopped(self) -> (r: bool)
+        ensures
+            r == self.stopped(),
+    {
+        self.stopped
+    }
+
+    /// Counts one unit of work: `Work` while a unit is left; once they are
+    /// spent, a stop, `StopNow` the first time.
+    pub fn tick(&mut self) -> (r: Tick)
+        ensures
+            (r == Tick::Work) == (old(self).spent() < BUDGET),
+            r == Tick::Work ==> final(self).spent() == old(self).spent() + 1
+                && final(self).stopped() == old(self).stopped(),
+            r != Tick::Work ==> final(self).spent() == BUDGET && final(self).stopped(),
+            (r == Tick::StopNow) == (old(self).spent() == BUDGET && !old(self).stopped()),
+            old(self).spent() <= final(self).spent() <= BUDGET,
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.remaining == 0 {
+            if self.stopped {
+                return Tick::Stop;
+            }
+            self.stopped = true;
+            return Tick::StopNow;
+        }
+        self.remaining -= 1;
+        Tick::Work
+    }
+
+    /// Takes the work a trial conversion did from a copy of this budget:
+    /// the larger of the two spent, stopped if either is; `true` when the
+    /// trial stopped and this budget had not, so its `Limit` is reported now.
+    pub fn absorb(&mut self, trial: Self) -> (stops_now: bool)
+        ensures
+            final(self).spent() == (if old(self).spent() < trial.spent() {
+                trial.spent()
+            } else {
+                old(self).spent()
+            }),
+            final(self).stopped() == (old(self).stopped() || trial.stopped()),
+            stops_now == (trial.stopped() && !old(self).stopped()),
+            old(self).spent() <= final(self).spent() <= BUDGET,
+    {
+        proof {
+            use_type_invariant(&*self);
+            use_type_invariant(trial);
+        }
+        if trial.remaining < self.remaining {
+            self.remaining = trial.remaining;
+        }
+        if trial.stopped && !self.stopped {
+            self.stopped = true;
+            return true;
+        }
+        false
+    }
+}
+
+/// The nodes a walk over a node tree may still enter, out of its limit: the
+/// visit budget of the walks that read a whole tree, every alias expanded
+/// (`configuration::repr::node`, `AsData`'s `Serialize`,
+/// `configuration::merge::to_json`).
+///
+/// Proved with Verus (#2625): the nodes entered never pass the limit, and
+/// never decrease; [`Visits::enter`] says yes exactly while one is left,
+/// counting it, and no once the limit is reached, counting nothing. Each walk
+/// enters a node only on a yes, and stops its siblings and ancestors on a no,
+/// so it enters at most `limit` nodes and is refused at most once.
+#[derive(Debug, Clone, Copy)]
+pub struct Visits {
+    left: u64,
+    limit: u64,
+}
+
+impl Visits {
+    /// The nodes entered so far.
+    pub closed spec fn entered(self) -> nat {
+        (self.limit - self.left) as nat
+    }
+
+    /// The most nodes the walk may enter.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// Never more left than the limit.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.left <= self.limit
+    }
+
+    /// A walk that may enter `limit` nodes, none entered yet.
+    pub const fn new(limit: u64) -> (r: Self)
+        ensures
+            r.entered() == 0,
+            r.limit() == limit,
+    {
+        Self { left: limit, limit }
+    }
+
+    /// Enters one node: `true` while the limit is not reached, counting it;
+    /// `false` once it is, counting nothing, so the walk stops there.
+    pub fn enter(&mut self) -> (r: bool)
+        ensures
+            r == (old(self).entered() < old(self).limit()),
+            r ==> final(self).entered() == old(self).entered() + 1,
+            !r ==> final(self).entered() == old(self).entered(),
+            final(self).limit() == old(self).limit(),
+            old(self).entered() <= final(self).entered() <= final(self).limit(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        true
+    }
+
+    /// The nodes entered so far: never past [`Visits::limit_count`].
+    pub const fn entered_count(self) -> (r: u64)
+        ensures
+            r == self.entered(),
+            r <= self.limit(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.limit - self.left
+    }
+
+    /// The most nodes the walk may enter.
+    pub const fn limit_count(self) -> (r: u64)
+        ensures
+            r == self.limit(),
+    {
+        self.limit
+    }
+}
+
+} // verus!
+
+impl Visits {
+    /// The visit budget of a walk from `node`: its tree's
+    /// [`Node::expansion_bound`], at least every node the walk can meet (for a
+    /// loaded document the loader's cap), so no tree a loader or a builder made
+    /// is cut short.
+    pub fn for_node(node: Node<'_>) -> Self {
+        Self::new(node.expansion_bound())
+    }
+}
+
+impl Default for Budget {
+    /// A full budget: [`Budget::new`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The conversion state: the path to the value being converted, the errors so
 /// far, the work left, and whether the models' own checks run.
@@ -134,9 +385,11 @@ pub const BUDGET: usize = 100_000;
 pub struct Context {
     path: Vec<PathSegment>,
     errors: Vec<SchemaError>,
-    remaining: usize,
-    stopped: bool,
+    budget: Budget,
     model_checks: bool,
+    /// The children read so far ([`Self::child`]), for the tests.
+    #[cfg(test)]
+    children: usize,
 }
 
 impl Default for Context {
@@ -151,9 +404,10 @@ impl Context {
         Self {
             path: Vec::new(),
             errors: Vec::new(),
-            remaining: BUDGET,
-            stopped: false,
+            budget: Budget::new(),
             model_checks: true,
+            #[cfg(test)]
+            children: 0,
         }
     }
 
@@ -177,20 +431,23 @@ impl Context {
     /// Counts one unit of work; `false` once the budget is spent (the
     /// conversion then stops and reports [`ErrorKind::Limit`] once).
     pub fn tick(&mut self) -> bool {
-        if self.remaining == 0 {
-            if !self.stopped {
-                self.stopped = true;
-                self.errors.push(SchemaError::new(
-                    ErrorKind::Limit,
-                    Vec::new(),
-                    "the document is too large to check: it expands to more than \
-                     100000 values",
-                ));
+        match self.budget.tick() {
+            Tick::Work => true,
+            Tick::Stop => false,
+            Tick::StopNow => {
+                self.report_limit();
+                false
             }
-            return false;
         }
-        self.remaining -= 1;
-        true
+    }
+
+    /// The one [`ErrorKind::Limit`] error of a conversion.
+    fn report_limit(&mut self) {
+        self.errors.push(SchemaError::new(
+            ErrorKind::Limit,
+            Vec::new(),
+            "the document is too large to check: it expands to more than 100000 values",
+        ));
     }
 
     /// The path to the value being converted.
@@ -255,6 +512,43 @@ impl Context {
         self.at(PathSegment::Index(index), f)
     }
 
+    /// Converts `node`, a child of the value being converted (a list's
+    /// item, a mapping's entry, a model's field), under `segment`: one unit
+    /// of work, spent before `convert` runs. `None` once the budget is spent,
+    /// without running `convert`.
+    ///
+    /// Every conversion converts a child through here (#2625): a list's items
+    /// (`Vec`), a mapping's entries (`string_map`, `objects::checks`'
+    /// references, `configuration::models`' visibility columns), a model's
+    /// fields (`Fields::field`, which the derive calls) and `objects::checks`'
+    /// vocabulary lists. So a conversion reads at most [`BUDGET`] children:
+    /// each read is a `Work` of [`Budget::tick`], which says `Work` at most
+    /// [`BUDGET`] times. A union's trials, `Option` and `Box` convert the node
+    /// itself; `Fields`' key scans and a model's hooks and `with` functions
+    /// read the node they are given without a unit, and convert a child only
+    /// through here.
+    pub fn child<'n, R>(
+        &mut self,
+        segment: PathSegment,
+        node: Node<'n>,
+        convert: impl FnOnce(Node<'n>, &mut Self) -> R,
+    ) -> Option<R> {
+        if !self.tick() {
+            return None;
+        }
+        #[cfg(test)]
+        {
+            self.children += 1;
+        }
+        Some(self.at(segment, |cx| convert(node, cx)))
+    }
+
+    /// How many children the conversion read ([`Self::child`]).
+    #[cfg(test)]
+    pub(crate) fn children(&self) -> usize {
+        self.children
+    }
+
     /// The errors reported, in order.
     pub fn into_errors(self) -> Vec<SchemaError> {
         self.errors
@@ -271,17 +565,20 @@ impl Context {
         Self {
             path: self.path.clone(),
             errors: Vec::new(),
-            remaining: self.remaining,
-            stopped: self.stopped,
+            budget: self.budget,
             model_checks: self.model_checks,
+            #[cfg(test)]
+            children: self.children,
         }
     }
 
     fn absorb_budget(&mut self, trial: &Self) {
-        self.remaining = self.remaining.min(trial.remaining);
-        if trial.stopped && !self.stopped {
-            self.remaining = 0;
-            self.tick();
+        #[cfg(test)]
+        {
+            self.children = self.children.max(trial.children);
+        }
+        if self.budget.absorb(trial.budget) {
+            self.report_limit();
         }
     }
 }
@@ -461,14 +758,14 @@ impl<'n> Fields<'n> {
         };
         self.used[index] = true;
         let value = self.entries.get(index)?.value;
-        cx.at_key(name, |cx| {
+        cx.child(PathSegment::Key(name.to_owned()), value, |value, cx| {
             if let Some(before) = before
                 && !before(value, cx)
             {
                 return None;
             }
             convert(value, cx)
-        })
+        })?
     }
 
     /// The entries no field took, in the document's order: `invalid_mapping_key` for
@@ -665,7 +962,7 @@ pub fn union_value<T>(node: Node<'_>, cx: &mut Context, members: &[Member<T>]) -
     for member in members {
         let mut trial = cx.trial();
         let value = (member.convert)(node, &mut trial);
-        if trial.stopped && !cx.stopped {
+        if trial.budget.is_stopped() && !cx.budget.is_stopped() {
             // The budget ran out in this member: the conversion stops here,
             // with this member's errors and one `Limit`, the caller's, last.
             trial.errors.retain(|error| error.kind != ErrorKind::Limit);
@@ -824,10 +1121,7 @@ impl<T: FromNode> FromNode for Vec<T> {
         let mut values = Vec::with_capacity(items.len());
         let mut ok = true;
         for (index, item) in items.iter().enumerate() {
-            if !cx.tick() {
-                return None;
-            }
-            match cx.at_index(index, |cx| T::from_node(item, cx)) {
+            match cx.child(PathSegment::Index(index), item, T::from_node)? {
                 Some(value) => values.push(value),
                 None => ok = false,
             }
@@ -858,20 +1152,21 @@ fn string_map<V: FromNode, M: Default>(
     let mut values = M::default();
     let mut ok = true;
     for entry in entries {
-        if !cx.tick() {
-            return None;
-        }
-        let key = entry.key.to_string();
-        cx.at_key(&key, |cx| {
-            let name = cx.at_key("[key]", |cx| String::from_node(entry.key, cx));
-            let value = V::from_node(entry.value, cx);
-            match (name, value) {
-                (Some(name), Some(value)) => {
-                    insert(&mut values, name, value);
+        // An entry is one child: its key is read with its value.
+        cx.child(
+            PathSegment::Key(entry.key.to_string()),
+            entry.value,
+            |value, cx| {
+                let name = cx.at_key("[key]", |cx| String::from_node(entry.key, cx));
+                let value = V::from_node(value, cx);
+                match (name, value) {
+                    (Some(name), Some(value)) => {
+                        insert(&mut values, name, value);
+                    }
+                    _ => ok = false,
                 }
-                _ => ok = false,
-            }
-        });
+            },
+        )?;
     }
     ok.then_some(values)
 }
@@ -927,12 +1222,83 @@ mod tests {
         Vec::<String>::from_node(node, cx).map(Either::Texts)
     }
 
+    /// #2625: every child a conversion reads goes through `Context::child`,
+    /// so a tree of aliases far past the budget is read at most `BUDGET`
+    /// times, through lists, mappings and a union's trials alike, and the
+    /// conversion stops with its one `Limit`.
+    #[test]
+    fn a_conversion_reads_at_most_the_budget_of_children() {
+        // Past the budget, yet within the loader's alias budget (#1927):
+        // 21,000 written items, then five aliases of them.
+        let items = vec!["x"; 21_000].join(", ");
+        let text =
+            format!("l0: &l0 [{items}]\nroot: {{a: *l0, b: *l0, c: *l0, d: *l0, e: [*l0]}}\n");
+        let Ok(document) = load(&text) else {
+            panic!("the document loads");
+        };
+        let root = document.root_node().unwrap().get("root").unwrap();
+        let members = [
+            Member {
+                shape: <BTreeMap<String, Tree>>::shape,
+                convert: |node, cx| <BTreeMap<String, Tree>>::from_node(node, cx).map(|_| ()),
+            },
+            Member {
+                shape: <BTreeMap<String, Vec<String>>>::shape,
+                convert: |node, cx| {
+                    <BTreeMap<String, Vec<String>>>::from_node(node, cx).map(|_| ())
+                },
+            },
+        ];
+        let mut cx = Context::new();
+        assert_eq!(union_value(root, &mut cx, &members), None);
+        assert!(cx.children() <= BUDGET, "{}", cx.children());
+        assert!(cx.budget.is_stopped());
+        let errors = cx.into_errors();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|error| error.kind == ErrorKind::Limit)
+                .count(),
+            1
+        );
+    }
+
+    /// Any value, as deep as it goes: a mapping of these, a list of them, or
+    /// a string, each read by a union's trials.
+    #[derive(Debug)]
+    struct Tree(#[expect(dead_code, reason = "only the conversion's work is asserted")] u8);
+
+    impl FromNode for Tree {
+        fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+            union_value(
+                node,
+                cx,
+                &[
+                    Member {
+                        shape: <BTreeMap<String, Tree>>::shape,
+                        convert: |node, cx| {
+                            <BTreeMap<String, Tree>>::from_node(node, cx).map(|_| Tree(0))
+                        },
+                    },
+                    Member {
+                        shape: Vec::<Tree>::shape,
+                        convert: |node, cx| Vec::<Tree>::from_node(node, cx).map(|_| Tree(0)),
+                    },
+                    Member {
+                        shape: String::shape,
+                        convert: |node, cx| String::from_node(node, cx).map(|_| Tree(0)),
+                    },
+                ],
+            )
+        }
+    }
+
     #[test]
     fn a_union_members_work_is_the_callers() {
         let document = load("[1, 2, 3]\n").unwrap();
         let root = document.root_node().unwrap();
         let mut cx = Context::new();
-        cx.remaining = 100;
+        cx.budget = Budget::left(100);
         let members = [
             Member {
                 shape: Vec::<String>::shape,
@@ -948,7 +1314,7 @@ mod tests {
             Some(Either::Ints(vec![1, 2, 3]))
         );
         // list[str]: 3 items and 3 errors; list[int]: 3 items.
-        assert_eq!(cx.remaining, 100 - 9);
+        assert_eq!(cx.budget.remaining(), 100 - 9);
         assert_eq!(cx.error_count(), 0);
     }
 
@@ -957,7 +1323,7 @@ mod tests {
         let document = load("[1, 2, 3, 4, 5, 6]\n").unwrap();
         let root = document.root_node().unwrap();
         let mut cx = Context::new();
-        cx.remaining = 4;
+        cx.budget = Budget::left(4);
         let members = [
             Member {
                 shape: Vec::<String>::shape,
@@ -969,8 +1335,8 @@ mod tests {
             },
         ];
         assert_eq!(union_value(root, &mut cx, &members), None);
-        assert_eq!(cx.remaining, 0);
-        assert!(cx.stopped);
+        assert_eq!(cx.budget.remaining(), 0);
+        assert!(cx.budget.is_stopped());
         let errors = cx.into_errors();
         let limits = errors
             .iter()

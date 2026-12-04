@@ -975,7 +975,7 @@ mod tests {
     const WORKSPACE: &Graph<'static> = &[
         // The Verus proofs' shared ghost specs (#2588): no workspace dependency.
         ("opentide-spec", &[("vstd", None)]),
-        ("opentide-core", &[("vstd", None)]),
+        ("opentide-core", &[("opentide-spec", None), ("vstd", None)]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.
         ("opentide-dataset", &[]),
         ("opentide-parse", &[]),
@@ -995,6 +995,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1030,6 +1031,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1054,6 +1057,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1062,6 +1066,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1136,7 +1142,11 @@ mod tests {
         ),
         (
             "opentide-schema",
-            &[("opentide-core", None), ("opentide-schema-derive", None)],
+            &[
+                ("opentide-core", None),
+                ("opentide-schema-derive", None),
+                ("vstd", None),
+            ],
         ),
         ("opentide-schema-derive", &[]),
         ("opentide-cli", &[("vstd", None)]),
