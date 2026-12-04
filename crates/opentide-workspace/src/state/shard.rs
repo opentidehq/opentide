@@ -2817,6 +2817,69 @@ mod tests {
         assert!(!shard.platforms.contains_key("sentinel_one"));
     }
 
+    /// The trusted contract of `decimal`: a number a platform takes as a
+    /// number is stored as text it takes as an id (#2628).
+    #[test]
+    fn a_number_a_platform_takes_is_stored_as_an_id_it_reads_back() {
+        let mut platforms = crate::state::state_platforms();
+        platforms.extend(["acme_plugin", PATTERNED]);
+        for platform in platforms {
+            for number in [0, 1, 7, 42, 1_000_000, i64::MAX, -1] {
+                if let Ok(stored) = normalise_external_id(platform, &ExternalId::Int(number)) {
+                    assert_eq!(stored, number.to_string());
+                    assert_eq!(
+                        normalise_external_id(platform, &ExternalId::Text(stored.clone())),
+                        Ok(stored),
+                        "{platform}"
+                    );
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// `load` after `render` gives back what `set` and `remove` left
+        /// (the cross-check of `lemma_load_after_render`'s model of the
+        /// JSON text between them).
+        #[test]
+        fn load_after_render_gives_back_the_bindings(
+            ops in proptest::collection::vec(
+                (
+                    proptest::bool::ANY,
+                    proptest::sample::select(vec!["sentinel_one", "sysdig", "crowdstrike", "acme"]),
+                    proptest::sample::select(vec!["a", " b ", "\u{e9}", "lab", "Z"]),
+                    0i64..40,
+                ),
+                0..24,
+            ),
+        ) {
+            let fs = MemoryFs::new();
+            let mut shard = Shard::load(&fs, Path::new("/ws"), UUID).unwrap();
+            for (set, platform, tenant, number) in &ops {
+                if *set {
+                    let id = if number % 2 == 0 {
+                        ExternalId::Int(*number)
+                    } else {
+                        ExternalId::Text(format!("id{number}"))
+                    };
+                    let _ = shard.set(platform, tenant, &id);
+                } else {
+                    let _ = shard.remove(platform, tenant);
+                }
+            }
+            let path = state_dir(Path::new("/ws")).join(format!("{UUID}.json"));
+            fs.write(&path, shard.render().unwrap());
+            let read = Shard::from_file(&fs, &path, Some(UUID)).unwrap();
+            for (_, platform, tenant, _) in &ops {
+                proptest::prop_assert_eq!(read.get(platform, tenant), shard.get(platform, tenant));
+            }
+            let mut listed: Vec<&String> = shard.platforms.keys().collect();
+            listed.sort();
+            let reread: Vec<&String> = read.platforms.keys().collect();
+            proptest::prop_assert_eq!(reread, listed);
+        }
+    }
+
     #[test]
     fn the_recorded_rules_are_listed_by_uuid() {
         let fs = MemoryFs::new();
