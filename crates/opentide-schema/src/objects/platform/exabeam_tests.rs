@@ -993,6 +993,28 @@ fn advisories_of_a_block() {
     );
 }
 
+/// #2594: a window that saturates the minutes stays at `u64::MAX` when an
+/// any-match sequence follows it, rather than overflowing (a panic in a
+/// debug build, 0 and no advisory in a release one).
+#[test]
+fn a_saturated_window_still_raises_the_advisory() {
+    let block = json!({
+        "sequences": [
+            {"query": "a", "threshold": {"within": "99999999999999999d"}},
+            {"query": "b"},
+        ],
+        "correlation": {"within": "99999999999999999d"},
+    });
+    let sequences = json_node(&block["sequences"]);
+    assert_eq!(
+        ordered_minutes(sequences.node().items().unwrap_or_default()),
+        Some(u64::MAX)
+    );
+    let found = advisories(rule_node(&rule_with("r", &block)).node());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, CORRELATION_WINDOW);
+}
+
 /// #1945: each rule in scope is found by its UUID, not by a scan of every
 /// rule, so the work grows with the rules, not with their square.
 #[test]

@@ -1403,7 +1403,9 @@ pub fn ordered_minutes(sequences: crate::tree::Items<'_>) -> Option<u64> {
             None
         };
         let Some(threshold) = threshold else {
-            needed += STEP_MINUTES;
+            // Saturating, as the windows are: one past `u64::MAX` wrapped
+            // to 0 and silenced the advisory (#2594).
+            needed = needed.saturating_add(STEP_MINUTES);
             continue;
         };
         let within = if matches!(threshold.value(), Value::Map(_)) {
