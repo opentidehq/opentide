@@ -10,6 +10,7 @@ use opentide_schema::objects::{
     ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVector, threat::Killchain,
 };
 use opentide_schema::tree::{Node, Value};
+use opentide_schema::vocab::technique;
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
 
@@ -245,6 +246,9 @@ pub struct Catalog<'i> {
     written: HashMap<String, crate::json::Json>,
     /// Each rule's techniques, kept apart by where they come from, by UUID.
     techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques>,
+    /// Each rule's techniques as `rule_techniques` lists them, folded
+    /// (`technique::fold`) once for the coverage checks, by UUID.
+    folded: HashMap<String, Vec<String>>,
 }
 
 impl<'i> Catalog<'i> {
@@ -325,6 +329,22 @@ impl<'i> Catalog<'i> {
                 .entry(signal.uuid.clone())
                 .or_insert(position);
         }
+        let techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques> =
+            opentide_workspace::coverage::rule_technique_index(index)
+                .into_iter()
+                .collect();
+        let folded = techniques
+            .iter()
+            .map(|(uuid, found)| {
+                let ids = found
+                    .own
+                    .iter()
+                    .chain(&found.inherited)
+                    .map(|id| technique::fold(id))
+                    .collect();
+                (uuid.clone(), ids)
+            })
+            .collect();
         Ok(Self {
             rules,
             objectives,
@@ -335,9 +355,8 @@ impl<'i> Catalog<'i> {
             relations: Relations::new(index),
             statuses,
             written,
-            techniques: opentide_workspace::coverage::rule_technique_index(index)
-                .into_iter()
-                .collect(),
+            folded,
+            techniques,
         })
     }
 
@@ -347,6 +366,12 @@ impl<'i> Catalog<'i> {
         self.techniques.get(uuid).map_or_else(Vec::new, |found| {
             found.own.iter().chain(&found.inherited).collect()
         })
+    }
+
+    /// [`Self::rule_techniques`], each folded as `technique::covers_folded`
+    /// reads an id: once, when the catalogue is built.
+    pub fn rule_techniques_folded(&self, uuid: &str) -> &[String] {
+        self.folded.get(uuid).map_or(&[], Vec::as_slice)
     }
 
     /// The techniques a rule covers only through its detection model.

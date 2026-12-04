@@ -78,6 +78,8 @@ serde_json.workspace = true
 # generate docs: each platform setting's description, read from the block models' JSON Schema.
 schemars.workspace = true
 thiserror.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 # Exabeam's Search window (`startTime`, `endTime`), in UTC.
 jiff.workspace = true
 # Log events (a rule without a status), written by the host's layer.
@@ -89,7 +91,15 @@ tracing.workspace = true
 # live query check needs; opentide 0.23.0 test reads its approved differences
 # (tests/golden/payloads/APPROVED.toml) with it too.
 toml.workspace = true
+# The ghost specs the proofs share (splices, sorted disjoint spans).
+opentide-spec.workspace = true
 
 [dev-dependencies]
+# The KQL lexer, which reads back what `kql::kql_string` writes (#2658).
+opentide-kql.workspace = true
 # Repositories the git baseline's tests build (the version xtask locks).
 tempfile.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

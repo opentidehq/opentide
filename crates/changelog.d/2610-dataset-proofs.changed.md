@@ -1,0 +1,2 @@
+#### `opentide-dataset`
+- **`opentide-dataset` depends on `vstd`, and its container header is proved** ([#2610](https://github.com/opentidehq/opentide/issues/2610)). `raw_len` and `decode` read the header from the first `HEADER_LEN` bytes alone and never panic, whatever the input; the header the build writes (the new `header_bytes`, which `build::encode` writes) reads back as the kind and length it was written with; and `decode` returns bytes only as many as the header states. A normal build erases the proofs.

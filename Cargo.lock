@@ -3171,6 +3171,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]
@@ -3193,6 +3194,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "vstd",
  "wiremock",
 ]
 
@@ -3293,7 +3295,9 @@ dependencies = [
  "jiff 0.2.41",
  "minijinja",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -3307,6 +3311,7 @@ dependencies = [
  "toml",
  "tracing",
  "unicode-properties",
+ "vstd",
 ]
 
 [[package]]
@@ -3347,6 +3352,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vstd",
  "wiremock",
 ]
 
@@ -3416,6 +3422,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "thiserror 2.0.21",
+ "vstd",
  "zstd",
 ]
 
@@ -3428,6 +3435,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -3479,6 +3487,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "regex-syntax",
  "rowan",
@@ -3498,11 +3507,13 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
  "serde",
  "serde_json",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3550,8 +3561,10 @@ dependencies = [
  "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
+ "vstd",
 ]
 
 [[package]]
@@ -3598,6 +3611,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3726,6 +3740,7 @@ dependencies = [
  "notify",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "proptest",
  "rayon",
  "regex",
@@ -3735,6 +3750,7 @@ dependencies = [
  "similar 2.7.0",
  "tempfile",
  "thiserror 2.0.21",
+ "vstd",
 ]
 
 [[package]]
@@ -3746,9 +3762,11 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-spec",
  "serde",
  "serde_json",
  "toml",
+ "vstd",
  "yara-x-fmt",
  "yara-x-parser",
 ]
@@ -3763,10 +3781,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex-syntax",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]

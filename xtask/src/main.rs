@@ -234,37 +234,45 @@ fn verify(args: &VerifyArgs) -> Result<bool> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| root.join("target"), PathBuf::from)
         .join("verus");
-    let mut passed = true;
-    for name in crates {
-        let started = std::time::Instant::now();
-        // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo,
-        // which `cargo xtask` runs under): `cargo verus` must run on the Rust
-        // release Verus runs on, never the workspace's rust-toolchain.toml.
-        let status = Command::new("cargo")
-            .current_dir(&root)
-            .env("RUSTUP_TOOLCHAIN", &pin.verus.rust)
-            .env_remove("CARGO")
-            .env_remove("RUSTC")
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .args(["verus", "verify", "--locked", "-p", name, "--target-dir"])
-            .arg(&target)
-            .status()
-            .with_context(|| {
-                format!(
-                    "run cargo verus (is Verus {} on PATH? scripts/verus-install.sh)",
-                    pin.verus.release
-                )
-            })?;
-        let seconds = started.elapsed().as_secs_f64();
-        if status.success() {
-            println!("verify: {name} proved in {seconds:.1} s");
-        } else {
-            println!("verify: {name} FAILED in {seconds:.1} s ({status})");
-            passed = false;
-        }
+    // One `cargo verus` for every crate selected: each crate, and each verified
+    // crate it depends on (vstd, opentide-spec, opentide-core, ...), is
+    // verified once. A run per crate verified its dependencies again each
+    // time: vstd alone is a minute, and with every crate opted in the CI job
+    // ran past its 30 minutes.
+    let started = std::time::Instant::now();
+    let mut command = Command::new("cargo");
+    // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo,
+    // which `cargo xtask` runs under): `cargo verus` must run on the Rust
+    // release Verus runs on, never the workspace's rust-toolchain.toml.
+    command
+        .current_dir(&root)
+        .env("RUSTUP_TOOLCHAIN", &pin.verus.rust)
+        .env_remove("CARGO")
+        .env_remove("RUSTC")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .args(["verus", "verify", "--locked"]);
+    for name in &crates {
+        command.args(["-p", name]);
     }
-    Ok(passed)
+    let status = command
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .with_context(|| {
+            format!(
+                "run cargo verus (is Verus {} on PATH? scripts/verus-install.sh)",
+                pin.verus.release
+            )
+        })?;
+    let seconds = started.elapsed().as_secs_f64();
+    let names = crates.join(", ");
+    if status.success() {
+        println!("verify: {names} proved in {seconds:.1} s");
+    } else {
+        println!("verify: {names}: FAILED in {seconds:.1} s ({status})");
+    }
+    Ok(status.success())
 }
 
 /// Runs the check and prints its report: whether the workspace passed.

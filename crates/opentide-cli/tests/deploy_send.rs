@@ -4531,6 +4531,44 @@ fn a_promoted_rule_no_tenant_takes_is_skipped_and_keeps_its_status() {
     );
 }
 
+/// #2618: a rule whose status is a number is routed by the status the plan
+/// read (its text), where the routing once read no status, found no
+/// strategy and dropped the rule without a word: nothing sent, nothing
+/// reported. It now reaches its tenant and has a result there.
+#[test]
+fn a_rule_the_routing_reads_is_never_dropped() {
+    let uuid = "00000000-0000-4000-8047-000000000918";
+    let block = "  splunk:\n    status: 1\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("r.yaml", rule("Numbered", uuid, "A rule.", block))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--platform",
+        "splunk",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ];
+    let (_, out, err) = cli(ws.path(), &argv, &[]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| {
+        panic!("{out}{err}");
+    });
+    let results = document["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{out}");
+    assert_eq!(results[0]["id"], uuid, "{out}");
+    assert_eq!(results[0]["tenant"], "lab", "{out}");
+}
+
 /// A RELEASE push skipped for want of tenants (`--skip-unconfigured`) sends
 /// nothing, so the rules it promoted keep the status they had: the
 /// write-back commits no PRODUCTION status for a rule never deployed

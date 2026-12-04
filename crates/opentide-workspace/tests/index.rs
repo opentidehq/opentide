@@ -312,6 +312,72 @@ mod index {
         }
     }
 
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+        /// Several files edited at once (one invalidation, one change each):
+        /// the documents put in place, one slot each, give the index a fresh
+        /// load makes from the files (#2630).
+        #[test]
+        fn edits_put_in_place_together_equal_a_fresh_load(
+            seed in proptest::collection::vec((0usize..9, 0usize..9), 2..12),
+            batches in proptest::collection::vec(
+                proptest::collection::vec(
+                    (
+                        0usize..12,
+                        0usize..9,
+                        proptest::option::weighted(0.1, 0usize..12),
+                        0usize..12,
+                    ),
+                    1..5,
+                ),
+                1..12,
+            ),
+        ) {
+            let fs = Arc::new(MemoryFs::new());
+            fs.create_dir(Path::new(ROOT).join(".opentide/configurations"));
+            for (file, (kind, other)) in seed.iter().enumerate() {
+                fs.write(edited_path(file), edited(file, *kind, None, *other));
+            }
+            let mut workspace =
+                Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+            for batch in &batches {
+                let mut changes = Vec::new();
+                for (file, kind, uuid, other) in batch {
+                    let path = edited_path(*file % seed.len());
+                    if changes.iter().any(|change: &Change| change.path == path) {
+                        continue;
+                    }
+                    changes.push(Change::changed(&path));
+                    fs.write(&path, edited(*file % seed.len(), *kind, *uuid, *other));
+                }
+                workspace.invalidate(&changes).unwrap();
+                prop_assert_eq!(whole(&workspace), whole_from_scratch(&fs), "{:?}", changes);
+            }
+        }
+    }
+
+    /// Two files edited at once, each the object it was: both documents go
+    /// in place, one slot each, and the index is a fresh load's (#2630).
+    #[test]
+    fn two_edits_at_once_go_in_place() {
+        let fs = Arc::new(MemoryFs::new());
+        for file in 0..6 {
+            fs.write(edited_path(file), edited(file, 1, None, 0));
+        }
+        let mut ws = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let before = Arc::as_ptr(ws.index());
+        fs.write(edited_path(0), edited(0, 2, None, 3));
+        fs.write(edited_path(3), edited(3, 0, None, 1));
+        ws.invalidate(&[
+            Change::changed(edited_path(0)),
+            Change::changed(edited_path(3)),
+        ])
+        .unwrap();
+        assert!(std::ptr::eq(before, Arc::as_ptr(ws.index())));
+        assert_eq!(whole(&ws), whole_from_scratch(&fs));
+    }
+
     /// Which edits put the new document in place in the index (it is then the
     /// same allocation) and which assemble it again.
     #[test]

@@ -49,9 +49,12 @@ pub mod json;
 pub mod kql;
 pub mod microsoft_defender;
 pub mod modifiers;
+pub mod path;
 pub mod plan;
 pub mod preview;
 pub mod promotion;
+#[cfg(verus_keep_ghost)]
+pub mod proofs;
 pub mod rule;
 pub mod rule_query;
 pub mod sentinel;
@@ -61,6 +64,7 @@ pub mod state_plan;
 pub mod strategy;
 pub mod sysdig;
 mod typed;
+pub(crate) mod unique;
 pub mod validate;
 
 pub use json::Json;

@@ -14,6 +14,8 @@
 //!   likely means ([`opentide_core::suggest`]).
 //! - [`attack`]: the ATT&CK Enterprise matrix `info catalog` shows.
 //! - [`sentinel`]: the ATT&CK v18 ids Microsoft Sentinel accepts.
+//! - [`technique`]: a technique id's parent, and the one predicate that says a detection covers a
+//!   technique.
 //!
 //! The crate stays I/O-free: documents come in as text, from the bundle
 //! (`include_str!`) or from the caller.
@@ -27,6 +29,7 @@ pub mod offer;
 pub mod sentinel;
 #[cfg(test)]
 mod split;
+pub mod technique;
 mod version;
 
 use std::collections::BTreeSet;

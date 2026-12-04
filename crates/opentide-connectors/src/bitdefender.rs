@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(pace_key("secret"), pace_key("secret"));
         assert_ne!(pace_key("secret"), pace_key("other"));
         let pacer = Pacer::new(PACED_CALLS, PACE_WINDOW);
-        let _ = pacer.reserve(pace_key("secret"), Duration::ZERO);
+        let _ = pacer.reserve(pace_key("secret"));
         assert!(!format!("{pacer:?}").contains("secret"));
     }
 

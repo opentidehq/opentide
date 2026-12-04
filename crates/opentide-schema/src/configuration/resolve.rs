@@ -103,28 +103,41 @@ pub enum ResolveError {
     },
     /// A retired proxy setting.
     Proxy(String),
+    /// The layers could not be merged into one tree: what the builder said
+    /// (more than a tree's `u32` indexes hold).
+    Merge(String),
 }
 
 impl ResolveError {
-    /// The diagnostic code; a retired proxy setting has none, and its
-    /// message says what to do.
+    /// The diagnostic code; a retired proxy setting and a merge that failed
+    /// have none (the configuration is invalid), and the message says what
+    /// is wrong.
     pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Parse { .. } => Some(super::codes::CONFIG_PARSE),
             Self::Retired { .. } => Some(super::codes::RETIRED_CONFIGURATION_FILE),
-            Self::Proxy(_) => None,
+            Self::Proxy(_) | Self::Merge(_) => None,
         }
     }
 
     /// What is wrong with a file that is not TOML, what replaces a retired
-    /// file, or what to do about a retired proxy setting.
+    /// file, what to do about a retired proxy setting, or why the layers did
+    /// not merge.
     pub fn message(&self) -> &str {
         match self {
-            Self::Parse { message, .. } | Self::Retired { message, .. } | Self::Proxy(message) => {
-                message
-            }
+            Self::Parse { message, .. }
+            | Self::Retired { message, .. }
+            | Self::Proxy(message)
+            | Self::Merge(message) => message,
         }
     }
+}
+
+/// The error of layers the builder could not merge into one tree.
+pub(crate) fn merge_error(error: crate::tree::BuildError) -> ResolveError {
+    ResolveError::Merge(format!(
+        "The configuration layers could not be merged: {error}."
+    ))
 }
 
 /// A resolved configuration: one table per file (`deployment`,
@@ -363,7 +376,8 @@ pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
         layer_tables(layer.node(), &mut layers);
     }
     let unified =
-        merge_layers(std::iter::once(bundled.node()).chain(layers.iter().map(NodeRef::node)));
+        merge_layers(std::iter::once(bundled.node()).chain(layers.iter().map(NodeRef::node)))
+            .map_err(merge_error)?;
     reject_retired_proxy(unified.node())?;
     Ok(Resolved {
         tree: unified,

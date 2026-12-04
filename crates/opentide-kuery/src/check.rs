@@ -11,6 +11,7 @@ use opentide_parse::TokenSet;
 use regex::Regex;
 use rowan::{NodeOrToken, TextRange, TextSize};
 use std::sync::OnceLock;
+use vstd::prelude::*;
 
 /// [`crate::analyze`]: one walk, then the checks in its order, then the
 /// highlight from the captures it gathered.
@@ -35,13 +36,9 @@ pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeR
     let walked = walk(root);
     // The characters no token takes (a lone `\`), sorted: a node glued to
     // one (`process\-name`) is part of the same broken word.
-    let error_tokens = &walked.error_tokens;
-    let error_starts_at = |at: TextSize| {
-        error_tokens
-            .binary_search_by_key(&at, |r| r.start())
-            .is_ok()
-    };
-    let error_ends_at = |at: TextSize| error_tokens.binary_search_by_key(&at, |r| r.end()).is_ok();
+    let error_tokens = ErrorSpans::new(walked.error_tokens);
+    let error_starts_at = |at: TextSize| error_tokens.starts_at(at.into());
+    let error_ends_at = |at: TextSize| error_tokens.ends_at(at.into());
     let glued_after = |node: &SyntaxNode| error_starts_at(node.text_range().end());
     let recovered = |node: &SyntaxNode| {
         first_error.is_some_and(|at| node.text_range().end() > at) || glued_after(node)
@@ -692,12 +689,221 @@ pub(crate) fn text(r: TextRange, source: &str) -> &str {
     source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
 }
 
+verus! {
+
+/// Spans as `opentide_spec::sorted_disjoint` reads them.
+pub(crate) open spec fn nat_spans(spans: Seq<(u32, u32)>) -> Seq<(nat, nat)> {
+    spans.map_values(|s: (u32, u32)| (s.0 as nat, s.1 as nat))
+}
+
+/// A span's start, or its end when `by_end`.
+pub(crate) open spec fn key(span: (u32, u32), by_end: bool) -> u32 {
+    if by_end {
+        span.1
+    } else {
+        span.0
+    }
+}
+
+/// Sorted disjoint spans: their starts rise, and so do their ends.
+proof fn lemma_rising(spans: Seq<(u32, u32)>)
+    requires
+        opentide_spec::sorted_disjoint(nat_spans(spans)),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < spans.len() ==> #[trigger] spans[i].0 <= #[trigger] spans[j].0
+                && spans[i].1 <= spans[j].1,
+{
+    let s = nat_spans(spans);
+    assert forall|i: int, j: int| 0 <= i < j < spans.len() implies #[trigger] spans[i].0
+        <= #[trigger] spans[j].0 && spans[i].1 <= spans[j].1 by {
+        assert(s[i] == (spans[i].0 as nat, spans[i].1 as nat));
+        assert(s[j] == (spans[j].0 as nat, spans[j].1 as nat));
+        assert(s[i].0 <= s[i].1 && s[i].1 <= s[j].0 && s[j].0 <= s[j].1);
+    }
+}
+
+/// The characters no token takes, as spans in document order: sorted and
+/// disjoint (a type invariant), so their starts and their ends both rise
+/// and one binary search finds each.
+pub(crate) struct ErrorSpans {
+    spans: Vec<(u32, u32)>,
+}
+
+impl ErrorSpans {
+    /// The spans held, in order.
+    pub(crate) closed spec fn view(self) -> Seq<(u32, u32)> {
+        self.spans@
+    }
+
+    /// Every span ends where it may, and before the next starts.
+    #[verifier::type_invariant]
+    spec fn sorted(self) -> bool {
+        opentide_spec::sorted_disjoint(nat_spans(self.spans@))
+    }
+
+    /// The spans of `spans` up to the first that does not follow the one
+    /// before it (empty, or starting before its end): the characters no
+    /// token takes, in document order, always all follow.
+    pub(crate) fn new(spans: Vec<(u32, u32)>) -> (r: Self)
+        ensures
+            r@.len() <= spans@.len(),
+            r@ == spans@.take(r@.len() as int),
+            r@.len() < spans@.len() ==> {
+                let k = r@.len() as int;
+                spans@[k].0 > spans@[k].1 || (k > 0 && spans@[k - 1].1 > spans@[k].0)
+            },
+    {
+        let mut spans = spans;
+        let mut k = 0;
+        while k < spans.len() && spans[k].0 <= spans[k].1 && (k == 0 || spans[k - 1].1
+            <= spans[k].0)
+            invariant
+                k <= spans@.len(),
+                forall|i: int| 0 <= i < k ==> #[trigger] spans@[i].0 <= spans@[i].1,
+                forall|i: int| 0 < i < k ==> spans@[i - 1].1 <= #[trigger] spans@[i].0,
+            decreases spans@.len() - k,
+        {
+            k += 1;
+        }
+        let ghost whole = spans@;
+        spans.truncate(k);
+        proof {
+            assert(spans@ =~= whole.take(k as int));
+            opentide_spec::lemma_sorted_disjoint_from_neighbours(nat_spans(spans@));
+        }
+        Self { spans }
+    }
+
+    /// The first span whose start (`by_end` false) or end is not below `at`.
+    fn lower_bound(&self, at: u32, by_end: bool) -> (r: usize)
+        ensures
+            r <= self@.len(),
+            forall|k: int|
+                0 <= k < r ==> #[trigger] key(self@[k], by_end) < at,
+            forall|k: int|
+                r <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+    {
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+        }
+        let mut lo = 0;
+        let mut hi = self.spans.len();
+        while lo < hi
+            invariant
+                lo <= hi <= self@.len(),
+                self@ == self.spans@,
+                forall|i: int, j: int|
+                    0 <= i < j < self@.len() ==> #[trigger] self@[i].0 <= #[trigger] self@[j].0
+                        && self@[i].1 <= self@[j].1,
+                forall|k: int|
+                    0 <= k < lo ==> #[trigger] key(self@[k], by_end) < at,
+                forall|k: int|
+                    hi <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+            decreases hi - lo,
+        {
+            let mid = lo + (hi - lo) / 2;
+            let probe = if by_end {
+                self.spans[mid].1
+            } else {
+                self.spans[mid].0
+            };
+            proof {
+                assert(probe == key(self@[mid as int], by_end));
+                assert forall|k: int| 0 <= k <= mid implies (#[trigger] key(self@[k], by_end)
+                    <= probe) by {
+                    if k < mid {
+                        assert(self@[k].0 <= self@[mid as int].0);
+                    }
+                }
+                assert forall|k: int| mid <= k < self@.len() implies (#[trigger] key(
+                    self@[k],
+                    by_end,
+                ) >= probe) by {
+                    if k > mid {
+                        assert(self@[mid as int].0 <= self@[k].0);
+                    }
+                }
+            }
+            if probe < at {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Whether a span starts at `at`.
+    ///
+    /// Proved (#2638): exactly when one does, by a binary search the
+    /// invariant makes sound.
+    pub(crate) fn starts_at(&self, at: u32) -> (r: bool)
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at,
+    {
+        let i = self.lower_bound(at, false);
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].0 == at {
+                assert(self@[i as int].0 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at;
+                assert(key(self@[k], false) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], false) == self@[i as int].0);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].0 == at
+    }
+
+    /// Whether a span ends at `at`.
+    ///
+    /// Proved (#2638): exactly when one does.
+    pub(crate) fn ends_at(&self, at: u32) -> (r: bool)
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at,
+    {
+        let i = self.lower_bound(at, true);
+        proof {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].1 == at {
+                assert(self@[i as int].1 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at;
+                assert(key(self@[k], true) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                    assert(self@[i as int].1 <= self@[k].1);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], true) == self@[i as int].1);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].1 == at
+    }
+}
+
+} // verus!
+
 /// What [`analyze`] reads of a tree, from one walk over it (ADR 0014 §5a).
 struct Walked {
     /// Each token's highlight capture, in document order.
     spans: Vec<(ByteSpan, &'static str)>,
     /// The characters no token takes, in document order.
-    error_tokens: Vec<TextRange>,
+    error_tokens: Vec<(u32, u32)>,
     /// The error nodes, in preorder.
     error_nodes: Vec<SyntaxNode>,
     /// The nodes and tokens a check reads, in preorder.
@@ -735,7 +941,12 @@ fn walk(root: &SyntaxNode) -> Walked {
                     walked.spans.push((ByteSpan::new(start, end), capture));
                 }
                 match token.kind() {
-                    K::ErrorToken => walked.error_tokens.push(token.text_range()),
+                    K::ErrorToken => {
+                        let range = token.text_range();
+                        walked
+                            .error_tokens
+                            .push((range.start().into(), range.end().into()));
+                    }
                     K::OrKw | K::AndKw | K::NotKw | K::QuotedString => {
                         walked.checked.push(NodeOrToken::Token(token));
                     }

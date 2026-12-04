@@ -126,7 +126,7 @@ impl TokenSet {
 | Command | What |
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
-| `cargo xtask verify` | every crate `xtask/verus.toml` lists; `-p <crate>` for one, `--check` for the pin alone |
+| `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus` run (each crate, and each verified crate it depends on, verified once); `-p <crate>` for one or more, `--check` for the pin alone |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
