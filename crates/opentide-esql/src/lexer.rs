@@ -16,7 +16,10 @@
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{CommentReading, comment_end, comment_run, comment_step, push_reading};
 use rowan::{TextRange, TextSize};
+use vstd::prelude::*;
 
 /// The tokens of expressions (and the punctuation every mode shares).
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,6 +232,98 @@ fn source_text(rest: &str) -> usize {
     end
 }
 
+verus! {
+
+/// Whether `bytes` holds a `*/` at `j`.
+pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
+}
+
+/// The end of the first `*/` at or after `from`.
+fn first_close(bytes: &[u8], from: usize) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(e) => from + 2 <= e <= bytes@.len() && closes_at(bytes@, e - 2) && forall|j: int|
+                from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
+            None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+{
+    let len = bytes.len();
+    let mut i = from;
+    while i < len && len - i >= 2
+        invariant
+            len == bytes@.len(),
+            from <= i,
+            forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
+        decreases bytes@.len() - i,
+    {
+        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            return Some(i + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Half of a two-character delimiter a reading has seen.
+#[derive(Clone, Copy)]
+enum Half {
+    None,
+    Slash,
+    Star,
+}
+
+/// Whether two halves are the same.
+fn same_half(a: Half, b: Half) -> (r: bool)
+    ensures
+        r == (a == b),
+{
+    matches!(
+        (a, b),
+        (Half::None, Half::None) | (Half::Slash, Half::Slash) | (Half::Star, Half::Star)
+    )
+}
+
+/// The scanner's cap: a reading past it is dropped.
+const MAX_READINGS: usize = 64;
+
+/// Adds a reading unless the cap is reached or a reading of higher
+/// preference already holds it; `false` when the cap dropped it.
+fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) -> (kept: bool)
+    ensures
+        final(out)@ == if old(out)@.len() < MAX_READINGS && !old(out)@.contains(reading) {
+            old(out)@.push(reading)
+        } else {
+            old(out)@
+        },
+        kept == (old(out)@.len() < MAX_READINGS || old(out)@.contains(reading)),
+{
+    let mut i = 0;
+    while i < out.len()
+        invariant
+            0 <= i <= out@.len(),
+            out@ == old(out)@,
+            forall|m: int| 0 <= m < i ==> #[trigger] out@[m] != reading,
+        decreases out@.len() - i,
+    {
+        if out[i].0 == reading.0 && same_half(out[i].1, reading.1) {
+            proof {
+                assert(out@[i as int] == reading);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    proof {
+        assert(!out@.contains(reading));
+    }
+    if out.len() >= MAX_READINGS {
+        return false;
+    }
+    out.push(reading);
+    true
+}
+
 /// A nested block comment at the start of `rest` (which begins `/*`), as
 /// the old C scanner read it: the length of the comment, or `None` when it
 /// is never closed (the `/` is then an operator). The scanner kept every
@@ -237,67 +332,255 @@ fn source_text(rest: &str) -> usize {
 /// (close, then open a nested comment, then plain text); the first reading
 /// to close the outermost comment records its end, drops the readings of
 /// lower preference, and the higher ones may still find a longer comment.
-fn block_comment(rest: &str, budget: &mut usize) -> Option<usize> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Half {
-        None,
-        Slash,
-        Star,
+///
+/// The second value says whether the end is Elasticsearch's: `false` when
+/// the budget ran out, the cap dropped a reading, or a reading's depth
+/// reached `u16::MAX`.
+///
+/// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None`
+/// means no `*/` follows it at all; when the second value is `true`, the end
+/// is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the depth, the
+/// readings or the work; each byte costs the budget one unit per reading (at
+/// most [`MAX_READINGS`]), and the budget never grows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop invariants and the steps between its lines are the proof (#2667)"
+)]
+fn block_comment(rest: &[u8], budget: &mut usize) -> (r: (Option<usize>, bool))
+    requires
+        rest@.len() >= 2,
+    ensures
+        match r.0 {
+            Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
+            None => forall|j: int| 2 <= j ==> !#[trigger] closes_at(rest@, j),
+        },
+        r.1 ==> comment_end(rest@, 0) == ends(r.0),
+        *final(budget) <= *old(budget),
+{
+    // The budget spent: one unit per reading per byte.
+    let ghost mut spent: nat = 0;
+    let mut readings: Vec<(u16, Half)> = Vec::new();
+    readings.push((1u16, Half::None));
+    let mut next: Vec<(u16, Half)> = Vec::with_capacity(MAX_READINGS);
+    let mut end: Option<usize> = None;
+    // No reading dropped, and none past `u16::MAX` deep.
+    let mut exact = true;
+    let len = rest.len();
+    let mut i = 2;
+    proof {
+        assert(spec_readings(readings@) =~= seq![(1int, 0u8)]);
     }
-    /// The scanner's cap: a reading past it is dropped.
-    const MAX_READINGS: usize = 64;
-    fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) {
-        if out.len() < MAX_READINGS && !out.contains(&reading) {
-            out.push(reading);
-        }
-    }
-    let mut readings = vec![(1u16, Half::None)];
-    let mut next = Vec::with_capacity(MAX_READINGS);
-    let mut end = None;
-    for (i, c) in rest.bytes().enumerate().skip(2) {
-        if readings.is_empty() {
-            break;
-        }
+    while i < len && !readings.is_empty()
+        invariant
+            len == rest@.len(),
+            2 <= i <= rest@.len(),
+            readings@.len() <= MAX_READINGS,
+            spent + *budget == *old(budget),
+            exact ==> comment_end(rest@, 0) == comment_run(
+                rest@,
+                i as int,
+                spec_readings(readings@),
+                ends(end),
+            ),
+            forall|k: int|
+                0 <= k < readings@.len() ==> 1 <= (#[trigger] readings@[k]).0 && (readings@[k].1
+                    == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
+            match end {
+                Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
+                None => true,
+            },
+        decreases rest@.len() - i,
+    {
+        let c = rest[i];
         // The scanner reads on to the end of the text after a close, for a
         // longer comment: `/*` repeated would read quadratically. Past the
         // budget (a multiple of the source) the first close is the end.
         if *budget < readings.len() {
-            return end.or_else(|| rest.get(2..)?.find("*/").map(|at| at + 4));
+            return match end {
+                Some(e) => (Some(e), false),
+                None => (first_close(rest, 2), false),
+            };
         }
         *budget -= readings.len();
+        proof {
+            spent = spent + readings@.len();
+        }
         next.clear();
-        for &(depth, half) in &readings {
+        let mut closed = false;
+        let mut k = 0;
+        let ghost end_before = end;
+        proof {
+            assert(spec_readings(next@) =~= Seq::<CommentReading>::empty());
+        }
+        while !closed && k < readings.len()
+            invariant
+                0 <= k <= readings@.len(),
+                readings@.len() <= MAX_READINGS,
+                spent + *budget == *old(budget),
+                !closed ==> end == end_before,
+                exact ==> comment_end(rest@, 0) == comment_run(
+                    rest@,
+                    i as int,
+                    spec_readings(readings@),
+                    ends(end_before),
+                ),
+                // ANTLR's reading of this byte, up to reading `k`.
+                exact && !closed ==> comment_step(spec_readings(readings@), c, 0, Seq::empty())
+                    == comment_step(spec_readings(readings@), c, k as int, spec_readings(next@)),
+                exact && closed ==> comment_step(spec_readings(readings@), c, 0, Seq::empty()) == (
+                    spec_readings(next@),
+                    true,
+                ) && end == Some((i + 1) as usize),
+                len == rest@.len(),
+                2 <= i < rest@.len(),
+                c == rest@[i as int],
+                next@.len() <= MAX_READINGS,
+                forall|m: int|
+                    0 <= m < readings@.len() ==> 1 <= (#[trigger] readings@[m]).0 && (
+                    readings@[m].1 == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
+                forall|m: int|
+                    0 <= m < next@.len() ==> 1 <= (#[trigger] next@[m]).0 && (next@[m].1
+                        == Half::Star ==> c == 42u8),
+                match end {
+                    Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
+                    None => true,
+                },
+            decreases readings@.len() - k + if closed {
+                0int
+            } else {
+                1int
+            },
+        {
+            let (depth, half) = readings[k];
+            let ghost was = next@;
+            proof {
+                assert(spec_readings(readings@)[k as int] == reading(readings@[k as int]));
+            }
             match half {
-                Half::Star if c == b'/' => {
-                    if depth == 1 {
-                        end = Some(i + 1);
-                        break;
+                Half::Star => {
+                    if c == b'/' {
+                        if depth == 1 {
+                            end = Some(i + 1);
+                            closed = true;
+                        } else {
+                            exact = push(&mut next, (depth - 1, Half::None)) && exact;
+                            proof {
+                                lemma_push_reading(was, ((depth - 1) as u16, Half::None));
+                            };
+                        }
                     }
-                    push(&mut next, (depth - 1, Half::None));
-                }
-                Half::Slash if c == b'*' && depth < u16::MAX => {
-                    push(&mut next, (depth + 1, Half::None));
-                }
+                },
+                Half::Slash => {
+                    if c == b'*' {
+                        if depth < u16::MAX {
+                            exact = push(&mut next, (depth + 1, Half::None)) && exact;
+                            proof {
+                                lemma_push_reading(was, ((depth + 1) as u16, Half::None));
+                            };
+                        } else {
+                            exact = false;
+                        }
+                    }
+                },
                 Half::None => {
-                    match c {
-                        b'*' => push(&mut next, (depth, Half::Star)),
-                        b'/' => push(&mut next, (depth, Half::Slash)),
-                        _ => {}
+                    if c == b'*' {
+                        exact = push(&mut next, (depth, Half::Star)) && exact;
+                        proof {
+                            lemma_push_reading(was, (depth, Half::Star));
+                        };
+                    } else if c == b'/' {
+                        exact = push(&mut next, (depth, Half::Slash)) && exact;
+                        proof {
+                            lemma_push_reading(was, (depth, Half::Slash));
+                        };
                     }
-                    push(&mut next, (depth, Half::None));
-                }
-                _ => {}
+                    let ghost before = next@;
+                    exact = push(&mut next, (depth, Half::None)) && exact;
+                    proof {
+                        lemma_push_reading(before, (depth, Half::None));
+                    };
+                },
+            }
+            if !closed {
+                k += 1;
+            }
+        }
+        proof {
+            if exact {
+                let (stepped, shut) = comment_step(spec_readings(readings@), c, 0, Seq::empty());
+                assert(stepped == spec_readings(next@) && shut == closed);
+                assert(comment_run(rest@, i as int, spec_readings(readings@), ends(end_before))
+                    == comment_run(rest@, i + 1, spec_readings(next@), ends(end)));
             }
         }
         std::mem::swap(&mut readings, &mut next);
+        i += 1;
     }
     // The outermost plain reading lives until the first `*/` closes it, so
     // with every reading kept no close means no `*/`. From 32 nested openers
     // on, the cap dropped that reading, the lowest in preference, and the
     // comment never closed (#2590): it closes at the first `*/`, as past the
-    // budget.
-    end.or_else(|| rest.get(2..)?.find("*/").map(|at| at + 4))
+    // budget, and the end is no longer ANTLR's.
+    match end {
+        Some(e) => (Some(e), exact),
+        None => {
+            let first = first_close(rest, 2);
+            (first, exact && first.is_none())
+        },
+    }
 }
+
+/// A reading's phase as `comment_step` numbers it.
+spec fn phase(half: Half) -> u8 {
+    match half {
+        Half::None => 0u8,
+        Half::Star => 1u8,
+        Half::Slash => 2u8,
+    }
+}
+
+/// A reading as `comment_step` reads it.
+spec fn reading(r: (u16, Half)) -> CommentReading {
+    (r.0 as int, phase(r.1))
+}
+
+/// The readings as `comment_step` reads them.
+spec fn spec_readings(rs: Seq<(u16, Half)>) -> Seq<CommentReading> {
+    rs.map_values(|r: (u16, Half)| reading(r))
+}
+
+/// An end as `opentide_spec::comment_end` reads it.
+spec fn ends(end: Option<usize>) -> Option<int> {
+    match end {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// [`push`], when it keeps the reading, is `push_reading` of the readings.
+proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
+    ensures
+        next.len() < MAX_READINGS || next.contains(r) ==> spec_readings(
+            if next.len() < MAX_READINGS && !next.contains(r) {
+                next.push(r)
+            } else {
+                next
+            },
+        ) == push_reading(spec_readings(next), reading(r)),
+{
+    assert(spec_readings(next.push(r)) =~= spec_readings(next).push(reading(r)));
+    if spec_readings(next).contains(reading(r)) {
+        let w = choose|w: int| 0 <= w < spec_readings(next).len() && spec_readings(next)[w] == reading(r);
+        assert(reading(next[w]) == reading(r));
+        assert(next[w] == r);
+    }
+    if next.contains(r) {
+        let w = choose|w: int| 0 <= w < next.len() && next[w] == r;
+        assert(spec_readings(next)[w] == reading(r));
+    }
+}
+
+} // verus!
 
 /// A string literal at the start of `rest` (which begins with `"`): a
 /// triple-quoted one on one line, or a double-quoted one with escapes. With
@@ -398,7 +681,8 @@ impl Driver<'_> {
             return (K::COMMENT, rest.find(['\r', '\n']).unwrap_or(rest.len()));
         }
         if rest.starts_with("/*") && !self.no_block_close {
-            match block_comment(rest, &mut self.budget) {
+            // Past the budget, the first `*/`'s end, as the grammar reads it.
+            match block_comment(rest.as_bytes(), &mut self.budget).0 {
                 Some(len) => return (K::COMMENT, len),
                 None => self.no_block_close = true,
             }
@@ -693,6 +977,21 @@ mod tests {
             assert!(!kinds.iter().any(|&(k, _)| k == K::SLASH), "{n}");
             assert!(crate::parses(&source), "{n}");
         }
+    }
+
+    /// The second value says whether the end is Elasticsearch's (#2667):
+    /// `false` past the budget or the cap, where the end is the first `*/`.
+    #[test]
+    fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
+        let text = b"/* a /* b */ c */";
+        assert_eq!(block_comment(text, &mut 1_000), (Some(text.len()), true));
+        assert_eq!(block_comment(text, &mut 0), (Some(12), false));
+        let deep = format!("/* {}*/", "x/* ".repeat(32));
+        assert_eq!(
+            block_comment(deep.as_bytes(), &mut { usize::MAX }),
+            (Some(deep.len()), false)
+        );
+        assert_eq!(block_comment(b"/* a", &mut 1_000), (None, true));
     }
 
     #[test]
