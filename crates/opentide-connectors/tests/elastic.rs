@@ -1038,3 +1038,36 @@ fn a_gateway_503_that_clears_on_a_retry_deploys_the_rule() {
     assert_eq!(done.events[0].name, "elastic_rule_created");
     runtime.block_on(kibana.verify());
 }
+
+/// #2602: an `--index` of `..` (or one that climbs with `\`) would send the
+/// search, with the tenant's key, to `/_search` on every index or to another
+/// path; the request is refused before anything is sent.
+#[test]
+fn an_index_that_climbs_out_of_its_segment_sends_nothing() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let inputs = fixture("elastic");
+    let window = window(inputs.get("query").unwrap().get("window").unwrap());
+    for index in ["..", "..\\_security\\user"] {
+        let mut request = QueryRequest::new("process where true", "eql", window);
+        request.index = vec![index.to_owned()];
+        let outcome = runtime.block_on(Elastic.run(cx, &request, &[]));
+        assert!(outcome.is_err(), "{index}: {outcome:?}");
+    }
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let paths: Vec<String> = sent.iter().map(|r| r.url.path().to_owned()).collect();
+    // `\` is escaped (one segment, `..%5C_security%5Cuser`); `..` is refused.
+    assert!(
+        paths
+            .iter()
+            .all(|path| path == "/..%5C_security%5Cuser/_eql/search"),
+        "{paths:?}"
+    );
+}

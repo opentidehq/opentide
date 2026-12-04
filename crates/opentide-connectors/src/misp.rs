@@ -7,7 +7,7 @@
 //! recorded, never echoed, a fixed reason for every failure
 //! ([`MispCallError`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -341,6 +341,7 @@ impl MispClient {
 
     fn load_clusters(&self, galaxy: &str) -> Result<Vec<GalaxyCluster>, MispCallError> {
         let mut collected = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         let mut previous: Option<Vec<String>> = None;
         let mut page = 1;
         while page <= PAGE_CAP {
@@ -361,16 +362,23 @@ impl MispClient {
                 Some(&body),
             )?;
             let batch = event_nodes(&payload);
-            let mut identities = Vec::new();
-            for node in &batch {
-                if let Some(found) = cluster(node, galaxy) {
-                    identities.push(found.uuid.clone());
+            let found: Vec<GalaxyCluster> = batch
+                .iter()
+                .filter_map(|node| cluster(node, galaxy))
+                .collect();
+            let identities: Vec<String> = found.iter().map(|found| found.uuid.clone()).collect();
+            // A server that ignores `page` answers the first page again: the
+            // repeat is checked before the page is kept, so no cluster is
+            // held twice (two would make each tag `cluster_ambiguous`).
+            if previous.as_ref() == Some(&identities) {
+                break;
+            }
+            for found in found {
+                if seen.insert(found.uuid.clone()) {
                     collected.push(found);
                 }
             }
-            if i64::try_from(batch.len()).unwrap_or(i64::MAX) < SEARCH_PAGE_SIZE
-                || previous.as_ref() == Some(&identities)
-            {
+            if i64::try_from(batch.len()).unwrap_or(i64::MAX) < SEARCH_PAGE_SIZE {
                 break;
             }
             previous = Some(identities);

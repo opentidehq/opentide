@@ -554,8 +554,11 @@ fn tags_are_normalised_unique_and_capped() {
     let tags = tags.as_array().unwrap();
     assert_eq!(tags[0], "office");
     assert_eq!(tags.len(), 64);
-    // The cap keeps the first 64 in the spec's order: the block's own come first.
-    assert!(!tags.contains(&serde_json::json!("opentide")));
+    // The cap keeps the spec's order: the block's own come first, and stop
+    // short of the identity tags (#2596); the tenant's get no room.
+    assert_eq!(tags[61], "t60");
+    assert_eq!(tags[62], "opentide");
+    assert_eq!(tags[63], "opentide.00000000-0000-4000-8003-000000000062");
     let few = compiled(&block_rule("tags: Office"), PREVIEW_VERSION, Some(&tenant)).unwrap();
     assert_eq!(
         definition(&few)["tags"],
@@ -566,6 +569,33 @@ fn tags_are_normalised_unique_and_capped() {
             "extra"
         ])
     );
+}
+
+/// #2596: a block with 64 tags of its own keeps `opentide` and
+/// `opentide.<uuid>`, which the connector names the definition by, and a
+/// block that already lists an identity tag keeps its place for it.
+#[test]
+fn the_identity_tags_have_room_past_64_block_tags() {
+    let uuid_tag = "opentide.00000000-0000-4000-8003-000000000062";
+    let tags_of = |block_tags: &[String]| {
+        let rule = block_rule(&format!("tags: [{}]", block_tags.join(", ")));
+        let compiled = compiled(&rule, PREVIEW_VERSION, Some(&tenant())).unwrap();
+        assert_eq!(compiled.uuid_tag().as_deref(), Some(uuid_tag));
+        definition(&compiled)["tags"].as_array().unwrap().clone()
+    };
+    let many: Vec<String> = (0..64).map(|n| format!("t{n}")).collect();
+    let tags = tags_of(&many);
+    assert_eq!(tags.len(), 64);
+    assert_eq!(tags[..62], many[..62]);
+    assert_eq!(tags[62..], ["opentide", uuid_tag]);
+
+    let mut listed = vec!["opentide".to_owned()];
+    listed.extend(many.iter().cloned());
+    let tags = tags_of(&listed);
+    assert_eq!(tags.len(), 64);
+    assert_eq!(tags[0], "opentide");
+    assert_eq!(tags[1..63], many[..62]);
+    assert_eq!(tags[63], uuid_tag);
 }
 
 #[test]

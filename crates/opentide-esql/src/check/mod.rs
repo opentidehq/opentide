@@ -239,14 +239,19 @@ fn string_escape(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
         if bytes[i] == b'\\' {
             if !matches!(bytes[i + 1], b't' | b'n' | b'r' | b'"' | b'\\') {
                 let at = span_of(node).start + i;
+                // The escaped character may be several bytes (`\é`): the span and the
+                // message take all of it (#2591).
+                let escaped = crate::cut(t, i + 1, t.len())
+                    .chars()
+                    .next()
+                    .unwrap_or(char::from(bytes[i + 1]));
                 return Some(
                     Diagnostic::error(
                         codes::ESQL_PARSE_ERROR,
                         format!(
-                            "ES|QL strings allow only the escapes \\t \\n \\r \\\" \\\\; `\\{}` fails. Use `\\\\` or a triple-quoted string",
-                            bytes[i + 1] as char
+                            "ES|QL strings allow only the escapes \\t \\n \\r \\\" \\\\; `\\{escaped}` fails. Use `\\\\` or a triple-quoted string"
                         ),
-                        range(source, ByteSpan::new(at, at + 2)),
+                        range(source, ByteSpan::new(at, at + 1 + escaped.len_utf8())),
                     )
                     .with_suggestion(double_invalid_escapes(t)),
                 );

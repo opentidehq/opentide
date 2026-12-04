@@ -47,6 +47,7 @@
 | Releases (the release train, `publish.yml`: PyPI, crates.io, npm, binaries), release candidates, `v*` tag, install pins, post-release skills review | [`.agents/skills/release-management/SKILL.md`](.agents/skills/release-management/SKILL.md) |
 | Building, linting, testing any Rust crate: toolchain, clippy, nextest, insta, command-line cases, xtask, worktrees and target pools | [`.agents/skills/rust/SKILL.md`](.agents/skills/rust/SKILL.md) |
 | Changing what a command prints or writes: the snapshot cases, `cases.toml`, `cargo insta review` | [`.agents/skills/golden/SKILL.md`](.agents/skills/golden/SKILL.md) |
+| Formal verification with Verus: whether a function is in scope, proofs in place, `cargo xtask verify`, reviewing a verified module | [`.agents/skills/verus/SKILL.md`](.agents/skills/verus/SKILL.md) |
 | The engine's Rust crates, `Cargo.toml`, `Cargo.lock` | [`.agents/skills/rust-engine/SKILL.md`](.agents/skills/rust-engine/SKILL.md) |
 | The query parsers: lexers, grammars on `crates/opentide-parse`, `.ungram`, keyword tables | [`.agents/skills/parser/SKILL.md`](.agents/skills/parser/SKILL.md) |
 | The language server host (`crates/opentide-lsp`), `editors/` | [`.agents/skills/lsp-host/SKILL.md`](.agents/skills/lsp-host/SKILL.md) |

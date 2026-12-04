@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **A block comment with 32 or more nested `/*` closes** ([#2590](https://github.com/opentidehq/opentide/issues/2590)). The lexer keeps at most 64 readings of a comment and dropped the outermost one first, so the comment never closed, its `/` was an operator, and every later `/*` in the query was lexed as text. It now ends at its first `*/`, as it already did past the reading budget.

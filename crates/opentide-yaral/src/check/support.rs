@@ -58,6 +58,17 @@ pub(crate) const GROUPED_FIELDS: &[&str] = &[
 ];
 pub(crate) const DAY: u64 = 24 * 60;
 
+/// An integer literal's value (`INTEGER` is a run of ASCII digits). One too
+/// large for `u64` is `u64::MAX`, past every limit, as a duration's minutes
+/// saturate: it read as no number, and a caller's default then passed it
+/// (#2601). `None` for any other text.
+pub(crate) fn integer(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(text.parse().unwrap_or(u64::MAX))
+}
+
 /// A duration's minutes, and its unit.
 pub(crate) fn duration(text: &str) -> Option<(u64, &str)> {
     // ASCII digits: as many bytes as characters.
@@ -294,6 +305,10 @@ mod tests {
         assert_eq!(duration("30m"), Some((30, "m")));
         assert_eq!(duration("2d"), Some((2 * DAY, "d")));
         assert_eq!(duration("10x"), Some((0, "x")));
+        assert_eq!(integer("42"), Some(42));
+        assert_eq!(integer("99999999999999999999"), Some(u64::MAX));
+        assert_eq!(integer("+4"), None);
+        assert_eq!(integer(""), None);
         assert_eq!(format_minutes(14 * DAY), "14d");
         assert_eq!(format_minutes(72 * 60), "72h");
     }

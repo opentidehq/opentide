@@ -349,20 +349,34 @@ pub fn normalise_tag(tag: &str) -> String {
 }
 
 /// Block tags, `opentide`, `opentide.<uuid>`, tenant tags; normalised,
-/// unique, at most 64 (`derive_tags`).
+/// unique, at most 64 (`derive_tags`). The two identity tags, which the
+/// connector finds the definition by, always have room: the block's tags
+/// stop short of them, and the tenant's fill what is left (#2596).
 pub fn derive_tags(rule: &Rule, block: &GraylogConfig, tenant_tags: &[String]) -> Vec<String> {
-    let candidates = list(block.tags.as_ref())
-        .into_iter()
-        .chain(["opentide".to_owned(), format!("opentide.{}", rule.uuid)])
-        .chain(tenant_tags.iter().cloned());
+    let identity = [
+        normalise_tag("opentide"),
+        normalise_tag(&format!("opentide.{}", rule.uuid)),
+    ];
     let mut tags: Vec<String> = Vec::new();
-    for candidate in candidates {
+    for candidate in list(block.tags.as_ref()) {
         let tag = normalise_tag(&candidate);
-        if !tag.is_empty() && !tags.contains(&tag) {
+        if tag.is_empty() || tags.contains(&tag) {
+            continue;
+        }
+        let reserved = identity
+            .iter()
+            .filter(|kept| **kept != tag && !tags.contains(kept))
+            .count();
+        if tags.len() + 1 + reserved <= MAX_TAGS {
             tags.push(tag);
         }
     }
-    tags.truncate(MAX_TAGS);
+    let rest = tenant_tags.iter().map(|candidate| normalise_tag(candidate));
+    for tag in identity.into_iter().chain(rest) {
+        if tags.len() < MAX_TAGS && !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
     tags
 }
 

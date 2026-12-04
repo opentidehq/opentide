@@ -503,7 +503,9 @@ impl Transport for ClientTransport {
                 }
                 tokio::task::yield_now().await;
             }
-            let limit = self.timeout + read + GRACE;
+            // A timeout too long to add (`Duration::MAX`) waits for ever,
+            // never a panic on the overflow.
+            let limit = self.timeout.saturating_add(read).saturating_add(GRACE);
             let outcome = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(TransportFailure::Cancelled),
@@ -680,5 +682,32 @@ mod tests {
             "{outcome:?}"
         );
         assert!(written.lock().unwrap().is_empty());
+    }
+
+    /// #2600: a timeout too long to add to the others (`--timeout 1e300`,
+    /// `Duration::MAX`) waits for the answer with no limit, and does not
+    /// panic on the sum; the wait ends here when the run is cancelled.
+    #[test]
+    fn a_timeout_too_long_to_add_waits_without_a_limit() {
+        let fetcher = Fetcher::with_input(|_: &str| {}, || None, || false, || false);
+        let mut transport = transport(&fetcher);
+        transport.timeout = Duration::MAX;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let token = CancellationToken::new();
+        let outcome = runtime.block_on(async {
+            let stop = token.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                stop.cancel();
+            });
+            transport.execute(request(), &token).await
+        });
+        assert!(
+            matches!(outcome, Err(TransportFailure::Cancelled)),
+            "{outcome:?}"
+        );
     }
 }

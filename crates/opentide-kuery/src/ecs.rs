@@ -38,7 +38,14 @@ fn unescape(raw: &str) -> (String, bool) {
                 Some('n') => out.push('\n'),
                 Some('u') => {
                     let hex: String = chars.by_ref().take(4).collect();
-                    match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    // Four hex digits: `from_str_radix` alone takes a sign, and
+                    // read `\u+041` as `A` (#2592).
+                    let digits = hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+                    match digits
+                        .then(|| u32::from_str_radix(&hex, 16).ok())
+                        .flatten()
+                        .and_then(char::from_u32)
+                    {
                         Some(ch) => out.push(ch),
                         None => out.push_str(&hex),
                     }
@@ -215,6 +222,18 @@ mod tests {
         ] {
             assert!(found(query).is_empty(), "{query}: {:?}", found(query));
         }
+    }
+
+    /// `\uXXXX` takes four hex digits: `\u+041` was read as `A`, as `from_str_radix`
+    /// takes a sign (#2592).
+    #[test]
+    fn a_unicode_escape_takes_four_hex_digits() {
+        assert_eq!(unescape(r"\u0041\u00e9").0, "Aé");
+        assert_eq!(unescape(r"\u+041").0, "+041");
+        assert_eq!(unescape(r"x\u-041").0, "x-041");
+        assert_eq!(unescape(r"\u41").0, "41");
+        assert!(!mismatch(r"source.ip: 10.0.0.\u0031"));
+        assert!(mismatch(r"source.ip: 10.0.0.\u0031x"));
     }
 
     #[test]

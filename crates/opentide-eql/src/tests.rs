@@ -116,6 +116,30 @@ fn an_invalid_escape_of_a_multi_byte_character_is_one_error_on_it() {
     }
 }
 
+/// #2591: `\u{D800}` and `\u{110000}` passed the check, but they are no character, so
+/// the string had no value and its regex checks were skipped. Elasticsearch refuses both.
+#[test]
+fn a_unicode_escape_that_is_no_character_is_an_error() {
+    for escape in [r"\u{D800}", r"\u{dfff}", r"\u{110000}", r"\u{FFFFFFFF}"] {
+        let src = format!(r#"process where a regex "x{escape}y""#);
+        let found = analyze(&src).diagnostics;
+        let errors: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == codes::EQL_PARSE_ERROR)
+            .collect();
+        assert_eq!(errors.len(), 1, "{src}: {found:?}");
+        assert!(errors[0].message.contains(escape), "{}", errors[0].message);
+        let start = errors[0].range.start.character as usize;
+        let end = errors[0].range.end.character as usize;
+        assert_eq!(src.get(start..end), Some(escape));
+    }
+    for escape in [r"\u{D7FF}", r"\u{E000}", r"\u{10FFFF}", r"\u{41}"] {
+        let src = format!(r#"process where a == "x{escape}y""#);
+        assert_eq!(codes_of(&src), Vec::<String>::new(), "{src}");
+        assert!(crate::regex::string_value(&format!("\"{escape}\"")).is_some());
+    }
+}
+
 #[test]
 fn cidr_match_on_a_non_ip_ecs_field_is_a_hint() {
     let found = with_severity(r#"network where cidrMatch(host.name, "10.0.0.0/8")"#);

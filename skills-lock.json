@@ -133,6 +133,12 @@
       "skillPath": ".agents/skills/uv/SKILL.md",
       "computedHash": "project-local"
     },
+    "verus": {
+      "source": "opentidehq/opentide",
+      "sourceType": "project",
+      "skillPath": ".agents/skills/verus/SKILL.md",
+      "computedHash": "project-local"
+    },
     "wasm-hosts": {
       "source": "opentidehq/opentide",
       "sourceType": "project",

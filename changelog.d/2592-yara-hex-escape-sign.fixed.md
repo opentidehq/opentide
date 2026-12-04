@@ -1,0 +1,1 @@
+- **`opentide validate` refuses a YARA regular expression with a signed `\x` escape** ([#2592](https://github.com/opentidehq/opentide/issues/2592)). `/\x+F/` and `[\x+F]` passed as the byte `0x0F`, though YARA takes exactly two hex digits after `\x`; they are now a `yara_regexp` error, "illegal escape sequence".

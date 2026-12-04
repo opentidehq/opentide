@@ -13,6 +13,7 @@ Before editing, read the one skill that matches the change. Skills follow the [A
 | A `crates/CHANGELOG.md` entry, or an engine release's notes | `.agents/skills/engine-release-notes/SKILL.md` |
 | A release: the release train (`.github/workflows/publish.yml`, `vX.Y.Z` tags; `scripts/engine/release.py` for the crates and assets); the engine's own `engine-v*` releases are retired | `release-management`, in the root `AGENTS.md`'s skills table |
 | `data/catalogs/`, `highlights/spec.toml`, `crates/testdata/conformance`, `crates/testdata/oracles`, `scripts/engine/oracles`, schema sync | `.agents/skills/catalogs/SKILL.md` |
+| Code that computes an offset, a span, a bound, a count, an ordering or a round trip; a module with `verus!` proofs | `.agents/skills/verus/SKILL.md`: whether it is in scope for formal verification, and how a proof is kept |
 | A new query language (S1QL, Sigma) | `.agents/skills/add-language/SKILL.md`: its checklist and definition of done, which link every rule the language meets (then the rows above) |
 
 ## Product

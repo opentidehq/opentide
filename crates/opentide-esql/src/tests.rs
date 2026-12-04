@@ -31,6 +31,36 @@ fn escape_fix_keeps_valid_escapes() {
     assert_eq!(double_invalid_escapes(r#""a\\b\*\"q""#), r#""a\\b\\*\"q""#);
 }
 
+/// #2591: an invalid escape of a multi-byte character was reported as its first byte
+/// (`\Ã` for `\é`) on a span that ended inside the character.
+#[test]
+fn an_invalid_escape_of_a_multi_byte_character_is_one_error_on_it() {
+    for (src, escaped) in [
+        (r#"ROW a = "x\é""#, "é"),
+        (r#"ROW a = "D:\日本""#, "日"),
+        (r#"ROW a = "tab\😀t""#, "😀"),
+    ] {
+        let found = analyze(src).diagnostics;
+        let errors: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == codes::ESQL_PARSE_ERROR)
+            .collect();
+        assert_eq!(errors.len(), 1, "{src}: {found:?}");
+        assert!(
+            errors[0].message.contains(&format!("`\\{escaped}`")),
+            "{src}: {}",
+            errors[0].message
+        );
+        let start = errors[0].range.start.character as usize;
+        let end = errors[0].range.end.character as usize;
+        let utf16: Vec<u16> = src.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&utf16[start..end]).unwrap(),
+            format!("\\{escaped}")
+        );
+    }
+}
+
 use super::*;
 use crate::check::gates::{self, element_span, span_of};
 use crate::check::{

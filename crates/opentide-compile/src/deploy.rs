@@ -12,9 +12,14 @@ use crate::strategy::StatusStrategy;
 
 /// The WHATWG URL path-segment percent-encode set, the one
 /// `url::Url::path_segments_mut().push` applies: controls, space,
-/// `"#<>?`{}`, `/` and `%` are escaped, every other ASCII character is kept
-/// (non-ASCII is always escaped as UTF-8). Encode a value that becomes one
-/// segment of a request's path with it.
+/// `"#<>?`{}`, `/`, `\` and `%` are escaped, every other ASCII character is
+/// kept (non-ASCII is always escaped as UTF-8). Encode a value that becomes
+/// one segment of a request's path with it.
+///
+/// `\` is a separator in an `http(s)` URL's path, as `/` is: kept, a name
+/// such as `a\..\..\x` would climb out of its segment (#2602). A whole
+/// segment of `.` or `..` cannot be escaped (`%2E%2E` still reads as `..`):
+/// the transport refuses a request whose path holds one.
 pub const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b' ')
     .add(b'"')
@@ -26,6 +31,7 @@ pub const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROL
     .add(b'{')
     .add(b'}')
     .add(b'/')
+    .add(b'\\')
     .add(b'%');
 
 /// One request a deploy sends: its method, its URL (or, for a vendor SDK that
@@ -367,6 +373,8 @@ mod tests {
         assert_eq!(encoded("logs-*,x_y.z~"), "logs-*,x_y.z~");
         assert_eq!(encoded("a b/c?d#e%"), "a%20b%2Fc%3Fd%23e%25");
         assert_eq!(encoded("é"), "%C3%A9");
+        // #2602: `\` separates segments in an `http(s)` path, as `/` does.
+        assert_eq!(encoded("a\\..\\..\\x"), "a%5C..%5C..%5Cx");
     }
 
     #[test]

@@ -205,7 +205,7 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
                 detail,
             });
         }
-        let (mut filename, body) = match defender::render(first, &uuid, &names) {
+        let (filename, body) = match defender::render(first, &uuid, &names) {
             Ok(rendered) => rendered,
             Err(error) => {
                 plan.items.push(Item::Skipped {
@@ -215,10 +215,7 @@ pub fn defender(listed: &[(String, Vec<(String, Json)>)]) -> Plan {
                 continue;
             }
         };
-        if written.contains(&filename.to_lowercase()) {
-            let short: String = uuid.chars().take(8).collect();
-            filename = format!("{filename} {short}");
-        }
+        let filename = unique_stem(filename, &uuid, &written);
         written.push(filename.to_lowercase());
         plan.items.push(Item::File {
             stem: filename,
@@ -256,16 +253,12 @@ pub fn elastic_page(rules: &[Json], include_prebuilt: bool, written: &mut Vec<St
             plan.items.push(Item::Skipped { name, reason });
             continue;
         }
-        let mut stem = elastic::filename(&name);
-        if written.contains(&stem.to_lowercase()) {
-            let uuid = document
-                .get("metadata")
-                .and_then(|metadata| metadata.get("uuid"))
-                .map(Json::to_text)
-                .unwrap_or_default();
-            let short: String = uuid.chars().take(8).collect();
-            stem = format!("{stem} {short}");
-        }
+        let uuid = document
+            .get("metadata")
+            .and_then(|metadata| metadata.get("uuid"))
+            .map(Json::to_text)
+            .unwrap_or_default();
+        let stem = unique_stem(elastic::filename(&name), &uuid, written);
         written.push(stem.to_lowercase());
         plan.items.push(Item::File { stem, text });
     }
@@ -318,5 +311,81 @@ mod tests {
             Item::Warning { event: "defender_import_new_uuid", rule, .. } if rule == "Portal"
         ));
         assert!(matches!(&plan.items[1], Item::Skipped { name, .. } if name == "Portal"));
+    }
+
+    /// The stems of a plan's files, in order.
+    fn stems(plan: &Plan) -> Vec<&str> {
+        plan.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File { stem, .. } => Some(stem.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A Defender detection named *name* under the id *id*.
+    fn detection(id: &str, name: &str) -> Json {
+        serde_json::from_str(&format!(
+            r#"{{"id": "{id}", "displayName": "{name}", "description": "d", "status": "enabled",
+                "createdBy": "a@contoso.example", "createdDateTime": "2026-01-02T03:04:05Z",
+                "lastModifiedDateTime": "2026-01-02T03:04:05Z",
+                "queryCondition": {{"queryText": "DeviceProcessEvents"}},
+                "schedule": {{"frequency": "PT1H"}},
+                "detectionAction": {{"alertTemplate": {{"title": "t", "severity": "low"}}}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn defender_rules_whose_names_collide_with_a_suffixed_name_write_one_file_each() {
+        // #2599: `A`'s suffix ` 1234abcd` is the next rule's own name; the
+        // suffixed stem is checked again, so the three write three files.
+        let listed: Vec<(String, Vec<(String, Json)>)> = [
+            ("opentide-aaaaaaaa-0000-4000-8000-000000000001", "A"),
+            (
+                "opentide-bbbbbbbb-0000-4000-8000-000000000002",
+                "A 1234abcd",
+            ),
+            ("opentide-1234abcd-0000-4000-8000-000000000003", "A"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_owned(), vec![("lab".to_owned(), detection(id, name))]))
+        .collect();
+        let plan = defender(&listed);
+        assert!(plan.failed.is_none(), "{plan:?}");
+        assert_eq!(stems(&plan), ["A", "A 1234abcd", "A 2"], "{plan:?}");
+    }
+
+    /// A Kibana rule named *name* under the rule id *id*.
+    fn kibana(id: &str, name: &str) -> Json {
+        serde_json::from_str(&format!(
+            r#"{{"rule_id": "{id}", "name": "{name}", "description": "d", "severity": "low",
+                "type": "query", "language": "kuery", "query": "x", "risk_score": 21}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn elastic_rules_whose_names_collide_with_a_suffixed_name_write_one_file_each() {
+        // #2599: as Defender's, across two pages of one run.
+        let mut written = Vec::new();
+        let first = elastic_page(
+            &[
+                kibana("aaaaaaaa-0000-4000-8000-000000000001", "A"),
+                kibana("bbbbbbbb-0000-4000-8000-000000000002", "A 1234abcd"),
+            ],
+            false,
+            &mut written,
+        );
+        let second = elastic_page(
+            &[kibana("1234abcd-0000-4000-8000-000000000003", "A")],
+            false,
+            &mut written,
+        );
+        assert!(first.failed.is_none() && second.failed.is_none());
+        assert_eq!(stems(&first), ["A", "A 1234abcd"], "{first:?}");
+        assert_eq!(stems(&second), ["A 2"], "{second:?}");
+        assert_eq!(written, ["a", "a 1234abcd", "a 2"]);
     }
 }

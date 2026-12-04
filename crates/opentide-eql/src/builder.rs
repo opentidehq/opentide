@@ -64,10 +64,30 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
                 let digits = rest
                     .strip_prefix('{')
                     .and_then(|r| r.split_once('}'))
-                    .map(|(h, _)| h);
-                !digits.is_some_and(|h| {
-                    (2..=8).contains(&h.len()) && h.chars().all(|c| c.is_ascii_hexdigit())
-                })
+                    .map(|(h, _)| h)
+                    .filter(|h| {
+                        (2..=8).contains(&h.len()) && h.chars().all(|c| c.is_ascii_hexdigit())
+                    });
+                // Elasticsearch refuses a surrogate (`\u{D800}`) and a value past
+                // `10FFFF`; `string_value` decodes neither, so the regex checks
+                // would skip the string (#2591).
+                if let Some(h) = digits
+                    && u32::from_str_radix(h, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .is_none()
+                {
+                    let at = span(node).start + i;
+                    out.push(Diagnostic::error(
+                        codes::EQL_PARSE_ERROR,
+                        format!(
+                            "invalid escape `\\u{{{h}}}`: not a Unicode character (a surrogate, D800 to DFFF, or past 10FFFF)"
+                        ),
+                        range(source, ByteSpan::new(at, at + 4 + h.len())),
+                    ));
+                    return;
+                }
+                digits.is_none()
             }
             _ => true,
         };

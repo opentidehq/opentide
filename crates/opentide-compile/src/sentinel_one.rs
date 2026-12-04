@@ -27,7 +27,9 @@ fn bare() -> CompileError {
     CompileError::failed(DISPLAY, "")
 }
 
-/// A duration in minutes: `30m`, or `2h`.
+/// A duration in minutes: `30m`, or `2h`. A count that is not positive
+/// (`-5m`, `0h`) is refused: the model takes any text, and SentinelOne's
+/// window and renotify minutes are lengths of time (#2594).
 pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
     let refused = || {
         CompileError::failed(
@@ -48,6 +50,7 @@ pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
         .trim()
         .parse::<i64>()
         .ok()
+        .filter(|count| *count > 0)
         .and_then(|count| count.checked_mul(factor))
         .ok_or_else(refused)
 }
@@ -320,6 +323,22 @@ mod tests {
              (30m) or hours (2h), got \"30s\""
         );
         assert!(minutes("xm").is_err());
+    }
+
+    /// #2594: a window that is not positive is refused, not sent as
+    /// `windowMinutes: -5`.
+    #[test]
+    fn durations_that_are_not_positive_are_refused() {
+        for timespan in ["-5m", "-1h", "0m", "0h", "-0m"] {
+            assert_eq!(
+                minutes(timespan).unwrap_err().reason,
+                format!(
+                    "SentinelOne cannot compile this rule: SentinelOne expects a duration in \
+                     minutes (30m) or hours (2h), got {timespan:?}"
+                ),
+            );
+        }
+        assert_eq!(minutes("1m").unwrap(), 1);
     }
 
     #[test]

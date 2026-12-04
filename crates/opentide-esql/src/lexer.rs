@@ -291,7 +291,12 @@ fn block_comment(rest: &str, budget: &mut usize) -> Option<usize> {
         }
         std::mem::swap(&mut readings, &mut next);
     }
-    end
+    // The outermost plain reading lives until the first `*/` closes it, so
+    // with every reading kept no close means no `*/`. From 32 nested openers
+    // on, the cap dropped that reading, the lowest in preference, and the
+    // comment never closed (#2590): it closes at the first `*/`, as past the
+    // budget.
+    end.or_else(|| rest.get(2..)?.find("*/").map(|at| at + 4))
 }
 
 /// A string literal at the start of `rest` (which begins with `"`): a
@@ -672,6 +677,22 @@ mod tests {
             kinds("FROM a | EVAL /* a */ */").last(),
             Some(&(K::SLASH, "/"))
         );
+    }
+
+    /// From 32 nested openers on, the cap of 64 readings dropped the outermost
+    /// plain one: the comment never closed, its `/` was an operator, and no
+    /// later `/*` was read as a comment either (#2590).
+    #[test]
+    fn many_nested_openers_close_at_the_first_close() {
+        for n in [32, 64, 200] {
+            let comment = format!("/* {}*/", "x/* ".repeat(n));
+            let source = format!("FROM a | EVAL {comment} x | EVAL /* c */ y");
+            let kinds = kinds(&source);
+            assert_eq!(kinds[4], (K::COMMENT, comment.as_str()), "{n}");
+            assert!(kinds.contains(&(K::COMMENT, "/* c */")), "{n}: {kinds:?}");
+            assert!(!kinds.iter().any(|&(k, _)| k == K::SLASH), "{n}");
+            assert!(crate::parses(&source), "{n}");
+        }
     }
 
     #[test]
