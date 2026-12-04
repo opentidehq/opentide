@@ -523,3 +523,63 @@ fn splunk_validate_parses_without_a_search() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A saved search whose name holds a `/` is one segment of the path its
+/// update is sent to (#2662, the class of #2602): the path read from the
+/// tenant's link was percent-decoded, then split at `/`, so `a/b` was
+/// written as two segments, `saved/searches/a/b`, another entity.
+#[test]
+fn splunk_a_saved_search_named_with_a_slash_is_updated_at_its_own_path() {
+    use opentide_cassette::{Cassette, Interaction};
+    let url = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/a%2Fb%3Fc%23d";
+    let cassette = Cassette::new(
+        "update",
+        vec![],
+        vec![Interaction {
+            request: opentide_cassette::cassette::Request {
+                method: "POST".to_owned(),
+                url: url.to_owned(),
+                headers: vec![
+                    ("authorization".to_owned(), "Splunk REDACTED".to_owned()),
+                    (
+                        "content-type".to_owned(),
+                        "application/x-www-form-urlencoded".to_owned(),
+                    ),
+                ],
+                body: Body::Text("search=index%3Dmain".to_owned()),
+            },
+            response: opentide_cassette::cassette::Response {
+                status: 200,
+                headers: vec![("content-type".to_owned(), "text/xml".to_owned())],
+                body: Body::Text("<feed xmlns=\"http://www.w3.org/2005/Atom\"/>".to_owned()),
+            },
+        }],
+    );
+    let tenant = Replayed::start_with(
+        cassette,
+        splunk::PLATFORM,
+        SETUP,
+        "SPLUNK_TOKEN",
+        &splunk::http_settings(Duration::from_secs(120)),
+    );
+    let saved = splunk::SavedSearch {
+        path: "saved/searches/a/b?c#d".to_owned(),
+        search: Some("index=main".to_owned()),
+        content: Vec::new(),
+    };
+    let updated = block_on(async {
+        Splunk::new()
+            .update_saved_search(tenant.cx(), &saved, &Object::default())
+            .await
+    })
+    .unwrap();
+    let sent: Vec<String> = tenant
+        .proxy
+        .requests()
+        .into_iter()
+        .map(|request| request.url)
+        .collect();
+    assert_eq!(sent, [url]);
+    assert_eq!(tenant.verify(), Vec::new());
+    updated.unwrap();
+}

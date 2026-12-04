@@ -722,30 +722,6 @@ pub fn file_stem(display_name: &str, tenant: &str, id: &str) -> String {
     }
 }
 
-/// `stem`, or, when a file of this run already has that name (compared
-/// without case: a platform's rule names are not unique), `stem` followed
-/// by the first eight characters of the rule's id, or by a counter when the
-/// id is blank or taken too. Never ends in a space.
-pub fn unique_stem(stem: String, id: &str, taken: &[String]) -> String {
-    let free = |candidate: &str| !taken.contains(&candidate.to_lowercase());
-    if free(&stem) {
-        return stem;
-    }
-    let short: String = id.chars().take(8).collect();
-    let short = sanitize_filename(&short).trim().to_owned();
-    if !short.is_empty() {
-        let candidate = format!("{stem} {short}");
-        if free(&candidate) {
-            return candidate;
-        }
-    }
-    // `taken` holds fewer names than this range: one of them is free.
-    (2..=taken.len() + 2)
-        .map(|n| format!("{stem} {n}"))
-        .find(|candidate| free(candidate))
-        .unwrap_or(stem)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -933,37 +909,6 @@ mod tests {
         assert_eq!(file_stem("Rule", "", "0123"), "Rule");
         assert_eq!(file_stem("", "", ""), "rule");
         assert_eq!(file_stem("?", "*", "/"), "rule");
-    }
-
-    /// A second rule of the same name takes the id's first eight
-    /// characters; without an id, a counter, never a trailing space.
-    #[test]
-    fn a_repeated_file_name_takes_a_suffix_without_a_trailing_space() {
-        let taken = |names: &[&str]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
-        assert_eq!(
-            unique_stem("R - soc".into(), "0123456789", &taken(&[])),
-            "R - soc"
-        );
-        assert_eq!(
-            unique_stem("R - soc".into(), "0123456789", &taken(&["r - soc"])),
-            "R - soc 01234567"
-        );
-        assert_eq!(
-            unique_stem("R - soc".into(), "", &taken(&["r - soc"])),
-            "R - soc 2"
-        );
-        assert_eq!(
-            unique_stem("R - soc".into(), " ", &taken(&["r - soc"])),
-            "R - soc 2"
-        );
-        assert_eq!(
-            unique_stem(
-                "R - soc".into(),
-                "01234567",
-                &taken(&["r - soc", "r - soc 01234567", "r - soc 2"])
-            ),
-            "R - soc 3"
-        );
     }
 
     /// A single string where a list is expected is the one item it is: a

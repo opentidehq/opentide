@@ -411,6 +411,18 @@ impl<'a> Client<'a> {
         })
     }
 
+    /// A rule id no path segment can carry (empty, `.` or `..`): the request
+    /// is refused, as one the tenant refused, and never sent.
+    fn unsendable(&self, error: opentide_compile::path::NotASegment) -> Failure {
+        ConnectorError::Refused {
+            platform: PLATFORM.to_owned(),
+            tenant: self.tenant().to_owned(),
+            message: error.to_string(),
+            detail: None,
+        }
+        .into()
+    }
+
     /// Sends `request` and returns its JSON answer: the waits on 429 (and
     /// 503 with `resend_unavailable`), 401 and 403 as the tenant's refusal,
     /// any other error as an [`ApiError`].
@@ -521,8 +533,12 @@ impl<'a> Client<'a> {
     ///
     /// As [`Client::request`].
     pub async fn get_rule(&self, rule_id: &str) -> Result<Json, Failure> {
-        self.request(&compile::get_rule_request(self.instance, rule_id), true)
-            .await
+        self.request(
+            &compile::get_rule_request(self.instance, rule_id)
+                .map_err(|error| self.unsendable(error))?,
+            true,
+        )
+        .await
     }
 
     /// `PATCH rules/<id>?updateMask=text`.
@@ -537,7 +553,8 @@ impl<'a> Client<'a> {
         etag: Option<&str>,
     ) -> Result<Json, Failure> {
         self.request(
-            &compile::update_text_request(self.instance, rule_id, text, etag),
+            &compile::update_text_request(self.instance, rule_id, text, etag)
+                .map_err(|error| self.unsendable(error))?,
             true,
         )
         .await
@@ -556,7 +573,8 @@ impl<'a> Client<'a> {
         etag: Option<&str>,
     ) -> Result<Json, Failure> {
         self.request(
-            &compile::update_scope_request(self.instance, rule_id, scope, etag),
+            &compile::update_scope_request(self.instance, rule_id, scope, etag)
+                .map_err(|error| self.unsendable(error))?,
             true,
         )
         .await
@@ -569,7 +587,8 @@ impl<'a> Client<'a> {
     /// As [`Client::request`].
     pub async fn get_deployment(&self, rule_id: &str) -> Result<Json, Failure> {
         self.request(
-            &compile::get_deployment_request(self.instance, rule_id),
+            &compile::get_deployment_request(self.instance, rule_id)
+                .map_err(|error| self.unsendable(error))?,
             true,
         )
         .await
@@ -586,7 +605,8 @@ impl<'a> Client<'a> {
         state: &RunState,
     ) -> Result<Json, Failure> {
         self.request(
-            &compile::deployment_request(self.instance, rule_id, state),
+            &compile::deployment_request(self.instance, rule_id, state)
+                .map_err(|error| self.unsendable(error))?,
             true,
         )
         .await
@@ -599,7 +619,8 @@ impl<'a> Client<'a> {
     /// As [`Client::request`].
     pub async fn set_archived(&self, rule_id: &str, archived: bool) -> Result<Json, Failure> {
         self.request(
-            &compile::archived_request(self.instance, rule_id, archived),
+            &compile::archived_request(self.instance, rule_id, archived)
+                .map_err(|error| self.unsendable(error))?,
             true,
         )
         .await
@@ -611,8 +632,12 @@ impl<'a> Client<'a> {
     ///
     /// As [`Client::request`].
     pub async fn delete(&self, rule_id: &str) -> Result<Json, Failure> {
-        self.request(&compile::delete_request(self.instance, rule_id), true)
-            .await
+        self.request(
+            &compile::delete_request(self.instance, rule_id)
+                .map_err(|error| self.unsendable(error))?,
+            true,
+        )
+        .await
     }
 
     /// `GET :udmSearch`.
