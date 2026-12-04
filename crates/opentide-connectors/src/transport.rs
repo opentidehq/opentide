@@ -707,15 +707,23 @@ pub fn body_too_large(size: impl fmt::Display, max_body: usize) -> TransportFail
 /// (#1936), with [`TransportFailure::Deadline`].
 pub const DEADLINE_READ_TIMEOUTS: u32 = 4;
 
-/// The instant *limit* from now. A limit too long for the clock (a
-/// `--timeout 1e300`, an SDK caller's `Duration::MAX`) has no deadline but
-/// the far future (tokio's own, 30 years), never a panic on the overflow.
+/// The instant *limit* from now ([`deadline_from`]).
 #[must_use]
 pub fn deadline_after(limit: Duration) -> tokio::time::Instant {
-    let now = tokio::time::Instant::now();
-    now.checked_add(limit)
-        .or_else(|| now.checked_add(Duration::from_hours(24 * 365 * 30)))
-        .unwrap_or(now)
+    deadline_from(tokio::time::Instant::now(), limit)
+}
+
+/// The farthest a deadline is set: 30 years from now, tokio's own far
+/// future.
+pub const FAR_FUTURE: Duration = Duration::from_hours(24 * 365 * 30);
+
+/// The instant *limit* after *now*, at most [`FAR_FUTURE`] after it. A
+/// limit too long for the clock (a `--timeout 1e300`, an SDK caller's
+/// `Duration::MAX`) has no deadline but the far future, never a panic on
+/// the overflow; and a longer limit never sets an earlier deadline.
+#[must_use]
+pub fn deadline_from(now: tokio::time::Instant, limit: Duration) -> tokio::time::Instant {
+    now.checked_add(limit.min(FAR_FUTURE)).unwrap_or(now)
 }
 
 /// The native transport: reqwest on rustls.
@@ -920,6 +928,34 @@ impl Transport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A longer timeout never sets an earlier deadline: a timeout past the
+    /// clock's range (`Duration::MAX`) is no sooner than one of 100 years
+    /// that fits it (#2663).
+    #[test]
+    fn a_longer_timeout_never_sets_an_earlier_deadline() {
+        let now = tokio::time::Instant::now();
+        let century = Duration::from_hours(24 * 365 * 100);
+        let limits = [
+            Duration::ZERO,
+            Duration::from_secs(30),
+            Duration::from_hours(24 * 365 * 30),
+            century,
+            Duration::MAX,
+        ];
+        for pair in limits.windows(2) {
+            assert!(
+                deadline_from(now, pair[0]) <= deadline_from(now, pair[1]),
+                "{:?} then {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert_eq!(
+            deadline_from(now, Duration::from_secs(30)),
+            now + Duration::from_secs(30)
+        );
+    }
 
     /// A server on a free local port that answers each connection with
     /// what *answer* writes on the open socket, after reading the request.
