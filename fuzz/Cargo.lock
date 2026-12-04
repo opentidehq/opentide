@@ -3104,10 +3104,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex-syntax",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]

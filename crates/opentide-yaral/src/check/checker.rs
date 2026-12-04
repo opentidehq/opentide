@@ -11,8 +11,8 @@ use super::nav::{
     unparen,
 };
 use super::support::{
-    DAY, MAX_OUTCOMES, duration, format_minutes, in_profile, integer, reference_limits,
-    section_rank,
+    DAY, MAX_OUTCOMES, count_bounds, duration, format_minutes, in_profile, reference_limits,
+    section_rank, unit_window,
 };
 use crate::ast::{Comparison, MatchWindow, UnaryExpr};
 use crate::catalog::{Functions, Segment, is_keyword};
@@ -859,11 +859,9 @@ impl<'s> Checker<'s> {
             };
             duration(&text).filter(|(_, unit)| units.contains(unit))
         } else {
-            // `by day`, `over every 2 hour`: a search's unit words.
-            let count: u64 = window
-                .integer_token()
-                .and_then(|t| integer(t.text()))
-                .unwrap_or(1);
+            // `by day`, `over every 2 hour`: a search's unit words. No
+            // count is one unit; a count saturates (`unit_window`).
+            let count = window.integer_token();
             let per = match text.to_ascii_lowercase().as_str() {
                 "m" | "minute" | "minutes" => Some(1),
                 "h" | "hour" | "hours" => Some(60),
@@ -873,7 +871,8 @@ impl<'s> Checker<'s> {
                 _ => None,
             };
             per.filter(|_| self.profile == Profile::Search)
-                .map(|per| (count.saturating_mul(per), ""))
+                .and_then(|per| unit_window(count.as_ref().map(|t| t.text()), per))
+                .map(|minutes| (minutes, ""))
         };
         match measured {
             Some((value, _)) => {
@@ -1146,13 +1145,11 @@ impl<'s> Checker<'s> {
                 if !known(&name) {
                     return None;
                 }
-                let n: u64 = integer(self.text(&number)).unwrap_or(0);
-                let bound = match op.as_str() {
-                    ">" => Bound::Bounded,
-                    ">=" if n > 0 => Bound::Bounded,
-                    "!=" if n == 0 => Bound::Bounded,
-                    "=" if n > 0 => Bound::Bounded,
-                    _ => Bound::Unbounded,
+                // The literal's exact value, saturated: no fallback (`count_bounds`).
+                let bound = if count_bounds(&op, self.text(&number))? {
+                    Bound::Bounded
+                } else {
+                    Bound::Unbounded
                 };
                 Some((name, bound))
             }
