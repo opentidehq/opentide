@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 use vstd::prelude::*;
 
 use crate::from_node::Visits;
-use crate::tree::{Builder, Entries, Entry, Node, NodeRef, Value};
+use crate::tree::{Builder, Entry, Node, NodeRef, Value};
 verus! {
 
 /// Whether `a` and `b` are the same bytes.
@@ -91,8 +91,8 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
 ///
 /// Writes each entry's group into `group_of`, and, for each group in order,
 /// the entry that opened it into `lead`; returns the number of groups. Both
-/// slices have a place for every entry (the caller's: on the stack for a small
-/// table, so that a merge allocates nothing for it).
+/// slices have a place for every entry (the caller's: a merge's one heap
+/// scratch area, which every level of it shares).
 ///
 /// Proved (the documented order of a merge: "a key new to the table is added
 /// after the others, a replaced key keeps its place"):
@@ -192,6 +192,119 @@ pub fn group_keys(
     count
 }
 
+/// `next[j]` is the entry after `j` of `j`'s group: the first entry after
+/// `j` in it, or [`SKIP`] when none is. Nothing is said of an entry left out.
+pub open spec fn next_ok(group_of: Seq<usize>, next: Seq<usize>, j: int) -> bool {
+    group_of[j] != SKIP ==> if next[j] == SKIP {
+        forall|k: int| j < k < group_of.len() ==> group_of[k] != group_of[j]
+    } else {
+        &&& j < next[j] < group_of.len()
+        &&& group_of[next[j] as int] == group_of[j]
+        &&& forall|k: int| j < k < next[j] ==> group_of[k] != group_of[j]
+    }
+}
+
+/// `at` is the first entry of group `h` from `i` on: [`SKIP`] when none is.
+pub open spec fn first_from(group_of: Seq<usize>, at: usize, h: int, i: int) -> bool {
+    if at == SKIP {
+        forall|k: int| i <= k < group_of.len() ==> group_of[k] != h
+    } else {
+        &&& i <= at < group_of.len()
+        &&& group_of[at as int] == h
+        &&& forall|k: int| i <= k < at ==> group_of[k] != h
+    }
+}
+
+/// Chains each group's entries, in one pass from the last entry: `next[j]`
+/// is the next entry of `j`'s group ([`SKIP`] after its last one, and for an
+/// entry left out). `last` is scratch, a place for each of the `count`
+/// groups.
+///
+/// Proved (`next_ok`): each step goes to the next entry of the same group,
+/// skipping none, so following `next` from the entry that opens a group
+/// (`group_keys`' `lead`, the group's first entry) visits every entry of
+/// that group in order, and nothing else: a key's values in one pass over
+/// the entries, not one pass per key.
+pub(crate) fn chain_groups(group_of: &[usize], count: usize, next: &mut [usize], last: &mut [usize])
+    requires
+        old(next)@.len() == group_of@.len(),
+        count <= old(last)@.len(),
+        forall|j: int| 0 <= j < group_of@.len() ==> group_of@[j] == SKIP || group_of@[j] < count,
+    ensures
+        final(next)@.len() == group_of@.len(),
+        forall|j: int| 0 <= j < group_of@.len() ==> #[trigger] next_ok(group_of@, final(next)@, j),
+{
+    let n = group_of.len();
+    let mut g = 0;
+    while g < count
+        invariant
+            g <= count,
+            count <= last@.len(),
+            next@.len() == n,
+            forall|h: int| 0 <= h < g ==> last@[h] == SKIP,
+        decreases count - g,
+    {
+        last[g] = SKIP;
+        g += 1;
+    }
+    let mut i = n;
+    while i > 0
+        invariant
+            i <= n,
+            n == group_of@.len(),
+            next@.len() == n,
+            count <= last@.len(),
+            forall|j: int| 0 <= j < n ==> group_of@[j] == SKIP || group_of@[j] < count,
+            forall|h: int| 0 <= h < count ==> #[trigger] first_from(group_of@, last@[h], h, i as int),
+            forall|j: int| i <= j < n ==> #[trigger] next_ok(group_of@, next@, j),
+        decreases i,
+    {
+        i -= 1;
+        let g = group_of[i];
+        let ghost old_next = next@;
+        let ghost old_last = last@;
+        if g == SKIP {
+            next[i] = SKIP;
+            proof {
+                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
+                    group_of@,
+                    last@[h],
+                    h,
+                    i as int,
+                ) by {
+                    assert(first_from(group_of@, old_last[h], h, i + 1));
+                }
+            };
+        } else {
+            next[i] = last[g];
+            last[g] = i;
+            proof {
+                assert(first_from(group_of@, old_last[g as int], g as int, i + 1));
+                assert(next_ok(group_of@, next@, i as int));
+                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
+                    group_of@,
+                    last@[h],
+                    h,
+                    i as int,
+                ) by {
+                    if h != g {
+                        assert(last@[h] == old_last[h]);
+                        assert(first_from(group_of@, old_last[h], h, i + 1));
+                    }
+                }
+            };
+        }
+        proof {
+            assert forall|j: int| i <= j < n implies #[trigger] next_ok(group_of@, next@, j) by {
+                if j > i {
+                    assert(next@[j] == old_next[j]);
+                    assert(next_ok(group_of@, old_next, j));
+                }
+            }
+        };
+    }
+}
+
 /// Where the run of tables that ends `table` starts: the layers after the
 /// last one that is not a table, or `None` when the last one is not.
 /// `table[i]` says whether layer `i` is a table.
@@ -259,149 +372,201 @@ fn finish(builder: Builder) -> NodeRef {
 /// [`crate::node::Mark::default`] at the top), a key keeps the node of the
 /// first layer that holds it, and everything else is the layer's own node.
 pub fn merge_layers<'a>(layers: impl IntoIterator<Item = Node<'a>>) -> NodeRef {
-    let layers: Vec<Node<'a>> = layers.into_iter().collect();
+    let mut scratch = Scratch::default();
+    scratch.values.extend(layers);
+    let count = scratch.values.len();
     let mut builder = Builder::new();
-    let Some(run) = run_of_tables(&layers) else {
-        if let Some(last) = layers.last() {
+    let Some(start) = run_of_tables(&mut scratch, 0) else {
+        if let Some(last) = scratch.values.last() {
             builder.graft(*last);
         }
         return finish(builder);
     };
-    let start = run.first().copied();
-    match start {
+    match scratch.values.get(start).copied() {
         // A layer that is not a table came before the run: the run's first
         // table is the base, every key of it kept.
-        Some(first) if run.len() < layers.len() => merge_tables(&mut builder, first, &run[1..]),
+        Some(first) if start > 0 => {
+            merge_tables(&mut builder, &mut scratch, first, start + 1, count);
+        }
         // The empty table is the base.
         _ => {
             builder.at(crate::node::Mark::default()).map();
-            merge_entries(&mut builder, None, run);
+            merge_entries(&mut builder, &mut scratch, None, start, count);
             builder.at(crate::node::Mark::default()).end();
         }
     }
     finish(builder)
 }
 
-/// How many entries or layers a merge keeps on the stack: a configuration's
-/// tables are small, so a merge of them allocates nothing for its bookkeeping.
-const STACK: usize = 24;
+/// The bookkeeping of one merge, on the heap and shared by every level of
+/// its recursion. A level appends what it needs at the end of each vector
+/// (its entries, their names, groups and chains, a key's values, the
+/// layers' table flags), works on that, and truncates back before it
+/// returns, so a level keeps a few indexes on the stack whatever its tables
+/// hold (#2626: arrays of 24 entries on the stack put ~1.6 KB a level into
+/// a recursion as deep as the tables nest). A merge allocates these
+/// vectors once, as they grow, not once a table.
+#[derive(Default)]
+struct Scratch<'n> {
+    /// The layers a level merges: the values of one key, in layer order.
+    values: Vec<Node<'n>>,
+    /// Whether each of `values` is a table, for [`run_start`].
+    tables: Vec<bool>,
+    /// The entries a level merges: the base's, then the layers'.
+    entries: Vec<Entry<'n>>,
+    /// Each entry's key as bytes, `None` for one that is not a string.
+    names: Vec<Option<&'n [u8]>>,
+    /// Each entry's group ([`group_keys`]).
+    group_of: Vec<usize>,
+    /// The entry that opens each group ([`group_keys`]).
+    lead: Vec<usize>,
+    /// Each entry's next entry in its group ([`chain_groups`]).
+    next: Vec<usize>,
+    /// [`chain_groups`]' scratch.
+    last: Vec<usize>,
+}
 
-/// The tables after the last value that is not one, or `None` when the last
-/// value is not a table ([`run_start`], proved).
-fn run_of_tables<'a, 'n>(values: &'a [Node<'n>]) -> Option<&'a [Node<'n>]> {
-    let count = values.len();
-    let mut small = [false; STACK];
-    let start = if count <= STACK {
-        for (flag, value) in small.iter_mut().zip(values) {
-            *flag = is_table(*value);
-        }
-        run_start(&small[..count])?
-    } else {
-        let tables: Vec<bool> = values.iter().map(|value| is_table(*value)).collect();
-        run_start(&tables)?
-    };
-    values.get(start..)
+/// Where the run of tables after the last value that is not one starts, in
+/// `scratch.values` from `from` on: `None` when the last value is not a
+/// table ([`run_start`], proved).
+fn run_of_tables(scratch: &mut Scratch<'_>, from: usize) -> Option<usize> {
+    let Scratch { values, tables, .. } = scratch;
+    let mark = tables.len();
+    tables.extend(
+        values
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .map(|value| is_table(*value)),
+    );
+    let start = run_start(tables.get(mark..).unwrap_or_default());
+    tables.truncate(mark);
+    start.map(|start| from + start)
 }
 
 fn is_table(node: Node<'_>) -> bool {
     matches!(node.value(), Value::Map(_))
 }
 
-/// Merges the values one key holds in several layers, in order.
-fn merge_values(builder: &mut Builder, values: &[Node<'_>]) {
-    match run_of_tables(values) {
-        Some([first, rest @ ..]) if !rest.is_empty() => merge_tables(builder, *first, rest),
+/// Merges the values one key holds in several layers, in order: those of
+/// `scratch.values` from `from` on.
+fn merge_values(builder: &mut Builder, scratch: &mut Scratch<'_>, from: usize) {
+    let end = scratch.values.len();
+    match run_of_tables(scratch, from) {
+        Some(start) if start + 1 < end => {
+            if let Some(first) = scratch.values.get(start).copied() {
+                merge_tables(builder, scratch, first, start + 1, end);
+            }
+        }
         _ => {
-            if let Some(last) = values.last() {
+            if let Some(last) = scratch.values.get(from..).and_then(<[_]>::last) {
                 builder.graft(*last);
             }
         }
     }
 }
 
-/// `base`, a table, with `rest` merged onto it: at `base`'s positions.
-fn merge_tables(builder: &mut Builder, base: Node<'_>, rest: &[Node<'_>]) {
+/// `base`, a table, with the layers `scratch.values[from..to]` merged onto
+/// it: at `base`'s positions.
+fn merge_tables<'n>(
+    builder: &mut Builder,
+    scratch: &mut Scratch<'n>,
+    base: Node<'n>,
+    from: usize,
+    to: usize,
+) {
     builder.at(base.start()).map();
-    merge_entries(builder, Some(base), rest);
+    merge_entries(builder, scratch, Some(base), from, to);
     builder.at(base.end()).end();
 }
 
-/// The places a merge of one table keeps its entries, their names and their
-/// groups in: arrays on the stack for a small table, vectors for a large one.
-struct Places<'a, 'n> {
-    entries: &'a mut [Option<Entry<'n>>],
-    names: &'a mut [Option<&'n [u8]>],
-    group_of: &'a mut [usize],
-    lead: &'a mut [usize],
-}
-
 /// The entries of `base` (every one of them), then the string-keyed entries
-/// of `rest`, merged key by key: the keys in order of first appearance, a
-/// replaced key at the place of its first holder ([`group_keys`], proved).
-fn merge_entries<'n>(builder: &mut Builder, base: Option<Node<'n>>, rest: &[Node<'n>]) {
-    let base_entries = base.and_then(Node::entries);
-    let base_len = base_entries.map_or(0, Entries::len);
-    let layers = rest.iter().filter_map(|layer| layer.entries());
-    let total = base_len + layers.clone().map(Entries::len).sum::<usize>();
-    let all = base_entries.into_iter().chain(layers).flatten();
-    if total <= STACK {
-        let (mut entries, mut names) = ([None; STACK], [None; STACK]);
-        let (mut group_of, mut lead) = ([0; STACK], [0; STACK]);
-        for (slot, entry) in entries.iter_mut().zip(all) {
-            *slot = Some(entry);
-        }
-        let places = Places {
-            entries: &mut entries[..total],
-            names: &mut names[..total],
-            group_of: &mut group_of[..total],
-            lead: &mut lead[..total],
-        };
-        merge_grouped(builder, places, base_len, rest.len() + 1);
-    } else {
-        let mut entries: Vec<Option<Entry<'n>>> = all.map(Some).collect();
-        let (mut names, mut group_of, mut lead) =
-            (vec![None; total], vec![0; total], vec![0; total]);
-        let places = Places {
-            entries: &mut entries,
-            names: &mut names,
-            group_of: &mut group_of,
-            lead: &mut lead,
-        };
-        merge_grouped(builder, places, base_len, rest.len() + 1);
-    }
-}
-
-/// Groups the entries by key and merges each key's values, in the order the
-/// keys first appear.
-fn merge_grouped<'n>(
+/// of the layers `scratch.values[from..to]`, merged key by key: the keys in
+/// order of first appearance, a replaced key at the place of its first
+/// holder ([`group_keys`], proved), each key's values gathered by following
+/// its chain ([`chain_groups`], proved), in one pass over the entries.
+fn merge_entries<'n>(
     builder: &mut Builder,
-    places: Places<'_, 'n>,
-    base_len: usize,
-    layers: usize,
+    scratch: &mut Scratch<'n>,
+    base: Option<Node<'n>>,
+    from: usize,
+    to: usize,
 ) {
-    let Places {
+    let mark = scratch.entries.len();
+    if let Some(entries) = base.and_then(Node::entries) {
+        scratch.entries.extend(entries);
+    }
+    let base_len = scratch.entries.len() - mark;
+    for at in from..to {
+        let layer = scratch.values.get(at).copied();
+        if let Some(entries) = layer.and_then(Node::entries) {
+            scratch.entries.extend(entries);
+        }
+    }
+    let total = scratch.entries.len() - mark;
+    let Scratch {
         entries,
         names,
         group_of,
         lead,
-    } = places;
-    for (name, entry) in names.iter_mut().zip(entries.iter()) {
-        *name = entry.and_then(|entry| entry.key.as_str().map(str::as_bytes));
+        next,
+        last,
+        ..
+    } = &mut *scratch;
+    let mine = entries.get(mark..).unwrap_or_default();
+    names.extend(
+        mine.iter()
+            .map(|entry| entry.key.as_str().map(str::as_bytes)),
+    );
+    for column in [&mut *group_of, &mut *lead, &mut *next, &mut *last] {
+        column.resize(mark + total, SKIP);
     }
-    let groups = group_keys(names, base_len, group_of, lead);
-    // Each key's values, in layer order, collected in one vector.
-    let mut values: Vec<Node<'n>> = Vec::with_capacity(layers);
-    for (group, first) in lead.iter().take(groups).enumerate() {
-        values.clear();
-        for (entry, of) in entries.iter().zip(group_of.iter()) {
-            if let (Some(entry), true) = (entry, *of == group) {
-                values.push(entry.value);
+    let groups = group_keys(
+        names.get(mark..).unwrap_or_default(),
+        base_len,
+        group_of.get_mut(mark..).unwrap_or_default(),
+        lead.get_mut(mark..).unwrap_or_default(),
+    );
+    chain_groups(
+        group_of.get(mark..).unwrap_or_default(),
+        groups,
+        next.get_mut(mark..).unwrap_or_default(),
+        last.get_mut(mark..).unwrap_or_default(),
+    );
+    for group in 0..groups {
+        let Some(first) = scratch.lead.get(mark + group).copied() else {
+            break;
+        };
+        // The key's values, in layer order: its chain from the entry that
+        // opens it (`next` goes forward, so this ends).
+        let values_from = scratch.values.len();
+        let mut at = first;
+        while let Some(entry) = scratch.entries.get(mark + at).copied() {
+            scratch.values.push(entry.value);
+            match scratch.next.get(mark + at).copied() {
+                Some(after) if after != SKIP => at = after,
+                _ => break,
             }
         }
-        if let Some(Some(entry)) = entries.get(*first) {
+        if let Some(entry) = scratch.entries.get(mark + first).copied() {
             builder.graft(entry.key);
-            merge_values(builder, &values);
+            merge_values(builder, scratch, values_from);
         }
+        scratch.values.truncate(values_from);
+    }
+    let Scratch {
+        entries,
+        names,
+        group_of,
+        lead,
+        next,
+        last,
+        ..
+    } = scratch;
+    entries.truncate(mark);
+    names.truncate(mark);
+    for column in [group_of, lead, next, last] {
+        column.truncate(mark);
     }
 }
 
@@ -695,6 +860,44 @@ mod tests {
             doc_of(merged.node()),
             merge_all(&[doc_of(one.node()), doc_of(scalar), doc_of(two.node())])
         );
+    }
+
+    /// Layers nested as deep as a document may be merge on a thread with a
+    /// 1 MiB stack: what a level of the merge keeps on the stack is small,
+    /// whatever its tables hold. TOML's own reader stops near 80 tables; the
+    /// layers here come from the YAML loader, which stops at `MAX_DEPTH`
+    /// (a table and its value are two of it), as `merge_layers` takes any
+    /// tree.
+    #[test]
+    fn the_deepest_layers_merge_on_a_small_stack() {
+        let deepest = |leaf: &str| {
+            (1..=crate::node::MAX_DEPTH).rev().find_map(|depth| {
+                let text = "{a: ".repeat(depth) + leaf + &"}".repeat(depth);
+                Some((depth, crate::node::load(&text).ok()?.root_node()?.to_ref()))
+            })
+        };
+        let (depth, one) = deepest("{x: 1}").unwrap();
+        let (_, two) = deepest("{y: 2}").unwrap();
+        // A mapping and its value are two levels of the loader's depth.
+        assert!(depth + 2 >= crate::node::MAX_DEPTH / 2, "{depth}");
+        let merged = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn_scoped(scope, || {
+                    let merged = merge_layers([one.node(), two.node()]);
+                    let mut node = merged.node();
+                    let mut levels = 0;
+                    while let Some(inner) = node.get("a") {
+                        node = inner;
+                        levels += 1;
+                    }
+                    (levels, node.get("x").is_some(), node.get("y").is_some())
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        assert_eq!(merged, (depth, true, true));
     }
 
     /// `group_keys` on entries that repeat a name, have none, and open in the base.
