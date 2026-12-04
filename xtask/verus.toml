@@ -44,4 +44,8 @@ verified = [
   # `mask`: known secrets and whole-word identifiers masked out of text (every
   # covered byte, overlaps included; no secret left; whole words only).
   "opentide-core",
+  # `render::fit`: the job-summary cut is at most the limit, whole lines, every
+  # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
+  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  "opentide-cli",
 ]

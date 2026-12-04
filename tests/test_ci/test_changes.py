@@ -422,15 +422,16 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"stubs"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
         # A crate's manifest is also the website guard's: the site lists every
         # crate a release publishes from them.
-        ("crates/opentide-schema/Cargo.toml", {"stubs", "website"}),
+        ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
         ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
-        # Not their inputs: another crate, another xtask command.
-        ("crates/opentide-kql/src/lib.rs", set()),
+        # Not their inputs: another crate, another xtask command. The proofs
+        # run for it: the verified command line is built on it.
+        ("crates/opentide-kql/src/lib.rs", {"verify"}),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
@@ -486,10 +487,10 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("xtask/src/verify.rs", True),
         ("scripts/verus-install.sh", True),
         # A crate above a verified one: its proofs cannot change.
-        ("crates/opentide-kql/src/parse.rs", False),
+        ("crates/opentide/src/lib.rs", False),
         # A crate no verified crate depends on.
-        ("crates/opentide-schema/src/lib.rs", False),
-        ("crates/opentide-analysis/src/lib.rs", False),
+        ("crates/opentide-wasm/src/lib.rs", False),
+        ("crates/opentide-yara/src/lib.rs", True),
         # A path that marks every crate's tests reads no proof's source.
         ("crates/testdata/corpus/kql/take.kql", False),
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),
