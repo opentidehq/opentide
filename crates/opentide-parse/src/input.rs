@@ -278,26 +278,27 @@ pub trait TokenStream: Sized {
     ;
 }
 
-// rowan's text range, opaque: `emit` makes it, `lexeme_span` reads it.
+// rowan's text range, opaque: `push_lexeme` makes it, `lexeme_span` reads it.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExTextRange(TextRange);
 
-// A lexeme, opaque: the proof reads only the span `emit` gave it.
+// A lexeme, opaque: the proofs read only the span `push_lexeme` gave it.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExLexeme(Lexeme);
 
-/// The bytes lexeme `l` covers, as `emit` made it. Trusted, with `emit`
-/// (docs/internal/proofs.md).
+/// The bytes lexeme `l` covers, as `push_lexeme` made it. Trusted, with
+/// `push_lexeme` (docs/internal/proofs.md).
 pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
 
 /// Pushes a lexeme of `kind` over `start..end` of the source. Trusted:
-/// rowan's `TextRange` is outside the proof (docs/internal/proofs.md).
+/// rowan's `TextRange` is outside the proof (docs/internal/proofs.md). Every
+/// proved lexer pushes its lexemes through it.
 #[verifier::external_body]
-fn emit(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: usize)
+pub fn push_lexeme(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: usize)
     ensures
         final(out)@.len() == old(out)@.len() + 1,
         final(out)@.drop_last() == old(out)@,
@@ -431,7 +432,7 @@ pub fn lex_tokens<S: TokenStream>(source: &str, tokens: &mut S) -> (r: Vec<Lexem
         };
         let kind = tokens.kind(pos, end);
         let ghost before = out@;
-        emit(&mut out, kind, pos, end);
+        push_lexeme(&mut out, kind, pos, end);
         proof {
             lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
             spans = spans.push((pos as int, end as int));

@@ -17,10 +17,11 @@
 
 use crate::syntax::SyntaxKind as K;
 use logos::{Lexer, Logos};
-use opentide_parse::Lexeme;
+use opentide_parse::{Lexeme, push_lexeme};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::lemma_ascii_char;
-use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -1604,10 +1605,6 @@ fn expr_kind(token: Expr) -> K {
     }
 }
 
-fn size(n: usize) -> TextSize {
-    TextSize::from(u32::try_from(n).unwrap_or(u32::MAX))
-}
-
 verus! {
 
 // The driver's loop is proved with Verus too (#2639): every position it moves
@@ -1620,12 +1617,6 @@ verus! {
 // text from a position through `tail`, which is total: a position inside a
 // character reads as the empty text, where `&source[pos..]` panicked.
 
-// rowan's lexeme, opaque: the loop reads only the span `emit` gave it.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExLexeme(Lexeme);
-
 // The kinds, opaque: the loop only hands them from the scanners to `emit`.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -1637,10 +1628,6 @@ pub struct ExSyntaxKind(K);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExDriver<'s>(Driver<'s>);
-
-/// The bytes lexeme `l` covers, as `emit` made it. Trusted, with `emit`
-/// (docs/internal/proofs.md).
-pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
 
 /// A driver at the start of `source`. Trusted: the driver's state is outside
 /// the proof, which claims nothing of it (docs/internal/proofs.md).
@@ -1671,16 +1658,22 @@ fn follow(driver: &mut Driver<'_>, kind: K, pos: usize, end: usize) {
     }
 }
 
-/// Pushes a lexeme of `kind` over `start..end` of the source. Trusted: rowan's
-/// `TextRange` is outside the proof (docs/internal/proofs.md).
+/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
+/// kind a lexeme has.
 #[verifier::external_body]
+fn raw(kind: K) -> rowan::SyntaxKind {
+    kind.raw()
+}
+
+/// Pushes a lexeme of `kind` over `start..end` of the source
+/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
 fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
     ensures
         final(out)@.len() == old(out)@.len() + 1,
         final(out)@.drop_last() == old(out)@,
         lexeme_span(final(out)@.last()) == (start as int, end as int),
 {
-    out.push(Lexeme { kind: kind.raw(), range: TextRange::new(size(start), size(end)) });
+    push_lexeme(out, raw(kind), start, end);
 }
 
 /// The length of `s` in bytes.
@@ -1728,48 +1721,6 @@ fn snap(s: &str, pos: usize, len: usize) -> (end: usize)
     end
 }
 
-/// The lexemes tile the source `b`: in order, each non-empty, each starting
-/// where the last ended, the first at 0, each ending on a char boundary, and
-/// the last at `pos`.
-pub open spec fn tiles(spans: Seq<(int, int)>, b: Seq<u8>, pos: int) -> bool {
-    &&& spans.len() == 0 ==> pos == 0
-    &&& spans.len() > 0 ==> spans[0].0 == 0 && spans.last().1 == pos
-    &&& forall|k: int|
-        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
-            b,
-            spans[k].1,
-        )
-    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
-}
-
-/// `lexemes` tile the source `b` (`tiles`).
-pub open spec fn tiled(lexemes: Seq<Lexeme>, b: Seq<u8>) -> bool {
-    tiles(lexemes.map_values(|l: Lexeme| lexeme_span(l)), b, b.len() as int)
-}
-
-proof fn lemma_tiles_push(spans: Seq<(int, int)>, b: Seq<u8>, pos: int, end: int)
-    requires
-        tiles(spans, b, pos),
-        pos < end,
-        is_char_boundary(b, end),
-    ensures
-        tiles(spans.push((pos, end)), b, end),
-{
-    let t = spans.push((pos, end));
-    assert forall|k: int| 0 <= k < t.len() - 1 implies #[trigger] t[k].1 == t[k + 1].0 by {
-        if k == spans.len() - 1 {
-            assert(t[k] == spans.last());
-        }
-    }
-    assert forall|k: int| 0 <= k < t.len() implies #[trigger] t[k].0 < t[k].1 && is_char_boundary(
-        b,
-        t[k].1,
-    ) by {
-        if k < spans.len() {
-            assert(t[k] == spans[k]);
-        }
-    }
-}
 
 /// Lexes `source`: lexemes that tile it, in order, trivia included.
 pub fn lex(source: &str) -> (r: Vec<Lexeme>)
