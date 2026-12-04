@@ -24,6 +24,7 @@ Commands:
   vocab              The vocabularies: sync, generate and ingest (UC-1.6, #812); `vocab --help` lists the commands
   spec-fields        Check every model field's description against its row in the field tables of the specifications checkout
   stubs              Generate src/opentide/_native/models.pyi and sdk.pyi from the extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
+  verify             Prove the verified crates with Verus: the pin, the crates and the Verus it runs are in xtask/verus.toml (#2588)
   help               Print this message or the help of the given subcommand(s)
 
 Options:

@@ -26,6 +26,7 @@ pub mod throughput;
 pub mod toml_values;
 #[cfg(test)]
 mod verdict;
+pub mod verify;
 pub mod vocab;
 pub mod yara_modules;
 

@@ -1,7 +1,7 @@
 //! The [`Parser`] a grammar drives, its [`Marker`]s and the [`Event`]s it
 //! records.
 
-use crate::{Input, TokenSet};
+use crate::{Input, TokenKind, TokenSet};
 use rowan::{SyntaxKind, TextRange};
 use std::cell::Cell;
 
@@ -214,9 +214,16 @@ impl<'i> Parser<'i> {
     }
 
     /// Whether the current token is `kind`; a miss adds `kind` to the
-    /// expected set of the next error.
+    /// expected set of the next error. A kind no [`TokenSet`] holds (a node
+    /// kind: [`TokenKind::new`]) is compared and never expected.
     pub fn at(&mut self, kind: SyntaxKind) -> bool {
-        self.at_set(TokenSet::EMPTY.with(kind))
+        match TokenKind::new(kind) {
+            Some(token) => self.at_set(TokenSet::EMPTY.with(token)),
+            None => {
+                self.check_stall();
+                self.current() == kind
+            }
+        }
     }
 
     /// Whether the current token is in `set` (recorded as [`Parser::at`]).
@@ -613,6 +620,22 @@ mod tests {
         trivia: TokenSet::EMPTY,
         max_depth: 8,
     };
+
+    /// A kind past `TokenSet::CAPACITY` (a node kind) used to panic in `at`
+    /// and `eat`, which built a one-kind set of it (#2588): it is compared,
+    /// and never recorded as expected.
+    #[test]
+    fn at_a_kind_no_set_holds_compares_and_never_panics() {
+        let (source, lexemes) = words(1);
+        let input = Input::new(&source, lexemes, GRAMMAR);
+        let mut p = Parser::new(&input);
+        let past = SyntaxKind(TokenSet::CAPACITY);
+        assert!(!p.at(past));
+        assert!(!p.eat(SyntaxKind(u16::MAX)));
+        assert!(p.expected.is_empty());
+        assert!(p.at(WORD));
+        assert!(p.expected.contains(WORD));
+    }
 
     /// A loop that looks at the current token and never consumes it.
     fn stuck(p: &mut Parser<'_>) {

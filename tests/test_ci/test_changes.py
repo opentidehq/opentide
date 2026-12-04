@@ -28,6 +28,8 @@ ROOT = "/repo"
 # name -> (directory, [(dependency, kind)]); a dependency outside the
 # workspace (serde) has no path and never counts.
 CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
+    # The Verus proofs' ghost specs (xtask/verus.toml): no workspace dependency.
+    "opentide-spec": ("crates/opentide-spec", [("vstd", None)]),
     "opentide-parse": ("crates/opentide-parse", [("serde", None)]),
     "opentide-kql": ("crates/opentide-kql", [("opentide-parse", None)]),
     "opentide-kuery": ("crates/opentide-kuery", [("opentide-parse", None)]),
@@ -149,7 +151,8 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     # the Python E2E run (#1715); of the specialised jobs, it runs the
     # WebAssembly builds (WASI and browser) and the analysis's instruction
     # counts, which it is built into.
-    assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native"}
+    # Its own proofs run too (`verify`: xtask/verus.toml lists it).
+    assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native", "verify"}
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     built = set(outputs["packages"].replace("-p ", "").split())
@@ -431,10 +434,10 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
-        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website"}),
+        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify"}),
         (
             ".github/workflows/ci.yml",
-            {"vocab", "fields", "stubs", "wiring", "website"},
+            {"vocab", "fields", "stubs", "wiring", "website", "verify"},
         ),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
@@ -468,6 +471,50 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
 def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]) -> None:
     """`build`'s specifications and compile-fail checks read these outputs."""
     assert on(plan(path)) & set(changes.CHECKS) == checks
+
+
+@pytest.mark.parametrize(
+    ("path", "runs"),
+    [
+        # A verified crate's own file (xtask/verus.toml lists opentide-parse).
+        ("crates/opentide-parse/src/token_set.rs", True),
+        ("crates/opentide-parse/Cargo.toml", True),
+        # The shared ghost specs, a crate of their own below every other.
+        ("crates/opentide-spec/src/lib.rs", True),
+        # The pin, the command and the script that installs Verus.
+        ("xtask/verus.toml", True),
+        ("xtask/src/verify.rs", True),
+        ("xtask/src/lib.rs", True),
+        ("xtask/Cargo.toml", True),
+        ("scripts/verus-install.sh", True),
+        # A crate above a verified one: its proofs cannot change.
+        ("crates/opentide-kql/src/parse.rs", False),
+        # A crate no verified crate depends on.
+        ("crates/opentide-schema/src/lib.rs", False),
+        ("crates/opentide-analysis/src/lib.rs", False),
+        # A path that marks every crate's tests reads no proof's source.
+        ("crates/testdata/corpus/kql/take.kql", False),
+        ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", False),
+        ("docs/engine/LANGUAGE.md", False),
+        # Shared configuration (a vstd bump in Cargo.lock) runs everything.
+        ("Cargo.lock", True),
+        ("Cargo.toml", True),
+    ],
+)
+def test_the_proofs_run_when_a_verified_crate_or_the_pin_changes(path: str, runs: bool) -> None:
+    """The `verify` job (#2588): `cargo xtask verify` on the crates xtask/verus.toml
+    lists, when one of them, a workspace crate below one, or the pin changes."""
+    assert plan(path)["verify"] == str(runs).lower()
+
+
+def test_the_verified_crates_are_the_pins() -> None:
+    """changes.py reads the list from xtask/verus.toml, the file xtask reads."""
+    import tomllib
+
+    pin = Path(__file__).resolve().parents[2] / "xtask" / "verus.toml"
+    listed = tomllib.loads(pin.read_text(encoding="utf-8"))["crates"]["verified"]
+    assert list(changes.VERIFIED) == listed
+    assert "opentide-parse" in listed
 
 
 @pytest.mark.parametrize(

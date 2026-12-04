@@ -155,6 +155,7 @@ jobs:
       stubs: ${{ steps.plan.outputs.stubs }}
       wiring: ${{ steps.plan.outputs.wiring }}
       throughput: ${{ steps.plan.outputs.throughput }}
+      verify: ${{ steps.plan.outputs.verify }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1766,6 +1767,55 @@ jobs:
         working-directory: highlights/test
         run: npm ci && npm test
 
+  # The Verus proofs (#2588, .agents/skills/verus/SKILL.md): `cargo xtask
+  # verify` on the crates xtask/verus.toml lists, with the Verus release it
+  # pins, installed as Verus documents it (the release's prebuilt zip,
+  # checked against the pinned SHA-256: scripts/verus-install.sh) and kept by
+  # actions/cache under the pin. It runs when a verified crate (or a
+  # workspace crate one depends on), the pin or the command changes.
+  verify:
+    name: Proofs (Verus)
+    needs: changes
+    if: needs.changes.outputs.verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned Verus
+        id: pin
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
+          print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
+          PY
+      - name: Restore Verus
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      # Downloads the release only when the cache missed; installs the Rust
+      # release Verus runs on in any case.
+      - name: Install Verus
+        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
+      - name: Keep Verus
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      # xtask builds with the workspace's toolchain; it runs `cargo verus`
+      # with Verus's.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+      - name: cargo xtask verify
+        run: cargo xtask verify
+
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
   # version of a shipped crate, OpenSSL, and any source but crates.io. fuzz/
@@ -2085,6 +2135,7 @@ jobs:
       - node
       - wasm
       - textmate
+      - verify
       - deny
       - release
       - python-matrix

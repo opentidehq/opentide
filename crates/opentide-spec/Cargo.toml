@@ -1,0 +1,22 @@
+[package]
+name = "opentide-spec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "opentide engine component: the ghost specifications and lemmas opentide's Verus proofs share (UTF-8 and UTF-16 lengths, splices, sorted spans); a normal build erases them. Internal: depend on the opentide crate."
+readme = "../COMPONENT.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The Verus proofs (#2588, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

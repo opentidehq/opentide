@@ -5,7 +5,7 @@
 //! the ones its grammar expects as keywords (`case`, `match`, `like`, `true`, `false` are
 //! contextual, and `and`, `or`, `not` are reserved in any case).
 
-use opentide_parse::TokenSet;
+use opentide_parse::{TokenKind, TokenSet};
 
 macro_rules! kinds {
     (
@@ -79,11 +79,17 @@ impl SyntaxKind {
     }
 
     /// A set of token kinds.
+    ///
+    /// Call it in a `const` (an item or a `const { }` block): a node kind
+    /// there fails the build instead of a run.
     pub const fn set(kinds: &[Self]) -> TokenSet {
         let mut set = TokenSet::EMPTY;
         let mut i = 0;
         while i < kinds.len() {
-            set = set.with(kinds[i].raw());
+            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
+                panic!("a node kind in a token set");
+            };
+            set = set.with(kind);
             i += 1;
         }
         set

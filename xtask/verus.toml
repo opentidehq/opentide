@@ -1,0 +1,40 @@
+# The Verus that proves the workspace's verified crates (#2588,
+# .agents/skills/verus/SKILL.md). `cargo xtask verify` and CI's `verify` job
+# read this file, and nothing else names these versions: a Verus upgrade is a
+# change of this file, the `vstd` pin in the root Cargo.toml and Cargo.lock,
+# and whatever the new vstd renamed.
+
+[verus]
+# A release of github.com/verus-lang/verus, installed as its INSTALL.md
+# says: the prebuilt zip from the release's page (scripts/verus-install.sh,
+# which CI's `verify` job runs and caches keyed on this table). The release
+# is the one that published `vstd` below to crates.io: a later one may carry
+# a different vstd under the same version, which Verus then refuses.
+repository = "https://github.com/verus-lang/verus"
+release = "0.2026.11.29.f823b28"
+commit = "f823b28ad5034dfc7cd88674241558cf543682e0"
+# SHA-256 of verus-<release>-x86-linux.zip.
+sha256 = "1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16"
+# The Rust release Verus runs on (the toolchain its version.json names),
+# separate from the workspace's rust-toolchain.toml: builds and tests keep
+# that one, verification runs on this one.
+rust = "1.100.0"
+# The solver the zip bundles.
+z3 = "4.16.0"
+# The crates.io releases of Verus's library at that commit: the root
+# Cargo.toml pins vstd exactly, which pins the builtins exactly, and
+# `cargo xtask verify` (and xtask's tests) hold Cargo.lock to both.
+vstd = "0.0.0-2026-11-29-0413"
+verus_builtin = "0.0.0-2026-11-22-0344"
+
+# The crates with verified modules, one line each: `cargo xtask verify` runs
+# `cargo verus verify` on them, and each has `[package.metadata.verus]
+# verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
+[crates]
+verified = [
+  # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
+  # sorted disjoint spans) the other proofs use.
+  "opentide-spec",
+  # `token_set`: TokenSet is a set of kinds below CAPACITY.
+  "opentide-parse",
+]

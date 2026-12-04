@@ -96,6 +96,30 @@ enum Cmd {
     /// Generate src/opentide/_native/models.pyi and sdk.pyi from the
     /// extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
     Stubs(xtask::stubs::StubsArgs),
+    /// Prove the verified crates with Verus: the pin, the crates and the
+    /// Verus it runs are in xtask/verus.toml (#2588)
+    ///
+    /// Checks first that the pin, the root Cargo.toml and the crates'
+    /// `[package.metadata.verus]` agree, then runs `cargo verus verify` on
+    /// each crate, in the target directory's `verus/` (Verus compiles with
+    /// its own Rust release). `cargo-verus` and `verus` must be on PATH:
+    /// `export PATH="$(scripts/verus-install.sh):$PATH"`.
+    ///
+    /// Exit status: 0 every proof holds, 1 a proof failed or the pin
+    /// disagrees, 2 usage error or Verus could not run.
+    Verify(VerifyArgs),
+}
+
+#[derive(Args)]
+struct VerifyArgs {
+    /// Verify this crate only (repeatable); by default every crate
+    /// xtask/verus.toml lists
+    #[arg(short = 'p', long = "package", value_name = "CRATE")]
+    packages: Vec<String>,
+    /// Only check that the pin, the root Cargo.toml and the crates agree;
+    /// runs no Verus
+    #[arg(long)]
+    check: bool,
 }
 
 #[derive(Args)]
@@ -149,6 +173,7 @@ fn main() -> ExitCode {
         Cmd::Vocab { command } => xtask::vocab::main(&command),
         Cmd::SpecFields(args) => xtask::spec_fields::main(&args),
         Cmd::Stubs(args) => xtask::stubs::main(&args),
+        Cmd::Verify(args) => verdict("verify", verify(&args)),
     }
 }
 
@@ -173,6 +198,73 @@ fn status(name: &str, result: Result<u8>) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `cargo xtask verify`: whether every proof holds.
+fn verify(args: &VerifyArgs) -> Result<bool> {
+    use xtask::verify::{Pin, check, opted_in, select};
+    let metadata = cargo_metadata()?;
+    let root: PathBuf = serde_json::from_str::<serde_json::Value>(&metadata)
+        .context("parse the cargo metadata")?
+        .get("workspace_root")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .context("cargo metadata names no workspace_root")?;
+    let pin = Pin::read(&root)?;
+    let manifest = read(&root.join("Cargo.toml"))?;
+    let lock = read(&root.join("Cargo.lock"))?;
+    let problems = check(&pin, &manifest, &lock, &opted_in(&metadata)?)?;
+    for problem in &problems {
+        println!("verify: {problem}");
+    }
+    if !problems.is_empty() {
+        return Ok(false);
+    }
+    let crates = select(&pin, &args.packages)?;
+    if args.check {
+        println!(
+            "verify: xtask/verus.toml agrees with the workspace (Verus {}, {} crates)",
+            pin.verus.release,
+            pin.crates.verified.len()
+        );
+        return Ok(true);
+    }
+    // Verus's driver compiles every crate with its own Rust release: its
+    // artefacts live apart from the normal build's.
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), PathBuf::from)
+        .join("verus");
+    let mut passed = true;
+    for name in crates {
+        let started = std::time::Instant::now();
+        // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo,
+        // which `cargo xtask` runs under): `cargo verus` must run on the Rust
+        // release Verus runs on, never the workspace's rust-toolchain.toml.
+        let status = Command::new("cargo")
+            .current_dir(&root)
+            .env("RUSTUP_TOOLCHAIN", &pin.verus.rust)
+            .env_remove("CARGO")
+            .env_remove("RUSTC")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .args(["verus", "verify", "--locked", "-p", name, "--target-dir"])
+            .arg(&target)
+            .status()
+            .with_context(|| {
+                format!(
+                    "run cargo verus (is Verus {} on PATH? scripts/verus-install.sh)",
+                    pin.verus.release
+                )
+            })?;
+        let seconds = started.elapsed().as_secs_f64();
+        if status.success() {
+            println!("verify: {name} proved in {seconds:.1} s");
+        } else {
+            println!("verify: {name} FAILED in {seconds:.1} s ({status})");
+            passed = false;
+        }
+    }
+    Ok(passed)
 }
 
 /// Runs the check and prints its report: whether the workspace passed.
