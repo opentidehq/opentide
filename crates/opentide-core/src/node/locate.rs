@@ -19,10 +19,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
 
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd::utf8::encode_utf8;
-
 use super::{Document, Mark};
 use crate::tree::{Entries, Node, Value};
 
