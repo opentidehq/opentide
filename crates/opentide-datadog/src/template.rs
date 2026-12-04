@@ -1215,9 +1215,6 @@ mod tests {
         text.len()
     }
 
-    /// The proved kernel reads every message as the code before it did: the same tokens for
-    /// generated texts of braces, backslashes, quotes, sigils, digits, white space (Unicode's
-    /// too) and multi-byte characters.
     /// Tags on one line share a search for its end: the lexer found the line
     /// end again for every tag, which made a long line of tags quadratic.
     /// The tokens are those of the old lexer, with line breaks between runs
@@ -1241,6 +1238,9 @@ mod tests {
         assert_eq!(tokens(&line), tokens_as_before(&line));
     }
 
+    /// The proved kernel reads every message as the code before it did: the same tokens for
+    /// generated texts of braces, backslashes, quotes, sigils, digits, white space (Unicode's
+    /// too) and multi-byte characters.
     #[test]
     fn the_kernel_lexes_as_before() {
         let alphabet = [
