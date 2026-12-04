@@ -995,6 +995,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1032,6 +1033,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1058,6 +1061,7 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1066,6 +1070,8 @@ mod tests {
                 ("opentide-core", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (

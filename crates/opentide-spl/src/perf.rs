@@ -17,8 +17,8 @@
 
 use super::Catalog;
 use super::scan::{
-    Order, base_search, closing_bracket, command_word, count_nested_scan, cut, end_of_macro,
-    end_quoted, read_word, skip_comment, skip_hidden, skip_ws_and_comments, walk_pipelines,
+    HiddenRule, Order, base_search, closing_bracket, command_word, count_nested_scan, cut,
+    end_of_macro, end_quoted, read_word, skip_comment, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use std::collections::HashSet;
@@ -65,7 +65,7 @@ fn walk_pipeline(
     walk_pipelines(
         source,
         (start, end),
-        skip_hidden,
+        HiddenRule::Scan,
         Order::StageFirst,
         |segments| base_search(source, segments, catalog),
         |base, index, (seg_start, seg_end)| {
