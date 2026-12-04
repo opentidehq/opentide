@@ -1583,9 +1583,9 @@ mod tests {
         assert_eq!(before.len(), text.len() + 1);
         assert_eq!(at.len(), text.len() + 1);
         for i in 0..=text.len() {
-            if text.is_char_boundary(i) {
-                let starts = text[i..].chars().next().is_some_and(rule);
-                let ends = text[..i].chars().next_back().is_some_and(rule);
+            if let (Some(after), Some(upto)) = (text.get(i..), text.get(..i)) {
+                let starts = after.chars().next().is_some_and(rule);
+                let ends = upto.chars().next_back().is_some_and(rule);
                 assert_eq!(at[i], starts, "at {i}");
                 assert_eq!(before[i], ends, "before {i}");
             } else {
