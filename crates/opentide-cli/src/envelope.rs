@@ -3,24 +3,37 @@
 //! Key order is fixed, as part of the `--json` contract: the command's own
 //! keys, then `ok`, `status`, `message`, `warnings` when there are any, then
 //! `schema_version`, `command`, `duration_ms`, `exit_code`, `summary`,
-//! `next_actions` and `failure`. A non-zero exit always carries `error`: where the command put it,
-//! else after `message`.
+//! `next_actions` and `failure`. A non-zero exit always carries an `error`
+//! string: where the command put it, else after `message`; `failure` is
+//! `null` exactly when the exit code is 0, and a failed run never exits 0.
+//! Proved with Verus (`envelope`, #2633): `docs/internal/proofs.md`.
 
 use crate::commands::result::{ExitCode, Status, effective_exit};
 use crate::json::{Json, Object};
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::lemma_index_of;
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::{index_of, keys_of, unique_keys};
 use vstd::prelude::*;
 
 verus! {
 
-// The envelope's shape, proved with Verus (#2633,
-// `.agents/skills/verus/SKILL.md`): which fields follow the command's own
-// keys, and in what order, is `trailer`'s result, and `Outcome::document`
-// writes them in that order and no other; a non-zero exit always has an
-// `error` (the command's own, else `needs_error`'s) and a `failure`
-// (`result::has_failure`). A normal build erases the specs and proofs.
+// The envelope, proved with Verus (#2633, `.agents/skills/verus/SKILL.md`),
+// over opentide-core's model of an object (its members in order, each key
+// once: `json::insert_member`, `index_of`). `envelope`, which
+// `Outcome::document` runs on every outcome, whoever built it: the members are
+// the command's own keys without the envelope's (`without`), in their order,
+// then the envelope's fields in `trailer`'s order; `ok` is the status not
+// failed; a failed run never exits 0 (`effective_exit`); `failure` is `null`
+// exactly when the exit is 0; a non-zero exit has an `error` that is a string
+// (the command's own, else the envelope's after `message`). A normal build
+// erases the specs and proofs.
+
+/// Bumped only when an existing key changes meaning, which the contract forbids.
+pub const SCHEMA_VERSION: i64 = 1;
 
 /// Whether the document needs an `error` the command did not write: the run
-/// exits non-zero and its own keys have none.
+/// exits non-zero and its own keys have no `error` string.
 pub fn needs_error(exit: ExitCode, has_error: bool) -> (r: bool)
     ensures
         r == (exit != ExitCode::Success && !has_error),
@@ -57,9 +70,29 @@ pub enum Field {
     Failure,
 }
 
+/// The key each field has in the document.
+pub open spec fn key_of(field: Field) -> Seq<char> {
+    match field {
+        Field::Ok => "ok"@,
+        Field::Status => "status"@,
+        Field::Message => "message"@,
+        Field::Error => "error"@,
+        Field::SchemaVersion => "schema_version"@,
+        Field::Command => "command"@,
+        Field::DurationMs => "duration_ms"@,
+        Field::ExitCodeField => "exit_code"@,
+        Field::Summary => "summary"@,
+        Field::NextActions => "next_actions"@,
+        Field::Failure => "failure"@,
+    }
+}
+
 impl Field {
     /// The field's key in the document.
-    pub fn key(self) -> &'static str {
+    pub fn key(self) -> (r: &'static str)
+        ensures
+            r@ == key_of(self),
+    {
         match self {
             Field::Ok => "ok",
             Field::Status => "status",
@@ -76,57 +109,449 @@ impl Field {
     }
 }
 
-/// The fields after the command's own keys, in order: `ok`, `status`,
-/// `message`, `error` when `error`, then `schema_version`, `command`,
-/// `duration_ms`, `exit_code`, `summary`, `next_actions`, `failure`.
-pub fn trailer(error: bool) -> (v: Vec<Field>)
-    ensures
-        v@ == seq![Field::Ok, Field::Status, Field::Message].add(
-            if error { seq![Field::Error] } else { Seq::empty() },
-        ).add(
-            seq![
-                Field::SchemaVersion,
-                Field::Command,
-                Field::DurationMs,
-                Field::ExitCodeField,
-                Field::Summary,
-                Field::NextActions,
-                Field::Failure,
-            ],
-        ),
-{
-    let mut v = Vec::new();
-    v.push(Field::Ok);
-    v.push(Field::Status);
-    v.push(Field::Message);
-    if error {
-        v.push(Field::Error);
-    }
-    v.push(Field::SchemaVersion);
-    v.push(Field::Command);
-    v.push(Field::DurationMs);
-    v.push(Field::ExitCodeField);
-    v.push(Field::Summary);
-    v.push(Field::NextActions);
-    v.push(Field::Failure);
-    proof {
-        assert(v@ =~= seq![Field::Ok, Field::Status, Field::Message].add(
-            if error { seq![Field::Error] } else { Seq::empty() },
-        ).add(
-            seq![
-                Field::SchemaVersion,
-                Field::Command,
-                Field::DurationMs,
-                Field::ExitCodeField,
-                Field::Summary,
-                Field::NextActions,
-                Field::Failure,
-            ],
-        ));
-    }
-    v
+/// The fields after the command's own keys, in the documented order: `ok`,
+/// `status`, `message`, `error` when `error`, then `schema_version`,
+/// `command`, `duration_ms`, `exit_code`, `summary`, `next_actions`,
+/// `failure`.
+pub open spec fn trailer(error: bool) -> Seq<Field> {
+    seq![Field::Ok, Field::Status, Field::Message].add(
+        if error { seq![Field::Error] } else { Seq::empty() },
+    ).add(
+        seq![
+            Field::SchemaVersion,
+            Field::Command,
+            Field::DurationMs,
+            Field::ExitCodeField,
+            Field::Summary,
+            Field::NextActions,
+            Field::Failure,
+        ],
+    )
 }
 
+/// The keys of [`trailer`], in its order.
+pub open spec fn trailer_keys(error: bool) -> Seq<Seq<char>> {
+    trailer(error).map_values(|field: Field| key_of(field))
+}
+
+/// `members` without those whose key is one of `keys`, in their order.
+pub open spec fn without(members: Seq<(String, Json)>, keys: Seq<Seq<char>>) -> Seq<
+    (String, Json),
+>
+    decreases members.len(),
+{
+    if members.len() == 0 {
+        members
+    } else {
+        let rest = without(members.drop_last(), keys);
+        if keys.contains(members.last().0@) {
+            rest
+        } else {
+            rest.push(members.last())
+        }
+    }
+}
+
+/// Whether the member under `error` is a string.
+pub open spec fn has_error_string(members: Seq<(String, Json)>) -> bool {
+    index_of(members, "error"@) matches Some(i) && members[i].1 is Str
+}
+
+/// Two fields have two keys.
+proof fn lemma_keys_distinct(a: Field, b: Field)
+    ensures
+        a != b ==> key_of(a) != key_of(b),
+{
+    reveal_strlit("ok");
+    reveal_strlit("status");
+    reveal_strlit("message");
+    reveal_strlit("error");
+    reveal_strlit("schema_version");
+    reveal_strlit("command");
+    reveal_strlit("duration_ms");
+    reveal_strlit("exit_code");
+    reveal_strlit("summary");
+    reveal_strlit("next_actions");
+    reveal_strlit("failure");
+    if a != b {
+        assert(key_of(a).len() != key_of(b).len() || key_of(a)[0] != key_of(b)[0] || key_of(a)[1]
+            != key_of(b)[1] || key_of(a)[2] != key_of(b)[2]);
+    }
+}
+
+/// [`trailer_keys`] holds each key once, and `error` only with an `error`.
+proof fn lemma_trailer_keys(error: bool)
+    ensures
+        trailer_keys(error).no_duplicates(),
+        trailer_keys(error).contains("error"@) == error,
+{
+    let t = trailer(error);
+    let k = trailer_keys(error);
+    assert forall|i: int, j: int| 0 <= i < j < k.len() implies k[i] != k[j] by {
+        lemma_keys_distinct(t[i], t[j]);
+    }
+    if k.contains("error"@) {
+        let i = choose|i: int| 0 <= i < k.len() && k[i] == "error"@;
+        lemma_keys_distinct(t[i], Field::Error);
+    }
+    if error {
+        assert(k[3] == "error"@);
+    }
+}
+
+/// `x` is in `keys.push(k)` exactly when it is in `keys` or is `k`.
+proof fn lemma_push_contains(keys: Seq<Seq<char>>, k: Seq<char>, x: Seq<char>)
+    ensures
+        keys.push(k).contains(x) == (keys.contains(x) || x == k),
+{
+    if keys.contains(x) {
+        let i = choose|i: int| 0 <= i < keys.len() && keys[i] == x;
+        assert(keys.push(k)[i] == x);
+    }
+    if x == k {
+        assert(keys.push(k)[keys.len() as int] == x);
+    }
+    if keys.push(k).contains(x) {
+        let i = choose|i: int| 0 <= i < keys.push(k).len() && keys.push(k)[i] == x;
+        if i < keys.len() {
+            assert(keys[i] == x);
+        }
+    }
+}
+
+/// No key: every member stays.
+proof fn lemma_without_none(members: Seq<(String, Json)>)
+    ensures
+        without(members, Seq::empty()) == members,
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        lemma_without_none(members.drop_last());
+        assert(members.drop_last().push(members.last()) =~= members);
+    }
+}
+
+/// What stays has no key of `keys`.
+proof fn lemma_without_keys(members: Seq<(String, Json)>, keys: Seq<Seq<char>>)
+    ensures
+        forall|i: int|
+            0 <= i < without(members, keys).len() ==> !keys.contains(
+                #[trigger] without(members, keys)[i].0@,
+            ),
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let rest = members.drop_last();
+        lemma_without_keys(rest, keys);
+        let w = without(rest, keys);
+        let r = without(members, keys);
+        assert forall|i: int| 0 <= i < r.len() implies !keys.contains(#[trigger] r[i].0@) by {
+            if i < w.len() {
+                assert(r[i] == w[i]);
+            }
+        }
+    }
+}
+
+/// A member whose key is not one of `keys` stays, and is found by its key.
+proof fn lemma_without_keeps(members: Seq<(String, Json)>, keys: Seq<Seq<char>>, k: Seq<char>)
+    requires
+        !keys.contains(k),
+    ensures
+        index_of(members, k) matches Some(i) ==> index_of(without(members, keys), k) matches Some(
+            j,
+        ) && 0 <= j < without(members, keys).len() && without(members, keys)[j] == members[i],
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let rest = members.drop_last();
+        let last = members.last();
+        lemma_without_keeps(rest, keys, k);
+        lemma_index_of(members, k);
+        lemma_index_of(rest, k);
+        let w = without(rest, keys);
+        if last.0@ != k {
+            if let Some(i) = index_of(rest, k) {
+                assert(members[i] == rest[i]);
+            }
+        }
+        if last.0@ == k {
+            assert(without(members, keys) == w.push(last));
+            assert(w.push(last).drop_last() =~= w);
+            assert(index_of(w.push(last), k) == Some(w.len() as int));
+        } else if keys.contains(last.0@) {
+            assert(without(members, keys) == w);
+        } else {
+            assert(without(members, keys) == w.push(last));
+            assert(w.push(last).drop_last() =~= w);
+            assert(index_of(w.push(last), k) == index_of(w, k));
+        }
+    }
+}
+
+/// Removing the member with key `k` from members with unique keys leaves
+/// them without `k`.
+proof fn lemma_remove_is_without(members: Seq<(String, Json)>, k: Seq<char>)
+    requires
+        unique_keys(members),
+    ensures
+        match index_of(members, k) {
+            Some(i) => members.remove(i) == without(members, seq![k]),
+            None => members == without(members, seq![k]),
+        },
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let rest = members.drop_last();
+        let last = members.last();
+        assert(unique_keys(rest)) by {
+            assert forall|i: int, j: int| 0 <= i < j < rest.len() implies #[trigger] rest[i].0@
+                != #[trigger] rest[j].0@ by {
+                assert(rest[i] == members[i] && rest[j] == members[j]);
+            }
+        }
+        lemma_remove_is_without(rest, k);
+        lemma_push_contains(Seq::empty(), k, last.0@);
+        assert(seq![k] =~= Seq::<Seq<char>>::empty().push(k));
+        if last.0@ == k {
+            lemma_index_of(rest, k);
+            if keys_of(rest).contains(k) {
+                let j = choose|j: int| 0 <= j < keys_of(rest).len() && keys_of(rest)[j] == k;
+                assert(members[j].0@ == members[members.len() - 1].0@);
+            }
+            assert(members.remove(members.len() - 1) =~= rest);
+        } else {
+            match index_of(rest, k) {
+                Some(i) => {
+                    lemma_index_of(rest, k);
+                    assert(members.remove(i) =~= rest.remove(i).push(last));
+                },
+                None => {
+                    assert(rest.push(last) =~= members);
+                },
+            }
+        }
+    }
+}
+
+/// Leaving out `keys`, then `k`, leaves out `keys.push(k)`.
+proof fn lemma_without_twice(members: Seq<(String, Json)>, keys: Seq<Seq<char>>, k: Seq<char>)
+    ensures
+        without(without(members, keys), seq![k]) == without(members, keys.push(k)),
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let rest = members.drop_last();
+        let last = members.last();
+        lemma_without_twice(rest, keys, k);
+        lemma_push_contains(keys, k, last.0@);
+        lemma_push_contains(Seq::empty(), k, last.0@);
+        assert(seq![k] =~= Seq::<Seq<char>>::empty().push(k));
+        let w = without(rest, keys);
+        assert(w.push(last).drop_last() =~= w);
+    }
+}
+
+/// `members` without the keys of `fields`, in their order, then `fields`.
+#[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
+fn place(members: &mut Object, fields: Vec<(String, Json)>)
+    requires
+        keys_of(fields@).no_duplicates(),
+    ensures
+        final(members)@ == without(old(members)@, keys_of(fields@)) + fields@,
+        fields@.len() > 0 ==> unique_keys(final(members)@),
+{
+    let ghost start = members@;
+    let ghost all = fields@;
+    let ghost keys = keys_of(all);
+    proof {
+        lemma_without_none(start);
+        assert(keys.take(0) =~= Seq::<Seq<char>>::empty());
+    }
+    let mut i: usize = 0;
+    while i < fields.len()
+        invariant
+            fields@ == all,
+            keys == keys_of(all),
+            0 <= i <= fields.len(),
+            members@ == without(start, keys.take(i as int)),
+        decreases fields.len() - i,
+    {
+        let ghost before = members@;
+        members.take(fields[i].0.as_str());
+        proof {
+            lemma_remove_is_without(before, keys[i as int]);
+            lemma_without_twice(start, keys.take(i as int), keys[i as int]);
+            assert(keys.take(i as int).push(keys[i as int]) =~= keys.take(i + 1));
+        }
+        i += 1;
+    }
+    proof {
+        assert(keys.take(fields.len() as int) =~= keys);
+        lemma_without_keys(start, keys);
+    }
+    let ghost kept = members@;
+    let mut fields = fields;
+    let ghost mut j: int = 0;
+    while fields.len() > 0
+        invariant
+            keys == keys_of(all),
+            keys.no_duplicates(),
+            kept == without(start, keys),
+            forall|m: int| 0 <= m < kept.len() ==> !keys.contains(#[trigger] kept[m].0@),
+            0 <= j <= all.len(),
+            fields@ == all.skip(j),
+            members@ == kept + all.take(j),
+            j > 0 ==> unique_keys(members@),
+        decreases fields.len(),
+    {
+        let (key, value) = fields.remove(0);
+        proof {
+            assert(all[j] == (key, value));
+            assert(keys[j] == key@);
+            assert(!keys_of(members@).contains(key@)) by {
+                if keys_of(members@).contains(key@) {
+                    let m = choose|m: int|
+                        0 <= m < keys_of(members@).len() && keys_of(members@)[m] == key@;
+                    if m < kept.len() {
+                        assert(members@[m] == kept[m]);
+                        assert(keys.contains(key@));
+                    } else {
+                        assert(members@[m] == all[m - kept.len()]);
+                        assert(keys[m - kept.len()] == keys[j]);
+                    }
+                }
+            }
+            lemma_index_of(members@, key@);
+        }
+        members.put(key, value);
+        proof {
+            assert(members@ =~= kept + all.take(j + 1));
+            j = j + 1;
+            assert(fields@ =~= all.skip(j));
+        };
+    }
+    proof {
+        assert(all.take(j) =~= all);
+    };
+}
+
+/// The members the envelope leaves have an `error` string: the command's own,
+/// or the one `written` puts after `message`.
+proof fn lemma_error_string(before: Seq<(String, Json)>, written: Seq<(String, Json)>, error: bool)
+    requires
+        keys_of(written) == trailer_keys(error),
+        unique_keys(without(before, trailer_keys(error)) + written),
+        error ==> written[3].1 is Str,
+        !error ==> has_error_string(before),
+    ensures
+        has_error_string(without(before, trailer_keys(error)) + written),
+{
+    let keys = trailer_keys(error);
+    let kept = without(before, keys);
+    let all = kept + written;
+    lemma_trailer_keys(error);
+    lemma_index_of(all, "error"@);
+    let at = if error {
+        assert(keys[3] == key_of(Field::Error));
+        assert(written[3].0@ == keys_of(written)[3]);
+        kept.len() + 3int
+    } else {
+        lemma_index_of(before, "error"@);
+        lemma_without_keeps(before, keys, "error"@);
+        let j = index_of(kept, "error"@)->Some_0;
+        lemma_index_of(kept, "error"@);
+        j
+    };
+    assert(all[at].0@ == "error"@ && all[at].1 is Str);
+    assert(keys_of(all)[at] == "error"@);
+}
+
+/// The values the envelope writes beyond `ok`, `schema_version` and
+/// `exit_code`.
+pub struct Parts {
+    /// `status`.
+    pub status: Json,
+    /// `message`.
+    pub message: String,
+    /// `error`, when the envelope writes one.
+    pub error: String,
+    /// `command`.
+    pub command: Json,
+    /// `duration_ms`.
+    pub duration_ms: i64,
+    /// `summary`.
+    pub summary: Object,
+    /// `next_actions`.
+    pub next_actions: Json,
+    /// `failure`'s members, when the run exits non-zero.
+    pub failure: Object,
+}
+
+/// The envelope after the command's own `members`, for a run whose status
+/// failed or not, that asked to exit `exit`. Returns the exit the process
+/// exits with.
+#[expect(clippy::cast_lossless, reason = "Verus reasons about `as`, not `From`")]
+pub fn envelope(members: &mut Object, failed: bool, exit: ExitCode, parts: Parts) -> (r: ExitCode)
+    ensures
+        failed ==> r.number() != 0,
+        !failed ==> r == exit,
+        failed && exit != ExitCode::Success ==> r == exit,
+        ({
+            let error = r != ExitCode::Success && !has_error_string(old(members)@);
+            let kept = without(old(members)@, trailer_keys(error));
+            let n = kept.len();
+            let k = trailer_keys(error).len();
+            &&& final(members)@.len() == n + k
+            &&& final(members)@.take(n as int) == kept
+            &&& keys_of(final(members)@.skip(n as int)) == trailer_keys(error)
+            &&& unique_keys(final(members)@)
+            &&& final(members)@[n as int].1 == Json::Bool(!failed)
+            &&& final(members)@[n + k - 4].1 == Json::Int(r.number() as i64)
+            &&& (final(members)@[n + k - 1].1 is Null <==> r == ExitCode::Success)
+            &&& r != ExitCode::Success ==> has_error_string(final(members)@)
+        }),
+{
+    let r = effective_exit(failed, exit);
+    let has_error = matches!(members.member("error"), Some(Json::Str(_)));
+    let error = needs_error(r, has_error);
+    let mut fields: Vec<(String, Json)> = Vec::new();
+    fields.push((Field::Ok.key().to_owned(), Json::Bool(!failed)));
+    fields.push((Field::Status.key().to_owned(), parts.status));
+    fields.push((Field::Message.key().to_owned(), Json::Str(parts.message)));
+    if error {
+        fields.push((Field::Error.key().to_owned(), Json::Str(parts.error)));
+    }
+    fields.push((Field::SchemaVersion.key().to_owned(), Json::Int(SCHEMA_VERSION)));
+    fields.push((Field::Command.key().to_owned(), parts.command));
+    fields.push((Field::DurationMs.key().to_owned(), Json::Int(parts.duration_ms)));
+    fields.push((Field::ExitCodeField.key().to_owned(), Json::Int(r.code() as i64)));
+    fields.push((Field::Summary.key().to_owned(), Json::Object(parts.summary)));
+    fields.push((Field::NextActions.key().to_owned(), parts.next_actions));
+    let failure = if r.is_success() {
+        Json::Null
+    } else {
+        Json::Object(parts.failure)
+    };
+    fields.push((Field::Failure.key().to_owned(), failure));
+    let ghost before = members@;
+    let ghost written = fields@;
+    proof {
+        assert(keys_of(written) =~= trailer_keys(error));
+        lemma_trailer_keys(error);
+    }
+    place(members, fields);
+    proof {
+        let kept = without(before, trailer_keys(error));
+        let n = kept.len();
+        assert(members@.take(n as int) =~= kept);
+        assert(members@.skip(n as int) =~= written);
+        if r != ExitCode::Success {
+            lemma_error_string(before, written, error);
+        }
+    }
+    r
+}
 
 } // verus!
 
@@ -158,9 +583,6 @@ pub fn put_warnings(members: &mut Object, warnings: &[String]) {
         .map_or(members.len(), |at| at + 1);
     members.shift_insert(at, "warnings".into(), Json::Array(all));
 }
-
-/// Bumped only when an existing key changes meaning, which the contract forbids.
-pub const SCHEMA_VERSION: i64 = 1;
 
 /// Exit code of every usage error.
 pub const USAGE_EXIT_CODE: i32 = 2;
@@ -216,13 +638,21 @@ impl Failure {
 
     /// The `failure` object.
     pub fn to_json(&self) -> Json {
-        Json::object([
-            ("code", Json::str(&self.code)),
-            ("message", Json::str(&self.message)),
-            ("argument", Json::opt_str(self.argument.clone())),
-            ("suggestion", Json::opt_str(self.suggestion.clone())),
-            ("crash_log", Json::opt_str(self.crash_log.clone())),
-        ])
+        Json::Object(self.to_object())
+    }
+
+    /// The `failure` object's members.
+    pub fn to_object(&self) -> Object {
+        Object::from(
+            [
+                ("code", Json::str(&self.code)),
+                ("message", Json::str(&self.message)),
+                ("argument", Json::opt_str(self.argument.clone())),
+                ("suggestion", Json::opt_str(self.suggestion.clone())),
+                ("crash_log", Json::opt_str(self.crash_log.clone())),
+            ]
+            .map(|(key, value)| (key.to_owned(), value)),
+        )
     }
 }
 
@@ -308,66 +738,42 @@ impl Outcome {
         effective_exit(self.status.is_failed(), self.exit_code)
     }
 
-    /// The `failure` the document writes: the outcome's own when it exits
-    /// non-zero (one with its status's default code and the message when it
-    /// has none), and none when it exits 0.
-    fn written_failure(&self) -> Option<Failure> {
-        if self.exit().is_success() {
-            return None;
-        }
-        Some(self.failure.clone().unwrap_or_else(|| {
-            Failure::new(self.status.default_failure_code(), self.message.clone())
-        }))
-    }
-
     /// The document, with `duration_ms` as given: the command's own keys,
-    /// then the fields of [`trailer`], in its order.
+    /// then the envelope's fields (`envelope`, proved: their documented
+    /// order after the command's keys, `ok` the status not failed, a failed
+    /// run never exiting 0, `failure` written exactly when the exit is not 0,
+    /// and an `error` string on every non-zero exit).
     pub fn document(&self, duration_ms: i64) -> Json {
         let mut members: Object = self.data.clone();
-        // `error`, unless the command put it among its own keys, goes after
-        // those keys and the message.
-        let exit = self.exit();
-        let failure = self.written_failure();
-        let error = needs_error(exit, matches!(members.get("error"), Some(Json::Str(_))));
-        let fields = trailer(error);
-        // The envelope's own keys go after the command's, wherever the
-        // command put them.
-        for field in &fields {
-            members.shift_remove(field.key());
-        }
-        for field in fields {
-            let value = match field {
-                Field::Ok => Json::Bool(self.ok()),
-                Field::Status => Json::str(self.status.as_str()),
-                Field::Message => Json::str(&self.message),
-                Field::Error => Json::Str(if self.message.is_empty() {
-                    failure
-                        .as_ref()
-                        .map(|f| f.message.clone())
-                        .unwrap_or_default()
-                } else {
-                    self.message.clone()
-                }),
-                Field::SchemaVersion => Json::Int(SCHEMA_VERSION),
-                Field::Command => Json::str(&self.command),
-                Field::DurationMs => Json::Int(duration_ms),
-                Field::ExitCodeField => Json::Int(i64::from(exit.code())),
-                Field::Summary => Json::Object(self.summary.clone()),
-                Field::NextActions => Json::Array(
-                    self.next_actions
-                        .iter()
-                        .map(|action| {
-                            Json::object([
-                                ("command", Json::Str(json_command(&action.command))),
-                                ("reason", Json::str(&action.reason)),
-                            ])
-                        })
-                        .collect(),
-                ),
-                Field::Failure => failure.as_ref().map_or(Json::Null, Failure::to_json),
-            };
-            members.insert(field.key().to_owned(), value);
-        }
+        let failure = self.failure.clone().unwrap_or_else(|| {
+            Failure::new(self.status.default_failure_code(), self.message.clone())
+        });
+        let error = if self.message.is_empty() {
+            failure.message.clone()
+        } else {
+            self.message.clone()
+        };
+        let parts = Parts {
+            status: Json::str(self.status.as_str()),
+            message: self.message.clone(),
+            error,
+            command: Json::str(&self.command),
+            duration_ms,
+            summary: self.summary.clone(),
+            next_actions: Json::Array(
+                self.next_actions
+                    .iter()
+                    .map(|action| {
+                        Json::object([
+                            ("command", Json::Str(json_command(&action.command))),
+                            ("reason", Json::str(&action.reason)),
+                        ])
+                    })
+                    .collect(),
+            ),
+            failure: failure.to_object(),
+        };
+        envelope(&mut members, self.status.is_failed(), self.exit_code, parts);
         Json::Object(members)
     }
 }
