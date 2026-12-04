@@ -3171,6 +3171,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+ "vstd",
 ]
 
 [[package]]
@@ -3192,6 +3193,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "vstd",
  "wiremock",
 ]
 
@@ -3293,6 +3295,7 @@ dependencies = [
  "opentide-core",
  "opentide-kql",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -3417,6 +3420,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "thiserror 2.0.21",
+ "vstd",
  "zstd",
 ]
 
@@ -3429,6 +3433,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "vstd",
 ]
 
 [[package]]
@@ -3480,6 +3485,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "regex-syntax",
  "rowan",
@@ -3554,8 +3560,10 @@ dependencies = [
  "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex",
  "rowan",
+ "vstd",
 ]
 
 [[package]]
@@ -3600,6 +3608,7 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -3729,6 +3738,7 @@ dependencies = [
  "notify",
  "opentide-core",
  "opentide-schema",
+ "opentide-spec",
  "proptest",
  "rayon",
  "regex",
@@ -3738,6 +3748,7 @@ dependencies = [
  "similar 2.7.0",
  "tempfile",
  "thiserror 2.0.21",
+ "vstd",
 ]
 
 [[package]]
@@ -3768,10 +3779,12 @@ dependencies = [
  "opentide-dataset",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "regex-syntax",
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]

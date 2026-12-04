@@ -1223,3 +1223,46 @@ async fn a_refused_key_fails_the_tenant_through_the_generic_interface() {
     assert_eq!(error.scope, DeployScope::Tenant);
     assert_eq!(error.failure.code, exabeam::UNAUTHORIZED);
 }
+
+/// #2662: a rule id is one segment of the path it is asked for by: `a/b?c#d`
+/// asked for `/rules/a/b`, with a query, another endpoint of the tenant.
+#[tokio::test]
+async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&stand.server)
+        .await;
+    stand.session().delete_rule("a/b?c#d").await.unwrap();
+    let received = stand.server.received_requests().await.unwrap();
+    let deleted: Vec<&Request> = received
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE")
+        .collect();
+    assert_eq!(deleted.len(), 1, "{received:?}");
+    assert_eq!(deleted[0].url.path(), format!("{RULES}/a%2Fb%3Fc%23d"));
+    assert_eq!(deleted[0].url.query(), None);
+}
+
+/// #2662: an empty rule id is no segment: `DELETE /rules/` would ask for
+/// the collection. The request is refused and never sent.
+#[tokio::test]
+async fn an_empty_rule_id_is_refused_and_not_sent() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&stand.server)
+        .await;
+    for id in ["", ".", ".."] {
+        assert!(stand.session().delete_rule(id).await.is_err(), "{id:?}");
+    }
+    let received = stand.server.received_requests().await.unwrap();
+    assert!(
+        received
+            .iter()
+            .all(|request| request.method.as_str() != "DELETE"),
+        "{received:?}"
+    );
+}

@@ -11,8 +11,11 @@ use crate::configuration::repr;
 use crate::from_node::Context;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
+#[cfg(verus_keep_ghost)]
+use crate::objects::platform::window::{decimal, is_digit, lemma_digit, saturated};
 use crate::pins::Pins;
 use crate::tree::{Node, Value};
+use vstd::prelude::*;
 
 /// Declares a Splunk model whose every field is optional: `name: Type`, each
 /// with its doc comment.
@@ -55,43 +58,209 @@ optional_model! {
 }
 
 /// A Splunk `lookback` (`Nm`, `Nh`, `Nd`): deploy writes it as an earliest
-/// time in whole minutes (`splunk_timerange`), an `i64`. Validation refuses
-/// a count whose minutes do not fit ([`MAX_LOOKBACK_MINUTES`]:
-/// `9999999999999999d`), which deploy refuses too (#1928), and a signed
-/// count (`-5m`, `+5m`), which deploy once wrote as `--5m@m` and now refuses
-/// (#2595); any other shape stays deploy's to judge, as before.
+/// time in whole minutes (`splunk_timerange`), an `i64`. Validation accepts
+/// exactly the lookbacks deploy writes for a tenant without `allow_skew` or
+/// `schedule_offset`, and the empty one deploy leaves out: both read a
+/// lookback with [`lookback_parts`] and [`lookback_minutes`] (proved,
+/// #2654), so this refuses a count whose minutes do not fit
+/// ([`MAX_LOOKBACK_MINUTES`]: `9999999999999999d`, #1928), a signed count
+/// (`-5m`, `+5m`), which deploy once wrote as `--5m@m` (#2595), and any
+/// other shape (`1w`, `hourly`), which deploy refuses.
 pub fn check_lookback(value: &str) -> Result<(), Violation> {
-    let mut chars = value.chars();
-    let minutes_per_unit: i64 = match chars.next_back() {
-        Some('m') => 1,
-        Some('h') => 60,
-        Some('d') => 1_440,
-        _ => return Ok(()),
-    };
-    let count = chars.as_str().trim();
-    if let Some(digits) = count.strip_prefix(['-', '+'])
-        && !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    let (count, unit) = lookback_parts(value);
+    // Accepted exactly when empty or `lookback_spec` has minutes; every
+    // path below refuses.
+    if value.is_empty() || lookback_accepted(count.as_bytes(), unit) {
+        return Ok(());
+    }
+    let error = lookback_minutes(count.as_bytes(), unit).err();
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if unit_minutes(unit).is_none() {
+        return Err(not_a_lookback(value));
+    }
+    if count.strip_prefix(['-', '+']).is_some_and(digits) {
         return Err(Violation::value_error(format!(
             "Lookback {} must be a whole number of minutes, hours or days without a sign",
             repr::quote(value)
         )));
     }
-    let fits = match count.parse::<i64>() {
-        Ok(count) => count.checked_mul(minutes_per_unit).is_some(),
-        // A run of digits too long for an `i64`; any other text is not a count.
-        Err(_) => count.is_empty() || !count.bytes().all(|byte| byte.is_ascii_digit()),
-    };
-    if fits {
-        Ok(())
-    } else {
-        Err(Violation::value_error(format!(
+    // A run of digits too long for an `i64` is too long too.
+    if error == Some(LookbackError::TooLong) || digits(count) {
+        return Err(Violation::value_error(format!(
             "Lookback {} is too long to express in minutes (at most {MAX_LOOKBACK_MINUTES} \
              minutes)",
             repr::quote(value)
-        )))
+        )));
     }
+    Err(not_a_lookback(value))
+}
+
+/// A lookback's count, its surrounding blanks trimmed, and its unit: the
+/// last character. Validation ([`check_lookback`]) and deploy
+/// (`splunk_timerange`) split a lookback here.
+pub fn lookback_parts(value: &str) -> (&str, Option<char>) {
+    let mut chars = value.chars();
+    let unit = chars.next_back();
+    (chars.as_str().trim(), unit)
+}
+
+verus! {
+
+/// Whether `digits` write a whole count: one ASCII digit or more, `0` and
+/// leading zeros allowed.
+pub open spec fn whole_digits(digits: Seq<u8>) -> bool {
+    &&& digits.len() > 0
+    &&& forall|i: int| 0 <= i < digits.len() ==> is_digit(#[trigger] digits[i])
+}
+
+/// The count `digits` write, as `str::parse::<i64>` reads ASCII digits:
+/// `None` unless they are a whole count within `i64`.
+pub open spec fn whole_count_spec(digits: Seq<u8>) -> Option<i64> {
+    if whole_digits(digits) && decimal(digits) <= i64::MAX {
+        Some(decimal(digits) as i64)
+    } else {
+        None
+    }
+}
+
+/// The minutes in a lookback's unit: `m` 1, `h` 60, `d` 1440; `None` for
+/// any other.
+pub open spec fn unit_minutes_spec(unit: Option<char>) -> Option<i64> {
+    match unit {
+        Some('m') => Some(1),
+        Some('h') => Some(60),
+        Some('d') => Some(1440),
+        _ => None,
+    }
+}
+
+/// Why a lookback has no minutes, in the order deploy reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookbackError {
+    /// The count is not a whole count within `i64`.
+    NotACount,
+    /// The unit is not `m`, `h` or `d`.
+    NotAUnit,
+    /// The minutes are past `i64::MAX`.
+    TooLong,
+}
+
+/// The minutes of a lookback of `count` and `unit`: the count times its
+/// unit's minutes, when the count is one and the product fits an `i64`.
+pub open spec fn lookback_spec(count: Seq<u8>, unit: Option<char>) -> Result<i64, LookbackError> {
+    match whole_count_spec(count) {
+        None => Err(LookbackError::NotACount),
+        Some(c) => match unit_minutes_spec(unit) {
+            None => Err(LookbackError::NotAUnit),
+            Some(per) => if c * per <= i64::MAX {
+                Ok((c * per) as i64)
+            } else {
+                Err(LookbackError::TooLong)
+            },
+        },
+    }
+}
+
+/// The count ASCII `digits` write (`0` and leading zeros allowed), as
+/// `str::parse::<i64>` reads digits: `None` for any other bytes, or a count
+/// past `i64::MAX`.
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "the value is checked at most i64::MAX before the cast"
+)]
+pub fn whole_count(digits: &[u8]) -> (r: Option<i64>)
+    ensures
+        r == whole_count_spec(digits@),
+{
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    let mut fits = true;
+    let mut i = 0;
+    while i < digits.len()
+        invariant
+            0 < digits.len(),
+            0 <= i <= digits.len(),
+            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
+            value == saturated(decimal(digits@.take(i as int)) as int),
+            fits == (decimal(digits@.take(i as int)) <= u64::MAX),
+        decreases digits.len() - i,
+    {
+        let b = digits[i];
+        let d = match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            _ => {
+                assert(!is_digit(digits@[i as int]));
+                return None;
+            },
+        };
+        proof {
+            assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
+            lemma_digit(decimal(digits@.take(i as int)), d, value, fits);
+        }
+        fits = fits && value <= (u64::MAX - d) / 10;
+        value = value.saturating_mul(10).saturating_add(d);
+        i += 1;
+    }
+    assert(digits@.take(digits.len() as int) == digits@);
+    if fits && value <= 0x7fff_ffff_ffff_ffff {
+        Some(value as i64)
+    } else {
+        None
+    }
+}
+
+/// The minutes in a lookback's unit (`unit_minutes_spec`).
+pub fn unit_minutes(unit: Option<char>) -> (r: Option<i64>)
+    ensures
+        r == unit_minutes_spec(unit),
+{
+    match unit {
+        Some('m') => Some(1),
+        Some('h') => Some(60),
+        Some('d') => Some(1440),
+        _ => None,
+    }
+}
+
+/// The minutes of a lookback of `count` (its digits, trimmed) and `unit`,
+/// or why it has none: exactly `lookback_spec`, never a panic or an
+/// overflow. Validation and deploy both read a lookback here.
+pub fn lookback_minutes(count: &[u8], unit: Option<char>) -> (r: Result<i64, LookbackError>)
+    ensures
+        r == lookback_spec(count@, unit),
+{
+    let Some(count) = whole_count(count) else {
+        return Err(LookbackError::NotACount);
+    };
+    let Some(per) = unit_minutes(unit) else {
+        return Err(LookbackError::NotAUnit);
+    };
+    match count.checked_mul(per) {
+        Some(minutes) => Ok(minutes),
+        None => Err(LookbackError::TooLong),
+    }
+}
+
+/// Whether a lookback of `count` (its digits, trimmed) and `unit` has
+/// minutes: what validation accepts ([`check_lookback`]), proved to be
+/// `lookback_spec`'s `Ok` (#2654).
+pub fn lookback_accepted(count: &[u8], unit: Option<char>) -> (r: bool)
+    ensures
+        r == lookback_spec(count@, unit) is Ok,
+{
+    lookback_minutes(count, unit).is_ok()
+}
+
+} // verus!
+
+/// A lookback that is not a whole number and a unit, which deploy refuses.
+fn not_a_lookback(value: &str) -> Violation {
+    Violation::value_error(format!(
+        "Lookback {} must be a whole number followed by m, h or d (90m, 1h, 30d)",
+        repr::quote(value)
+    ))
 }
 
 /// The longest lookback deploy writes, in minutes: `i64::MAX`.
@@ -460,10 +629,9 @@ mod tests {
             "153722867280912930h",
             "6405119470038038d",
             "",
-            "1w",
-            "hourly",
-            "1é",
-            "😀",
+            " 5m",
+            "5 m",
+            "007h",
         ] {
             assert_eq!(check_lookback(text), Ok(()), "{text:?}");
         }
@@ -498,5 +666,25 @@ mod tests {
             "Lookback \"-5m\" must be a whole number of minutes, hours or days without a sign"
         );
         assert_eq!(check_lookback("0m"), Ok(()));
+    }
+
+    /// #2654: a lookback deploy refuses for its shape is refused at
+    /// validation too, where it once passed and failed only at deploy.
+    #[test]
+    fn a_lookback_deploy_cannot_write_is_refused() {
+        for text in [
+            "1w", "hourly", "1é", "😀", "m", " m", "5m ", "1.5h", "x5d", "٣m",
+        ] {
+            let violation = check_lookback(text).unwrap_err();
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text:?}");
+            assert!(
+                violation.message.contains("whole number followed by"),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            check_lookback("1w").unwrap_err().message,
+            "Lookback \"1w\" must be a whole number followed by m, h or d (90m, 1h, 30d)"
+        );
     }
 }

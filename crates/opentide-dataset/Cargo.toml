@@ -21,6 +21,8 @@ ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde.workspace = true
 thiserror.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 # The encoder (`build`): libzstd, at a level a decoder-only crate cannot reach.
 # Only a build script turns it on (a build dependency is compiled for the host,
 # never for the wasm targets), so it never reaches a shipped artifact.
@@ -33,3 +35,7 @@ zstd = { version = "0.14", default-features = false }
 [features]
 # `opentide_dataset::build`: for a crate's build.rs, as a build dependency only.
 encode = ["dep:zstd"]
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

@@ -417,3 +417,57 @@ fn harfanglab_telemetry_search_sends_the_documented_requests() {
     telemetry_searches_that_fail_are_refused(&run);
     assert_eq!(replay.proxy.verify(), Vec::new());
 }
+
+/// #2662: a rule id is one segment of the path it is asked for by: `a/b?c#d`
+/// asked for `<endpoint>a/b`, with a query, another endpoint of the tenant.
+#[test]
+fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server),
+    );
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let client = harfanglab::Client::new(TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    });
+    block_on(async {
+        client.put_sigma_rule("a/b?c#d", b"{}").await.unwrap();
+        client
+            .delete_rule(harfanglab::Kind::Yara, "a/b?c#d")
+            .await
+            .unwrap();
+    })
+    .unwrap();
+    let received = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(received.len(), 2, "{received:?}");
+    for request in &received {
+        assert!(
+            request.url.path().ends_with("/a%2Fb%3Fc%23d/"),
+            "{}",
+            request.url
+        );
+        assert_eq!(request.url.query(), None);
+    }
+}

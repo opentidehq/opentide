@@ -91,6 +91,8 @@ tracing.workspace = true
 # live query check needs; opentide 0.23.0 test reads its approved differences
 # (tests/golden/payloads/APPROVED.toml) with it too.
 toml.workspace = true
+# The ghost specs the proofs share (splices, sorted disjoint spans).
+opentide-spec.workspace = true
 
 [dev-dependencies]
 # The KQL lexer, which reads back what `kql::kql_string` writes (#2658).

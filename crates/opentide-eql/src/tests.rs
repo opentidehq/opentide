@@ -232,6 +232,54 @@ fn maxspan_units_follow_the_builder() {
     );
 }
 
+/// The units the completion offers are the ones the proved kernel reads,
+/// each with its factor (`opentide_core::duration::maxspan_factor`).
+#[test]
+fn maxspan_units_are_the_kernels() {
+    for (name, factor) in MAXSPAN_UNITS {
+        assert_eq!(
+            opentide_core::duration::maxspan_factor(name),
+            Some(*factor),
+            "{name}"
+        );
+    }
+    for other in ["", "w", "M", "MS", "sec", "mss", "ms "] {
+        assert_eq!(
+            opentide_core::duration::maxspan_factor(other),
+            None,
+            "{other}"
+        );
+    }
+}
+
+/// A value `str::parse::<u64>` reads, the leading `+` and the bound
+/// included, is the one the kernel reads.
+#[test]
+fn maxspan_values_read_as_str_parse_does() {
+    for text in [
+        "",
+        "+",
+        "0",
+        "+0",
+        "00",
+        "7",
+        "+7",
+        "-7",
+        "1.5",
+        "18446744073709551615",
+        "18446744073709551616",
+        "99999999999999999999",
+        "1 ",
+        "٣",
+    ] {
+        assert_eq!(
+            opentide_core::duration::decimal_u64(text),
+            text.parse::<u64>().ok(),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn maxspans_are_in_milliseconds() {
     let spans = sequence_maxspans("sequence with maxspan=500ms [a where true] [b where true]");

@@ -17,6 +17,11 @@ workspace = true
 [dependencies]
 opentide-core = { workspace = true, features = ["shell"] }
 opentide-schema.workspace = true
+# The ghost specs and lemmas the Verus proofs share (#2587): erased from a
+# normal build.
+opentide-spec.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 # The revisions' JSON Schemas, whose `tide.vocab` keys the vocabulary check reads.
 schemars.workspace = true
 serde.workspace = true
@@ -49,3 +54,7 @@ notify = "8.2"
 proptest.workspace = true
 # The process session's test opens a workspace on the disk.
 tempfile.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

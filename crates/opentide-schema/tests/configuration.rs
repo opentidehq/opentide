@@ -139,7 +139,9 @@ fn workspace_case(case: &toml::Value) -> Json {
             "code": "retired_configuration_file", "path": path, "message": message,
             "line": null, "column": null,
         }}),
-        Err(ResolveError::Proxy(message)) => json!({"error": {"code": null, "message": message}}),
+        Err(ResolveError::Proxy(message) | ResolveError::Merge(message)) => {
+            json!({"error": {"code": null, "message": message}})
+        }
     }
 }
 
@@ -160,7 +162,7 @@ fn filenames_json(config: &FilenameConfig) -> Json {
 fn lint_case(case: &toml::Value) -> Json {
     let bundled = config_toml::parse(bundled::text("lint.toml").unwrap()).unwrap();
     let own = config_toml::parse(case["text"].as_str().unwrap()).unwrap();
-    let merged = merge_layers([bundled.node(), own.node()]);
+    let merged = merge_layers([bundled.node(), own.node()]).unwrap();
     match parse_lint_config(Some(merged.node())) {
         Err(error) => json!({"error": error.0}),
         Ok(config) => {

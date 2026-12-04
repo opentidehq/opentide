@@ -57,7 +57,7 @@ pub open spec fn scaled(digits: Seq<u8>, factor: nat) -> Option<u64> {
 
 /// One more digit: the saturated value and whether it fits follow the true
 /// one.
-proof fn lemma_digit(n: nat, d: u64, value: u64, fits: bool)
+pub(crate) proof fn lemma_digit(n: nat, d: u64, value: u64, fits: bool)
     requires
         d <= 9,
         value == saturated(n as int),
