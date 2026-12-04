@@ -1178,10 +1178,20 @@ fn rust_pattern(chars: &[char], out: &mut String)
 /// An RE2 pattern as Rust's `regex-syntax` reads it: a `{` that does not
 /// start a repetition is a literal in RE2 and must be escaped here
 /// (`rust_pattern`, proved: it steps a character at a time).
+///
+/// The characters go through one buffer per thread, so a pattern costs the
+/// output's allocation alone, as the byte rewrite before the proof did.
 fn as_rust_pattern(pattern: &str) -> String {
-    let chars: Vec<char> = pattern.chars().collect();
+    thread_local! {
+        static CHARS: std::cell::RefCell<Vec<char>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
     let mut out = String::with_capacity(pattern.len() + 4);
-    rust_pattern(&chars, &mut out);
+    CHARS.with(|chars| {
+        let mut chars = chars.borrow_mut();
+        chars.clear();
+        chars.extend(pattern.chars());
+        rust_pattern(&chars, &mut out);
+    });
     out
 }
 
