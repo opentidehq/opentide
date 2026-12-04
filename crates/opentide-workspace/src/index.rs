@@ -434,7 +434,7 @@ pub open spec fn assembled(index: Index, slots: Seq<Slot>, base: &Path) -> Index
 
 /// `scan_files`, as the scan holds them.
 #[verifier::external_body]
-fn files_of(family_scan: &FamilyScan) -> (r: &[PathBuf])
+pub(crate) fn files_of(family_scan: &FamilyScan) -> (r: &[PathBuf])
     ensures
         r@ == scan_files(*family_scan),
 {
@@ -553,6 +553,74 @@ fn ingest_all<S: std::hash::BuildHasher>(
     proof {
         assert(scans@.take(scans.len() as int) =~= scans@);
     };
+}
+
+/// A scan's slots read only the parses of its files: two caches that agree
+/// on them give the same slots.
+proof fn lemma_scan_slots_agree<S>(
+    scan: FamilyScan,
+    files: Seq<PathBuf>,
+    a: HashMap<PathBuf, Arc<Parsed>, S>,
+    b: HashMap<PathBuf, Arc<Parsed>, S>,
+)
+    requires
+        forall|i: int| 0 <= i < files.len() ==> parse_of(a, #[trigger] files[i]) == parse_of(b, files[i]),
+    ensures
+        scan_slots(scan, files, a) == scan_slots(scan, files, b),
+    decreases files.len(),
+{
+    if files.len() > 0 {
+        let init = files.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies parse_of(a, #[trigger] init[i]) == parse_of(
+            b,
+            init[i],
+        ) by {
+            assert(init[i] == files[i]);
+        }
+        lemma_scan_slots_agree(scan, init, a, b);
+        assert(parse_of(a, files.last()) == parse_of(b, files[files.len() - 1]));
+    }
+}
+
+/// Discovery order reads only the parses of the listed files: two caches
+/// that agree on every file every scan lists give the same slots, so
+/// `ingest_all` folds them into the same index.
+pub proof fn lemma_discovery_order_agrees<S>(
+    scans: Seq<FamilyScan>,
+    a: HashMap<PathBuf, Arc<Parsed>, S>,
+    b: HashMap<PathBuf, Arc<Parsed>, S>,
+)
+    requires
+        forall|s: int, i: int|
+            0 <= s < scans.len() && 0 <= i < scan_files(scans[s]).len() ==> parse_of(
+                a,
+                #[trigger] scan_files(scans[s])[i],
+            ) == parse_of(b, scan_files(scans[s])[i]),
+    ensures
+        discovery_order(scans, a) == discovery_order(scans, b),
+    decreases scans.len(),
+{
+    if scans.len() > 0 {
+        let init = scans.drop_last();
+        assert forall|s: int, i: int|
+            0 <= s < init.len() && 0 <= i < scan_files(init[s]).len() implies parse_of(
+            a,
+            #[trigger] scan_files(init[s])[i],
+        ) == parse_of(b, scan_files(init[s])[i]) by {
+            assert(init[s] == scans[s]);
+        }
+        lemma_discovery_order_agrees(init, a, b);
+        let last = scans.last();
+        let n = scans.len() - 1;
+        assert(last == scans[n]);
+        assert forall|i: int| 0 <= i < scan_files(last).len() implies parse_of(
+            a,
+            #[trigger] scan_files(last)[i],
+        ) == parse_of(b, scan_files(last)[i]) by {
+            assert(parse_of(a, scan_files(scans[n])[i]) == parse_of(b, scan_files(scans[n])[i]));
+        }
+        lemma_scan_slots_agree(last, scan_files(last), a, b);
+    }
 }
 
 } // verus!
