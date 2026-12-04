@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::error::{ErrorKind, ExpectedType, ValueRule};
+use crate::error::{ErrorKind, ExpectedType, PathSegment, ValueRule};
 use crate::from_node::{Context, FromNode, messages};
 use crate::pins::Pins;
 use crate::tree::{Node, Value};
@@ -367,10 +367,7 @@ pub fn vocab_names(node: Node<'_>, cx: &mut Context) -> Option<Vec<String>> {
     let mut names = Vec::with_capacity(items.len());
     let mut ok = true;
     for (index, item) in items.iter().enumerate() {
-        if !cx.tick() {
-            return None;
-        }
-        let name = cx.at_index(index, |cx| {
+        let name = cx.child(PathSegment::Index(index), item, |item, cx| {
             let name = String::from_node(item, cx)?;
             match check_single_vocab_name(&name) {
                 Ok(()) => Some(name),
@@ -379,7 +376,7 @@ pub fn vocab_names(node: Node<'_>, cx: &mut Context) -> Option<Vec<String>> {
                     None
                 }
             }
-        });
+        })?;
         match name {
             Some(name) => names.push(name),
             None => ok = false,
@@ -423,38 +420,39 @@ pub fn public_references(
     let mut references = BTreeMap::new();
     let mut ok = true;
     for entry in entries {
-        if !cx.tick() {
-            return None;
-        }
-        let key = entry.key.to_string();
-        cx.at_key(&key, |cx| {
-            let number = cx.at_key("[key]", |cx| match entry.key.value() {
-                Value::Int(number) => Some(number),
-                Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
-                    cx.error(
-                        ErrorKind::InvalidType(ExpectedType::IntegerText),
-                        messages::INT_TEXT,
-                        entry.key,
-                    );
-                    None
-                }),
-                _ => {
-                    cx.error(
-                        ErrorKind::InvalidType(ExpectedType::Integer),
-                        messages::INT_TYPE,
-                        entry.key,
-                    );
-                    None
+        // An entry is one child: its key is read with its value.
+        cx.child(
+            PathSegment::Key(entry.key.to_string()),
+            entry.value,
+            |value, cx| {
+                let number = cx.at_key("[key]", |cx| match entry.key.value() {
+                    Value::Int(number) => Some(number),
+                    Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
+                        cx.error(
+                            ErrorKind::InvalidType(ExpectedType::IntegerText),
+                            messages::INT_TEXT,
+                            entry.key,
+                        );
+                        None
+                    }),
+                    _ => {
+                        cx.error(
+                            ErrorKind::InvalidType(ExpectedType::Integer),
+                            messages::INT_TYPE,
+                            entry.key,
+                        );
+                        None
+                    }
+                });
+                let url = String::from_node(value, cx);
+                match (number, url) {
+                    (Some(number), Some(url)) => {
+                        references.insert(number, url);
+                    }
+                    _ => ok = false,
                 }
-            });
-            let url = String::from_node(entry.value, cx);
-            match (number, url) {
-                (Some(number), Some(url)) => {
-                    references.insert(number, url);
-                }
-                _ => ok = false,
-            }
-        });
+            },
+        )?;
     }
     ok.then_some(Some(references))
 }
