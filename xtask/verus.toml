@@ -43,8 +43,20 @@ verified = [
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).
   "opentide-kql",
+  # `lexer`: the memo's scans answer as the scans without it do, and end
+  # after their start on a char boundary (#2639).
+  "opentide-cql",
+  # `template`: a message's tokens are sorted, disjoint, non-empty and on
+  # char boundaries; an escaped `\{{` opens no tag (#2645).
+  "opentide-datadog",
+  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
+  # character it takes (#2647).
+  "opentide-exabeam",
+  # `scan`: `skip_hidden` skips only from a quote or a backtick, always
+  # forward, and no scan of hidden text panics (#2668).
+  "opentide-spl",
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
-  # sorted disjoint spans) the other proofs use.
+  # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
