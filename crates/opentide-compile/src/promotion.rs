@@ -17,6 +17,7 @@
 
 use std::sync::OnceLock;
 
+use opentide_core::node::CharOffsets;
 use opentide_schema::configuration::merge::to_json;
 use opentide_schema::node::{self, Document};
 use opentide_schema::tree::{Node, Value};
@@ -177,28 +178,15 @@ fn key_text(key: Node<'_>) -> String {
 }
 
 /// Whether `key` is YAML 1.1's merge key: `<<`, written plain.
-fn is_merge(key: Node<'_>, source: &str, offsets: &[usize]) -> bool {
+fn is_merge(key: Node<'_>, source: &str, offsets: &CharOffsets) -> bool {
     key.as_str() == Some("<<") && span(source, offsets, key) == "<<"
 }
 
-/// Byte offsets of each character of `source`, and of its end.
-fn char_offsets(source: &str) -> Vec<usize> {
-    let mut offsets: Vec<usize> = source.char_indices().map(|(at, _)| at).collect();
-    offsets.push(source.len());
-    offsets
-}
-
-fn byte(offsets: &[usize], index: usize) -> usize {
-    offsets
-        .get(index)
-        .or_else(|| offsets.last())
-        .copied()
-        .unwrap_or(0)
-}
-
-fn span<'s>(source: &'s str, offsets: &[usize], node: Node<'_>) -> &'s str {
-    let start = byte(offsets, node.start().index());
-    let end = byte(offsets, node.end().index()).max(start);
+/// The text of `node`: both ends are char boundaries (`CharOffsets::byte`,
+/// proved with Verus, #2612), so the slice is always there.
+fn span<'s>(source: &'s str, offsets: &CharOffsets, node: Node<'_>) -> &'s str {
+    let start = offsets.byte(node.start().index());
+    let end = offsets.byte(node.end().index()).max(start);
     source.get(start..end).unwrap_or_default()
 }
 
@@ -559,7 +547,7 @@ pub fn promote_block_statuses(
     target: &str,
 ) -> Result<Option<String>, Error> {
     let source = document.source();
-    let offsets = char_offsets(source);
+    let offsets = CharOffsets::new(source);
     let mut spans: Vec<StatusSpan> = Vec::new();
     let mut seen: Vec<Node<'_>> = Vec::new();
     if let Some(Value::Map(entries)) = document.root_node().map(Node::value) {
@@ -615,7 +603,7 @@ type StatusSpan = (usize, usize, String, bool);
 /// What a scan of the document's platform blocks reads.
 struct Scan<'a> {
     source: &'a str,
-    offsets: &'a [usize],
+    offsets: &'a CharOffsets,
     statuses: &'a [String],
 }
 
@@ -671,7 +659,7 @@ fn platform_status_spans<'d>(
         // starts at its `&name`: rewriting either changes another
         // value or breaks the alias.
         let first = source
-            .get(byte(offsets, value.start().index())..)
+            .get(offsets.byte(value.start().index())..)
             .and_then(|rest| rest.chars().next());
         let repeated = seen.iter().any(|taken| taken.is_same(value));
         seen.push(value);
@@ -680,8 +668,8 @@ fn platform_status_spans<'d>(
                 "configurations.{name}.status is an anchor or an alias"
             )));
         }
-        let start = byte(offsets, value.start().index());
-        let end = scalar_end(source, start, byte(offsets, value.end().index()));
+        let start = offsets.byte(value.start().index());
+        let end = scalar_end(source, start, offsets.byte(value.end().index()));
         spans.push((start, end, name.clone(), string_key));
     }
     Ok(())

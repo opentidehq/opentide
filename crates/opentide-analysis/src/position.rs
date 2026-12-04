@@ -21,25 +21,19 @@ impl LineStarts {
 
     /// An LSP range as 1-based `(line, column, end_line, end_column)` in code
     /// points. A position past the end of its line or the text is clamped;
-    /// an empty or reversed range still marks one character.
+    /// an empty or reversed range still marks one character
+    /// (`opentide_core::nonempty_range`, proved with Verus, #2604).
     pub fn convert(&self, text: &str, range: Range) -> (usize, usize, usize, usize) {
         let (line, column) = self.position(text, range.start.line, range.start.character);
-        let (end_line, mut end_column) = self.position(text, range.end.line, range.end.character);
-        if (end_line, end_column) <= (line, column) {
-            end_column = column + 1;
-            return (line, column, line, end_column);
-        }
-        (line, column, end_line, end_column)
+        let (end_line, end_column) = self.position(text, range.end.line, range.end.character);
+        opentide_core::nonempty_range(line, column, end_line, end_column)
     }
 
     /// The byte offset of 1-based `line` and code-point `column`, clamped to
     /// the line's end and to the text.
     pub fn offset(&self, text: &str, line: usize, column: usize) -> usize {
         let (start, content) = self.line(text, line.saturating_sub(1));
-        content
-            .char_indices()
-            .nth(column.saturating_sub(1))
-            .map_or(start + content.len(), |(at, _)| start + at)
+        start + opentide_core::char_offset(content, column.saturating_sub(1))
     }
 
     /// Where 0-based line `index` (clamped to the last line) starts, and its
@@ -60,23 +54,16 @@ impl LineStarts {
         }
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a char is one or two UTF-16 units"
-    )]
+    /// 1-based line and code-point column of an LSP position: the chars
+    /// before its UTF-16 column (`opentide_core::utf16_to_points`, proved
+    /// exact with Verus, #2604).
     fn position(&self, text: &str, line: u32, utf16: u32) -> (usize, usize) {
         let index = (line as usize).min(self.0.len() - 1);
         let (_, content) = self.line(text, index);
-        let mut units = 0u32;
-        let mut points = 0usize;
-        for ch in content.chars() {
-            if units >= utf16 {
-                break;
-            }
-            units += ch.len_utf16() as u32;
-            points += 1;
-        }
-        (index + 1, points + 1)
+        (
+            index + 1,
+            opentide_core::utf16_to_points(content, utf16) + 1,
+        )
     }
 }
 
