@@ -96,9 +96,9 @@ pub(super) fn pipeline(p: &mut Parser<'_>, ctx: Context) {
             // Something a stage cannot continue with: a stray `)` or `]`, a
             // term after a command that takes none.
             let stop = if ctx == Context::Subsearch {
-                K::set(&[K::PIPE, K::R_BRACKET])
+                const { K::set(&[K::PIPE, K::R_BRACKET]) }
             } else {
-                K::set(&[K::PIPE])
+                const { K::set(&[K::PIPE]) }
             };
             p.err_until("unexpected token", stop);
         }
@@ -177,7 +177,7 @@ fn command_stage(p: &mut Parser<'_>, first: bool) {
     } else if at(p, K::IDENT) && !stats::reserved(p) {
         rest::catalog_or_unknown(p);
     } else {
-        let stop = K::set(&[K::PIPE, K::R_BRACKET]);
+        let stop = const { K::set(&[K::PIPE, K::R_BRACKET]) };
         if p.at_eof() || stop.contains(p.current()) {
             // An empty stage: the error, with no empty node.
             p.error("expected a command");

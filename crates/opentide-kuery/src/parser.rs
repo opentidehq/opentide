@@ -6,7 +6,8 @@
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
-    Event, Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
+    Event, Grammar, Input, LastParse, Parse, Parser, TokenKind, TokenSet, build, debug_errors,
+    debug_tree,
 };
 use std::rc::Rc;
 
@@ -83,7 +84,7 @@ fn with_events<R>(source: &str, mask: bool, f: impl FnOnce(&Input<'_>, Vec<Event
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
+        trivia: const { K::set(&[K::Whitespace]) },
         max_depth: MAX_DEPTH,
     };
     let input = Input::new(source, lex(source, mask), grammar);
@@ -204,7 +205,10 @@ fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
         p.error(missing);
         return;
     }
-    p.err_until(UNEXPECTED, K::set(&[kind]));
+    // `kind` is a closing token; a node kind is never the current token.
+    let stop =
+        TokenKind::new(kind.raw()).map_or(TokenSet::EMPTY, |kind| TokenSet::EMPTY.with(kind));
+    p.err_until(UNEXPECTED, stop);
     if at(p, kind) {
         p.bump();
     } else {

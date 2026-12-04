@@ -32,9 +32,9 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
 [crates]
 verified = [
-  # `opentide_core::spec`: the shared ghost specs and lemmas (UTF-8 and
-  # UTF-16 over `Seq`, splices, sorted disjoint spans) the other proofs use.
-  "opentide-core",
+  # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
+  # sorted disjoint spans) the other proofs use.
+  "opentide-spec",
   # `Encoder`: LSP semantic tokens read back to their starts, five u32
   # each, every length at least 1.
   "opentide-highlight",

@@ -13,7 +13,7 @@
 //! ([`MAX_TREE_DEPTH`]) that keeps dropping a tree off the end of the stack.
 //!
 //! ```
-//! use opentide_parse::{Grammar, Input, Lexeme, Parser, TokenSet, build};
+//! use opentide_parse::{Grammar, Input, Lexeme, Parser, build, token_set};
 //! use rowan::{SyntaxKind, TextRange, TextSize};
 //!
 //! // A toy language: `WORD (PLUS WORD)*`.
@@ -24,7 +24,7 @@
 //! const ERROR: SyntaxKind = SyntaxKind(4);
 //! const ROOT: SyntaxKind = SyntaxKind(5);
 //! const SUM: SyntaxKind = SyntaxKind(6);
-//! let grammar = Grammar { eof: EOF, error: ERROR, trivia: TokenSet::new(&[WS]), max_depth: 64 };
+//! let grammar = Grammar { eof: EOF, error: ERROR, trivia: token_set![WS], max_depth: 64 };
 //!
 //! let source = "a + b";
 //! let at = |s: u32, e: u32| TextRange::new(TextSize::from(s), TextSize::from(e));
@@ -67,7 +67,7 @@ pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, descri
 pub use input::{Grammar, Input, Lexeme, lex};
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
-pub use token_set::TokenSet;
+pub use token_set::{TokenKind, TokenSet};
 pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build};
 pub use walk::{Ancestors, walk_once};
 
