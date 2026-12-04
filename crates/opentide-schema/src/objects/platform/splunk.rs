@@ -57,8 +57,9 @@ optional_model! {
 /// A Splunk `lookback` (`Nm`, `Nh`, `Nd`): deploy writes it as an earliest
 /// time in whole minutes (`splunk_timerange`), an `i64`. Validation refuses
 /// a count whose minutes do not fit ([`MAX_LOOKBACK_MINUTES`]:
-/// `9999999999999999d`), which deploy refuses too (#1928); any other shape
-/// stays deploy's to judge, as before.
+/// `9999999999999999d`), which deploy refuses too (#1928), and a signed
+/// count (`-5m`, `+5m`), which deploy once wrote as `--5m@m` and now refuses
+/// (#2595); any other shape stays deploy's to judge, as before.
 pub fn check_lookback(value: &str) -> Result<(), Violation> {
     let mut chars = value.chars();
     let minutes_per_unit: i64 = match chars.next_back() {
@@ -68,6 +69,15 @@ pub fn check_lookback(value: &str) -> Result<(), Violation> {
         _ => return Ok(()),
     };
     let count = chars.as_str().trim();
+    if let Some(digits) = count.strip_prefix(['-', '+'])
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(Violation::value_error(format!(
+            "Lookback {} must be a whole number of minutes, hours or days without a sign",
+            repr::quote(value)
+        )));
+    }
     let fits = match count.parse::<i64>() {
         Ok(count) => count.checked_mul(minutes_per_unit).is_some(),
         // A run of digits too long for an `i64`; any other text is not a count.
@@ -473,5 +483,20 @@ mod tests {
             "Lookback \"9999999999999999d\" is too long to express in minutes (at most \
              9223372036854775807 minutes)"
         );
+    }
+
+    /// #2595: a signed count is refused, as deploy refuses it, where it once
+    /// passed and deployed as the earliest time `--5m@m`.
+    #[test]
+    fn signed_splunk_lookbacks_are_refused() {
+        for text in ["-5m", "+5m", " -1h", "-0d", "-9999999999999999d"] {
+            let violation = check_lookback(text).unwrap_err();
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text:?}");
+        }
+        assert_eq!(
+            check_lookback("-5m").unwrap_err().message,
+            "Lookback \"-5m\" must be a whole number of minutes, hours or days without a sign"
+        );
+        assert_eq!(check_lookback("0m"), Ok(()));
     }
 }

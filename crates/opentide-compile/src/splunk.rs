@@ -83,8 +83,20 @@ fn timerange_mode(value: Option<&Json>) -> &str {
     }
 }
 
-/// A whole count, surrounding spaces allowed.
+/// A whole count of a frequency or a lookback: digits alone, surrounding
+/// spaces allowed. A sign is refused: `-5m` once wrote the earliest time
+/// `--5m@m` and the cron `*/-5 * * * *` (#2595).
 fn count(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// A whole number that may be negative (`schedule_offset`), surrounding
+/// spaces allowed.
+fn signed(text: &str) -> Option<i64> {
     text.trim().parse().ok()
 }
 
@@ -129,6 +141,12 @@ fn timeframe(
             "frequency {frequency:?} must be a whole number followed by m, h or d"
         ))
     })?;
+    // A cron step of 0 (`*/0`) is no schedule.
+    if count == 0 {
+        return Err(invalid(&format!(
+            "frequency {frequency:?} must be at least 1 followed by m, h or d"
+        )));
+    }
     let (minute, hour) = match (mode, random, now) {
         ("random", None, _) | ("current", _, None) => {
             (deploy::send_time("minute"), deploy::send_time("hour"))
@@ -209,6 +227,14 @@ pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, Co
     )]
     let stretched = stretched as i64;
     let total = offset.checked_add(stretched).ok_or_else(too_long)?;
+    // A negative `schedule_offset` or `allow_skew` can take the minutes
+    // below 0, which would write `--40m@m` (#2595).
+    if total < 0 {
+        return Err(invalid(&format!(
+            "lookback {time:?} is {total} minutes once allow_skew and schedule_offset apply: \
+             the earliest time cannot be after the search runs"
+        )));
+    }
     Ok(format!("-{total}m@m"))
 }
 
@@ -239,7 +265,7 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
     let offset = match deploy::setup(tenant, "schedule_offset") {
         None => 0,
         Some(Json::Int(offset)) => *offset,
-        Some(value) => count(&Json::to_text(value)).ok_or_else(|| {
+        Some(value) => signed(&Json::to_text(value)).ok_or_else(|| {
             invalid(&format!(
                 "schedule_offset must be an integer, got {:?}",
                 Json::to_text(value)
@@ -1025,6 +1051,50 @@ mod tests {
             splunk_timerange("1000000000d", 0.0, 0).unwrap(),
             "-1440000000000m@m"
         );
+    }
+
+    /// #2595: a signed count is refused, not written as `--5m@m` or
+    /// `*/-5 * * * *`, and a tenant's offset or skew that takes the
+    /// minutes below 0 is refused rather than written.
+    #[test]
+    fn signed_counts_and_negative_lookbacks_are_refused() {
+        let reason = |error: CompileError| error.reason;
+        for time in ["-5m", "+5m", " -1h", "-0d"] {
+            assert_eq!(
+                reason(splunk_timerange(time, 0.0, 0).unwrap_err()),
+                format!(
+                    "Splunk cannot compile this rule: lookback {time:?} must be a whole number \
+                     followed by m, h or d"
+                )
+            );
+        }
+        for frequency in ["-5m", "+5m", "-2h"] {
+            assert_eq!(
+                reason(cron_to_timeframe(frequency, "random", None, Some(CLOCK)).unwrap_err()),
+                format!(
+                    "Splunk cannot compile this rule: frequency {frequency:?} must be a whole \
+                     number followed by m, h or d"
+                )
+            );
+        }
+        assert_eq!(
+            reason(cron_to_timeframe("0m", "random", None, Some(CLOCK)).unwrap_err()),
+            "Splunk cannot compile this rule: frequency \"0m\" must be at least 1 followed by \
+             m, h or d"
+        );
+        assert_eq!(
+            reason(splunk_timerange("1h", 0.0, -100).unwrap_err()),
+            "Splunk cannot compile this rule: lookback \"1h\" is -40 minutes once allow_skew \
+             and schedule_offset apply: the earliest time cannot be after the search runs"
+        );
+        assert!(splunk_timerange("10m", -2.0, 0).is_err());
+        // An offset that leaves the minutes at 0 or more still applies.
+        assert_eq!(splunk_timerange("1h", 0.0, -60).unwrap(), "-0m@m");
+        assert_eq!(splunk_timerange("1h", 0.0, -20).unwrap(), "-40m@m");
+        assert_eq!(splunk_timerange(" 05m", 0.0, 0).unwrap(), "-5m@m");
+        // The offset itself may be negative.
+        let read = settings(&es_tenant(r#""schedule_offset":" -2 ""#)).unwrap();
+        assert_eq!(read.offset, -2);
     }
 
     /// A count or a setting that does not read as a number names itself
