@@ -12,6 +12,15 @@
 //! An object holds a key once: a key inserted again keeps its first position
 //! and takes the new value, which is also what parsing a document with a
 //! repeated key gives.
+//!
+//! A number keeps its class, proved with Verus (#2624, `docs/internal/proofs.md`):
+//! every constructor from a Rust integer or a parsed number holds a whole
+//! number in its narrowest variant (`Json::UInt` only above `i64::MAX`);
+//! [`Json::as_i64`] and [`Json::as_u64`] are `Some` exactly when the value is a
+//! whole number that fits; and a typed read visits a whole number from 0 as
+//! `u64`, a negative one as `i64`, any other number as `f64`, and NaN and the
+//! infinities as `null`. The object's key rule is [`IndexMap`]'s, outside the
+//! proof.
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
@@ -20,6 +29,10 @@ use indexmap::IndexMap;
 use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::PrettyFormatter;
+
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
 
 use crate::tree::{Node, Value as NodeValue};
 
@@ -123,7 +136,17 @@ impl<'a> IntoIterator for &'a mut Object {
     }
 }
 
+verus! {
+
+// `Object` is opaque to the proofs: an `IndexMap` behind a pointer, which no
+// contract reads. Trusted: docs/internal/proofs.md.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExObject(Object);
+
 /// A JSON value.
+#[verifier::external_derive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Json {
     /// `null`.
@@ -145,6 +168,164 @@ pub enum Json {
     /// An object, its members in insertion order.
     Object(Object),
 }
+
+/// The whole number a value holds: an [`Json::Int`]'s or a [`Json::UInt`]'s.
+pub open spec fn whole(json: Json) -> Option<int> {
+    match json {
+        Json::Int(value) => Some(value as int),
+        Json::UInt(value) => Some(value as int),
+        _ => None,
+    }
+}
+
+/// A whole number in its narrowest variant: [`Json::UInt`] only above
+/// `i64::MAX`. Every constructor of a number from a Rust integer or a parsed
+/// number gives this form, so one number is one value.
+pub open spec fn narrowest(json: Json) -> bool {
+    json matches Json::UInt(value) ==> value > i64::MAX
+}
+
+/// How a number is read ([`de`]'s `deserialize_any`): the `visit_*` serde_json's
+/// parser calls for the number its text writes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Number {
+    /// A whole number from 0: `visit_u64`.
+    Unsigned(u64),
+    /// A negative whole number: `visit_i64`.
+    Signed(i64),
+    /// Any other number: `visit_f64`.
+    Float(f64),
+    /// NaN, an infinity, or not a number: written `null`, read `visit_unit`.
+    Null,
+}
+
+/// Whether `value` is neither NaN nor an infinity. Trusted
+/// (docs/internal/proofs.md): `vstd` specifies `f64::is_finite` only as a spec
+/// function, and `forbid(unsafe_code)` keeps it from an
+/// `assume_specification`.
+#[verifier::external_body]
+fn finite(value: f64) -> (r: bool)
+    ensures
+        r == value.is_finite_spec(),
+{
+    value.is_finite()
+}
+
+impl Json {
+    /// A whole number that fits `i64`, whichever variant holds it.
+    ///
+    /// Proved: `Some` exactly when the value is a whole number that fits, and
+    /// then that number.
+    pub fn as_i64(&self) -> (r: Option<i64>)
+        ensures
+            r is Some == (whole(*self) matches Some(n) && i64::MIN <= n <= i64::MAX),
+            r matches Some(value) ==> whole(*self) == Some(value as int),
+    {
+        match self {
+            Json::Int(value) => Some(*value),
+            Json::UInt(value) => i64::try_from(*value).ok(),
+            _ => None,
+        }
+    }
+
+    /// A whole number that is not negative.
+    ///
+    /// Proved: `Some` exactly when the value is a whole number that fits `u64`,
+    /// and then that number.
+    pub fn as_u64(&self) -> (r: Option<u64>)
+        ensures
+            r is Some == (whole(*self) matches Some(n) && 0 <= n <= u64::MAX),
+            r matches Some(value) ==> whole(*self) == Some(value as int),
+    {
+        match self {
+            Json::Int(value) => u64::try_from(*value).ok(),
+            Json::UInt(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// `value`, in its narrowest variant ([`From<u64>`]).
+    pub(crate) fn from_u64(value: u64) -> (r: Json)
+        ensures
+            whole(r) == Some(value as int),
+            narrowest(r),
+    {
+        match i64::try_from(value) {
+            Ok(value) => Json::Int(value),
+            Err(_) => Json::UInt(value),
+        }
+    }
+
+    /// `value`, a `usize` (at most 64 bits on every target Rust supports), in
+    /// its narrowest variant ([`From<usize>`]).
+    pub(crate) fn from_usize(value: usize) -> (r: Json)
+        ensures
+            whole(r) == Some(value as int),
+            narrowest(r),
+    {
+        match u64::try_from(value) {
+            Ok(value) => Json::from_u64(value),
+            // Unreachable: a `usize` fits a `u64` on every target.
+            Err(_) => Json::from_u64(u64::MAX),
+        }
+    }
+
+    /// A parsed whole number as serde_json's [`serde_json::Number`] answers for
+    /// it: its `i64`, else its `u64`; `None` for a number that is neither (an
+    /// `f64`).
+    pub(crate) fn from_whole(signed: Option<i64>, unsigned: Option<u64>) -> (r: Option<Json>)
+        ensures
+            r is Some == (signed is Some || unsigned is Some),
+            r matches Some(json) ==> narrowest(json),
+            signed matches Some(value) ==> r == Some(Json::Int(value)),
+            signed is None ==> (unsigned matches Some(value) ==> whole(r->Some_0) == Some(
+                value as int,
+            )),
+    {
+        match (signed, unsigned) {
+            (Some(value), _) => Some(Json::Int(value)),
+            (None, Some(value)) => Some(Json::from_u64(value)),
+            (None, None) => None,
+        }
+    }
+
+    /// How the value is read when it is a number ([`Number`]); [`Number::Null`]
+    /// for any other value.
+    ///
+    /// Proved: a whole number from 0 is `Unsigned`, a negative one `Signed`,
+    /// whichever variant holds it; a finite float is `Float`; NaN and the
+    /// infinities are `Null`.
+    pub(crate) fn number(&self) -> (r: Number)
+        ensures
+            whole(*self) matches Some(n) ==> r == (if n >= 0 {
+                Number::Unsigned(n as u64)
+            } else {
+                Number::Signed(n as i64)
+            }),
+            *self matches Json::Float(value) ==> r == (if value.is_finite_spec() {
+                Number::Float(value)
+            } else {
+                Number::Null
+            }),
+            whole(*self) is None && !(*self is Float) ==> r == Number::Null,
+    {
+        match self {
+            Json::Int(value) => match u64::try_from(*value) {
+                Ok(value) => Number::Unsigned(value),
+                Err(_) => Number::Signed(*value),
+            },
+            Json::UInt(value) => Number::Unsigned(*value),
+            Json::Float(value) => if finite(*value) {
+                Number::Float(*value)
+            } else {
+                Number::Null
+            },
+            _ => Number::Null,
+        }
+    }
+}
+
+} // verus!
 
 impl Json {
     /// An object from `(key, value)` members, in their order.
@@ -171,24 +352,6 @@ impl Json {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// A whole number that fits `i64`, whichever variant holds it.
-    pub fn as_i64(&self) -> Option<i64> {
-        match self {
-            Json::Int(value) => Some(*value),
-            Json::UInt(value) => i64::try_from(*value).ok(),
-            _ => None,
-        }
-    }
-
-    /// A whole number that is not negative.
-    pub fn as_u64(&self) -> Option<u64> {
-        match self {
-            Json::Int(value) => u64::try_from(*value).ok(),
-            Json::UInt(value) => Some(*value),
             _ => None,
         }
     }
@@ -370,14 +533,13 @@ impl From<i64> for Json {
 
 impl From<u64> for Json {
     fn from(value: u64) -> Json {
-        i64::try_from(value).map_or(Json::UInt(value), Json::Int)
+        Json::from_u64(value)
     }
 }
 
 impl From<usize> for Json {
     fn from(value: usize) -> Json {
-        // usize is at most 64 bits on every target Rust supports.
-        Json::from(u64::try_from(value).unwrap_or(u64::MAX))
+        Json::from_usize(value)
     }
 }
 
@@ -558,14 +720,10 @@ impl<'de> Visitor<'de> for TomlVisitor {
 
 impl From<&serde_json::Number> for Json {
     fn from(number: &serde_json::Number) -> Json {
-        if let Some(value) = number.as_i64() {
-            Json::Int(value)
-        } else if let Some(value) = number.as_u64() {
-            Json::UInt(value)
-        } else {
+        Json::from_whole(number.as_i64(), number.as_u64()).unwrap_or_else(|| {
             // A number that is neither i64 nor u64 is an f64 in serde_json.
             Json::Float(number.as_f64().unwrap_or(f64::NAN))
-        }
+        })
     }
 }
 
