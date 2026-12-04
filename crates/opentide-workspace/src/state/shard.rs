@@ -11,8 +11,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use opentide_schema::platforms::IdShape;
+use opentide_schema::platforms::{ExternalId as IdKind, IdShape};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
 
 use super::{SCHEMA_ID, id_kind, stores_ids};
 use crate::fs::FileSystem;
@@ -20,50 +22,103 @@ use crate::fs::FileSystem;
 /// The root keys a shard's model reads; any other is kept as written.
 const ROOT_KEYS: [&str; 3] = ["object_uuid", "platforms", "schema"];
 
-// The shard's bindings as an association list over chars, and the proved
-// operations on it (#2628): `Shard::get`, `set` and `remove` run through them.
+/// An id a platform gave a rule: Graph, SentinelOne and Sysdig answer
+/// numbers, CrowdStrike strings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExternalId {
+    /// A number.
+    Int(i64),
+    /// A string.
+    Text(String),
+}
+
+/// A shard, or the rule it belongs to, that cannot be used:
+/// `code` names the failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateError {
+    /// `deployment_state_shape`, `deployment_state_uuid_mismatch`, ...
+    pub code: &'static str,
+    /// What is wrong.
+    pub message: String,
+}
+
+// The shard and its proved operations (#2628): `Shard::get`, `set` and
+// `remove` work on the `IndexMap`s the shard holds, through the adapters
+// below, whose contracts are the map's model (`view_of`). Trusted:
+// docs/internal/proofs.md.
 verus! {
 
-/// A tenant bound to the id its platform gave the rule, as chars.
-pub struct Binding {
-    /// The tenant, without surrounding white space.
-    pub tenant: Vec<char>,
-    /// The id as stored.
-    pub id: Vec<char>,
-}
+// ---- Types Verus does not see into, opaque: a proof knows them only
+// through the adapters' contracts. `ExternalId` is read as declared. ----
 
-/// A platform and its tenants, in the order the shard lists them.
-pub struct PlatformBindings {
-    /// The platform.
-    pub platform: Vec<char>,
-    /// Its tenants.
-    pub tenants: Vec<Binding>,
-}
+/// `ExternalId`, read as declared.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExExternalId(ExternalId);
 
-impl Binding {
-    /// The tenant and the id.
-    pub open spec fn view(self) -> (Seq<char>, Seq<char>) {
-        (self.tenant@, self.id@)
-    }
-}
+/// `StateError`: no contract reads it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExStateError(StateError);
 
-impl PlatformBindings {
-    /// The platform and its tenants' (tenant, id) pairs.
-    pub open spec fn view(self) -> (Seq<char>, Seq<(Seq<char>, Seq<char>)>) {
-        (self.platform@, self.tenants@.map_values(|b: Binding| b@))
-    }
-}
+/// `indexmap::IndexMap`, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(K)]
+#[verifier::reject_recursive_types(V)]
+#[verifier::reject_recursive_types(S)]
+pub struct ExIndexMap<K, V, S>(IndexMap<K, V, S>);
+
+/// `serde_json::Map`, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(K)]
+#[verifier::reject_recursive_types(V)]
+pub struct ExJsonMap<K, V>(serde_json::Map<K, V>);
+
+/// `serde_json::Value`, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExJsonValue(serde_json::Value);
+
+/// `PathBuf`, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExPathBuf(PathBuf);
+
+/// The kind of ids a platform takes, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExIdKind(IdKind);
+
+/// The shape an id lacks, opaque.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExIdShape(IdShape);
+
+// ---- The model. ----
+
+/// A platform's tenants and their ids, as a shard holds them.
+pub type Platforms = IndexMap<String, IndexMap<String, String>>;
 
 /// A platform's tenants and their ids.
 pub type Tenants = Seq<(Seq<char>, Seq<char>)>;
 
-/// A shard's bindings: each platform with its tenants and their ids.
+/// A shard's bindings: each platform with its tenants and their ids, in the
+/// shard's order.
 pub type Model = Seq<(Seq<char>, Tenants)>;
 
-/// The model of a list of platform bindings.
-pub open spec fn model(list: Seq<PlatformBindings>) -> Model {
-    list.map_values(|p: PlatformBindings| p@)
-}
+/// What an `IndexMap` of platforms holds, in its order: each platform's text
+/// with its tenants' (tenant, id) texts. Only the adapters below say
+/// anything about it.
+pub uninterp spec fn view_of(m: Platforms) -> Model;
 
 /// The id of `tenant` in `ts`.
 pub open spec fn tenant_id(ts: Tenants, tenant: Seq<char>) -> Option<Seq<char>>
@@ -102,7 +157,7 @@ pub open spec fn lists(m: Model, platform: Seq<char>) -> bool
     }
 }
 
-/// The shard lists `platform` and `tenant` has no id in it.
+/// No platform is listed twice, and no platform lists a tenant twice.
 pub open spec fn unique(m: Model) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < m.len() ==> (#[trigger] m[i]).0 != (#[trigger] m[j]).0
     &&& forall|i: int, a: int, b: int|
@@ -113,6 +168,109 @@ pub open spec fn unique(m: Model) -> bool {
 /// Every platform the shard lists has a tenant.
 pub open spec fn none_empty(m: Model) -> bool {
     forall|i: int| 0 <= i < m.len() ==> (#[trigger] m[i]).1.len() > 0
+}
+
+// ---- Text: trimming, as `str::trim` does, and the ids' shape. ----
+
+/// `s` without its leading white space (Unicode's `White_Space`).
+pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s[0]) {
+        trim_start(s.skip(1))
+    } else {
+        s
+    }
+}
+
+/// `s` without its trailing white space.
+pub open spec fn trim_end(s: Seq<char>) -> Seq<char>
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s.last()) {
+        trim_end(s.drop_last())
+    } else {
+        s
+    }
+}
+
+/// `s` without its surrounding white space (`str::trim`, `tenant_key`).
+pub open spec fn trimmed(s: Seq<char>) -> Seq<char> {
+    trim_end(trim_start(s))
+}
+
+/// A tenant as a shard keys it: not empty, and without surrounding white
+/// space (what `read_tenants` accepts).
+pub open spec fn tenant_ok(t: Seq<char>) -> bool {
+    t.len() > 0 && trimmed(t) == t
+}
+
+/// What kind of ids `platform` takes (`id_kind`).
+pub uninterp spec fn kind_spec(platform: Seq<char>) -> IdKind;
+
+/// An id of this kind has its shape: a canonical decimal, a pattern's
+/// match, anything (`IdKind::shape_problem` is `None`).
+pub uninterp spec fn shaped(kind: IdKind, id: Seq<char>) -> bool;
+
+/// The kind stores a number given as an id as its decimal text
+/// (`IdKind::refuses_number` is `None`).
+pub uninterp spec fn takes_numbers(kind: IdKind) -> bool;
+
+/// A shard may bind `platform`'s rules to ids (`stores_ids`).
+pub uninterp spec fn stores_spec(platform: Seq<char>) -> bool;
+
+/// An id a shard of `platform` may hold: not blank, and of the platform's
+/// shape (what `normalise_external_id` accepts as text).
+pub open spec fn id_ok(platform: Seq<char>, id: Seq<char>) -> bool {
+    trimmed(id).len() > 0 && shaped(kind_spec(platform), id)
+}
+
+/// What `load` accepts of a shard's bindings, and what `Shard::set` and
+/// `Shard::remove` keep: each platform and tenant listed once, every
+/// platform with a tenant and one that stores ids, every tenant trimmed and
+/// not empty, every id of its platform's shape.
+pub open spec fn loadable(m: Model) -> bool {
+    &&& unique(m)
+    &&& none_empty(m)
+    &&& forall|i: int| 0 <= i < m.len() ==> stores_spec(#[trigger] m[i].0)
+    &&& forall|i: int, j: int|
+        0 <= i < m.len() && 0 <= j < (#[trigger] m[i]).1.len() ==> tenant_ok(
+            (#[trigger] m[i].1[j]).0,
+        ) && id_ok(m[i].0, m[i].1[j].1)
+}
+
+/// The text of an id given as text.
+pub open spec fn id_text(value: ExternalId) -> Option<Seq<char>> {
+    match value {
+        ExternalId::Int(_) => None,
+        ExternalId::Text(text) => Some(text@),
+    }
+}
+
+/// Whether `normalise_external_id` takes `value` for `platform`.
+pub open spec fn normalises(platform: Seq<char>, value: ExternalId) -> bool {
+    match value {
+        ExternalId::Int(n) => takes_numbers(kind_spec(platform)) && n >= 0,
+        ExternalId::Text(text) => id_ok(platform, text@),
+    }
+}
+
+// ---- The shard. ----
+
+/// One rule's shard. A rule with no stored id has no
+/// platforms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shard {
+    /// The file.
+    pub path: PathBuf,
+    /// The rule's canonical UUID.
+    pub object_uuid: String,
+    /// Each platform's tenants and their ids.
+    pub platforms: IndexMap<String, IndexMap<String, String>>,
+    /// Root keys this version does not read, kept as written.
+    pub extra: serde_json::Map<String, serde_json::Value>,
+    /// Whether the file exists.
+    pub r#exists: bool,
 }
 
 // ---- Lemmas about the lookups. ----
@@ -318,308 +476,6 @@ proof fn lemma_stored_push(m: Model, platform: Seq<char>, ts: Tenants, p: Seq<ch
     }
 }
 
-// ---- The kernel. ----
-
-/// `a` and `b` are the same chars.
-fn chars_eq(a: &[char], b: &[char]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a.len(),
-            a.len() == b.len(),
-            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
-        decreases a.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    proof {
-        assert(a@ =~= b@);
-    }
-    true
-}
-
-/// A copy of `s`.
-fn copy_chars(s: &[char]) -> (r: Vec<char>)
-    ensures
-        r@ == s@,
-{
-    let mut out: Vec<char> = Vec::with_capacity(s.len());
-    out.extend_from_slice(s);
-    proof {
-        assert(out@ =~= s@);
-    }
-    out
-}
-
-/// The tenants of a platform that has just the one.
-#[expect(clippy::vec_init_then_push, reason = "Verus has no `vec!` of one element")]
-fn only_binding(b: Binding) -> (r: Vec<Binding>)
-    ensures
-        r@ == seq![b],
-{
-    let mut tenants: Vec<Binding> = Vec::new();
-    tenants.push(b);
-    tenants
-}
-
-/// The first platform called `platform`.
-fn find_platform(list: &[PlatformBindings], platform: &[char]) -> (r: Option<usize>)
-    ensures
-        r is Some ==> r->Some_0 < list.len() && list@[r->Some_0 as int].platform@ == platform@
-            && forall|j: int| 0 <= j < r->Some_0 ==> (#[trigger] list@[j]).platform@ != platform@,
-        r is None ==> forall|j: int| 0 <= j < list.len() ==> (#[trigger] list@[j]).platform@ != platform@,
-{
-    let mut i: usize = 0;
-    while i < list.len()
-        invariant
-            i <= list.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).platform@ != platform@,
-        decreases list.len() - i,
-    {
-        if chars_eq(&list[i].platform, platform) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The first tenant called `tenant`.
-fn find_tenant(ts: &[Binding], tenant: &[char]) -> (r: Option<usize>)
-    ensures
-        r is Some ==> r->Some_0 < ts.len() && ts@[r->Some_0 as int].tenant@ == tenant@
-            && forall|j: int| 0 <= j < r->Some_0 ==> (#[trigger] ts@[j]).tenant@ != tenant@,
-        r is None ==> forall|j: int| 0 <= j < ts.len() ==> (#[trigger] ts@[j]).tenant@ != tenant@,
-{
-    let mut i: usize = 0;
-    while i < ts.len()
-        invariant
-            i <= ts.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] ts@[j]).tenant@ != tenant@,
-        decreases ts.len() - i,
-    {
-        if chars_eq(&ts[i].tenant, tenant) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Where the shard stores the id for `tenant` of `platform` (`Shard::get`):
-/// the platform's position and the tenant's, `None` when there is none.
-pub fn find_binding(list: &[PlatformBindings], platform: &[char], tenant: &[char]) -> (r: Option<
-    (usize, usize),
->)
-    ensures
-        (r is Some) == (stored(model(list@), platform@, tenant@) is Some),
-        r is Some ==> r->Some_0.0 < list.len() && r->Some_0.1 < list@[r->Some_0.0 as int].tenants@.len()
-            && stored(model(list@), platform@, tenant@) == Some(
-            list@[r->Some_0.0 as int].tenants@[r->Some_0.1 as int].id@,
-        ),
-{
-    let found = find_platform(list, platform);
-    match found {
-        None => {
-            proof {
-                let m = model(list@);
-                assert forall|j: int| 0 <= j < m.len() implies (#[trigger] m[j]).0 != platform@ by {
-                    assert(m[j] == list@[j]@);
-                }
-                lemma_stored_skip(m, platform@, tenant@, m.len() as int);
-                assert(m.skip(m.len() as int) =~= Model::empty());
-            }
-            None
-        },
-        Some(i) => {
-            let entry = &list[i];
-            proof {
-                let m = model(list@);
-                assert forall|j: int| 0 <= j < i as int implies (#[trigger] m[j]).0 != platform@ by {
-                    assert(m[j] == list@[j]@);
-                }
-                lemma_stored_skip(m, platform@, tenant@, i as int);
-                assert(m.skip(i as int)[0] == list@[i as int]@);
-            }
-            match find_tenant(entry.tenants.as_slice(), tenant) {
-                None => {
-                    proof {
-                        let ts = model(list@)[i as int].1;
-                        assert(ts =~= entry.tenants@.map_values(|b: Binding| b@));
-                        assert forall|k: int| 0 <= k < ts.len() implies (#[trigger] ts[k]).0
-                            != tenant@ by {
-                            assert(ts[k] == entry.tenants@[k]@);
-                        }
-                        lemma_tenant_id_skip(ts, tenant@, ts.len() as int);
-                        assert(ts.skip(ts.len() as int) =~= Tenants::empty());
-                    }
-                    None
-                },
-                Some(j) => {
-                    proof {
-                        let ts = model(list@)[i as int].1;
-                        assert(ts =~= entry.tenants@.map_values(|b: Binding| b@));
-                        assert forall|k: int| 0 <= k < j as int implies (#[trigger] ts[k]).0
-                            != tenant@ by {
-                            assert(ts[k] == entry.tenants@[k]@);
-                        }
-                        lemma_tenant_id_skip(ts, tenant@, j as int);
-                        assert(ts.skip(j as int)[0] == entry.tenants@[j as int]@);
-                    }
-                    Some((i, j))
-                },
-            }
-        },
-    }
-}
-
-/// Binds `tenant` of `platform` to `id` (`Shard::set`): the lookup of that
-/// pair finds `id`, no other lookup changes, and the platform is listed.
-#[expect(clippy::too_many_lines, reason = "the proof is most of the body")]
-pub fn set_binding(list: &mut Vec<PlatformBindings>, platform: &[char], tenant: &[char], id: &[char])
-    ensures
-        stored(model(final(list)@), platform@, tenant@) == Some(id@),
-        forall|p: Seq<char>, t: Seq<char>|
-            !(p == platform@ && t == tenant@) ==> stored(model(final(list)@), p, t) == stored(
-                model(old(list)@),
-                p,
-                t,
-            ),
-        forall|p: Seq<char>|
-            lists(model(final(list)@), p) == (lists(model(old(list)@), p) || p == platform@),
-{
-    let ghost before = model(list@);
-    match find_platform(list.as_slice(), platform) {
-        None => {
-            let b = Binding { tenant: copy_chars(tenant), id: copy_chars(id) };
-            let tenants = only_binding(b);
-            let ghost ts: Tenants = seq![(tenant@, id@)];
-            let entry = PlatformBindings { platform: copy_chars(platform), tenants };
-            proof {
-                assert(entry.tenants@ =~= seq![b]);
-                assert(entry.tenants@.map_values(|x: Binding| x@) =~= ts);
-                assert(entry@ == (platform@, ts));
-            }
-            list.push(entry);
-            proof {
-                assert(model(list@) =~= before.push((platform@, ts)));
-                assert forall|k: int| 0 <= k < before.len() implies (#[trigger] before[k]).0
-                    != platform@ by {
-                    assert(before[k] == old(list)@[k]@);
-                }
-                assert(tenant_id(ts, tenant@) == Some(id@)) by {
-                    assert(ts[0].0 == tenant@);
-                }
-                assert forall|t: Seq<char>| t != tenant@ implies tenant_id(ts, t) is None by {
-                    assert(ts[0].0 != t);
-                    assert(tenant_id(ts, t) == tenant_id(ts.skip(1), t));
-                    assert(ts.skip(1) =~= Seq::<(Seq<char>, Seq<char>)>::empty());
-                    assert(tenant_id(Tenants::empty(), t) is None);
-                }
-                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
-                    implies stored(model(list@), p, t) == #[trigger] stored(before, p, t) by {
-                    lemma_stored_push(before, platform@, ts, p, t);
-                    if p == platform@ {
-                        lemma_stored_skip(before, platform@, t, before.len() as int);
-                        assert(before.skip(before.len() as int) =~= Model::empty());
-                        assert(stored(Model::empty(), platform@, t) is None);
-                    }
-                }
-                lemma_stored_push(before, platform@, ts, platform@, tenant@);
-                assert forall|p: Seq<char>| lists(model(list@), p) == (#[trigger] lists(before, p) || p
-                    == platform@) by {
-                    lemma_stored_push(before, platform@, ts, p, tenant@);
-                }
-            };
-        },
-        Some(i) => {
-            let ghost old_list = list@;
-            proof {
-                assert forall|j: int| 0 <= j < i as int implies (#[trigger] before[j]).0
-                    != platform@ by {
-                    assert(before[j] == old_list[j]@);
-                }
-            }
-            let ghost old_ts = before[i as int].1;
-            let entry = &mut list[i];
-            let found = find_tenant(entry.tenants.as_slice(), tenant);
-            match found {
-                Some(j) => {
-                    let ghost pre = entry.tenants@;
-                    entry.tenants[j].id = copy_chars(id);
-                    proof {
-                        let new_ts = entry.tenants@.map_values(|b: Binding| b@);
-                        assert(old_ts =~= pre.map_values(|b: Binding| b@));
-                        assert(new_ts =~= old_ts.update(j as int, (tenant@, id@)));
-                        assert forall|k: int| 0 <= k < j as int implies (#[trigger] old_ts[k]).0
-                            != tenant@ by {
-                            assert(old_ts[k] == pre[k]@);
-                        }
-                        assert(old_ts[j as int].0 == tenant@);
-                    };
-                },
-                None => {
-                    let ghost pre = entry.tenants@;
-                    entry.tenants.push(Binding { tenant: copy_chars(tenant), id: copy_chars(id) });
-                    proof {
-                        assert(old_ts =~= pre.map_values(|b: Binding| b@));
-                    };
-                },
-            }
-            proof {
-                let new_entry_ts = list@[i as int]@.1;
-                assert(model(list@) =~= before.update(i as int, (platform@, new_entry_ts))) by {
-                    assert forall|k: int| 0 <= k < list@.len() && k != i as int implies list@[k]
-                        == #[trigger] old_list[k] by {}
-                }
-                assert(list@[i as int].platform@ == platform@);
-                assert forall|t: Seq<char>| #[trigger] tenant_id(new_entry_ts, t) == if t == tenant@ {
-                    Some(id@)
-                } else {
-                    tenant_id(old_ts, t)
-                } by {
-                    if found is Some {
-                        let j = found->Some_0;
-                        assert(new_entry_ts =~= old_ts.update(j as int, (tenant@, id@)));
-                        lemma_tenant_id_update(old_ts, tenant@, j as int, id@, t);
-                    } else {
-                        assert(new_entry_ts =~= old_ts.push((tenant@, id@)));
-                        assert forall|k: int| 0 <= k < old_ts.len() implies (#[trigger] old_ts[k]).0
-                            != tenant@ by {
-                            assert(old_ts[k] == entry.tenants@[k]@);
-                        }
-                        lemma_tenant_id_push(old_ts, tenant@, id@, t);
-                    }
-                }
-                lemma_stored_update(before, platform@, i as int, new_entry_ts, platform@, tenant@);
-                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
-                    implies stored(model(list@), p, t) == #[trigger] stored(before, p, t) by {
-                    lemma_stored_update(before, platform@, i as int, new_entry_ts, p, t);
-                    if p == platform@ {
-                        lemma_stored_skip(before, platform@, t, i as int);
-                    }
-                }
-                assert forall|p: Seq<char>| lists(model(list@), p) == (#[trigger] lists(before, p) || p
-                    == platform@) by {
-                    lemma_stored_update(before, platform@, i as int, new_entry_ts, p, tenant@);
-                    if p == platform@ {
-                        lemma_stored_skip(before, platform@, tenant@, i as int);
-                    }
-                }
-            };
-        },
-    }
-}
-
 
 /// A platform's tenants with `tenant` removed, at `j`, when it is the first
 /// and the only one by that name.
@@ -693,224 +549,6 @@ proof fn lemma_stored_remove(m: Model, platform: Seq<char>, i: int, p: Seq<char>
     }
 }
 
-/// Some tenant of the first platform called `platform` is not `tenant`.
-pub open spec fn has_other(m: Model, platform: Seq<char>, tenant: Seq<char>) -> bool
-    decreases m.len(),
-{
-    if m.len() == 0 {
-        false
-    } else if m[0].0 == platform {
-        exists|j: int| 0 <= j < m[0].1.len() && (#[trigger] m[0].1[j]).0 != tenant
-    } else {
-        has_other(m.skip(1), platform, tenant)
-    }
-}
-
-/// `has_other` skips the platforms before the first with the name.
-proof fn lemma_has_other_skip(m: Model, platform: Seq<char>, tenant: Seq<char>, k: int)
-    requires
-        0 <= k <= m.len(),
-        forall|j: int| 0 <= j < k ==> (#[trigger] m[j]).0 != platform,
-    ensures
-        has_other(m, platform, tenant) == has_other(m.skip(k), platform, tenant),
-    decreases k,
-{
-    if k > 0 {
-        let rest = m.skip(1);
-        assert(m[0].0 != platform);
-        assert(has_other(m, platform, tenant) == has_other(rest, platform, tenant));
-        assert forall|j: int| 0 <= j < k - 1 implies (#[trigger] rest[j]).0 != platform by {
-            assert(rest[j] == m[j + 1]);
-        }
-        lemma_has_other_skip(rest, platform, tenant, k - 1);
-        assert(rest.skip(k - 1) =~= m.skip(k));
-    } else {
-        assert(m.skip(0) =~= m);
-    }
-}
-
-/// Drops `tenant` of `platform` (`Shard::remove`) and returns its id; the
-/// platform goes with its last tenant.
-#[expect(clippy::too_many_lines, reason = "the proof is most of the body")]
-pub fn remove_binding(list: &mut Vec<PlatformBindings>, platform: &[char], tenant: &[char]) -> (r: Option<
-    Vec<char>,
->)
-    requires
-        unique(model(old(list)@)),
-    ensures
-        (r is Some) == (stored(model(old(list)@), platform@, tenant@) is Some),
-        r is Some ==> stored(model(old(list)@), platform@, tenant@) == Some(r->Some_0@),
-        stored(model(final(list)@), platform@, tenant@) is None,
-        forall|p: Seq<char>, t: Seq<char>|
-            !(p == platform@ && t == tenant@) ==> stored(model(final(list)@), p, t) == stored(
-                model(old(list)@),
-                p,
-                t,
-            ),
-        forall|p: Seq<char>| p != platform@ ==> lists(model(final(list)@), p) == lists(
-            model(old(list)@),
-            p,
-        ),
-        lists(model(final(list)@), platform@) == has_other(
-            model(old(list)@),
-            platform@,
-            tenant@,
-        ),
-{
-    let ghost old_m = model(list@);
-    let ghost old_list = list@;
-    proof {
-        assert(old_m.len() == old_list.len());
-    }
-    match find_platform(list.as_slice(), platform) {
-        None => {
-            proof {
-                assert forall|k: int| 0 <= k < old_m.len() implies (#[trigger] old_m[k]).0
-                    != platform@ by {
-                    assert(old_m[k] == old_list[k]@);
-                }
-                lemma_stored_skip(old_m, platform@, tenant@, old_m.len() as int);
-                lemma_has_other_skip(old_m, platform@, tenant@, old_m.len() as int);
-                assert(old_m.skip(old_m.len() as int) =~= Model::empty());
-                assert(stored(Model::empty(), platform@, tenant@) is None);
-                assert(lists(Model::empty(), platform@) == false);
-                assert(has_other(Model::empty(), platform@, tenant@) == false);
-            }
-            None
-        },
-        Some(i) => {
-            proof {
-                assert forall|k: int| 0 <= k < i as int implies (#[trigger] old_m[k]).0
-                    != platform@ by {
-                    assert(old_m[k] == old_list[k]@);
-                }
-                assert(old_m[i as int].0 == platform@);
-                // Platforms are listed once: no other has the name.
-                assert forall|k: int| 0 <= k < old_m.len() && k != i as int implies (
-                #[trigger] old_m[k]).0 != platform@ by {
-                    if k < i as int {
-                    } else {
-                        assert(old_m[i as int].0 != old_m[k].0);
-                    }
-                }
-            }
-            let ghost old_ts = old_m[i as int].1;
-            let entry = &mut list[i];
-            let ghost pre = entry.tenants@;
-            let found = find_tenant(entry.tenants.as_slice(), tenant);
-            let removed: Option<Vec<char>> = match found {
-                Some(j) => {
-                    let gone = entry.tenants.remove(j);
-                    proof {
-                        assert(gone == pre[j as int]);
-                    }
-                    Some(gone.id)
-                },
-                None => None,
-            };
-            let emptied = entry.tenants.is_empty();
-            let ghost new_ts = entry.tenants@.map_values(|b: Binding| b@);
-            let ghost m1 = old_m.update(i as int, (platform@, new_ts));
-            proof {
-                assert(old_ts =~= pre.map_values(|b: Binding| b@));
-                assert(model(list@) =~= m1) by {
-                    assert forall|k: int| 0 <= k < list@.len() && k != i as int implies list@[k]
-                        == #[trigger] old_list[k] by {}
-                }
-                if found is Some {
-                    let j = found->Some_0 as int;
-                    assert(new_ts =~= old_ts.remove(j));
-                    assert forall|k: int| 0 <= k < j implies (#[trigger] old_ts[k]).0 != tenant@ by {
-                        assert(old_ts[k] == pre[k]@);
-                    }
-                    assert(old_ts[j] == pre[j]@);
-                    assert(removed->Some_0@ == old_ts[j].1);
-                } else {
-                    assert(new_ts =~= old_ts);
-                    assert forall|k: int| 0 <= k < old_ts.len() implies (#[trigger] old_ts[k]).0
-                        != tenant@ by {
-                        assert(old_ts[k] == pre[k]@);
-                    }
-                }
-                assert forall|a: int, b: int|
-                    0 <= a < b < old_ts.len() implies (#[trigger] old_ts[a]).0
-                    != (#[trigger] old_ts[b]).0 by {
-                    assert(old_m[i as int].1[a] == old_ts[a]);
-                }
-                lemma_remove_tenant(old_ts, tenant@, found, new_ts);
-                // What the platform had for each tenant, as the shard stores it.
-                assert forall|t: Seq<char>| stored(old_m, platform@, t) == #[trigger] tenant_id(old_ts, t) by {
-                    lemma_stored_skip(old_m, platform@, t, i as int);
-                    assert(old_m.skip(i as int)[0] == old_m[i as int]);
-                    assert(stored(old_m.skip(i as int), platform@, t) == tenant_id(old_ts, t));
-                }
-                lemma_stored_skip(old_m, platform@, tenant@, i as int);
-                lemma_has_other_skip(old_m, platform@, tenant@, i as int);
-                assert(old_m.skip(i as int)[0] == old_m[i as int]);
-                assert(has_other(old_m.skip(i as int), platform@, tenant@) == (exists|k: int|
-                    0 <= k < old_ts.len() && (#[trigger] old_ts[k]).0 != tenant@));
-                assert(lists(old_m, platform@) == lists(old_m.skip(i as int), platform@));
-                assert(lists(old_m.skip(i as int), platform@));
-                assert forall|p: Seq<char>, t: Seq<char>| #[trigger] stored(m1, p, t) == if p == platform@ {
-                    tenant_id(new_ts, t)
-                } else {
-                    stored(old_m, p, t)
-                } by {
-                    lemma_stored_update(old_m, platform@, i as int, new_ts, p, t);
-                }
-                assert forall|p: Seq<char>| lists(m1, p) == lists(old_m, p) by {
-                    lemma_stored_update(old_m, platform@, i as int, new_ts, p, tenant@);
-                }
-                assert(emptied == (new_ts.len() == 0));
-            }
-            if emptied {
-                list.remove(i);
-                proof {
-                    assert(m1[i as int].0 == platform@);
-                    assert forall|k: int| 0 <= k < m1.len() && k != i as int implies (
-                    #[trigger] m1[k]).0 != platform@ by {
-                        assert(m1[k] == old_m[k]);
-                    }
-                    assert(model(list@) =~= m1.remove(i as int));
-                    assert forall|p: Seq<char>, t: Seq<char>|
-                        #[trigger] stored(model(list@), p, t) == if p == platform@ {
-                        None
-                    } else {
-                        stored(m1, p, t)
-                    } by {
-                        lemma_stored_remove(m1, platform@, i as int, p, t);
-                    }
-                    assert forall|p: Seq<char>| #[trigger] lists(model(list@), p) == (p != platform@ && lists(
-                        m1,
-                        p,
-                    )) by {
-                        lemma_stored_remove(m1, platform@, i as int, p, tenant@);
-                    }
-                };
-            }
-            proof {
-                let fin = model(list@);
-                // The platform's tenants answer as they did, bar the one dropped.
-                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
-                    implies stored(fin, p, t) == stored(old_m, p, t) by {
-                    if p == platform@ {
-                        assert(stored(m1, p, t) == tenant_id(new_ts, t));
-                        assert(tenant_id(new_ts, t) == tenant_id(old_ts, t));
-                        assert(stored(old_m, platform@, t) == tenant_id(old_ts, t));
-                    }
-                }
-                assert(stored(old_m, platform@, tenant@) == tenant_id(old_ts, tenant@));
-                assert(stored(fin, platform@, tenant@) is None);
-                assert forall|p: Seq<char>| p != platform@ implies lists(fin, p) == lists(
-                    old_m,
-                    p,
-                ) by {}
-                assert(lists(fin, platform@) == has_other(old_m, platform@, tenant@));
-            }
-            removed
-        },
-    }
-}
 
 /// What dropping `tenant` from a platform's tenants does: the first tenant by
 /// that name goes (`found`, at `j`), and every other lookup answers as it did;
@@ -976,42 +614,1422 @@ proof fn lemma_remove_tenant(ts: Tenants, tenant: Seq<char>, found: Option<usize
     }
 }
 
-/// What `load` keeps of the platforms `render` wrote: `read_platforms` drops
-/// a platform without a tenant and keeps the order of the others.
-pub open spec fn read_back(m: Model) -> Model
-    decreases m.len(),
+
+// ---- Adapters: one call into another crate each, its contract stated on
+// the model. Trusted: docs/internal/proofs.md. ----
+
+/// Where `platform` is in `m` (`IndexMap::get_index_of`). An `IndexMap`'s
+/// keys are unique, and so are those of each map it holds.
+#[verifier::external_body]
+fn platform_at(m: &Platforms, platform: &str) -> (r: Option<usize>)
+    ensures
+        unique(view_of(*m)),
+        r is Some ==> r->Some_0 < view_of(*m).len() && view_of(*m)[r->Some_0 as int].0 == platform@,
+        r is None ==> forall|i: int|
+            0 <= i < view_of(*m).len() ==> (#[trigger] view_of(*m)[i]).0 != platform@,
 {
-    if m.len() == 0 {
-        m
-    } else {
-        let rest = read_back(m.skip(1));
-        if m[0].1.len() > 0 {
-            seq![m[0]] + rest
-        } else {
-            rest
-        }
+    m.get_index_of(platform)
+}
+
+/// Where `tenant` is among the tenants of platform `i`
+/// (`IndexMap::get_index_of`).
+#[verifier::external_body]
+fn tenant_at(m: &Platforms, i: usize, tenant: &str) -> (r: Option<usize>)
+    requires
+        i < view_of(*m).len(),
+    ensures
+        r is Some ==> r->Some_0 < view_of(*m)[i as int].1.len() && view_of(*m)[i as int].1[r->Some_0 as int].0
+            == tenant@,
+        r is None ==> forall|j: int|
+            0 <= j < view_of(*m)[i as int].1.len() ==> (#[trigger] view_of(*m)[i as int].1[j]).0
+                != tenant@,
+{
+    m.get_index(i).and_then(|(_, tenants)| tenants.get_index_of(tenant))
+}
+
+/// The id of tenant `j` of platform `i` (`IndexMap::get_index`).
+#[verifier::external_body]
+fn id_at(m: &Platforms, i: usize, j: usize) -> (r: &str)
+    requires
+        i < view_of(*m).len(),
+        j < view_of(*m)[i as int].1.len(),
+    ensures
+        r@ == view_of(*m)[i as int].1[j as int].1,
+{
+    m.get_index(i).and_then(|(_, tenants)| tenants.get_index(j)).map_or("", |(_, id)| id.as_str())
+}
+
+/// How many tenants platform `i` has (`IndexMap::len`).
+#[verifier::external_body]
+fn tenant_count(m: &Platforms, i: usize) -> (r: usize)
+    requires
+        i < view_of(*m).len(),
+    ensures
+        r == view_of(*m)[i as int].1.len(),
+{
+    m.get_index(i).map_or(0, |(_, tenants)| tenants.len())
+}
+
+/// Tenant `j` of platform `i` bound to `id` instead, in its place
+/// (`IndexMap::insert` of a key it holds).
+#[verifier::external_body]
+fn set_id_at(m: &mut Platforms, i: usize, j: usize, id: String)
+    requires
+        i < view_of(*old(m)).len(),
+        j < view_of(*old(m))[i as int].1.len(),
+    ensures
+        view_of(*final(m)) == view_of(*old(m)).update(
+            i as int,
+            (
+                view_of(*old(m))[i as int].0,
+                view_of(*old(m))[i as int].1.update(j as int, (view_of(*old(m))[i as int].1[j as int].0, id@)),
+            ),
+        ),
+{
+    if let Some((_, tenants)) = m.get_index_mut(i)
+        && let Some((_, stored)) = tenants.get_index_mut(j)
+    {
+        *stored = id;
     }
 }
 
-/// `load` after `render` gives back the bindings of a shard none of whose
-/// platforms is empty (`set` never leaves one, `remove` drops it): the same
-/// platforms, tenants and ids, in the same order. Over the model: the JSON
-/// text between them is `serde_json`'s (docs/internal/proofs.md).
-pub proof fn lemma_load_after_render(m: Model)
+/// `tenant`, which platform `i` does not list, bound to `id` after its
+/// tenants (`IndexMap::insert` of a new key).
+#[verifier::external_body]
+fn push_tenant(m: &mut Platforms, i: usize, tenant: String, id: String)
     requires
-        none_empty(m),
+        i < view_of(*old(m)).len(),
+        forall|j: int|
+            0 <= j < view_of(*old(m))[i as int].1.len() ==> (#[trigger] view_of(*old(m))[i as int].1[j]).0
+                != tenant@,
     ensures
-        read_back(m) == m,
+        view_of(*final(m)) == view_of(*old(m)).update(
+            i as int,
+            (view_of(*old(m))[i as int].0, view_of(*old(m))[i as int].1.push((tenant@, id@))),
+        ),
+{
+    if let Some((_, tenants)) = m.get_index_mut(i) {
+        tenants.insert(tenant, id);
+    }
+}
+
+/// `platform`, which `m` does not list, with its one tenant, after the
+/// other platforms (`IndexMap::insert` of a new key).
+#[verifier::external_body]
+fn push_platform(m: &mut Platforms, platform: String, tenant: String, id: String)
+    requires
+        forall|k: int| 0 <= k < view_of(*old(m)).len() ==> (#[trigger] view_of(*old(m))[k]).0 != platform@,
+    ensures
+        view_of(*final(m)) == view_of(*old(m)).push((platform@, seq![(tenant@, id@)])),
+{
+    m.entry(platform).or_default().insert(tenant, id);
+}
+
+/// Tenant `j` of platform `i` dropped, the others kept in order
+/// (`IndexMap::shift_remove_index`); its id.
+#[verifier::external_body]
+fn remove_tenant_at(m: &mut Platforms, i: usize, j: usize) -> (r: String)
+    requires
+        i < view_of(*old(m)).len(),
+        j < view_of(*old(m))[i as int].1.len(),
+    ensures
+        r@ == view_of(*old(m))[i as int].1[j as int].1,
+        view_of(*final(m)) == view_of(*old(m)).update(
+            i as int,
+            (view_of(*old(m))[i as int].0, view_of(*old(m))[i as int].1.remove(j as int)),
+        ),
+{
+    m.get_index_mut(i)
+        .and_then(|(_, tenants)| tenants.shift_remove_index(j))
+        .map_or_else(String::new, |(_, id)| id)
+}
+
+/// Platform `i` dropped, the others kept in order
+/// (`IndexMap::shift_remove_index`).
+#[verifier::external_body]
+fn remove_platform_at(m: &mut Platforms, i: usize)
+    requires
+        i < view_of(*old(m)).len(),
+    ensures
+        view_of(*final(m)) == view_of(*old(m)).remove(i as int),
+{
+    m.shift_remove_index(i);
+}
+
+/// `text` without its surrounding white space (`str::trim`).
+#[verifier::external_body]
+fn trim_text(text: &str) -> (r: &str)
+    ensures
+        r@ == trimmed(text@),
+{
+    text.trim()
+}
+
+/// Whether `a` and `b` are the same text (`str`'s `==`).
+#[verifier::external_body]
+fn same_text(a: &str, b: &str) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    a == b
+}
+
+/// Whether a shard may bind `platform`'s rules to ids (`stores_ids`).
+#[verifier::external_body]
+fn stores(platform: &str) -> (r: bool)
+    ensures
+        r == stores_spec(platform@),
+{
+    stores_ids(platform)
+}
+
+/// The kind of ids `platform` takes (`id_kind`).
+#[verifier::external_body]
+fn kind_of(platform: &str) -> (r: IdKind)
+    ensures
+        r == kind_spec(platform@),
+{
+    id_kind(platform)
+}
+
+/// Whether `kind` stores a number as its decimal text
+/// (`IdKind::refuses_number` is `None`).
+#[verifier::external_body]
+fn numbers_taken(kind: IdKind) -> (r: bool)
+    ensures
+        r == takes_numbers(kind),
+{
+    kind.refuses_number().is_none()
+}
+
+/// The shape `text` lacks for `kind`, if any (`IdKind::shape_problem`).
+#[verifier::external_body]
+fn shape_problem(kind: IdKind, text: &str) -> (r: Option<IdShape>)
+    ensures
+        (r is None) == shaped(kind, text@),
+{
+    kind.shape_problem(text)
+}
+
+/// The decimal text of `number` (`i64::to_string`): ASCII digits, of the
+/// shape of a kind that takes numbers. Such a kind is `Int`, whose shape is
+/// a canonical decimal, or text without a pattern, which takes any text.
+#[verifier::external_body]
+fn decimal(kind: IdKind, number: i64) -> (r: String)
+    requires
+        takes_numbers(kind),
+        number >= 0,
+    ensures
+        r@.len() > 0,
+        forall|i: int| 0 <= i < r@.len() ==> 48 <= (#[trigger] r@[i] as u32) <= 57,
+        shaped(kind, r@),
+{
+    // `kind` is the contract's: the text is the same for every kind.
+    let _ = kind;
+    number.to_string()
+}
+
+// The errors' messages (`format!`): no contract says anything of them.
+
+#[verifier::external_body]
+fn number_refused(platform: &str, number: i64, kind: IdKind) -> StateError {
+    let shape = kind.refuses_number().map_or("", |pattern| pattern.shape);
+    StateError::new(
+        "external_id_shape",
+        format!("{platform} external id {number} is a number, not {shape}"),
+    )
+}
+
+#[verifier::external_body]
+fn number_negative(platform: &str, number: i64) -> StateError {
+    StateError::new("external_id_shape", format!("{platform} external id {number} is negative"))
+}
+
+#[verifier::external_body]
+fn id_empty(platform: &str) -> StateError {
+    StateError::new("external_id_shape", format!("{platform} external id is empty"))
+}
+
+#[verifier::external_body]
+fn id_misshaped(platform: &str, text: &str, shape: IdShape) -> StateError {
+    match shape {
+        IdShape::CanonicalDecimal => StateError::new(
+            "external_id_shape",
+            format!(
+                "{platform} external id {text:?} is not a canonical decimal integer (no sign, \
+                 no leading zeroes)"
+            ),
+        ),
+        IdShape::Pattern(pattern) => StateError::new(
+            "external_id_shape",
+            format!("{platform} external id {text:?} is not {}", pattern.shape),
+        ),
+    }
+}
+
+#[verifier::external_body]
+fn platform_refused(platform: &str) -> StateError {
+    StateError::new(
+        "deployment_state_platform",
+        format!("{platform} does not store external ids in deployment state"),
+    )
+}
+
+#[verifier::external_body]
+fn tenant_empty(platform: &str) -> StateError {
+    StateError::new("external_id_shape", format!("{platform} tenant name is empty"))
+}
+
+// ---- Lemmas about text. ----
+
+/// Trimming the start leaves a suffix that does not start with white space.
+proof fn lemma_trim_start_shape(s: Seq<char>)
+    ensures
+        trim_start(s).len() <= s.len(),
+        trim_start(s).len() == 0 || !is_white_space(trim_start(s)[0]),
+        trim_start(s) == s.skip(s.len() - trim_start(s).len()),
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s[0]) {
+        lemma_trim_start_shape(s.skip(1));
+        assert(s.skip(1).skip(s.skip(1).len() - trim_start(s.skip(1)).len()) =~= s.skip(
+            s.len() - trim_start(s).len(),
+        ));
+    } else {
+        assert(s.skip(0) =~= s);
+    }
+}
+
+/// Trimming the end leaves a prefix that does not end with white space.
+proof fn lemma_trim_end_shape(s: Seq<char>)
+    ensures
+        trim_end(s).len() <= s.len(),
+        trim_end(s).len() == 0 || !is_white_space(trim_end(s).last()),
+        trim_end(s) == s.take(trim_end(s).len() as int),
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s.last()) {
+        lemma_trim_end_shape(s.drop_last());
+        assert(s.drop_last().take(trim_end(s.drop_last()).len() as int) =~= s.take(
+            trim_end(s).len() as int,
+        ));
+    } else {
+        assert(s.take(s.len() as int) =~= s);
+    }
+}
+
+/// Text that neither starts nor ends with white space is its own trim.
+proof fn lemma_trim_plain(s: Seq<char>)
+    requires
+        s.len() == 0 || (!is_white_space(s[0]) && !is_white_space(s.last())),
+    ensures
+        trimmed(s) == s,
+{
+    assert(trim_start(s) == s);
+    assert(trim_end(s) == s);
+}
+
+/// Trimming twice is trimming once.
+proof fn lemma_trim_idempotent(s: Seq<char>)
+    ensures
+        trimmed(trimmed(s)) == trimmed(s),
+{
+    let a = trim_start(s);
+    let b = trim_end(a);
+    lemma_trim_start_shape(s);
+    lemma_trim_end_shape(a);
+    if b.len() > 0 {
+        assert(b[0] == a[0]);
+    }
+    lemma_trim_plain(b);
+}
+
+/// Digits are their own trim, and not blank.
+proof fn lemma_digits_trimmed(s: Seq<char>)
+    requires
+        s.len() > 0,
+        forall|i: int| 0 <= i < s.len() ==> 48 <= (#[trigger] s[i] as u32) <= 57,
+    ensures
+        trimmed(s) == s,
+{
+    assert(48 <= (s[0] as u32) <= 57);
+    assert(48 <= (s[s.len() - 1] as u32) <= 57);
+    assert(!is_white_space(s[0]));
+    assert(!is_white_space(s.last()));
+    lemma_trim_plain(s);
+}
+
+// ---- The kernels. ----
+
+/// The tenant `name`, without surrounding whitespace (`tenant_key`).
+pub fn tenant_key(name: &str) -> (r: &str)
+    ensures
+        r@ == trimmed(name@),
+{
+    trim_text(name)
+}
+
+/// *value* as the shard stores it, or `external_id_shape`
+/// (`normalise_external_id`): text that is not blank and has the
+/// platform's shape, as it is; a number the platform takes as a number, not
+/// negative, as its decimal text.
+///
+/// # Errors
+///
+/// *value* is not in *platform*'s shape.
+pub fn normalise_external_id(platform: &str, value: &ExternalId) -> (r: Result<String, StateError>)
+    ensures
+        (r is Ok) == normalises(platform@, *value),
+        r is Ok ==> id_ok(platform@, r->Ok_0@),
+        r is Ok && id_text(*value) is Some ==> Some(r->Ok_0@) == id_text(*value),
+{
+    let kind = kind_of(platform);
+    match value {
+        ExternalId::Int(number) => {
+            if !numbers_taken(kind) {
+                return Err(number_refused(platform, *number, kind));
+            }
+            if *number < 0 {
+                return Err(number_negative(platform, *number));
+            }
+            let text = decimal(kind, *number);
+            proof {
+                lemma_digits_trimmed(text@);
+            }
+            Ok(text)
+        },
+        ExternalId::Text(text) => {
+            if trim_text(text.as_str()).is_empty() {
+                return Err(id_empty(platform));
+            }
+            match shape_problem(kind, text.as_str()) {
+                Some(shape) => Err(id_misshaped(platform, text.as_str(), shape)),
+                None => Ok(text.clone()),
+            }
+        },
+    }
+}
+
+/// Why `read_tenants` refuses a tenant and its id.
+pub(crate) enum TenantProblem {
+    /// The tenant's name is blank.
+    Empty,
+    /// The tenant's name has white space around it.
+    Spaced,
+    /// The id is not of the platform's shape (`normalise_external_id`).
+    Id(StateError),
+}
+
+/// What `read_tenants` holds against `tenant` and its `id` of `platform`:
+/// nothing exactly when the tenant is trimmed and not empty and the id is of
+/// the platform's shape (`tenant_ok`, `id_ok`).
+pub(crate) fn tenant_problem(platform: &str, tenant: &str, id: &str) -> (r: Option<TenantProblem>)
+    ensures
+        (r is None) == (tenant_ok(tenant@) && id_ok(platform@, id@)),
+{
+    let bare = trim_text(tenant);
+    if bare.is_empty() {
+        return Some(TenantProblem::Empty);
+    }
+    if !same_text(tenant, bare) {
+        return Some(TenantProblem::Spaced);
+    }
+    match normalise_external_id(platform, &ExternalId::Text(id.to_owned())) {
+        Err(error) => Some(TenantProblem::Id(error)),
+        Ok(_) => None,
+    }
+}
+
+// ---- Lookups under `unique`. ----
+
+/// With each platform and tenant listed once, the shard stores for a pair
+/// what the platform's entry binds the tenant to.
+proof fn lemma_stored_at(m: Model, i: int, p: Seq<char>, t: Seq<char>)
+    requires
+        unique(m),
+        0 <= i < m.len(),
+        m[i].0 == p,
+    ensures
+        stored(m, p, t) == tenant_id(m[i].1, t),
+        lists(m, p),
+{
+    assert forall|k: int| 0 <= k < i implies (#[trigger] m[k]).0 != p by {
+        assert(m[k].0 != m[i].0);
+    }
+    lemma_stored_skip(m, p, t, i);
+    assert(m.skip(i)[0] == m[i]);
+}
+
+/// A platform no entry names stores nothing and is not listed.
+proof fn lemma_stored_absent(m: Model, p: Seq<char>, t: Seq<char>)
+    requires
+        forall|k: int| 0 <= k < m.len() ==> (#[trigger] m[k]).0 != p,
+    ensures
+        stored(m, p, t) is None,
+        !lists(m, p),
+{
+    lemma_stored_skip(m, p, t, m.len() as int);
+    assert(m.skip(m.len() as int) =~= Model::empty());
+}
+
+/// With each tenant listed once, a tenant's id is the one its entry binds.
+proof fn lemma_tenant_at(ts: Tenants, j: int, t: Seq<char>)
+    requires
+        forall|a: int, b: int| 0 <= a < b < ts.len() ==> (#[trigger] ts[a]).0 != (#[trigger] ts[b]).0,
+        0 <= j < ts.len(),
+        ts[j].0 == t,
+    ensures
+        tenant_id(ts, t) == Some(ts[j].1),
+{
+    assert forall|k: int| 0 <= k < j implies (#[trigger] ts[k]).0 != t by {
+        assert(ts[k].0 != ts[j].0);
+    }
+    lemma_tenant_id_skip(ts, t, j);
+    assert(ts.skip(j)[0] == ts[j]);
+}
+
+/// A tenant no entry names has no id.
+proof fn lemma_tenant_absent(ts: Tenants, t: Seq<char>)
+    requires
+        forall|k: int| 0 <= k < ts.len() ==> (#[trigger] ts[k]).0 != t,
+    ensures
+        tenant_id(ts, t) is None,
+{
+    lemma_tenant_id_skip(ts, t, ts.len() as int);
+    assert(ts.skip(ts.len() as int) =~= Tenants::empty());
+}
+
+/// `lists` is "some entry names the platform".
+proof fn lemma_lists_exists(m: Model, p: Seq<char>)
+    ensures
+        lists(m, p) == (exists|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p),
     decreases m.len(),
 {
     if m.len() > 0 {
         let rest = m.skip(1);
-        assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).1.len() > 0 by {
-            assert(rest[i] == m[i + 1]);
+        lemma_lists_exists(rest, p);
+        if lists(m, p) {
+            if m[0].0 != p {
+                let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 == p;
+                assert(m[i + 1] == rest[i]);
+            }
         }
-        lemma_load_after_render(rest);
-        assert(m[0].1.len() > 0);
-        assert(seq![m[0]] + rest =~= m);
+        if exists|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p {
+            let i = choose|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p;
+            if i > 0 {
+                assert(rest[i - 1] == m[i]);
+            }
+        }
+    }
+}
+
+/// With each platform and tenant listed once: the shard stores `id` for a
+/// pair exactly when an entry binds it.
+proof fn lemma_stored_entries(m: Model, p: Seq<char>, t: Seq<char>)
+    requires
+        unique(m),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0 == p
+                ==> stored(m, p, t) == Some(m[i].1[j].1),
+        stored(m, p, t) is Some ==> exists|i: int, j: int|
+            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]) == (t, stored(m, p, t)->Some_0)
+                && m[i].0 == p,
+{
+    assert forall|i: int, j: int|
+        0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0 == p
+            implies stored(m, p, t) == Some(m[i].1[j].1) by {
+        lemma_stored_at(m, i, p, t);
+        lemma_tenant_at(m[i].1, j, t);
+    }
+    if exists|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p {
+        let i = choose|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p;
+        lemma_stored_at(m, i, p, t);
+        let ts = m[i].1;
+        if exists|j: int| 0 <= j < ts.len() && (#[trigger] ts[j]).0 == t {
+            let j = choose|j: int| 0 <= j < ts.len() && (#[trigger] ts[j]).0 == t;
+            lemma_tenant_at(ts, j, t);
+            assert(m[i].1[j] == (t, stored(m, p, t)->Some_0));
+        } else {
+            lemma_tenant_absent(ts, t);
+        }
+    } else {
+        lemma_stored_absent(m, p, t);
+    }
+}
+
+// ---- Binding and unbinding. ----
+
+/// Binds `tenant` of `platform` to `id` (`Shard::set`): the lookup of that
+/// pair finds `id`, no other lookup changes, the platform is listed, and a
+/// loadable shard stays loadable when the new binding is.
+#[expect(clippy::too_many_lines, reason = "the proof is most of the body")]
+fn bind(m: &mut Platforms, platform: &str, tenant: &str, id: String)
+    ensures
+        stored(view_of(*final(m)), platform@, tenant@) == Some(id@),
+        forall|p: Seq<char>, t: Seq<char>|
+            !(p == platform@ && t == tenant@) ==> stored(view_of(*final(m)), p, t) == stored(
+                view_of(*old(m)),
+                p,
+                t,
+            ),
+        forall|p: Seq<char>|
+            lists(view_of(*final(m)), p) == (lists(view_of(*old(m)), p) || p == platform@),
+        loadable(view_of(*old(m))) && stores_spec(platform@) && tenant_ok(tenant@) && id_ok(
+            platform@,
+            id@,
+        ) ==> loadable(view_of(*final(m))),
+{
+    let ghost before = view_of(*m);
+    let ghost idv = id@;
+    match platform_at(m, platform) {
+        None => {
+            push_platform(m, platform.to_owned(), tenant.to_owned(), id);
+            proof {
+                let ts: Tenants = seq![(tenant@, idv)];
+                let after = view_of(*m);
+                assert(after == before.push((platform@, ts)));
+                assert(tenant_id(ts, tenant@) == Some(idv)) by {
+                    assert(ts[0].0 == tenant@);
+                }
+                assert forall|t: Seq<char>| t != tenant@ implies tenant_id(ts, t) is None by {
+                    assert(ts[0].0 != t);
+                    assert(tenant_id(ts, t) == tenant_id(ts.skip(1), t));
+                    assert(ts.skip(1) =~= Tenants::empty());
+                }
+                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
+                    implies stored(after, p, t) == #[trigger] stored(before, p, t) by {
+                    lemma_stored_push(before, platform@, ts, p, t);
+                    if p == platform@ {
+                        lemma_stored_absent(before, platform@, t);
+                    }
+                }
+                lemma_stored_push(before, platform@, ts, platform@, tenant@);
+                assert forall|p: Seq<char>| lists(after, p) == (#[trigger] lists(before, p) || p
+                    == platform@) by {
+                    lemma_stored_push(before, platform@, ts, p, tenant@);
+                }
+                if loadable(before) && stores_spec(platform@) && tenant_ok(tenant@) && id_ok(
+                    platform@,
+                    idv,
+                ) {
+                    assert forall|i: int, j: int| 0 <= i < j < after.len() implies (
+                    #[trigger] after[i]).0 != (#[trigger] after[j]).0 by {
+                        if j < before.len() {
+                            assert(after[i] == before[i] && after[j] == before[j]);
+                        } else {
+                            assert(after[i] == before[i]);
+                        }
+                    }
+                    assert forall|i: int, a: int, b: int|
+                        0 <= i < after.len() && 0 <= a < b < (#[trigger] after[i]).1.len() implies (
+                    #[trigger] after[i].1[a]).0 != (#[trigger] after[i].1[b]).0 by {
+                        if i < before.len() {
+                            assert(after[i] == before[i]);
+                        }
+                    }
+                    assert forall|i: int| 0 <= i < after.len() implies (#[trigger] after[i]).1.len()
+                        > 0 by {
+                        if i < before.len() {
+                            assert(after[i] == before[i]);
+                        }
+                    }
+                    assert forall|i: int| 0 <= i < after.len() implies stores_spec(
+                        #[trigger] after[i].0,
+                    ) by {
+                        if i < before.len() {
+                            assert(after[i] == before[i]);
+                        }
+                    }
+                    assert forall|i: int, j: int|
+                        0 <= i < after.len() && 0 <= j < (#[trigger] after[i]).1.len() implies tenant_ok(
+                        (#[trigger] after[i].1[j]).0,
+                    ) && id_ok(after[i].0, after[i].1[j].1) by {
+                        if i < before.len() {
+                            assert(after[i] == before[i]);
+                        } else {
+                            assert(after[i].1[j] == (tenant@, idv));
+                        }
+                    }
+                }
+            };
+        },
+        Some(i) => {
+            let found = tenant_at(m, i, tenant);
+            match found {
+                Some(j) => set_id_at(m, i, j, id),
+                None => push_tenant(m, i, tenant.to_owned(), id),
+            }
+            proof {
+                let after = view_of(*m);
+                let old_ts = before[i as int].1;
+                let new_ts = after[i as int].1;
+                assert(after == before.update(i as int, (platform@, new_ts)));
+                assert forall|j: int| 0 <= j < i as int implies (#[trigger] before[j]).0
+                    != platform@ by {
+                    assert(before[j].0 != before[i as int].0);
+                }
+                assert forall|t: Seq<char>| #[trigger] tenant_id(new_ts, t) == if t == tenant@ {
+                    Some(idv)
+                } else {
+                    tenant_id(old_ts, t)
+                } by {
+                    if found is Some {
+                        let j = found->Some_0;
+                        assert(new_ts == old_ts.update(j as int, (tenant@, idv)));
+                        assert forall|k: int| 0 <= k < j as int implies (#[trigger] old_ts[k]).0
+                            != tenant@ by {
+                            assert(old_ts[k].0 != old_ts[j as int].0);
+                        }
+                        lemma_tenant_id_update(old_ts, tenant@, j as int, idv, t);
+                    } else {
+                        assert(new_ts == old_ts.push((tenant@, idv)));
+                        lemma_tenant_id_push(old_ts, tenant@, idv, t);
+                    }
+                }
+                lemma_stored_update(before, platform@, i as int, new_ts, platform@, tenant@);
+                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
+                    implies stored(after, p, t) == #[trigger] stored(before, p, t) by {
+                    lemma_stored_update(before, platform@, i as int, new_ts, p, t);
+                    if p == platform@ {
+                        lemma_stored_at(before, i as int, platform@, t);
+                    }
+                }
+                assert forall|p: Seq<char>| lists(after, p) == (#[trigger] lists(before, p) || p
+                    == platform@) by {
+                    lemma_stored_update(before, platform@, i as int, new_ts, p, tenant@);
+                    lemma_stored_at(before, i as int, platform@, tenant@);
+                }
+                if loadable(before) && stores_spec(platform@) && tenant_ok(tenant@) && id_ok(
+                    platform@,
+                    idv,
+                ) {
+                    // The new tenants: the old ones with one id replaced, or
+                    // one more that no other has the name of.
+                    assert(new_ts.len() > 0);
+                    assert forall|a: int, b: int| 0 <= a < b < new_ts.len() implies (
+                    #[trigger] new_ts[a]).0 != (#[trigger] new_ts[b]).0 by {
+                        assert(before[i as int].1 == old_ts);
+                        if found is Some {
+                            assert(new_ts[a].0 == old_ts[a].0 && new_ts[b].0 == old_ts[b].0);
+                        } else if b < old_ts.len() {
+                            assert(new_ts[a] == old_ts[a] && new_ts[b] == old_ts[b]);
+                        } else {
+                            assert(new_ts[a] == old_ts[a]);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < new_ts.len() implies tenant_ok(
+                        (#[trigger] new_ts[j]).0,
+                    ) && id_ok(platform@, new_ts[j].1) by {
+                        assert(before[i as int].1 == old_ts);
+                        if found is Some && j == found->Some_0 as int {
+                        } else if j < old_ts.len() {
+                            assert(new_ts[j] == old_ts[j]);
+                        }
+                    }
+                    assert forall|k: int, l: int| 0 <= k < l < after.len() implies (
+                    #[trigger] after[k]).0 != (#[trigger] after[l]).0 by {
+                        assert(after[k].0 == before[k].0 && after[l].0 == before[l].0);
+                    }
+                    assert forall|k: int, a: int, b: int|
+                        0 <= k < after.len() && 0 <= a < b < (#[trigger] after[k]).1.len() implies (
+                    #[trigger] after[k].1[a]).0 != (#[trigger] after[k].1[b]).0 by {
+                        if k != i as int {
+                            assert(after[k] == before[k]);
+                        } else {
+                            assert(after[k].1 == new_ts);
+                            assert(new_ts[a].0 != new_ts[b].0);
+                        }
+                    }
+                    assert forall|k: int| 0 <= k < after.len() implies (#[trigger] after[k]).1.len()
+                        > 0 by {
+                        if k != i as int {
+                            assert(after[k] == before[k]);
+                        }
+                    }
+                    assert forall|k: int| 0 <= k < after.len() implies stores_spec(
+                        #[trigger] after[k].0,
+                    ) by {
+                        assert(after[k].0 == before[k].0);
+                    }
+                    assert forall|k: int, j: int|
+                        0 <= k < after.len() && 0 <= j < (#[trigger] after[k]).1.len() implies tenant_ok(
+                        (#[trigger] after[k].1[j]).0,
+                    ) && id_ok(after[k].0, after[k].1[j].1) by {
+                        if k != i as int {
+                            assert(after[k] == before[k]);
+                        } else {
+                            assert(after[k].1[j] == new_ts[j]);
+                        }
+                    }
+                }
+            };
+        },
+    }
+}
+
+/// Some tenant of the first platform called `platform` is not `tenant`.
+pub open spec fn has_other(m: Model, platform: Seq<char>, tenant: Seq<char>) -> bool
+    decreases m.len(),
+{
+    if m.len() == 0 {
+        false
+    } else if m[0].0 == platform {
+        exists|j: int| 0 <= j < m[0].1.len() && (#[trigger] m[0].1[j]).0 != tenant
+    } else {
+        has_other(m.skip(1), platform, tenant)
+    }
+}
+
+/// `has_other` skips the platforms before the first with the name.
+proof fn lemma_has_other_skip(m: Model, platform: Seq<char>, tenant: Seq<char>, k: int)
+    requires
+        0 <= k <= m.len(),
+        forall|j: int| 0 <= j < k ==> (#[trigger] m[j]).0 != platform,
+    ensures
+        has_other(m, platform, tenant) == has_other(m.skip(k), platform, tenant),
+    decreases k,
+{
+    if k > 0 {
+        let rest = m.skip(1);
+        assert(m[0].0 != platform);
+        assert(has_other(m, platform, tenant) == has_other(rest, platform, tenant));
+        assert forall|j: int| 0 <= j < k - 1 implies (#[trigger] rest[j]).0 != platform by {
+            assert(rest[j] == m[j + 1]);
+        }
+        lemma_has_other_skip(rest, platform, tenant, k - 1);
+        assert(rest.skip(k - 1) =~= m.skip(k));
+    } else {
+        assert(m.skip(0) =~= m);
+    }
+}
+
+/// Drops `tenant` of `platform` (`Shard::remove`) and returns its id; the
+/// platform goes with its last tenant. A loadable shard stays loadable.
+#[expect(
+    clippy::too_many_lines,
+    clippy::manual_map,
+    reason = "the proof is most of the body; Verus takes no closure over `&mut`"
+)]
+fn unbind(m: &mut Platforms, platform: &str, tenant: &str) -> (r: Option<String>)
+    ensures
+        (r is Some) == (stored(view_of(*old(m)), platform@, tenant@) is Some),
+        r is Some ==> stored(view_of(*old(m)), platform@, tenant@) == Some(r->Some_0@),
+        stored(view_of(*final(m)), platform@, tenant@) is None,
+        forall|p: Seq<char>, t: Seq<char>|
+            !(p == platform@ && t == tenant@) ==> stored(view_of(*final(m)), p, t) == stored(
+                view_of(*old(m)),
+                p,
+                t,
+            ),
+        forall|p: Seq<char>|
+            p != platform@ ==> lists(view_of(*final(m)), p) == lists(view_of(*old(m)), p),
+        lists(view_of(*final(m)), platform@) == has_other(view_of(*old(m)), platform@, tenant@),
+        loadable(view_of(*old(m))) ==> loadable(view_of(*final(m))),
+{
+    let ghost old_m = view_of(*m);
+    match platform_at(m, platform) {
+        None => {
+            proof {
+                lemma_stored_absent(old_m, platform@, tenant@);
+                lemma_has_other_skip(old_m, platform@, tenant@, old_m.len() as int);
+                assert(old_m.skip(old_m.len() as int) =~= Model::empty());
+            }
+            None
+        },
+        Some(i) => {
+            proof {
+                assert forall|k: int| 0 <= k < old_m.len() && k != i as int implies (
+                #[trigger] old_m[k]).0 != platform@ by {
+                    assert(old_m[k].0 != old_m[i as int].0);
+                }
+            }
+            let ghost old_ts = old_m[i as int].1;
+            let found = tenant_at(m, i, tenant);
+            let removed: Option<String> = if let Some(j) = found {
+                Some(remove_tenant_at(m, i, j))
+            } else {
+                None
+            };
+            let emptied = tenant_count(m, i) == 0;
+            let ghost new_ts = view_of(*m)[i as int].1;
+            let ghost m1 = old_m.update(i as int, (platform@, new_ts));
+            proof {
+                assert(view_of(*m) == m1);
+                if found is Some {
+                    let j = found->Some_0 as int;
+                    assert(new_ts == old_ts.remove(j));
+                    assert forall|k: int| 0 <= k < j implies (#[trigger] old_ts[k]).0 != tenant@ by {
+                        assert(old_ts[k].0 != old_ts[j].0);
+                    }
+                } else {
+                    assert(new_ts == old_ts);
+                }
+                lemma_remove_tenant(old_ts, tenant@, found, new_ts);
+                assert forall|t: Seq<char>| stored(old_m, platform@, t) == #[trigger] tenant_id(
+                    old_ts,
+                    t,
+                ) by {
+                    lemma_stored_at(old_m, i as int, platform@, t);
+                }
+                assert forall|k: int| 0 <= k < i as int implies (#[trigger] old_m[k]).0
+                    != platform@ by {}
+                lemma_has_other_skip(old_m, platform@, tenant@, i as int);
+                assert(old_m.skip(i as int)[0] == old_m[i as int]);
+                assert forall|p: Seq<char>, t: Seq<char>| #[trigger] stored(m1, p, t) == if p
+                    == platform@ {
+                    tenant_id(new_ts, t)
+                } else {
+                    stored(old_m, p, t)
+                } by {
+                    lemma_stored_update(old_m, platform@, i as int, new_ts, p, t);
+                }
+                assert forall|p: Seq<char>| #[trigger] lists(m1, p) == lists(old_m, p) by {
+                    lemma_stored_update(old_m, platform@, i as int, new_ts, p, tenant@);
+                }
+                lemma_stored_at(old_m, i as int, platform@, tenant@);
+                if loadable(old_m) {
+                    if found is Some {
+                        let j = found->Some_0 as int;
+                        assert forall|a: int, b: int| 0 <= a < b < new_ts.len() implies (
+                        #[trigger] new_ts[a]).0 != (#[trigger] new_ts[b]).0 by {
+                            let a0 = if a < j { a } else { a + 1 };
+                            let b0 = if b < j { b } else { b + 1 };
+                            assert(new_ts[a] == old_ts[a0] && new_ts[b] == old_ts[b0]);
+                            assert(old_m[i as int].1[a0].0 != old_m[i as int].1[b0].0);
+                        }
+                        assert forall|k: int| 0 <= k < new_ts.len() implies tenant_ok(
+                            (#[trigger] new_ts[k]).0,
+                        ) && id_ok(platform@, new_ts[k].1) by {
+                            let k0 = if k < j { k } else { k + 1 };
+                            assert(new_ts[k] == old_ts[k0]);
+                            assert(old_m[i as int].1[k0] == old_ts[k0]);
+                        }
+                    }
+                }
+            }
+            if emptied {
+                remove_platform_at(m, i);
+                proof {
+                    assert forall|k: int| 0 <= k < m1.len() && k != i as int implies (
+                    #[trigger] m1[k]).0 != platform@ by {
+                        assert(m1[k] == old_m[k]);
+                    }
+                    assert(view_of(*m) == m1.remove(i as int));
+                    assert forall|p: Seq<char>, t: Seq<char>| #[trigger] stored(view_of(*m), p, t)
+                        == if p == platform@ {
+                        None
+                    } else {
+                        stored(m1, p, t)
+                    } by {
+                        lemma_stored_remove(m1, platform@, i as int, p, t);
+                    }
+                    assert forall|p: Seq<char>| #[trigger] lists(view_of(*m), p) == (p != platform@
+                        && lists(m1, p)) by {
+                        lemma_stored_remove(m1, platform@, i as int, p, tenant@);
+                    }
+                    if loadable(old_m) {
+                        assert(m1.remove(i as int) =~= old_m.remove(i as int));
+                        lemma_loadable_rows(old_m, m1.remove(i as int), i as int, true);
+                    }
+                };
+            } else {
+                proof {
+                    if loadable(old_m) {
+                        assert(m1 == old_m.update(i as int, (platform@, new_ts)));
+                        lemma_loadable_rows(old_m, m1, i as int, false);
+                    }
+                };
+            }
+            proof {
+                let fin = view_of(*m);
+                assert forall|p: Seq<char>, t: Seq<char>| !(p == platform@ && t == tenant@)
+                    implies stored(fin, p, t) == stored(old_m, p, t) by {
+                    if p == platform@ {
+                        assert(stored(m1, p, t) == tenant_id(new_ts, t));
+                    }
+                }
+                assert(stored(fin, platform@, tenant@) is None);
+                assert(lists(fin, platform@) == has_other(old_m, platform@, tenant@));
+            }
+            removed
+        },
+    }
+}
+
+/// `after` is `before` with row `i` dropped (`dropped`), or with its tenants
+/// replaced by ones that are listed once, not empty, and loadable for the
+/// platform: either keeps a loadable shard loadable.
+proof fn lemma_loadable_rows(before: Model, after: Model, i: int, dropped: bool)
+    requires
+        loadable(before),
+        0 <= i < before.len(),
+        dropped ==> after == before.remove(i),
+        !dropped ==> after.len() == before.len() && after[i].0 == before[i].0 && after[i].1.len() > 0
+            && (forall|k: int| 0 <= k < after.len() && k != i ==> after[k] == before[k]) && (forall|
+            a: int,
+            b: int,
+        | 0 <= a < b < after[i].1.len() ==> (#[trigger] after[i].1[a]).0 != (#[trigger] after[i].1[b]).0)
+            && (forall|j: int|
+            0 <= j < after[i].1.len() ==> tenant_ok((#[trigger] after[i].1[j]).0) && id_ok(
+                after[i].0,
+                after[i].1[j].1,
+            )),
+    ensures
+        loadable(after),
+{
+    // Each row of `after` is a row of `before`, but for `i`'s tenants.
+    let src = |k: int| if dropped && k >= i { k + 1 } else { k };
+    assert forall|k: int| 0 <= k < after.len() implies (#[trigger] after[k]).0 == before[src(k)].0
+        && (k != i || dropped ==> after[k] == before[src(k)]) by {}
+    assert forall|k: int, l: int| 0 <= k < l < after.len() implies (#[trigger] after[k]).0
+        != (#[trigger] after[l]).0 by {
+        assert(before[src(k)].0 != before[src(l)].0);
+    }
+    assert forall|k: int, a: int, b: int|
+        0 <= k < after.len() && 0 <= a < b < (#[trigger] after[k]).1.len() implies (
+    #[trigger] after[k].1[a]).0 != (#[trigger] after[k].1[b]).0 by {
+        if k != i || dropped {
+            assert(before[src(k)].1[a].0 != before[src(k)].1[b].0);
+        }
+    }
+    assert forall|k: int| 0 <= k < after.len() implies (#[trigger] after[k]).1.len() > 0 by {
+        if k != i || dropped {
+            assert(before[src(k)].1.len() > 0);
+        }
+    }
+    assert forall|k: int| 0 <= k < after.len() implies stores_spec(#[trigger] after[k].0) by {
+        assert(stores_spec(before[src(k)].0));
+    }
+    assert forall|k: int, j: int|
+        0 <= k < after.len() && 0 <= j < (#[trigger] after[k]).1.len() implies tenant_ok(
+        (#[trigger] after[k].1[j]).0,
+    ) && id_ok(after[k].0, after[k].1[j].1) by {
+        if k != i || dropped {
+            assert(after[k].1[j] == before[src(k)].1[j]);
+        }
+    }
+}
+
+impl Shard {
+    /// The id stored for *platform* and *tenant*: two hash lookups.
+    pub fn get(&self, platform: &str, tenant: &str) -> (r: Option<&str>)
+        ensures
+            (r is Some) == (stored(view_of(self.platforms), platform@, trimmed(tenant@)) is Some),
+            r is Some ==> stored(view_of(self.platforms), platform@, trimmed(tenant@)) == Some(
+                r->Some_0@,
+            ),
+    {
+        let tenant = tenant_key(tenant);
+        let ghost m = view_of(self.platforms);
+        match platform_at(&self.platforms, platform) {
+            None => {
+                proof {
+                    lemma_stored_absent(m, platform@, tenant@);
+                }
+                None
+            },
+            Some(i) => {
+                proof {
+                    lemma_stored_at(m, i as int, platform@, tenant@);
+                }
+                match tenant_at(&self.platforms, i, tenant) {
+                    None => {
+                        proof {
+                            lemma_tenant_absent(m[i as int].1, tenant@);
+                        }
+                        None
+                    },
+                    Some(j) => {
+                        proof {
+                            assert forall|a: int, b: int|
+                                0 <= a < b < m[i as int].1.len() implies (#[trigger] m[i as int].1[a]).0
+                                != (#[trigger] m[i as int].1[b]).0 by {}
+                            lemma_tenant_at(m[i as int].1, j as int, tenant@);
+                        }
+                        Some(id_at(&self.platforms, i, j))
+                    },
+                }
+            },
+        }
+    }
+
+    /// Binds one tenant; the id as stored (`set`): `get` of the pair then
+    /// returns it, and nothing else of the shard changes: no other
+    /// platform's or tenant's id, no root key this version does not know, not
+    /// the file, its rule or whether it exists.
+    ///
+    /// # Errors
+    ///
+    /// *platform* keeps no ids, *tenant* is empty, or *external_id* is not
+    /// in the platform's shape.
+    pub fn set(&mut self, platform: &str, tenant: &str, external_id: &ExternalId) -> (r: Result<
+        String,
+        StateError,
+    >)
+        ensures
+            (r is Ok) == (stores_spec(platform@) && trimmed(tenant@).len() > 0 && normalises(
+                platform@,
+                *external_id,
+            )),
+            r is Err ==> *final(self) == *old(self),
+            r is Ok ==> id_ok(platform@, r->Ok_0@),
+            r is Ok && id_text(*external_id) is Some ==> Some(r->Ok_0@) == id_text(*external_id),
+            r is Ok ==> stored(view_of(final(self).platforms), platform@, trimmed(tenant@)) == Some(
+                r->Ok_0@,
+            ),
+            r is Ok ==> forall|p: Seq<char>, t: Seq<char>|
+                !(p == platform@ && t == trimmed(tenant@)) ==> stored(
+                    view_of(final(self).platforms),
+                    p,
+                    t,
+                ) == stored(view_of(old(self).platforms), p, t),
+            r is Ok ==> forall|p: Seq<char>|
+                lists(view_of(final(self).platforms), p) == (lists(view_of(old(self).platforms), p)
+                    || p == platform@),
+            loadable(view_of(old(self).platforms)) ==> loadable(view_of(final(self).platforms)),
+            final(self).extra == old(self).extra,
+            final(self).path == old(self).path,
+            final(self).object_uuid == old(self).object_uuid,
+            final(self).r#exists == old(self).r#exists,
+    {
+        if !stores(platform) {
+            return Err(platform_refused(platform));
+        }
+        let ghost raw = tenant@;
+        let tenant = tenant_key(tenant);
+        if tenant.is_empty() {
+            return Err(tenant_empty(platform));
+        }
+        let stored = normalise_external_id(platform, external_id)?;
+        proof {
+            lemma_trim_idempotent(raw);
+        }
+        bind(&mut self.platforms, platform, tenant, stored.clone());
+        Ok(stored)
+    }
+
+    /// Drops one tenant, then the platform when it has none left; the old
+    /// id. Nothing else of the shard changes.
+    pub fn remove(&mut self, platform: &str, tenant: &str) -> (r: Option<String>)
+        ensures
+            (r is Some) == (stored(view_of(old(self).platforms), platform@, trimmed(tenant@)) is Some),
+            r is Some ==> stored(view_of(old(self).platforms), platform@, trimmed(tenant@)) == Some(
+                r->Some_0@,
+            ),
+            stored(view_of(final(self).platforms), platform@, trimmed(tenant@)) is None,
+            forall|p: Seq<char>, t: Seq<char>|
+                !(p == platform@ && t == trimmed(tenant@)) ==> stored(
+                    view_of(final(self).platforms),
+                    p,
+                    t,
+                ) == stored(view_of(old(self).platforms), p, t),
+            forall|p: Seq<char>|
+                p != platform@ ==> lists(view_of(final(self).platforms), p) == lists(
+                    view_of(old(self).platforms),
+                    p,
+                ),
+            lists(view_of(final(self).platforms), platform@) == has_other(
+                view_of(old(self).platforms),
+                platform@,
+                trimmed(tenant@),
+            ),
+            loadable(view_of(old(self).platforms)) ==> loadable(view_of(final(self).platforms)),
+            final(self).extra == old(self).extra,
+            final(self).path == old(self).path,
+            final(self).object_uuid == old(self).object_uuid,
+            final(self).r#exists == old(self).r#exists,
+    {
+        let tenant = tenant_key(tenant);
+        unbind(&mut self.platforms, platform, tenant)
+    }
+}
+
+// ---- `load` after `render`, over the model. ----
+
+/// `a` before `b`, by code point and then by length: the order of
+/// serde_json's map (a `BTreeMap<String, _>`), in which `render` writes the
+/// keys.
+pub open spec fn key_lt(a: Seq<char>, b: Seq<char>) -> bool
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        b.len() > 0
+    } else if b.len() == 0 {
+        false
+    } else if a[0] != b[0] {
+        (a[0] as u32) < (b[0] as u32)
+    } else {
+        key_lt(a.skip(1), b.skip(1))
+    }
+}
+
+/// No key is before itself.
+proof fn lemma_key_lt_irreflexive(a: Seq<char>)
+    ensures
+        !key_lt(a, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_key_lt_irreflexive(a.skip(1));
+    }
+}
+
+/// Each key before every later one.
+pub open spec fn sorted_keys<V>(s: Seq<(Seq<char>, V)>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> key_lt(#[trigger] s[i].0, #[trigger] s[j].0)
+}
+
+/// `ts` binds `e.0` to `e.1`.
+pub open spec fn holds(ts: Tenants, e: (Seq<char>, Seq<char>)) -> bool {
+    exists|l: int| 0 <= l < ts.len() && #[trigger] ts[l] == e
+}
+
+/// `a` and `b` bind the same tenants to the same ids, in any order.
+pub open spec fn same_entries(a: Tenants, b: Tenants) -> bool {
+    &&& forall|j: int| 0 <= j < a.len() ==> holds(b, #[trigger] a[j])
+    &&& forall|l: int| 0 <= l < b.len() ==> holds(a, #[trigger] b[l])
+}
+
+/// `s` has a platform called `e.0` with the tenants of `e.1`.
+pub open spec fn has_match(s: Model, e: (Seq<char>, Tenants)) -> bool {
+    exists|k: int| 0 <= k < s.len() && (#[trigger] s[k]).0 == e.0 && same_entries(e.1, s[k].1)
+}
+
+/// `r` is the platforms `render` writes for `m` as `load` reads them from
+/// the text, in the text's order: the same platforms, each with the same
+/// tenants and ids, every map sorted by key.
+pub open spec fn rendered(m: Model, r: Model) -> bool {
+    &&& sorted_keys(r)
+    &&& forall|k: int| 0 <= k < r.len() ==> sorted_keys(#[trigger] r[k].1)
+    &&& forall|i: int| 0 <= i < m.len() ==> has_match(r, #[trigger] m[i])
+    &&& forall|k: int| 0 <= k < r.len() ==> has_match(m, #[trigger] r[k])
+}
+
+/// The platforms that have a tenant, in order (`read_platforms` keeps no
+/// other).
+pub open spec fn kept(r: Model) -> Model
+    decreases r.len(),
+{
+    if r.len() == 0 {
+        r
+    } else if r.last().1.len() > 0 {
+        kept(r.drop_last()).push(r.last())
+    } else {
+        kept(r.drop_last())
+    }
+}
+
+/// What `load` makes of the platforms it reads, in the text's order
+/// (`read_platforms`, `read_tenants`, `tenant_problem`): nothing, an error,
+/// when a platform stores no ids or a tenant or id is refused; else the
+/// platforms that have a tenant.
+pub open spec fn read_back(r: Model) -> Option<Model> {
+    if (forall|k: int| 0 <= k < r.len() ==> stores_spec(#[trigger] r[k].0)) && (forall|
+        k: int,
+        j: int,
+    |
+        0 <= k < r.len() && 0 <= j < (#[trigger] r[k]).1.len() ==> tenant_ok(
+            (#[trigger] r[k].1[j]).0,
+        ) && id_ok(r[k].0, r[k].1[j].1)) {
+        Some(kept(r))
+    } else {
+        None
+    }
+}
+
+/// With no platform empty, `kept` keeps them all.
+proof fn lemma_kept_all(r: Model)
+    requires
+        none_empty(r),
+    ensures
+        kept(r) == r,
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let init = r.drop_last();
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).1.len() > 0 by {
+            assert(init[i] == r[i]);
+        }
+        lemma_kept_all(init);
+        assert(r.last() == r[r.len() - 1]);
+        assert(init.push(r.last()) =~= r);
+    }
+}
+
+/// Every platform of `r` is one of `m`'s with the same entries: it stores
+/// ids, has a tenant, and each tenant and id of it is one `m` accepts.
+proof fn lemma_rendered_rows(m: Model, r: Model, k: int)
+    requires
+        loadable(m),
+        rendered(m, r),
+        0 <= k < r.len(),
+    ensures
+        stores_spec(r[k].0),
+        r[k].1.len() > 0,
+        forall|j: int|
+            0 <= j < r[k].1.len() ==> tenant_ok((#[trigger] r[k].1[j]).0) && id_ok(
+                r[k].0,
+                r[k].1[j].1,
+            ),
+{
+    assert(has_match(m, r[k]));
+    let i = choose|i: int|
+        0 <= i < m.len() && (#[trigger] m[i]).0 == r[k].0 && same_entries(r[k].1, m[i].1);
+    assert(m[i].1.len() > 0);
+    assert(holds(r[k].1, m[i].1[0]));
+    assert forall|j: int| 0 <= j < r[k].1.len() implies tenant_ok((#[trigger] r[k].1[j]).0)
+        && id_ok(r[k].0, r[k].1[j].1) by {
+        assert(holds(m[i].1, r[k].1[j]));
+        let l = choose|l: int| 0 <= l < m[i].1.len() && #[trigger] m[i].1[l] == r[k].1[j];
+        assert(tenant_ok(m[i].1[l].0) && id_ok(m[i].0, m[i].1[l].1));
+    }
+}
+
+/// What `render` writes is loadable: sorted keys are distinct.
+proof fn lemma_rendered_loadable(m: Model, r: Model)
+    requires
+        loadable(m),
+        rendered(m, r),
+    ensures
+        loadable(r),
+{
+    assert forall|k: int| 0 <= k < r.len() implies stores_spec(#[trigger] r[k].0) && r[k].1.len()
+        > 0 by {
+        lemma_rendered_rows(m, r, k);
+    }
+    assert forall|k: int, j: int|
+        0 <= k < r.len() && 0 <= j < (#[trigger] r[k]).1.len() implies tenant_ok(
+        (#[trigger] r[k].1[j]).0,
+    ) && id_ok(r[k].0, r[k].1[j].1) by {
+        lemma_rendered_rows(m, r, k);
+    }
+    assert forall|k: int, l: int| 0 <= k < l < r.len() implies (#[trigger] r[k]).0
+        != (#[trigger] r[l]).0 by {
+        assert(key_lt(r[k].0, r[l].0));
+        lemma_key_lt_irreflexive(r[k].0);
+    }
+    assert forall|k: int, a: int, b: int|
+        0 <= k < r.len() && 0 <= a < b < (#[trigger] r[k]).1.len() implies (
+    #[trigger] r[k].1[a]).0 != (#[trigger] r[k].1[b]).0 by {
+        assert(sorted_keys(r[k].1));
+        assert(key_lt(r[k].1[a].0, r[k].1[b].0));
+        lemma_key_lt_irreflexive(r[k].1[a].0);
+    }
+}
+
+/// `s` has a platform called `p` that binds `e.0` to `e.1`.
+pub open spec fn binds(s: Model, p: Seq<char>, e: (Seq<char>, Seq<char>)) -> bool {
+    exists|k: int, l: int|
+        0 <= k < s.len() && 0 <= l < s[k].1.len() && (#[trigger] s[k].1[l]) == e && s[k].0 == p
+}
+
+/// An entry of a platform `b` has a match for is in `b`.
+proof fn lemma_entry_carried(a: Model, b: Model, i: int, j: int)
+    requires
+        0 <= i < a.len(),
+        0 <= j < a[i].1.len(),
+        has_match(b, a[i]),
+    ensures
+        binds(b, a[i].0, a[i].1[j]),
+{
+    let k = choose|k: int|
+        0 <= k < b.len() && (#[trigger] b[k]).0 == a[i].0 && same_entries(a[i].1, b[k].1);
+    assert(holds(b[k].1, a[i].1[j]));
+    let l = choose|l: int| 0 <= l < b[k].1.len() && #[trigger] b[k].1[l] == a[i].1[j];
+    assert(b[k].1[l] == a[i].1[j]);
+}
+
+/// A pair `a` stores is bound in `b`, when every platform of `a` has a
+/// match there; so `b` stores it too.
+proof fn lemma_stored_carried(a: Model, b: Model, p: Seq<char>, t: Seq<char>)
+    requires
+        unique(a),
+        unique(b),
+        forall|i: int| 0 <= i < a.len() ==> has_match(b, #[trigger] a[i]),
+        stored(a, p, t) is Some,
+    ensures
+        stored(b, p, t) == stored(a, p, t),
+{
+    lemma_stored_entries(a, p, t);
+    lemma_stored_entries(b, p, t);
+    let id = stored(a, p, t)->Some_0;
+    let (i, j) = choose|i: int, j: int|
+        0 <= i < a.len() && 0 <= j < a[i].1.len() && (#[trigger] a[i].1[j]) == (t, id) && a[i].0
+            == p;
+    lemma_entry_carried(a, b, i, j);
+    let (k, l) = choose|k: int, l: int|
+        0 <= k < b.len() && 0 <= l < b[k].1.len() && (#[trigger] b[k].1[l]) == a[i].1[j] && b[k].0
+            == a[i].0;
+    assert(b[k].1[l].0 == t && b[k].0 == p);
+}
+
+/// What `render` writes binds each pair as the shard does.
+proof fn lemma_rendered_stored(m: Model, r: Model, p: Seq<char>, t: Seq<char>)
+    requires
+        unique(m),
+        unique(r),
+        rendered(m, r),
+    ensures
+        stored(r, p, t) == stored(m, p, t),
+{
+    if stored(m, p, t) is Some {
+        lemma_stored_carried(m, r, p, t);
+    } else if stored(r, p, t) is Some {
+        lemma_stored_carried(r, m, p, t);
+    }
+}
+
+/// What `render` writes lists the shard's platforms.
+proof fn lemma_rendered_lists(m: Model, r: Model, p: Seq<char>)
+    requires
+        rendered(m, r),
+    ensures
+        lists(r, p) == lists(m, p),
+{
+    lemma_lists_exists(r, p);
+    lemma_lists_exists(m, p);
+    if exists|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p {
+        let i = choose|i: int| 0 <= i < m.len() && (#[trigger] m[i]).0 == p;
+        assert(has_match(r, m[i]));
+        let k = choose|k: int|
+            0 <= k < r.len() && (#[trigger] r[k]).0 == m[i].0 && same_entries(m[i].1, r[k].1);
+        assert(r[k].0 == p);
+    }
+    if exists|k: int| 0 <= k < r.len() && (#[trigger] r[k]).0 == p {
+        let k = choose|k: int| 0 <= k < r.len() && (#[trigger] r[k]).0 == p;
+        assert(has_match(m, r[k]));
+        let i = choose|i: int|
+            0 <= i < m.len() && (#[trigger] m[i]).0 == r[k].0 && same_entries(r[k].1, m[i].1);
+        assert(m[i].0 == p);
+    }
+}
+
+/// `load` after `render` gives back the shard's bindings: whatever order
+/// `render` writes them in, the platforms `load` reads from the text bind
+/// every platform and tenant to the id the shard does, list the same
+/// platforms, and are loadable again, given a loadable shard (each platform
+/// and tenant listed once, every platform with a tenant and one that stores
+/// ids, every tenant trimmed and not empty, every id of its platform's
+/// shape: what `Shard::set` and `Shard::remove` keep). Over the model: the
+/// JSON text between them is serde_json's (docs/internal/proofs.md).
+pub proof fn lemma_load_after_render(m: Model, r: Model)
+    requires
+        loadable(m),
+        rendered(m, r),
+    ensures
+        read_back(r) == Some(r),
+        loadable(r),
+        forall|p: Seq<char>, t: Seq<char>| #[trigger] stored(r, p, t) == stored(m, p, t),
+        forall|p: Seq<char>| #[trigger] lists(r, p) == lists(m, p),
+{
+    lemma_rendered_loadable(m, r);
+    lemma_kept_all(r);
+    assert forall|p: Seq<char>, t: Seq<char>| #[trigger] stored(r, p, t) == stored(m, p, t) by {
+        lemma_rendered_stored(m, r, p, t);
+    }
+    assert forall|p: Seq<char>| #[trigger] lists(r, p) == lists(m, p) by {
+        lemma_rendered_lists(m, r, p);
     }
 }
 
@@ -1022,11 +2040,11 @@ pub open spec fn json_suffix() -> Seq<char> {
 
 /// A shard's file name: its rule's canonical UUID and `.json`
 /// (`Shard::load`).
-pub fn shard_file_name(canonical: &[char]) -> (r: Vec<char>)
+pub(crate) fn shard_file_name(canonical: &str) -> (r: String)
     ensures
         r@ == canonical@ + json_suffix(),
 {
-    let mut name: Vec<char> = copy_chars(canonical);
+    let mut name = canonical.to_owned();
     name.push('.');
     name.push('j');
     name.push('s');
@@ -1040,7 +2058,7 @@ pub fn shard_file_name(canonical: &[char]) -> (r: Vec<char>)
 
 /// The length of the stem of `name`, when it ends with `.json`
 /// (`shard_stem`).
-pub fn json_stem_len(name: &[char]) -> (r: Option<usize>)
+pub(crate) fn json_stem_len(name: &[char]) -> (r: Option<usize>)
     ensures
         (r is Some) == (name@.len() >= 5 && name@.skip(name@.len() - 5) == json_suffix()),
         r is Some ==> r->Some_0 + 5 == name.len(),
@@ -1089,60 +2107,42 @@ proof fn lemma_concat_split(a: Seq<char>, b: Seq<char>)
 {
 }
 
-} // verus!
 
-/// `text` as chars.
-fn chars_of(text: &str) -> Vec<char> {
+/// `text` as chars (`str::chars`).
+#[verifier::external_body]
+fn chars_of(text: &str) -> (r: Vec<char>)
+    ensures
+        r@ == text@,
+{
     text.chars().collect()
 }
 
 /// `chars` as text.
-fn text_of(chars: &[char]) -> String {
-    chars.iter().collect()
+fn text_of(chars: &[char]) -> (r: String)
+    ensures
+        r@ == chars@,
+{
+    let mut text = String::new();
+    let mut i: usize = 0;
+    while i < chars.len()
+        invariant
+            i <= chars.len(),
+            text@ == chars@.take(i as int),
+        decreases chars.len() - i,
+    {
+        proof {
+            assert(chars@.take(i as int + 1) =~= chars@.take(i as int).push(chars@[i as int]));
+        }
+        text.push(chars[i]);
+        i += 1;
+    }
+    proof {
+        assert(chars@.take(chars.len() as int) =~= chars@);
+    }
+    text
 }
 
-/// The platforms and tenants of a shard as bindings, in their order.
-fn to_bindings(platforms: &IndexMap<String, IndexMap<String, String>>) -> Vec<PlatformBindings> {
-    platforms
-        .iter()
-        .map(|(platform, tenants)| PlatformBindings {
-            platform: chars_of(platform),
-            tenants: tenants
-                .iter()
-                .map(|(tenant, id)| Binding {
-                    tenant: chars_of(tenant),
-                    id: chars_of(id),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-/// Bindings as the platforms and tenants of a shard, in their order.
-fn from_bindings(list: &[PlatformBindings]) -> IndexMap<String, IndexMap<String, String>> {
-    list.iter()
-        .map(|entry| {
-            (
-                text_of(&entry.platform),
-                entry
-                    .tenants
-                    .iter()
-                    .map(|binding| (text_of(&binding.tenant), text_of(&binding.id)))
-                    .collect(),
-            )
-        })
-        .collect()
-}
-
-/// A shard, or the rule it belongs to, that cannot be used:
-/// `code` names the failure.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StateError {
-    /// `deployment_state_shape`, `deployment_state_uuid_mismatch`, ...
-    pub code: &'static str,
-    /// What is wrong.
-    pub message: String,
-}
+} // verus!
 
 impl StateError {
     /// An error of *code* with *message*.
@@ -1195,21 +2195,6 @@ pub fn canonical_uuid(value: &str) -> Result<String, StateError> {
     })
 }
 
-/// The tenant `name`, without surrounding whitespace (`tenant_key`).
-pub fn tenant_key(name: &str) -> &str {
-    name.trim()
-}
-
-/// An id a platform gave a rule: Graph, SentinelOne and Sysdig answer
-/// numbers, CrowdStrike strings.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExternalId {
-    /// A number.
-    Int(i64),
-    /// A string.
-    Text(String),
-}
-
 impl ExternalId {
     /// The id as a message shows it: a number as is, a string quoted.
     pub fn shown(&self) -> String {
@@ -1217,54 +2202,6 @@ impl ExternalId {
             Self::Int(number) => number.to_string(),
             Self::Text(text) => format!("{text:?}"),
         }
-    }
-}
-
-/// *value* as the shard stores it, or `external_id_shape`
-/// (`normalise_external_id`).
-///
-/// # Errors
-///
-/// *value* is not in *platform*'s shape.
-pub fn normalise_external_id(platform: &str, value: &ExternalId) -> Result<String, StateError> {
-    let kind = id_kind(platform);
-    match value {
-        ExternalId::Int(number) => {
-            if let Some(pattern) = kind.refuses_number() {
-                return Err(StateError::new(
-                    "external_id_shape",
-                    format!(
-                        "{platform} external id {number} is a number, not {}",
-                        pattern.shape
-                    ),
-                ));
-            }
-            if *number < 0 {
-                return Err(StateError::new(
-                    "external_id_shape",
-                    format!("{platform} external id {number} is negative"),
-                ));
-            }
-            Ok(number.to_string())
-        }
-        ExternalId::Text(text) if text.trim().is_empty() => Err(StateError::new(
-            "external_id_shape",
-            format!("{platform} external id is empty"),
-        )),
-        ExternalId::Text(text) => match kind.shape_problem(text) {
-            Some(IdShape::CanonicalDecimal) => Err(StateError::new(
-                "external_id_shape",
-                format!(
-                    "{platform} external id {text:?} is not a canonical decimal integer (no sign, \
-                     no leading zeroes)"
-                ),
-            )),
-            Some(IdShape::Pattern(pattern)) => Err(StateError::new(
-                "external_id_shape",
-                format!("{platform} external id {text:?} is not {}", pattern.shape),
-            )),
-            None => Ok(text.clone()),
-        },
     }
 }
 
@@ -1360,28 +2297,32 @@ fn read_tenants(
                 ),
             ));
         };
-        if tenant.trim().is_empty() {
-            return Err(StateError::shape(
-                path,
-                &format!("platforms.{platform} has an empty tenant name"),
-            ));
-        }
-        if tenant != tenant.trim() {
-            return Err(StateError::shape(
-                path,
-                &format!(
-                    "platforms.{platform} tenant {tenant:?} has surrounding whitespace; \
-                     the key must be the tenant name exactly ({:?})",
-                    tenant.trim()
-                ),
-            ));
-        }
-        if let Err(error) = normalise_external_id(platform, &ExternalId::Text(external_id.clone()))
-        {
-            return Err(StateError::shape(
-                path,
-                &format!("platforms.{platform}.{tenant}: {}", error.message),
-            ));
+        // The checks are `tenant_problem`'s, proved to accept exactly a
+        // trimmed, non-empty tenant and an id of the platform's shape.
+        match tenant_problem(platform, &tenant, external_id) {
+            None => {}
+            Some(TenantProblem::Empty) => {
+                return Err(StateError::shape(
+                    path,
+                    &format!("platforms.{platform} has an empty tenant name"),
+                ));
+            }
+            Some(TenantProblem::Spaced) => {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "platforms.{platform} tenant {tenant:?} has surrounding whitespace; \
+                         the key must be the tenant name exactly ({:?})",
+                        tenant.trim()
+                    ),
+                ));
+            }
+            Some(TenantProblem::Id(error)) => {
+                return Err(StateError::shape(
+                    path,
+                    &format!("platforms.{platform}.{tenant}: {}", error.message),
+                ));
+            }
         }
         entries.insert(tenant, external_id.clone());
     }
@@ -1399,22 +2340,6 @@ fn json_kind(value: &serde_json::Value) -> &'static str {
         serde_json::Value::Array(_) => "an array",
         serde_json::Value::Object(_) => "an object",
     }
-}
-
-/// One rule's shard. A rule with no stored id has no
-/// platforms.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Shard {
-    /// The file.
-    pub path: PathBuf,
-    /// The rule's canonical UUID.
-    pub object_uuid: String,
-    /// Each platform's tenants and their ids.
-    pub platforms: IndexMap<String, IndexMap<String, String>>,
-    /// Root keys this version does not read, kept as written.
-    pub extra: serde_json::Map<String, serde_json::Value>,
-    /// Whether the file exists.
-    pub exists: bool,
 }
 
 /// The file names directly in *dir* that look like shards (`*.json`, any
@@ -1484,7 +2409,7 @@ impl Shard {
     ) -> Result<Self, StateError> {
         let canonical = canonical_uuid(object_uuid)?;
         let dir = state_dir(workspace);
-        let name = text_of(&shard_file_name(&chars_of(&canonical)));
+        let name = shard_file_name(&canonical);
         let path = dir.join(&name);
         let entries = shard_entries(fs, &dir);
         let mut variants: Vec<&String> = entries
@@ -1581,66 +2506,6 @@ impl Shard {
             extra,
             exists: true,
         })
-    }
-
-    /// The id stored for *platform* and *tenant*.
-    pub fn get(&self, platform: &str, tenant: &str) -> Option<&str> {
-        let list = to_bindings(&self.platforms);
-        let (at, tenant_at) =
-            find_binding(&list, &chars_of(platform), &chars_of(tenant_key(tenant)))?;
-        let (_, tenants) = self.platforms.get_index(at)?;
-        tenants.get_index(tenant_at).map(|(_, id)| id.as_str())
-    }
-
-    /// Binds one tenant; the id as stored (`set`).
-    ///
-    /// # Errors
-    ///
-    /// *platform* keeps no ids, *tenant* is empty, or *external_id* is not
-    /// in the platform's shape.
-    pub fn set(
-        &mut self,
-        platform: &str,
-        tenant: &str,
-        external_id: &ExternalId,
-    ) -> Result<String, StateError> {
-        if !stores_ids(platform) {
-            return Err(StateError::new(
-                "deployment_state_platform",
-                format!("{platform} does not store external ids in deployment state"),
-            ));
-        }
-        let tenant = tenant_key(tenant);
-        if tenant.is_empty() {
-            return Err(StateError::new(
-                "external_id_shape",
-                format!("{platform} tenant name is empty"),
-            ));
-        }
-        let stored = normalise_external_id(platform, external_id)?;
-        let mut list = to_bindings(&self.platforms);
-        set_binding(
-            &mut list,
-            &chars_of(platform),
-            &chars_of(tenant),
-            &chars_of(&stored),
-        );
-        self.platforms = from_bindings(&list);
-        Ok(stored)
-    }
-
-    /// Drops one tenant, then the platform when it has none left; the old id.
-    pub fn remove(&mut self, platform: &str, tenant: &str) -> Option<String> {
-        // Each platform and tenant of an `IndexMap` is listed once, as
-        // `remove_binding` requires.
-        let mut list = to_bindings(&self.platforms);
-        let removed = remove_binding(
-            &mut list,
-            &chars_of(platform),
-            &chars_of(tenant_key(tenant)),
-        );
-        self.platforms = from_bindings(&list);
-        removed.map(|id| text_of(&id))
     }
 
     /// The file's text: sorted keys, a two-space indent, one trailing new
