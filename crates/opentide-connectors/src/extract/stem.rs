@@ -1,11 +1,11 @@
-//! The file name of an imported rule: one `unique_stem` for Sentinel,
-//! Defender and Elastic alike (#2660).
+//! The file name of an imported rule: one `claim` for Sentinel, Defender
+//! and Elastic alike, over the run's `Names` (#2660).
 //!
 //! Proved with Verus (`.agents/skills/verus/SKILL.md`), over the characters
 //! of the stem: the stem returned is never blank and never starts with a dot
 //! (a leading dot hides the file), and its case-folded name is none of the
-//! names the run already holds, so pushing that name keeps every file of a
-//! run apart (no file overwrites another, as #2599 did). The case folding is
+//! names the run already holds; `Names::claim_chars` adds it, so within a
+//! run no two files share a stem (no file overwrites another, as #2599 did). The case folding is
 //! `str::to_lowercase`, trusted as a function (`docs/internal/proofs.md`).
 //! A normal build erases the specs and proofs.
 
@@ -273,47 +273,175 @@ pub fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char>]) -> 
     None
 }
 
-} // verus!
-
-/// `stem`, or, when a file of this run already has that name (compared
-/// without case: a platform's rule names are not unique), `stem` followed
-/// by the first eight characters of the rule's id, or by a counter when the
-/// id is blank or taken too. Never blank, never starting with a dot or white
-/// space (those are dropped; a stem of nothing else is `rule`), never ending
-/// in a space. `taken` holds the lowercased stems of the files this run
-/// planned ([`claim`] adds one); none when no name was free, which no run
-/// meets (`taken` holds fewer names than the counters tried).
-pub fn unique_stem(stem: &str, id: &str, taken: &[String]) -> Option<String> {
-    let short = sanitize_filename(&id.chars().take(8).collect::<String>())
-        .trim()
-        .to_owned();
-    let chars = |text: &str| text.chars().collect::<Vec<char>>();
-    let taken: Vec<Vec<char>> = taken.iter().map(|name| chars(name)).collect();
-    unique_stem_chars(&chars(stem), &chars(&short), &taken).map(String::from_iter)
+/// No two names of `names` are the same.
+pub open spec fn distinct(names: Seq<Seq<char>>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < names.len() && 0 <= j < names.len() && i != j ==> #[trigger] names[i] != #[trigger] names[j]
 }
 
-/// A stem of this run: [`unique_stem`] of *stem*, its lowercase name added
-/// to *written*, so no later stem of the run repeats it. None as for
-/// [`unique_stem`].
-pub fn claim(stem: &str, id: &str, written: &mut Vec<String>) -> Option<String> {
-    let stem = unique_stem(stem, id, written)?;
-    written.push(stem.to_lowercase());
-    Some(stem)
+/// The characters of each name of `names`.
+pub open spec fn views(names: Seq<Vec<char>>) -> Seq<Seq<char>> {
+    names.map_values(|name: Vec<char>| name@)
+}
+
+/// The lowercase names of the files a run planned, each once: [`claim`]
+/// adds the name of each stem it returns.
+pub struct Names {
+    names: Vec<Vec<char>>,
+}
+
+impl View for Names {
+    type V = Seq<Seq<char>>;
+
+    closed spec fn view(&self) -> Seq<Seq<char>> {
+        views(self.names@)
+    }
+}
+
+impl Names {
+    /// No two names are the same.
+    #[verifier::type_invariant]
+    spec fn wf(self) -> bool {
+        distinct(views(self.names@))
+    }
+
+    /// No names.
+    pub fn new() -> (r: Self)
+        ensures
+            r@ == Seq::<Seq<char>>::empty(),
+    {
+        let names: Vec<Vec<char>> = Vec::new();
+        proof {
+            assert(views(names@) =~= Seq::<Seq<char>>::empty());
+        }
+        Names { names }
+    }
+
+    /// The stem for a rule named `stem` (as `unique_stem_chars`), its
+    /// lowercase name added: within a run, no two files share a stem.
+    pub fn claim_chars(self, stem: &[char], short: &[char]) -> (r: (Self, Option<Vec<char>>))
+        ensures
+            distinct(self@),
+            distinct(r.0@),
+            r.1 is Some ==> r.0@ == self@.push(fold(r.1->Some_0@)) && r.1->Some_0@.len() > 0
+                && visible(r.1->Some_0@[0]),
+            r.1 is None ==> r.0@ == self@,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let mut names = self.names;
+        let found = unique_stem_chars(stem, short, names.as_slice());
+        match found {
+            Some(found) => {
+                let name = lowercase(&found);
+                let ghost before = names@;
+                names.push(name);
+                proof {
+                    let x = fold(found@);
+                    assert(views(names@) =~= views(before).push(x));
+                    assert forall|i: int| 0 <= i < before.len() implies #[trigger] views(before)[i] != x by {
+                        assert(before[i]@ == views(before)[i]);
+                        if before[i]@ == x {
+                            assert(taken_has(before, x));
+                        }
+                    }
+                    let all = views(names@);
+                    assert forall|i: int, j: int|
+                        0 <= i < all.len() && 0 <= j < all.len() && i != j implies #[trigger] all[i] != #[trigger] all[j] by {
+                        if i < before.len() && j < before.len() {
+                            assert(all[i] == views(before)[i] && all[j] == views(before)[j]);
+                        } else if i < before.len() {
+                            assert(all[i] == views(before)[i]);
+                        } else {
+                            assert(all[j] == views(before)[j]);
+                        }
+                    }
+                }
+                (Names { names }, Some(found))
+            },
+            None => (Names { names }, None),
+        }
+    }
+}
+
+} // verus!
+
+impl Default for Names {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Names {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.to_strings()).finish()
+    }
+}
+
+impl Names {
+    /// The names, in the order they were claimed.
+    pub fn to_strings(&self) -> Vec<String> {
+        self.names
+            .iter()
+            .map(|name| name.iter().collect())
+            .collect()
+    }
+}
+
+/// The first eight characters of a rule's id as a file name may hold them,
+/// trimmed: what a taken stem is followed by.
+fn short(id: &str) -> Vec<char> {
+    sanitize_filename(&id.chars().take(8).collect::<String>())
+        .trim()
+        .chars()
+        .collect()
+}
+
+/// A stem of this run: `stem`, or, when a file of this run already has that
+/// name (compared without case: a platform's rule names are not unique),
+/// `stem` followed by the first eight characters of the rule's `id`, or by a
+/// counter when the id is blank or taken too. Never blank, never starting
+/// with a dot or white space (those are dropped; a stem of nothing else is
+/// `rule`), never ending in a space. Its lowercase name is added to
+/// *written*, so no later stem of the run repeats it. None when no name was
+/// free, which no run meets (*written* holds fewer names than the counters
+/// tried).
+pub fn claim(stem: &str, id: &str, written: &mut Names) -> Option<String> {
+    let chars = stem.chars().collect::<Vec<char>>();
+    let (names, stem) = std::mem::take(written).claim_chars(&chars, &short(id));
+    *written = names;
+    stem.map(String::from_iter)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn taken(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_lowercase()).collect()
+    /// A run that holds the lowercase `names`.
+    fn taken(names: &[&str]) -> Names {
+        let mut taken = Names::new();
+        for name in names {
+            let lower = name.to_lowercase();
+            assert_eq!(
+                claim(&lower, "", &mut taken).as_deref(),
+                Some(lower.as_str())
+            );
+        }
+        taken
+    }
+
+    /// The stem `claim` gives a rule named `stem` of id `id` in a run that
+    /// holds `taken`.
+    fn unique_stem(stem: &str, id: &str, mut taken: Names) -> Option<String> {
+        claim(stem, id, &mut taken)
     }
 
     /// A second rule of the same name takes the id's first eight
     /// characters; without an id, a counter, never a trailing space.
     #[test]
     fn a_repeated_file_name_takes_a_suffix_without_a_trailing_space() {
-        let stem = |id: &str, names: &[&str]| unique_stem("R - soc", id, &taken(names)).unwrap();
+        let stem = |id: &str, names: &[&str]| unique_stem("R - soc", id, taken(names)).unwrap();
         assert_eq!(stem("0123456789", &[]), "R - soc");
         assert_eq!(stem("0123456789", &["r - soc"]), "R - soc 01234567");
         assert_eq!(stem("", &["r - soc"]), "R - soc 2");
@@ -333,7 +461,7 @@ mod tests {
     #[test]
     fn a_stem_is_never_blank_and_never_starts_with_a_dot() {
         let stem =
-            |name: &str, id: &str, names: &[&str]| unique_stem(name, id, &taken(names)).unwrap();
+            |name: &str, id: &str, names: &[&str]| unique_stem(name, id, taken(names)).unwrap();
         assert_eq!(stem(".env - soc", "id", &[]), "env - soc");
         assert_eq!(stem("...x.y", "id", &[]), "x.y");
         assert_eq!(stem("", "id", &[]), "rule");
@@ -360,7 +488,7 @@ mod tests {
     /// name does not make it another.
     #[test]
     fn a_run_of_claims_never_repeats_a_name_without_case() {
-        let mut written = Vec::new();
+        let mut written = Names::default();
         let mut stems = Vec::new();
         for name in [
             "A", "a", "A", ".a", "É", "é", "", "rule", "Rule", "ǅ", "ǆ", "ΑΣ", "ας",
@@ -368,7 +496,7 @@ mod tests {
             stems.push(claim(name, "01234567", &mut written).unwrap());
         }
         let mut lower: Vec<String> = stems.iter().map(|s| s.to_lowercase()).collect();
-        assert_eq!(lower, written);
+        assert_eq!(lower, written.to_strings());
         lower.sort();
         lower.dedup();
         assert_eq!(lower.len(), stems.len(), "{stems:?}");

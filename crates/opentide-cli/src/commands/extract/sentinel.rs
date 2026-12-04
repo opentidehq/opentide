@@ -54,7 +54,7 @@ fn run(cx: &Context<'_>, connector: &Sentinel, written_count: &mut usize) -> Out
     let environment = Environment::from_pairs(cx.env.iter());
     let destination = cx.cwd.join("Imported");
     // Display names are not unique in Sentinel; never overwrite a file from this run.
-    let mut written: Vec<String> = Vec::new();
+    let mut written = plan::Names::default();
     let mut skipped = Skipped::new("sentinel_import_rule_skipped");
     for configured in &tenants {
         let (tenant, http) = tenant(
