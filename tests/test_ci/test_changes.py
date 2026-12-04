@@ -481,6 +481,9 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         ("crates/opentide-parse/Cargo.toml", True),
         # The shared ghost specs, a crate of their own below every other.
         ("crates/opentide-spec/src/lib.rs", True),
+        # A verified crate above the others (opentide-compile: the deploy
+        # gates, the walks, promotion, Splunk).
+        ("crates/opentide-compile/src/plan.rs", True),
         # The pin, the command and the script that installs Verus.
         ("xtask/verus.toml", True),
         ("xtask/src/verify.rs", True),
