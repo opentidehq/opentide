@@ -24,6 +24,8 @@ vstd.workspace = true
 
 [build-dependencies]
 opentide-dataset = { workspace = true, features = ["encode"] }
+# `build.rs` checks the catalog sorted by name, the invariant of `Names` (#2638).
+serde_json.workspace = true
 
 # `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
 [package.metadata.verus]

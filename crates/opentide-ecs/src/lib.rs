@@ -84,17 +84,13 @@ pub fn version() -> &'static str {
     if c.tag.is_empty() { &c.source } else { &c.tag }
 }
 
-/// The catalog's names, in its order, checked strictly sorted once
-/// ([`Names::new`]): the proved searches below read them.
-#[expect(
-    clippy::expect_used,
-    reason = "checks the catalog compiled in with include_str!: an unsorted catalog fails the tests, never a user's document"
-)]
+/// The catalog's names, in its order, strictly sorted ([`Names::new`] checks
+/// it once; `build.rs` stops the build of an unsorted catalog, so the empty
+/// list is never what a run gets): the proved searches below read them.
 fn names() -> &'static Names {
     static NAMES: OnceLock<Names> = OnceLock::new();
     NAMES.get_or_init(|| {
-        Names::new(fields().iter().map(|f| f.name.as_str()).collect())
-            .expect("data/catalogs/ecs/fields.json is sorted by name")
+        Names::new(fields().iter().map(|f| f.name.as_str()).collect()).unwrap_or_else(Names::empty)
     })
 }
 
@@ -301,6 +297,14 @@ impl Names {
     #[verifier::type_invariant]
     spec fn sorted(self) -> bool {
         strictly_sorted(self.names@)
+    }
+
+    /// No names: strictly sorted, as every list of none is.
+    pub(crate) fn empty() -> (r: Self)
+        ensures
+            r@ == Seq::<&'static str>::empty(),
+    {
+        Names { names: Vec::new() }
     }
 
     /// `names`, when they are strictly sorted: `None` otherwise.
