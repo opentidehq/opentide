@@ -808,7 +808,19 @@ proof fn lemma_reads_step(
 {
 }
 
-/// At the end of the text the reads are at most one per byte.
+/// The lexer moving on, past bytes no scan of this scanner starts in
+/// (another token, or another scanner's), keeps `wf`: each scanner keeps its
+/// own memo, so a lex reads at most three bytes per byte of its text.
+proof fn lemma_reads_move(reads: int, from: usize, stop: usize, pos: int, pos_after: int, len: int)
+    requires
+        wf(reads, from, stop, pos, len),
+        pos <= pos_after <= len,
+    ensures
+        wf(reads, from, stop, pos_after, len),
+{
+}
+
+/// At the end of the text one scanner's reads are at most one per byte.
 proof fn lemma_reads_total(reads: int, from: usize, stop: usize, len: int)
     requires
         wf(reads, from, stop, len, len),

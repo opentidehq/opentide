@@ -322,6 +322,16 @@ proof fn lemma_reads_step(
 {
 }
 
+/// The lexer moving on, past bytes where no quote opens, keeps `wf`.
+proof fn lemma_reads_move(reads: int, left0: usize, left1: usize, pos: int, pos_after: int, len: int)
+    requires
+        wf(reads, left0, left1, pos, len),
+        pos <= pos_after <= len,
+    ensures
+        wf(reads, left0, left1, pos_after, len),
+{
+}
+
 /// At the end of the text the reads are at most three per byte.
 proof fn lemma_reads_total(reads: int, left0: usize, left1: usize, len: int)
     requires

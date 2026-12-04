@@ -289,6 +289,88 @@ pub fn quote_end(text: &str, m: usize, d: u8, from: usize, stop: usize) -> (r: S
     Scan { end: None, read: at - m, from: len - m, stop: len - at }
 }
 
+/// The bytes one delimiter's scans read (#1231), against where the lexer
+/// is. `pos` is where it is, and `stop`, where the memo's last failed scan
+/// stopped (none from nothing): every scan the memo does not cover starts at
+/// or after it (the lexer moves on, and the memo covers the bytes before it),
+/// so each byte is read by one failed scan, or by the scan that closes a
+/// string and the lexer then moves over. The two delimiters keep a memo
+/// each, so a lex reads at most two bytes per byte of its text.
+pub open spec fn wf(reads: int, from: usize, stop: usize, pos: int, len: int) -> bool {
+    &&& 0 <= pos <= len
+    &&& from == 0 || (len - pos <= from <= len && stop <= from)
+    &&& reads <= if from == 0 || pos >= len - stop {
+        pos
+    } else {
+        len - stop
+    }
+}
+
+/// A scan of the delimiter keeps `wf` (the lexer moves on to the end of the
+/// string it took, or past the quote it did not), for `quote_end`'s answer
+/// `r` from `pos + 1`, as its `ensures` give it.
+proof fn lemma_reads_step(
+    reads: int,
+    from: usize,
+    stop: usize,
+    pos: int,
+    len: int,
+    r: Scan,
+    want: (bool, int),
+    pos_after: int,
+)
+    requires
+        wf(reads, from, stop, pos, len),
+        0 <= pos < len,
+        match r.end {
+            Some(e) => {
+                &&& want == (true, e - 1)
+                &&& pos + 1 < e <= len
+                &&& r.read == e - (pos + 1)
+                &&& r.from == from
+                &&& r.stop == stop
+                &&& !covered(len, pos + 1, from, stop)
+            },
+            None => {
+                &&& want.0 == false
+                &&& if covered(len, pos + 1, from, stop) {
+                    r.read == 0 && r.from == from && r.stop == stop
+                } else {
+                    pos + 1 <= want.1 <= len && r.read == want.1 - (pos + 1) && r.from == len - (
+                    pos + 1) && r.stop == len - want.1
+                }
+            },
+        },
+        pos_after == match r.end {
+            Some(e) => e as int,
+            None => pos + 1,
+        },
+    ensures
+        wf(reads + r.read, r.from, r.stop, pos_after, len),
+{
+}
+
+/// The lexer moving on, past bytes no scan of the delimiter starts in,
+/// keeps `wf`.
+proof fn lemma_reads_move(reads: int, from: usize, stop: usize, pos: int, pos_after: int, len: int)
+    requires
+        wf(reads, from, stop, pos, len),
+        pos <= pos_after <= len,
+    ensures
+        wf(reads, from, stop, pos_after, len),
+{
+}
+
+/// At the end of the text one delimiter's scans read at most one byte per
+/// byte.
+proof fn lemma_reads_total(reads: int, from: usize, stop: usize, len: int)
+    requires
+        wf(reads, from, stop, len, len),
+    ensures
+        reads <= len,
+{
+}
+
 } // verus!
 
 thread_local! {
