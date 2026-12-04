@@ -15,7 +15,8 @@ Rust core replaced, replayed against the connectors now. Test tooling, never shi
 
 ## Place
 
-foundation, tier 0 (`xtask/layers.toml`): no workspace crate. `opentide-connectors`' and
+foundation, tier 1 (`xtask/layers.toml`): it depends on `opentide-core` alone, for the masking kernel
+(`opentide_core::mask`, proved, #2632) its redaction of known secrets uses. `opentide-connectors`' and
 `opentide-cli`'s tests and xtask (`cargo xtask cassettes`, the snapshot cases with a cassette) use it.
 
 ## Matching
