@@ -4,8 +4,11 @@
 use arbitrary::Unstructured;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
 
+use opentide_core::{ByteSpan, Range, scans_from_the_start};
+
 use crate::Target;
 use crate::input::text;
+use crate::oracles::{self, Cover, budgets};
 
 /// What a file's path is called in the in-memory workspace a target builds.
 const QUERY_PATH: &str = "/w/fuzz.query";
@@ -30,6 +33,7 @@ pub fn exercise(language: LanguageId, text: &str) {
     };
     let repairs = opentide_parse::repairs();
     let mended = opentide_analysis::tide::repairs();
+    let work = Work::read(language);
     let response = opentide_analysis::analyze(
         &host,
         AnalyzeRequest {
@@ -38,17 +42,32 @@ pub fn exercise(language: LanguageId, text: &str) {
             text: text.to_string(),
         },
     );
-    // Every range the client gets must lie in the text.
-    let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
-    for d in &response.diagnostics {
-        assert!(d.range.start.line < lines.max(1), "{d:?}");
+    // What a client is given is right, not only present: every range ends in
+    // the text on a character (UTF-8 and UTF-16), the tokens tile it, the
+    // tree is the text.
+    let ranges: Vec<Range> = response
+        .diagnostics
+        .iter()
+        .map(|d| d.range)
+        .chain(response.tokens.iter().map(|t| t.range))
+        .collect();
+    oracles::ranges_valid(text, &ranges);
+    let spans: Vec<ByteSpan> = response.tokens.iter().map(|t| t.span).collect();
+    oracles::spans_valid(text, &spans);
+    oracles::tokens_tile(text, &spans, Cover::Sparse);
+    if let Some(tree) = tree_text(language, text) {
+        oracles::lossless(text, &tree);
     }
+    // The same text, the same findings: asked a second time on one input in
+    // sixteen, from a host with no state of the first answer's.
+    oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
         let offset = text.floor_char_boundary(offset);
         let _ = opentide_analysis::hover(&host, language, text, offset);
         let _ = opentide_analysis::completions(&host, language, text, offset);
         let _ = opentide_analysis::signature_help(&host, language, text, offset);
     }
+    work.check(language, text.len());
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -68,6 +87,120 @@ pub fn exercise(language: LanguageId, text: &str) {
         mended,
         "{language:?}: a scalar map took a repair"
     );
+}
+
+/// What the analysis of `text` answers, as a value two runs can be compared
+/// by: each finding's code, range and message, and each token's span and capture.
+type Answer = (Vec<(String, Range, String)>, Vec<(ByteSpan, String)>);
+
+fn answer(host: &MemoryWorkspace, path: &str, language: LanguageId, text: &str) -> Answer {
+    let response = opentide_analysis::analyze(
+        host,
+        AnalyzeRequest {
+            uri: path.to_string(),
+            language,
+            text: text.to_string(),
+        },
+    );
+    (
+        response
+            .diagnostics
+            .into_iter()
+            .map(|d| (d.code, d.range, d.message))
+            .collect(),
+        response
+            .tokens
+            .into_iter()
+            .map(|t| (t.span, t.capture))
+            .collect(),
+    )
+}
+
+/// The lossless tree of `text` printed as text, for the languages whose crate
+/// gives its tree (the others' `debug_parse` prints kinds, not text).
+fn tree_text(language: LanguageId, text: &str) -> Option<String> {
+    Some(match language {
+        LanguageId::Kql => opentide_kql::inspect::tree(text).to_string(),
+        LanguageId::Esql => opentide_esql::syntax_tree(text).to_string(),
+        LanguageId::Yaral => opentide_yaral::parse_facts::tree(text).to_string(),
+        LanguageId::Datadog => opentide_datadog::debug_syntax(text).0.to_string(),
+        LanguageId::Cql => opentide_cql::parser::parse(text).0.to_string(),
+        LanguageId::Eql => {
+            opentide_eql::syntax::SyntaxNode::new_root(opentide_eql::parser::parse(text).green)
+                .to_string()
+        }
+        _ => return None,
+    })
+}
+
+/// The work counters a language's engine keeps, read before and after one
+/// input, so that the work it took is compared to the input's size
+/// ([`oracles::linear_work`]). The counters are thread-local: this is read on
+/// the thread that does the work.
+struct Work {
+    scans: usize,
+    parses: u64,
+    steps: usize,
+    nested: usize,
+}
+
+impl Work {
+    fn read(language: LanguageId) -> Self {
+        let mut work = Self {
+            scans: scans_from_the_start(),
+            parses: 0,
+            steps: 0,
+            nested: 0,
+        };
+        match language {
+            LanguageId::Kql => work.parses = opentide_kql::inspect::parse_count(),
+            LanguageId::Esql => work.parses = opentide_esql::parse_count() as u64,
+            LanguageId::Eql => work.steps = opentide_eql::steps(),
+            #[cfg(debug_assertions)]
+            LanguageId::Spl => work.nested = opentide_spl::nested_scans(),
+            _ => {}
+        }
+        work
+    }
+
+    /// Holds what the input took since [`Work::read`] to the language's budget.
+    fn check(&self, language: LanguageId, n: usize) {
+        let now = Self::read(language);
+        let grew = |after: u64, before: u64| after.saturating_sub(before);
+        oracles::linear_work(
+            "scans of the text from its start",
+            n,
+            grew(now.scans as u64, self.scans as u64),
+            budgets::SCANS,
+        );
+        match language {
+            LanguageId::Kql => oracles::linear_work(
+                "KQL parses",
+                n,
+                grew(now.parses, self.parses),
+                budgets::KQL_PARSES,
+            ),
+            LanguageId::Esql => oracles::linear_work(
+                "ES|QL parses",
+                n,
+                grew(now.parses, self.parses),
+                budgets::ESQL_PARSES,
+            ),
+            LanguageId::Eql => oracles::linear_work(
+                "EQL analysis steps",
+                n,
+                grew(now.steps as u64, self.steps as u64),
+                budgets::EQL_STEPS,
+            ),
+            LanguageId::Spl if cfg!(debug_assertions) => oracles::linear_work(
+                "SPL nested scans",
+                n,
+                grew(now.nested as u64, self.nested as u64),
+                budgets::SPL_NESTED,
+            ),
+            _ => {}
+        }
+    }
 }
 
 /// One target for a language: the input's text, up to its first invalid byte.

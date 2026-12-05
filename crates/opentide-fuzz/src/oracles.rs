@@ -23,7 +23,7 @@
 use std::fmt::Debug;
 
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
-use opentide_core::{ByteSpan, Diagnostic, Position, Range};
+use opentide_core::{ByteSpan, Diagnostic, Range};
 
 /// A byte of the text, shown for a failure message: at most 80 characters around
 /// `offset`, so a failure on a megabyte is still one line.
@@ -31,7 +31,10 @@ fn around(text: &str, offset: usize) -> String {
     let at = text.floor_char_boundary(offset.min(text.len()));
     let from = text.floor_char_boundary(at.saturating_sub(40));
     let to = text.ceil_char_boundary((at + 40).min(text.len()));
-    text.get(from..to).unwrap_or_default().escape_debug().to_string()
+    text.get(from..to)
+        .unwrap_or_default()
+        .escape_debug()
+        .to_string()
 }
 
 /// The tree's text is the input: a lossless tree prints back every byte of its
@@ -280,20 +283,35 @@ pub mod budgets {
 
     /// `opentide_kql::inspect::parse_count`: a parse for the analysis, and one
     /// for each of the twelve requests (`tests/parse_once.rs`): constant in `n`.
-    pub const KQL_PARSES: Budget = Budget { per_byte: 0, fixed: 13 };
+    pub const KQL_PARSES: Budget = Budget {
+        per_byte: 0,
+        fixed: 13,
+    };
     /// `opentide_esql::parse_count`: one a call of an entry point
     /// (`tests/entry_points.rs`), the same thirteen.
-    pub const ESQL_PARSES: Budget = Budget { per_byte: 0, fixed: 13 };
+    pub const ESQL_PARSES: Budget = Budget {
+        per_byte: 0,
+        fixed: 13,
+    };
     /// `opentide_eql::steps`: the steps of the analysis's inner loops. The guard
     /// of `tests/analysis_runs.rs` holds them to a constant for each byte.
-    pub const EQL_STEPS: Budget = Budget { per_byte: 64, fixed: 4096 };
+    pub const EQL_STEPS: Budget = Budget {
+        per_byte: 64,
+        fixed: 4096,
+    };
     /// `opentide_core::scans_from_the_start`: findings placed by a scan of the text
     /// from its start. The analysis installs a line table, so none (the guards
     /// of `tests/linear_ranges.rs` assert it for each language).
-    pub const SCANS: Budget = Budget { per_byte: 0, fixed: 0 };
+    pub const SCANS: Budget = Budget {
+        per_byte: 0,
+        fixed: 0,
+    };
     /// `opentide_spl::nested_scans` (debug builds): each level of a subsearch is
     /// scanned a bounded number of times (`tests/subsearch_depth.rs`).
-    pub const SPL_NESTED: Budget = Budget { per_byte: 16, fixed: 256 };
+    pub const SPL_NESTED: Budget = Budget {
+        per_byte: 16,
+        fixed: 256,
+    };
 }
 
 /// `f` is idempotent on `x`: `f(f(x)) == f(x)`. A formatter and a fixer are:
@@ -457,7 +475,7 @@ pub fn same_codes(a: &[Diagnostic], b: &[Diagnostic]) {
 
 #[cfg(test)]
 mod tests {
-    use opentide_core::Severity;
+    use opentide_core::{Position, Severity};
 
     use super::*;
 
@@ -652,7 +670,10 @@ mod tests {
 
     #[test]
     fn linear_work_accepts_work_under_the_line() {
-        let budget = Budget { per_byte: 2, fixed: 10 };
+        let budget = Budget {
+            per_byte: 2,
+            fixed: 10,
+        };
         linear_work("steps", 100, 210, budget);
         linear_work("steps", 0, 10, budget);
     }
@@ -660,14 +681,25 @@ mod tests {
     #[test]
     #[should_panic(expected = "linear_work: steps: 211 units of work on 100 bytes")]
     fn linear_work_fires_on_work_over_the_line() {
-        linear_work("steps", 100, 211, Budget { per_byte: 2, fixed: 10 });
+        linear_work(
+            "steps",
+            100,
+            211,
+            Budget {
+                per_byte: 2,
+                fixed: 10,
+            },
+        );
     }
 
     #[test]
     #[should_panic(expected = "linear_work: scans")]
     fn linear_work_fires_on_quadratic_work_at_a_length_the_line_does_not_cover() {
         // c·n + k = 8·n + 64 holds for n = 8 (64 <= 128) and fails at n = 100.
-        let budget = Budget { per_byte: 8, fixed: 64 };
+        let budget = Budget {
+            per_byte: 8,
+            fixed: 64,
+        };
         linear_work("scans", 8, 8 * 8, budget);
         linear_work("scans", 100, 100 * 100, budget);
     }
@@ -724,11 +756,7 @@ mod tests {
 
     #[test]
     fn round_trip_accepts_a_value_that_comes_back() {
-        round_trip(
-            |s: &String| s.parse::<u32>(),
-            |n: &u32| n.to_string(),
-            &42,
-        );
+        round_trip(|s: &String| s.parse::<u32>(), |n: &u32| n.to_string(), &42);
     }
 
     #[test]
@@ -762,7 +790,10 @@ mod tests {
     #[should_panic(expected = "no_secret: planted secret 1")]
     fn no_secret_fires_on_a_secret_in_the_output_and_does_not_repeat_it() {
         let result = std::panic::catch_unwind(|| {
-            no_secret(&["unrelated", "sk-live-1234"], "Authorization: sk-live-1234");
+            no_secret(
+                &["unrelated", "sk-live-1234"],
+                "Authorization: sk-live-1234",
+            );
         });
         let message = result
             .err()

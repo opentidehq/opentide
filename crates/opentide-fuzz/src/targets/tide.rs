@@ -8,6 +8,7 @@ use opentide_analysis::LanguageId;
 use super::lang::exercise;
 use crate::Target;
 use crate::input::{rest, text};
+use crate::oracles;
 
 /// The Tide targets.
 pub const TARGETS: &[Target] = &[
@@ -211,10 +212,6 @@ pub fn from_node(data: &[u8]) {
     convert::<ObjectiveV1_0>(&document);
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "a model that does not write, read back or convert is the failure this target looks for"
-)]
 fn convert<T>(document: &opentide_schema::node::Document)
 where
     T: opentide_schema::FromNode + serde::Serialize + PartialEq + std::fmt::Debug,
@@ -223,10 +220,17 @@ where
     use opentide_schema::node;
     match from_document::<T>(document) {
         Ok(value) => {
-            let yaml = node::to_yaml(&value).expect("a converted model writes");
-            let again = node::load(&yaml).expect("what to_yaml writes reads back");
-            let back: T = from_document(&again).expect("what to_yaml writes converts");
-            assert_eq!(back, value, "{yaml}");
+            // A converted model writes, and what it writes reads back as it was.
+            oracles::round_trip(
+                |yaml: &String| {
+                    let again = node::load(yaml).map_err(|e| format!("reads back: {e:?}"))?;
+                    from_document::<T>(&again).map_err(|e| format!("converts: {e:?}"))
+                },
+                |value: &T| {
+                    node::to_yaml(value).unwrap_or_else(|e| format!("<does not write: {e:?}>"))
+                },
+                &value,
+            );
         }
         Err(errors) => {
             assert!(!errors.is_empty());
