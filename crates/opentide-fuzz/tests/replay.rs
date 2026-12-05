@@ -148,6 +148,7 @@ macro_rules! target {
 }
 
 target! {
+    magic: magic_saved, magic_random;
     kql: kql_saved, kql_random;
     spl: spl_saved, spl_random;
     esql: esql_saved, esql_random;
@@ -174,6 +175,9 @@ target! {
     lint: lint_saved, lint_random;
     fix: fix_saved, fix_random;
     index: index_saved, index_random;
+    extract: extract_saved, extract_random;
+    share: share_saved, share_random;
+    credentials: credentials_saved, credentials_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.

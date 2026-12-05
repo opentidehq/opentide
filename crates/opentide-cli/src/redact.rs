@@ -159,13 +159,30 @@ fn meaningful(value: &str, minimum: usize) -> bool {
         && value != REDACTED
 }
 
+/// A `--proxy` value for `Debug` output: `scheme://host[:port]` without its
+/// user and password, `***` when it is no proxy URL, so that no part of the
+/// credentials is printed.
+pub fn proxy_shown(proxy: Option<&str>) -> Option<String> {
+    proxy.map(|value| opentide_connectors::proxy::redact(value).unwrap_or_else(|| "***".to_owned()))
+}
+
 /// Removes credentials and tenant identifiers from text.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Redactor {
     /// Replaced wherever they occur, longest first.
     pub secrets: Vec<String>,
     /// Replaced as whole words only (`prod` does not eat `production`), longest first.
     pub identifiers: Vec<String>,
+}
+
+impl std::fmt::Debug for Redactor {
+    /// Counts only: `secrets` are what must never be printed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Redactor")
+            .field("secrets", &format_args!("{} masked", self.secrets.len()))
+            .field("identifiers", &self.identifiers)
+            .finish()
+    }
 }
 
 fn longest_first(values: impl IntoIterator<Item = String>, minimum: usize) -> Vec<String> {

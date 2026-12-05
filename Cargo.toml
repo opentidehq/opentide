@@ -39,6 +39,7 @@ members = [
     "crates/opentide-cassette",
     "crates/opentide-fuzz",
     "crates/opentide",
+    "crates/opentide-fuzz-engine",
     "bindings/python",
     "bindings/node",
     "xtask/verus",
@@ -377,6 +378,22 @@ inherits = "release"
 lto = false
 codegen-units = 16
 strip = "none"
+
+# What `cargo xtask fuzz build` builds (ADR 0020): optimised, so the engine runs
+# inputs fast, with the checks that turn a wrong answer into a crash (debug
+# assertions, overflow checks) and `panic = "abort"`, which LibAFL's in-process
+# executor reads as a crash. No link-time optimisation: the instrumented crates are
+# compiled as the wrapper flags them, crate by crate, and a link-time pass would
+# only slow the build. `debug = 1` keeps line tables for a crash's backtrace.
+[profile.fuzz]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = "none"
+debug = 1
+debug-assertions = true
+overflow-checks = true
+panic = "abort"
 
 # Dependencies optimised in dev and test builds; workspace crates stay at
 # opt-level 0 with full debuginfo. The tests spend most of their time in toml,

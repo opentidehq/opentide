@@ -25,7 +25,7 @@ pub use runner::{EventSink, HostRunner, Job, Plan, RunOutcome, RunRequest, Runne
 pub use server::{Server, Writer, commands_digest};
 
 /// The root options `serve` was given.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Launch {
     /// The server's working directory.
     pub cwd: Option<PathBuf>,
@@ -37,6 +37,18 @@ pub struct Launch {
     pub proxy: Option<String>,
     /// `--debug` (or `OPENTIDE_DEBUG`).
     pub debug: bool,
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch")
+            .field("cwd", &self.cwd)
+            .field("repo", &self.repo)
+            .field("data", &self.data)
+            .field("proxy", &crate::redact::proxy_shown(self.proxy.as_deref()))
+            .field("debug", &self.debug)
+            .finish()
+    }
 }
 
 impl Launch {
