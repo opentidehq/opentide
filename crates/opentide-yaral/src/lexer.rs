@@ -949,31 +949,6 @@ fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
     true
 }
 
-/// The lexemes of `source`: they tile it, trivia included. As the toolkit's
-/// `lex` (an error is one character, and lexing resumes after it over the
-/// same source, with what the callbacks remember), with the context of the
-/// text before each token. The loop is `opentide_parse::lex_tokens`, proved:
-/// the lexemes tile the source (#2639).
-pub fn lex(source: &str) -> Vec<Lexeme> {
-    UNCLOSED.with(|u| u.set([(0, 0); 3]));
-    // A byte order mark at the start is blank, as tree-sitter read it.
-    let bom = source.starts_with('\u{feff}');
-    let mut lexer = Tok::lexer_with_extras(source, Context::default());
-    if bom {
-        lexer.bump('\u{feff}'.len_utf8());
-    }
-    let mut tokens = Tokens {
-        source,
-        lexer,
-        bom,
-        token: None,
-        context: Context::default(),
-    };
-    let mut out = opentide_parse::lex_tokens(source, &mut tokens);
-    mark_paths(&mut out);
-    out
-}
-
 /// The YARA-L lexer as `lex_tokens` reads it (`TokenStream`): logos's lexer
 /// with the context of the text before each token, after a byte order mark
 /// given as one blank token. Trusted, as the toolkit's logos adapter is
@@ -989,8 +964,107 @@ struct Tokens<'s> {
     context: Context,
 }
 
+/// What [`mark_paths`] remembers of the lexemes before the next: the last
+/// significant token's kind and end, the kind before it (the name after a
+/// plain dot is a table column, and no path continues it), and whether
+/// trivia came since.
+struct Paths {
+    prev: Option<(K, rowan::TextSize)>,
+    before: Option<K>,
+    touching: bool,
+}
+
+impl Paths {
+    /// The kind `lexeme` takes, when it is significant (`None` for blanks and
+    /// comments, which keep theirs).
+    fn kind(&mut self, lexeme: &Lexeme) -> Option<rowan::SyntaxKind> {
+        let kind = K::from_raw(lexeme.kind);
+        if kind == K::WHITESPACE {
+            self.touching = false;
+            return None;
+        }
+        if kind == K::COMMENT {
+            // A comment is no blank: tree-sitter took `$e/*c*/.x` as a path.
+            return None;
+        }
+        let before = self.before;
+        let after_path = self.touching
+            && self.prev.is_some_and(|(k, _)| {
+                matches!(k, K::VAR_TOKEN | K::IDENT | K::FIELD_NAME | K::R_BRACK)
+                    && !(k == K::IDENT && before == Some(K::DOT))
+            });
+        let kind = match kind {
+            K::DOT if after_path => K::ACCESS_DOT,
+            K::L_BRACK if after_path => K::INDEX_L_BRACK,
+            k if k.is_word() && self.prev.is_some_and(|(p, _)| p == K::ACCESS_DOT) => K::FIELD_NAME,
+            k => k,
+        };
+        self.before = self.prev.map(|(k, _)| k);
+        self.prev = Some((kind, lexeme.range.end()));
+        self.touching = true;
+        Some(kind.raw())
+    }
+}
+
+verus! {
+
+// The driver's adapter and the path marks' memory, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExTokens<'s>(Tokens<'s>);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPaths(Paths);
+
+/// The YARA-L lexer of `source`, at its start, on a fresh memo. Trusted, with
+/// `Tokens`' `TokenStream` (docs/internal/proofs.md).
+#[verifier::external_body]
+fn tokens(source: &str) -> (r: Tokens<'_>)
+    ensures
+        opentide_parse::stream_text(r) == source.spec_bytes(),
+        opentide_parse::stream_at(r) == 0,
+{
+    UNCLOSED.with(|u| u.set([(0, 0); 3]));
+    // A byte order mark at the start is blank, as tree-sitter read it.
+    let bom = source.starts_with('\u{feff}');
+    let mut lexer = Tok::lexer_with_extras(source, Context::default());
+    if bom {
+        lexer.bump('\u{feff}'.len_utf8());
+    }
+    Tokens {
+        source,
+        lexer,
+        bom,
+        token: None,
+        context: Context::default(),
+    }
+}
+
+/// The lexemes of `source`: they tile it, trivia included (`tiled`). As the
+/// toolkit's `lex` (an error is one character, and lexing resumes after it
+/// over the same source, with what the callbacks remember), with the context
+/// of the text before each token: the loop is `opentide_parse::lex_tokens`
+/// (#2639), and the path marks change kinds alone.
+pub fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    let mut tokens = tokens(source);
+    let mut out = opentide_parse::lex_tokens(source, &mut tokens);
+    let ghost lexed = out@;
+    mark_paths(&mut out);
+    proof {
+        opentide_parse::lemma_tiled_rekinded(lexed, out@, source.spec_bytes());
+    }
+    out
+}
+
 impl opentide_parse::TokenStream for Tokens<'_> {
-    fn next_token(&mut self) -> Option<(bool, usize)> {
+    #[verifier::external_body]
+    fn next_token(&mut self) -> (r: Option<(bool, usize)>) {
         if self.bom {
             self.bom = false;
             self.token = None;
@@ -1002,12 +1076,14 @@ impl opentide_parse::TokenStream for Tokens<'_> {
         Some((error, self.lexer.span().end))
     }
 
+    #[verifier::external_body]
     fn resume(&mut self, at: usize) {
         self.lexer = Tok::lexer_with_extras(self.source, self.context);
         self.lexer.bump(at);
     }
 
-    fn kind(&mut self, _start: usize, _end: usize) -> rowan::SyntaxKind {
+    #[verifier::external_body]
+    fn kind(&mut self, _start: usize, _end: usize) -> (r: rowan::SyntaxKind) {
         let kind = match self.token.take() {
             None => K::WHITESPACE,
             Some(Ok(token)) => token.kind(),
@@ -1019,45 +1095,54 @@ impl opentide_parse::TokenStream for Tokens<'_> {
     }
 }
 
+/// No mark yet.
+#[verifier::external_body]
+fn new_paths() -> Paths {
+    Paths { prev: None, before: None, touching: false }
+}
+
+/// The kind `lexeme` takes after what `paths` remembers. Claims nothing: the
+/// kind does not move a lexeme's span.
+#[verifier::external_body]
+fn path_kind(paths: &mut Paths, lexeme: &Lexeme) -> Option<rowan::SyntaxKind> {
+    paths.kind(lexeme)
+}
+
 /// Re-kinds what only the neighbours decide: a dot or an index bracket with
 /// no blank before it, after a variable, a name or `]`, belongs to a path;
 /// the word after the dot is its segment, with blanks or comments between
 /// them or not (tree-sitter's `token.immediate` bound the dot to what comes
-/// before it, not the segment to the dot).
-fn mark_paths(lexemes: &mut [Lexeme]) {
-    // The last significant token's kind and end, and whether trivia came since.
-    let mut prev: Option<(K, rowan::TextSize)> = None;
-    // The kind before `prev`: the name after a plain dot is a table column,
-    // and no path continues it.
-    let mut before: Option<K> = None;
-    let mut touching = false;
-    for lexeme in lexemes {
-        let kind = K::from_raw(lexeme.kind);
-        if kind == K::WHITESPACE {
-            touching = false;
-            continue;
+/// before it, not the segment to the dot). The spans do not move.
+fn mark_paths(lexemes: &mut Vec<Lexeme>)
+    ensures
+        final(lexemes)@.len() == old(lexemes)@.len(),
+        forall|k: int|
+            0 <= k < old(lexemes)@.len() ==> opentide_parse::lexeme_span(
+                #[trigger] final(lexemes)@[k],
+            ) == opentide_parse::lexeme_span(old(lexemes)@[k]),
+{
+    let ghost lexed = lexemes@;
+    let n = lexemes.len();
+    let mut paths = new_paths();
+    let mut i = 0;
+    while i < n
+        invariant
+            n == lexed.len(),
+            lexemes@.len() == n,
+            i <= n,
+            forall|k: int|
+                0 <= k < n ==> opentide_parse::lexeme_span(#[trigger] lexemes@[k])
+                    == opentide_parse::lexeme_span(lexed[k]),
+        decreases n - i,
+    {
+        if let Some(kind) = path_kind(&mut paths, &lexemes[i]) {
+            opentide_parse::set_kind(lexemes, i, kind);
         }
-        if kind == K::COMMENT {
-            // A comment is no blank: tree-sitter took `$e/*c*/.x` as a path.
-            continue;
-        }
-        let after_path = touching
-            && prev.is_some_and(|(k, _)| {
-                matches!(k, K::VAR_TOKEN | K::IDENT | K::FIELD_NAME | K::R_BRACK)
-                    && !(k == K::IDENT && before == Some(K::DOT))
-            });
-        let kind = match kind {
-            K::DOT if after_path => K::ACCESS_DOT,
-            K::L_BRACK if after_path => K::INDEX_L_BRACK,
-            k if k.is_word() && prev.is_some_and(|(p, _)| p == K::ACCESS_DOT) => K::FIELD_NAME,
-            k => k,
-        };
-        lexeme.kind = kind.raw();
-        before = prev.map(|(k, _)| k);
-        prev = Some((kind, lexeme.range.end()));
-        touching = true;
+        i += 1;
     }
 }
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

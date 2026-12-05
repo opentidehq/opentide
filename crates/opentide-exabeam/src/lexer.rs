@@ -407,54 +407,73 @@ fn quoted(lex: &mut logos::Lexer<'_, Piece>, delimiter: u8) -> bool {
 /// Lexes `source`. A byte-order mark at its start is whitespace: tree-sitter
 /// skips one there.
 pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    UNCLOSED.with(|u| u.set([(0, 0); 2]));
-    let bom = if source.starts_with('\u{feff}') {
-        '\u{feff}'.len_utf8()
-    } else {
-        0
-    };
-    let mut pieces = Vec::new();
-    if bom > 0 {
-        pieces.push(Lexeme {
-            kind: K::Whitespace.raw(),
-            range: range(0, bom),
-        });
-    }
-    let shift = TextSize::from(u32::try_from(bom).unwrap_or(0));
-    let rest = opentide_parse::lex::<Piece>(source.get(bom..).unwrap_or(""), |piece, _| {
-        match piece {
-            Ok(Piece::Whitespace) => K::Whitespace,
-            Ok(Piece::String) => K::String,
-            Ok(Piece::Letters) => K::Letters,
-            Ok(Piece::Digits) => K::Digits,
-            Ok(Piece::LParen) => K::LParen,
-            Ok(Piece::RParen) => K::RParen,
-            Ok(Piece::LBracket) => K::LBracket,
-            Ok(Piece::RBracket) => K::RBracket,
-            Ok(Piece::LBrace) => K::LBrace,
-            Ok(Piece::RBrace) => K::RBrace,
-            Ok(Piece::Comma) => K::Comma,
-            Ok(Piece::Pipe) => K::Pipe,
-            Ok(Piece::Colon) => K::Colon,
-            Ok(Piece::Eq) => K::Eq,
-            Ok(Piece::Lt) => K::Lt,
-            Ok(Piece::Gt) => K::Gt,
-            Ok(Piece::Bang) => K::Bang,
-            Ok(Piece::Dot) => K::Dot,
-            Ok(Piece::Star) => K::Star,
-            Ok(Piece::Minus) => K::Minus,
-            Ok(Piece::Plus) => K::Plus,
-            Ok(Piece::Other) => K::Other,
-            Err(()) => K::ErrorToken,
-        }
-        .raw()
-    });
-    pieces.extend(rest.into_iter().map(|l| Lexeme {
-        kind: l.kind,
-        range: l.range + shift,
-    }));
-    cut_after_keywords(source, pieces)
+    cut_after_keywords(source, pieces(source))
 }
+
+verus! {
+
+// The logos piece, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPiece(Piece);
+
+/// Starts this thread's quote memo afresh, for a new text. Claims nothing:
+/// the kernel's contract holds of any memo it is given (`memo_ok`).
+#[verifier::external_body]
+fn reset_memo() {
+    UNCLOSED.with(|u| u.set([(0, 0); 2]));
+}
+
+/// The kind of a piece, or of logos's error. Claims nothing: the kind does
+/// not move a lexeme's span.
+#[verifier::external_body]
+fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
+    match piece {
+        Ok(Piece::Whitespace) => K::Whitespace,
+        Ok(Piece::String) => K::String,
+        Ok(Piece::Letters) => K::Letters,
+        Ok(Piece::Digits) => K::Digits,
+        Ok(Piece::LParen) => K::LParen,
+        Ok(Piece::RParen) => K::RParen,
+        Ok(Piece::LBracket) => K::LBracket,
+        Ok(Piece::RBracket) => K::RBracket,
+        Ok(Piece::LBrace) => K::LBrace,
+        Ok(Piece::RBrace) => K::RBrace,
+        Ok(Piece::Comma) => K::Comma,
+        Ok(Piece::Pipe) => K::Pipe,
+        Ok(Piece::Colon) => K::Colon,
+        Ok(Piece::Eq) => K::Eq,
+        Ok(Piece::Lt) => K::Lt,
+        Ok(Piece::Gt) => K::Gt,
+        Ok(Piece::Bang) => K::Bang,
+        Ok(Piece::Dot) => K::Dot,
+        Ok(Piece::Star) => K::Star,
+        Ok(Piece::Minus) => K::Minus,
+        Ok(Piece::Plus) => K::Plus,
+        Ok(Piece::Other) => K::Other,
+        Err(()) => K::ErrorToken,
+    }
+    .raw()
+}
+
+/// The kind of a byte order mark at the start: whitespace.
+#[verifier::external_body]
+fn blank() -> rowan::SyntaxKind {
+    K::Whitespace.raw()
+}
+
+/// The pieces of `source`, before the cuts after keywords, on a fresh memo:
+/// they tile it (`tiled`). A byte-order mark at its start is one blank piece.
+fn pieces(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    reset_memo();
+    opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
+}
+
+} // verus!
 
 /// The length of the keyword `source` starts with at `at`, in any case: every
 /// one, since the parser's state decides which of them it reads.
@@ -739,6 +758,86 @@ pub(crate) fn cidr_at(text: &str, at: usize) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lexer as it was before `lex_bom` (#2712): the text after a byte order mark lexed
+    /// on its own, its lexemes moved past the mark.
+    fn lex_as_before(source: &str) -> Vec<Lexeme> {
+        UNCLOSED.with(|u| u.set([(0, 0); 2]));
+        let bom = if source.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8()
+        } else {
+            0
+        };
+        let mut pieces = Vec::new();
+        if bom > 0 {
+            pieces.push(Lexeme {
+                kind: K::Whitespace.raw(),
+                range: range(0, bom),
+            });
+        }
+        let shift = TextSize::from(u32::try_from(bom).unwrap_or(0));
+        let rest = opentide_parse::lex::<Piece>(source.get(bom..).unwrap_or(""), |piece, _| {
+            match piece {
+                Ok(Piece::Whitespace) => K::Whitespace,
+                Ok(Piece::String) => K::String,
+                Ok(Piece::Letters) => K::Letters,
+                Ok(Piece::Digits) => K::Digits,
+                Ok(Piece::LParen) => K::LParen,
+                Ok(Piece::RParen) => K::RParen,
+                Ok(Piece::LBracket) => K::LBracket,
+                Ok(Piece::RBracket) => K::RBracket,
+                Ok(Piece::LBrace) => K::LBrace,
+                Ok(Piece::RBrace) => K::RBrace,
+                Ok(Piece::Comma) => K::Comma,
+                Ok(Piece::Pipe) => K::Pipe,
+                Ok(Piece::Colon) => K::Colon,
+                Ok(Piece::Eq) => K::Eq,
+                Ok(Piece::Lt) => K::Lt,
+                Ok(Piece::Gt) => K::Gt,
+                Ok(Piece::Bang) => K::Bang,
+                Ok(Piece::Dot) => K::Dot,
+                Ok(Piece::Star) => K::Star,
+                Ok(Piece::Minus) => K::Minus,
+                Ok(Piece::Plus) => K::Plus,
+                Ok(Piece::Other) => K::Other,
+                Err(()) => K::ErrorToken,
+            }
+            .raw()
+        });
+        pieces.extend(rest.into_iter().map(|l| Lexeme {
+            kind: l.kind,
+            range: l.range + shift,
+        }));
+        cut_after_keywords(source, pieces)
+    }
+
+    #[test]
+    fn a_byte_order_mark_lexes_as_before() {
+        let texts = [
+            "",
+            "\u{feff}",
+            "\u{feff}\u{feff}",
+            "\u{feff}a",
+            "\u{feff}a = \"b\"",
+            "\u{feff}\"open",
+            "\u{feff}\"a\" \"b",
+            "\u{feff}'x' 'y",
+            "\u{feff}\\\"",
+            "\u{feff}é \u{1} 😀 \"é😀\"",
+            "x\u{feff}y",
+            "\u{feff}where a and not b",
+            "\u{feff}\"\"\"\"\"",
+            "\u{feff}a:'\\'' | b",
+        ];
+        for text in texts {
+            let now: Vec<_> = lex(text).into_iter().map(|l| (l.kind, l.range)).collect();
+            let before: Vec<_> = lex_as_before(text)
+                .into_iter()
+                .map(|l| (l.kind, l.range))
+                .collect();
+            assert_eq!(now, before, "{text:?}");
+        }
+    }
 
     fn pieces(source: &str) -> Vec<(SyntaxKind, &str)> {
         lex(source)
