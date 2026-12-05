@@ -84,7 +84,7 @@ impl Runner for FetchRuns {
         let work = async move {
             let cancel = CancellationToken::new();
             let stop = cancel.clone();
-            let watcher = tokio::spawn(async move {
+            let job_watch = tokio::spawn(async move {
                 while !watched.cancelled() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
@@ -115,7 +115,7 @@ impl Runner for FetchRuns {
                     }
                 }
             }
-            watcher.abort();
+            job_watch.abort();
             results
         };
         let results = opentide_connectors::runtime::block_on(work)
