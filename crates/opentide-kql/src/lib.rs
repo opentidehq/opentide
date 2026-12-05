@@ -1588,6 +1588,28 @@ pub enum LetValue {
     String(String),
 }
 
+/// *value* as a double-quoted KQL string literal: `\`, `"`, line feed,
+/// carriage return and tab escaped, so that the lexer reads one string token
+/// whose value is *value*, and the literal holds no line break (#2799).
+/// Written as opentide-compile's `kql_string` writes it; that crate depends on
+/// this one, so it cannot be shared.
+fn kql_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len().saturating_add(2));
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 pub fn compile_kql_query(base: &str, exclusions: &[Exclusion], tenant: &str) -> String {
     let mut lets: Vec<(String, String)> = Vec::new();
     let mut tails = Vec::new();
@@ -1599,7 +1621,7 @@ pub fn compile_kql_query(base: &str, exclusions: &[Exclusion], tenant: &str) -> 
                     LetValue::Bool(true) => "true".to_string(),
                     LetValue::Bool(false) => "false".to_string(),
                     LetValue::Number(n) => n.clone(),
-                    LetValue::String(s) => format!("\"{s}\""),
+                    LetValue::String(s) => kql_string(s),
                 };
                 if let Some(existing) = lets.iter_mut().find(|(n, _)| n == name) {
                     existing.1 = formatted;
@@ -3581,5 +3603,67 @@ mod tests {
             .find(|d| d.code == codes::KQL_RULE_TOO_LONG)
             .unwrap();
         assert_eq!(too_long.range.start, opentide_core::Position::new(0, 2));
+    }
+
+    /// #2799: a string `let` with a quote in it was written as
+    /// `let x = "q"uote";`, which does not parse, and a value could close the
+    /// string and carry a statement of its own.
+    #[test]
+    fn a_string_let_with_a_quote_or_a_line_break_is_one_escaped_literal() {
+        let exclusion = |value: &str| Exclusion {
+            tenant: None,
+            query: "| where A != x".to_owned(),
+            lets: vec![("x".to_owned(), LetValue::String(value.to_owned()))],
+        };
+        let quote = compile_kql_query("T", &[exclusion("q\"uote")], "t");
+        assert_eq!(quote, "let x = \"q\\\"uote\";\nT\n| where A != x");
+        let line = compile_kql_query("T", &[exclusion("new\nline")], "t");
+        assert_eq!(line, "let x = \"new\\nline\";\nT\n| where A != x");
+        let injected = "\"; .drop table T; let y = \"";
+        let out = compile_kql_query("T", &[exclusion(injected)], "t");
+        assert_eq!(inspect::parse_error_count(&out), 0, "{out}");
+        assert!(matches!(lower(&out), Hir::Query { lets, .. } if lets.len() == 1));
+    }
+
+    /// #2799: for random strings, with the characters that matter drawn far
+    /// more often than chance would, the literal is one string token that
+    /// reads back as the string, holds no line break, and the query written
+    /// around it parses with that one `let`.
+    #[test]
+    fn a_string_let_reads_back_as_the_string_for_random_strings() {
+        const SPECIAL: &[char] = &[
+            '"', '\'', '\\', '\n', '\r', '\t', ';', '/', '@', '`', '~', '.', ' ', 'h', '\u{2028}',
+            '\u{85}', '\0', 'é', '😀',
+        ];
+        arbtest::arbtest(|u| {
+            let mut value = String::new();
+            for _ in 0..u.int_in_range(0..=24)? {
+                if u.ratio(2, 3)? {
+                    value.push(*u.choose(SPECIAL)?);
+                } else {
+                    value.push(u.arbitrary::<char>()?);
+                }
+            }
+            let literal = kql_string(&value);
+            assert_eq!(
+                inspect::string_value(&literal).as_deref(),
+                Some(value.as_str()),
+                "{value:?} as {literal:?}"
+            );
+            assert!(!literal.contains(['\n', '\r']), "{literal:?}");
+            let exclusion = Exclusion {
+                tenant: None,
+                query: "| where A != x".to_owned(),
+                lets: vec![("x".to_owned(), LetValue::String(value.clone()))],
+            };
+            let out = compile_kql_query("T", &[exclusion], "t");
+            assert_eq!(inspect::parse_error_count(&out), 0, "{value:?}:\n{out}");
+            assert!(
+                matches!(lower(&out), Hir::Query { lets, .. } if lets.len() == 1),
+                "{value:?}:\n{out}"
+            );
+            Ok(())
+        })
+        .budget_ms(2000);
     }
 }

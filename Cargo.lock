@@ -3342,6 +3342,7 @@ dependencies = [
  "opentide-cassette",
  "opentide-compile",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
  "opentide-workspace",
  "percent-encoding",
@@ -3573,6 +3574,7 @@ dependencies = [
 name = "opentide-kql"
 version = "1.2.0"
 dependencies = [
+ "arbtest",
  "foldhash",
  "hashbrown 0.17.1",
  "insta",
