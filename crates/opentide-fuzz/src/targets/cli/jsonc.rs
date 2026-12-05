@@ -371,6 +371,7 @@ fn insert_missing_commas(text: &str) -> String {
     let mut escaped = false;
     let mut after_value = false;
     let mut in_literal = false;
+    let mut previous = ' ';
     for c in text.chars() {
         if in_string {
             out.push(c);
@@ -381,18 +382,24 @@ fn insert_missing_commas(text: &str) -> String {
             } else if c == '"' {
                 in_string = false;
                 after_value = true;
+                previous = c;
             }
             continue;
         }
         if c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.') {
-            if after_value && !in_literal {
+            // A sign that does not follow an exponent marker starts a number
+            // of its own (`-0.25-2` is two).
+            let sign = matches!(c, '+' | '-') && !matches!(previous, 'e' | 'E');
+            if after_value && (!in_literal || sign) {
                 out.push(',');
             }
             in_literal = true;
             after_value = true;
+            previous = c;
             out.push(c);
             continue;
         }
+        previous = c;
         in_literal = false;
         match c {
             '"' => {
@@ -665,6 +672,13 @@ mod tests {
     fn a_disagreement_is_named_for_the_leniency_that_explains_it() {
         // A missing comma, a raw line break, both, and neither.
         assert_eq!(explain("[1 2]", &value("[1,2]")), ["jsonc_missing_comma"]);
+        // Two numbers with no space between them, the second signed.
+        assert_eq!(
+            explain("[-0.25-2]", &value("[-0.25,-2]")),
+            ["jsonc_missing_comma"]
+        );
+        // An exponent's sign is part of its number.
+        assert!(explain("[1e-2]", &value("[1e-2]")).is_empty());
         assert_eq!(
             explain("\"a\nb\"", &value("\"a\\nb\"")),
             ["jsonc_control_character"]
