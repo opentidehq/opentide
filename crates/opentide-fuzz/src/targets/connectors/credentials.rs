@@ -79,10 +79,8 @@ const NAMES: CredentialNames = CredentialNames {
     },
 };
 
-/// `HttpClient`'s `Debug` holds no planted proxy password. It does today
-/// (`ProxySettings` derives `Debug`, #2832), so this one check fails under its
-/// own code, which `known.toml` tolerates until the fix; every other check of
-/// this target stays strict.
+/// `HttpClient`'s `Debug` holds no planted proxy password (#2832: `ProxySettings`
+/// printed its proxy URLs as set, userinfo included).
 fn http_client_debug(client: &HttpClient) {
     if format!("{client:?}").contains(SECRET) {
         known::fail(
