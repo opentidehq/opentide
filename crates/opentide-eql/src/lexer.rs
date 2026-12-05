@@ -855,12 +855,12 @@ impl Skip {
 }
 
 /// The work of one memo of the string scans: the bytes its scans read and where they got to.
-pub open spec fn skip_work(m: Skip) -> Work {
+spec fn skip_work(m: Skip) -> Work {
     Work { reads: m.reads@, front: m.front@ }
 }
 
 /// The work of the `"` scans' memos together: the `"` memo and the `"""` memo.
-pub open spec fn pair_work(m: Skip, t: Triple) -> Work {
+spec fn pair_work(m: Skip, t: Triple) -> Work {
     Work { reads: m.reads@ + t.reads@, front: m.front@ + t.front@ }
 }
 

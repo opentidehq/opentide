@@ -30,11 +30,11 @@ use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
 
 /// The simulation of a nested comment may do this many steps for each byte of the source.
-pub const FUEL_PER_BYTE: usize = 6;
+pub(super) const FUEL_PER_BYTE: usize = 6;
 
 /// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
 /// comments: [`FUEL_PER_BYTE`] steps for each byte and 4096 more, saturating.
-pub open spec fn fuel_spec(n: int) -> int {
+pub(crate) open spec fn fuel_spec(n: int) -> int {
     if 6 * n + 4096 <= usize::MAX {
         6 * n + 4096
     } else {
@@ -55,45 +55,45 @@ pub(crate) fn comment_fuel(len: usize) -> (r: usize)
 }
 
 /// A token a `/` starts: the division, a line comment, a block comment.
-pub const SLASH_PLAIN: u8 = 0;
+pub(super) const SLASH_PLAIN: u8 = 0;
 
 /// See [`SLASH_PLAIN`].
-pub const SLASH_LINE: u8 = 1;
+pub(super) const SLASH_LINE: u8 = 1;
 
 /// See [`SLASH_PLAIN`].
-pub const SLASH_BLOCK: u8 = 2;
+pub(super) const SLASH_BLOCK: u8 = 2;
 
 // ---- The bound -----------------------------------------------------------------------------
 
 /// The bytes a scan reads for each byte of its token.
-pub open spec fn work_k() -> int {
+pub(super) open spec fn work_k() -> int {
     4
 }
 
 /// The fronts add up to at most this many times the source.
-pub open spec fn work_f() -> int {
+pub(super) open spec fn work_f() -> int {
     17
 }
 
 /// The fronts add up to this much more, whatever the source: the simulation's fuel.
-pub open spec fn work_d() -> int {
+pub(super) open spec fn work_d() -> int {
     4096
 }
 
 /// A digit.
-pub open spec fn is_digit(c: u8) -> bool {
+pub(super) open spec fn is_digit(c: u8) -> bool {
     0x30u8 <= c && c <= 0x39u8
 }
 
 /// The grammar's white space: `\t` to `\r`, and the space.
-pub open spec fn is_ws(c: u8) -> bool {
+pub(super) open spec fn is_ws(c: u8) -> bool {
     (0x09u8 <= c && c <= 0x0Du8) || c == 0x20u8
 }
 
 /// What `m`'s scans have read of a source of `n` bytes, and the fronts they have moved: the
 /// strings' memos, each `?` quote's, the names' tail, the indexes', the comments' (a `/*`
 /// with no `*/` after it, once; the fuel spent).
-pub open spec fn work(m: Memo, n: int) -> Work {
+pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
         reads: m.double.reads@ + m.triple.reads@ + m.single.reads@ + m.reads@,
         front: m.double.front@ + m.triple.front@ + m.single.front@ + m.qd@ + m.qs@ + 2 * (
@@ -111,14 +111,14 @@ pub open spec fn work(m: Memo, n: int) -> Work {
 
 /// The `?` scans of one quote have read to `front`, which holds no `q` from just after the
 /// last token's end: a `?` that starts a scan has a `q` after it, so starts at or past it.
-pub open spec fn q_ok(front: int, q: u8, b: Seq<u8>, last: int) -> bool {
+pub(super) open spec fn q_ok(front: int, q: u8, b: Seq<u8>, last: int) -> bool {
     &&& 0 <= front <= b.len()
     &&& forall|k: int| last + 1 <= k < front ==> #[trigger] b[k] != q
 }
 
 /// No backtick at or after `t`, which the last token (ending at `t - 1`, or after) is not
 /// before.
-pub open spec fn tick_ok(tail: Option<usize>, b: Seq<u8>, last: int) -> bool {
+pub(super) open spec fn tick_ok(tail: Option<usize>, b: Seq<u8>, last: int) -> bool {
     match tail {
         None => true,
         Some(t) => 1 <= t <= b.len() && last >= t - 1 && forall|k: int|
@@ -127,13 +127,13 @@ pub open spec fn tick_ok(tail: Option<usize>, b: Seq<u8>, last: int) -> bool {
 }
 
 /// The index scans have read to `front`, which holds no `[` from the last token's end.
-pub open spec fn bracket_ok(front: int, b: Seq<u8>, last: int) -> bool {
+pub(super) open spec fn bracket_ok(front: int, b: Seq<u8>, last: int) -> bool {
     &&& 0 <= front <= b.len()
     &&& forall|k: int| last <= k < front ==> #[trigger] b[k] != 0x5Bu8
 }
 
 /// The fuel spent and what is left of it make the source's fuel, once taken.
-pub open spec fn fuel_ok(fuel: Option<usize>, spent: int, n: int) -> bool {
+pub(super) open spec fn fuel_ok(fuel: Option<usize>, spent: int, n: int) -> bool {
     &&& 0 <= spent
     &&& match fuel {
         None => spent == 0,
@@ -143,7 +143,7 @@ pub open spec fn fuel_ok(fuel: Option<usize>, spent: int, n: int) -> bool {
 
 /// The memo holds for the source `b`: the strings' memos are true of it, and the fronts of
 /// the scans below are where they say, behind the last token's end `last`.
-pub open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
+pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
     &&& memo_ok(m.double, b, 0x22u8)
     &&& memo_ok(m.single, b, 0x27u8)
     &&& triple_ok(m.triple, b, m.double.last@)
@@ -159,7 +159,7 @@ pub open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
 }
 
 /// The fronts a memo holds are within the bound's share of the source.
-pub proof fn lemma_work_front(m: Memo, b: Seq<u8>)
+pub(super) proof fn lemma_work_front(m: Memo, b: Seq<u8>)
     requires
         memo_wf(m, b),
     ensures
@@ -171,7 +171,7 @@ pub proof fn lemma_work_front(m: Memo, b: Seq<u8>)
 }
 
 /// The last token's end moving on keeps the fronts of the scans below true.
-pub proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
+pub(super) proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
     requires
         memo_wf(m, b),
         m.last@ <= last <= b.len(),
@@ -189,7 +189,7 @@ pub proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
 /// fronts within bound, `lemma_work_front`). That logos runs the callbacks so, in order, once
 /// each, with the source and the memo the kernels are given, is the edge
 /// (docs/internal/proofs.md).
-pub proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
+pub(super) proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
         0 <= n,
         chain_paid_slack(work_k(), work_f(), work_d(), n, ends, works),
@@ -273,7 +273,7 @@ fn exponent_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
 /// The end of the number that starts at the digit at `start`: `[0-9]+`,
 /// `[0-9]+\.[0-9]*(exp)?` and `[0-9]+exp`. Paid: it reads at most three bytes more than the
 /// number is long.
-pub(crate) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
+pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -311,7 +311,7 @@ pub(crate) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
 
 /// The end of the token a `.` at `start` starts: `start + 1` for the delimiter, or the number
 /// `\.[0-9]+(exp)?`. Paid.
-pub(crate) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
+pub(super) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -348,7 +348,7 @@ pub(crate) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
 // ---- Strings -------------------------------------------------------------------------------
 
 /// The scan of a `"` token at `start`: [`super::double_end`] on the lexer's memos, paid.
-pub(crate) fn double_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
+pub(super) fn double_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -388,7 +388,7 @@ pub(crate) fn double_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
 }
 
 /// The scan of a `'` token at `start`: [`super::quote_end`] on the lexer's memo, paid.
-pub(crate) fn single_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
+pub(super) fn single_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -561,7 +561,7 @@ fn find_open(b: &[u8], from: usize, to: usize, rd: &mut Ghost<int>) -> (r: bool)
 /// backslash, else to the end of the line, and a scan that reads past its token ends at the
 /// last quote of its kind on the line, so no `?` after it starts before where it stopped
 /// (`q_ok`): the bytes past the token are read once by the scans of one quote.
-pub(crate) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
+pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -680,7 +680,7 @@ pub(crate) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
 /// reaches the end of the source without a close records, once, that no backtick follows the
 /// last run (`tail`), so no later scan reads those bytes: the one scan paid for them reads at
 /// most two bytes for each byte past `start`, which is the front it moves.
-pub(crate) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
+pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -820,7 +820,7 @@ pub(crate) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
 /// the byte after them, and a scan that reads past its token holds no `[` in what it read, so no
 /// `[` after it starts before where it stopped (`bracket_ok`): the bytes past the token are
 /// read once.
-pub(crate) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
+pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
@@ -913,7 +913,7 @@ pub(crate) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
 /// every later `/*` is not scanned (`no_block_end`); a comment's reads are the first `*/`'s
 /// search, the search for an inner `/*`, and the simulation's, which spends the source's fuel
 /// (`spent`).
-pub(crate) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u8))
+pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u8))
     requires
         memo_wf(*old(memo), s.spec_bytes()),
         old(memo).last@ <= start,
