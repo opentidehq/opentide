@@ -9,7 +9,7 @@ replay, `known.toml`, `FORMAT`.
 | Path | What |
 |------|------|
 | `src/lib.rs` | `Target { name, format, run }`, `all()`, `find()`: the whole API the drivers use |
-| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs` | The targets by area, each a `pub const TARGETS`; `connectors` and `core` are empty until #2779 and #2781 |
+| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs` | The targets by area, each a `pub const TARGETS`; `connectors` is empty until #2779 |
 | `src/input.rs` | `rest` and `text`: how a target reads its bytes (the longest valid UTF-8 prefix for text) |
 | `src/saved.rs` | The saved inputs of a target (language corpora without their first line, `seeds/`, `regressions/`, `$OPENTIDE_FUZZ_CORPUS`) and `known.toml` |
 | `src/random.rs` | arbtest runs: seeded by the name under `CI`, a failure prints its seed |

@@ -1,0 +1,5 @@
+
+[[known]]
+target = "catalogs"
+input = "known/catalogs/declare-empty-logsources-array"   # declare_dataset on `logsources = []`
+issue = 2795

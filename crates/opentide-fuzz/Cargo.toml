@@ -26,13 +26,16 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 # `terminal`: the command line as a user runs it (the workspace entry turns the defaults off).
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
-opentide-core.workspace = true
+# `shell` and `digest`: `text::shell_word` and `text::sha256_hex`, which the `core` target reads.
+opentide-core = { workspace = true, features = ["digest", "shell"] }
 # The engines whose trees and work counters these checks read (#2767): the
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
 opentide-datadog.workspace = true
 opentide-eql.workspace = true
 opentide-esql.workspace = true
+# `install_tide_fields`, which the `catalogs` target calls on its own (#2781).
+opentide-highlight.workspace = true
 opentide-kql.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true
@@ -41,6 +44,8 @@ opentide-spl.workspace = true
 opentide-workspace.workspace = true
 opentide-yaral.workspace = true
 serde.workspace = true
+# The `core` target holds `Json` to serde_json's own reading.
+serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 # Declared now, so a later issue adds targets without touching this file

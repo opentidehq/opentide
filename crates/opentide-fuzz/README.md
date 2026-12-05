@@ -32,7 +32,9 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
-| `connectors`, `core` | none yet | |
+| `core` | `core` | The first byte picks a facet: `Json` (parse, write, typed read, numbers to the bit, TOML), `text` and `text_bound`, `ids`, `duration`, positions with UTF-16 against a reference, the node tree's `Builder` up to its depth limit against a reference of its rules, and the SDK's `Workspace::from_files` over edited corpus files |
+| `core` | `catalogs` | The first byte picks a facet: `glob_matches` against a reference on patterns made to be slow, `DeclaredDatasets::from_visibility` and `elastic_tenants` on text and on a model written as TOML, `declare_dataset` (its edit applied is a file that declares the name), `install_tide_fields`, and `install_catalog` followed by one language analysis under the catalog |
+| `connectors` | none yet | |
 
 ## Oracles
 
@@ -82,6 +84,10 @@ Each target has two tests:
 Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
+
+The `catalogs` target installs catalogs for the whole process (`install_catalog`,
+`install_tide_fields`), one input at a time and put back after, so replay it under nextest, where each
+test is a process, not under `cargo test`, where the other targets' tests share it.
 
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin
