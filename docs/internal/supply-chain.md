@@ -68,8 +68,9 @@ no system library to link on every wheel target. Wildcard version requirements f
 **Sources.** crates.io only. A git dependency, or another registry's, fails until it is added to
 `allow-git` or `allow-registry` with a comment saying why.
 
-**fuzz/.** The fuzz targets are a workspace of their own with their own lock file, built on
-nightly and never distributed. The `deny` job checks them for advisories, bans and sources with the
+**fuzz/.** cargo-fuzz's wrappers of the fuzz targets (the targets are `crates/opentide-fuzz`, a
+member of the workspace on stable, #2760) are a workspace of their own with their own lock file,
+built on nightly and never distributed. The `deny` job checks them for advisories, bans and sources with the
 same `deny.toml`, and `--locked` keeps `fuzz/Cargo.lock` current. Their licences are not checked:
 nothing in `fuzz/` ships.
 
@@ -84,9 +85,9 @@ dependencies. It is published, so the `deny` job runs every check on it, licence
 
 Eleven targets, one per input the engine reads from a user: the seven query languages, Tide YAML,
 configuration TOML (`config`), the language server's sessions (`protocol`) and its raw input stream
-(`framing`). `fuzz/README.md` lists their seeds and the targets later items add (`from_node`, the
+(`framing`). `fuzz/README.md` and `crates/opentide-fuzz/README.md` list their seeds and the targets later items add (`from_node`, the
 CLI's argument parser, `opentide serve`'s reader). A crash becomes a regression test that fails
-without the fix, and its input goes under `fuzz/regressions/<target>/`, where the normal test run
+without the fix, and its input goes under `crates/opentide-fuzz/regressions/<target>/`, where the normal test run
 replays it on stable Rust.
 
 ## SBOMs

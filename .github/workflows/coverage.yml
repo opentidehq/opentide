@@ -46,6 +46,10 @@ jobs:
       # instrumentation, not from DWARF, so the line tables the profiler
       # symbolizes with are enough, as in ci.yml's other Rust jobs.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # opentide-fuzz's `<target>_random` tests run arbtest for two seconds each
+      # (#2760); coverage must not move with random inputs, so none runs here.
+      # The saved inputs, which are the same on every run, still do.
+      ARBTEST_BUDGET_MS: "0"
     steps:
       # The instrumented build is three dependency trees in one target
       # (nextest's, maturin's and the Node addon's, target/<triple>/debug),

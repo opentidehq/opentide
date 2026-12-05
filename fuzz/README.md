@@ -1,7 +1,7 @@
 # Fuzzing (#182)
 
 `cargo-fuzz` targets for each engine and for the LSP host. Each language
-target runs what an editor asks of a document (`src/lib.rs::exercise`):
+target runs what an editor asks of a document (`crates/opentide-fuzz/src/targets/lang.rs::exercise`):
 `analyze()`, then hover, completion and signature help at a few offsets, and
 for Tide its index, outline, links, lens and inlay hints. `protocol` frames
 each `\0`-separated chunk of its input as a message and runs a session
@@ -17,17 +17,17 @@ past `-timeout`, is a failure.
 | --- | --- |
 | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `yara`, `exabeam`, `yaral`, `datadog` | `crates/testdata/corpus/<lang>/`, `crates/testdata/conformance/external/<lang>/` |
 | `tide` | `crates/testdata/objects/`, `crates/testdata/workspaces/tide_corpus/objects/` |
-| `protocol` | `fuzz/seeds/protocol/` |
-| `framing` | `fuzz/seeds/framing/` (the protocol seeds, framed) |
-| `config` | `fuzz/seeds/config/` (opentide's configuration templates, `src/opentide/data/configurations/`, each with its file byte and a few field paths) |
-| `cli` | `fuzz/seeds/cli/` (`\0`-separated command lines: the framework goldens' usage errors, hoisting, `--version`, `--help`) |
-| `serve` | `fuzz/seeds/serve/` (sessions: the recorded `serve` goldens' input, protocol problems, cancels, `invalidate`, shutdown) |
-| `from_node` | `fuzz/seeds/from_node/` (every document of `crates/opentide-schema/tests/oracle/*_cases.toml`, and the sample fixture) |
-| `semantic` | `fuzz/seeds/semantic/` (a rule with a valid block for every built-in platform, and the inputs of #1926, #1927 and #1928 on it) |
+| `protocol` | `crates/opentide-fuzz/seeds/protocol/` |
+| `framing` | `crates/opentide-fuzz/seeds/framing/` (the protocol seeds, framed) |
+| `config` | `crates/opentide-fuzz/seeds/config/` (opentide's configuration templates, `src/opentide/data/configurations/`, each with its file byte and a few field paths) |
+| `cli` | `crates/opentide-fuzz/seeds/cli/` (`\0`-separated command lines: the framework goldens' usage errors, hoisting, `--version`, `--help`) |
+| `serve` | `crates/opentide-fuzz/seeds/serve/` (sessions: the recorded `serve` goldens' input, protocol problems, cancels, `invalidate`, shutdown) |
+| `from_node` | `crates/opentide-fuzz/seeds/from_node/` (every document of `crates/opentide-schema/tests/oracle/*_cases.toml`, and the sample fixture) |
+| `semantic` | `crates/opentide-fuzz/seeds/semantic/` (a rule with a valid block for every built-in platform, and the inputs of #1926, #1927 and #1928 on it) |
 
 `semantic` (#1946) is the layer behind the parsers: its input is a rule file,
 written into a workspace in memory that enables every built-in platform
-(`fuzz/src/lib.rs::semantic`), then `validate` runs (the models, the platform
+(`crates/opentide-fuzz/src/targets/tide.rs::semantic`), then `validate` runs (the models, the platform
 checks, the compile check, the queries) and the dry run compiles every block
 for `PREVIEW` and `RELEASE`, with `Json::from_node` on the way. Inputs over
 16 KiB are skipped. A panic, a dry run that ends in an exit code the command
@@ -43,12 +43,12 @@ clap tree, hoisting, the output modes and the usage errors of
 `opentide_cli::run`; a crash report, `error[internal]`, is the failure, since
 the run catches its own panics), and `from_node` (UC-1.2, #808): a Tide object
 from arbitrary YAML, through the YAML loader and the structural conversion of
-every model in `opentide-schema` (`fuzz/src/lib.rs::from_node`: the samples
+every model in `opentide-schema` (`crates/opentide-fuzz/src/targets/tide.rs::from_node`: the samples
 and UC-1.3's object models, the rules with UC-1.4's platform blocks; each new
 model is added there). `opentide serve`'s message reader has its target too (`serve`, UC-3.8,
 #830): arbitrary bytes as a client's stdin, read one message a line by the
 Rust host (`opentide_cli::serve::read_lines`) and served to the end of the
-session with runs that run nothing (`fuzz/src/lib.rs::serve`); a panic, an
+session with runs that run nothing (`crates/opentide-fuzz/src/targets/cli.rs::serve`); a panic, an
 answer that is not one JSON-RPC message on one line, a `-32603` or a session
 that does not end is the failure.
 
@@ -63,18 +63,18 @@ The first corpus directory is where libFuzzer keeps what it learns
 `scripts/engine/fuzz.sh <target> [seconds]` runs one target with its seeds.
 
 A crash is saved under `fuzz/artifacts/<target>/`. Fix it, then copy the
-input to `fuzz/regressions/<target>/` with a name that says what it was
-(`spl-prev-sibling-cycle`): `crates/opentide-analysis/tests/fuzz_regressions.rs`,
-`crates/opentide-analysis/tests/config_fuzz_regressions.rs`,
-`crates/opentide-lsp/tests/fuzz_regressions.rs` and
-`crates/opentide-cli/tests/fuzz_regressions.rs`, `crates/opentide-cli/tests/serve.rs` (`serve`),
-`crates/opentide-cli/tests/semantic_fuzz_regressions.rs` (`semantic`) and
-`crates/opentide-schema/tests/fuzz_regressions.rs` replay every saved input (and
-the `protocol`, `framing`, `config`, `cli`, `serve`, `from_node` and `semantic` seeds) on stable Rust in the normal
-test run. Add a unit test that names what was wrong, too, failing before the
+input to `crates/opentide-fuzz/regressions/<target>/` with a name that says what
+it was (`spl-prev-sibling-cycle`): `crates/opentide-fuzz` replays every saved input
+(its `<target>_saved` tests, `crates/opentide-fuzz/README.md`), the seeds
+and the language corpora with them, on stable Rust in the normal test run.
+Add a unit test that names what was wrong, too, failing before the
 fix (`crates/opentide-lsp/src/protocol.rs`,
 `a_length_longer_than_the_input_ends_it_without_allocating_the_length`, came
 from `framing`).
+
+The targets themselves are functions in `crates/opentide-fuzz` (#2760); each
+`fuzz_targets/<name>.rs` here only hands libFuzzer's bytes to one of them
+(`opentide_fuzz::find("<name>")`). cargo-fuzz goes with this directory in #2765.
 
 `.github/workflows/engine-fuzz.yml` runs every target for ten minutes in CI's
 nightly (ci.yml calls it through nightly.yml; Run workflow runs it alone), keeps

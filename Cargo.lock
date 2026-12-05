@@ -145,6 +145,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab387a0c4143b4fd3804e193946e78c8ab16cf26c5fde2048e4ac3d618c3b64"
 
 [[package]]
+name = "arbtest"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a3be567977128c0f71ad1462d9624ccda712193d124e944252f0c5789a06d46"
+dependencies = [
+ "arbitrary",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3964,6 +3973,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-fuzz"
+version = "1.2.0"
+dependencies = [
+ "arbitrary",
+ "arbtest",
+ "opentide",
+ "opentide-analysis",
+ "opentide-cassette",
+ "opentide-cli",
+ "opentide-compile",
+ "opentide-connectors",
+ "opentide-core",
+ "opentide-lsp",
+ "opentide-parse",
+ "opentide-schema",
+ "opentide-workspace",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "opentide-fuzz-engine"
 version = "0.0.0"
 dependencies = [
@@ -3972,6 +4004,7 @@ dependencies = [
  "clap",
  "libafl",
  "libafl_bolts",
+ "opentide-fuzz",
  "serde",
  "tempfile",
 ]

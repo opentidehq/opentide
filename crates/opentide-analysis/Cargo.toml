@@ -57,7 +57,7 @@ rayon = { workspace = true, optional = true }
 queries = ["dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
 
 [dev-dependencies]
-# The fuzz regressions assert that no parse took a repair (`repairs`).
+# The fuzz targets (crates/opentide-fuzz) assert that no parse took a repair (`repairs`).
 opentide-parse.workspace = true
 serde_json.workspace = true
 insta.workspace = true

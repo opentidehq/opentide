@@ -68,7 +68,9 @@ path = "src/main.rs"
 # `libafl_targets`, which compiles C.
 libafl = { version = "=0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg"] }
 libafl_bolts = { version = "=0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg"] }
-arbitrary = "1"
+arbitrary.workspace = true
+# The targets (#2760): the engine links all of them and takes one by name.
+opentide-fuzz.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

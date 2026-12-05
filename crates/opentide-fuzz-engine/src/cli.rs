@@ -175,7 +175,7 @@ mod tests {
         let seed = out.path().join("seed");
         std::fs::write(&seed, b"seed input bytes").expect("write the seed");
         let options = Options {
-            run: targets::magic,
+            run: targets::find("magic").expect("the built-in target"),
             duration: Duration::from_millis(200),
             seed: Some(1),
             out: out.path().join("run"),

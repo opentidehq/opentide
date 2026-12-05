@@ -1,13 +1,14 @@
-//! The `cli` fuzz target's seeds and saved crashes (`fuzz/seeds/cli`,
-//! `fuzz/regressions/cli`), replayed on stable Rust: each is `\0`-separated
-//! arguments, and none may crash the run (`error[internal]`) or exit with
-//! anything but 0, 1 or 2. The loop is `fuzz/src/lib.rs::cli`'s.
+//! Command lines the framework must not crash on (#931), beside the `cli`
+//! fuzz target: odd arguments, a sweep of every word the clap tree knows in
+//! random order, and a line that writes files, which writes them under the
+//! test's temporary folder. None may crash the run (`error[internal]`) or
+//! exit with anything but 0, 1 or 2. The seeds and saved crashes of the
+//! target itself are replayed by `crates/opentide-fuzz` (`cli_saved`).
 //!
-//! Each test runs its command lines in a temporary folder of its own: a line
-//! such as `generate docs` writes files where it runs, and never in the source
-//! tree (#931). The tests that replay arbitrary lines run them in a child of
-//! the test binary whose stdin is closed, within a time limit: a line can be a
-//! server on stdio (`with_stdin_closed`).
+//! Each test runs its command lines in a temporary folder of its own. The
+//! tests that replay arbitrary lines run them in a child of the test binary
+//! whose stdin is closed, within a time limit: a line can be a server on
+//! stdio (`with_stdin_closed`).
 
 #![expect(
     clippy::unwrap_used,
@@ -67,7 +68,7 @@ fn replay(data: &[u8], cwd: &Path) -> (i32, String) {
 }
 
 /// Set in the child [`with_stdin_closed`] starts: the test runs its body.
-const CHILD: &str = "OPENTIDE_FUZZ_REGRESSIONS_CHILD";
+const CHILD: &str = "OPENTIDE_ODD_ARGUMENTS_CHILD";
 
 /// How long a test of arbitrary command lines may take, in a debug build.
 const LIMIT: Duration = Duration::from_secs(600);
@@ -118,37 +119,6 @@ fn with_stdin_closed(name: &str, body: impl FnOnce()) {
         Some(status) => assert!(status.success(), "{name} failed:\n{printed}"),
         None => panic!("{name} did not finish within {LIMIT:?}:\n{printed}"),
     }
-}
-
-#[test]
-fn framework_fuzz_seeds_and_regressions_do_not_crash() {
-    with_stdin_closed(
-        "framework_fuzz_seeds_and_regressions_do_not_crash",
-        seeds_and_regressions,
-    );
-}
-
-fn seeds_and_regressions() {
-    let fuzz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz");
-    let cwd = scratch();
-    let mut ran = 0;
-    for dir in ["seeds/cli", "regressions/cli"] {
-        let Ok(entries) = std::fs::read_dir(fuzz.join(dir)) else {
-            continue;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            let (code, stderr) = replay(&std::fs::read(&path).unwrap(), cwd.path());
-            assert!(
-                !stderr.contains("error[internal]"),
-                "{}: {stderr}",
-                path.display()
-            );
-            assert!(matches!(code, 0..=2), "{}: exit {code}", path.display());
-            ran += 1;
-        }
-    }
-    assert!(ran >= 10, "the seeds ran");
 }
 
 #[test]

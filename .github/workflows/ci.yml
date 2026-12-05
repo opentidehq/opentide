@@ -317,10 +317,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/engine/release.py vendor
-          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
-          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-wasm bindings/node bindings/python
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-wasm bindings/node bindings/python
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}

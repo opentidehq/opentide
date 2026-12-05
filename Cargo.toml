@@ -3,7 +3,8 @@
 # package compiles in (bindings/python/, built by maturin) and the repository's
 # Rust tooling (xtask/, `cargo xtask`). Members are listed, not globbed; each one
 # has a place in the layer table, xtask/layers.toml (`cargo xtask check-layers`).
-# cargo-fuzz builds fuzz/ on nightly with its own workspace and lock file.
+# cargo-fuzz builds fuzz/ on nightly with its own workspace and lock file; it calls
+# crates/opentide-fuzz, the harness the targets live in (#2760).
 [workspace]
 resolver = "2"
 exclude = ["fuzz", "vendor"]
@@ -36,6 +37,7 @@ members = [
     "crates/opentide-cli",
     "crates/opentide-connectors",
     "crates/opentide-cassette",
+    "crates/opentide-fuzz",
     "crates/opentide",
     "crates/opentide-fuzz-engine",
     "bindings/python",
@@ -84,6 +86,8 @@ opentide-analysis = { path = "crates/opentide-analysis", version = "=1.2.0" }
 opentide-lsp = { path = "crates/opentide-lsp", version = "=1.2.0" }
 opentide-connectors = { path = "crates/opentide-connectors", version = "=1.2.0" }
 opentide-cassette = { path = "crates/opentide-cassette" }
+# The fuzz targets as plain functions (never shipped): fuzz/'s cargo-fuzz wrappers call it.
+opentide-fuzz = { path = "crates/opentide-fuzz" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Canonical paths without Windows' `\\?\` prefix (the CLI's E2E tests).
@@ -194,6 +198,11 @@ syn = { version = "3", features = ["full", "extra-traits"] }
 # Conventions: crates/AGENTS.md.
 insta = { version = "1.49", default-features = false, features = ["glob"] }
 snapbox = { version = "1.2", default-features = false, features = ["cmd", "dir", "diff"] }
+# Fuzz targets as `fn(&mut Unstructured)` and the replay's seeded random runs
+# (opentide-fuzz, #2760): structured data from bytes, and a property test that
+# prints the seed of a failure.
+arbitrary = "1"
+arbtest = "0.3"
 # Property tests (opentide-schema: every valid object round-trips).
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Data parallelism (opentide-workspace: each object file read and parsed on

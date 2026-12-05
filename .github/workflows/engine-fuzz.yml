@@ -5,7 +5,7 @@ name: Engine fuzz
 # nightly.yml, which calls this workflow, so a failure here is the nightly's
 # and `nightly-report` files it. Run workflow runs it alone. A crash or a
 # timeout fails its cell and uploads the input; fix it with a regression
-# test, then save the input under fuzz/regressions/<target>/ (fuzz/README.md),
+# test, then save the input under crates/opentide-fuzz/regressions/<target>/ (its README.md),
 # where the normal test run replays it. The corpus each target learns is kept
 # in the Actions cache from night to night; tests/test_ci/test_workflows.py
 # keeps the matrix complete.

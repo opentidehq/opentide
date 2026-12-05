@@ -11,16 +11,16 @@ case "$target" in
     [[ -d "$root/crates/testdata/corpus/$target" ]] && seeds+=("$root/crates/testdata/corpus/$target")
     [[ -d "$root/crates/testdata/conformance/external/$target" ]] && seeds+=("$root/crates/testdata/conformance/external/$target") ;;
   tide) seeds+=("$root/crates/testdata/objects" "$root/crates/testdata/workspaces/tide_corpus/objects") ;;
-  protocol) seeds+=("$root/fuzz/seeds/protocol") ;;
-  framing) seeds+=("$root/fuzz/seeds/framing") ;;
-  config) seeds+=("$root/fuzz/seeds/config") ;;
-  cli) seeds+=("$root/fuzz/seeds/cli") ;;
-  serve) seeds+=("$root/fuzz/seeds/serve") ;;
-  from_node) seeds+=("$root/fuzz/seeds/from_node") ;;
-  semantic) seeds+=("$root/fuzz/seeds/semantic") ;;
+  protocol) seeds+=("$root/crates/opentide-fuzz/seeds/protocol") ;;
+  framing) seeds+=("$root/crates/opentide-fuzz/seeds/framing") ;;
+  config) seeds+=("$root/crates/opentide-fuzz/seeds/config") ;;
+  cli) seeds+=("$root/crates/opentide-fuzz/seeds/cli") ;;
+  serve) seeds+=("$root/crates/opentide-fuzz/seeds/serve") ;;
+  from_node) seeds+=("$root/crates/opentide-fuzz/seeds/from_node") ;;
+  semantic) seeds+=("$root/crates/opentide-fuzz/seeds/semantic") ;;
   *) echo "unknown target: $target" >&2; exit 2 ;;
 esac
-[[ -d "$root/fuzz/regressions/$target" ]] && seeds+=("$root/fuzz/regressions/$target")
+[[ -d "$root/crates/opentide-fuzz/regressions/$target" ]] && seeds+=("$root/crates/opentide-fuzz/regressions/$target")
 mkdir -p "$root/fuzz/corpus/$target"
 cd "$root"
 # The dated nightly fuzz/NIGHTLY pins (CI's fuzz jobs install it); FUZZ_TOOLCHAIN overrides.

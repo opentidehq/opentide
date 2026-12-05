@@ -1,0 +1,160 @@
+//! The faults the `semantic` and `from_node` targets found, each named by a
+//! unit test (the replay holds the inputs; these say what the fault was).
+//! They moved here from opentide-cli's and opentide-schema's replay files
+//! when those files' loops did (#2760).
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test: an unreadable seed is a failure"
+)]
+
+use std::time::{Duration, Instant};
+
+use opentide_compile::dry_run::Outcome;
+use opentide_core::json::Json;
+use opentide_fuzz::saved::crate_dir;
+use opentide_fuzz::targets::tide::{from_node, semantic_run};
+use opentide_workspace::validate::Validation;
+
+/// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more.
+const BUDGET: Duration = Duration::from_secs(30);
+
+fn seed(name: &str) -> Vec<u8> {
+    std::fs::read(crate_dir().join("seeds/semantic").join(name)).unwrap()
+}
+
+/// Each issue's code and field path (`code at a.b.c`).
+fn issues(validation: &Validation) -> Vec<String> {
+    validation
+        .report
+        .issues
+        .iter()
+        .map(|issue| format!("{} at {}", issue.code, issue.field_path.join(".")))
+        .collect()
+}
+
+/// The platforms the dry run compiled a payload for.
+fn compiled(outcome: &Outcome) -> Vec<String> {
+    match outcome.payload.get("payloads") {
+        Some(Json::Object(payloads)) => payloads.keys().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The seed every mutation starts from validates and compiles a payload for
+/// every built-in platform: the fuzzer reaches each platform's compile.
+#[test]
+fn the_template_validates_and_compiles_a_payload_for_every_platform() {
+    let run = semantic_run(&seed("template.yaml")).unwrap();
+    assert!(
+        run.validation.report.issues.is_empty(),
+        "{:?}",
+        issues(&run.validation)
+    );
+    assert_eq!(run.dry_run.exit_code, 0);
+    let platforms: Vec<String> = opentide_schema::platforms::PLATFORMS
+        .iter()
+        .map(|platform| platform.id.to_owned())
+        .collect();
+    assert_eq!(compiled(&run.dry_run), platforms);
+}
+
+/// #1926: a Defender frequency whose last character is multi-byte is a
+/// finding on the field, and the dry run fails that block, not the run.
+#[test]
+fn a_multi_byte_defender_frequency_is_a_finding_not_a_panic() {
+    for name in [
+        "defender-frequency-multibyte.yaml",
+        "defender-frequency-emoji.yaml",
+    ] {
+        let run = semantic_run(&seed(name)).unwrap();
+        assert_eq!(
+            issues(&run.validation),
+            [
+                "microsoft_defender_frequency at configurations.microsoft_defender.schedule.frequency"
+            ],
+            "{name}"
+        );
+        assert_eq!(run.dry_run.exit_code, 1, "{name}");
+    }
+}
+
+/// #1928: a Splunk lookback whose minutes overflow is a finding, and the dry
+/// run writes no wrapped earliest time.
+#[test]
+fn an_overflowing_splunk_lookback_is_a_finding_not_a_wrapped_time() {
+    let run = semantic_run(&seed("splunk-lookback-overflow.yaml")).unwrap();
+    assert_eq!(
+        issues(&run.validation),
+        ["schema_validation at configurations.splunk.scheduling.timerange.lookback"]
+    );
+    let payload = Json::Object(run.dry_run.payload.clone()).to_compact();
+    assert!(!payload.contains("\"--"), "{payload}");
+}
+
+/// #1927: nested aliases past the loader's budget are a YAML error for
+/// validate and for the dry run; within it, the dry run copies them out and
+/// compiles every block.
+#[test]
+fn nested_aliases_past_the_budget_are_refused_and_within_it_compile() {
+    let run = semantic_run(&seed("nested-alias-expansion.yaml")).unwrap();
+    assert_eq!(issues(&run.validation), ["yaml_parse at "]);
+    assert_eq!(run.dry_run.exit_code, 1);
+    assert!(compiled(&run.dry_run).is_empty());
+
+    let run = semantic_run(&seed("nested-alias-within-budget.yaml")).unwrap();
+    assert!(
+        !issues(&run.validation)
+            .iter()
+            .any(|issue| issue.starts_with("yaml_parse")),
+        "{:?}",
+        issues(&run.validation)
+    );
+    assert_eq!(
+        compiled(&run.dry_run).len(),
+        opentide_schema::platforms::PLATFORMS.len()
+    );
+}
+
+/// An input over the cap is not run: a rule file is a few kilobytes.
+#[test]
+fn an_input_over_the_cap_is_skipped() {
+    let big = vec![b'#'; opentide_fuzz::targets::tide::SEMANTIC_MAX_INPUT + 1];
+    assert!(semantic_run(&big).is_none());
+}
+
+/// A billion laughs: aliases nested so the tree expands to 2^40 values. The
+/// loader shares aliased nodes and the conversion stops at its budget.
+#[test]
+fn nested_aliases_neither_hang_nor_exhaust_memory() {
+    use std::fmt::Write as _;
+    let mut text = String::from("a0: &a0 [x, x]\n");
+    for level in 1..40 {
+        let previous = level - 1;
+        writeln!(text, "a{level}: &a{level} [*a{previous}, *a{previous}]").unwrap();
+    }
+    text.push_str("tags: *a39\nexamples: [*a39, *a39]\n");
+    let started = Instant::now();
+    from_node(text.as_bytes());
+    assert!(started.elapsed() < BUDGET, "{:?}", started.elapsed());
+}
+
+/// Each saved session (seeds and regressions of `protocol`) is served to its
+/// end: `serve` returns `Ok`, and `shutdown` is answered. A random session may
+/// send `exit` early, so the target itself checks only for `-32603`.
+#[test]
+fn saved_protocol_sessions_end_and_answer_shutdown() {
+    let mut ran = 0;
+    for input in opentide_fuzz::saved::inputs("protocol", None, &[]) {
+        let (result, output) = opentide_fuzz::targets::lsp::run_session(&input.bytes);
+        let text = String::from_utf8_lossy(&output);
+        assert!(result.is_ok(), "{}: {result:?}", input.path.display());
+        assert!(
+            text.contains("\"id\":999999"),
+            "{}: no shutdown reply: {text}",
+            input.path.display()
+        );
+        ran += 1;
+    }
+    assert!(ran >= 3, "only {ran} sessions");
+}

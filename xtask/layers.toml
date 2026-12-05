@@ -30,6 +30,13 @@
 #   depend on it. Its Verus driver, xtask-verus (#2716), is the tier below:
 #   a package of its own, so that CI's proof job builds it without the
 #   workspace; it depends on no workspace crate.
+# - opentide-fuzz (#2760) is Tooling, beside xtask-verus: the fuzz targets as
+#   plain functions, which call into any crate under test (the engines, the
+#   command line, the language server) and which no crate depends on. Its
+#   driver, opentide-fuzz-engine (#2761, reserved here; the crate comes with
+#   its issue: the line stays a comment until then), is the tier above: it runs the targets, so it may read the
+#   harness and the harness never reads it. xtask is above both: `cargo xtask
+#   fuzz` builds and runs the engine.
 # - bindings/python is the package `opentide-native` (the plan's bindings/python, UC-5.2, #837).
 #   It also depends on opentide-schema, whose models its classes wrap (ADR 0018):
 #   `also_may_depend_on`. No engine crate has PyO3 (`forbid_external`).
@@ -151,13 +158,13 @@ may_depend_on = ["opentide"]
 also_may_depend_on = { opentide-native = ["opentide-schema"] }
 
 # The fuzzing engine (ADR 0020, #2761) is a binary that links the harness crate
-# (`opentide-fuzz`, the tier below it once #2760 lands) and no other workspace
+# (`opentide-fuzz`, the tier below it) and no other workspace
 # crate; `cargo xtask fuzz` builds and runs it as a program, so xtask does not
 # depend on it and it sits under xtask.
 [[layer]]
 name = "tooling"
 tiers = [
-    ["xtask-verus"],
+    ["xtask-verus", "opentide-fuzz"],
     ["opentide-fuzz-engine"],
     ["xtask"],
 ]
