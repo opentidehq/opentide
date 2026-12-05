@@ -847,6 +847,7 @@ impl Skip {
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>, q: u8| #[trigger] memo_ok(r, b, q),
+            r.last@ == 0,
     {
         let r = Skip { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), last: Ghost(0) };
         proof {
@@ -1400,6 +1401,9 @@ fn comment_scan(
                 spent = (spent + *fuel) as nat;
             }
             *fuel = 0;
+            proof {
+                assert(rd0 <= rd@);
+            }
             return fallback_end(bytes, start, rd);
         };
         proof {
@@ -1505,7 +1509,10 @@ fn comment_scan(
                 if phase == SLASH && c == b'*' {
                     if depth == u32::MAX {
                         // Deeper than a path can count: the grammar's reading.
-                        return fallback_end(bytes, start, rd);
+                        proof {
+                assert(rd0 <= rd@);
+            }
+            return fallback_end(bytes, start, rd);
                     }
                     push((depth + 1, NORMAL), &mut next);
                     proof {
@@ -1524,6 +1531,9 @@ fn comment_scan(
         }
         if next.len() > MAX_STATES {
             // Pathological input: the grammar's reading.
+            proof {
+                assert(rd0 <= rd@);
+            }
             return fallback_end(bytes, start, rd);
         }
         proof {
