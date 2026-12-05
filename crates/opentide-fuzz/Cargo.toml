@@ -36,13 +36,18 @@ opentide-eql.workspace = true
 opentide-esql.workspace = true
 # `install_tide_fields`, which the `catalogs` target calls on its own (#2781).
 opentide-highlight.workspace = true
+opentide-exabeam.workspace = true
+opentide-falco.workspace = true
+opentide-kuery.workspace = true
 opentide-kql.workspace = true
+opentide-lucene.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true
 opentide-schema.workspace = true
 opentide-spl.workspace = true
 opentide-workspace.workspace = true
 opentide-yaral.workspace = true
+yara-x-parser.workspace = true
 serde.workspace = true
 # The `core` target holds `Json` to serde_json's own reading.
 serde_json.workspace = true

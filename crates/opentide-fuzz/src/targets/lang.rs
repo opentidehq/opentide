@@ -55,19 +55,37 @@ pub fn exercise(language: LanguageId, text: &str) {
     let spans: Vec<ByteSpan> = response.tokens.iter().map(|t| t.span).collect();
     oracles::spans_valid(text, &spans);
     oracles::tokens_tile(text, &spans, Cover::Sparse);
+    // A lexer covers every byte: the languages whose crate gives its lexemes
+    // are held to it (`Cover::Whole`).
+    if let Some(lexemes) = lexeme_spans(language, text) {
+        oracles::tokens_tile(text, &lexemes, Cover::Whole);
+    }
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
-    // The same text, the same findings: asked a second time on one input in
-    // sixteen, from a host with no state of the first answer's.
-    oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
         let offset = text.floor_char_boundary(offset);
         let _ = opentide_analysis::hover(&host, language, text, offset);
         let _ = opentide_analysis::completions(&host, language, text, offset);
         let _ = opentide_analysis::signature_help(&host, language, text, offset);
     }
+    // The work is read before the answer is asked for a second time, so that
+    // an input run twice carries no more counts than the others.
     work.check(language, text.len());
+    // A token's range is its span's place in the text. (After the work is
+    // checked: building the line table counts as a table built, and a scan per
+    // token would be quadratic.)
+    let lines = opentide_core::LineIndex::new(text);
+    for token in &response.tokens {
+        assert_eq!(
+            token.range,
+            lines.range(token.span),
+            "{language:?}: a token's range is not its span's: {token:?}"
+        );
+    }
+    // The same text, the same findings: asked a second time on one input in
+    // sixteen, from a host with no state of the first answer's.
+    oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -129,8 +147,45 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
             opentide_eql::syntax::SyntaxNode::new_root(opentide_eql::parser::parse(text).green)
                 .to_string()
         }
+        LanguageId::Kuery => opentide_kuery::debug_roundtrip(text).0,
+        LanguageId::Lucene => opentide_lucene::debug_roundtrip(text).0,
+        LanguageId::Falco => opentide_falco::debug_roundtrip(text).0,
+        LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
+        LanguageId::Yara => yara_token_spans_text(text),
+        // SPL's parser is private: no tree text without a change to the crate (#2791).
         _ => return None,
     })
+}
+
+/// The lexemes of `text`, trivia included, for the languages whose crate gives
+/// them.
+fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
+    let spans = match language {
+        LanguageId::Kql => opentide_kql::inspect::lex_spans(text),
+        LanguageId::Yaral => opentide_yaral::parse_facts::lex_spans(text),
+        _ => return None,
+    };
+    Some(
+        spans
+            .into_iter()
+            .map(|(start, end, _)| ByteSpan { start, end })
+            .collect(),
+    )
+}
+
+/// YARA's CST token spans laid end to end, copied from the source. This is a
+/// tiling check, not the tree's own text (the CST gives token events with spans,
+/// not a printable tree): a gap or an overlap in the spans shows as a
+/// difference from the source.
+fn yara_token_spans_text(text: &str) -> String {
+    use yara_x_parser::cst::{CST, Event};
+    let mut out = String::with_capacity(text.len());
+    for event in CST::from(text).iter() {
+        if let Event::Token { span, .. } = event {
+            out.push_str(text.get(span.start()..span.end()).unwrap_or("\u{fffd}"));
+        }
+    }
+    out
 }
 
 /// The work counters a language's engine keeps, read before and after one
