@@ -43,6 +43,13 @@ entry below the default (the gate never loosens), no entry for a crate that is n
 names the work item that creates it, and no exclude list (a member none of whose lines were
 measured fails).
 
+One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`) names a crate that
+holds only Verus ghost code, which a normal build erases, so no run measures a line of it
+(`opentide-spec`, [#2584](https://github.com/opentidehq/opentide/issues/2584)). It passes only
+while the run measures no line of code for the crate and fails as soon as one is measured, so a
+crate that grows executable code must drop the entry and take a gate. An entry that also has a
+gate, is repeated, or names a non-member is a policy error.
+
 Locally:
 
 ```bash

@@ -24,6 +24,22 @@ pub struct Policy {
     /// The crates whose gate is higher than the default.
     #[serde(default)]
     pub gate: Vec<Gate>,
+    /// The crates that hold only ghost code, which no run measures.
+    #[serde(default)]
+    pub ghost: Vec<Ghost>,
+}
+
+/// A crate declared ghost-only: every line of it is Verus ghost code, which a
+/// normal build erases, so the run measures none. It passes while the run
+/// measures no line of code for it, and fails the moment one is measured.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ghost {
+    /// The package name.
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// Why nothing of the crate is measured.
+    pub reason: String,
 }
 
 /// One crate's gate.
@@ -85,6 +101,22 @@ pub enum PolicyError {
         /// The crate.
         krate: String,
     },
+    /// A crate declared ghost-only that also has a gate: it cannot be both.
+    GhostAndGate {
+        /// The crate.
+        krate: String,
+    },
+    /// A ghost-only crate named twice.
+    DuplicateGhost {
+        /// The crate.
+        krate: String,
+    },
+    /// A ghost-only crate that is not a workspace member: a typo, or a crate
+    /// that was removed.
+    StaleGhost {
+        /// The crate.
+        krate: String,
+    },
 }
 
 impl fmt::Display for PolicyError {
@@ -107,6 +139,19 @@ impl fmt::Display for PolicyError {
                 f,
                 "the policy names `{krate}`, which is not a workspace member, and no `item` \
                  that creates it: remove the entry, or name the work item"
+            ),
+            Self::GhostAndGate { krate } => write!(
+                f,
+                "`{krate}` is declared ghost-only and also has a gate: a crate with code to \
+                 measure takes a gate; remove one of the two entries"
+            ),
+            Self::DuplicateGhost { krate } => {
+                write!(f, "the policy declares `{krate}` ghost-only more than once")
+            }
+            Self::StaleGhost { krate } => write!(
+                f,
+                "the policy declares `{krate}` ghost-only, but it is not a workspace member: \
+                 remove the entry"
             ),
         }
     }
@@ -242,6 +287,17 @@ pub enum Status {
     /// tests compile none of its code. It fails, so a crate cannot pass
     /// by having nothing measured.
     Unmeasured,
+    /// A crate declared ghost-only, and the run measured no line of code for
+    /// it, as declared. It passes.
+    Ghost,
+    /// A crate declared ghost-only for which the run measured lines of code:
+    /// it has executable code now and must take a real gate. It fails.
+    GhostMeasured {
+        /// Lines with code.
+        count: u64,
+        /// Lines that ran.
+        covered: u64,
+    },
     /// Not a workspace member yet: the gate waits for the work item that
     /// creates the crate.
     Pending {
@@ -259,8 +315,8 @@ impl Row {
             Status::Measured { count, covered } => {
                 count > 0 && u128::from(covered) * 100 >= u128::from(count) * u128::from(self.gate)
             }
-            Status::Unmeasured => false,
-            Status::Pending { .. } => true,
+            Status::Unmeasured | Status::GhostMeasured { .. } => false,
+            Status::Ghost | Status::Pending { .. } => true,
         }
     }
 }
@@ -295,15 +351,19 @@ impl Report {
         );
         for row in &self.rows {
             let (lines, percent) = match row.status {
-                Status::Measured { count, covered } => {
+                Status::Measured { count, covered } | Status::GhostMeasured { count, covered } => {
                     (format!("{covered} / {count}"), percent(covered, count))
                 }
-                Status::Unmeasured => ("0 / 0".to_owned(), "n/a".to_owned()),
+                Status::Unmeasured | Status::Ghost => ("0 / 0".to_owned(), "n/a".to_owned()),
                 Status::Pending { .. } => (String::new(), String::new()),
             };
             let result = match &row.status {
                 Status::Pending { item } => format!("pending: {item} creates it"),
                 Status::Unmeasured => "**fail**: no line measured".to_owned(),
+                Status::Ghost => "pass: ghost code only, nothing to measure".to_owned(),
+                Status::GhostMeasured { .. } => {
+                    "**fail**: declared ghost-only, but lines were measured".to_owned()
+                }
                 Status::Measured { .. } if row.passed() => "pass".to_owned(),
                 Status::Measured { .. } => "**fail**".to_owned(),
             };
@@ -332,11 +392,21 @@ impl Report {
             out.push_str("\nEvery crate meets its gate.\n");
         } else {
             for row in failed {
-                let _ = writeln!(
-                    out,
-                    "\nerror: `{}` is below its gate of {}% lines",
-                    row.krate, row.gate
-                );
+                if matches!(row.status, Status::GhostMeasured { .. }) {
+                    let _ = writeln!(
+                        out,
+                        "\nerror: `{}` is declared ghost-only but the run measured lines of code \
+                         in it: it has executable code, so remove its `[[ghost]]` entry and give \
+                         it a gate",
+                        row.krate
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "\nerror: `{}` is below its gate of {}% lines",
+                        row.krate, row.gate
+                    );
+                }
             }
         }
         out
@@ -389,6 +459,25 @@ pub fn check_policy(policy: &Policy, members: &[Member]) -> Vec<PolicyError> {
             });
         }
     }
+    let gated: BTreeSet<&str> = policy.gate.iter().map(|g| g.krate.as_str()).collect();
+    let mut seen_ghost = BTreeSet::new();
+    for ghost in &policy.ghost {
+        if !seen_ghost.insert(ghost.krate.as_str()) {
+            errors.push(PolicyError::DuplicateGhost {
+                krate: ghost.krate.clone(),
+            });
+        }
+        if gated.contains(ghost.krate.as_str()) {
+            errors.push(PolicyError::GhostAndGate {
+                krate: ghost.krate.clone(),
+            });
+        }
+        if !names.contains(ghost.krate.as_str()) {
+            errors.push(PolicyError::StaleGhost {
+                krate: ghost.krate.clone(),
+            });
+        }
+    }
     errors
 }
 
@@ -418,17 +507,24 @@ pub fn gate(policy: &Policy, members: &[Member], files: &[FileLines]) -> Report 
         .iter()
         .map(|gate| (gate.krate.as_str(), gate))
         .collect();
+    let ghosts: BTreeSet<&str> = policy.ghost.iter().map(|g| g.krate.as_str()).collect();
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     for member in members {
         let gate = gates
             .get(member.name.as_str())
             .map_or(policy.default_lines, |gate| gate.lines);
+        let ghost = ghosts.contains(member.name.as_str());
         let status = match sums.get(member.name.as_str()) {
             Some(&(count, covered)) if count > 0 => {
                 report.total_count += count;
                 report.total_covered += covered;
-                Status::Measured { count, covered }
+                if ghost {
+                    Status::GhostMeasured { count, covered }
+                } else {
+                    Status::Measured { count, covered }
+                }
             }
+            _ if ghost => Status::Ghost,
             _ => Status::Unmeasured,
         };
         rows.insert(
@@ -575,6 +671,133 @@ item = "UC-3.3 (#825)"
             &[file("/w/crates/core/src/lib.rs", 0, 0)],
         );
         assert_eq!(report.rows[0].status, Status::Unmeasured);
+    }
+
+    const GHOST_POLICY: &str = r#"
+default_lines = 80
+
+[[ghost]]
+crate = "schema"
+reason = "only Verus ghost code"
+"#;
+
+    #[test]
+    fn a_ghost_only_crate_passes_while_nothing_of_it_is_measured() {
+        // No file at all, and a file whose lines are all zero.
+        for files in [
+            vec![file("/w/crates/core/src/lib.rs", 10, 10)],
+            vec![
+                file("/w/crates/core/src/lib.rs", 10, 10),
+                file("/w/crates/schema/src/lib.rs", 0, 0),
+            ],
+        ] {
+            let report = gate(&policy(GHOST_POLICY), &workspace(), &files);
+            assert_eq!(report.rows[1].status, Status::Ghost);
+            assert!(report.rows[1].passed());
+            assert!(report.passed());
+            assert_eq!((report.total_count, report.total_covered), (10, 10));
+            let text = report.markdown();
+            assert!(
+                text.contains(
+                    "| `schema` | 0 / 0 | n/a | 80% | pass: ghost code only, nothing to measure |"
+                ),
+                "{text}"
+            );
+            assert!(text.contains("Every crate meets its gate."), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_ghost_only_crate_with_a_measured_line_fails_and_says_to_remove_the_entry() {
+        let report = gate(
+            &policy(GHOST_POLICY),
+            &workspace(),
+            &[
+                file("/w/crates/core/src/lib.rs", 10, 10),
+                file("/w/crates/schema/src/lib.rs", 4, 4),
+            ],
+        );
+        assert_eq!(
+            report.rows[1].status,
+            Status::GhostMeasured {
+                count: 4,
+                covered: 4
+            }
+        );
+        // Fully covered, and still a failure: it must take a real gate.
+        assert!(!report.passed());
+        let text = report.markdown();
+        assert!(
+            text.contains("| `schema` | 4 / 4 | 100.00% | 80% | **fail**: declared ghost-only"),
+            "{text}"
+        );
+        assert!(
+            text.contains("error: `schema` is declared ghost-only")
+                && text.contains("remove its `[[ghost]]` entry and give it a gate"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_ghost_declaration_does_not_excuse_other_crates() {
+        let report = gate(
+            &policy(GHOST_POLICY),
+            &workspace(),
+            &[file("/w/crates/schema/src/lib.rs", 0, 0)],
+        );
+        // `core` is not declared and has nothing measured: still a failure.
+        assert_eq!(report.rows[0].status, Status::Unmeasured);
+        assert!(!report.passed());
+    }
+
+    #[test]
+    fn the_policy_rejects_a_ghost_entry_that_is_gated_duplicated_or_stale() {
+        let errors = check_policy(
+            &policy(
+                r#"
+default_lines = 80
+[[gate]]
+crate = "core"
+lines = 90
+[[ghost]]
+crate = "core"
+reason = "x"
+[[ghost]]
+crate = "schema"
+reason = "x"
+[[ghost]]
+crate = "schema"
+reason = "x"
+[[ghost]]
+crate = "gone"
+reason = "x"
+"#,
+            ),
+            &workspace(),
+        );
+        assert_eq!(
+            errors,
+            vec![
+                PolicyError::GhostAndGate {
+                    krate: "core".into()
+                },
+                PolicyError::DuplicateGhost {
+                    krate: "schema".into()
+                },
+                PolicyError::StaleGhost {
+                    krate: "gone".into()
+                },
+            ]
+        );
+        assert!(check_policy(&policy(GHOST_POLICY), &workspace()).is_empty());
+        // A reason is required, and nothing else is accepted.
+        assert!(Policy::parse("default_lines = 80\n[[ghost]]\ncrate = \"a\"").is_err());
+        assert!(
+            Policy::parse(
+                "default_lines = 80\n[[ghost]]\ncrate = \"a\"\nreason = \"r\"\nlines = 1"
+            )
+            .is_err()
+        );
     }
 
     #[test]

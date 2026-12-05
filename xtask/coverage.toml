@@ -11,6 +11,13 @@
 # `default_lines`. Every member is gated; there is no exclude list, and a member
 # none of whose lines the run measured fails.
 #
+# One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`)
+# names a crate that holds only Verus ghost code, which a normal build erases,
+# so no run can measure a line of it. It passes only while the run measures no
+# line of code for it, and fails the moment one is measured: a crate that grew
+# executable code loses its entry and takes a gate. A ghost entry that also has
+# a `[[gate]]`, is repeated, or names a non-member is an error.
+#
 # The gate never loosens: an entry below `default_lines` is an error, and so is
 # an entry for a crate that is neither a member nor names the work item that
 # creates it. Python keeps its own gate (85%, `fail_under` in pyproject.toml).
@@ -47,3 +54,9 @@ item = "UC-3.3 (#825)"
 [[gate]]
 crate = "opentide-connectors"
 lines = 88
+
+# opentide-spec is `verus!` spec and proof functions only (its lib.rs: a normal
+# build erases the whole crate), so llvm-cov measures no line of it (#2584).
+[[ghost]]
+crate = "opentide-spec"
+reason = "only Verus ghost code, which a normal build erases: no line to measure"
