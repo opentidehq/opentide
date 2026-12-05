@@ -27,7 +27,9 @@
 #   normal build. Every crate's proof may use it (a parser's without depending
 #   on opentide-core), and it depends on no workspace crate.
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
-#   depend on it.
+#   depend on it. Its Verus driver, xtask-verus (#2716), is the tier below:
+#   a package of its own, so that CI's proof job builds it without the
+#   workspace; it depends on no workspace crate.
 # - bindings/python is the package `opentide-native` (the plan's bindings/python, UC-5.2, #837).
 #   It also depends on opentide-schema, whose models its classes wrap (ADR 0018):
 #   `also_may_depend_on`. No engine crate has PyO3 (`forbid_external`).
@@ -151,5 +153,6 @@ also_may_depend_on = { opentide-native = ["opentide-schema"] }
 [[layer]]
 name = "tooling"
 tiers = [
+    ["xtask-verus"],
     ["xtask"],
 ]

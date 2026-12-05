@@ -267,7 +267,7 @@ impl Sources for SourceFiles {
         self.texts
             .entry(path.to_path_buf())
             .or_insert_with(|| {
-                let bytes = fs::read(path).ok()?;
+                let bytes = opentide_workspace::read_bounded(path).ok()?;
                 let text = String::from_utf8(bytes).ok()?;
                 Some(
                     text.strip_prefix('\u{feff}')

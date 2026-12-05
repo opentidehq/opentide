@@ -166,10 +166,13 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
 }
 
 /// Whether a word continues after a `'` string that ends at `e`: the next
-/// character is not a space or one of `"()[]|=<>!,` and a backtick. A
-/// character class of Unicode, which `word_continues` reads and the proof
-/// does not model.
-pub uninterp spec fn continues(b: Seq<u8>, e: int) -> bool;
+/// character is not a space or one of `"()[]|=<>!,` and a backtick. That is
+/// `stops_word` not holding at `e`: white space is read from the character's
+/// UTF-8 bytes (`opentide_spec::white_space_at`, which a test holds to
+/// `char::is_whitespace` for every `char`), and the other characters are ASCII.
+pub open spec fn continues(b: Seq<u8>, e: int) -> bool {
+    !stops_word(b, e)
+}
 
 /// The reference string scan at the quote at `at`, without a memo: the end of
 /// the string, or none when it never closes or, in a search, a word continues
@@ -185,17 +188,15 @@ pub open spec fn string_ref(b: Seq<u8>, quote: u8, in_search: bool, at: int) -> 
     }
 }
 
-/// Whether a word continues after the string that ends at `end` of `s`.
-/// Trusted: `str::chars` and `char::is_whitespace` are outside the proof
-/// (docs/internal/proofs.md).
-#[verifier::external_body]
+/// Whether a word continues after the string that ends at `end` of `s`: no
+/// stop byte and no white space starts there (`word_stops`).
 fn word_continues(s: &str, end: usize) -> (r: bool)
+    requires
+        is_char_boundary(s.spec_bytes(), end as int),
     ensures
         r == continues(s.spec_bytes(), end as int),
 {
-    s.get(end..).and_then(|rest| rest.chars().next()).is_some_and(|c| {
-        !c.is_whitespace() && !"\"()[]|=<>!,`".contains(c)
-    })
+    !word_stops(s.as_bytes(), end)
 }
 
 /// A scan from `i` ends inside the source: after a `quote` it reads, or where
@@ -3794,25 +3795,32 @@ mod tests {
     /// expression.
     #[test]
     fn the_proved_string_scan_is_the_reference_with_and_without_its_memo() {
-        let alphabet = ['"', '\'', '\\', 'a', '\n'];
-        for len in 1..=8_u32 {
-            for n in 0..alphabet.len().pow(len) {
-                let source: String = (0..len)
-                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
-                    .collect();
-                for in_search in [false, true] {
-                    let mut kept = QuoteMemo::new();
-                    for (at, _) in source.match_indices(['"', '\'']) {
-                        let reference = string_reference(
-                            source.split_at(at).1,
-                            in_search,
-                            &mut [(0, 0); 2],
-                            at,
-                        );
-                        let alone = string_len(&source, at, in_search, &mut QuoteMemo::new());
-                        let with_memo = string_len(&source, at, in_search, &mut kept);
-                        assert_eq!(alone, reference, "{source:?} at {at}");
-                        assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
+        // The second alphabet adds what can follow a closed string: a space, a stop byte,
+        // white space of three bytes and a letter of two.
+        let alphabets: [(&[char], u32); 2] = [
+            (&['"', '\'', '\\', 'a', '\n'], 8),
+            (&['"', '\'', '\\', 'a', '\n', ' ', '(', '\u{3000}', 'é'], 6),
+        ];
+        for (alphabet, longest) in alphabets {
+            for len in 1..=longest {
+                for n in 0..alphabet.len().pow(len) {
+                    let source: String = (0..len)
+                        .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                        .collect();
+                    for in_search in [false, true] {
+                        let mut kept = QuoteMemo::new();
+                        for (at, _) in source.match_indices(['"', '\'']) {
+                            let reference = string_reference(
+                                source.split_at(at).1,
+                                in_search,
+                                &mut [(0, 0); 2],
+                                at,
+                            );
+                            let alone = string_len(&source, at, in_search, &mut QuoteMemo::new());
+                            let with_memo = string_len(&source, at, in_search, &mut kept);
+                            assert_eq!(alone, reference, "{source:?} at {at}");
+                            assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
+                        }
                     }
                 }
             }

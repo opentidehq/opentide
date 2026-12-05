@@ -1,14 +1,11 @@
-//! `cargo xtask verify`: the Verus proofs of the workspace's verified crates
-//! (#2588, `.agents/skills/verus/SKILL.md`).
+//! The pin, `xtask/verus.toml`, and the check that the workspace agrees with
+//! it (#2588, `.agents/skills/verus/SKILL.md`).
 //!
-//! `xtask/verus.toml` pins the Verus that proves them and lists the crates.
-//! Before it runs anything, the command checks that the pin and the workspace
-//! agree ([`check`]): the root `Cargo.toml` pins that Verus's `vstd`,
-//! `Cargo.lock` holds it and its `verus_builtin*`, and the crates the pin lists are
-//! exactly the ones with `[package.metadata.verus] verify = true`. Then it
-//! runs `cargo verus verify` on each crate, in its own target directory (the
-//! Verus driver compiles with its own Rust release, whose artefacts a normal
-//! build cannot use), and prints how long each took.
+//! `xtask/verus.toml` pins the Verus that proves the verified crates and lists
+//! them. Before anything runs, [`check`] holds the pin and the workspace
+//! together: the root `Cargo.toml` pins that Verus's `vstd`, `Cargo.lock` holds
+//! it and its `verus_builtin*`, and the crates the pin lists are exactly the
+//! ones with `[package.metadata.verus] verify = true`.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -291,7 +288,11 @@ version = "0.0.0-1"
 
     #[test]
     fn the_workspace_pin_agrees_with_the_workspace() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        // xtask/verus/ is two levels below the workspace root.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
         let pin = Pin::read(root).unwrap();
         let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
         let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();

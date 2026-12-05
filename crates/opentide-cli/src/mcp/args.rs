@@ -106,8 +106,22 @@ fn missing(name: &str) -> String {
 }
 
 fn string(name: &str, value: &Value) -> Result<String, String> {
+    string_checked(name, value, opentide_core::text_bound::check_len)
+}
+
+/// [`string`] with the text bound's decision as `check` (it takes a length, so
+/// a test stands in for a 4 GiB string): a text it refuses is refused as data,
+/// as a wrong type is, before it reaches a lexer or a parser (#2713).
+fn string_checked(
+    name: &str,
+    value: &Value,
+    check: impl Fn(u64) -> Result<(), opentide_core::text_bound::TextTooLarge>,
+) -> Result<String, String> {
     match value {
-        Value::String(text) => Ok(text.clone()),
+        Value::String(text) => match check(text.len() as u64) {
+            Ok(()) => Ok(text.clone()),
+            Err(error) => Err(format!("argument {name} is refused: {error}")),
+        },
         other => Err(format!(
             "argument {name} must be a string, not {}",
             kind(other)
@@ -139,6 +153,28 @@ fn shown(value: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_text_argument_at_the_bound_is_refused_as_data() {
+        let value = json!("0123456789");
+        // The bound lowered to ten bytes, as `check_len` has it at 4 GiB.
+        let at_ten = |len: u64| {
+            if len < 10 {
+                Ok(())
+            } else {
+                Err(opentide_core::text_bound::TextTooLarge { len })
+            }
+        };
+        let refused = string_checked("query", &value, at_ten).unwrap_err();
+        assert!(refused.contains("argument query is refused"), "{refused}");
+        assert!(refused.contains("too large"), "{refused}");
+        assert_eq!(
+            string_checked("query", &json!("012345678"), at_ten).unwrap(),
+            "012345678"
+        );
+        // The real bound lets an ordinary text through.
+        assert_eq!(string("query", &value).unwrap(), "0123456789");
+    }
 
     fn map(value: Value) -> Map<String, Value> {
         match value {
