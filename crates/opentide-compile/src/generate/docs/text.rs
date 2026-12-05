@@ -39,6 +39,10 @@ pub fn escape_pipes(text: &str) -> String {
 /// a blank line, or a line that starts a block, ends the paragraph and the
 /// span with it, so the "code" would be live Markdown. Its backticks are
 /// escaped and what is between them is escaped like any text.
+///
+/// Callers collapse multi-line text to one line first; the escaping covers
+/// inline structure only (a line that starts a block, such as `#` or a list
+/// marker, is not escaped).
 pub fn markdown_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

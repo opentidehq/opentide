@@ -175,6 +175,9 @@ target! {
     promotion: promotion_saved, promotion_random;
     rewriters: rewriters_saved, rewriters_random;
     docs: docs_saved, docs_random;
+    extract: extract_saved, extract_random;
+    share: share_saved, share_random;
+    credentials: credentials_saved, credentials_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
