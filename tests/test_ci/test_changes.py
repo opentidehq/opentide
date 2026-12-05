@@ -567,12 +567,17 @@ def test_build_s_checks_run_when_their_inputs_change(path: str, checks: set[str]
         # A verified crate above the others (opentide-compile: the deploy
         # gates, the walks, promotion, Splunk).
         ("crates/opentide-compile/src/plan.rs", True),
-        # The pin, the command and the script that installs Verus.
+        # The pin, the command (xtask-verus, #2716), the proof budgets (#2718)
+        # and the script that installs Verus.
         ("xtask/verus.toml", True),
-        ("xtask/src/verify.rs", True),
-        ("xtask/src/lib.rs", True),
-        ("xtask/Cargo.toml", True),
+        ("xtask/verus/src/lib.rs", True),
+        ("xtask/verus/src/timings.rs", True),
+        ("xtask/verus/Cargo.toml", True),
+        ("tests/bench/verus.toml", True),
         ("scripts/verus-install.sh", True),
+        # The rest of xtask: its `verify` only calls xtask-verus.
+        ("xtask/src/lib.rs", False),
+        ("xtask/src/throughput.rs", False),
         ("crates/opentide-workspace/src/fix.rs", True),
         # A verified crate above opentide-parse: its own proofs run.
         ("crates/opentide-kql/src/check.rs", True),
@@ -622,7 +627,7 @@ def test_the_proofs_run_when_a_verified_crate_or_the_pin_changes(path: str, runs
         (("crates/opentide-cli/src/main.rs",), ""),
         # The pin or the command: every proof (no `-p`), with a crate or not.
         (("xtask/verus.toml",), ""),
-        (("xtask/src/verify.rs", "crates/opentide-kql/src/check.rs"), ""),
+        (("xtask/verus/src/lib.rs", "crates/opentide-kql/src/check.rs"), ""),
         # No proof to run.
         (("docs/usage/configuration.md",), ""),
     ],
@@ -669,7 +674,12 @@ def test_the_verify_job_passes_the_packages_to_the_command() -> None:
     assert "verify_packages: ${{ steps.plan.outputs.verify_packages }}" in workflow
     assert "PACKAGES: ${{ needs.changes.outputs.verify_packages }}" in workflow
     assert 'read -ra pkg_args <<< "${PACKAGES}"' in workflow
-    assert 'cargo xtask verify "${pkg_args[@]}"' in workflow
+    # The driver alone (#2716), not xtask and the workspace it links, with
+    # the proof budgets (#2718).
+    assert (
+        "cargo run --locked --quiet --package xtask-verus -- "
+        '--budget tests/bench/verus.toml "${pkg_args[@]}"'
+    ) in workflow
 
 
 def test_the_verified_crates_are_the_pins() -> None:

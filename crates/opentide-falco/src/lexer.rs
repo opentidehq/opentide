@@ -20,7 +20,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
+use vstd::utf8::{
+    encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_iff_not_is_continuation_byte,
+    is_char_boundary_start_end_of_seq, valid_utf8,
+};
 
 /// The transformers libsinsp lexes together with their `(`.
 const TRANSFORMERS: [&str; 9] = [
@@ -344,47 +347,68 @@ fn quoted(lex: &mut logos::Lexer<'_, Token>, delimiter: u8) -> bool {
     }
 }
 
-/// Lexes `source`.
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
+verus! {
+
+// The logos token, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExToken(Token);
+
+/// Starts this thread's quote memo afresh, for a new text. Claims nothing:
+/// the kernel's contract holds of any memo it is given (`memo_ok`).
+#[verifier::external_body]
+fn reset_memo() {
     UNCLOSED.with(|u| u.set([0; 2]));
+}
+
+/// The kind of a token, or of logos's error, and its text. Claims nothing:
+/// the kind does not move a lexeme's span.
+#[verifier::external_body]
+fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
+    match token {
+        Ok(Token::Whitespace) => K::Whitespace,
+        Ok(Token::QuotedString) => K::QuotedString,
+        Ok(Token::Word) => {
+            if text.ends_with('(') {
+                K::TransformerName
+            } else if text.contains('.') {
+                K::FieldName
+            } else {
+                K::Identifier
+            }
+        }
+        Ok(Token::Number) => K::Number,
+        Ok(Token::LParen) => K::LParen,
+        Ok(Token::RParen) => K::RParen,
+        Ok(Token::LBracket) => K::LBracket,
+        Ok(Token::RBracket) => K::RBracket,
+        Ok(Token::Comma) => K::Comma,
+        Ok(Token::Eq) => K::Eq,
+        Ok(Token::Other) => K::Other,
+        Err(()) => K::ErrorToken,
+    }
+    .raw()
+}
+
+/// Lexes `source`: the lexemes tile it (`tiled`).
+pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+    decreases source.spec_bytes().len(), 3nat,
+{
+    reset_memo();
     split_glued_transformers(source, lex_unsplit(source))
 }
 
 /// The lexemes of `source` logos and `opentide_parse::lex` give, before the
 /// post-pass, on this thread's memo.
-fn lex_unsplit(source: &str) -> Vec<Lexeme> {
-    opentide_parse::lex::<Token>(source, |token, text| {
-        match token {
-            Ok(Token::Whitespace) => K::Whitespace,
-            Ok(Token::QuotedString) => K::QuotedString,
-            Ok(Token::Word) => {
-                if text.ends_with('(') {
-                    K::TransformerName
-                } else if text.contains('.') {
-                    K::FieldName
-                } else {
-                    K::Identifier
-                }
-            }
-            Ok(Token::Number) => K::Number,
-            Ok(Token::LParen) => K::LParen,
-            Ok(Token::RParen) => K::RParen,
-            Ok(Token::LBracket) => K::LBracket,
-            Ok(Token::RBracket) => K::RBracket,
-            Ok(Token::Comma) => K::Comma,
-            Ok(Token::Eq) => K::Eq,
-            Ok(Token::Other) => K::Other,
-            Err(()) => K::ErrorToken,
-        }
-        .raw()
-    })
+fn lex_unsplit(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    opentide_parse::lex::<Token>(source, token_kind)
 }
-
-/// The operators libsinsp lexes as a prefix of the word that starts where an
-/// operator may stand (`lex_operator_list` without a trailing blank), in its
-/// order: `exists`, then the list operators.
-#[cfg(test)]
-const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 
 /// The cuts the context-free lexer leaves to its caller, where libsinsp's
 /// lexer reads on from the grammar's position:
@@ -396,14 +420,23 @@ const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 /// - a word right after a field or a transformer starts with the operator it
 ///   spells: `inv` is `in` and `v`, `existsand` is `exists` and `and`,
 ///   because libsinsp matches `exists` and the list operators as prefixes.
-fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
+fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> (r: Vec<Lexeme>)
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+    decreases source.spec_bytes().len(), 2nat,
+{
     split_glued(source, &lexemes)
 }
 
-/// A byte offset as a [`rowan::TextSize`]; a source past 4 GiB is clamped.
-fn offset(n: usize) -> rowan::TextSize {
-    rowan::TextSize::from(u32::try_from(n).unwrap_or(u32::MAX))
-}
+} // verus!
+
+/// The operators libsinsp lexes as a prefix of the word that starts where an
+/// operator may stand (`lex_operator_list` without a trailing blank), in its
+/// order: `exists`, then the list operators.
+#[cfg(test)]
+const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 
 verus! {
 
@@ -510,24 +543,126 @@ fn after_operator(source: &str, out: &[Lexeme]) -> bool {
     after_number_operator(source, out)
 }
 
-/// The lexemes of `source[start..end]`, a word's rest, lexed on its own and
-/// moved to `start`. Trusted: they tile it, which `opentide_parse::lex`
-/// checks at run time (`Input::new`) and this proof gives of the post-pass
-/// (docs/internal/proofs.md).
+/// Whether byte `k` of `p`, the bytes of `b` from `from` on, starts a
+/// character is whether byte `from + k` of `b` does, inside the piece: both
+/// are UTF-8, and a boundary is a byte that does not continue a character.
+proof fn lemma_piece_boundary(b: Seq<u8>, p: Seq<u8>, from: int, k: int)
+    requires
+        valid_utf8(b),
+        valid_utf8(p),
+        0 <= from,
+        from + p.len() <= b.len(),
+        p =~= b.subrange(from, from + p.len()),
+        0 < k < p.len(),
+    ensures
+        is_char_boundary(p, k) == is_char_boundary(b, from + k),
+{
+    is_char_boundary_iff_not_is_continuation_byte(p, k);
+    is_char_boundary_iff_not_is_continuation_byte(b, from + k);
+    assert(p[k] == b[from + k]);
+}
+
+/// The kind of `l`. Trusted to return; the lexeme it is copied to has the
+/// span the proof gives it, whatever it answers.
 #[verifier::external_body]
+fn kind_of(l: &Lexeme) -> rowan::SyntaxKind {
+    l.kind
+}
+
+/// The lexemes of `source[start..end]`, a word's rest, lexed on its own
+/// (`lex`, whose lexemes tile the piece) and moved to `start`: they tile
+/// `start..end`. The piece is shorter than the source (`start > 0`), so the
+/// recursion through `lex` ends.
 fn relexed(source: &str, start: usize, end: usize) -> (r: Vec<Lexeme>)
     requires
-        start < end <= source.spec_bytes().len(),
+        0 < start < end <= source.spec_bytes().len(),
         is_char_boundary(source.spec_bytes(), start as int),
         is_char_boundary(source.spec_bytes(), end as int),
     ensures
         tiles_between(spans_of(r@), source.spec_bytes(), start as int, end as int),
+    decreases source.spec_bytes().len(), 0nat,
 {
-    let shift = offset(start);
-    lex(source.get(start..end).unwrap_or(""))
-        .into_iter()
-        .map(|inner| Lexeme { kind: inner.kind, range: inner.range + shift })
-        .collect()
+    let ghost bs = source.spec_bytes();
+    proof {
+        encode_utf8_valid_utf8(source@);
+    }
+    let (head, _) = source.split_at(end);
+    proof {
+        encode_utf8_valid_utf8(head@);
+        lemma_piece_boundary(bs, head.spec_bytes(), 0, start as int);
+    }
+    let (_, piece) = head.split_at(start);
+    let ghost ps = piece.spec_bytes();
+    proof {
+        encode_utf8_valid_utf8(piece@);
+        is_char_boundary_start_end_of_seq(ps);
+        assert(ps =~= bs.subrange(start as int, end as int));
+    }
+    let inner = lex(piece);
+    let ghost is = spans_of(inner@);
+    proof {
+        assert(is =~= inner@.map_values(|l: Lexeme| lexeme_span(l)));
+        assert(tiles_between(is, ps, 0, ps.len() as int));
+    }
+    let n = inner.len();
+    let mut out: Vec<Lexeme> = Vec::new();
+    let mut k: usize = 0;
+    let ghost mut at: int = start as int;
+    proof {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    while k < n
+        invariant
+            n == inner@.len(),
+            is == spans_of(inner@),
+            bs == source.spec_bytes(),
+            ps =~= bs.subrange(start as int, end as int),
+            valid_utf8(bs),
+            valid_utf8(ps),
+            0 < start < end <= bs.len(),
+            is_char_boundary(bs, end as int),
+            is_char_boundary(ps, 0),
+            tiles_between(is, ps, 0, ps.len() as int),
+            k <= n,
+            tiles_between(spans_of(out@), bs, start as int, at),
+            k < n ==> at == start + is[k as int].0,
+            k == n ==> at == end,
+        decreases n - k,
+    {
+        let lexeme = copied(&inner[k]);
+        let (from, to) = span(&lexeme);
+        proof {
+            assert(is[k as int] == lexeme_span(inner@[k as int]));
+            lemma_tiles_between_bounds(is, ps, 0, ps.len() as int, k as int);
+            if to < ps.len() {
+                lemma_piece_boundary(bs, ps, start as int, to as int);
+            }
+        }
+        let ghost before = spans_of(out@);
+        let ghost prev = out@;
+        push_lexeme(&mut out, kind_of(&lexeme), start + from, start + to);
+        proof {
+            assert(out@ =~= prev.push(out@.last()));
+            assert(spans_of(out@) =~= before + seq![(start + from as int, start + to as int)]);
+            lemma_tiles_between_one(bs, at, start + to as int);
+            lemma_tiles_between_append(
+                before,
+                seq![(start + from as int, start + to as int)],
+                bs,
+                start as int,
+                at,
+                start + to as int,
+            );
+            at = start + to as int;
+            if k + 1 < n {
+                assert(is[k as int].1 == is[k as int + 1].0);
+            } else {
+                assert(is.last() == is[k as int]);
+            }
+        }
+        k += 1;
+    }
+    out
 }
 
 /// Whether `b[at..end]` starts with `op`, ASCII.
@@ -673,6 +808,7 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
         tiled(lexemes@, source.spec_bytes()),
     ensures
         tiled(out@, source.spec_bytes()),
+    decreases source.spec_bytes().len(), 1nat,
 {
     proof {
         assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));

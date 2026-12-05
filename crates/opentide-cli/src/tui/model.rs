@@ -841,7 +841,7 @@ fn check_files(
     let mut files: Vec<(String, String)> = Vec::new();
     // The object files first: the configuration file after them is not one.
     for path in &paths {
-        if let Some(text) = std::fs::read(path)
+        if let Some(text) = opentide_workspace::read_bounded(path)
             .ok()
             .and_then(|bytes| crate::queries::decode(&bytes).ok())
         {
@@ -850,7 +850,7 @@ fn check_files(
     }
     let objects_read = files.len();
     let elastic = root.join(crate::queries::ELASTIC_CONFIGURATION);
-    if let Some(text) = std::fs::read(&elastic)
+    if let Some(text) = opentide_workspace::read_bounded(&elastic)
         .ok()
         .and_then(|bytes| crate::queries::decode(&bytes).ok())
     {

@@ -4,7 +4,13 @@
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
-use opentide_parse::Lexeme;
+use opentide_parse::rowan;
+use opentide_parse::{Grammar, Input, Lexeme, set_kind};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{lemma_tiled_rekinded, lexeme_span, tiled};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The lexer: the grammar's `word` is a run of characters other than
 /// whitespace and `\():<>"{}`, or Kibana's escapes; whitespace includes NBSP.
@@ -120,51 +126,97 @@ fn quoted(lex: &mut logos::Lexer<'_, Token>) -> bool {
     false
 }
 
+verus! {
+
+// The logos token, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExToken(Token);
+
+/// The kind of a token, or of logos's error, and its text. Claims nothing:
+/// the kind does not move a lexeme's span.
+#[verifier::external_body]
+fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
+    match token {
+        Ok(Token::Whitespace) => K::Whitespace,
+        Ok(Token::QuotedString) => K::QuotedString,
+        Ok(Token::Word) => {
+            if text.eq_ignore_ascii_case("or") {
+                K::OrKw
+            } else if text.eq_ignore_ascii_case("and") {
+                K::AndKw
+            } else if text.eq_ignore_ascii_case("not") {
+                K::NotKw
+            } else {
+                K::Word
+            }
+        }
+        Ok(Token::Colon) => K::Colon,
+        Ok(Token::Lt) => K::Lt,
+        Ok(Token::Lte) => K::Lte,
+        Ok(Token::Gt) => K::Gt,
+        Ok(Token::Gte) => K::Gte,
+        Ok(Token::LParen) => K::LParen,
+        Ok(Token::RParen) => K::RParen,
+        Ok(Token::LBrace) => K::LBrace,
+        Ok(Token::RBrace) => K::RBrace,
+        Err(()) => K::ErrorToken,
+    }
+    .raw()
+}
+
+/// [`K::Word`] for a keyword candidate that ends the query or sits directly
+/// before `)` or `}`: Kibana reads it as value text. Claims nothing: the kind
+/// does not move a lexeme's span.
+#[verifier::external_body]
+fn masked(source: &str, l: &Lexeme) -> Option<rowan::SyntaxKind> {
+    let keyword = [K::OrKw, K::AndKw, K::NotKw].map(K::raw).contains(&l.kind);
+    let next = source.as_bytes().get(usize::from(l.range.end())).copied();
+    (keyword && matches!(next, None | Some(b')' | b'}'))).then(|| K::Word.raw())
+}
+
 /// Lexes `source`. A word spelled `or`, `and` or `not` (any case) becomes
 /// a keyword candidate, which the parser reads as a word where Kibana's
 /// grammar has no keyword. With `mask`, one that ends the query or sits
 /// directly before `)` or `}` stays a word: Kibana reads it as value text.
-pub(crate) fn lex(source: &str, mask: bool) -> Vec<Lexeme> {
-    let mut lexemes = opentide_parse::lex::<Token>(source, |token, text| {
-        match token {
-            Ok(Token::Whitespace) => K::Whitespace,
-            Ok(Token::QuotedString) => K::QuotedString,
-            Ok(Token::Word) => {
-                if text.eq_ignore_ascii_case("or") {
-                    K::OrKw
-                } else if text.eq_ignore_ascii_case("and") {
-                    K::AndKw
-                } else if text.eq_ignore_ascii_case("not") {
-                    K::NotKw
-                } else {
-                    K::Word
-                }
-            }
-            Ok(Token::Colon) => K::Colon,
-            Ok(Token::Lt) => K::Lt,
-            Ok(Token::Lte) => K::Lte,
-            Ok(Token::Gt) => K::Gt,
-            Ok(Token::Gte) => K::Gte,
-            Ok(Token::LParen) => K::LParen,
-            Ok(Token::RParen) => K::RParen,
-            Ok(Token::LBrace) => K::LBrace,
-            Ok(Token::RBrace) => K::RBrace,
-            Err(()) => K::ErrorToken,
-        }
-        .raw()
-    });
+/// The lexemes tile `source` (`tiled`): the mask changes kinds alone.
+pub(crate) fn lex(source: &str, mask: bool) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    let mut lexemes = opentide_parse::lex::<Token>(source, token_kind);
     if mask {
-        let bytes = source.as_bytes();
-        for l in &mut lexemes {
-            let keyword = [K::OrKw, K::AndKw, K::NotKw].map(K::raw).contains(&l.kind);
-            let next = bytes.get(usize::from(l.range.end())).copied();
-            if keyword && matches!(next, None | Some(b')' | b'}')) {
-                l.kind = K::Word.raw();
+        let ghost lexed = lexemes@;
+        let n = lexemes.len();
+        let mut i = 0;
+        while i < n
+            invariant
+                n == lexed.len(),
+                lexemes@.len() == n,
+                i <= n,
+                forall|k: int|
+                    0 <= k < n ==> lexeme_span(#[trigger] lexemes@[k]) == lexeme_span(lexed[k]),
+            decreases n - i,
+        {
+            if let Some(kind) = masked(source, &lexemes[i]) {
+                set_kind(&mut lexemes, i, kind);
             }
+            i += 1;
         }
+        proof {
+            lemma_tiled_rekinded(lexed, lexemes@, source.spec_bytes());
+        };
     }
     lexemes
 }
+
+/// The parser's input: `source`'s lexemes ([`lex`]), which tile it.
+pub(crate) fn input(source: &str, mask: bool, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source, mask), grammar)
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

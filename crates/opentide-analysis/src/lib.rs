@@ -34,6 +34,7 @@ pub use config::{
     configuration_completions, configuration_hover, configuration_path, is_configuration_path,
     place_configuration_issues,
 };
+pub use opentide_core::text_bound::{TextTooLarge, check_len as check_text_len};
 pub use opentide_core::{
     CompletionItem, Diagnostic, LanguageId, Position, Range, Severity, SignatureHelp, codes,
 };
@@ -741,6 +742,22 @@ pub fn catalog_is_workspace() -> bool {
 )]
 pub fn legend() -> Vec<String> {
     HighlightSpec::shared().expect("spec").legend.clone()
+}
+
+/// [`highlight`] of a text the engine may read: refused, with its error and no
+/// tokens, when it is at or past the text bound (`opentide_core::text_bound`,
+/// #2713), which the lexers' offsets assume. The hosts (the Python package,
+/// the browser build) call this and raise the error.
+///
+/// # Errors
+///
+/// `text` is `u32::MAX` bytes or more.
+pub fn try_highlight(
+    language: LanguageId,
+    text: &str,
+) -> Result<HighlightResult, opentide_core::text_bound::TextTooLarge> {
+    opentide_core::text_bound::check_text(text)?;
+    Ok(highlight(language, text))
 }
 
 pub fn highlight(language: LanguageId, text: &str) -> HighlightResult {

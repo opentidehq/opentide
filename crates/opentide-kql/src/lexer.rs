@@ -14,7 +14,7 @@
 use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
-use opentide_parse::{Lexeme, lex, push_lexeme};
+use opentide_parse::{Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lexeme_span, tiled};
 use opentide_spec::Work;
@@ -941,23 +941,6 @@ fn kind_of(token: Result<Token, ()>, text: &str) -> K {
     }
 }
 
-/// Lexes `source`: every byte is in one lexeme (whitespace and comments
-/// are trivia, a character no token takes is an `ERROR_TOKEN`).
-pub(crate) fn lex_kql(source: &str) -> Vec<Lexeme> {
-    lex_kql_indexing(source, &[])
-}
-
-/// [`lex_kql`], reading the brackets that open at `index_at` (sorted) as an index
-/// (`[`, a string, `]`), never as a quoted name: where the parser found a
-/// quoted name right after an expression, which the old grammar read as
-/// `step['x']`. A hyphen keyword that starts at one of `index_at` is split
-/// into names and a minus: where the parser found it starting an expression
-/// (`count(project-away)`), as the old grammar read it.
-pub(crate) fn lex_kql_indexing(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
-    let lexemes = lex::<Token>(source, |token, text| kind_of(token, text).raw());
-    fix_up(source, lexemes, index_at)
-}
-
 /// The kinds that end a primary expression: a `[` after one indexes it.
 const ENDS_A_VALUE: [K; 6] = [
     K::IDENT,
@@ -973,18 +956,6 @@ const ENDS_A_VALUE: [K; 6] = [
 /// after the `with` of `facet` (only there: `| with a-b` is an unknown
 /// operator `with` and a subtraction).
 const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
-
-/// What the lexer cannot decide on one token, decided on its neighbours (the
-/// tree-sitter lexer knew which tokens its grammar could take here):
-///
-/// - a hyphen keyword (`parse-where`) that does not start an operator is a
-///   subtraction of names (`a - b`), so it is split; after a `(` or a `,`
-///   it may start one, unless the parser said it starts an expression;
-/// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
-///   name: split into `[`, the string and `]`.
-fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
-    fix_spans(source, &lexemes, index_at).0
-}
 
 /// The range of `['Display Name']` or `["c"]` when `lexemes` starts with its
 /// three touching tokens: `[`, a quoted string with no line break in it (not
@@ -1433,6 +1404,88 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
 }
 
 } // verus!
+
+/// The driver's call and the post-pass, proved in a module of their own:
+/// `fix_spans`' proof is sensitive to what else its module declares.
+mod driver {
+    use super::{Token, fix_spans, kind_of};
+    #[cfg(verus_keep_ghost)]
+    use opentide_parse::tiled;
+    use opentide_parse::{Grammar, Input, Lexeme, lex};
+    use rowan::TextSize;
+    use vstd::prelude::*;
+    #[cfg(verus_keep_ghost)]
+    use vstd::string::StringSliceAdditionalSpecFns;
+
+    verus! {
+
+    // The logos token, opaque to the proofs: the driver only names it.
+    #[cfg(verus_keep_ghost)]
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub(super) struct ExToken(Token);
+
+    /// The kind of a token, or of logos's error, and its text. Claims nothing:
+    /// the kind does not move a lexeme's span.
+    #[verifier::external_body]
+    fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
+        kind_of(token, text).raw()
+    }
+
+    /// Lexes `source`: every byte is in one lexeme (whitespace and comments
+    /// are trivia, a character no token takes is an `ERROR_TOKEN`).
+    pub(crate) fn lex_kql(source: &str) -> (r: Vec<Lexeme>)
+        ensures
+            tiled(r@, source.spec_bytes()),
+    {
+        lex_kql_indexing(source, &[])
+    }
+
+    /// [`lex_kql`], reading the brackets that open at `index_at` (sorted) as an index
+    /// (`[`, a string, `]`), never as a quoted name: where the parser found a
+    /// quoted name right after an expression, which the old grammar read as
+    /// `step['x']`. A hyphen keyword that starts at one of `index_at` is split
+    /// into names and a minus: where the parser found it starting an expression
+    /// (`count(project-away)`), as the old grammar read it.
+    pub(crate) fn lex_kql_indexing(source: &str, index_at: &[TextSize]) -> (r: Vec<Lexeme>)
+        ensures
+            tiled(r@, source.spec_bytes()),
+    {
+        let lexemes = lex::<Token>(source, token_kind);
+        fix_up(source, lexemes, index_at)
+    }
+
+    /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
+    /// it.
+    pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar) -> Input<'s> {
+        Input::new(source, lex_kql_indexing(source, index_at), grammar)
+    }
+
+    /// What the lexer cannot decide on one token, decided on its neighbours (the
+    /// tree-sitter lexer knew which tokens its grammar could take here):
+    ///
+    /// - a hyphen keyword (`parse-where`) that does not start an operator is a
+    ///   subtraction of names (`a - b`), so it is split; after a `(` or a `,`
+    ///   it may start one, unless the parser said it starts an expression;
+    /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
+    ///   name: split into `[`, the string and `]`.
+    pub(super) fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> (r: Vec<Lexeme>)
+        requires
+            tiled(lexemes@, source.spec_bytes()),
+        ensures
+            tiled(r@, source.spec_bytes()),
+    {
+        fix_spans(source, &lexemes, index_at).0
+    }
+
+    } // verus!
+}
+
+#[cfg(test)]
+use driver::fix_up;
+pub(crate) use driver::{input, lex_kql};
+#[cfg(test)]
+use opentide_parse::lex;
 
 #[cfg(test)]
 pub(crate) mod tests {

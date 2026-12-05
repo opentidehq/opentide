@@ -42,6 +42,8 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 # `digest`: `text::sha256_hex`.
 opentide-core = { workspace = true, features = ["digest"] }
 schemars.workspace = true
+# `cargo xtask verify`: the Verus driver, a package of its own (#2716).
+xtask-verus = { path = "verus" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
