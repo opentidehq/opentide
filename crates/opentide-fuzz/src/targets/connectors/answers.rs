@@ -5,7 +5,7 @@
 //! query, check one live, probe the credentials, list rules) and the script of
 //! answers (`fake.rs`), installs the wire as the transport of every client
 //! built meanwhile, and runs the connector on a paused clock, so retries and
-//! rate limits wait for nothing. The oracles:
+//! rate limits wait for nothing. What it checks:
 //!
 //! - the connector ends: the answer is a result or a typed error (a panic is
 //!   the failure, and a run that asks more than [`fake::BUDGET`] times is
