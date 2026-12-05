@@ -30,8 +30,11 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Over 16 KiB it is skipped |
 | `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
-| `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
-| `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
+| `cli` | `cli` | One byte (the low bit puts the corpus workspace in the run's folder), 0 to 3 drawn environment variables, then `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2. No credential is set |
+| `cli` | `serve` | A count of 0 to 7 drawn `opentide/fetch` replies (after an `initialize` with `capabilities.fetch`), then the bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing. The server makes no fetch request of its own here, so the replies are unsolicited |
+| `cli` | `mcp` | `Server::{call, read}` over the corpus workspace: all 11 tools, every resource and template, drawn or as a script of `call`/`read` lines. Errors are data, no `-32603`, and a `live` or non-dry-run call without credentials ends in a typed error |
+| `cli` | `jsonc` | `setup`'s `jsonc::{parse, merge, merge_keeping_entries, edit}` on drawn VS Code and MCP configs: comments, other entries, BOM and line endings survive; merging twice is merging once |
+| `cli` | `redact` | The CLI's `Redactor` and the cassette's `Redaction` on text with planted secrets: no byte of a secret reaches the output |
 | `connectors`, `core` | none yet | |
 
 ## Oracles
@@ -108,7 +111,7 @@ removes the row and adds a unit test that names the fault. The file is empty tod
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1.
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1, but `cli` and `serve` (format 2: a header of drawn environment and workspace, or of drawn fetch replies, before what format 1 read).
 
 ## Adding a target
 

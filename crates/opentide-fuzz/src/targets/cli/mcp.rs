@@ -255,10 +255,7 @@ pub fn exercise(operations: &[Operation]) {
 /// An error is never the JSON-RPC internal one.
 fn not_internal(what: &str, answer: &Answer) {
     if let Answer::Error(error) = answer {
-        assert_ne!(
-            error["code"], -32603,
-            "{what}: an internal error: {error}"
-        );
+        assert_ne!(error["code"], -32603, "{what}: an internal error: {error}");
         assert!(error["code"].is_i64(), "{what}: no code: {error}");
         assert!(error["message"].is_string(), "{what}: no message: {error}");
     }

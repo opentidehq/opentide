@@ -128,7 +128,20 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// One client reply to an `opentide/fetch`: a good answer, a failure of
 /// each kind the server names, and the malformed.
 fn fetch_reply(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
-    const STATUSES: &[&str] = &["200", "204", "301", "401", "404", "429", "500", "0", "-1", "99999999999", "\"200\"", "null"];
+    const STATUSES: &[&str] = &[
+        "200",
+        "204",
+        "301",
+        "401",
+        "404",
+        "429",
+        "500",
+        "0",
+        "-1",
+        "99999999999",
+        "\"200\"",
+        "null",
+    ];
     const HEADERS: &[&str] = &[
         "[]",
         "[[\"content-type\",\"application/json\"]]",
@@ -147,7 +160,16 @@ fn fetch_reply(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
         "null",
         "7",
     ];
-    const KINDS: &[&str] = &["timeout", "connect", "tls", "cancelled", "dns", "proxy", "other", ""];
+    const KINDS: &[&str] = &[
+        "timeout",
+        "connect",
+        "tls",
+        "cancelled",
+        "dns",
+        "proxy",
+        "other",
+        "",
+    ];
     let id = format!("\"h{}\"", u.int_in_range(1..=9)?);
     let shape = u.int_in_range(0..=6)?;
     let status = *u.choose(STATUSES)?;
@@ -163,7 +185,9 @@ fn fetch_reply(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
             "\"error\":{{\"code\":-32000,\"message\":\"the client failed\",\"data\":{{\"kind\":\"{kind}\"}}}}"
         )),
         5 => envelope("\"result\":null,\"error\":null"),
-        _ => envelope(&format!("\"result\":{{\"status\":{status}}},\"error\":{{}}")),
+        _ => envelope(&format!(
+            "\"result\":{{\"status\":{status}}},\"error\":{{}}"
+        )),
     })
 }
 

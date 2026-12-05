@@ -34,7 +34,8 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     let text = String::from_utf8_lossy(text).into_owned();
     let template = String::from_utf8_lossy(template).into_owned();
-    let template = Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null));
+    let template =
+        Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null));
     let _read = jsonc::parse(&text);
     match op {
         0 => merged(&text, &template, false),
@@ -71,11 +72,18 @@ fn merged(text: &str, template: &Json, keeping: bool) {
         };
         for (key, was) in before {
             if named.get(key).is_none() {
-                assert_eq!(after.get(key), Some(was), "{key:?} changed: {text:?} -> {out:?}");
+                assert_eq!(
+                    after.get(key),
+                    Some(was),
+                    "{key:?} changed: {text:?} -> {out:?}"
+                );
             }
         }
         for (key, _) in named {
-            assert!(after.contains_key(key), "{key:?} was not merged in: {out:?}");
+            assert!(
+                after.contains_key(key),
+                "{key:?} was not merged in: {out:?}"
+            );
         }
     }
     // A merge that changed no value changed no byte.
@@ -96,9 +104,13 @@ fn edited(text: &str) {
     };
     let after = jsonc::parse(&out).ok();
     assert!(after.is_some(), "the edit is not a document: {out:?}");
-    if let (Ok(Value::Object(mut before)), Some(Value::Object(after))) = (jsonc::parse(text), after) {
+    if let (Ok(Value::Object(mut before)), Some(Value::Object(after))) = (jsonc::parse(text), after)
+    {
         before.entry("fuzz").or_insert(Value::from(1));
-        assert_eq!(before, after, "the edit changed more than it was asked to: {text:?} -> {out:?}");
+        assert_eq!(
+            before, after,
+            "the edit changed more than it was asked to: {text:?} -> {out:?}"
+        );
     }
 }
 
@@ -114,7 +126,7 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             return Ok(String::new());
         }
         let mark = format!("mark-{at}-{}", u.int_in_range(0..=99)?);
-        let text = if block && at % 2 == 0 {
+        let text = if block && at.is_multiple_of(2) {
             format!("/* {mark} */")
         } else {
             format!("// {mark}")
@@ -131,7 +143,8 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         0 => String::new(),
         1 => r#""opentide": null,"#.to_owned(),
         2 => r#""opentide": {"command": "/custom/opentide", "args": ["serve"]},"#.to_owned(),
-        3 => r#""opentide": {"type": "stdio", "env": {"OPENTIDE_REPO_ROOT": "/mine", "X": "1"}},"#.to_owned(),
+        3 => r#""opentide": {"type": "stdio", "env": {"OPENTIDE_REPO_ROOT": "/mine", "X": "1"}},"#
+            .to_owned(),
         _ => r#""opentide": "not an object","#.to_owned(),
     };
     let text = format!(
@@ -143,15 +156,28 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let Ok(out) = merge_of(&text, &template, keeping) else {
             // "not an object" under `opentide` is the one refusal that is fine;
             // every other drawn file is a document setup can merge.
-            assert!(mine.contains("not an object") || before.is_err(), "refused {text:?}");
+            assert!(
+                mine.contains("not an object") || before.is_err(),
+                "refused {text:?}"
+            );
             continue;
         };
         for mark in &marks {
-            assert!(out.contains(mark.as_str()), "comment {mark} lost: {text:?} -> {out:?}");
+            assert!(
+                out.contains(mark.as_str()),
+                "comment {mark} lost: {text:?} -> {out:?}"
+            );
         }
-        assert_eq!(out.starts_with('\u{feff}'), !bom.is_empty(), "byte-order mark: {out:?}");
+        assert_eq!(
+            out.starts_with('\u{feff}'),
+            !bom.is_empty(),
+            "byte-order mark: {out:?}"
+        );
         if newline == "\r\n" {
-            assert!(!out.replace("\r\n", "").contains('\n'), "a bare LF in a CRLF file: {out:?}");
+            assert!(
+                !out.replace("\r\n", "").contains('\n'),
+                "a bare LF in a CRLF file: {out:?}"
+            );
         }
         let (Ok(Value::Object(was)), Ok(Value::Object(now))) = (&before, jsonc::parse(&out)) else {
             panic!("not documents: {text:?} -> {out:?}");

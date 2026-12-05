@@ -23,17 +23,14 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         fields.next().unwrap_or_default(),
     ];
     let pieces: Vec<String> = fields.take(12).collect();
-    let (text, planted) = plant(&secrets, &pieces);
+    let text = plant(&secrets, &pieces);
     cli(&secrets, &text);
     cassette(&secrets, &text, &pieces);
-    // The planted secrets are in the text; drop none from the oracle's list
-    // that the redactor ignores by rule (see each).
-    drop(planted);
     Ok(())
 }
 
 /// The text: each piece, then a secret in the style its length picks.
-fn plant(secrets: &[String; 2], pieces: &[String]) -> (String, Vec<String>) {
+fn plant(secrets: &[String; 2], pieces: &[String]) -> String {
     let mut text = String::new();
     for (index, piece) in pieces.iter().enumerate() {
         let secret = &secrets[index % 2];
@@ -53,7 +50,7 @@ fn plant(secrets: &[String; 2], pieces: &[String]) -> (String, Vec<String>) {
     for secret in secrets {
         text.push_str(&format!("{secret}\n"));
     }
-    (text, secrets.to_vec())
+    text
 }
 
 /// What the oracle may hold the output to: a secret the mask itself holds
@@ -78,8 +75,8 @@ fn cli(secrets: &[String; 2], text: &str) {
     // One argument holds the whole text: a line split would cut a secret
     // that holds a newline in two, and no redactor can see that.
     let args = [text.to_owned(), format!("--password={text}")];
-    let argv = redactor.argv(&args).join("\n");
-    oracles::no_secret(&kept, &argv);
+    let masked = redactor.argv(&args).join("\n");
+    oracles::no_secret(&kept, &masked);
 }
 
 fn cassette(secrets: &[String; 2], text: &str, pieces: &[String]) {
@@ -93,10 +90,16 @@ fn cassette(secrets: &[String; 2], text: &str, pieces: &[String]) {
         .collect();
     let kept = checkable(&kept, CASSETTE_MASK);
     oracles::no_secret(&kept, &redaction.text(text));
-    oracles::no_secret(&kept, &redaction.url(text.lines().next().unwrap_or_default()));
+    oracles::no_secret(
+        &kept,
+        &redaction.url(text.lines().next().unwrap_or_default()),
+    );
     for piece in pieces {
         oracles::no_secret(&kept, &redaction.header(piece, text));
-        oracles::no_secret(&kept, &redaction.url(&format!("https://h/p?{piece}={text}")));
+        oracles::no_secret(
+            &kept,
+            &redaction.url(&format!("https://h/p?{piece}={text}")),
+        );
     }
     let body = redaction.body(text.as_bytes());
     oracles::no_secret(&kept, &String::from_utf8_lossy(&body));
