@@ -601,6 +601,13 @@ fn keystroke_change(keystroke: Keystroke, cycle: i64, text: &str) -> Value {
     }
 }
 
+/// The median of the repeated pulls (the upper middle for an even count);
+/// zero for none.
+fn median_pull(mut pulls: Vec<Duration>) -> Duration {
+    pulls.sort();
+    pulls.get(pulls.len() / 2).copied().unwrap_or_default()
+}
+
 fn drive_editor(
     stdin: &mut ChildStdin,
     messages: &mpsc::Receiver<Result<Option<Value>>>,
@@ -697,8 +704,7 @@ fn drive_editor(
             }
         }
     }
-    pulls.sort();
-    let repeat_pull = pulls.get(pulls.len() / 2).copied().unwrap_or_default();
+    let repeat_pull = median_pull(pulls);
 
     write_message(
         stdin,
@@ -984,7 +990,11 @@ while :; do
   case $body in
     *'"method":"exit"'*) exit 0 ;;
     *'"method":"initialize"'*) send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}' ;;
-    *'"method":"shutdown"'*) send '{"jsonrpc":"2.0","id":2000000,"result":null}' ;;
+    *'"method":"shutdown"'*)
+      # A stray answer to another request first, the real one later.
+      send '{"jsonrpc":"2.0","id":99,"result":null}'
+      sleep "${SHUTDOWN_DELAY:-0}"
+      send '{"jsonrpc":"2.0","id":2000000,"result":null}' ;;
     *'"id":'*'"method":'*|*'"method":'*'"id":'*)
       id=$(printf '%s' "$body" | sed 's/.*"id":\([0-9]*\).*/\1/')
       send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;;
@@ -995,13 +1005,16 @@ done
     /// Runs `drive_editor` against [`RECORDING_SERVER`]: what it measured and
     /// the messages the server received.
     #[cfg(target_os = "linux")]
-    fn recorded_editor(keystroke: Keystroke) -> ((Duration, Duration, Duration), Vec<Value>) {
+    fn recorded_editor(
+        keystroke: Keystroke,
+    ) -> ((Duration, Duration, Duration), Duration, Vec<Value>) {
         let temp = tempfile::tempdir().unwrap();
         let server = temp.path().join("server");
         crate::script::write_executable(&server, RECORDING_SERVER).unwrap();
         let log = temp.path().join("log");
         let mut child = std::process::Command::new(&server)
             .env("LOG", &log)
+            .env("SHUTDOWN_DELAY", "2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -1025,7 +1038,9 @@ done
             text: "name: a\n".to_owned(),
             start: Instant::now(),
         };
+        let began = Instant::now();
         let measured = drive_editor(&mut stdin, &messages, &session, keystroke).unwrap();
+        let took = began.elapsed();
         drop(stdin);
         assert!(child.wait().unwrap().success());
         let received = std::fs::read_to_string(&log)
@@ -1033,7 +1048,7 @@ done
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        (measured, received)
+        (measured, took, received)
     }
 
     #[cfg(target_os = "linux")]
@@ -1044,7 +1059,7 @@ done
     #[cfg(target_os = "linux")]
     #[test]
     fn an_editor_run_without_a_keystroke_sends_no_didchange_and_measures_waits() {
-        let ((worst, first_pull, repeat_pull), received) = recorded_editor(Keystroke::None);
+        let ((worst, first_pull, repeat_pull), _, received) = recorded_editor(Keystroke::None);
         assert!(
             worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
         );
@@ -1061,7 +1076,7 @@ done
     #[cfg(target_os = "linux")]
     #[test]
     fn an_editor_run_with_a_keystroke_sends_a_didchange_and_a_document_pull_each_cycle() {
-        let ((worst, first_pull, repeat_pull), received) = recorded_editor(Keystroke::Whole);
+        let ((worst, first_pull, repeat_pull), _, received) = recorded_editor(Keystroke::Whole);
         assert!(
             worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
         );
@@ -1069,5 +1084,42 @@ done
         assert_eq!(count(&received, "textDocument/didChange"), cycles);
         assert_eq!(count(&received, "textDocument/diagnostic"), 1 + cycles);
         assert_eq!(count(&received, "textDocument/completion"), cycles);
+    }
+
+    #[test]
+    fn the_repeat_pull_is_the_median_of_the_pulls() {
+        let ms = Duration::from_millis;
+        assert_eq!(median_pull(Vec::new()), Duration::ZERO);
+        assert_eq!(median_pull(vec![ms(7)]), ms(7));
+        // Sorted first; the upper middle of an even count.
+        assert_eq!(median_pull(vec![ms(9), ms(1), ms(5), ms(3)]), ms(5));
+        assert_eq!(median_pull(vec![ms(9), ms(1), ms(5)]), ms(5));
+        let ten: Vec<Duration> = [9, 2, 7, 4, 5, 6, 3, 8, 1, 10].map(ms).to_vec();
+        assert_eq!(median_pull(ten), ms(6));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_numbers_its_requests_and_ends_on_the_shutdown_answer() {
+        let (_, took, received) = recorded_editor(Keystroke::Whole);
+        // The run waited for the real shutdown answer (2 s after the
+        // request), not for the stray answer sent before it.
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        let ids = |method: &str| -> Vec<i64> {
+            received
+                .iter()
+                .filter(|m| m["method"] == method)
+                .filter_map(|m| m["id"].as_i64())
+                .collect()
+        };
+        let cycles = EDITOR_CYCLES;
+        let cycle_ids = |offset: i64| (0..cycles).map(|c| offset + 3 * c).collect::<Vec<_>>();
+        let mut pulls = vec![3, 4, 5];
+        pulls.extend(cycle_ids(10));
+        assert_eq!(ids("workspace/diagnostic"), pulls);
+        assert_eq!(ids("textDocument/completion"), cycle_ids(11));
+        let mut documents = vec![2];
+        documents.extend(cycle_ids(12));
+        assert_eq!(ids("textDocument/diagnostic"), documents);
     }
 }

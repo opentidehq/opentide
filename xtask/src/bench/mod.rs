@@ -2015,4 +2015,80 @@ mod tests {
             "a keystroke sent as a range edit, the pull of its document and "
         );
     }
+
+    #[test]
+    fn a_rust_run_with_every_program_given_builds_nothing() {
+        let cli = SCENARIOS
+            .iter()
+            .find(|s| s.kind == Kind::Cli && !LAUNCHER.contains(&s.id))
+            .unwrap();
+        let Mode::Run(options) = parse_args(&args(
+            "--engine rust --opentide /given/opentide --lsp /given/lsp --launcher /given/launcher",
+        ))
+        .unwrap() else {
+            panic!("not a run");
+        };
+        // No `root` is needed: nothing is built, installed or looked up.
+        let built =
+            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
+        assert_eq!(built.oracle.as_deref(), Some("/given/opentide"));
+        assert_eq!(built.lsp, Some(PathBuf::from("/given/lsp")));
+        assert_eq!(built.launcher, Some(PathBuf::from("/given/launcher")));
+        assert_eq!(built.load, None);
+    }
+
+    #[test]
+    fn a_python_run_given_its_opentide_takes_no_rust_program() {
+        let cli = SCENARIOS.iter().find(|s| s.kind == Kind::Cli).unwrap();
+        let Mode::Run(options) = parse_args(&args(
+            "--engine python --opentide /given/opentide --lsp /given/lsp --launcher /given/launcher",
+        ))
+        .unwrap() else {
+            panic!("not a run");
+        };
+        let built =
+            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
+        assert_eq!((built.lsp, built.launcher, built.load), (None, None, None));
+    }
+
+    #[test]
+    fn the_heavy_workspace_is_generated_from_the_scale_and_the_oracle_platforms() {
+        // Scale 2: the generator's own default counts are scale 1's.
+        let generated = generate_here(2, None).unwrap();
+        let expected = crate::corpus::generate::generate(&crate::corpus::generate::Options {
+            counts: crate::corpus::generate::Counts::scaled(2.0).unwrap(),
+            platforms: oracle::ORACLE_PLATFORMS,
+            ..crate::corpus::generate::Options::new(workspace::SEED)
+        });
+        assert_eq!(generated.digest, expected.digest());
+        let blocks: usize = expected
+            .family(crate::corpus::workspace::Family::Rule)
+            .map(|rule| rule.platforms.len())
+            .sum();
+        assert!(blocks > 0);
+        assert_eq!(generated.blocks, blocks);
+    }
+
+    #[test]
+    fn a_rust_run_takes_the_checkouts_console_script_when_it_is_installed() {
+        let cli = SCENARIOS
+            .iter()
+            .find(|s| s.kind == Kind::Cli && !LAUNCHER.contains(&s.id))
+            .unwrap();
+        let Mode::Run(options) =
+            parse_args(&args("--engine rust --opentide /given/opentide")).unwrap()
+        else {
+            panic!("not a run");
+        };
+        let root = tempfile::tempdir().unwrap();
+        let none = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        assert_eq!(none.launcher, None);
+        let script = root.path().join(".venv").join("bin").join("opentide");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let found = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        assert_eq!(found.launcher, Some(script));
+    }
 }
