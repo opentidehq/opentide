@@ -242,15 +242,6 @@ pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
 }
 
-/// How many bytes the lexer read on this thread looking for a quote's closing
-/// delimiter, for `tests/long_runs.rs`: the work of an unterminated string,
-/// counted, never timed. Not part of the API.
-#[doc(hidden)]
-#[must_use]
-pub fn quoted_bytes_scanned() -> usize {
-    lexer::quoted_bytes_scanned()
-}
-
 /// The lexemes of `source`, each its kind and byte range: what `tests/lexer_corpus.rs`
 /// reads. Not part of the API.
 #[doc(hidden)]
