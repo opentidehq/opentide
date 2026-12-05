@@ -56,12 +56,20 @@ pub struct Request {
 
 /// The headers that carry a credential (#1142): marked sensitive when set,
 /// so no `Debug` and no HTTP/2 header table shows or keeps their value.
-const CREDENTIAL_HEADERS: [&str; 5] = [
+///
+/// A backstop: a connector marks its own credential header with
+/// [`RequestBuilder::secret_header`], whatever the platform calls it, and
+/// [`Credentials::of`](crate::answer::Credentials::of) masks every header
+/// marked so. This list catches a `header` call that names a credential
+/// header and forgets to say so (#2793: Datadog's `DD-API-KEY`).
+const CREDENTIAL_HEADERS: [&str; 7] = [
     "authorization",
     "proxy-authorization",
     "cookie",
     "x-auth-token",
     "x-api-key",
+    "dd-api-key",
+    "dd-application-key",
 ];
 
 /// Whether *name* carries a credential ([`CREDENTIAL_HEADERS`]).
@@ -273,6 +281,30 @@ impl RequestBuilder {
             if is_credential_header(&name) {
                 value.set_sensitive(true);
             }
+            request.headers.append(name, value);
+            Ok(())
+        })
+    }
+
+    /// Adds a header whose value is a credential, whatever its name: the
+    /// value is marked sensitive, so its `Debug` is hidden and
+    /// [`Credentials::of`](crate::answer::Credentials::of) masks it in every
+    /// quote of an answer. A connector sends each credential it holds through
+    /// here, never through [`header`](Self::header) (#2793).
+    #[must_use]
+    pub fn secret_header<K, V>(self, name: K, value: V) -> Self
+    where
+        HeaderName: TryFrom<K>,
+        <HeaderName as TryFrom<K>>::Error: Into<http::Error>,
+        HeaderValue: TryFrom<V>,
+        <HeaderValue as TryFrom<V>>::Error: Into<http::Error>,
+    {
+        self.with(|request| {
+            let name = HeaderName::try_from(name)
+                .map_err(|error| format!("builder error: {}", error.into()))?;
+            let mut value = HeaderValue::try_from(value)
+                .map_err(|error| format!("builder error: {}", error.into()))?;
+            value.set_sensitive(true);
             request.headers.append(name, value);
             Ok(())
         })

@@ -95,6 +95,9 @@ toml.workspace = true
 opentide-spec.workspace = true
 
 [dev-dependencies]
+# The pages' escapers, held against a Markdown parser (#2800-#2802).
+proptest.workspace = true
+pulldown-cmark.workspace = true
 # The KQL lexer, which reads back what `kql::kql_string` writes (#2658).
 opentide-kql.workspace = true
 # Repositories the git baseline's tests build (the version xtask locks).

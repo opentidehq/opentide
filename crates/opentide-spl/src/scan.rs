@@ -42,13 +42,13 @@ pub(crate) fn command_word(
     end: usize,
 ) -> (String, Option<(usize, usize)>) {
     let bytes = source.as_bytes();
-    let mut i = start;
-    while i < end && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
+    // After whitespace and comments: a comment is trivia, so one before the command does not
+    // hide it (#2803).
+    let i = skip_ws_and_comments(source, start, end);
     if i >= end {
         return (String::new(), None);
     }
+    let mut i = i;
     let c = bytes[i];
     if !(c.is_ascii_alphabetic() || c == b'_') {
         return (String::new(), None);
@@ -526,13 +526,6 @@ pub(crate) fn end_of_brackets(source: &str, start: usize, end: usize) -> usize {
         i += 1;
     }
     end
-}
-
-pub(crate) fn skip_ws(bytes: &[u8], mut i: usize, end: usize) -> usize {
-    while i < end && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    i
 }
 
 /// The stage that reads the index: the first stage when the pipeline does

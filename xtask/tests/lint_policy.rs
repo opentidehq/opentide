@@ -13,11 +13,18 @@ use toml::{Table, Value};
 
 /// The members that may contain `unsafe`, and why. Keep it minimal: FFI and
 /// the symbols a binding must export, nothing else.
-const UNSAFE_CRATES: &[(&str, &str)] = &[(
-    "bindings/node",
-    "napi-derive's registration: each #[napi] item expands to a `ctor` static \
+const UNSAFE_CRATES: &[(&str, &str)] = &[
+    (
+        "bindings/node",
+        "napi-derive's registration: each #[napi] item expands to a `ctor` static \
          constructor carrying #[allow(unsafe_code)], which forbid refuses; no unsafe of its own",
-)];
+    ),
+    (
+        "crates/opentide-fuzz-engine",
+        "the SanitizerCoverage hooks (ADR 0020): `#[unsafe(no_mangle)]` symbols that LLVM's \
+         instrumentation calls, and the raw counter and comparison tables they are handed",
+    ),
+];
 
 type TestResult = Result<(), Box<dyn Error>>;
 

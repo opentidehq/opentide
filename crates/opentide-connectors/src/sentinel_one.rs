@@ -191,7 +191,7 @@ impl SentinelOne {
         let mut builder = cx
             .http
             .request(method, url)
-            .header(
+            .secret_header(
                 "Authorization",
                 format!("ApiToken {}", setup.token.expose()),
             )
@@ -637,18 +637,45 @@ fn http_error(answer: &Answer) -> SentinelOneError {
 }
 
 /// `powerquery_with_limit`: `| limit limit+1` on a line of its own, unless
-/// the query has a `limit` stage outside its strings and comments.
+/// the query has a `limit` stage of its own: outside its strings and comments
+/// and outside any parentheses, so a `limit` in a `join` or `union` subquery
+/// is not it (#2813). The engine has no PowerQuery parser to ask (the
+/// platform's offline engine is none: `--live` is required), so the text,
+/// with strings and comments blanked, is read with its nesting counted.
 pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
     static STAGE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
+    let code = kql_code(text);
+    let outer = outside_parentheses(&code);
     let has_stage = STAGE
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*limit\s+\d+").ok())
         .as_ref()
-        .is_some_and(|stage| stage.is_match(&kql_code(text)));
+        .is_some_and(|stage| stage.is_match(&outer));
     if has_stage {
         return text.to_owned();
     }
     format!("{text}\n| limit {}", limit.saturating_add(1))
+}
+
+/// *code* with everything inside parentheses blanked to spaces (line breaks
+/// kept), for a search that must see the outer pipeline only.
+fn outside_parentheses(code: &str) -> String {
+    let mut depth = 0_usize;
+    code.chars()
+        .map(|c| match c {
+            '(' => {
+                depth += 1;
+                ' '
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                ' '
+            }
+            '\n' | '\r' => c,
+            _ if depth > 0 => ' ',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Whether a PowerQuery is done; a failed one is a refusal.
@@ -1134,6 +1161,11 @@ mod tests {
     #[test]
     fn the_limit_stage_is_read_past_strings_and_comments() {
         assert_eq!(powerquery_with_limit(" a | LIMIT 5 ", 100), "a | LIMIT 5");
+        // A `limit` inside a subquery limits the subquery, not the answer.
+        assert_eq!(
+            powerquery_with_limit("a | union (b | limit 5)", 9),
+            "a | union (b | limit 5)\n| limit 10"
+        );
         assert_eq!(
             powerquery_with_limit("a = '| limit 5' // | limit 3", 100),
             "a = '| limit 5' // | limit 3\n| limit 101"
