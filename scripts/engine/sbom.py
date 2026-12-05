@@ -238,6 +238,7 @@ def _cargo_sboms(
     out.mkdir(parents=True)
     members = [
         ROOT / "xtask",
+        ROOT / "xtask" / "verus",
         *sorted(ROOT.glob("crates/*")),
         *sorted(ROOT.glob("bindings/*")),
     ]

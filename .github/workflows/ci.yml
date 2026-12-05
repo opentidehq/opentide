@@ -315,7 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/engine/release.py vendor
-          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
           bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-wasm bindings/node bindings/python
@@ -1773,21 +1773,33 @@ jobs:
   # pins, installed as Verus documents it (the release's prebuilt zip,
   # checked against the pinned SHA-256: scripts/verus-install.sh) and kept by
   # actions/cache under the pin. It runs when a verified crate (or a
-  # workspace crate one depends on), the pin or the command changes. A pull
-  # request proves only the verified crates its change reaches
-  # (`verify_packages`, scripts/ci/changes.py), in the one `cargo verus` run
-  # `cargo xtask verify` makes; a change to the pin or the command, and a
-  # push, prove every one. The pin check runs every time.
+  # workspace crate one depends on), the pin, the command or the budgets
+  # change. A pull request proves only the verified crates its change reaches
+  # (`verify_packages`, scripts/ci/changes.py), in one `cargo verus focus`
+  # run that compiles the rest without proving it; a change to the pin, the
+  # command or the budgets, and a push, prove every one. The pin check runs
+  # every time, and each crate's proving time is held to its budget
+  # (tests/bench/verus.toml, #2718).
+  #
+  # The job builds only the driver, xtask-verus (#2716), never xtask and the
+  # workspace it links. Its target directory, the third-party crates Verus's
+  # Rust compiled included (#2717), is kept by actions/cache under the pin
+  # and Cargo.lock, saved from a push to a base branch with the workspace's
+  # own crates removed: they are compiled, and their proofs run, every time.
   verify:
     name: Proofs (Verus)
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    # Every verified crate, from a cold target, proves in about 6.5 minutes
-    # on 4 cores (11.5 minutes in CI, with the install).
+    # Every verified crate, the third-party crates restored, proves in about
+    # five minutes on 4 cores.
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      # Proofs read no debug information: without it the build, and the
+      # cache of its third-party crates, is smaller.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1816,8 +1828,17 @@ jobs:
         with:
           path: ${{ runner.temp }}/verus
           key: ${{ steps.pin.outputs.key }}
-      # xtask builds with the workspace's toolchain; it runs `cargo verus`
-      # with Verus's.
+      # The third-party crates under Verus's Rust and the driver's own
+      # dependencies: the copy of this Cargo.lock, else the newest of this pin.
+      - name: Restore the proof build
+        id: target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ steps.pin.outputs.key }}-target-
+      # The driver builds with the workspace's toolchain; it runs `cargo
+      # verus` with Verus's.
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
       - name: cargo xtask verify
@@ -1827,7 +1848,18 @@ jobs:
         # for every crate.
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
-          cargo xtask verify "${pkg_args[@]}"
+          cargo run --locked --quiet --package xtask-verus -- --budget tests/bench/verus.toml "${pkg_args[@]}"
+      # Only what a later run can reuse: never a workspace crate's artefact
+      # (their proofs run every time), nor the timing report.
+      - name: Keep the proof build's third-party crates
+        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
+        run: scripts/ci/prune-proof-target.sh target
+      - name: Save the proof build
+        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second

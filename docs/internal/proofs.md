@@ -17,14 +17,20 @@ proved and what each proof takes on trust.
 |------|-------|
 | The Verus release, its SHA-256, the Rust release it runs on, the `vstd` it published, the crates it proves | [`xtask/verus.toml`](../../xtask/verus.toml), the one place that names them |
 | Install it (the release's prebuilt zip, as Verus's `INSTALL.md` describes) | `export PATH="$(scripts/verus-install.sh):$PATH"` ([`scripts/verus-install.sh`](../../scripts/verus-install.sh)) |
-| Prove every listed crate | `cargo xtask verify` (`-p <crate>` for one; `--check` checks the pin alone) |
-| CI | the `verify` job of `ci.yml`, under `PR gate`, when a verified crate, a workspace crate below one, the pin or the command changes, and on every push; a pull request proves only the verified crates its change reaches, the pin or the command every one ([`.github/AGENTS.md`](../../.github/AGENTS.md)) |
+| Prove every listed crate | `cargo xtask verify` (`-p <crate>` for one; `--check` checks the pin alone; `--budget tests/bench/verus.toml` holds each crate's proving time to its budget, `--record` records it) |
+| CI | the `verify` job of `ci.yml`, under `PR gate`, when a verified crate, a workspace crate below one, the pin, the command or the budgets change, and on every push; a pull request proves only the verified crates its change reaches, the pin, the command or the budgets every one ([`.github/AGENTS.md`](../../.github/AGENTS.md)) |
 
 `cargo xtask verify` first checks that the pin and the workspace agree: the root `Cargo.toml`
 pins the `vstd` of that release exactly, `Cargo.lock` holds it and its `verus_builtin*`, and the
 crates the pin lists are exactly the ones with `[package.metadata.verus] verify = true`. Then it
-runs `cargo verus verify` on each, in the target directory's `verus/`: Verus compiles with its own
-Rust release, whose artefacts a normal build cannot use.
+runs `cargo verus focus` once over the crates, in the target directory's `verus/`: Verus compiles
+with its own Rust release, whose artefacts a normal build cannot use. `focus` proves the crates
+named and compiles their dependencies without proving them: a verified dependency's proofs run
+whenever it, or a crate below it, changes (`scripts/ci/changes.py` selects it), and on every push;
+`vstd`'s are the pinned release's (the trusted base below), never proved again here. Cargo's timing
+report gives each crate's proving time, printed slowest first; CI holds each to its budget in
+[`tests/bench/verus.toml`](../../tests/bench/verus.toml) (#2718). The driver is the package
+`xtask-verus` (`xtask/verus/`), which CI builds alone (#2716).
 
 A normal build (`cargo build`, the wheel, the WebAssembly targets) erases every `spec` and `proof`
 function, contract and ghost statement: what ships is the plain Rust. It still compiles `vstd` and
@@ -151,7 +157,7 @@ that a proof relies on is a review finding.
 |---------|-----|-------|
 | Verus (`rust_verify`, `verus_builtin_macros`) and the Rust compiler it drives | the verifier itself: it translates the code to the solver's logic, and erases ghost code from the build | the release in `xtask/verus.toml` |
 | Z3 4.16.0 | the solver that discharges each obligation | bundled in the release zip |
-| `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof | the pinned `vstd` |
+| `vstd`'s specifications of the standard library, and its proved lemmas | what `u64` shifts, `[T; N]` indexing and `Seq` mean in a proof; `cargo xtask verify` compiles `vstd` without proving its lemmas again (`cargo verus focus`): the pinned release proves them | the pinned `vstd` |
 | `memchr::memmem::find` returns the leftmost occurrence of the needle (`Some(0)` for an empty one), or `None` when there is none | the glob matchers' substring search, and each secret's search in `mask`'s `reach_table`: a verified search of our own would be quadratic on a long text, and the issue holds the matchers to linear time, which memchr documents (`O(needle + haystack)`); the match is proved given this, and the work bound counts each search as the bytes it is given and one, which is that bound | `#[verifier::external_body]` on `find` in `crates/opentide-core/src/datasets.rs` |
 | `String::from_utf8` returns the string the bytes encode when they are UTF-8 (`decode_utf8`), and an error otherwise | the ES\|QL string kernels work on bytes and give back a `String`; vstd specifies no conversion from bytes but the `unsafe` `from_utf8_unchecked`, which the workspace forbids. The kernels prove their bytes UTF-8, so the conversion never fails | `#[verifier::external_body]` on `utf8` in `crates/opentide-esql/src/check/mod.rs` |
 | `char::from_u32(v)` is the character whose value is `v` for a Unicode scalar value `v` (below `D800`, or `E000` to `10FFFF`) | EQL's `\u{h}` decoding: vstd has no specification of `char::from_u32`. The adapter is called only after the verified range check, and claims only `c as u32 == v` | `#[verifier::external_body]` on `char_of` in `crates/opentide-eql/src/builder.rs` |
