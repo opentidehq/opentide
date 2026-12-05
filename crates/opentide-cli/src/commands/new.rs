@@ -315,7 +315,7 @@ fn object_files(root: &Path) -> Vec<PathBuf> {
 
 /// A file's `metadata` mapping, if it parses and has one.
 fn metadata_of(path: &Path) -> Option<NodeRef> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = opentide_workspace::read_bounded(path).ok()?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let document = load_bytes(bytes).ok()?;
     let metadata = document.root_node()?.get("metadata")?;
@@ -470,7 +470,7 @@ fn catalogue_spellings(folder: &Path) -> HashMap<String, String> {
 fn signal_spellings(folder: &Path) -> HashMap<String, String> {
     let mut found = HashMap::new();
     for path in object_files(folder) {
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(bytes) = opentide_workspace::read_bounded(&path) else {
             continue;
         };
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);

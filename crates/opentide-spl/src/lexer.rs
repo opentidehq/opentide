@@ -191,6 +191,8 @@ pub open spec fn string_ref(b: Seq<u8>, quote: u8, in_search: bool, at: int) -> 
 /// Whether a word continues after the string that ends at `end` of `s`: no
 /// stop byte and no white space starts there (`word_stops`).
 fn word_continues(s: &str, end: usize) -> (r: bool)
+    requires
+        is_char_boundary(s.spec_bytes(), end as int),
     ensures
         r == continues(s.spec_bytes(), end as int),
 {
@@ -4100,25 +4102,32 @@ mod tests {
     /// expression.
     #[test]
     fn the_proved_string_scan_is_the_reference_with_and_without_its_memo() {
-        let alphabet = ['"', '\'', '\\', 'a', '\n'];
-        for len in 1..=8_u32 {
-            for n in 0..alphabet.len().pow(len) {
-                let source: String = (0..len)
-                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
-                    .collect();
-                for in_search in [false, true] {
-                    let mut kept = QuoteMemo::new();
-                    for (at, _) in source.match_indices(['"', '\'']) {
-                        let reference = string_reference(
-                            source.split_at(at).1,
-                            in_search,
-                            &mut [(0, 0); 2],
-                            at,
-                        );
-                        let alone = string_len(&source, at, in_search, &mut QuoteMemo::new());
-                        let with_memo = string_len(&source, at, in_search, &mut kept);
-                        assert_eq!(alone, reference, "{source:?} at {at}");
-                        assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
+        // The second alphabet adds what can follow a closed string: a space, a stop byte,
+        // white space of three bytes and a letter of two.
+        let alphabets: [(&[char], u32); 2] = [
+            (&['"', '\'', '\\', 'a', '\n'], 8),
+            (&['"', '\'', '\\', 'a', '\n', ' ', '(', '\u{3000}', 'é'], 6),
+        ];
+        for (alphabet, longest) in alphabets {
+            for len in 1..=longest {
+                for n in 0..alphabet.len().pow(len) {
+                    let source: String = (0..len)
+                        .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                        .collect();
+                    for in_search in [false, true] {
+                        let mut kept = QuoteMemo::new();
+                        for (at, _) in source.match_indices(['"', '\'']) {
+                            let reference = string_reference(
+                                source.split_at(at).1,
+                                in_search,
+                                &mut [(0, 0); 2],
+                                at,
+                            );
+                            let alone = string_len(&source, at, in_search, &mut QuoteMemo::new());
+                            let with_memo = string_len(&source, at, in_search, &mut kept);
+                            assert_eq!(alone, reference, "{source:?} at {at}");
+                            assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
+                        }
                     }
                 }
             }
