@@ -173,6 +173,9 @@ pub fn lint_check(generated: &Generated, reach: &mut Reach) {
             codes::FILENAME => "filename-mismatch",
             codes::METADATA => "metadata",
             codes::RECOMMENDED => "recommended",
+            codes::PARSE => "parse-error",
+            "placeholder" => "placeholder",
+            "nested_object_file" => "nested",
             _ => "other-finding",
         });
     }
@@ -1186,8 +1189,13 @@ pub fn index_check(draw: &mut Draw<'_, '_>, generated: &Generated, reach: &mut R
             "index_validate",
             kept == loaded,
             "index_validate: after {changes:?} validate's findings differ from a full load's:\n   only kept: {:?}\n   only fresh: {:?}",
-            kept.iter().filter(|key| !loaded.contains(key)).collect::<Vec<_>>(),
-            loaded.iter().filter(|key| !kept.contains(key)).collect::<Vec<_>>()
+            kept.iter()
+                .filter(|key| !loaded.contains(key))
+                .collect::<Vec<_>>(),
+            loaded
+                .iter()
+                .filter(|key| !kept.contains(key))
+                .collect::<Vec<_>>()
         );
     }
     overlay_check(draw, &fs, &workspace, reach);
@@ -1369,6 +1377,9 @@ mod tests {
                 "filename-mismatch",
                 "metadata",
                 "recommended",
+                "parse-error",
+                "placeholder",
+                "nested",
                 "editor-compared",
                 "per-file",
                 "blocks",

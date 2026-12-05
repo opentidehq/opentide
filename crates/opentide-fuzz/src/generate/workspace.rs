@@ -281,9 +281,28 @@ pub fn linked(draw: &mut Draw<'_, '_>, kind: ObjectKind, names: &Names) -> Json 
     value
 }
 
-/// A file's line ends and byte-order mark: `\r\n` one time in twelve, a mark
-/// one in sixteen.
+/// A file's placeholder marker (one in ten), line ends (`\r\n`, one in twelve)
+/// and byte-order mark (one in sixteen).
 fn decorate(draw: &mut Draw<'_, '_>, mut text: String) -> Vec<u8> {
+    // A value `opentide new` marked, for lint's placeholders check.
+    if draw.chance(1, 10) {
+        let lines = text.lines().count().max(1);
+        let at = draw.below(lines);
+        text = text
+            .split_inclusive('\n')
+            .enumerate()
+            .map(|(index, line)| {
+                if index == at && !line.trim().is_empty() {
+                    let (body, end) = line
+                        .strip_suffix('\n')
+                        .map_or((line, ""), |body| (body, "\n"));
+                    format!("{body} # opentide:placeholder{end}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+    }
     if draw.chance(1, 12) {
         text = text.replace('\n', "\r\n");
     }
@@ -373,6 +392,98 @@ fn place(draw: &mut Draw<'_, '_>, family: &str, stem: &str, taken: &[Entry]) -> 
     path
 }
 
+/// A `lint.toml`'s tree: each check enabled or not with a severity and a
+/// severity for single codes (or `off`), the `[filenames]` convention (a style,
+/// a pattern, a style of its own for a kind of object) and the metadata the
+/// objects must hold. One in eight is [`config::lint`]'s (which draws a style
+/// `lint` refuses), one in sixteen has a value nothing accepts.
+pub fn lint_settings(draw: &mut Draw<'_, '_>) -> Json {
+    if draw.chance(1, 8) {
+        return config::lint(draw);
+    }
+    let levels = ["error", "warning", "info"];
+    let mut settings = Json::object::<String>([]);
+    let Json::Object(tables) = &mut settings else {
+        return settings;
+    };
+    for (check, codes) in [
+        (
+            "filenames",
+            &[
+                "filename_mismatch",
+                "yaml_parse",
+                "name_missing",
+                "filename_pattern",
+            ][..],
+        ),
+        (
+            "metadata",
+            &["metadata_recommended", "reviewed_before_modified"][..],
+        ),
+        ("recommended", &["recommended_field_missing"][..]),
+        ("placeholders", &["placeholder"][..]),
+        ("queries", &[][..]),
+    ] {
+        if !draw.chance(2, 3) {
+            continue;
+        }
+        let mut table = Json::object::<String>([]);
+        if let Json::Object(map) = &mut table {
+            if draw.flip() {
+                map.insert("enabled".to_owned(), Json::Bool(draw.chance(3, 4)));
+            }
+            if draw.chance(1, 3) {
+                map.insert("severity".to_owned(), Json::str(draw.pick(&levels)));
+            }
+            if !codes.is_empty() && draw.chance(1, 3) {
+                let code = draw.pick(codes);
+                let level = draw.pick(&["error", "warning", "info", "off"]);
+                map.insert("codes".to_owned(), Json::object([(code, Json::str(level))]));
+            }
+            if check == "filenames" {
+                if draw.flip() {
+                    map.insert(
+                        "style".to_owned(),
+                        Json::str(draw.pick(&["slug", "name", "none"])),
+                    );
+                }
+                if draw.chance(1, 4) {
+                    let pattern = draw.pick(&["[a-z0-9-]+", "[a-z]+(-[a-z0-9]+)*", ".*"]);
+                    map.insert("pattern".to_owned(), Json::str(pattern));
+                }
+                if draw.chance(1, 4) {
+                    let kind = draw.pick(&["rules", "threats", "objectives"]);
+                    let style = draw.pick(&["slug", "name", "none"]);
+                    map.insert(kind.to_owned(), Json::object([("style", Json::str(style))]));
+                }
+            }
+            if check == "metadata" && draw.flip() {
+                let keys = [
+                    "author",
+                    "organisation",
+                    "tlp",
+                    "contributors",
+                    "reviewed",
+                    "version",
+                ];
+                let required = (0..=draw.below(3))
+                    .map(|_| Json::str(draw.pick(&keys)))
+                    .collect();
+                map.insert("required".to_owned(), Json::Array(required));
+            }
+        }
+        tables.insert(check.to_owned(), table);
+    }
+    // A value no check accepts.
+    if draw.chance(1, 16) {
+        tables.insert(
+            "filenames".to_owned(),
+            Json::object([("style", Json::str("bogus")), ("pattern", Json::str("("))]),
+        );
+    }
+    settings
+}
+
 /// A workspace: up to four rules, three threats and three objectives with
 /// their references drawn over each other, the files that are not objects,
 /// a configuration folder, a `lint.toml` and a `paths.toml`.
@@ -454,7 +565,9 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
     } else {
         config::configuration(draw)
     };
-    let lint = draw.chance(3, 4).then(|| render::toml(&config::lint(draw)));
+    let lint = draw
+        .chance(3, 4)
+        .then(|| render::toml(&lint_settings(draw)));
     let paths = draw.chance(1, 8).then(|| {
         match draw.below(3) {
             0 => "[paths.objects]\nrule = \"detections/\"\n",
