@@ -96,6 +96,17 @@ enum Cmd {
     /// Generate src/opentide/_native/models.pyi and sdk.pyi from the
     /// extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
     Stubs(xtask::stubs::StubsArgs),
+    /// Build and run the coverage-guided fuzzing engine: `fuzz build`, `fuzz run
+    /// TARGET`, `fuzz list` and `fuzz smoke` (ADR 0020, #2761)
+    ///
+    /// The engine is `crates/opentide-fuzz-engine`: LibAFL's core with the
+    /// SanitizerCoverage hooks written in Rust, on the pinned stable toolchain, with no
+    /// C compiler. `build` runs this binary as RUSTC_WORKSPACE_WRAPPER so that only
+    /// the crates under test are instrumented. Linux only.
+    Fuzz {
+        #[command(subcommand)]
+        command: xtask::fuzz::Cmd,
+    },
     /// Prove the verified crates with Verus: the pin, the crates and the
     /// Verus it runs are in xtask/verus.toml (#2588)
     ///
@@ -177,6 +188,16 @@ enum CoverageCmd {
 fn main() -> ExitCode {
     // The benchmarks call this binary for their child processes; those modes are
     // not part of the command line.
+    // `cargo xtask fuzz build` makes this binary cargo's RUSTC_WORKSPACE_WRAPPER: cargo
+    // passes the compiler first, so the variable is read before any parsing.
+    if std::env::var_os(xtask::fuzz::wrapper::WRAPPER_VAR).is_some() {
+        let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        // Only a compiler call (`rustc` first): a variable left exported in a shell leaves
+        // the other commands alone.
+        if xtask::fuzz::wrapper::is_compiler_call(&arguments) {
+            return xtask::fuzz::wrapper::main(&arguments);
+        }
+    }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let [verb, rest @ ..] = raw.as_slice()
         && verb == "bench"
@@ -200,6 +221,7 @@ fn main() -> ExitCode {
         Cmd::Vocab { command } => xtask::vocab::main(&command),
         Cmd::SpecFields(args) => xtask::spec_fields::main(&args),
         Cmd::Stubs(args) => xtask::stubs::main(&args),
+        Cmd::Fuzz { command } => status("fuzz", xtask::fuzz::run(&command)),
         Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
     }
 }
