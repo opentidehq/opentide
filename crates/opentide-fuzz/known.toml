@@ -3,3 +3,9 @@
 target = "catalogs"
 input = "known/catalogs/declare-empty-logsources-array"   # declare_dataset on `logsources = []`
 issue = 2795
+
+[[class]]
+target = "catalogs"
+code = "declare_dataset_toml"
+issue = 2795
+reason = "declare_dataset on a visibility.toml with a static `logsources = []` writes a file that is not TOML; the rest of the target's checks go on"

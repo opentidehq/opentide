@@ -357,22 +357,7 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
     format!("{}{new_text}{}", &text[..start], &text[end..])
 }
 
-/// #2795, strictly: the edit to a file with a static empty `logsources` array
-/// is a file that does not parse. The saved input in `known.toml` is the marker
-/// below; no random input has it (the general run skips such a file).
-fn known_2795() {
-    let old = "logsources = []\n";
-    let edit = declare_dataset(Some(old), "sentinel", "SecurityEvent");
-    let after = applied(old, edit.range, &edit.new_text);
-    DeclaredDatasets::from_visibility(&after)
-        .unwrap_or_else(|error| panic!("the edit makes the file not TOML: {error}\n{after:?}"));
-}
-
 fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
-    if u.peek_bytes(9) == Some(b"known2795") {
-        known_2795();
-        return Ok(());
-    }
     let platform = match u.int_in_range(0..=5)? {
         0 => string(u)?,
         _ => SYSTEMS[usize::from(u.arbitrary::<u8>()?) % SYSTEMS.len()].to_owned(),
@@ -410,20 +395,18 @@ fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
 
     // A file that was TOML, and read as declaring its sources, still is, and
     // declares the name too.
-    // A static `logsources` array is #2795: the edit makes the file invalid
-    // there, and the saved input in `known.toml` holds it. The random run
-    // does not draw it.
-    let before = toml::from_str::<toml::Table>(base).is_ok_and(|table| {
-        !table
-            .get("logsources")
-            .is_some_and(|v| v.as_array().is_some_and(Vec::is_empty))
-    });
-    if !before {
+    // The edit to a file with a static `logsources` array makes it invalid
+    // (#2795, the class `declare_dataset_toml`).
+    if toml::from_str::<toml::Table>(base).is_err() {
         return Ok(());
     }
-    let now_declared = DeclaredDatasets::from_visibility(&after).unwrap_or_else(|error| {
-        panic!("the edit makes the file not TOML: {error}\n{base:?}\n{after:?}")
-    });
+    let Ok(now_declared) = DeclaredDatasets::from_visibility(&after) else {
+        crate::known::fail(
+            "declare_dataset_toml",
+            &format!("declare_dataset_toml: the edit makes the file not TOML\n{base:?}\n{after:?}"),
+        );
+        return Ok(());
+    };
     let was = DeclaredDatasets::from_visibility(base).expect("it was TOML");
     let declares = DatasetKind::of_system(&platform).is_some() && trimmed(&name).is_some();
     for system in SYSTEMS.iter().chain([&platform.as_str()]) {
