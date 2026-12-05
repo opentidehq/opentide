@@ -176,11 +176,15 @@ pub struct Redactor {
 }
 
 impl std::fmt::Debug for Redactor {
-    /// Counts only: `secrets` are what must never be printed.
+    /// Counts only: `secrets` are what must never be printed, and the
+    /// identifiers are the tenant names it hides.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Redactor")
             .field("secrets", &format_args!("{} masked", self.secrets.len()))
-            .field("identifiers", &self.identifiers)
+            .field(
+                "identifiers",
+                &format_args!("{} masked", self.identifiers.len()),
+            )
             .finish()
     }
 }
