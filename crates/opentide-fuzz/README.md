@@ -30,8 +30,8 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Over 16 KiB it is skipped |
 | `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
-| `cli` | `cli` | One byte (the low bit puts the corpus workspace in the run's folder), 0 to 3 drawn environment variables, then `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2. No credential is set |
-| `cli` | `serve` | A count of 0 to 7 drawn `opentide/fetch` replies (after an `initialize` with `capabilities.fetch`), then the bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing. The server makes no fetch request of its own here, so the replies are unsolicited |
+| `cli` | `cli` | One byte (the low bit puts the corpus workspace in the run's folder), 0 to 3 drawn environment variables, then `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2, and for an argv with `--json` (before any `--`) stdout is exactly one JSON value. No credential is set |
+| `cli` | `serve` | A count of 0 to 7. 0: the bytes are a client's stdin to `opentide serve`, served to the end with runs that run nothing. Otherwise a client that answers `opentide/fetch` against a runner that makes tenant requests (`targets/cli/fetch.rs`): drawn runs, and for each request a drawn good, error, malformed, doubled, early or held-back reply, a cancel, or the client leaving; a request nothing answers ends with the client giving up after 300 ms (the server's own 5 s + 2x120 s timeouts are not replayable) |
 | `cli` | `mcp` | `Server::{call, read}` over the corpus workspace: all 11 tools, every resource and template, drawn or as a script of `call`/`read` lines. Errors are data, no `-32603`, and a `live` or non-dry-run call without credentials ends in a typed error |
 | `cli` | `jsonc` | `setup`'s `jsonc::{parse, merge, merge_keeping_entries, edit}` on drawn VS Code and MCP configs: comments, other entries, BOM and line endings survive; merging twice is merging once |
 | `cli` | `redact` | The CLI's `Redactor` and the cassette's `Redaction` on text with planted secrets: no byte of a secret reaches the output |
@@ -45,7 +45,7 @@ answer.
 
 | Oracle | Statement | Used by |
 |--------|-----------|---------|
-| `lossless(text, tree)` | the tree prints back the input | every language target but SPL (#2791: its parser is private): the tree's text, or for YARA its CST tokens' spans |
+| `lossless(text, tree)` | the tree prints back the input | every language target but SPL (#2791: its parser is private): the tree's text; for YARA only a tiling check, its CST token spans laid end to end |
 | `tokens_tile(text, spans, cover)` | sorted, in bounds, on characters, no overlap; no gap with `Cover::Whole` | every language target (highlight tokens, `Sparse`; KQL's and YARA-L's lexemes, `Whole`); a token's range is also held to its span's place |
 | `ranges_valid(text, ranges)`, `spans_valid` | both ends in the text, start <= end, on characters in UTF-8 and UTF-16 | every language target: diagnostics and tokens |
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
@@ -118,7 +118,7 @@ issue = 1234
 reason = "the tree drops a byte after a lone surrogate escape"
 ```
 
-- An oracle fails through `known::fail(code, message)`, which returns instead of panicking when the
+- A tolerated failure prints a line to stderr (a class row hides every failure of its code in that target's random runs, not only the known input's). An oracle fails through `known::fail(code, message)`, which returns instead of panicking when the
   running target has a row for the code. A target or an oracle can ask `known::tolerated(target, code)`.
 - The running target and its strictness are a thread-local `known::Scope`, not a global: `random` opens a
   tolerant one, and the replay opens a tolerant one for seeds and corpora and a **strict** one for each
@@ -134,7 +134,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1, but `cli` and `serve` (format 2: a header of drawn environment and workspace, or of drawn fetch replies, before what format 1 read).
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1, but `cli` and `serve` (format 2: a header of drawn environment and workspace, or of a drawn fetching session, before what format 1 read).
 
 ## Adding a target
 

@@ -78,6 +78,47 @@ profile. The language server's test client therefore ends its server with `exit`
 (`crates/opentide-lsp/tests/common/mod.rs`); before that change the stdio tests' coverage was lost
 and `opentide-lsp` measured 66.8% instead of 91.8%.
 
+## Fuzz reach
+
+How deep the fuzz targets reach into each crate, as lines, measured the way the coverage gates
+are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). The nightly runs it
+(#2764); nothing here runs on a pull request.
+
+| Command | What it does |
+|---------|--------------|
+| `cargo xtask coverage fuzz [--out DIR] [--corpus DIR] [--target NAME ...]` | Replays `opentide-fuzz`'s saved inputs under `cargo llvm-cov nextest -p opentide-fuzz --test replay` with `ARBTEST_BUDGET_MS=0` (no random input: reach must not move between runs), with `OPENTIDE_FUZZ_CORPUS` set when `--corpus` (or the variable) names a folder. It runs once for each target (`OPENTIDE_FUZZ_TARGET`) on one instrumented build, then once for all, and writes `reach.json` and `reach-by-target/<target>.json` under `--out` (default `target/fuzz-reach`) |
+| `cargo xtask coverage gate --fuzz reach.json [--previous old.json]` | Holds the reach to the `[fuzz]` table of [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml) and prints the crates that fell |
+| `cargo xtask coverage gaps --reach reach.json --suite lcov.info [--top 20]` | Per crate, the files with most lines the test suite runs and the replay does not, as Markdown for the job summary |
+
+- **`reach.json`**: per workspace crate (the harness excluded), `lines`, `reached` and, per file,
+  its lines, its reached count and the reached lines as `[first, last]` ranges. The sums are those
+  of `cargo llvm-cov report --json --summary-only` for the run over all targets, which is the last
+  run, so its profiles are still where `cargo llvm-cov report -p <crate>` reads them: the figure
+  for a crate is that command's. The ranges come from the same run's `--lcov`, which counts
+  lines a little differently (a file's ranges need not hold exactly its `reached` lines).
+- **`reach-by-target/<target>.json`**: `{"version": 1, "target": "kql", "files": {"crates/opentide-kql/src/lib.rs": [[3, 4], [9, 9]]}}`:
+  the lines that target's inputs run, by path from the workspace root. Used by the pull request
+  tier (#2766) to choose the targets whose reach touches a diff.
+- **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
+  lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
+  in percent that starts at the first measured value, rounded down, and only rises: raise it in
+  the change that raises the reach, never lower it. "Floors only rise" is a review rule: no check compares the table with the base
+  branch, so a pull request that lowers a floor is refused in review. A crate that has a floor, or was measured
+  before, and has no line measured now fails (the replay no longer reaches it).
+- **The gaps** are a set difference, per line: lines in the suite's `lcov.info` (coverage.yml
+  uploads it as `rust-coverage`) that ran, minus the lines `reach.json` says the replay ran. Files
+  under `tests/`, `benches/` and `examples/` and `tests.rs` files are left out; inline `mod tests`
+  lines cannot be told apart in LCOV and count.
+
+```bash
+cargo xtask coverage fuzz --out target/fuzz-reach
+cargo llvm-cov report -p opentide-kql --json --summary-only | jq '.data[0].totals.lines'   # reach.json's opentide-kql
+cargo xtask coverage gate --fuzz target/fuzz-reach/reach.json --previous old/reach.json
+```
+
+The grown corpus is never committed: the nightly carries it as a workflow artifact and passes it
+through `OPENTIDE_FUZZ_CORPUS` (`--corpus`).
+
 ## Mutation testing
 
 Mutation testing ran once over two whole crates, as a time-boxed experiment (#844, November

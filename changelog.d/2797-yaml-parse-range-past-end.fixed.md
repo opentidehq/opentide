@@ -1,0 +1,1 @@
+- **A YAML error at the end of a file no longer points outside it** ([#2797](https://github.com/opentidehq/opentide/issues/2797)). In the editor, a file whose YAML breaks at its last line, with no final newline (`name: [[`), got its error on a line that does not exist. The error now shows at the end of the file.
