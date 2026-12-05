@@ -97,8 +97,8 @@ mod tests {
     }
 
     #[test]
-    fn today_s_twenty_targets_are_all_still_there() {
+    fn today_s_twenty_targets_are_all_there() {
         let names: Vec<&str> = all().iter().map(|target| target.name).collect();
-        assert!(names.len() >= 20, "{names:?}");
+        assert_eq!(names.len(), 20, "{names:?}");
     }
 }
