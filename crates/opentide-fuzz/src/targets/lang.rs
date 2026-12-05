@@ -139,7 +139,7 @@ pub fn exercise(language: LanguageId, text: &str) {
 
 /// Everything an editor asks of a document: analysis, hover, completion and
 /// signature help at offsets drawn from the text, semantic tokens, and each
-/// language's own requests ([`requests`]); for Tide its index, outline, links,
+/// language's own requests (the `requests` module); for Tide its index, outline, links,
 /// lens and inlay hints. A panic or a run past the fuzzer's `-timeout` is
 /// the failure, and so is a parse whose events took a repair
 /// (`opentide_parse::repairs`): a grammar's bug, which `build` survives,
