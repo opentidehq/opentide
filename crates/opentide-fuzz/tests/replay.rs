@@ -163,11 +163,17 @@ target! {
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;
+    revisions: revisions_saved, revisions_random;
+    config_resolve: config_resolve_saved, config_resolve_random;
+    vocabularies: vocabularies_saved, vocabularies_random;
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    extract: extract_saved, extract_random;
+    share: share_saved, share_random;
+    credentials: credentials_saved, credentials_random;
     mcp: mcp_saved, mcp_random;
     jsonc: jsonc_saved, jsonc_random;
     redact: redact_saved, redact_random;

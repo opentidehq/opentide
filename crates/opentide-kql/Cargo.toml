@@ -33,6 +33,7 @@ vstd.workspace = true
 [dev-dependencies]
 toml.workspace = true
 insta.workspace = true
+arbtest.workspace = true
 
 [build-dependencies]
 opentide-dataset = { workspace = true, features = ["encode"] }

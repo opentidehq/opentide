@@ -54,5 +54,6 @@ toml.workspace = true
 opentide = { path = "../opentide" }
 opentide-cassette.workspace = true
 opentide-connectors.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
-tokio-util.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
+# The connectors' cancellation token, which a tenant's context holds (#2780).
+tokio-util = { workspace = true, features = ["rt"] }
