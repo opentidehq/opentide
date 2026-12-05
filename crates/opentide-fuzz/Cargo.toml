@@ -71,5 +71,6 @@ percent-encoding.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
-tokio-util.workspace = true
+# The connectors' cancellation token, which a tenant's context holds (#2780).
+tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true

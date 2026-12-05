@@ -1,0 +1,7 @@
+name: "A: b"
+metadata:
+  uuid: 123e4567-e89b-12d3-a456-426614174000
+  schema: rule::1.0
+body: |
+  line one  line two
+tags: [a, "true", null, 1e3, 0x1F, ~]

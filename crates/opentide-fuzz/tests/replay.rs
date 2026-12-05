@@ -176,6 +176,9 @@ target! {
     // Needs tokio's paused clock: the feature that turns it on.
     #[cfg(feature = "paused-clock")]
     answers: answers_saved, answers_random;
+    extract: extract_saved, extract_random;
+    share: share_saved, share_random;
+    credentials: credentials_saved, credentials_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
