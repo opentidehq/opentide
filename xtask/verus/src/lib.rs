@@ -47,7 +47,7 @@ pub struct VerifyArgs {
     /// (tests/bench/verus.toml): a crate past it fails the run
     #[arg(long, value_name = "FILE")]
     pub budget: Option<PathBuf>,
-    /// Write the crates' proving times into FILE's [budget] table, keeping
+    /// Write the crates' proving times into FILE's `[budget]` table, keeping
     /// the crates this run did not prove
     #[arg(long, value_name = "FILE", conflicts_with = "check")]
     pub record: Option<PathBuf>,
