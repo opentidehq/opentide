@@ -898,7 +898,7 @@ fn hostile_openers_lex_in_linear_time() {
 /// pseudo-random set of longer ones.
 #[test]
 fn the_proved_scans_are_the_ones_before_them() {
-    let alphabet: Vec<char> = "\"'?`[]/*\\1e.+ \nx".chars().collect();
+    let alphabet: Vec<char> = "\"'?`[]/*\\1e.+ \nx\r-0é".chars().collect();
     let same = |source: &str| {
         let now = crate::lexer::lex(source);
         let before = crate::lexer_as_before::lex(source);
