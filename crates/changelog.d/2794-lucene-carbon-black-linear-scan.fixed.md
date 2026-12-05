@@ -1,0 +1,2 @@
+#### `opentide-lucene`
+- **`analyze_with` places the findings of a Carbon Black query through one line table** ([#2794](https://github.com/opentidehq/opentide/issues/2794)). The dialect joins a query's lines before checking it and mapped each finding's range back with `position_to_offset`, a scan of the text from its start per finding (`scans_from_the_start` counted it), so a long query cost quadratic work; the ranges are now converted with the joined text's `LineIndex`.

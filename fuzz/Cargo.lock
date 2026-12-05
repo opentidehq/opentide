@@ -2931,6 +2931,7 @@ dependencies = [
  "jiff 0.2.41",
  "opentide-compile",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
  "opentide-workspace",
  "percent-encoding",
