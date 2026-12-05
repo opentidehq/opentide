@@ -22,8 +22,15 @@ pub use requests::offsets;
 /// budgets): the corpora hold files of hundreds of kilobytes (Datadog's
 /// published rules are 789 KB), and a replay holds each input to 30 s on a
 /// slow runner. The extra requests, the whole-document ones, the language
-/// server's session and the rewrites cost far more than the analysis.
+/// server's session and the rewrites cost far more than the analysis: such a
+/// text gets them on [`SAMPLED_LINES`] of its lines.
 pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
+
+/// How many lines of a text over [`EXTRA_MAX_INPUT`] get the extras
+/// themselves: a corpus file that big is a list of queries (Datadog's published
+/// rules, `published.jsonl`, 789 KB: the one file of the saved inputs that is),
+/// and each line is one.
+const SAMPLED_LINES: usize = 8;
 
 /// The bytes at the front of a language target's input that pick its
 /// [`Setting`]: the platform (its dialect), the profile and the ES|QL stack,
@@ -242,6 +249,9 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     let small = text.len() <= EXTRA_MAX_INPUT;
+    if !small {
+        sampled_lines(language, text, setting);
+    }
     if small {
         let work = Work::read(language);
         requests::whole(language, text);
@@ -275,6 +285,22 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         mended,
         "{language:?}: a scalar map took a repair"
     );
+}
+
+/// The extras on lines drawn from a text over [`EXTRA_MAX_INPUT`], by a hash of
+/// its bytes: the same text, the same lines.
+fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut state = oracles::fingerprint(text.as_bytes()) | 1;
+    for _ in 0..SAMPLED_LINES.min(lines.len()) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let at = usize::try_from(state % lines.len() as u64).unwrap_or(0);
+        if let Some(line) = lines.get(at).filter(|l| l.len() <= EXTRA_MAX_INPUT) {
+            exercise_with(language, line, setting);
+        }
+    }
 }
 
 /// The text read as the drawn setting says: the findings and tokens are as

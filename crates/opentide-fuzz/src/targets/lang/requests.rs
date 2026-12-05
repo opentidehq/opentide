@@ -144,7 +144,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
         }
     }
     // The highlight tokens come sorted by start: each start is looked up by
-    // bisection, not by a scan of them all.
+    // bisection (the first token that has it), not by a scan of them all.
     let by_start: Vec<(u32, u32)> = highlight
         .tokens
         .iter()
@@ -154,10 +154,12 @@ fn semantic_tokens(language: LanguageId, text: &str) {
     for (start, length) in starts.iter().zip(&lengths) {
         let key = (start.line, start.character);
         let token = if sorted {
+            // The first token that starts here, as the scan found it.
+            let at = by_start.partition_point(|k| *k < key);
             by_start
-                .binary_search(&key)
-                .ok()
-                .and_then(|at| highlight.tokens.get(at))
+                .get(at)
+                .filter(|k| **k == key)
+                .and_then(|_| highlight.tokens.get(at))
         } else {
             highlight.tokens.iter().find(|t| t.range.start == *start)
         }
