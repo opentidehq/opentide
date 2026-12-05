@@ -222,24 +222,18 @@ fn ends_in_stage(text: &str, words: &[&str]) -> bool {
 fn nested(text: &str) -> bool {
     let mut open = Vec::new();
     for c in text.chars() {
-        match c {
-            '(' | '[' | '{' => open.push(c),
-            ')' => {
-                if open.pop() != Some('(') {
-                    return false;
-                }
+        let opener = match c {
+            '(' | '[' | '{' => {
+                open.push(c);
+                continue;
             }
-            ']' => {
-                if open.pop() != Some('[') {
-                    return false;
-                }
-            }
-            '}' => {
-                if open.pop() != Some('{') {
-                    return false;
-                }
-            }
-            _ => {}
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => continue,
+        };
+        if open.pop() != Some(opener) {
+            return false;
         }
     }
     open.is_empty()
