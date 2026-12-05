@@ -1011,6 +1011,39 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
     Ok(())
 }
 
+/// Whether a selected scenario drives the language server, so that the
+/// server is built for the run.
+fn needs_lsp(selected: &[&Scenario]) -> bool {
+    selected.iter().any(|s| {
+        matches!(
+            s.kind,
+            Kind::Lsp
+                | Kind::LspEditor
+                | Kind::LspEditorTyping
+                | Kind::LspEditorRangeTyping
+                | Kind::LspTokensDuringPull
+        )
+    })
+}
+
+/// The keystroke an editor scenario sends before each pull.
+fn keystroke_for(kind: Kind) -> lsp::Keystroke {
+    match kind {
+        Kind::LspEditorTyping => lsp::Keystroke::Whole,
+        Kind::LspEditorRangeTyping => lsp::Keystroke::Range,
+        _ => lsp::Keystroke::None,
+    }
+}
+
+/// What the editor note says each cycle sent before its pull.
+fn keystroke_phrase(keystroke: lsp::Keystroke) -> &'static str {
+    match keystroke {
+        lsp::Keystroke::Range => "a keystroke sent as a range edit, the pull of its document and ",
+        lsp::Keystroke::Whole => "a keystroke, the pull of its document and ",
+        lsp::Keystroke::None => "",
+    }
+}
+
 /// Builds, installs or takes from the options the programs the selected
 /// scenarios run.
 fn build_programs(
@@ -1051,20 +1084,9 @@ fn build_programs(
     };
     let lsp = match (options.engine, &options.lsp) {
         (Engine::Rust, Some(path)) => Some(path.clone()),
-        (Engine::Rust, None)
-            if selected.iter().any(|s| {
-                matches!(
-                    s.kind,
-                    Kind::Lsp
-                        | Kind::LspEditor
-                        | Kind::LspEditorTyping
-                        | Kind::LspEditorRangeTyping
-                        | Kind::LspTokensDuringPull
-                )
-            }) =>
-        {
-            Some(oracle::build_lsp(root)?)
-        }
+        (Engine::Rust, None) => needs_lsp(selected)
+            .then(|| oracle::build_lsp(root))
+            .transpose()?,
         _ => None,
     };
     Ok(Built {
@@ -1400,12 +1422,7 @@ fn editor_sample(
         );
         return Ok((measured.sample, note));
     }
-    let keystroke = match kind {
-        Kind::LspEditorTyping => lsp::Keystroke::Whole,
-        Kind::LspEditorRangeTyping => lsp::Keystroke::Range,
-        _ => lsp::Keystroke::None,
-    };
-    let typing = keystroke != lsp::Keystroke::None;
+    let keystroke = keystroke_for(kind);
     let latency = lsp::editor_latency(program, args, run_dir, &ws.rule, keystroke)?;
     let note = format!(
         "{}: the longest a textDocument/completion waited, of {} each sent 2 ms \
@@ -1413,13 +1430,7 @@ fn editor_sample(
          first pull took {:.3} s, the median of the others {:.3} s)",
         display(program, args),
         lsp::EDITOR_CYCLES,
-        if keystroke == lsp::Keystroke::Range {
-            "a keystroke sent as a range edit, the pull of its document and "
-        } else if typing {
-            "a keystroke, the pull of its document and "
-        } else {
-            ""
-        },
+        keystroke_phrase(keystroke),
         ws.rules,
         latency.first_pull.as_secs_f64(),
         latency.repeat_pull.as_secs_f64()
@@ -1950,5 +1961,134 @@ mod tests {
 
     fn args_of(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn scenario_of(kind: Kind) -> Scenario {
+        Scenario {
+            kind,
+            ..SCENARIOS[0]
+        }
+    }
+
+    #[test]
+    fn the_language_server_is_built_only_for_scenarios_that_drive_it() {
+        for kind in [
+            Kind::Lsp,
+            Kind::LspEditor,
+            Kind::LspEditorTyping,
+            Kind::LspEditorRangeTyping,
+            Kind::LspTokensDuringPull,
+        ] {
+            assert!(needs_lsp(&[&scenario_of(kind)]), "{kind:?}");
+            // One such scenario among others is enough.
+            assert!(
+                needs_lsp(&[&scenario_of(Kind::Cli), &scenario_of(kind)]),
+                "{kind:?}"
+            );
+        }
+        assert!(!needs_lsp(&[]));
+        assert!(!needs_lsp(&[
+            &scenario_of(Kind::Cli),
+            &scenario_of(Kind::Load)
+        ]));
+    }
+
+    #[test]
+    fn an_editor_scenario_sends_the_keystroke_its_kind_names() {
+        assert_eq!(keystroke_for(Kind::LspEditorTyping), lsp::Keystroke::Whole);
+        assert_eq!(
+            keystroke_for(Kind::LspEditorRangeTyping),
+            lsp::Keystroke::Range
+        );
+        assert_eq!(keystroke_for(Kind::LspEditor), lsp::Keystroke::None);
+    }
+
+    #[test]
+    fn the_editor_note_says_what_each_cycle_sent() {
+        assert_eq!(keystroke_phrase(lsp::Keystroke::None), "");
+        assert_eq!(
+            keystroke_phrase(lsp::Keystroke::Whole),
+            "a keystroke, the pull of its document and "
+        );
+        assert_eq!(
+            keystroke_phrase(lsp::Keystroke::Range),
+            "a keystroke sent as a range edit, the pull of its document and "
+        );
+    }
+
+    #[test]
+    fn a_rust_run_with_every_program_given_builds_nothing() {
+        let cli = SCENARIOS
+            .iter()
+            .find(|s| s.kind == Kind::Cli && !LAUNCHER.contains(&s.id))
+            .unwrap();
+        let Mode::Run(options) = parse_args(&args(
+            "--engine rust --opentide /given/opentide --lsp /given/lsp --launcher /given/launcher",
+        ))
+        .unwrap() else {
+            panic!("not a run");
+        };
+        // No `root` is needed: nothing is built, installed or looked up.
+        let built =
+            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
+        assert_eq!(built.oracle.as_deref(), Some("/given/opentide"));
+        assert_eq!(built.lsp, Some(PathBuf::from("/given/lsp")));
+        assert_eq!(built.launcher, Some(PathBuf::from("/given/launcher")));
+        assert_eq!(built.load, None);
+    }
+
+    #[test]
+    fn a_python_run_given_its_opentide_takes_no_rust_program() {
+        let cli = SCENARIOS.iter().find(|s| s.kind == Kind::Cli).unwrap();
+        let Mode::Run(options) = parse_args(&args(
+            "--engine python --opentide /given/opentide --lsp /given/lsp --launcher /given/launcher",
+        ))
+        .unwrap() else {
+            panic!("not a run");
+        };
+        let built =
+            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
+        assert_eq!((built.lsp, built.launcher, built.load), (None, None, None));
+    }
+
+    #[test]
+    fn the_heavy_workspace_is_generated_from_the_scale_and_the_oracle_platforms() {
+        // Scale 2: the generator's own default counts are scale 1's.
+        let generated = generate_here(2, None).unwrap();
+        let expected = crate::corpus::generate::generate(&crate::corpus::generate::Options {
+            counts: crate::corpus::generate::Counts::scaled(2.0).unwrap(),
+            platforms: oracle::ORACLE_PLATFORMS,
+            ..crate::corpus::generate::Options::new(workspace::SEED)
+        });
+        assert_eq!(generated.digest, expected.digest());
+        let blocks: usize = expected
+            .family(crate::corpus::workspace::Family::Rule)
+            .map(|rule| rule.platforms.len())
+            .sum();
+        assert!(blocks > 0);
+        assert_eq!(generated.blocks, blocks);
+    }
+
+    #[test]
+    fn a_rust_run_takes_the_checkouts_console_script_when_it_is_installed() {
+        let cli = SCENARIOS
+            .iter()
+            .find(|s| s.kind == Kind::Cli && !LAUNCHER.contains(&s.id))
+            .unwrap();
+        let Mode::Run(options) =
+            parse_args(&args("--engine rust --opentide /given/opentide")).unwrap()
+        else {
+            panic!("not a run");
+        };
+        let root = tempfile::tempdir().unwrap();
+        let none = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        assert_eq!(none.launcher, None);
+        let script = root.path().join(".venv").join("bin").join("opentide");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let found = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        assert_eq!(found.launcher, Some(script));
     }
 }
