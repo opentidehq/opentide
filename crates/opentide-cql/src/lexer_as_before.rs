@@ -321,6 +321,12 @@ pub(super) fn regex_body_end_as_before(s: &str, i: usize, memo: &mut OldMemo) ->
 
 // ---- The scanner ---------------------------------------------------------------------------
 
+// The characters [`scan`] has read on this thread: the proved driver must read
+// as many (`lexer::lex_counting`), so a rescan of a run cannot come back unnoticed.
+thread_local! {
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
 #[derive(PartialEq, Clone, Copy)]
 enum Shape {
@@ -427,6 +433,7 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
     let (mut last, mut before_last) = ('\0', '\0');
     let (mut i, mut end) = (start, start);
     while let Some(c) = char_at(s, i) {
+        SCANNED.with(|n| n.set(n.get() + 1));
         if c == ':' {
             i += 1;
             if char_at(s, i) == Some('=') {
@@ -489,6 +496,13 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
 }
 
 // ---- The driver ----------------------------------------------------------------------------
+
+/// [`lex`], and how many characters the scanner read.
+pub(super) fn lex_counting(source: &str) -> (Vec<Lexeme>, usize) {
+    SCANNED.with(|count| count.set(0));
+    let lexemes = lex(source);
+    (lexemes, SCANNED.with(std::cell::Cell::get))
+}
 
 /// Lexes `source`: every byte is in exactly one lexeme.
 pub(super) fn lex(source: &str) -> Vec<Lexeme> {

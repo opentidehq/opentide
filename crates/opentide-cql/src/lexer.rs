@@ -524,6 +524,16 @@ fn add_reads(reads: &mut Ghost<int>, n: usize)
     *reads = Ghost(reads@ + n as int);
 }
 
+/// Counts a character the scanner read, in a test build (`SCANNED`): it
+/// runs where `scan_word` adds one to its ghost count, so the test count is
+/// the driver's `scanned`. Claims nothing.
+#[verifier::external_body]
+#[inline]
+fn count_scanned() {
+    #[cfg(test)]
+    SCANNED.with(|n| n.set(n.get() + 1));
+}
+
 /// Counts `n` bytes read, in a test build (`READS`). Claims nothing.
 #[verifier::external_body]
 #[inline]
@@ -2339,6 +2349,7 @@ fn scan_word(s: &str, start: usize, flags: Flags, reads: &mut Ghost<int>) -> (r:
         proof {
             read = read + 1;
         }
+        count_scanned();
         add_reads(reads, 1);
         if c == b':' {
             proof {
@@ -4420,6 +4431,23 @@ thread_local! {
     /// The bytes the scans read on this thread, as the ghost `reads` counts
     /// them (`add_reads`): a work count, not a wall clock.
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The characters the scanner read on this thread, as the ghost
+    /// `scanned` counts them (`count_scanned`).
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`lex`], the bytes its scans read (`READS`) and the characters its
+/// scanner read (`SCANNED`), counted at run time where the proof counts them.
+#[cfg(test)]
+pub(crate) fn lex_counting(source: &str) -> (Vec<Lexeme>, usize, usize) {
+    READS.with(|n| n.set(0));
+    SCANNED.with(|n| n.set(0));
+    let lexemes = lex(source);
+    (
+        lexemes,
+        READS.with(std::cell::Cell::get),
+        SCANNED.with(std::cell::Cell::get),
+    )
 }
 
 /// The lexer as it was before its proof (#2639), over characters: what the
@@ -4639,8 +4667,52 @@ mod tests {
         for _ in 0..40_000 {
             let n = next() % 24;
             let source: String = (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
-            assert_eq!(lex(&source), as_before::lex(&source), "{source:?}");
+            let (lexemes, _, scanned) = lex_counting(&source);
+            let (before, scanned_before) = as_before::lex_counting(&source);
+            assert_eq!(lexemes, before, "{source:?}");
+            assert_eq!(scanned, scanned_before, "{source:?}");
         }
+    }
+
+    /// The scanner reads each character of a source a bounded number of
+    /// times. A word that stopped at U+FFFF while the scanner read on made it
+    /// re-read a whole run of characters above U+FFFF at each of them
+    /// (`"\u{1F600}"` x 10,000 took seconds). Counted, not timed.
+    #[test]
+    fn the_scanner_reads_each_character_a_bounded_number_of_times() {
+        let n = 5_000;
+        for unit in [
+            "\u{1F600}",
+            "\u{e9}\u{1F600}",
+            "a\u{1F600}",
+            "\u{1F600} ",
+            "x=\u{1F600} | ",
+            "a ",
+            "a=b | ",
+            "#t=a* ",
+            "f(x) ",
+        ] {
+            let source = unit.repeat(n);
+            assert_bounded_scans(&source);
+        }
+        // After `:=` the scanner reads for an assignment or a call, not a
+        // pattern: a run of colon segments was re-read at each colon.
+        for unit in ["a:", "\u{1F600}:", "\u{e9}:", "a:b:"] {
+            assert_bounded_scans(&format!("x := {}", unit.repeat(n)));
+            assert_bounded_scans(&format!("x := f({})", unit.repeat(n)));
+        }
+    }
+
+    /// Lexing `source` reads at most three characters per character.
+    fn assert_bounded_scans(source: &str) {
+        let (lexemes, _, read) = lex_counting(source);
+        let chars = source.chars().count();
+        let head: String = source.chars().take(12).collect();
+        assert!(
+            read <= 3 * chars,
+            "`{head}…`: the scanner read {read} characters of {chars}"
+        );
+        assert!(!lexemes.is_empty());
     }
 
     /// Calls `f` with every source of at most `max` pieces of `alphabet`.
@@ -4673,7 +4745,10 @@ mod tests {
     /// every source of at most `max` pieces of `alphabet`.
     fn lexes_as_before(alphabet: &[&str], max: usize) {
         every_source(alphabet, max, |source| {
-            assert_eq!(lex(source), as_before::lex(source), "{source:?}");
+            let (lexemes, _, scanned) = lex_counting(source);
+            let (before, scanned_before) = as_before::lex_counting(source);
+            assert_eq!(lexemes, before, "{source:?}");
+            assert_eq!(scanned, scanned_before, "{source:?}");
         });
     }
 
@@ -4732,14 +4807,11 @@ mod tests {
         lexes_as_before(&["x", ":=", "+", " ", "|", "f(", ")", ",", "[", "]"], 5);
     }
 
-    /// The bytes the scans read at run time (`READS`, bumped where the ghost
-    /// `reads` is) are at most `WORK_C` a byte on sources made to rescan, as
-    /// `lex_reading` proves: a memo that stopped memoising or a front that
-    /// moved back would read quadratically and fail here at once.
-    #[test]
-    fn the_reads_are_at_most_work_c_a_byte() {
+    /// Sources made to rescan, about 20,000 bytes each: every shape of
+    /// `long_runs::sources_made_to_rescan` and the memo's failed scans.
+    fn hostile_sources() -> Vec<(String, String)> {
         let n = 20_000;
-        for (name, source) in [
+        [
             ("characters above U+FFFF", "\u{1F600}".repeat(n)),
             ("a word of them", "a\u{1F600}".repeat(n / 2)),
             ("filters on them", "x=\u{1F600} | ".repeat(n / 8)),
@@ -4778,16 +4850,89 @@ mod tests {
                 "$/*x*/".repeat(n / 6),
             ),
             ("nested assignments", "f(x := ".repeat(n / 7)),
-        ] {
-            READS.with(|reads| reads.set(0));
-            let _ = lex(&source);
-            let reads = READS.with(std::cell::Cell::get);
+            ("Latin-1 then above U+FFFF", "\u{e9}\u{1F600}".repeat(n / 2)),
+            ("them and blanks", "\u{1F600} ".repeat(n / 2)),
+            ("tags", "#t=a* ".repeat(n / 6)),
+            ("calls", "f(x) ".repeat(n / 5)),
+            (
+                "colons in a call",
+                format!("x := f({}", "a:b:".repeat(n / 4)),
+            ),
+            (
+                "wide colons",
+                format!("x := {}", "\u{1F600}:".repeat(n / 4)),
+            ),
+            ("fields and blanks", "a     ".repeat(n / 6)),
+            (
+                "indexes after a call",
+                format!("x := f({}", "a[12".repeat(n / 4)),
+            ),
+            ("regex flags and indexes", "/x/ab[0]".repeat(n / 8)),
+        ]
+        .into_iter()
+        .map(|(name, source)| (name.to_owned(), source))
+        .collect()
+    }
+
+    /// Every `.cql` query under `crates/testdata`, named by its path.
+    fn corpus_sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "cql") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path.display().to_string(), text));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
+            &mut out,
+        );
+        assert!(!out.is_empty(), "no CQL corpus under crates/testdata");
+        out
+    }
+
+    /// The bytes the scans read at run time (`READS`, bumped where the ghost
+    /// `reads` is) are at most `WORK_C` a byte on sources made to rescan, as
+    /// `lex_reading` proves: a memo that stopped memoising or a front that
+    /// moved back would read quadratically and fail here at once.
+    #[test]
+    fn the_reads_are_at_most_work_c_a_byte() {
+        for (name, source) in hostile_sources().into_iter().chain(corpus_sources()) {
+            let (_, reads, _) = lex_counting(&source);
             let bound = usize::try_from(WORK_C).unwrap() * source.len();
             assert!(
                 reads >= source.len(),
                 "{name}: {reads} reads, the counter is not live"
             );
             assert!(reads <= bound, "{name}: {reads} reads > {bound}");
+        }
+    }
+
+    /// What the driver reads a byte, as measured: at most `MEASURED_READS`,
+    /// well under the proved `WORK_C` (122), on the sources made to rescan and
+    /// the corpus. Measured at #2711: 23.00 a byte at most (regexes with open
+    /// classes; colons in a call 22.00; colons after an assignment and
+    /// unterminated strings 21.00), and 9.00 on the corpus (160 files). A scan
+    /// that reads a few bytes more than it did fails here, long before the
+    /// proved bound would.
+    #[test]
+    fn the_reads_are_at_most_the_measured_bound() {
+        const MEASURED_READS: usize = 26;
+        for (name, source) in hostile_sources().into_iter().chain(corpus_sources()) {
+            let (_, reads, _) = lex_counting(&source);
+            let bound = MEASURED_READS * source.len();
+            assert!(
+                reads <= bound,
+                "{name}: {reads} reads > {bound} (measured bound)"
+            );
         }
     }
 
