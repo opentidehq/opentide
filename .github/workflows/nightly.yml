@@ -594,8 +594,8 @@ jobs:
           # The shard's packages and its part of them (`--package`, `--shard`),
           # as the plan weighed them: one argument a line.
           python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
-            --shard "${SHARD}" > mutants-scope.txt
-          mapfile -t scope < mutants-scope.txt
+            --shard "${SHARD}" > "${RUNNER_TEMP}/mutants-scope.txt"
+          mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
           timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
             cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
               "${scope[@]}" --shuffle --timeout-multiplier 3 \

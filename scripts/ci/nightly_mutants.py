@@ -91,6 +91,10 @@ DEFAULT_SECONDS = 40.0
 #: How many earlier mutants a package's cost weighs as at most against a night's
 #: measurement, so that a package that got slower is planned for within days.
 COST_HISTORY = 100
+#: How many mutants a seed (or DEFAULT_SECONDS) and a cost measured on a few
+#: mutants weigh as at least: a night that reached two fast unviable mutants of a
+#: slow package must not plan it as fast.
+SEED_WEIGHT = 20
 #: The plan's shards and the costs it used, for the shards and the report.
 SHARDS_FILE = "shards.json"
 COSTS_FILE = "costs.json"
@@ -726,7 +730,8 @@ def measured_costs(
     """The plan's costs, updated with the seconds the night's mutants took.
 
     A package's earlier cost weighs as at most COST_HISTORY mutants, so a change
-    in its cost shows within a few nights.
+    in its cost shows within a few nights, and as at least SEED_WEIGHT, so a night
+    that reached a few mutants does not replace a seed or a short history.
     """
     spent: dict[str, list[float]] = {}
     for shard in shards:
@@ -737,7 +742,7 @@ def measured_costs(
     costs = {name: dict(cost) for name, cost in planned.items() if cost.get("mutants")}
     for package, times in spent.items():
         before = planned.get(package, {"seconds": DEFAULT_SECONDS, "mutants": 0.0})
-        weight = min(float(before["mutants"]), COST_HISTORY)
+        weight = max(min(float(before["mutants"]), COST_HISTORY), SEED_WEIGHT)
         seconds = (float(before["seconds"]) * weight + sum(times)) / (weight + len(times))
         costs[package] = {"seconds": round(seconds, 1),
                           "mutants": float(before["mutants"]) + len(times)}  # fmt: skip
@@ -799,7 +804,9 @@ def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run 
                 "cargo", "mutants", "--list", "--json", "--in-diff", str(out / "mutants.diff")
             )
             for mutant in json.loads(listed or "[]"):
-                package = str(mutant.get("package", ""))
+                package = str(mutant.get("package") or "")
+                if not package:
+                    raise ValueError(f"a mutant without a package: {mutant.get('name')!r}")
                 counts[package] = counts.get(package, 0) + 1
             count = sum(counts.values())
     shards = plan_shards(counts, costs)

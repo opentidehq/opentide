@@ -334,10 +334,36 @@ def test_a_nights_measurement_moves_a_packages_cost_within_days() -> None:
     costs = nm.measured_costs(planned, [shard])
     # p's thousand earlier mutants weigh as COST_HISTORY: (20 x 100 + 60) / 101.
     assert costs["p"] == {"seconds": round((20 * nm.COST_HISTORY + 60) / 101, 1), "mutants": 1001}
-    # q was never measured: tonight's mutant is all there is.
-    assert costs["q"] == {"seconds": 9.0, "mutants": 1}
+    # q was never measured: DEFAULT_SECONDS weighs as SEED_WEIGHT mutants against tonight's one.
+    weighted = (nm.DEFAULT_SECONDS * nm.SEED_WEIGHT + 9) / (nm.SEED_WEIGHT + 1)
+    assert costs["q"] == {"seconds": round(weighted, 1), "mutants": 1}
     # A seed nothing measured is not written back as a measurement.
     assert "seed" not in costs
+
+
+def test_a_few_fast_mutants_do_not_make_a_slow_package_fast() -> None:
+    """A night that reached two fast unviable `opentide-cli` mutants keeps its seed's weight:
+    planned from their 4.5 s alone, 600 mutants would be one shard instead of eleven."""
+    fast = [entry(f"src/{n}.rs", 1, "x", package="opentide-cli") for n in "ab"]
+    shard = nm.Shard(
+        0, [nm.Mutant.from_json(e) for e in fast], {}, 2,
+        seconds={fast[0]["name"]: 5.0, fast[1]["name"]: 4.0},
+    )  # fmt: skip
+    costs = nm.measured_costs(nm.costs_from({}), [shard])
+    assert costs["opentide-cli"]["seconds"] > 60
+    assert len(nm.plan_shards({"opentide-cli": 600}, costs)) > 8
+
+
+def test_a_mutant_without_a_package_fails_the_plan(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    plan_env(tmp_path, monkeypatch)
+    nameless = [{"name": "src/a.rs:1:1: replace a"}]
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
+    with pytest.raises(ValueError, match="without a package"):
+        nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=lambda *a: json.dumps(nameless))
 
 
 def test_a_shards_arguments_come_from_the_plan(
@@ -739,8 +765,10 @@ def test_the_report_measures_each_packages_cost_and_each_shards_time(
 ) -> None:
     report(night)
     state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
-    # Three of p's mutants took 30, 60 and 90 s: the plan's unmeasured 40 s gives way to 60.
-    assert state["costs"] == {"p": {"seconds": 60.0, "mutants": 3}}
+    # Three of p's mutants took 30, 60 and 90 s; the plan's unmeasured 40 s weighs as
+    # SEED_WEIGHT mutants: (40 x 20 + 180) / 23.
+    seconds = round((40 * nm.SEED_WEIGHT + 180) / (nm.SEED_WEIGHT + 3), 1)
+    assert state["costs"] == {"p": {"seconds": seconds, "mutants": 3}}
     summary = night["summary"].read_text(encoding="utf-8")
     # Shard 0: a 120 s baseline and 180 s of mutants, against the plan's 10 minutes.
     assert "| 0 | p | 10 | 5 | 3 of 3 |" in summary

@@ -301,7 +301,7 @@ scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F
 The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
 [`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
 Rust lines that changed since the commit the last night tested, never on the whole workspace, and
-never on a pull request or a push: mutation testing costs runner-hours (5 to 80 s a mutant), and a
+never on a pull request or a push: mutation testing costs runner-hours (1 to 120 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
 - **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
