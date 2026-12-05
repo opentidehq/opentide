@@ -2685,8 +2685,14 @@ mod tests {
     #[test]
     fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
         let text = b"/* a /* b */ c */";
-        assert_eq!(block_comment(text, &mut 1_000, &mut Ghost::assume_new()), (Some(text.len()), true));
-        assert_eq!(block_comment(text, &mut 0, &mut Ghost::assume_new()), (Some(12), false));
+        assert_eq!(
+            block_comment(text, &mut 1_000, &mut Ghost::assume_new()),
+            (Some(text.len()), true)
+        );
+        assert_eq!(
+            block_comment(text, &mut 0, &mut Ghost::assume_new()),
+            (Some(12), false)
+        );
         let deep = format!("/* {}*/", "x/* ".repeat(32));
         assert_eq!(
             block_comment(
@@ -2696,7 +2702,10 @@ mod tests {
             ),
             (Some(deep.len()), false)
         );
-        assert_eq!(block_comment(b"/* a", &mut 1_000, &mut Ghost::assume_new()), (None, true));
+        assert_eq!(
+            block_comment(b"/* a", &mut 1_000, &mut Ghost::assume_new()),
+            (None, true)
+        );
     }
 
     #[test]
