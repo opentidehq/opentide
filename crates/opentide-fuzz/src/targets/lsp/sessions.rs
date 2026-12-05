@@ -23,7 +23,7 @@
 //!   `LanguageServer::handle` wraps, each disk change just before its
 //!   message.
 //!
-//! The oracles, after the precedent of
+//! The checks, after the precedent of
 //! `crates/opentide-lsp/tests/incremental_differential.rs`: what the client of
 //! the server that was told every change sees equals what the client of a
 //! fresh server sees, on the disk and with the documents as the sequence left
@@ -1353,7 +1353,7 @@ pub enum Mode {
     Stepwise,
 }
 
-/// Runs the session `bytes` draw in `mode`, checking the oracles.
+/// Runs the session `bytes` draw in `mode`, checking what the module says it checks.
 ///
 /// # Panics
 /// When a handler answers `-32603`, a range is not the document's, or the
@@ -1468,7 +1468,10 @@ mod tests {
         let texts = BTreeMap::from([("file:///a".to_string(), "x\n".to_string())]);
         let caught =
             std::panic::catch_unwind(|| check_ranges("test", &answer, "file:///b", &texts));
-        assert!(caught.is_err(), "a range past the text is the oracle's");
+        assert!(
+            caught.is_err(),
+            "a range past the text fails the range check"
+        );
         // A document that is not open is not checked.
         check_ranges("test", &answer, "file:///b", &BTreeMap::new());
     }
