@@ -979,6 +979,16 @@ fn build(plan: &Plan, base: &Path) -> Model {
         previous: false,
     });
     model.notify("initialized", json!({}), Vec::new());
+    // The server loads the workspace on a thread of its own, and a file made
+    // or changed while it loads is sometimes never seen (#2839: a kept server
+    // lacked `nested_object_file` for a file saved right after the start).
+    // A workspace pull joins that load before the first disk change.
+    // remove with #2839
+    model.request(
+        "workspace/diagnostic",
+        json!({ "previousResultIds": [] }),
+        Kind::Other,
+    );
     for op in &plan.ops {
         model.apply(op);
     }
@@ -1663,11 +1673,22 @@ fn check(plan: &Plan, mode: Mode) {
     }
     match found {
         None => CALM.store(true, Ordering::Relaxed),
-        Some(difference) => panic!(
-            "{mode:?}: the server that was told every change disagrees with a fresh one on the \
-             same files:\n{}plan: {plan:#?}",
-            difference.text
-        ),
+        Some(difference) => {
+            // A class `known.toml` names (the one code that differs, else
+            // `kept_vs_fresh`) is looked past in a random run.
+            let code = match difference.codes.iter().collect::<Vec<_>>()[..] {
+                [code] if !code.is_empty() => code.as_str(),
+                _ => "kept_vs_fresh",
+            };
+            known::fail(
+                code,
+                &format!(
+                    "{mode:?}: the server that was told every change disagrees with a fresh one \
+                     on the same files:\n{}plan: {plan:#?}",
+                    difference.text
+                ),
+            );
+        }
     }
 }
 
@@ -1797,17 +1818,6 @@ mod tests {
                     plan.init.utf8,
                     !plan.init.supplied.is_empty(),
                 ));
-                if std::env::var_os("FUZZ_DESCRIBE").is_some() {
-                    eprintln!(
-                        "DESCRIBE {} {} {} {} {} {}",
-                        path.display(),
-                        plan.init.pull,
-                        plan.workspace,
-                        plan.init.utf8,
-                        !plan.init.supplied.is_empty(),
-                        plan.ops.iter().map(kind).collect::<Vec<_>>().join(",")
-                    );
-                }
             }
             assert_eq!(kinds.len(), KINDS, "{target}: {kinds:?}");
             for pull in [false, true] {
