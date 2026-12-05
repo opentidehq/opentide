@@ -1564,8 +1564,20 @@ impl Session {
             self.installed_catalog.borrow().as_ref(),
         ) {
             Sighting::Same => {}
-            Sighting::First => self.env_epoch.set(self.env_epoch.get() + 1),
-            Sighting::Changed => self.touch(),
+            // A catalog that arrives after documents were analysed (the
+            // models' catalogs are generated on a thread of their own, so
+            // the first server of a process can analyse first, #2814) is
+            // one analyses read: the open documents were published without
+            // it and are published again, rather than stay as they were
+            // until their next edit.
+            Sighting::First => {
+                self.env_epoch.set(self.env_epoch.get() + 1);
+                self.mark_all();
+            }
+            Sighting::Changed => {
+                self.touch();
+                self.mark_all();
+            }
         }
         let mut installed = self.installed_catalog.borrow_mut();
         if let Some(known) = installed.as_ref() {
@@ -3601,6 +3613,34 @@ mod tests {
         // As if they arrived only now, once the declarations were installed.
         session.installed_catalog.borrow_mut().take();
         assert_eq!(codes(&session), ["kql_table_not_declared"]);
+    }
+
+    /// #2814: analyses made before the catalogs arrive read the engine's own;
+    /// once a catalog that differs is installed, every open document is
+    /// published again (`everything`), and a catalog that changes nothing
+    /// (the bundled one, which is what the engine holds) publishes nothing.
+    #[test]
+    fn a_catalog_that_arrives_after_the_first_analyses_republishes_every_document() {
+        // The catalogs are ready: the first request installs them.
+        crate::models::default_catalog();
+        let session = Session::default();
+        // The engine holds some other catalog, which the analyses so far read.
+        session
+            .installed_catalog
+            .replace(Some(Arc::new(opentide_analysis::Catalog {
+                fields: Some("{}".to_owned()),
+                visibility: None,
+            })));
+        session.install_field_catalog(None);
+        assert!(
+            session.everything.get(),
+            "the open documents are published again with the catalog installed"
+        );
+
+        // Nothing differs from what the engine holds: nothing to publish.
+        let session = Session::default();
+        session.install_field_catalog(None);
+        assert!(!session.everything.get());
     }
 
     #[test]
