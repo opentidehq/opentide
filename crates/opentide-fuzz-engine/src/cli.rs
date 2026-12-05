@@ -79,6 +79,15 @@ pub struct RunArgs {
     /// The resident-set cap of a worker, in megabytes (0: none)
     #[arg(long, default_value_t = guard::DEFAULT_RSS_LIMIT_MB)]
     pub rss_limit_mb: u64,
+    /// Observe every counter in every round: no pruning of the ones no input touches
+    #[arg(long)]
+    pub no_prune: bool,
+    /// The size of the pieces counters are pruned in
+    #[arg(long, default_value_t = engine::DEFAULT_CHUNK)]
+    pub prune_chunk: usize,
+    /// Inputs a pruned round runs before every counter is observed again
+    #[arg(long, default_value_t = engine::DEFAULT_RECHECK_EXECS)]
+    pub recheck_execs: u64,
     /// Files and folders that start the corpus (`<out>/corpus` from an earlier run does too)
     pub seeds: Vec<PathBuf>,
 }
@@ -106,6 +115,15 @@ pub struct WorkerArgs {
     /// Say nothing but the failures
     #[arg(long)]
     pub quiet: bool,
+    /// Observe every counter in every round: no pruning of the ones no input touches
+    #[arg(long)]
+    pub no_prune: bool,
+    /// The size of the pieces counters are pruned in
+    #[arg(long, default_value_t = engine::DEFAULT_CHUNK)]
+    pub prune_chunk: usize,
+    /// Inputs a pruned round runs before every counter is observed again
+    #[arg(long, default_value_t = engine::DEFAULT_RECHECK_EXECS)]
+    pub recheck_execs: u64,
     /// Files and folders that start the corpus (random bytes by default)
     pub seeds: Vec<PathBuf>,
 }
@@ -250,6 +268,9 @@ fn supervise(args: &RunArgs) -> ExitCode {
         plateau: args.plateau_seconds.map(Duration::from_secs),
         max_restarts: args.max_restarts,
         rss_limit_mb: args.rss_limit_mb,
+        prune: !args.no_prune,
+        chunk: args.prune_chunk,
+        recheck_execs: args.recheck_execs,
     };
     match supervisor::run(&options) {
         Ok(report) => {
@@ -279,6 +300,9 @@ fn work(args: &WorkerArgs) -> ExitCode {
     options.tokens = targets::dictionary(&args.target);
     options.name.clone_from(&args.target);
     options.rss_limit_mb = args.rss_limit_mb;
+    options.prune = !args.no_prune;
+    options.chunk = args.prune_chunk;
+    options.recheck_execs = args.recheck_execs;
     if !args.quiet {
         eprintln!(
             "edges instrumented: {} in {} regions; dictionary of {} tokens",
@@ -423,13 +447,14 @@ fn print_report(report: &Report) {
         report.start_edges, report.instrumented
     );
     eprintln!(
-        "end: {} s, {} execs, {:.0} execs/s, corpus {}, edges {} -> {}",
+        "end: {} s, {} execs, {:.0} execs/s, corpus {}, edges {} -> {}, {} counters observed",
         report.elapsed.as_secs(),
         report.executions,
         report.per_second(),
         report.corpus,
         report.start_edges,
-        report.end_edges
+        report.end_edges,
+        report.observed
     );
 }
 

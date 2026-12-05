@@ -103,6 +103,10 @@ pub struct RunArgs {
     /// The resident-set cap of an engine process, in megabytes (0: none)
     #[arg(long, default_value_t = 4096)]
     pub rss_limit_mb: u64,
+    /// Observe every counter in every round (by default the ones no input touches are left out
+    /// of the observer, and looked at again every 100,000 inputs)
+    #[arg(long)]
+    pub no_prune: bool,
     /// Files and folders that start the corpus, besides the target's seeds and regressions
     #[arg(long = "seeds", value_name = "PATH")]
     pub seeds: Vec<PathBuf>,
@@ -454,6 +458,9 @@ fn run_arguments(args: &RunArgs, out: &Path, seeds: &[PathBuf]) -> Vec<std::ffi:
             "--plateau-seconds".into(),
             seconds(plateau).to_string().into(),
         ]);
+    }
+    if args.no_prune {
+        command.push("--no-prune".into());
     }
     command.push("--".into());
     command.extend(seeds.iter().map(Into::into));

@@ -51,6 +51,12 @@ pub struct Options {
     pub max_restarts: u32,
     /// The workers' resident-set cap in megabytes (0: none).
     pub rss_limit_mb: u64,
+    /// Whether workers prune the counters no input touches.
+    pub prune: bool,
+    /// The size of the pieces they prune in.
+    pub chunk: usize,
+    /// Inputs a pruned round runs before every counter is observed again.
+    pub recheck_execs: u64,
 }
 
 /// Why a run ended.
@@ -158,7 +164,12 @@ fn worker_command(
         .args(["--seconds", &seconds.to_string(), "--quiet"])
         .arg("--out")
         .arg(dir)
-        .args(["--rss-limit-mb", &options.rss_limit_mb.to_string()]);
+        .args(["--rss-limit-mb", &options.rss_limit_mb.to_string()])
+        .args(["--prune-chunk", &options.chunk.to_string()])
+        .args(["--recheck-execs", &options.recheck_execs.to_string()]);
+    if !options.prune {
+        command.arg("--no-prune");
+    }
     if let Some(seed) = options.seed {
         command.args(["--seed", &derive_seed(seed, index, restarts).to_string()]);
     }
