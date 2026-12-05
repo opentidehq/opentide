@@ -368,8 +368,8 @@ pub open spec fn covered(len: int, m: int, from: usize, stop: usize) -> bool {
 /// What the memo says of the text `b` for strings: every scan it covers, from
 /// after a `"`, finds no close. A quote byte the failed scan passed was an
 /// escaped one, after which it was in the state a fresh scan starts in.
-/// Lengths to the end, because the lexer restarts logos on the rest of the
-/// text after an error: the offset of a fresh lexer is not the source's.
+/// Lengths to the end: they mean the same whichever text a lexer was started
+/// on.
 pub open spec fn memo_str(b: Seq<u8>, from: usize, stop: usize) -> bool {
     forall|k: int|
         1 <= k <= b.len() && covered(b.len() as int, k, from, stop) && #[trigger] b[k - 1]
@@ -835,9 +835,8 @@ thread_local! {
     /// Per scanner ([`Kind`]), the last scan that found no close, as
     /// `(from, stop)`: the kernels' memo (`memo_str`, `memo_rx`, `memo_blk`),
     /// the bytes left after its opener, and the bytes left where it stopped
-    /// (`0` at the end of the text). Lengths to the end, because the lexer
-    /// restarts logos on the rest of the text after an error: the offset of a
-    /// fresh lexer is not the source's.
+    /// (`0` at the end of the text). Lengths to the end: they mean the same
+    /// whichever text a lexer was started on.
     static UNCLOSED: Cell<[(usize, usize); 3]> = const { Cell::new([(0, 0); 3]) };
     /// The bytes the scanners read on this thread (a work count for tests).
     #[cfg(test)]
@@ -926,6 +925,7 @@ fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
 }
 
 /// `start..end` as a range; a source past 4 GiB is clamped.
+#[cfg(test)]
 fn text_range(start: usize, end: usize) -> rowan::TextRange {
     let size = |n: usize| rowan::TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
     rowan::TextRange::new(size(start), size(end.max(start)))
@@ -950,48 +950,73 @@ fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
 }
 
 /// The lexemes of `source`: they tile it, trivia included. As the toolkit's
-/// `lex` (an error is one character, and lexing resumes after it), with the
-/// context of the text before each token.
+/// `lex` (an error is one character, and lexing resumes after it over the
+/// same source, with what the callbacks remember), with the context of the
+/// text before each token. The loop is `opentide_parse::lex_tokens`, proved:
+/// the lexemes tile the source (#2639).
 pub fn lex(source: &str) -> Vec<Lexeme> {
     UNCLOSED.with(|u| u.set([(0, 0); 3]));
-    let mut out: Vec<Lexeme> = Vec::new();
-    let mut context = Context::default();
-    let mut base = 0;
     // A byte order mark at the start is blank, as tree-sitter read it.
-    if source.starts_with('\u{feff}') {
-        base = '\u{feff}'.len_utf8();
-        out.push(Lexeme {
-            kind: K::WHITESPACE.raw(),
-            range: text_range(0, base),
-        });
-        context = context.after(K::WHITESPACE);
+    let bom = source.starts_with('\u{feff}');
+    let mut lexer = Tok::lexer_with_extras(source, Context::default());
+    if bom {
+        lexer.bump('\u{feff}'.len_utf8());
     }
-    'restart: while base < source.len() {
-        // `base` is 0, past the byte order mark, or an error token's end,
-        // which `ceil_char_boundary` puts on a char boundary.
-        let mut lexer = Tok::lexer_with_extras(crate::cut(source, base, source.len()), context);
-        while let Some(token) = lexer.next() {
-            let span = lexer.span();
-            let start = base + span.start;
-            let (kind, end) = match token {
-                Ok(token) => (token.kind(), base + span.end),
-                Err(()) => (K::ERROR_TOKEN, source.ceil_char_boundary(start + 1)),
-            };
-            out.push(Lexeme {
-                kind: kind.raw(),
-                range: text_range(start, end),
-            });
-            context = context.after(kind);
-            if kind == K::ERROR_TOKEN {
-                base = end;
-                continue 'restart;
-            }
-            lexer.extras = context;
-        }
-        break;
-    }
+    let mut tokens = Tokens {
+        source,
+        lexer,
+        bom,
+        token: None,
+        context: Context::default(),
+    };
+    let mut out = opentide_parse::lex_tokens(source, &mut tokens);
     mark_paths(&mut out);
     out
+}
+
+/// The YARA-L lexer as `lex_tokens` reads it (`TokenStream`): logos's lexer
+/// with the context of the text before each token, after a byte order mark
+/// given as one blank token. Trusted, as the toolkit's logos adapter is
+/// (docs/internal/proofs.md).
+struct Tokens<'s> {
+    source: &'s str,
+    lexer: logos::Lexer<'s, Tok>,
+    /// A byte order mark not given yet.
+    bom: bool,
+    /// The token `next_token` read last, for `kind`: none for the mark.
+    token: Option<Result<Tok, ()>>,
+    /// The context after the tokens named so far.
+    context: Context,
+}
+
+impl opentide_parse::TokenStream for Tokens<'_> {
+    fn next_token(&mut self) -> Option<(bool, usize)> {
+        if self.bom {
+            self.bom = false;
+            self.token = None;
+            return Some((false, '\u{feff}'.len_utf8()));
+        }
+        let token = self.lexer.next()?;
+        let error = token.is_err();
+        self.token = Some(token);
+        Some((error, self.lexer.span().end))
+    }
+
+    fn resume(&mut self, at: usize) {
+        self.lexer = Tok::lexer_with_extras(self.source, self.context);
+        self.lexer.bump(at);
+    }
+
+    fn kind(&mut self, _start: usize, _end: usize) -> rowan::SyntaxKind {
+        let kind = match self.token.take() {
+            None => K::WHITESPACE,
+            Some(Ok(token)) => token.kind(),
+            Some(Err(())) => K::ERROR_TOKEN,
+        };
+        self.context = self.context.after(kind);
+        self.lexer.extras = self.context;
+        kind.raw()
+    }
 }
 
 /// Re-kinds what only the neighbours decide: a dot or an index bracket with
@@ -1037,6 +1062,73 @@ fn mark_paths(lexemes: &mut [Lexeme]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The driver as it was before its proof (#2639): a fresh lexer on the
+    /// rest of the text after each error.
+    fn lex_as_before(source: &str) -> Vec<Lexeme> {
+        UNCLOSED.with(|u| u.set([(0, 0); 3]));
+        let mut out: Vec<Lexeme> = Vec::new();
+        let mut context = Context::default();
+        let mut base = 0;
+        // A byte order mark at the start is blank, as tree-sitter read it.
+        if source.starts_with('\u{feff}') {
+            base = '\u{feff}'.len_utf8();
+            out.push(Lexeme {
+                kind: K::WHITESPACE.raw(),
+                range: text_range(0, base),
+            });
+            context = context.after(K::WHITESPACE);
+        }
+        'restart: while base < source.len() {
+            // `base` is 0, past the byte order mark, or an error token's end,
+            // which `ceil_char_boundary` puts on a char boundary.
+            let mut lexer = Tok::lexer_with_extras(crate::cut(source, base, source.len()), context);
+            while let Some(token) = lexer.next() {
+                let span = lexer.span();
+                let start = base + span.start;
+                let (kind, end) = match token {
+                    Ok(token) => (token.kind(), base + span.end),
+                    Err(()) => (K::ERROR_TOKEN, source.ceil_char_boundary(start + 1)),
+                };
+                out.push(Lexeme {
+                    kind: kind.raw(),
+                    range: text_range(start, end),
+                });
+                context = context.after(kind);
+                if kind == K::ERROR_TOKEN {
+                    base = end;
+                    continue 'restart;
+                }
+                lexer.extras = context;
+            }
+            break;
+        }
+        mark_paths(&mut out);
+        out
+    }
+
+    #[test]
+    fn the_proved_driver_is_the_one_before_it() {
+        let alphabet = [
+            "\"", "/", "*", "\\", "\n", "`", "a", "(", ")", "[", "]", ".", "%", "$", "1", " ", "§",
+            "\u{feff}", "é", "#",
+        ];
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for source in &all {
+            assert_eq!(lex(source), lex_as_before(source), "{source:?}");
+        }
+    }
 
     /// `(kind, text)` of the lexemes of `source` that are not whitespace.
     fn kinds(source: &str) -> Vec<(K, &str)> {
