@@ -781,9 +781,12 @@ def render_issue(
     )
     advice = (
         "For each one, either add the test that fails on it, or, if it cannot change "
-        "behaviour (an equivalent mutant), say so here; `#[mutants::skip]` or an "
-        "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out. "
-        "`docs/internal/test-strength.md` has the method."
+        "behaviour (an equivalent mutant), say so here with the reason; an "
+        "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out "
+        "(`#[mutants::skip]` does not compile here: the workspace has no `mutants` "
+        "dependency). The test belongs in the mutated package: cargo-mutants runs only "
+        "its tests. The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the "
+        "working loop; `docs/internal/test-strength.md` has the method."
     )
     lines = [
         intro,
