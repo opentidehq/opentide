@@ -860,6 +860,18 @@ fn after_number_operator(source: &str, out: &[Lexeme]) -> bool {
 mod tests {
     use super::*;
 
+    /// Reading a quoted string adds the bytes it read to the work count
+    /// (`quoted_bytes_scanned`), on top of what was read before.
+    #[test]
+    fn quoted_strings_add_to_the_bytes_scanned() {
+        let before = quoted_bytes_scanned();
+        let _ = driven("a = \"bc\"");
+        let once = quoted_bytes_scanned();
+        assert!(once > before, "{before} -> {once}");
+        let _ = driven("a = 'bc'");
+        assert!(quoted_bytes_scanned() > once);
+    }
+
     /// The lexemes logos and the driver give, before the post-pass.
     fn driven(source: &str) -> Vec<Lexeme> {
         UNCLOSED.with(|u| u.set([0; 2]));
