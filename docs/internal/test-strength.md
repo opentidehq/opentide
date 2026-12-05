@@ -94,8 +94,8 @@ are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). T
   its lines, its reached count and the reached lines as `[first, last]` ranges. The sums are those
   of `cargo llvm-cov report --json --summary-only` for the run over all targets, which is the last
   run, so its profiles are still where `cargo llvm-cov report -p <crate>` reads them: the figure
-  for a crate is that command's. The ranges come from the same run's `--lcov`, and the command
-  fails if the two exports disagree on a file's lines.
+  for a crate is that command's. The ranges come from the same run's `--lcov`, which counts
+  lines a little differently (a file's ranges need not hold exactly its `reached` lines).
 - **`reach-by-target/<target>.json`**: `{"version": 1, "target": "kql", "files": {"crates/opentide-kql/src/lib.rs": [[3, 4], [9, 9]]}}`:
   the lines that target's inputs run, by path from the workspace root. Used by the pull request
   tier (#2766) to choose the targets whose reach touches a diff.

@@ -246,12 +246,12 @@ impl Reach {
 
 /// `reach.json` from one run's two exports: the sums are those of
 /// `cargo llvm-cov report --json --summary-only` (`summary`), the line ranges
-/// those of `--lcov` (`lcov`), and the two must agree file by file.
+/// those of `--lcov` (`lcov`). The two count lines a little differently, so a
+/// file's ranges need not hold exactly `reached` lines.
 ///
 /// # Errors
 ///
-/// A file under no workspace member; an LCOV file that disagrees with the
-/// summary about how many lines hold code or ran.
+/// A file under no workspace member.
 pub fn build_reach(
     scope: &Scope,
     summary: &[FileLines],
@@ -270,27 +270,13 @@ pub fn build_reach(
         if file.count == 0 {
             continue;
         }
-        let ranges = match lcov.get(&file.path) {
-            Some(lcov_file) => {
-                let reached = lcov_file.reached();
-                let (lines, ran) = (lcov_file.lines.len() as u64, reached.len() as u64);
-                if lines != file.count || ran != file.covered {
-                    bail!(
-                        "{}: the summary has {} lines of which {} ran, the lcov report {lines} \
-                         of which {ran}: the two exports are not of one run",
-                        file.path.display(),
-                        file.count,
-                        file.covered
-                    );
-                }
-                compact(&reached)
-            }
-            None if file.covered == 0 => Vec::new(),
-            None => bail!(
-                "{}: in the summary but not in the lcov report",
-                file.path.display()
-            ),
-        };
+        // The ranges are lcov's view of the lines that ran; llvm-cov's JSON
+        // summary counts lines differently (a line in a macro expansion, a
+        // line of a region), so the sums come from the summary alone.
+        let ranges = lcov
+            .get(&file.path)
+            .map(|lcov_file| compact(&lcov_file.reached()))
+            .unwrap_or_default();
         let entry = crates.entry(member.name.clone()).or_default();
         entry.lines += file.count;
         entry.reached += file.covered;
@@ -958,29 +944,32 @@ end_of_record
     }
 
     #[test]
-    fn reach_refuses_exports_that_disagree_and_files_outside_every_crate() {
-        let disagree = build_reach(
+    fn reach_takes_sums_from_the_summary_and_refuses_files_outside_every_crate() {
+        // The summary counts 6 lines where lcov has 5: the summary's sum stands.
+        let reach = build_reach(
             &scope(),
-            &[file("/w/crates/kql/src/lib.rs", 5, 3)],
+            &[file("/w/crates/kql/src/lib.rs", 6, 3)],
             &lcov(LCOV),
+        )
+        .unwrap();
+        assert_eq!(
+            (reach.crates["kql"].lines, reach.crates["kql"].reached),
+            (6, 3)
         );
-        assert!(
-            disagree.unwrap_err().to_string().contains("not of one run"),
-            "the summary says 3 ran, the lcov 4"
-        );
-        let outside = build_reach(&scope(), &[file("/elsewhere/x.rs", 1, 1)], &lcov(LCOV));
-        assert!(outside.unwrap_err().to_string().contains("/elsewhere/x.rs"));
-        let missing = build_reach(
+        // A file lcov does not list has no ranges.
+        let reach = build_reach(
             &scope(),
             &[file("/w/crates/kql/src/none.rs", 2, 1)],
             &lcov(LCOV),
-        );
+        )
+        .unwrap();
         assert!(
-            missing
-                .unwrap_err()
-                .to_string()
-                .contains("not in the lcov report")
+            reach.crates["kql"].files["crates/kql/src/none.rs"]
+                .ranges
+                .is_empty()
         );
+        let outside = build_reach(&scope(), &[file("/elsewhere/x.rs", 1, 1)], &lcov(LCOV));
+        assert!(outside.unwrap_err().to_string().contains("/elsewhere/x.rs"));
     }
 
     #[test]
