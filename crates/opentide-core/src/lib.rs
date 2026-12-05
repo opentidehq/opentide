@@ -4035,4 +4035,37 @@ x😀é
         assert_eq!(offset_to_position(outer, 2), Position::new(1, 0));
         assert_eq!(scans_from_the_start(), before + 1, "nothing is installed");
     }
+
+    /// Every `position_to_offset` call is one scan from the start of its text.
+    #[test]
+    fn position_to_offset_counts_each_scan_from_the_start() {
+        let before = crate::scans_from_the_start();
+        let source = "ab\ncd\n";
+        let at = |line, character| {
+            crate::position_to_offset(source, crate::Position { line, character })
+        };
+        assert_eq!(at(1, 1), 4);
+        assert_eq!(crate::scans_from_the_start(), before + 1);
+        assert_eq!(at(0, 2), 2);
+        assert_eq!(crate::scans_from_the_start(), before + 2);
+    }
+
+    /// An information finding is `Information`, not the warning it is built from.
+    #[test]
+    fn an_information_diagnostic_has_information_severity() {
+        let origin = crate::Position {
+            line: 0,
+            character: 0,
+        };
+        let range = crate::Range {
+            start: origin,
+            end: origin,
+        };
+        let info = crate::Diagnostic::information("code", "message", range);
+        assert_eq!(info.severity, crate::Severity::Information);
+        assert_eq!(info.code, "code");
+        assert_eq!(info.message, "message");
+        let warning = crate::Diagnostic::warning("code", "message", range);
+        assert_ne!(warning.severity, crate::Severity::Information);
+    }
 }

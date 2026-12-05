@@ -2780,4 +2780,23 @@ mod tests {
         assert_eq!(Value::Float(f64::NEG_INFINITY).to_string(), "-.inf");
         assert_eq!(Value::Float(f64::NAN).to_string(), ".nan");
     }
+
+    #[test]
+    fn a_tab_is_found_where_it_indents_or_starts_the_search() {
+        let at = |text: &str, from: usize| tab_after(text, Mark::new(from, 1, 1));
+        // A tab at the start of the search.
+        assert_eq!(at("\tx", 0), Some(0));
+        assert_eq!(at("ab\tx", 2), Some(2));
+        // A tab after text on the same line is not indentation, and not the start.
+        assert_eq!(at("a\tb", 0), None);
+        assert_eq!(at("ab\tx", 0), None);
+        // Indentation on a following line, after blanks.
+        assert_eq!(at("a\n \tb", 0), Some(3));
+        assert_eq!(at("a\n\tb", 0), Some(2));
+        // A CRLF is one break: two of them are two, so a tab after the second is in reach.
+        assert_eq!(at("a\r\n\r\n\tb", 0), Some(5));
+        // A third break is out of reach.
+        assert_eq!(at("a\r\n\r\n\r\n\tb", 0), None);
+        assert_eq!(at("a\n\n\n\tb", 0), None);
+    }
 }
