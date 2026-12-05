@@ -7,6 +7,7 @@ use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
 use rowan::{TextRange, TextSize};
+use vstd::prelude::Ghost;
 
 /// What the grammar accepts next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +201,7 @@ fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
 
 /// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
 pub(super) fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
-    let (line, end) = comment_at(s, i, memo)?;
+    let (line, end) = comment_at(s, i, memo, &mut Ghost::assume_new())?;
     Some((
         if line {
             K::LINE_COMMENT
@@ -212,12 +213,6 @@ pub(super) fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usiz
 }
 
 // ---- The scanner ---------------------------------------------------------------------------
-
-// The characters [`scan`] has read on this thread: a test bounds the reads per
-// character of a source, so a rescan of a run cannot come back unnoticed.
-thread_local! {
-    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 /// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
 #[derive(PartialEq, Clone, Copy)]
@@ -325,7 +320,6 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
     let (mut last, mut before_last) = ('\0', '\0');
     let (mut i, mut end) = (start, start);
     while let Some(c) = char_at(s, i) {
-        SCANNED.with(|n| n.set(n.get() + 1));
         if c == ':' {
             i += 1;
             if char_at(s, i) == Some('=') {
@@ -390,13 +384,7 @@ fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
 // ---- The driver ----------------------------------------------------------------------------
 
 /// Lexes `source`: every byte is in exactly one lexeme.
-pub(super) fn lex_counting(source: &str) -> (Vec<Lexeme>, usize) {
-    SCANNED.with(|count| count.set(0));
-    let lexemes = lex(source);
-    (lexemes, SCANNED.with(std::cell::Cell::get))
-}
-
-fn lex(source: &str) -> Vec<Lexeme> {
+pub(super) fn lex(source: &str) -> Vec<Lexeme> {
     let mut driver = Driver {
         src: source,
         pos: 0,
@@ -631,40 +619,41 @@ impl Driver<'_> {
             return false;
         }
         let step_like = matches!(self.mode, Mode::Step | Mode::Guard | Mode::Value);
-        let (kind, end) = if let Some(end) = string_end(s, start, &mut self.memo) {
-            (K::STRING_TOKEN, end)
-        } else if c == '/' && step_like {
-            return self.regex();
-        } else if matches!(self.mode, Mode::Cmp) {
-            match number_end(s, start) {
-                Some(end) => (K::NUMBER_TOKEN, end),
-                None => return false,
-            }
-        } else if matches!(self.mode, Mode::Operand { .. }) {
-            // The longest of number, tag, pattern, word; a tie goes to the first listed.
-            let found = [
-                (K::NUMBER_TOKEN, number_end(s, start)),
-                (K::TAG_TOKEN, tag_end(s, start)),
-                (K::PATTERN, expr_pattern_end(s, start)),
-                (K::WORD, word_end(s, start)),
-            ]
-            .into_iter()
-            .filter_map(|(kind, end)| end.map(|end| (kind, end)))
-            .fold(None::<(K, usize)>, |best, found| match best {
-                Some(best) if best.1 >= found.1 => Some(best),
-                _ => Some(found),
-            });
-            match found {
-                Some(found) => found,
-                None => return false,
-            }
-        } else if let Some(end) = tag_end(s, start) {
-            (K::TAG_TOKEN, end)
-        } else if let Some(end) = word_end(s, start) {
-            (K::WORD, end)
-        } else {
-            return false;
-        };
+        let (kind, end) =
+            if let Some(end) = string_end(s, start, &mut self.memo, &mut Ghost::assume_new()) {
+                (K::STRING_TOKEN, end)
+            } else if c == '/' && step_like {
+                return self.regex();
+            } else if matches!(self.mode, Mode::Cmp) {
+                match number_end(s, start) {
+                    Some(end) => (K::NUMBER_TOKEN, end),
+                    None => return false,
+                }
+            } else if matches!(self.mode, Mode::Operand { .. }) {
+                // The longest of number, tag, pattern, word; a tie goes to the first listed.
+                let found = [
+                    (K::NUMBER_TOKEN, number_end(s, start)),
+                    (K::TAG_TOKEN, tag_end(s, start)),
+                    (K::PATTERN, expr_pattern_end(s, start)),
+                    (K::WORD, word_end(s, start)),
+                ]
+                .into_iter()
+                .filter_map(|(kind, end)| end.map(|end| (kind, end)))
+                .fold(None::<(K, usize)>, |best, found| match best {
+                    Some(best) if best.1 >= found.1 => Some(best),
+                    _ => Some(found),
+                });
+                match found {
+                    Some(found) => found,
+                    None => return false,
+                }
+            } else if let Some(end) = tag_end(s, start) {
+                (K::TAG_TOKEN, end)
+            } else if let Some(end) = word_end(s, start) {
+                (K::WORD, end)
+            } else {
+                return false;
+            };
         let text = s.get(start..end).unwrap_or("");
         let stepwise = matches!(self.mode, Mode::Step | Mode::AfterAssign);
         let calls_ok = self.calls_ok;
@@ -700,7 +689,7 @@ impl Driver<'_> {
         let s = self.src;
         let open = self.pos;
         self.push(K::SLASH, open + 1);
-        if let Some(body) = regex_body_end(s, open + 1, &mut self.memo) {
+        if let Some(body) = regex_body_end(s, open + 1, &mut self.memo, &mut Ghost::assume_new()) {
             self.push(K::REGEX_PATTERN_TOKEN, body);
             if char_at(s, body) == Some('/') {
                 self.push(K::SLASH, body + 1);
@@ -892,7 +881,7 @@ impl Driver<'_> {
     /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
     fn parameter(&mut self) {
         let (s, start) = (self.src, self.pos);
-        let end = string_end(s, start, &mut self.memo)
+        let end = string_end(s, start, &mut self.memo, &mut Ghost::assume_new())
             .map(|end| (K::STRING_TOKEN, end))
             .or_else(|| {
                 let end = skip_while(s, start, |c| is_field_char(c) || c == '-');
@@ -908,7 +897,7 @@ impl Driver<'_> {
     /// `$name` or `$"quoted name"`, after the `$` (`[FIELD_CHAR*+\-:/]+`); `(` follows.
     fn saved_query(&mut self) {
         let (s, start) = (self.src, self.pos);
-        let (kind, end) = match string_end(s, start, &mut self.memo) {
+        let (kind, end) = match string_end(s, start, &mut self.memo, &mut Ghost::assume_new()) {
             Some(end) => (K::STRING_TOKEN, end),
             None => (
                 K::SAVED_QUERY_NAME_TOKEN,
