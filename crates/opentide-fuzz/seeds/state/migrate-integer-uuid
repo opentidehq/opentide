@@ -1,0 +1,8 @@
+name: Rule
+metadata:
+  uuid: 12345
+  schema: rule::1.1
+configurations:
+  sentinel_one:
+    rule_id::prod: 5
+detection_model: x

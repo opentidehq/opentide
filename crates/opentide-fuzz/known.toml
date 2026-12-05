@@ -1,0 +1,36 @@
+
+
+[[known]]
+target = "rewriters"
+input = "known/rewriters/kql-control-command"
+issue = 2798
+
+[[known]]
+target = "rewriters"
+input = "known/rewriters/compile-let-quote"
+issue = 2799
+
+[[known]]
+target = "docs"
+input = "known/docs/markdown-text-blank-line"
+issue = 2800
+
+[[known]]
+target = "docs"
+input = "known/docs/page-name-blank-line"
+issue = 2800
+
+[[known]]
+target = "docs"
+input = "known/docs/code-span-blank-line"
+issue = 2801
+
+[[known]]
+target = "docs"
+input = "known/docs/page-author-markup"
+issue = 2802
+
+[[known]]
+target = "docs"
+input = "known/docs/page-organisation-markup"
+issue = 2802

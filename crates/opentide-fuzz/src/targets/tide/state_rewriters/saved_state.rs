@@ -1,0 +1,476 @@
+//! `state` (#2776): the saved deployment state and what moves into it.
+//!
+//! The input is `<mode byte><rest>`; the mode (the byte modulo 5) says what
+//! the rest is:
+//!
+//! | mode | the rest | what runs |
+//! |------|----------|-----------|
+//! | 0 | the text of a shard file | `Shard::from_file` and `Shard::load` |
+//! | 1 | bytes a generator turns into a shard file | the same, on a file that mostly loads |
+//! | 2 | the text of a rule file | `migrate::plan`, then `run::migrate` on it |
+//! | 3 | bytes a generator turns into a rule file with vendor ids | the same |
+//! | 4 | the text of a review window | `Window::parse` |
+//!
+//! The oracles: a shard that loads renders to a text that loads back as
+//! itself, and rendering that again changes nothing; a migration that moves
+//! ids leaves every one in the shard, strips only whole lines of the rule,
+//! leaves a rule that plans to nothing more, and a second run does nothing;
+//! a rule that cannot be migrated is left as it was.
+
+use std::path::Path;
+
+use arbitrary::Unstructured;
+use opentide_workspace::fs::{FileSystem, MemoryFs, WriteFs};
+use opentide_workspace::review::{WINDOW_POSITIVE, WINDOW_SHAPE, Window, window_text};
+use opentide_workspace::state::SCHEMA_ID;
+use opentide_workspace::state::migrate::run::{self, RuleOutcome};
+use opentide_workspace::state::migrate::{self, Binding};
+use opentide_workspace::state::shard::{Shard, state_dir};
+use serde_json::{Map, Value, json};
+
+use crate::input::text;
+use crate::oracles;
+
+/// The rule's UUID in every input that does not choose its own.
+const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+/// The workspace folder in memory.
+const WORKSPACE: &str = "/w";
+
+/// The rules folder of that workspace.
+const RULES: &str = "/w/objects/rules";
+
+/// The rule file a migration reads.
+const RULE: &str = "/w/objects/rules/fuzz.yaml";
+
+/// The most a rule file or shard of an input may be: more only slows a run.
+const MAX_TEXT: usize = 16 * 1024;
+
+pub(super) fn state(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let mode = u.arbitrary::<u8>()? % 5;
+    match mode {
+        0 => shard(text(u)),
+        1 => {
+            let file = shard_file(u)?;
+            shard(&file);
+        }
+        2 => migration(text(u)),
+        3 => {
+            let rule = rule_file(u)?;
+            migration(&rule);
+        }
+        _ => window(text(u)),
+    }
+    Ok(())
+}
+
+// ---- The shard ----
+
+/// The path of the shard of [`UUID`] in the workspace.
+fn shard_path() -> std::path::PathBuf {
+    state_dir(Path::new(WORKSPACE)).join(format!("{UUID}.json"))
+}
+
+/// Loads `file` as the shard of [`UUID`], both ways ([`Shard::from_file`] and
+/// [`Shard::load`]), and when it loads, checks that it renders to itself.
+fn shard(file: &str) {
+    if file.len() > MAX_TEXT {
+        return;
+    }
+    let fs = MemoryFs::new();
+    let path = shard_path();
+    fs.write(&path, file);
+    let from_file = Shard::from_file(&fs, &path, Some(UUID));
+    let loaded = Shard::load(&fs, Path::new(WORKSPACE), UUID);
+    // The two readers agree on the file; the plain read takes the name from
+    // the file when none is expected.
+    assert_eq!(
+        from_file.as_ref().map(|shard| &shard.platforms).ok(),
+        loaded.as_ref().map(|shard| &shard.platforms).ok(),
+        "from_file and load read the same file differently"
+    );
+    let _ = Shard::from_file(&fs, &path, None);
+    let Ok(shard) = from_file else {
+        return;
+    };
+    assert!(shard.exists, "a shard read from a file exists");
+    for (platform, tenants) in &shard.platforms {
+        assert!(!tenants.is_empty(), "{platform}: a platform with no tenant");
+        for (tenant, id) in tenants {
+            assert!(
+                !tenant.is_empty() && tenant.trim() == tenant,
+                "{platform}: the tenant {tenant:?} is not trimmed and not empty"
+            );
+            assert!(!id.trim().is_empty(), "{platform}.{tenant}: a blank id");
+            assert_eq!(shard.get(platform, tenant), Some(id.as_str()));
+        }
+    }
+    renders_to_itself(&shard);
+}
+
+/// `shard` rendered, written and read again is `shard`, and its render is
+/// the render of what was read.
+fn renders_to_itself(shard: &Shard) {
+    let reads = |rendered: &String| -> Result<Shard, String> {
+        let fs = MemoryFs::new();
+        fs.write(&shard.path, rendered.as_str());
+        Shard::from_file(&fs, &shard.path, Some(&shard.object_uuid))
+            .map_err(|error| format!("{}: {}", error.code, error.message))
+    };
+    oracles::round_trip(
+        reads,
+        |shard: &Shard| shard.render().unwrap_or_default(),
+        shard,
+    );
+    let rendered = shard.render().unwrap_or_default();
+    assert!(
+        rendered.ends_with('\n') && !rendered.ends_with("\n\n"),
+        "a render ends in one line break: {rendered:?}"
+    );
+    oracles::idempotent(
+        |text: &String| {
+            reads(text)
+                .map(|shard| shard.render().unwrap_or_default())
+                .unwrap_or_default()
+        },
+        &rendered,
+    );
+}
+
+/// What a generated shard's pieces are drawn from: a name, a tenant, an id,
+/// each often valid and sometimes not.
+const PLATFORMS: &[&str] = &["sentinel_one", "crowdstrike", "splunk", "", "Sentinel_One"];
+const TENANTS: &[&str] = &["prod", "dev", "eu west", " padded ", "", "é"];
+const IDS: &[&str] = &[
+    "1",
+    "0",
+    "123456789012345678",
+    "0123",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+    "not an id",
+    "",
+    " 7 ",
+];
+
+/// One of `pool`, or a string drawn from the bytes.
+fn pick(u: &mut Unstructured<'_>, pool: &[&str]) -> arbitrary::Result<String> {
+    Ok(if u.ratio(7, 8)? {
+        (*u.choose(pool)?).to_owned()
+    } else {
+        let text: String = u.arbitrary()?;
+        text.chars().take(24).collect()
+    })
+}
+
+/// A shard file from the bytes: its schema, its UUID, its platforms (a few
+/// tenants each, with ids as strings, integers or something else), and keys
+/// of its own that a version does not read.
+fn shard_file(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    let mut platforms = Map::new();
+    for _ in 0..u.int_in_range(0..=3)? {
+        let mut tenants = Map::new();
+        for _ in 0..u.int_in_range(0..=3)? {
+            let id = match u.int_in_range(0..=9)? {
+                0 => json!(u.arbitrary::<i64>()?),
+                1 => Value::Null,
+                2 => json!(u.arbitrary::<bool>()?),
+                3 => json!([pick(u, IDS)?]),
+                _ => Value::String(pick(u, IDS)?),
+            };
+            tenants.insert(pick(u, TENANTS)?, id);
+        }
+        let tenants = if u.ratio(1, 16)? {
+            Value::Array(Vec::new())
+        } else {
+            Value::Object(tenants)
+        };
+        platforms.insert(pick(u, PLATFORMS)?, tenants);
+    }
+    let mut root = Map::new();
+    if u.ratio(15, 16)? {
+        root.insert("schema".into(), json!(SCHEMA_ID));
+    }
+    if u.ratio(15, 16)? {
+        let uuid = if u.ratio(15, 16)? {
+            UUID.to_owned()
+        } else {
+            pick(u, &[])?
+        };
+        root.insert("object_uuid".into(), Value::String(uuid));
+    }
+    if u.ratio(15, 16)? {
+        root.insert("platforms".into(), Value::Object(platforms));
+    }
+    for _ in 0..u.int_in_range(0..=2)? {
+        let key = pick(u, &["note", "extra", "schema_version"])?;
+        root.insert(key, json!(u.arbitrary::<String>()?));
+    }
+    Ok(Value::Object(root).to_string())
+}
+
+// ---- The migration ----
+
+/// The lines of `text`, each with its line break.
+fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// `inner` is `outer` with whole lines taken out: every line of `inner`
+/// appears in `outer`, in order.
+fn without_whole_lines(outer: &str, inner: &str) -> bool {
+    let mut outer = lines(outer).into_iter();
+    lines(inner)
+        .into_iter()
+        .all(|line| outer.any(|o| o == line))
+}
+
+/// `migrate::plan` on a rule file, then `run::migrate` on a workspace that
+/// holds it.
+fn migration(rule: &str) {
+    if rule.len() > MAX_TEXT {
+        return;
+    }
+    let (ids, edited) = migrate::plan(Path::new(RULE), rule);
+    let mut pairs: Vec<(&str, &str)> = ids
+        .bindings
+        .iter()
+        .map(|binding| (binding.platform.as_str(), binding.tenant.as_str()))
+        .collect();
+    let bound = pairs.len();
+    pairs.sort_unstable();
+    pairs.dedup();
+    assert_eq!(pairs.len(), bound, "a tenant is bound twice: {ids:?}");
+    let Some(edited) = edited else {
+        // Nothing to move, or it cannot be edited and says why.
+        if ids.errors.is_empty() {
+            assert!(
+                ids.removed.is_empty() || ids.bindings.is_empty() || !rule.contains("rule_id"),
+                "ids found, no edit and no error: {ids:?}"
+            );
+        }
+        return;
+    };
+    assert!(ids.errors.is_empty(), "an edit and a failure: {ids:?}");
+    assert!(!ids.removed.is_empty(), "an edit that removes nothing");
+    assert_eq!(ids.spans.len(), ids.removed.len(), "{ids:?}");
+    assert!(
+        edited.len() < rule.len(),
+        "the edit is not shorter than the rule"
+    );
+    assert!(
+        without_whole_lines(rule, &edited),
+        "the edit changed a line it did not remove:\n{rule:?}\n{edited:?}"
+    );
+    let (again, more) = migrate::plan(Path::new(RULE), &edited);
+    assert!(
+        again.removed.is_empty() && more.is_none(),
+        "the stripped rule still holds ids: {again:?}"
+    );
+    migrates(rule, &ids.bindings, &edited);
+}
+
+/// Runs the migration over a workspace of that one rule.
+fn migrates(rule: &str, bindings: &[Binding], edited: &str) {
+    let fs = MemoryFs::new();
+    fs.write(RULE, rule);
+    let migration = run::migrate(&fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
+    let after = fs.read(Path::new(RULE)).unwrap_or_default();
+    for report in &migration.rules {
+        match &report.outcome {
+            RuleOutcome::Migrated {
+                bindings: moved,
+                shard,
+                ..
+            } => {
+                assert_eq!(after, edited.as_bytes(), "the rule is not the planned edit");
+                assert!(
+                    moved.is_empty() || shard.is_some(),
+                    "ids moved to no shard: {report:?}"
+                );
+                let Some(uuid) = &report.uuid else {
+                    continue;
+                };
+                let kept = Shard::load(&fs, Path::new(WORKSPACE), uuid);
+                for binding in moved {
+                    let held = kept
+                        .as_ref()
+                        .ok()
+                        .and_then(|shard| shard.get(&binding.platform, &binding.tenant));
+                    assert_eq!(
+                        held,
+                        Some(binding.stored.as_str()),
+                        "{binding:?} was removed from the rule and is not in the shard"
+                    );
+                    assert!(
+                        bindings.contains(binding),
+                        "{binding:?} was moved and never planned"
+                    );
+                }
+            }
+            RuleOutcome::Failed(_) => {
+                assert_eq!(after, rule.as_bytes(), "a rule that failed was changed");
+            }
+            RuleOutcome::WriteFailed { message, .. } => {
+                panic!("a write to memory failed: {message}");
+            }
+            _ => {}
+        }
+    }
+    // A second run finds nothing more to move.
+    let second = run::migrate(&fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
+    assert!(
+        second.ids == 0
+            && second
+                .rules
+                .iter()
+                .all(|report| !matches!(report.outcome, RuleOutcome::Migrated { .. })),
+        "a second migration moved ids: {second:?}"
+    );
+}
+
+/// What a generated rule's lines are drawn from.
+const RULE_PLATFORMS: &[&str] = &["sentinel_one", "crowdstrike", "sentinel", "splunk", "yes"];
+const RULE_TENANTS: &[&str] = &["prod", "dev", "a b", "'quoted'", "\"dq\"", "1", ""];
+const RULE_IDS: &[&str] = &[
+    "12345",
+    "'12345'",
+    "\"678\"",
+    "0",
+    "-3",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "abc",
+    "null",
+    "[1, 2]",
+    "{a: 1}",
+    "1.5",
+    "true",
+    "",
+    "|\n        99\n",
+];
+
+/// A rule file with vendor ids written as the legacy forms: the one-tenant
+/// key `rule_id::<tenant>`, the `rule_id` and `rule_id_bundle` maps, flow
+/// style, comments, CRLF, in a few platform blocks.
+fn rule_file(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    let eol = if u.ratio(1, 8)? { "\r\n" } else { "\n" };
+    let uuid = match u.int_in_range(0..=5)? {
+        0 => "12345".to_owned(),
+        1 => "not-a-uuid".to_owned(),
+        2 => UUID.to_uppercase(),
+        _ => UUID.to_owned(),
+    };
+    let mut out =
+        format!("name: Rule{eol}metadata:{eol}  uuid: {uuid}{eol}  schema: rule::1.1{eol}");
+    if u.ratio(1, 8)? {
+        out.push_str("# a comment before the blocks");
+        out.push_str(eol);
+    }
+    out.push_str("configurations:");
+    out.push_str(eol);
+    for _ in 0..u.int_in_range(0..=3)? {
+        let platform = pick_plain(u, RULE_PLATFORMS)?;
+        out.push_str(&format!("  {platform}:{eol}"));
+        for _ in 0..u.int_in_range(0..=4)? {
+            let tenant = pick_plain(u, RULE_TENANTS)?;
+            let id = pick_plain(u, RULE_IDS)?;
+            match u.int_in_range(0..=6)? {
+                0 | 1 => out.push_str(&format!("    rule_id::{tenant}: {id}{eol}")),
+                2 => out.push_str(&format!("    rule_id:{eol}      {tenant}: {id}{eol}")),
+                3 => out.push_str(&format!(
+                    "    rule_id_bundle:{eol}      {tenant}: {id}{eol}      other: 7{eol}"
+                )),
+                4 => out.push_str(&format!("    rule_id: {{{tenant}: {id}}}{eol}")),
+                5 => out.push_str(&format!("    # kept{eol}    query: q # trailing{eol}")),
+                _ => out.push_str(&format!("    rule_id: {id}{eol}")),
+            }
+        }
+    }
+    if u.ratio(1, 4)? {
+        out.push_str(&format!("detection_model: x{eol}"));
+    }
+    Ok(out)
+}
+
+/// One of `pool`, or a short drawn string.
+fn pick_plain(u: &mut Unstructured<'_>, pool: &[&str]) -> arbitrary::Result<String> {
+    Ok(if u.ratio(15, 16)? {
+        (*u.choose(pool)?).to_owned()
+    } else {
+        let text: String = u.arbitrary()?;
+        text.chars().take(12).collect()
+    })
+}
+
+// ---- The review window ----
+
+/// `Window::parse` on a text: a window that parses is positive, in days,
+/// hours or minutes, and parses again from how its parts are written.
+fn window(text: &str) {
+    let _ = window_text(text);
+    match Window::parse(text) {
+        Ok(window) => {
+            assert!(window.count > 0, "a window of zero: {window:?}");
+            assert!(matches!(window.unit, 'd' | 'h' | 'm'), "{window:?}");
+            let written = format!("{}{}", window.count, window.unit);
+            assert_eq!(Window::parse(&written), Ok(window), "{written:?}");
+            let seconds: u64 = match window.unit {
+                'h' => 3600,
+                'm' => 60,
+                _ => 86_400,
+            };
+            let expected = window
+                .count
+                .checked_mul(seconds)
+                .and_then(|seconds| i64::try_from(seconds).ok());
+            assert_eq!(
+                window.duration().map(|duration| duration.as_secs()),
+                expected,
+                "{window:?}"
+            );
+            assert!(!window.text().is_empty());
+        }
+        Err(message) => {
+            assert!(
+                message == WINDOW_SHAPE || message == WINDOW_POSITIVE,
+                "{message:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_valid_rule_migrates_into_its_shard() {
+        let rule = format!(
+            "name: R\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
+             sentinel_one:\n    rule_id::prod: 12345\n    query: q\n"
+        );
+        migration(&rule);
+    }
+
+    #[test]
+    fn the_window_forms_parse() {
+        for text in [
+            "90d",
+            "12h",
+            "30m",
+            "90",
+            " 7d ",
+            "0",
+            "d",
+            "9999999999999999999d",
+        ] {
+            window(text);
+        }
+    }
+
+    #[test]
+    fn a_shard_that_is_not_json_is_refused() {
+        shard("not json");
+        shard("{}");
+    }
+}

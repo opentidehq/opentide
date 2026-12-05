@@ -2,6 +2,8 @@
 //! a Tide YAML file, the YAML node tree and its models (UC-1.2), the
 //! configuration TOML, and the semantic layer a rule file goes through (#1946).
 
+pub mod state_rewriters;
+
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 

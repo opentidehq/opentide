@@ -159,6 +159,10 @@ target! {
     framing: framing_saved, framing_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    state: state_saved, state_random;
+    promotion: promotion_saved, promotion_random;
+    rewriters: rewriters_saved, rewriters_random;
+    docs: docs_saved, docs_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
