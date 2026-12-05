@@ -75,7 +75,9 @@ fn cli(secrets: &[String; 2], text: &str) {
     let kept = checkable(&kept, CLI_MASK);
     let out = redactor.redact(text);
     oracles::no_secret(&kept, &out);
-    let args: Vec<String> = text.lines().map(str::to_owned).collect();
+    // One argument holds the whole text: a line split would cut a secret
+    // that holds a newline in two, and no redactor can see that.
+    let args = [text.to_owned(), format!("--password={text}")];
     let argv = redactor.argv(&args).join("\n");
     oracles::no_secret(&kept, &argv);
 }
