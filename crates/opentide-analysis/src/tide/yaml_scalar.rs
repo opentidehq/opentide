@@ -781,6 +781,17 @@ mod tests {
         scalar_at(source, key.scalar?, key.column)
     }
 
+    /// A plain scalar whose last byte is source byte 0 ends after it, at 1: the end is the last
+    /// mapped byte plus one, which a `-` would underflow.
+    #[test]
+    fn a_plain_scalar_at_the_start_of_the_source_ends_after_its_last_byte() {
+        let scalar = plain_scalar("x\n", 0, 0).unwrap();
+        assert_eq!(scalar.text(), "x");
+        assert_eq!(scalar.end(), 1);
+        let later = plain_scalar("ab\n", 0, 0).unwrap();
+        assert_eq!((later.text(), later.end()), ("ab", 2));
+    }
+
     /// A quoted scalar keeps the source text of each escape it decodes, in order: what tells
     /// where an escape stops, since the decoded character maps onto its first bytes.
     #[test]

@@ -273,7 +273,8 @@ impl TideObject {
         let goal = Version::new(goal.major(), goal.minor());
         // `walk_to` stops short of the goal only where no step leaves (past it, the goal would
         // not be on the family's chain, which a registered target in the family always is): the
-        // revision it stopped at is the one with no step.
+        // revision it stopped at is the one with no step. That the branch for the goal being
+        // past is unreachable rests on `every_revision_but_the_newest_has_one_step_to_the_next`.
         self.walk_to(goal)
             .map_err(|stopped| MigrationError::NoStep(stopped.schema_identifier().to_owned()))
     }

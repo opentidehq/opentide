@@ -471,6 +471,7 @@ mod tests {
         let frame = zstd::encode_all(&b"tiny"[..], 3).unwrap();
         let huge = inflate(&frame, u32::MAX as usize).unwrap();
         assert_eq!(huge, b"tiny");
+        // `==`, not `>=`: a larger reservation than the cap is a bug too.
         assert_eq!(huge.capacity(), MAX_RESERVE);
         let small = inflate(&frame, 100).unwrap();
         assert_eq!(small.capacity(), 100);
