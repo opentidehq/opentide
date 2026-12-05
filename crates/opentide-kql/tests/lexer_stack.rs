@@ -3,24 +3,17 @@
 //! the process on a small stack. Every token shape with such a group is
 //! lexed here at a million repeats on a 1 MB stack, and an unclosed string
 //! must stay linear (it takes the rest of the input as one error token).
+//! The work bound itself is proved: every scan past a match adds what it
+//! reads to a ghost count, at most four reads a byte over a whole source
+//! (`lex_reads_linear` in `src/lexer.rs`, #2711); the tests here are the
+//! counter-free cross-check on hostile text.
 
 #![expect(
     clippy::expect_used,
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_kql::inspect::{lex_spans, typed_literal_bytes_scanned};
-
-/// The bytes the typed-literal scan read lexing `source` (on a thread of
-/// its own, so the count is this lex's alone).
-fn typed_literal_scan(source: String) -> usize {
-    std::thread::spawn(move || {
-        let _ = lex_spans(&source);
-        typed_literal_bytes_scanned()
-    })
-    .join()
-    .expect("the lexer panicked")
-}
+use opentide_kql::inspect::lex_spans;
 
 /// Lexes `source` on a 1 MB stack thread; the process aborts on an overflow.
 fn lex_on_small_stack(source: String) -> Vec<(usize, usize, bool)> {
@@ -91,40 +84,44 @@ fn long_tokens_do_not_recurse_per_repetition() {
     }
 }
 
+/// Lexes `source` and checks the lexemes tile it within a time no linear
+/// lexer comes near (the work is proved linear, #2711: this is the
+/// cross-check, an absolute bound with a wide margin, not a ratio, #1694).
+fn lexes_in_linear_time(name: &str, source: String) -> Vec<(usize, usize, bool)> {
+    let len = source.len();
+    let started = std::time::Instant::now();
+    let spans = lex_on_small_stack(source);
+    assert!(
+        started.elapsed().as_secs() < 10,
+        "{name}: {:?} for {len} bytes: a scan per token",
+        started.elapsed()
+    );
+    assert_eq!(
+        spans.last().map_or(0, |s| s.1),
+        len,
+        "{name}: lexemes tile the source"
+    );
+    spans
+}
+
 /// Found by review (#1314): an unclosed typed literal scanned to the end of
 /// its line at every `datetime(`, so 20,000 of them on one line (220 KB)
-/// took 22.8 s. Each line is scanned once now. The work is counted, not
-/// timed (#1694: a wall-clock ratio failed on a busy CI runner): the bytes
-/// the scan reads stay within the input's length, and four times the input
-/// reads four times the bytes; scanning per `datetime(` read 16 times.
+/// took 22.8 s. Each line is scanned once now (the memo of `typed_scan`,
+/// whose reads are proved linear, #2711); 80,000 of them on one line would
+/// take minutes scanned once each.
 #[test]
 fn unclosed_typed_literals_are_linear() {
-    let source = "datetime(a ".repeat(20_000);
-    let spans = lex_on_small_stack(source.clone());
-    assert_eq!(spans.last().map(|s| s.1), Some(source.len()));
-    let n = 5_000;
-    let (small, large) = (
-        typed_literal_scan("datetime(a ".repeat(n)),
-        typed_literal_scan("datetime(a ".repeat(4 * n)),
-    );
-    assert!(small > 0, "the scan ran");
-    assert!(
-        large <= "datetime(a ".len() * 4 * n,
-        "{large} bytes read for {} of input: a scan per literal",
-        "datetime(a ".len() * 4 * n
-    );
-    assert!(
-        large < small * 8,
-        "{small} bytes read for {n} literals, {large} for {}: not linear",
-        4 * n
-    );
-    // Each line is scanned once, from its first `datetime(` to its end: 14
-    // bytes a line (`(a datetime(b` and the newline). Scanning again at the
-    // second `datetime(` reads 17.
-    let lines = "datetime(a datetime(b\n".repeat(n);
-    assert_eq!(typed_literal_scan(lines), 14 * n);
+    let n = 80_000;
+    let spans = lexes_in_linear_time("one line", "datetime(a ".repeat(n));
+    // `datetime`, `(`, `a`, ` ` each time: none is a literal.
+    assert_eq!(spans.len(), 4 * n);
+    let lines = "datetime(a datetime(b\n".repeat(n / 2);
+    lexes_in_linear_time("two a line", lines);
     // A closed one on a later line is still a literal.
-    let spans = lex_on_small_stack(format!("{source}\ndatetime(2024-01-01)"));
+    let spans = lexes_in_linear_time(
+        "closed after",
+        format!("{}\ndatetime(2024-01-01)", "datetime(a ".repeat(n)),
+    );
     assert_eq!(
         spans.last().map(|s| s.1 - s.0),
         Some("datetime(2024-01-01)".len())
@@ -137,14 +134,31 @@ fn unclosed_typed_literals_are_linear() {
 /// rest of the line once per literal. The memo now outlives the restart.
 #[test]
 fn an_error_token_keeps_the_typed_literal_memo() {
-    let n = 5_000;
-    let source = "datetime(a #".repeat(4 * n);
-    let read = typed_literal_scan(source.clone());
-    assert!(
-        read <= source.len(),
-        "{read} bytes read for {} of input: a scan per literal",
-        source.len()
-    );
-    let spans = lex_on_small_stack(source.clone());
-    assert_eq!(spans.last().map(|s| s.1), Some(source.len()));
+    lexes_in_linear_time("error tokens", "datetime(a #".repeat(80_000));
+}
+
+/// Each scan past a match, and the fix-ups after, on text built to make a
+/// rescanning lexer quadratic: an opener repeated with no closer, a probe
+/// that fails at the end, a near-keyword that falls back to a shorter token.
+#[test]
+fn hostile_repeats_lex_in_linear_time() {
+    let n = 100_000;
+    let cases: Vec<(&str, String)> = vec![
+        ("verbatim openers", "@'a'' ".repeat(n)),
+        ("verbatim doubled", format!("@\"{}", "\"\"a".repeat(n))),
+        ("fence openers", "```a`` ".repeat(n)),
+        ("escaped line ends", "'a\\\n".repeat(n)),
+        ("white space then not", "\u{3000}\u{2000}x".repeat(n)),
+        ("near white space", "\u{2000}\u{2010}".repeat(n)),
+        ("bracketed strings", "[\"a b\" ".repeat(n)),
+        ("bracketed names", "['a']".repeat(n)),
+        ("split words", "x = a-b-project-away ".repeat(n)),
+        ("near hyphen keywords", "graph-mark-component ".repeat(n)),
+        ("near timespans", "1.5millisecon ".repeat(n)),
+        ("near exponents", "1.5e+ ".repeat(n)),
+        ("typed literals", "int(1) long(".repeat(n)),
+    ];
+    for (name, source) in cases {
+        lexes_in_linear_time(name, source);
+    }
 }
