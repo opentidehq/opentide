@@ -297,7 +297,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
         LanguageId::Lucene => opentide_lucene::debug_roundtrip(text).0,
         LanguageId::Falco => opentide_falco::debug_roundtrip(text).0,
         LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
-        LanguageId::Yara => yara_tokens_text(text),
+        LanguageId::Yara => yara_token_spans_text(text),
         // SPL's parser is private: no tree text without a change to the crate (#2791).
         _ => return None,
     })
@@ -319,10 +319,11 @@ fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
     )
 }
 
-/// The text of YARA's CST: its tokens' spans laid end to end. The CST gives
-/// token events with spans, not a printable tree, so a gap or an overlap in the
-/// spans shows as a difference from the source.
-fn yara_tokens_text(text: &str) -> String {
+/// YARA's CST token spans laid end to end, copied from the source. This is a
+/// tiling check, not the tree's own text (the CST gives token events with spans,
+/// not a printable tree): a gap or an overlap in the spans shows as a
+/// difference from the source.
+fn yara_token_spans_text(text: &str) -> String {
     use yara_x_parser::cst::{CST, Event};
     let mut out = String::with_capacity(text.len());
     for event in CST::from(text).iter() {

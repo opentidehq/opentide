@@ -8,6 +8,8 @@
 //! the policy's per-crate gate, or its default. It reads no file and runs no
 //! process; `main.rs` does.
 
+pub mod fuzz;
+
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -27,6 +29,9 @@ pub struct Policy {
     /// The crates that hold only ghost code, which no run measures.
     #[serde(default)]
     pub ghost: Vec<Ghost>,
+    /// The fuzz reach gates (`cargo xtask coverage gate --fuzz`, #2763).
+    #[serde(default)]
+    pub fuzz: Option<fuzz::FuzzPolicy>,
 }
 
 /// A crate declared ghost-only: every line of it is Verus ghost code, which a
@@ -117,6 +122,19 @@ pub enum PolicyError {
         /// The crate.
         krate: String,
     },
+    /// The fuzz ratchet or a fuzz floor above 100 points.
+    FuzzOutOfRange {
+        /// `ratchet`, or the crate.
+        what: String,
+        /// The value written.
+        points: u8,
+    },
+    /// A fuzz floor for something that is not a workspace member, or for the
+    /// harness, which has no reach of its own.
+    FuzzStale {
+        /// The crate.
+        krate: String,
+    },
 }
 
 impl fmt::Display for PolicyError {
@@ -152,6 +170,15 @@ impl fmt::Display for PolicyError {
                 f,
                 "the policy declares `{krate}` ghost-only, but it is not a workspace member: \
                  remove the entry"
+            ),
+            Self::FuzzOutOfRange { what, points } => write!(
+                f,
+                "`[fuzz]` `{what}` is {points}: a ratchet or a floor is 0 to 100 points"
+            ),
+            Self::FuzzStale { krate } => write!(
+                f,
+                "`[fuzz.floor]` names `{krate}`, which is not a workspace member the replay \
+                 can reach: remove the entry"
             ),
         }
     }
@@ -478,6 +505,27 @@ pub fn check_policy(policy: &Policy, members: &[Member]) -> Vec<PolicyError> {
             });
         }
     }
+    if let Some(fuzz) = &policy.fuzz {
+        if fuzz.ratchet > 100 {
+            errors.push(PolicyError::FuzzOutOfRange {
+                what: "ratchet".to_owned(),
+                points: fuzz.ratchet,
+            });
+        }
+        for (krate, &floor) in &fuzz.floor {
+            if floor > 100 {
+                errors.push(PolicyError::FuzzOutOfRange {
+                    what: krate.clone(),
+                    points: floor,
+                });
+            }
+            if krate == fuzz::HARNESS || !names.contains(krate.as_str()) {
+                errors.push(PolicyError::FuzzStale {
+                    krate: krate.clone(),
+                });
+            }
+        }
+    }
     errors
 }
 
@@ -798,6 +846,40 @@ reason = "x"
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn the_fuzz_table_is_checked_against_the_members() {
+        let fuzz = |text: &str| {
+            check_policy(
+                &policy(&format!("default_lines = 80\n{text}")),
+                &workspace(),
+            )
+        };
+        assert!(fuzz("[fuzz]\nratchet = 2\n[fuzz.floor]\ncore = 30\nschema = 99").is_empty());
+        assert!(fuzz("").is_empty(), "no [fuzz] table is no fuzz gate");
+        assert_eq!(
+            fuzz("[fuzz]\nratchet = 101\n[fuzz.floor]\ncore = 101\ngone = 5\nopentide-fuzz = 1"),
+            vec![
+                PolicyError::FuzzOutOfRange {
+                    what: "ratchet".into(),
+                    points: 101
+                },
+                PolicyError::FuzzOutOfRange {
+                    what: "core".into(),
+                    points: 101
+                },
+                PolicyError::FuzzStale {
+                    krate: "gone".into()
+                },
+                PolicyError::FuzzStale {
+                    krate: "opentide-fuzz".into()
+                },
+            ]
+        );
+        // The ratchet is required, and nothing else is accepted.
+        assert!(Policy::parse("default_lines = 80\n[fuzz]\nfloor = {}").is_err());
+        assert!(Policy::parse("default_lines = 80\n[fuzz]\nratchet = 2\nceiling = 3").is_err());
     }
 
     #[test]
