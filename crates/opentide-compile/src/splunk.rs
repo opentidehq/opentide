@@ -1104,6 +1104,18 @@ mod tests {
         Tenant::from_json(&table).unwrap()
     }
 
+    /// The end of `i64` is out of range: a stretch that lands on 2^63 (the
+    /// float `i64::MAX` rounds to) is `None`, not a saturated `i64::MAX`; the
+    /// largest float below it, and the start of the range, are kept.
+    #[test]
+    fn a_stretch_to_two_to_the_63rd_minutes_is_too_long() {
+        assert_eq!(stretch(i64::MAX, 1e-30), None);
+        assert_eq!(stretch(1 << 62, 1.0), None);
+        assert_eq!(stretch((1 << 62) - (1 << 9), 1.0), Some(i64::MAX - 1023));
+        assert_eq!(stretch(i64::MIN / 2, 1.0), Some(i64::MIN));
+        assert_eq!(stretch(i64::MIN / 2 - 1024, 1.0), None);
+    }
+
     /// `enterprise_security` is a switch: `true` turns it on, `false` or
     /// no setting leaves it off.
     #[test]
