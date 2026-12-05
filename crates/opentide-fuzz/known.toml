@@ -1,16 +1,3 @@
-
-
-[[known]]
-target = "spl"
-input = "known/spl/comment-after-the-last-term-adds-a-wildcard-finding"
-issue = 2803
-
-[[class]]
-target = "spl"
-code = "same_codes"
-issue = 2803
-reason = "a comment after a query changes its findings"
-
 [[known]]
 target = "kql"
 input = "known/kql/selection-range-at-the-end-of-the-text"
@@ -142,14 +129,3 @@ target = "datadog"
 code = "selection_range_at_end"
 issue = 2830
 reason = "selectionRange at the end of a text answers a parent that does not contain it"
-
-[[known]]
-target = "credentials"
-input = "known/credentials/http-client-debug-proxy-password"
-issue = 2832
-
-[[class]]
-target = "credentials"
-code = "no_secret_http_client_debug"
-issue = 2832
-reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug); only the HttpClient Debug check uses this code"

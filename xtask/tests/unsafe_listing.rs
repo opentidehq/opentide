@@ -231,8 +231,7 @@ fn found() -> Result<BTreeMap<String, usize>, Box<dyn Error>> {
 fn every_unsafe_is_listed_with_its_reason() -> TestResult {
     let listed = listed()?;
     let found = found()?;
-    // The workspace holds no `unsafe` since tree-sitter and the browser
-    // build's libc left (#1231): the scan proves itself on a sample instead.
+    // The scan proves itself on a sample, whatever the workspace holds.
     let sample = "unsafe { f() } // unsafe\nlet s = \"unsafe\"; let unsafety = 1;\n";
     assert_eq!(
         unsafe_lines(&code_only(sample)),

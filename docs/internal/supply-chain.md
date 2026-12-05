@@ -34,7 +34,11 @@ checkout, and build dependencies (`cc`) run at build time and link nothing in, a
 
 **Advisories.** Vulnerable, unsound, unmaintained and yanked crates all fail. An exception is an
 `[advisories] ignore` entry with its reason and its follow-up issue; `cargo audit` reads the same
-list (`scripts/engine/audit.py ignores`). Today there is none.
+list (`scripts/engine/audit.py ignores`). Today there is one: RUSTSEC-2025-0141 (`bincode` 2.0.1,
+unmaintained), which `libafl` 0.16.1, the fuzzing engine's core (`crates/opentide-fuzz-engine`,
+[ADR 0020](adr/0020-fuzzing-engine.md)), serialises its state with. The engine is Linux-only,
+`publish = false` and in no wheel, package or binary we ship, and its follow-up is
+[#2786](https://github.com/opentidehq/opentide/issues/2786): drop the entry when `libafl` moves off `bincode`.
 
 RUSTSEC-2026-0542 (`humantime`, unmaintained) came only through the dev-dependency `trycmd` 1.2.1,
 which has no release without it; the command-line cases now run on `snapbox` (which has no
