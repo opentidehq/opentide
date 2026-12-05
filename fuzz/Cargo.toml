@@ -1,10 +1,10 @@
 [package]
-name = "opentide-fuzz"
+name = "opentide-fuzz-cargo"
 version = "0.0.0"
 edition = "2024"
 publish = false
 license = "EUPL-1.2"
-description = "cargo-fuzz targets for the opentide engines and the LSP host (#182)."
+description = "cargo-fuzz wrappers of the fuzz targets in crates/opentide-fuzz (#182), until the engine of #2761 replaces cargo-fuzz (#2765)."
 
 [package.metadata]
 cargo-fuzz = true
@@ -16,24 +16,9 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "0.4"
-# `queries`: the `semantic` target runs validate's queries check.
-opentide-analysis = { path = "../crates/opentide-analysis", features = ["queries"] }
-opentide-cli = { path = "../crates/opentide-cli" }
-# `semantic`: validate's compile check and the dry run, over a workspace in
-# memory.
-opentide-compile = { path = "../crates/opentide-compile" }
-opentide-core = { path = "../crates/opentide-core" }
-opentide-lsp = { path = "../crates/opentide-lsp" }
-# `exercise` asserts that no parse took a repair (`repairs`).
-opentide-parse = { path = "../crates/opentide-parse" }
-# The fuzzer converts into the rule models, platform blocks included, and
-# ships nothing.
-opentide-schema = { path = "../crates/opentide-schema" }
-serde = "1"
-opentide-workspace = { path = "../crates/opentide-workspace" }
-
-[lib]
-path = "src/lib.rs"
+# The targets, as functions over `arbitrary::Unstructured` (#2760): each
+# `fuzz_targets/<name>.rs` hands libFuzzer's bytes to one of them.
+opentide-fuzz = { path = "../crates/opentide-fuzz" }
 
 [[bin]]
 name = "kql"

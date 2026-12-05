@@ -1,0 +1,380 @@
+//! The inputs kept for a target, and `known.toml`.
+//!
+//! A target's saved inputs are every file of
+//!
+//! - `crates/testdata/corpus/<target>/`, each without its first line (a
+//!   metadata tag, `prod:…` after a comment marker, which in SPL opens a
+//!   comment that never closes), and
+//!   `crates/testdata/conformance/external/<target>/`: the language corpora,
+//!   read where they are;
+//! - `seeds/<target>/`, written by hand;
+//! - `regressions/<target>/`, one for each bug the fuzzer found;
+//! - `$OPENTIDE_FUZZ_CORPUS/<target>/` when that variable is set: a corpus
+//!   the nightly (or a local run) grew, which git never holds.
+//!
+//! An input `known.toml` lists is left out: it is expected to fail
+//! ([`Known`]).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+/// The variable that names a directory of corpora, one folder a target.
+pub const CORPUS_VARIABLE: &str = "OPENTIDE_FUZZ_CORPUS";
+
+/// The variable that limits a run to one target.
+pub const TARGET_VARIABLE: &str = "OPENTIDE_FUZZ_TARGET";
+
+/// This crate's folder.
+pub fn crate_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The repository's `crates/testdata`.
+fn testdata() -> PathBuf {
+    crate_dir().join("../testdata")
+}
+
+/// One saved input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    /// The file it came from, which a failure names.
+    pub path: PathBuf,
+    /// What the target reads: the file's bytes, less a corpus seed's first
+    /// line.
+    pub bytes: Vec<u8>,
+}
+
+/// A directory of saved inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Directory {
+    /// Where it is.
+    pub path: PathBuf,
+    /// Whether each file's first line is a metadata tag and not input
+    /// (`crates/testdata/corpus/`).
+    pub tagged: bool,
+    /// Whether the files are text a Windows checkout may have converted to
+    /// CRLF: read with `\n` line ends, as `parser_baseline.rs` reads them.
+    pub text: bool,
+}
+
+/// The directories that can hold `target`'s inputs, whether they exist or
+/// not, in the order they are read. `corpus` is `$OPENTIDE_FUZZ_CORPUS`.
+pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
+    let testdata = testdata();
+    let own = crate_dir();
+    let mut directories = vec![
+        Directory {
+            path: testdata.join("corpus").join(target),
+            tagged: true,
+            text: true,
+        },
+        Directory {
+            path: testdata.join("conformance/external").join(target),
+            tagged: false,
+            text: true,
+        },
+        Directory {
+            path: own.join("seeds").join(target),
+            tagged: false,
+            text: false,
+        },
+        Directory {
+            path: own.join("regressions").join(target),
+            tagged: false,
+            text: false,
+        },
+    ];
+    if let Some(corpus) = corpus {
+        directories.push(Directory {
+            path: corpus.join(target),
+            tagged: false,
+            text: false,
+        });
+    }
+    directories
+}
+
+/// `bytes` without its first line (the line break included); nothing when it
+/// has no line break. The metadata tag of a `corpus/` seed is that line.
+pub fn without_first_line(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().position(|b| *b == b'\n') {
+        Some(end) => bytes.get(end + 1..).unwrap_or_default(),
+        None => &[],
+    }
+}
+
+/// `bytes` with each `\r\n` a `\n`.
+pub fn with_lf_line_ends(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
+            at += 1;
+            continue;
+        }
+        out.push(byte);
+        at += 1;
+    }
+    out
+}
+
+/// Every file below `dir`, in path order; none when `dir` does not exist.
+/// A folder's `.gitattributes` is not an input.
+pub fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path
+                .file_name()
+                .is_some_and(|name| name != ".gitattributes")
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every saved input of `target`, `known` ones left out, in a fixed order.
+///
+/// # Panics
+/// On a file that cannot be read: a saved input that is not there is a
+/// failure, not an input fewer.
+pub fn inputs(target: &str, corpus: Option<&Path>, known: &[Known]) -> Vec<Input> {
+    let skipped: BTreeSet<PathBuf> = known
+        .iter()
+        .filter(|entry| entry.target == target)
+        .map(Known::path)
+        .collect();
+    let mut inputs = Vec::new();
+    for directory in directories(target, corpus) {
+        for path in files(&directory.path) {
+            if skipped.contains(&path) {
+                continue;
+            }
+            let bytes =
+                std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let bytes = if directory.text {
+                with_lf_line_ends(&bytes)
+            } else {
+                bytes
+            };
+            let bytes = if directory.tagged {
+                without_first_line(&bytes).to_vec()
+            } else {
+                bytes
+            };
+            inputs.push(Input { path, bytes });
+        }
+    }
+    inputs
+}
+
+/// `$OPENTIDE_FUZZ_CORPUS`, when set and not empty.
+///
+/// # Panics
+/// When it names a folder that does not exist: a typo must not replay nothing
+/// and pass.
+pub fn corpus_from_environment() -> Option<PathBuf> {
+    let dir = std::env::var_os(CORPUS_VARIABLE)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    assert!(
+        dir.is_dir(),
+        "{CORPUS_VARIABLE}={} is not a folder",
+        dir.display()
+    );
+    Some(dir)
+}
+
+/// Whether `name`'s replay runs: always, unless `$OPENTIDE_FUZZ_TARGET` names
+/// another target.
+pub fn selected(name: &str, limit: Option<&str>) -> bool {
+    limit.is_none_or(|limit| limit.is_empty() || limit == name)
+}
+
+/// [`selected`] for the process's environment.
+///
+/// # Panics
+/// When `$OPENTIDE_FUZZ_TARGET` names no target: a typo must not run nothing
+/// and pass.
+pub fn selected_by_environment(name: &str) -> bool {
+    let limit = std::env::var(TARGET_VARIABLE).ok();
+    if let Some(limit) = limit.as_deref().filter(|limit| !limit.is_empty()) {
+        assert!(
+            crate::find(limit).is_some(),
+            "{TARGET_VARIABLE}={limit} names no target"
+        );
+    }
+    selected(name, limit.as_deref())
+}
+
+/// One input a target fails on and nobody has fixed: a row of `known.toml`.
+///
+/// The replay expects it to fail, and fails when it starts to pass. The fix
+/// moves the input to `regressions/<target>/`, removes the row and adds a
+/// unit test that names the fault.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Known {
+    /// The target that fails.
+    pub target: String,
+    /// The input, as a path from this crate's folder
+    /// (`known/kql/crash-3f2a`), or absolute.
+    pub input: PathBuf,
+    /// The issue that tracks the bug.
+    pub issue: u64,
+}
+
+impl Known {
+    /// The input's path.
+    pub fn path(&self) -> PathBuf {
+        crate_dir().join(&self.input)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownFile {
+    #[serde(default)]
+    known: Vec<Known>,
+}
+
+/// Reads the rows of a `known.toml`.
+///
+/// # Errors
+/// The parse error, with the file's text in it.
+pub fn parse_known(text: &str) -> Result<Vec<Known>, toml::de::Error> {
+    toml::from_str::<KnownFile>(text).map(|file| file.known)
+}
+
+/// The rows of this crate's `known.toml`.
+///
+/// # Panics
+/// When the file is missing or does not parse.
+pub fn known() -> Vec<Known> {
+    let path = crate_dir().join("known.toml");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    parse_known(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_line_goes_with_its_line_break() {
+        assert_eq!(
+            without_first_line(b"``` prod:x\nquery\nmore"),
+            b"query\nmore"
+        );
+        assert_eq!(without_first_line(b"// prod:x\r\nquery"), b"query");
+        assert_eq!(without_first_line(b"no line break"), b"");
+        assert_eq!(without_first_line(b""), b"");
+        assert_eq!(without_first_line(b"tag\n"), b"");
+    }
+
+    #[test]
+    fn crlf_line_ends_become_lf() {
+        assert_eq!(with_lf_line_ends(b"a\r\nb\r\n"), b"a\nb\n");
+        assert_eq!(with_lf_line_ends(b"a\rb\r"), b"a\rb\r");
+        assert_eq!(with_lf_line_ends(b""), b"");
+    }
+
+    #[test]
+    fn a_target_is_limited_by_the_variable_only_when_it_names_another() {
+        assert!(selected("kql", None));
+        assert!(selected("kql", Some("")));
+        assert!(selected("kql", Some("kql")));
+        assert!(!selected("kql", Some("spl")));
+    }
+
+    #[test]
+    fn known_rows_read_and_unknown_keys_are_refused() {
+        assert_eq!(parse_known("").unwrap(), []);
+        let rows = parse_known("[[known]]\ntarget = \"kql\"\ninput = \"known/kql/a\"\nissue = 7\n")
+            .unwrap();
+        assert_eq!(
+            rows,
+            [Known {
+                target: "kql".into(),
+                input: "known/kql/a".into(),
+                issue: 7,
+            }]
+        );
+        assert_eq!(rows[0].path(), crate_dir().join("known/kql/a"));
+        assert!(
+            parse_known("[[known]]\ntarget = \"kql\"\ninput = \"a\"\nissue = 1\nwhy = 2\n")
+                .is_err()
+        );
+        assert!(parse_known("[[known]]\ntarget = \"kql\"\n").is_err());
+        assert!(parse_known("known = 3\n").is_err());
+    }
+
+    #[test]
+    fn the_directories_are_the_corpora_the_seeds_and_the_regressions() {
+        let plain = directories("spl", None);
+        let tagged: Vec<bool> = plain.iter().map(|d| d.tagged).collect();
+        assert_eq!(tagged, [true, false, false, false]);
+        let text: Vec<bool> = plain.iter().map(|d| d.text).collect();
+        assert_eq!(text, [true, true, false, false]);
+        assert!(plain[0].path.ends_with("testdata/corpus/spl"));
+        assert!(plain[1].path.ends_with("testdata/conformance/external/spl"));
+        assert!(plain[2].path.ends_with("seeds/spl"));
+        assert!(plain[3].path.ends_with("regressions/spl"));
+        let grown = directories("spl", Some(Path::new("/grown")));
+        assert_eq!(grown.len(), 5);
+        assert_eq!(grown[4].path, Path::new("/grown/spl"));
+        assert!(!grown[4].tagged);
+    }
+
+    #[test]
+    fn a_known_input_is_left_out_of_the_saved_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("kql")).unwrap();
+        std::fs::write(dir.path().join("kql/kept"), "T | take 1").unwrap();
+        std::fs::write(dir.path().join("kql/known"), "T | take 2").unwrap();
+        std::fs::write(dir.path().join("kql/.gitattributes"), "* -text").unwrap();
+        let known = vec![Known {
+            target: "kql".into(),
+            input: dir.path().join("kql/known"),
+            issue: 1,
+        }];
+        let with = inputs("kql", Some(dir.path()), &[]);
+        let without = inputs("kql", Some(dir.path()), &known);
+        let grown = |inputs: &[Input]| {
+            inputs
+                .iter()
+                .filter(|input| input.path.starts_with(dir.path()))
+                .map(|input| input.bytes.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            grown(&with),
+            [b"T | take 1".to_vec(), b"T | take 2".to_vec()]
+        );
+        assert_eq!(grown(&without), [b"T | take 1".to_vec()]);
+        // A row of another target leaves nothing out.
+        let other = vec![Known {
+            target: "spl".into(),
+            ..known[0].clone()
+        }];
+        assert_eq!(inputs("kql", Some(dir.path()), &other), with);
+    }
+
+    #[test]
+    fn a_missing_directory_holds_nothing() {
+        assert!(files(Path::new("/no/such/directory")).is_empty());
+    }
+}

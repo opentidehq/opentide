@@ -1,0 +1,105 @@
+# opentide-fuzz
+
+The fuzz targets of opentide, as functions, and the replay that runs them on every pull request
+(epic [#2759](https://github.com/opentidehq/opentide/issues/2759)). Stable Rust, no sanitizer, nothing
+shipped.
+
+A **target** is a name, a format and a function:
+
+```rust
+pub struct Target {
+    pub name: &'static str,
+    pub format: u32,
+    pub run: fn(&mut arbitrary::Unstructured<'_>) -> arbitrary::Result<()>,
+}
+```
+
+`run` reads what it needs from the bytes and runs the code under test. **A panic is the failure.**
+An `Err` (the bytes were too short or malformed for what the target wants) is not. `opentide_fuzz::all()`
+lists the targets and `opentide_fuzz::find(name)` finds one. Three drivers run the same function:
+nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the engine of #2761.
+
+## The targets
+
+| Area | Targets | What each does with its input |
+|------|---------|-------------------------------|
+| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | The input's text (up to its first invalid UTF-8 byte) goes through `analyze()`, then hover, completion and signature help at four offsets. No parse may take a repair (`opentide_parse::repairs`) |
+| `tide` | `tide` | The same, for a Tide YAML file, and its index, outline, links, lens and inlay hints |
+| `tide` | `from_node` | Bytes read as an object file, converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
+| `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
+| `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Over 16 KiB it is skipped |
+| `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
+| `lsp` | `framing` | The bytes as a client's raw stream, headers included |
+| `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
+| `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
+| `connectors`, `core` | none yet | |
+
+## Replaying
+
+```bash
+cargo nextest run -p opentide-fuzz                       # every saved input, and 2 s of random ones for each target
+CI=1 cargo nextest run -p opentide-fuzz --profile ci     # what the pull request gate runs
+OPENTIDE_FUZZ_TARGET=kql cargo nextest run -p opentide-fuzz
+```
+
+Each target has two tests:
+
+- **`<target>_saved`** runs every saved input. They are, for a target `<t>`:
+  `crates/testdata/corpus/<t>/` (each file *without its first line*, a metadata tag that is not
+  query text: in SPL it opens a comment that never closes) and
+  `crates/testdata/conformance/external/<t>/`, read where they are; `seeds/<t>/` (written by hand);
+  `regressions/<t>/` (one for each bug the fuzzer found); and `$OPENTIDE_FUZZ_CORPUS/<t>/` when that
+  variable is set. A failure names the file. An input slower than 30 s fails too. A target with no saved input at all (only `tide`, today) fails the test, so a renamed folder cannot pass with nothing in it. `OPENTIDE_FUZZ_TARGET` naming no target, or `OPENTIDE_FUZZ_CORPUS` naming no folder, fails loudly.
+- **`<target>_random`** runs [arbtest](https://docs.rs/arbtest) on random bytes, for two seconds
+  (`ARBTEST_BUDGET_MS`; `0` skips the run: coverage.yml sets it, since coverage must not move with
+  random inputs). Under `CI` it is not a time but a count: 400 inputs whose seeds follow from the
+  target's name, the same on every run and every runner, so a pull request gate passes or fails the
+  same code the same way (about two seconds for the slowest target; the budget is ignored but for `0`).
+  A failure prints its seed:
+  `ARBTEST_SEED=0x… cargo nextest run -p opentide-fuzz <target>_random` runs that one input again.
+
+`OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
+
+Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
+(#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
+`OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
+
+nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
+`mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin
+is a pipe that never closes.
+
+## `known.toml`: a bug found and not yet fixed
+
+A target that finds a bug adds a row and files the issue; the fix is its own pull request.
+
+```toml
+[[known]]
+target = "kql"
+input = "known/kql/columns-first-mut"   # a path from this crate's folder
+issue = 1234
+```
+
+The input is **expected to fail**: `<target>_saved` runs it apart from the others and fails when it
+passes (with the file, the issue and what to do). The fix moves the input to `regressions/<target>/`,
+removes the row and adds a unit test that names the fault. The file is empty today.
+
+## `FORMAT`
+
+`Target::format` is the version of how `run` reads its bytes: which byte picks a file, how a field
+is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
+exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
+the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1.
+
+## Adding a target
+
+1. Write `fn name(u: &mut Unstructured<'_>) -> arbitrary::Result<()>` in the area's module under
+   `src/targets/` and list it in that module's `TARGETS` with `format: 1`. Read the bytes with
+   `input::rest` (all of them) or `input::text` (the valid UTF-8 prefix) while the target is one
+   function of raw input; later targets build their input from `u` with generators.
+2. Add `name: name_saved, name_random;` to `target!` in `tests/replay.rs`
+   (`every_target_has_its_two_replay_tests` fails until you do).
+3. Put hand-written seeds in `seeds/<name>/`. A language's corpus is read from `crates/testdata`.
+4. For cargo-fuzz, until #2765: a `fuzz/fuzz_targets/<name>.rs` wrapper and its `[[bin]]` in `fuzz/Cargo.toml`.
+
+A target is a function of its input alone: no clock, no environment, no files outside a scratch folder.

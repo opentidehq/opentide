@@ -42,7 +42,8 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`; `fuzz/` keeps its own). A cr
 | application 0, 1 | [`opentide-lsp`](opentide-lsp/AGENTS.md), then [`opentide-cli`](opentide-cli/AGENTS.md) (the command line, UC-3.3, which hosts the language server: `lsp start`) |
 | facade | [`opentide`](opentide/AGENTS.md): the Rust SDK, the only crate with a stability promise (UC-5.1, #836) |
 | bindings | [`opentide-native`](../bindings/python/AGENTS.md) (`bindings/python/`), [`opentide-wasm`](opentide-wasm/AGENTS.md), [`opentide-node`](../bindings/node/AGENTS.md) (`bindings/node`, the npm package `@opentide/opentide`, UC-5.3) |
-| tooling | [`xtask`](../xtask/AGENTS.md) |
+| tooling 0 | [`opentide-fuzz`](opentide-fuzz/AGENTS.md) (the fuzz targets as functions, replayed under nextest, #2760; `fuzz/` keeps cargo-fuzz's wrappers until #2765), beside `xtask-verus` |
+| tooling 1 | [`xtask`](../xtask/AGENTS.md) (tier 1 of tooling once the engine of #2761 is placed between them) |
 
 ## Hard rules
 

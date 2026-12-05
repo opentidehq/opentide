@@ -2,11 +2,12 @@
 //! `analyze()` and the editor requests on Tide YAML, with the queries it
 //! injects (#182).
 
+use libfuzzer_sys::arbitrary::Unstructured;
 use libfuzzer_sys::fuzz_target;
-use opentide_analysis::LanguageId;
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(text) = std::str::from_utf8(data) {
-        opentide_fuzz::exercise(LanguageId::TideYaml, text);
-    }
+    // The target is `opentide_fuzz::find("tide")`: the function nextest replays
+    // and the engine of #2761 runs (crates/opentide-fuzz).
+    let target = opentide_fuzz::find("tide").expect("a tide target");
+    let _ = (target.run)(&mut Unstructured::new(data));
 });
