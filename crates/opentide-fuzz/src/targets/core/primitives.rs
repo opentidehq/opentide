@@ -1,7 +1,7 @@
 //! The `core` target: one facet of the core crate a run, picked by the first
 //! byte of the input.
 //!
-//! | Byte % 7 | Facet |
+//! | Byte % 8 | Facet |
 //! |---|---|
 //! | 0 | `Json` (`super::json`) |
 //! | 1 | `text` and `text_bound` (`super::text`) |
@@ -10,11 +10,12 @@
 //! | 4 | positions and UTF-16 (`super::positions`) |
 //! | 5 | the node tree's builder (`super::builder`) |
 //! | 6 | `Workspace::from_files` (`super::sdk`) |
+//! | 7 | the small helpers: words, ranges, line tables, masking, shell words (`super::helpers`) |
 
 use arbitrary::Unstructured;
 
 /// The facets, in the order the first byte picks them.
-pub const FACETS: u8 = 7;
+pub const FACETS: u8 = 8;
 
 /// The `core` target.
 pub fn core(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -25,6 +26,7 @@ pub fn core(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         3 => super::durations::run(u),
         4 => super::positions::run(u),
         5 => super::builder::run(u),
-        _ => super::sdk::run(u),
+        6 => super::sdk::run(u),
+        _ => super::helpers::run(u),
     }
 }
