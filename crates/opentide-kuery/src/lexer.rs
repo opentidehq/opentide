@@ -49,6 +49,8 @@ enum Token {
 struct Memo {
     from: usize,
     stop: usize,
+    /// The bytes the quote scans read, in all (the tests hold them to the proved bound).
+    reads: usize,
 }
 
 /// The length of the word unit at the start of `rest` (one character, or
@@ -115,6 +117,7 @@ fn quoted(lex: &mut logos::Lexer<'_, Token>) -> bool {
     let m = lex.span().end;
     let scanned = quote_end(lex.source(), m, lex.extras.from, lex.extras.stop);
     debug_assert!(scanned.read <= lex.source().len());
+    lex.extras.reads += scanned.read;
     lex.extras.from = scanned.from;
     lex.extras.stop = scanned.stop;
     match scanned.end {
@@ -283,6 +286,25 @@ mod tests {
         }
     }
 
+    /// The quote scans' reads over a whole lex of `source`: at most one per byte.
+    fn assert_bounded_quote_reads(source: &str) {
+        let mut lexer = Token::lexer(source);
+        while lexer.next().is_some() {}
+        assert!(
+            lexer.extras.reads <= source.len(),
+            "{} reads of {source:?}",
+            lexer.extras.reads
+        );
+    }
+
+    #[test]
+    fn the_quote_scans_read_each_byte_once_in_all() {
+        let alphabet = ["\"", "\\", "\n", "a", "é", " ", "\\\""];
+        for text in small_strings(&alphabet, 7) {
+            assert_bounded_quote_reads(&text);
+        }
+    }
+
     #[test]
     fn hostile_queries_lex_in_linear_time() {
         let n = 300_000;
@@ -295,6 +317,7 @@ mod tests {
             format!("{}\"", "x".repeat(n)),
             "\\and".repeat(n),
         ] {
+            assert_bounded_quote_reads(&source);
             let lexemes = lex(&source, true);
             let last = lexemes.last().map(|l| usize::from(l.range.end()));
             assert_eq!(last, Some(source.len()));

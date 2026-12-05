@@ -21,7 +21,7 @@
 //!   moves, so no regular expression scan follows it.
 //!
 //! The reads over a whole lex are bounded by [`lemma_total`]: at most
-//! `24 * len` bytes in all.
+//! `40 * len` bytes in all.
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{lead_width, lemma_ascii_char, lemma_char_end};
@@ -955,15 +955,19 @@ pub proof fn lemma_move(reads: int, pos: int, pos_after: int, k: int)
 
 /// The scans of one token of `tok >= 1` bytes: at most two term scans (a `TO`
 /// check scans the run it then takes), each reading at most `3 * tok + 3`,
-/// and the lookahead of the lexer's own dispatch, at most 8 bytes, read at
-/// most `20 * tok` in all.
+/// and the reads of the lexer's own dispatch, counted per path at most 24
+/// bytes: the first character (`peek`: one byte for the boundary check, four
+/// to decode), twice in a range's bound (10); on a `TO` check, the cut and the
+/// comparison with `TO` (3) and then `term`'s (a cut, and the compares with
+/// `*`, `AND`, `OR`, `NOT`, `&&`, `||`: at most 14), 22 in all; after a sign,
+/// the cut and the next character (5). They read at most `36 * tok` in all.
 pub proof fn lemma_token(scans: int, glue: int, tok: int)
     requires
         1 <= tok,
         scans <= 2 * (3 * tok + 3),
-        glue <= 8,
+        glue <= 24,
     ensures
-        scans + glue <= 20 * tok,
+        scans + glue <= 36 * tok,
 {
 }
 
@@ -1032,8 +1036,8 @@ pub proof fn lemma_rx_dead_no_scan(b: Seq<u8>, pos: int)
 {
 }
 
-/// Over a whole lex the scans read at most `24 * len` bytes: the term, bound,
-/// boost and white space scans at most `20` per byte, the phrase scan (with
+/// Over a whole lex the scans read at most `40 * len` bytes: the term, bound,
+/// boost and white space scans, and the dispatch's own reads, at most `36` per byte, the phrase scan (with
 /// its memo) at most one, the regular expression scan at most two.
 pub proof fn lemma_total(
     scan_reads: int,
@@ -1045,11 +1049,11 @@ pub proof fn lemma_total(
     dead: bool,
 )
     requires
-        scan_reads <= 20 * len,
+        scan_reads <= 36 * len,
         wf(phrase_reads, from, stop, len, len),
         wf_rx(rx_reads, len, len, dead),
     ensures
-        scan_reads + phrase_reads + rx_reads <= 24 * len,
+        scan_reads + phrase_reads + rx_reads <= 40 * len,
 {
 }
 

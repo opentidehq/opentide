@@ -44,6 +44,10 @@ struct Lexer<'s> {
     /// so an unclosed quote is read once, never from each later one.
     from: usize,
     stop: usize,
+    /// The bytes the phrase and regular expression scans read, in all (the tests hold them
+    /// to the proved bounds).
+    phrase_reads: usize,
+    regexp_reads: usize,
 }
 
 impl<'s> Lexer<'s> {
@@ -98,6 +102,7 @@ impl<'s> Lexer<'s> {
     fn phrase(&mut self) -> Option<usize> {
         let scanned = phrase_end(self.source, self.pos + 1, self.from, self.stop);
         debug_assert!(scanned.read <= self.source.len());
+        self.phrase_reads += scanned.read;
         self.from = scanned.from;
         self.stop = scanned.stop;
         scanned.end
@@ -108,6 +113,7 @@ impl<'s> Lexer<'s> {
         let scanned = regexp_end(self.source, self.pos + 1);
         debug_assert!(scanned.read <= self.source.len());
         debug_assert!(!scanned.closed || scanned.end.is_some());
+        self.regexp_reads += scanned.read;
         scanned.end
     }
 
@@ -236,6 +242,8 @@ pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
         mode: Mode::Normal,
         from: 0,
         stop: 0,
+        phrase_reads: 0,
+        regexp_reads: 0,
     };
     opentide_parse::lex_tokens(source, &mut lexer)
 }
@@ -445,6 +453,36 @@ mod tests {
         all
     }
 
+    /// The phrase and regular expression scans' reads over a lex of `source`.
+    fn scan_reads(source: &str) -> (usize, usize) {
+        let mut lexer = Lexer {
+            source,
+            pos: 0,
+            pending: None,
+            mode: Mode::Normal,
+            from: 0,
+            stop: 0,
+            phrase_reads: 0,
+            regexp_reads: 0,
+        };
+        opentide_parse::lex_tokens(source, &mut lexer);
+        (lexer.phrase_reads, lexer.regexp_reads)
+    }
+
+    fn assert_bounded_reads(source: &str) {
+        let (phrase, regexp) = scan_reads(source);
+        assert!(
+            phrase <= source.len(),
+            "phrase reads {phrase} of {}",
+            source.len()
+        );
+        assert!(
+            regexp <= 2 * source.len(),
+            "regexp reads {regexp} of {}",
+            source.len()
+        );
+    }
+
     #[test]
     fn the_proved_scans_lex_as_the_character_lexer_did() {
         let alphabet = [
@@ -456,6 +494,7 @@ mod tests {
             .chain(small_strings(&alphabet[10..], 5))
         {
             assert_eq!(lex(&text), lex_as_before(&text), "{text:?}");
+            assert_bounded_reads(&text);
         }
     }
 
@@ -467,6 +506,7 @@ mod tests {
         ];
         for text in small_strings(&alphabet, 5) {
             assert_eq!(lex(&text), lex_as_before(&text), "{text:?}");
+            assert_bounded_reads(&text);
         }
     }
 
@@ -490,6 +530,7 @@ mod tests {
             "-a".repeat(n),
             format!("{}\"", "x".repeat(n)),
         ] {
+            assert_bounded_reads(&source);
             let lexemes = lex(&source);
             let last = lexemes.last().map(|l| usize::from(l.range.end()));
             assert_eq!(last, Some(source.len()));
