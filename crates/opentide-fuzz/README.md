@@ -110,7 +110,7 @@ says that target's runs may go on past it, so they can look for others:
 ```toml
 [[class]]
 target = "kql"
-code = "lossless"          # an oracle's name, or a diagnostic code
+code = "lossless"          # the name of a check, or a diagnostic code
 issue = 1234
 reason = "the tree drops a byte after a lone surrogate escape"
 ```
@@ -119,7 +119,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
   running target has a row for the code. A target or an oracle can ask `known::tolerated(target, code)`.
 - The running target and its strictness are a thread-local `known::Scope`, not a global: `random` opens a
   tolerant one, and the replay opens a tolerant one for seeds and corpora and a **strict** one for each
-  known input and each `regressions/` input. With no scope open, nothing is tolerated, so an oracle's own
+  known input and each `regressions/` input. With no scope open, nothing is tolerated, so each check's own
   tests are strict.
 - A known input must still fail, tolerated or not, and `every_class_row_has_a_known_input_that_reproduces_it`
   fails when a class has no `[[known]]` input of its target that fails with a message containing its

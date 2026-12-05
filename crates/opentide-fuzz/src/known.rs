@@ -14,7 +14,7 @@
 //! target says which target runs and whether it is strict. The replay opens
 //! one with `strict` for each known input and each regression, and the random
 //! runs open a tolerant one. With no scope open nothing is tolerated: the
-//! oracles' own tests, and any other caller, are strict.
+//! the tests of each check, and any other caller, are strict.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -30,7 +30,7 @@ use crate::saved::crate_dir;
 pub struct Class {
     /// The target that shows it.
     pub target: String,
-    /// What fires: an oracle's name (`lossless`, `ranges_valid`) or a
+    /// What fires: the name of a check (`lossless`, `ranges_valid`) or a
     /// diagnostic code. A panic message that contains it is the class.
     pub code: String,
     /// The issue that tracks the bug.
