@@ -2805,18 +2805,19 @@ mod tests {
                 opentide_core::Position::new(0, i * 4 + 3),
             )
         };
-        let mut found = vec![Diagnostic::warning("field_comparison", "f", range(0))];
-        let ecs = vec![
-            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "t", range(1)),
-            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "u", range(2)),
-        ];
+        // The engine's hint at a range, then an ECS error at the same one: the merge reads the hint.
+        let mut hint = Diagnostic::warning("field_comparison", "f", range(0));
+        hint.severity = Severity::Hint;
+        let mut found = vec![hint];
+        let ecs = vec![Diagnostic::error(codes::ECS_TYPE_MISMATCH, "t", range(0))];
+        let read = found.len() + ecs.len();
         let before = merge_steps();
         merge(&mut found, ecs);
-        assert_eq!(found.len(), 3);
+        assert_eq!(found.len(), 1, "the error replaced the hint");
         let counted = merge_steps() - before;
         assert!(
-            counted > 3,
-            "{counted} steps counted for 3 diagnostics: the lookups were not added"
+            counted > read,
+            "{counted} steps counted for {read} diagnostics: the lookups were not added"
         );
     }
 
