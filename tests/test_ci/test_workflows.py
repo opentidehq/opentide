@@ -399,10 +399,18 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
         str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
     )
     assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
-    assert (
-        "--in-diff mutants-plan/mutants.diff" in script and '--shard "${SHARD}/${SHARDS}"' in script
-    )
+    assert "--in-diff mutants-plan/mutants.diff" in script and '"${scope[@]}"' in script
     assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    # Each shard's packages and part come from the plan, which weighs them by cost against
+    # the same box (run 47460346599's shard 1 drew slow mutants by count and reached a sixth).
+    assert "nightly_mutants.py shard-args --plan mutants-plan" in script
+    planner = (ROOT / "scripts" / "ci" / "nightly_mutants.py").read_text(encoding="utf-8")
+    box = re.search(r"^BOX_MINUTES = (\d+)$", planner, re.MULTILINE)
+    assert box is not None and int(shards["env"]["MUTANTS_MINUTES"]) == int(box[1])
+    upload = next(s for s in plan["steps"] if s.get("name") == "Upload the plan")
+    assert {"mutants-plan/shards.json", "mutants-plan/costs.json"} <= set(
+        upload["with"]["path"].split()
+    )
     assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
     # A mutant that loops while allocating must fail its test, not kill the runner (run
     # 47460346599): the tests run under nextest's `mutants` profile and its address-space cap,

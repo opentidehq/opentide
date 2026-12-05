@@ -440,8 +440,9 @@ jobs:
   # docs/internal/test-strength.md, "Every night"): cargo-mutants on the Rust
   # lines that changed since the commit the last night tested (its
   # `mutants-state` artifact; without one, a day back), never the whole
-  # workspace. The plan lists the mutants and splits them into shards of about
-  # 150; each shard runs them time-boxed; the report files one issue per pull
+  # workspace. The plan lists the mutants and splits them into shards by each
+  # package's measured cost per mutant (a slow package gets shards of its own,
+  # fast ones share); each shard runs them time-boxed; the report files one issue per pull
   # request whose new code has survivors no issue holds yet. Survivors never
   # fail the nightly: a shard's or the report's own error does.
   mutants-plan:
@@ -475,7 +476,8 @@ jobs:
       - name: The base, the diff and the shards
         id: plan
         run: python3 scripts/ci/nightly_mutants.py plan --out mutants-plan
-      # The diff, and the base each carried file was diffed from (the report's).
+      # The diff, the base each carried file was diffed from (the report's), the
+      # shards (each one's packages and part) and the costs per mutant they assumed.
       - name: Upload the plan
         if: steps.plan.outputs.count != '0'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -484,6 +486,8 @@ jobs:
           path: |
             mutants-plan/mutants.diff
             mutants-plan/bases.json
+            mutants-plan/shards.json
+            mutants-plan/costs.json
           retention-days: 14
 
   # One shard of the night's mutants, in a time box: `timeout` interrupts
@@ -537,7 +541,6 @@ jobs:
       # inside the runner's 16 GB.
       MUTANTS_TEST_AS_MB: "2048"
       SHARD: ${{ matrix.shard }}
-      SHARDS: ${{ needs.mutants-plan.outputs.shard-count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The run's own commit (github.sha), the plan's head: no job output is
@@ -588,9 +591,14 @@ jobs:
             done
           ) &
           sampler=$!
+          # The shard's packages and its part of them (`--package`, `--shard`),
+          # as the plan weighed them: one argument a line.
+          python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
+            --shard "${SHARD}" > mutants-scope.txt
+          mapfile -t scope < mutants-scope.txt
           timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
             cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
-              --shard "${SHARD}/${SHARDS}" --shuffle --timeout-multiplier 3 \
+              "${scope[@]}" --shuffle --timeout-multiplier 3 \
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output mutants-shard || status=$?
           kill "${sampler}" 2>/dev/null || true

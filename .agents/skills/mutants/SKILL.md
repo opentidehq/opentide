@@ -128,8 +128,12 @@ on the whole workspace and never on a pull request. Section "Every night" of `te
 the full contract. In short:
 
 1. **Plan.** `git diff -M <base> <head> -- '*.rs'`, then `cargo mutants --list --in-diff`, cut into
-   shards of about 150 mutants (at most 16, 12 at once).
-2. **Shards.** Each runs `cargo mutants --in-place --in-diff ... --shard k/n --shuffle
+   shards by time: each package's seconds per mutant (measured by the last report, kept in
+   `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
+   shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards, 12 at once).
+   The plan's summary lists each shard's packages and estimate; `shard-args` turns `shards.json`
+   into a shard's arguments.
+2. **Shards.** Each runs `cargo mutants --in-place --in-diff ... <packages, part> --shuffle
    --timeout-multiplier 3` inside a 100-minute box (`timeout --signal=INT`). `--shuffle` makes a box
    that ends early a random sample of the shard. Exit 0, 2, 3, 124 and 137 are success; any other
    exit fails the shard.
@@ -158,9 +162,11 @@ gets its own wrapper in that profile (opentide-lucene's million-field test has 4
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
 lost shard still shows how far it got. The report recovers either way, because the base stays put.
 
-A shard that **does** reach the box is a cost problem: its mutants are slow (an `opentide-cli`
-mutant takes about 3.5 minutes on the runner). `--shuffle` makes what it reached a sample, and the
-rest are carried. Shards weighted by each package's cost are #2753.
+A shard that **does** reach the box is a cost problem: its mutants were slower than the plan
+estimated. `--shuffle` makes what it reached a sample, and the rest are carried. The report's
+summary sets each shard's estimate against the time it took, and folds the night's seconds per
+mutant into the next plan's costs, so a package that got slower is planned for within a few nights.
+If one keeps overrunning, check its seed or measured cost, not the box.
 
 ## 5. Answering a `mutants` issue
 

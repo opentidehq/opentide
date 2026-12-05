@@ -301,7 +301,7 @@ scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F
 The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
 [`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
 Rust lines that changed since the commit the last night tested, never on the whole workspace, and
-never on a pull request or a push: mutation testing costs runner-hours (about 30 s a mutant), and a
+never on a pull request or a push: mutation testing costs runner-hours (5 to 80 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
 - **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
@@ -310,11 +310,24 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   it was, and the next window covers both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
-- **Sharded, time-boxed, in parallel.** About 150 mutants a shard, at most 16 shards, 12 at once
-  (runners stay free for the rest of the nightly). Each shard runs `cargo mutants --in-place
-  --in-diff ... --shard k/n --shuffle` under `timeout --signal=INT` for 100 minutes, which keeps
-  what it tested; `--shuffle` makes that a random sample, not the start of the list. Generated
-  code (each grammar's `src/generated/`, the binding's models) is excluded in `.cargo/mutants.toml`.
+- **Sharded by cost, time-boxed, in parallel.** A mutant's cost depends on its package: about
+  5 s in `opentide-core`, 35 s in the analysis or the connectors, 77 s in `opentide-cli` (run
+  47460346599, whose shard 1 drew `opentide-cli` mutants by count and reached a sixth of them).
+  So the plan estimates each package's time from its seconds per mutant (the last report's
+  measurements in `mutants-state`'s `costs`, else the seeds in `nightly_mutants.py`, 40 s for a
+  package nothing measured) and cuts shards of at most 72 minutes of mutants: the 100-minute box,
+  less 15 for the build and the baseline, less 15% for the estimate's error. A package over that
+  gets shards of its own (`--package P --shard k/n`); the others share shards, largest first
+  (`--package A --package B`, which also keeps a slow package's build out of their baseline). At
+  most 16 shards, 12 at once (runners stay free for the rest of the nightly); past 16 the shards
+  grow evenly, and the plan's summary names the packages that need more. `shards.json` in the
+  plan's artifact holds each shard's packages and estimate; the report's summary sets each
+  estimate against the time the shard took, and the report folds the night's seconds per mutant
+  into `costs` (a package's earlier cost weighing as at most 100 mutants, so a change shows within
+  days). Each shard runs `cargo mutants --in-place --in-diff ... <its packages and part> --shuffle`
+  under `timeout --signal=INT` for 100 minutes, which keeps what it tested; `--shuffle` makes that
+  a random sample, not the start of the list. Generated code (each grammar's `src/generated/`, the
+  binding's models) is excluded in `.cargo/mutants.toml`.
 - **What the box did not reach is carried.** The state lists each file with a mutant the time
   box did not reach (a shard the build and baseline filled reaches none), with the base it was
   diffed from; the next night diffs that file from that base again, so its mutants come back. A
