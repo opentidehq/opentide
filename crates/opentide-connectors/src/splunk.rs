@@ -542,7 +542,7 @@ impl Splunk {
         let mut builder = cx
             .http
             .request(method, &url)
-            .header("Authorization", authorization);
+            .secret_header("Authorization", authorization);
         if let Some(body) = body {
             builder = builder
                 .header("Content-Type", "application/x-www-form-urlencoded")

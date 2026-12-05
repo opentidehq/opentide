@@ -328,7 +328,7 @@ impl<'a> Client<'a> {
             .header("Content-Type", "application/json")
             .body(bytes);
         builder = if service {
-            builder.header("X-API-Key", key.expose())
+            builder.secret_header("X-API-Key", key.expose())
         } else {
             builder.basic_auth(key.expose(), Some(""))
         };

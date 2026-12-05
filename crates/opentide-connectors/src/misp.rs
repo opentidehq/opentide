@@ -298,7 +298,7 @@ impl MispClient {
         let mut builder = self
             .http
             .request(method, &url)
-            .header(http::header::AUTHORIZATION, &self.key)
+            .secret_header(http::header::AUTHORIZATION, &self.key)
             .header(http::header::USER_AGENT, &self.user_agent)
             .header(http::header::ACCEPT, "application/json")
             .header(http::header::CONTENT_TYPE, "application/json");

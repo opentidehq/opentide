@@ -3315,6 +3315,8 @@ dependencies = [
  "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
+ "proptest",
+ "pulldown-cmark",
  "rayon",
  "regex",
  "schemars",

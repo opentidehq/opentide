@@ -221,7 +221,7 @@ impl CarbonBlack {
         let mut builder = cx
             .http
             .request(method.clone(), &uri)
-            .header("X-Auth-Token", org.token.expose());
+            .secret_header("X-Auth-Token", org.token.expose());
         if let Some(body) = body {
             let bytes = serde_json::to_vec(body).map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),
