@@ -77,6 +77,8 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # A test-only dependency affects the crate that tests with it.
     "xtask": ("xtask", [("opentide-schema", "dev")]),
     "opentide-compare": ("crates/opentide-compare", []),
+    # The fuzzing engine (#2761): a binary no other crate reads.
+    "opentide-fuzz-engine": ("crates/opentide-fuzz-engine", []),
     # The anchors (changes.ANCHORS), built with every pull request's crates,
     # both verified (xtask/verus.toml), as in the real workspace: the
     # connectors read the workspace, which reads opentide-schema.
@@ -512,11 +514,18 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
-        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify"}),
+        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
         (
             ".github/workflows/ci.yml",
-            {"vocab", "fields", "stubs", "wiring", "website", "verify"},
+            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
         ),
+        # The fuzzing engine's smoke test (`fuzz-smoke`, #2761): the engine, the command
+        # that builds and runs it, and the toolchain. A crate's `build` checks stay quiet.
+        ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz"}),
+        ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
+        ("xtask/src/fuzz/wrapper.rs", {"fuzz"}),
+        ("rust-toolchain.toml", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
+        ("xtask/src/bench/mod.rs", set()),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
         ("scripts/engine/fuzz.sh", {"wiring"}),

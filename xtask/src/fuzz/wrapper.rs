@@ -6,6 +6,17 @@
 //! always is), so [`main`] runs before the command line is parsed, adds what the
 //! crate needs and runs rustc.
 //!
+//! **With a compiler cache** (CI sets `RUSTC_WRAPPER=sccache`) cargo would run
+//! `sccache xtask rustc <arguments>`, and sccache, which takes its first argument
+//! for the compiler, cannot cache that: it reads `rustc` and the crate's source
+//! as two inputs and gives up (measured in ADR 0020: every workspace crate
+//! "non-cacheable", while the third-party crates around them hit 100%). So with a
+//! `RUSTC_WRAPPER` in the environment, `build` makes xtask the outer wrapper
+//! instead, for every crate: the cache's name moves to `OPENTIDE_FUZZ_CACHE`, the
+//! workspace members' directories go in `OPENTIDE_FUZZ_MEMBERS` (cargo sets
+//! `CARGO_MANIFEST_DIR` for each compile, which says whose it is), and xtask runs
+//! `<cache> rustc <arguments> <flags>`, so the flags are part of the cache's key.
+//!
 //! What a crate needs ([`extra_flags`], one decision per compiler call):
 //!
 //! - **`--cfg fuzzing`** for every workspace crate, a build script's or a proc
@@ -19,6 +30,7 @@
 //!   crate names, narrows that set (the PR tier fuzzes the crates a diff touches).
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 /// The variable that turns xtask into the wrapper.
@@ -27,6 +39,10 @@ pub const WRAPPER_VAR: &str = "OPENTIDE_FUZZ_WRAPPER";
 pub const INSTRUMENT_VAR: &str = "OPENTIDE_FUZZ_INSTRUMENT";
 /// The variable that names a compiler cache to run rustc through (sccache).
 pub const CACHE_VAR: &str = "OPENTIDE_FUZZ_CACHE";
+/// The variable that lists the workspace members' directories (as `PATH` does its own),
+/// set when xtask is the outer wrapper and so sees every crate cargo builds. Unset,
+/// every crate the wrapper sees is a member: cargo wraps only those.
+pub const MEMBERS_VAR: &str = "OPENTIDE_FUZZ_MEMBERS";
 
 /// The crates that are never instrumented, though they are named `opentide_*`.
 const NEVER_INSTRUMENTED: &[&str] = &["opentide_fuzz_engine", "xtask"];
@@ -103,16 +119,52 @@ pub fn instrumented(call: &Call, only: Option<&[String]>) -> bool {
         && only.is_none_or(|names| names.iter().any(|only| only == name))
 }
 
+/// What the environment says about a compiler call.
+#[derive(Debug, Default)]
+pub struct Policy {
+    /// `OPENTIDE_FUZZ_INSTRUMENT`, parsed.
+    pub only: Option<Vec<String>>,
+    /// `OPENTIDE_FUZZ_MEMBERS`, parsed: the workspace members' directories.
+    pub members: Option<Vec<PathBuf>>,
+    /// `CARGO_MANIFEST_DIR`: the directory of the package being compiled.
+    pub manifest_dir: Option<PathBuf>,
+}
+
+impl Policy {
+    /// Reads the policy from the process's environment.
+    #[must_use]
+    pub fn from_environment() -> Self {
+        let members = std::env::var_os(MEMBERS_VAR)
+            .map(|list| std::env::split_paths(&list).collect::<Vec<_>>());
+        Self {
+            only: parse_instrument(std::env::var(INSTRUMENT_VAR).ok().as_deref()),
+            members,
+            manifest_dir: std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from),
+        }
+    }
+
+    /// Whether the crate being compiled is a workspace member. Without a member list the
+    /// wrapper is cargo's workspace wrapper, which sees members only.
+    #[must_use]
+    pub fn is_member(&self) -> bool {
+        match (&self.members, &self.manifest_dir) {
+            (None, _) => true,
+            (Some(members), Some(dir)) => members.iter().any(|member| member == dir),
+            (Some(_), None) => false,
+        }
+    }
+}
+
 /// The flags to add to `call`: none for a call that names no crate (cargo's
-/// `rustc -vV` probes), `--cfg fuzzing` for a workspace crate, and the coverage
-/// flags when [`instrumented`].
+/// `rustc -vV` probes) or a crate that is not a workspace member, `--cfg fuzzing` for a
+/// member, and the coverage flags when [`instrumented`].
 #[must_use]
-pub fn extra_flags(call: &Call, only: Option<&[String]>) -> Vec<&'static str> {
-    if call.crate_name.is_none() {
+pub fn extra_flags(call: &Call, policy: &Policy) -> Vec<&'static str> {
+    if call.crate_name.is_none() || !policy.is_member() {
         return Vec::new();
     }
     let mut flags = vec!["--cfg", "fuzzing"];
-    if instrumented(call, only) {
+    if instrumented(call, policy.only.as_deref()) {
         flags.extend_from_slice(COVERAGE_FLAGS);
     }
     flags
@@ -127,8 +179,7 @@ pub fn main(arguments: &[OsString]) -> ExitCode {
         return ExitCode::from(2);
     };
     let call = Call::parse(rest);
-    let only = parse_instrument(std::env::var(INSTRUMENT_VAR).ok().as_deref());
-    let flags = extra_flags(&call, only.as_deref());
+    let flags = extra_flags(&call, &Policy::from_environment());
     let cache = std::env::var_os(CACHE_VAR).filter(|cache| !cache.is_empty());
     let mut command = match &cache {
         Some(cache) => {
@@ -159,6 +210,18 @@ mod tests {
         Call::parse(arguments)
     }
 
+    /// Every crate cargo's workspace wrapper sees is a member.
+    fn all() -> Policy {
+        Policy::default()
+    }
+
+    fn only(names: &[String]) -> Policy {
+        Policy {
+            only: Some(names.to_vec()),
+            ..Policy::default()
+        }
+    }
+
     const KQL_TARGET: &[&str] = &[
         "--crate-name",
         "opentide_kql",
@@ -172,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_crate_under_test_gets_the_cfg_and_the_coverage_flags() {
-        let flags = extra_flags(&call(KQL_TARGET), None);
+        let flags = extra_flags(&call(KQL_TARGET), &all());
         assert_eq!(&flags[..2], ["--cfg", "fuzzing"]);
         assert_eq!(&flags[2..], COVERAGE_FLAGS);
     }
@@ -182,7 +245,7 @@ mod tests {
         for name in ["opentide_fuzz_engine", "xtask"] {
             let arguments = ["--crate-name", name, "--target", "t"];
             assert_eq!(
-                extra_flags(&call(&arguments), None),
+                extra_flags(&call(&arguments), &all()),
                 ["--cfg", "fuzzing"],
                 "{name}"
             );
@@ -193,9 +256,9 @@ mod tests {
     fn a_build_for_the_host_gets_no_coverage() {
         // With an explicit --target, build scripts and proc macros are built without it.
         let arguments = ["--crate-name", "build_script_build", "--crate-type", "bin"];
-        assert_eq!(extra_flags(&call(&arguments), None), ["--cfg", "fuzzing"]);
+        assert_eq!(extra_flags(&call(&arguments), &all()), ["--cfg", "fuzzing"]);
         let arguments = ["--crate-name", "opentide_kql", "--crate-type", "lib"];
-        assert_eq!(extra_flags(&call(&arguments), None), ["--cfg", "fuzzing"]);
+        assert_eq!(extra_flags(&call(&arguments), &all()), ["--cfg", "fuzzing"]);
     }
 
     #[test]
@@ -206,14 +269,14 @@ mod tests {
         ] {
             let mut arguments = vec!["--crate-name", "opentide_schema_derive", "--target", "t"];
             arguments.extend(crate_type);
-            assert_eq!(extra_flags(&call(&arguments), None), ["--cfg", "fuzzing"]);
+            assert_eq!(extra_flags(&call(&arguments), &all()), ["--cfg", "fuzzing"]);
         }
     }
 
     #[test]
     fn a_crate_not_named_opentide_gets_no_coverage() {
         let arguments = ["--crate-name", "serde_json", "--target", "t"];
-        assert_eq!(extra_flags(&call(&arguments), None), ["--cfg", "fuzzing"]);
+        assert_eq!(extra_flags(&call(&arguments), &all()), ["--cfg", "fuzzing"]);
         // The prefix is the name's, not a substring of it.
         let arguments = ["--crate-name", "xopentide_x", "--target", "t"];
         assert!(!instrumented(&call(&arguments), None));
@@ -230,18 +293,21 @@ mod tests {
 
     #[test]
     fn a_probe_that_names_no_crate_is_left_alone() {
-        assert!(extra_flags(&call(&["-vV"]), None).is_empty());
-        assert!(extra_flags(&call(&["-", "--print=file-names"]), None).is_empty());
+        assert!(extra_flags(&call(&["-vV"]), &all()).is_empty());
+        assert!(extra_flags(&call(&["-", "--print=file-names"]), &all()).is_empty());
     }
 
     #[test]
     fn the_instrument_list_narrows_the_coverage_flags_only() {
-        let only = parse_instrument(Some("opentide-kql, opentide_spl")).expect("a list");
-        assert_eq!(only, ["opentide_kql", "opentide_spl"]);
-        assert!(instrumented(&call(KQL_TARGET), Some(&only)));
+        let names = parse_instrument(Some("opentide-kql, opentide_spl")).expect("a list");
+        assert_eq!(names, ["opentide_kql", "opentide_spl"]);
+        assert!(instrumented(&call(KQL_TARGET), Some(&names)));
         let lsp = ["--crate-name", "opentide_lsp", "--target", "t"];
-        assert!(!instrumented(&call(&lsp), Some(&only)));
-        assert_eq!(extra_flags(&call(&lsp), Some(&only)), ["--cfg", "fuzzing"]);
+        assert!(!instrumented(&call(&lsp), Some(&names)));
+        assert_eq!(
+            extra_flags(&call(&lsp), &only(&names)),
+            ["--cfg", "fuzzing"]
+        );
     }
 
     #[test]
@@ -250,6 +316,48 @@ mod tests {
         assert_eq!(parse_instrument(Some("")), None);
         assert_eq!(parse_instrument(Some(" , ")), None);
         assert!(instrumented(&call(KQL_TARGET), None));
+    }
+
+    #[test]
+    fn as_the_outer_wrapper_only_a_member_gets_flags() {
+        // With a member list the wrapper sees every crate cargo builds, third-party ones too.
+        let policy = |dir: &str| Policy {
+            members: Some(vec![
+                PathBuf::from("/w/crates/opentide-kql"),
+                PathBuf::from("/w/xtask"),
+            ]),
+            manifest_dir: Some(PathBuf::from(dir)),
+            ..Policy::default()
+        };
+        let own = policy("/w/crates/opentide-kql");
+        assert!(own.is_member());
+        assert_eq!(
+            &extra_flags(&call(KQL_TARGET), &own)[..2],
+            ["--cfg", "fuzzing"]
+        );
+        assert_eq!(
+            extra_flags(&call(KQL_TARGET), &own).len(),
+            2 + COVERAGE_FLAGS.len()
+        );
+        // A crate of the registry, even one named like ours, is left as cargo built it.
+        let other = policy("/root/.cargo/registry/src/x/opentide_kql-1.0.0");
+        assert!(!other.is_member());
+        assert!(extra_flags(&call(KQL_TARGET), &other).is_empty());
+        // A directory that merely starts like a member's is not the member's.
+        assert!(!policy("/w/crates/opentide-kql-extra").is_member());
+        // No manifest directory: not known to be a member.
+        let blind = Policy {
+            manifest_dir: None,
+            ..policy("")
+        };
+        assert!(!blind.is_member());
+    }
+
+    #[test]
+    fn the_member_list_is_read_as_a_path_list() {
+        let joined = std::env::join_paths(["/a/one", "/b/two"]).expect("joinable");
+        let split: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(split, [PathBuf::from("/a/one"), PathBuf::from("/b/two")]);
     }
 
     #[test]

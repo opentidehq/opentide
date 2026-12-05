@@ -102,3 +102,92 @@ fn print_report(report: &Report) {
         report.end_edges
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Args {
+        Args::try_parse_from(std::iter::once("opentide-fuzz-engine").chain(list.iter().copied()))
+            .expect("the arguments parse")
+    }
+
+    #[test]
+    fn the_arguments_parse() {
+        let parsed = args(&[
+            "magic",
+            "--seconds",
+            "3",
+            "--seed",
+            "9",
+            "--out",
+            "o",
+            "a",
+            "b",
+        ]);
+        assert_eq!(parsed.target.as_deref(), Some("magic"));
+        assert_eq!((parsed.seconds, parsed.seed), (3, Some(9)));
+        assert_eq!(parsed.out, Some(PathBuf::from("o")));
+        assert_eq!(parsed.seeds, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert!(args(&["--list"]).list);
+        assert!(
+            Args::try_parse_from(["opentide-fuzz-engine"]).is_err(),
+            "a target or --list"
+        );
+    }
+
+    #[test]
+    fn list_and_an_unknown_target_end_cleanly_and_with_a_usage_error() {
+        assert_eq!(run(&args(&["--list"])), ExitCode::SUCCESS);
+        assert_eq!(run(&args(&["no-such-target"])), ExitCode::from(2));
+    }
+
+    #[test]
+    fn a_short_run_ends_with_success_and_a_failing_one_with_a_status_of_2() {
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let dir = out.path().join("run");
+        let dir = dir.to_str().expect("a UTF-8 path");
+        assert_eq!(
+            run(&args(&[
+                "magic",
+                "--seconds",
+                "1",
+                "--seed",
+                "1",
+                "--out",
+                dir
+            ])),
+            ExitCode::SUCCESS
+        );
+        // The output directory is a file: the corpus cannot be made.
+        let file = out.path().join("file");
+        std::fs::write(&file, b"x").expect("write a file");
+        let file = file.to_str().expect("a UTF-8 path");
+        assert_eq!(
+            run(&args(&["magic", "--seconds", "1", "--out", file])),
+            ExitCode::from(2)
+        );
+    }
+
+    #[test]
+    fn seeds_start_the_corpus() {
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seed = out.path().join("seed");
+        std::fs::write(&seed, b"seed input bytes").expect("write the seed");
+        let options = Options {
+            run: targets::magic,
+            duration: Duration::from_millis(200),
+            seed: Some(1),
+            out: out.path().join("run"),
+            seeds: vec![seed],
+        };
+        let report = engine::fuzz(&options).expect("the loop runs");
+        assert!(report.corpus >= 1);
+        let missing = Options {
+            seeds: vec![out.path().join("absent")],
+            out: out.path().join("run2"),
+            ..options
+        };
+        assert!(engine::fuzz(&missing).is_err());
+    }
+}

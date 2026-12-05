@@ -94,6 +94,8 @@ pub fn seconds(minutes: f64) -> u64 {
 struct Workspace {
     root: PathBuf,
     target_directory: PathBuf,
+    /// Each member package's directory.
+    members: Vec<PathBuf>,
 }
 
 fn workspace() -> Result<Workspace> {
@@ -114,9 +116,18 @@ fn workspace() -> Result<Workspace> {
             .map(PathBuf::from)
             .with_context(|| format!("cargo metadata names no {name}"))
     };
+    let members = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|package| package.get("manifest_path")?.as_str())
+        .filter_map(|manifest| Path::new(manifest).parent().map(Path::to_path_buf))
+        .collect();
     Ok(Workspace {
         root: field("workspace_root")?,
         target_directory: field("target_directory")?,
+        members,
     })
 }
 
@@ -157,8 +168,27 @@ pub fn build() -> Result<PathBuf> {
             "--target",
             &triple,
         ])
-        .env("RUSTC_WORKSPACE_WRAPPER", &me)
         .env(wrapper::WRAPPER_VAR, "1");
+    // A compiler cache (CI's sccache) cannot cache a call that goes through the workspace
+    // wrapper (`sccache xtask rustc ...`): xtask is the outer wrapper then, and runs the
+    // cache itself (wrapper.rs).
+    match std::env::var_os("RUSTC_WRAPPER").filter(|cache| !cache.is_empty()) {
+        Some(cache) => {
+            let members = std::env::join_paths(&workspace.members)
+                .context("a workspace directory has a path separator in its name")?;
+            command
+                .env("RUSTC_WRAPPER", &me)
+                .env_remove("RUSTC_WORKSPACE_WRAPPER")
+                .env(wrapper::CACHE_VAR, cache)
+                .env(wrapper::MEMBERS_VAR, members);
+        }
+        None => {
+            command
+                .env("RUSTC_WORKSPACE_WRAPPER", &me)
+                .env_remove(wrapper::CACHE_VAR)
+                .env_remove(wrapper::MEMBERS_VAR);
+        }
+    }
     let status = command.status().context("run cargo build")?;
     if !status.success() {
         bail!("cargo build of {ENGINE} failed ({status})");
