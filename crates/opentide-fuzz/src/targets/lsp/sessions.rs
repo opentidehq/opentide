@@ -1493,6 +1493,8 @@ struct Difference {
     text: String,
     /// The diagnostic codes one view has more of than the other.
     codes: BTreeSet<String>,
+    /// The codes the kept server's view has more of than the fresh one.
+    kept_extra: BTreeSet<String>,
     /// An answer differs, or one server has an answer the other has not.
     answers: bool,
 }
@@ -1527,6 +1529,28 @@ fn surplus(a: &BTreeMap<String, Vec<Value>>, b: &BTreeMap<String, Vec<Value>>) -
         }
     }
     found
+}
+
+/// The codes `a` has more of than `b`.
+fn more_in(a: &BTreeMap<String, Vec<Value>>, b: &BTreeMap<String, Vec<Value>>) -> BTreeSet<String> {
+    let count = |view: &BTreeMap<String, Vec<Value>>, uri: &String, code: &str| {
+        view.get(uri).map_or(0, |items| {
+            items
+                .iter()
+                .filter(|d| d["code"].as_str() == Some(code))
+                .count()
+        })
+    };
+    a.iter()
+        .flat_map(|(uri, items)| {
+            items
+                .iter()
+                .filter_map(|d| d["code"].as_str())
+                .filter(|code| count(a, uri, code) > count(b, uri, code))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// Whether a file one view lacks has a finding with no code.
@@ -1595,6 +1619,7 @@ fn difference(kept: &Views, fresh: &Views, base: &Path) -> Option<Difference> {
     (!out.is_empty()).then(|| Difference {
         text: out,
         codes: surplus(&kept.0, &fresh.0),
+        kept_extra: more_in(&kept.0, &fresh.0),
         answers,
     })
 }
@@ -1715,17 +1740,25 @@ fn check(plan: &Plan, mode: Mode) {
             }
         }
         Some(difference) => {
-            // A class `known.toml` names (the one code that differs, else
-            // `kept_vs_fresh`) is looked past in a random run.
-            let code = match difference.codes.iter().collect::<Vec<_>>()[..] {
-                [code] if !code.is_empty() => code.as_str(),
+            // A class `known.toml` names is looked past in a random run: the
+            // one code only the kept server's view has (`kept_has:<code>`),
+            // else the one code that differs, else `kept_vs_fresh`.
+            let kept_has;
+            let extra: Vec<&String> = difference.kept_extra.iter().collect();
+            let differing: Vec<&String> = difference.codes.iter().collect();
+            let code = match (extra.as_slice(), differing.as_slice()) {
+                ([code], _) => {
+                    kept_has = format!("kept_has:{code}");
+                    kept_has.as_str()
+                }
+                (_, [code]) if !code.is_empty() => code.as_str(),
                 _ => "kept_vs_fresh",
             };
             known::fail(
                 code,
                 &format!(
-                    "{mode:?}: the server that was told every change disagrees with a fresh one \
-                     on the same files:\n{}plan: {plan:#?}",
+                    "{mode:?} [{code}]: the server that was told every change disagrees with a \
+                     fresh one on the same files:\n{}plan: {plan:#?}",
                     difference.text
                 ),
             );
