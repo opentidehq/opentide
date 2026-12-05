@@ -249,13 +249,25 @@ fn mutate(u: &mut Unstructured<'_>, text: &mut String) -> arbitrary::Result<()> 
     Ok(())
 }
 
+/// The leniencies of `jsonc::parse` that the reference can be told to share:
+/// each is a known fault (an open issue), and each has a code of its own so
+/// that a row of `known.toml` hides that one and nothing else.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lenient {
+    /// Two values with no comma between them are read as separated by one
+    /// (`[1 2]`, #2841).
+    missing_comma: bool,
+    /// A raw control character, a line break included, is read as part of
+    /// the string it is in (#2855). Without it the reference refuses them all
+    /// but the tab.
+    controls: bool,
+}
+
 /// An independent reader of JSON with comments: comments and trailing commas
 /// stripped by a scan of its own, then `serde_json`. `None` when the text is
-/// not that. One leniency is modelled on purpose: a raw control character in a
-/// string (a carriage return, a tab) is read, as `jsonc-parser` reads it, where
-/// `serde_json` would refuse it; whether setup should be stricter is a
-/// decision about the product, not a fault this target reports.
-fn model(text: &str) -> Option<Value> {
+/// not that. `lenient` says which of `jsonc-parser`'s known leniencies it
+/// shares; the default shares none but a raw tab in a string.
+fn model(text: &str, lenient: Lenient) -> Option<Value> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let chars: Vec<char> = body.chars().collect();
     let mut stripped = String::new();
@@ -338,17 +350,77 @@ fn model(text: &str) -> Option<Value> {
         }
         at += 1;
     }
-    serde_json::from_str(&escape_controls(&out)).ok()
+    let out = if lenient.missing_comma {
+        insert_missing_commas(&out)
+    } else {
+        out
+    };
+    serde_json::from_str(&escape_controls(&out, lenient.controls)).ok()
+}
+
+/// `text` with a comma between two values that have none: after a string, a
+/// bracket or a literal, and before a string, a bracket or a literal.
+fn insert_missing_commas(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut after_value = false;
+    let mut in_literal = false;
+    for c in text.chars() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+                after_value = true;
+            }
+            continue;
+        }
+        if c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.') {
+            if after_value && !in_literal {
+                out.push(',');
+            }
+            in_literal = true;
+            after_value = true;
+            out.push(c);
+            continue;
+        }
+        in_literal = false;
+        match c {
+            '"' => {
+                if after_value {
+                    out.push(',');
+                }
+                in_string = true;
+                after_value = false;
+            }
+            '[' | '{' => {
+                if after_value {
+                    out.push(',');
+                }
+                after_value = false;
+            }
+            ']' | '}' => after_value = true,
+            ',' | ':' => after_value = false,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `text` with each raw control character inside a string written as its
-/// escape.
-fn escape_controls(text: &str) -> String {
+/// escape: all of U+0000 to U+001F when `all`, else the tab alone (the one
+/// the reference reads).
+fn escape_controls(text: &str, all: bool) -> String {
     let mut out = String::new();
     let mut in_string = false;
     let mut escaped = false;
     for c in text.chars() {
-        if in_string && !escaped && c.is_control() {
+        if in_string && !escaped && (c == '\t' || (all && c < ' ')) {
             out.push_str(&format!("\\u{:04x}", u32::from(c)));
             continue;
         }
@@ -368,22 +440,61 @@ fn escape_controls(text: &str) -> String {
     out
 }
 
-/// `jsonc::parse` reads what the independent reader reads, to the same
-/// value, and refuses what it refuses.
-fn reference(text: &str) {
-    let theirs = jsonc::parse(text);
-    let ours = model(text);
-    let same = match (&theirs, &ours) {
+/// Whether `jsonc::parse`'s answer is the reference's.
+fn agrees(theirs: &Result<Value, String>, ours: &Option<Value>) -> bool {
+    match (theirs, ours) {
         (Ok(a), Some(b)) => a == b,
         (Err(_), None) => true,
         _ => false,
+    }
+}
+
+/// The codes of the faults that explain a disagreement of `theirs` with the
+/// reference on `text`: a known leniency of its own when sharing that one
+/// makes the reference agree (both when it takes both), and `jsonc_reference`,
+/// which no row hides, for anything else. Empty when they agree.
+fn explain(text: &str, theirs: &Result<Value, String>) -> Vec<&'static str> {
+    if agrees(theirs, &model(text, Lenient::default())) {
+        return Vec::new();
+    }
+    let with = |missing_comma, controls| {
+        agrees(
+            theirs,
+            &model(
+                text,
+                Lenient {
+                    missing_comma,
+                    controls,
+                },
+            ),
+        )
     };
-    if !same {
+    if with(true, false) {
+        vec!["jsonc_missing_comma"]
+    } else if with(false, true) {
+        vec!["jsonc_control_character"]
+    } else if with(true, true) {
+        vec!["jsonc_missing_comma", "jsonc_control_character"]
+    } else {
+        vec!["jsonc_reference"]
+    }
+}
+
+/// `jsonc::parse` reads what the independent reader reads, to the same
+/// value, and refuses what it refuses; each known leniency fails under its own
+/// code, any other disagreement under `jsonc_reference`.
+fn reference(text: &str) {
+    compare(text, &jsonc::parse(text));
+}
+
+fn compare(text: &str, theirs: &Result<Value, String>) {
+    for code in explain(text, theirs) {
         let shown: String = text.chars().take(300).collect();
         known::fail(
-            "jsonc_reference",
+            code,
             &format!(
-                "jsonc_reference: jsonc::parse says {theirs:?} where the reference reads {ours:?}: {shown:?}"
+                "{code}: jsonc::parse says {theirs:?} where the reference reads {:?}: {shown:?}",
+                model(text, Lenient::default())
             ),
         );
     }
@@ -540,4 +651,46 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(text: &str) -> Result<Value, String> {
+        serde_json::from_str(text).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_disagreement_is_named_for_the_leniency_that_explains_it() {
+        // A missing comma, a raw line break, both, and neither.
+        assert_eq!(explain("[1 2]", &value("[1,2]")), ["jsonc_missing_comma"]);
+        assert_eq!(
+            explain("\"a\nb\"", &value("\"a\\nb\"")),
+            ["jsonc_control_character"]
+        );
+        assert_eq!(
+            explain("[\"a\nb\" 2]", &value("[\"a\\nb\",2]")),
+            ["jsonc_missing_comma", "jsonc_control_character"]
+        );
+        assert_eq!(explain("[1,2]", &value("[1,3]")), ["jsonc_reference"]);
+        assert_eq!(explain("[1,2]", &Err("no".into())), ["jsonc_reference"]);
+        assert!(explain("[1,2,]", &value("[1,2]")).is_empty());
+        // A raw tab is read by the reference.
+        assert!(explain("\"a\tb\"", &value("\"a\\tb\"")).is_empty());
+    }
+
+    /// With the rows of the two known leniencies loaded and a tolerant scope,
+    /// a disagreement that is neither still fails: the rows hide those two
+    /// and nothing else.
+    #[test]
+    fn the_rows_hide_the_known_leniencies_and_no_other_disagreement() {
+        let _scope = crate::known::Scope::enter("jsonc", false);
+        compare("[1 2]", &value("[1,2]"));
+        compare("\"a\nb\"", &value("\"a\\nb\""));
+        let other = std::panic::catch_unwind(|| compare("[1,2]", &value("[1,3]")));
+        assert!(other.is_err(), "a different value was tolerated");
+        let other = std::panic::catch_unwind(|| compare("{\"a\":1}", &Err("refused".into())));
+        assert!(other.is_err(), "a refusal was tolerated");
+    }
 }

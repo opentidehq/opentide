@@ -163,6 +163,10 @@ fn argv_of(data: &[u8]) -> Vec<String> {
 
 /// Runs `argv` with the variables `env` adds to the isolation ones, in a
 /// folder that holds the corpus workspace when `workspace`, and checks the run.
+/// An argv that names its own proxy (`--proxy`) is not run, and so is not a
+/// pass: the input counts in a random run's tally, and checks nothing. (A
+/// proxy in the workspace's configuration is read by nothing: the setting is
+/// retired, `--proxy` is the one way.)
 fn run_checked(argv: &[String], env: Vec<(String, String)>, workspace: bool, planted: &[String]) {
     if names_a_proxy(argv) {
         return;
