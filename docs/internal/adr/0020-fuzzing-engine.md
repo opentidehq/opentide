@@ -140,6 +140,11 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   `libafl_targets` keys by site and bounds each site's entries, so a loop's comparisons do not
   crowd out the rest. `magic` does not show it, and what it costs the parsers' coverage is not
   measured (#2811).
+- **The timeout objective has no test of its own.** LibAFL's handler ends the process from the
+  thread that takes SIGALRM, so a test under libtest's threads saves its input only some of
+  the time (a re-run of the test as a child passed on one machine and left a half-written
+  input on another). The objective is `TimeoutFeedback` at 2 s, as the crash's is
+  `CrashFeedback`; a test needs a harness that runs on the main thread (#2829).
 - Only Linux fuzzes. A contributor on macOS or Windows runs `cargo xtask fuzz` in a container, or
   replays the saved inputs under nextest (#2760), which runs everywhere.
 - A change to LibAFL's version is a change of this crate's `Cargo.toml` and a re-read of the
