@@ -341,8 +341,13 @@ fn model(text: &str, lenient: Lenient) -> Option<Value> {
             in_string = true;
             out.push(c);
         } else if c == ',' {
+            // Only a comma after a value is a trailing one: `{,}` and `[1,,]`
+            // keep theirs, and are refused.
             let next = chars[at + 1..].iter().find(|c| !c.is_whitespace());
-            if !matches!(next, Some('}' | ']')) {
+            let before = out.chars().rev().find(|c| !c.is_whitespace());
+            let trailing =
+                matches!(next, Some('}' | ']')) && !matches!(before, None | Some('{' | '[' | ','));
+            if !trailing {
                 out.push(c);
             }
         } else {
@@ -671,6 +676,10 @@ mod tests {
         assert_eq!(explain("[1,2]", &value("[1,3]")), ["jsonc_reference"]);
         assert_eq!(explain("[1,2]", &Err("no".into())), ["jsonc_reference"]);
         assert!(explain("[1,2,]", &value("[1,2]")).is_empty());
+        // A comma with no value before it is not a trailing one.
+        assert!(explain("{,}", &Err("refused".into())).is_empty());
+        assert!(explain("[,]", &Err("refused".into())).is_empty());
+        assert!(explain("[1,,]", &Err("refused".into())).is_empty());
         // A raw tab is read by the reference.
         assert!(explain("\"a\tb\"", &value("\"a\\tb\"")).is_empty());
     }
