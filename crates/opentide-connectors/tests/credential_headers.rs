@@ -23,23 +23,23 @@ const BENIGN: [&str; 8] = [
     "metadata-flavor",
 ];
 
-/// The sources that send a credential header, one per platform (Graylog's
-/// is `basic_auth`, sensitive by construction), and what each sends.
-const CARRIERS: [(&str, &str); 14] = [
-    ("sentinel.rs", "secret_header(\"Authorization\""),
-    ("microsoft_defender.rs", "secret_header(\"Authorization\""),
-    ("splunk.rs", "secret_header(\"Authorization\""),
-    ("sentinel_one.rs", "secret_header("),
-    ("crowdstrike.rs", "secret_header(\"Authorization\""),
-    ("harfanglab.rs", "secret_header(\"Authorization\""),
-    ("carbon_black.rs", "secret_header(\"X-Auth-Token\""),
-    ("elastic.rs", "secret_header(\"Authorization\""),
-    ("sysdig.rs", "secret_header(\"Authorization\""),
-    ("bitdefender.rs", "secret_header(\"X-API-Key\""),
-    ("graylog.rs", "basic_auth("),
-    ("exabeam.rs", "secret_header(\"Authorization\""),
-    ("google_secops/client.rs", "secret_header(name"),
-    ("datadog.rs", "secret_header(\"DD-API-KEY\""),
+/// The sources that send a credential header, one per platform, and the
+/// header each sends through `secret_header` (`None`: a name held in a
+/// variable; Graylog's is `basic_auth`, sensitive by construction).
+const CARRIERS: [(&str, Option<&str>); 13] = [
+    ("sentinel.rs", Some("authorization")),
+    ("microsoft_defender.rs", Some("authorization")),
+    ("splunk.rs", Some("authorization")),
+    ("sentinel_one.rs", Some("authorization")),
+    ("crowdstrike.rs", Some("authorization")),
+    ("harfanglab.rs", Some("authorization")),
+    ("carbon_black.rs", Some("x-auth-token")),
+    ("elastic.rs", Some("authorization")),
+    ("sysdig.rs", Some("authorization")),
+    ("bitdefender.rs", Some("x-api-key")),
+    ("exabeam.rs", Some("authorization")),
+    ("google_secops/client.rs", None),
+    ("datadog.rs", Some("dd-api-key")),
 ];
 
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -134,11 +134,19 @@ fn a_header_is_benign_or_goes_through_secret_header() {
 #[test]
 fn every_platform_marks_the_header_that_carries_its_credential() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for (file, carrier) in CARRIERS {
+    for (file, expected) in CARRIERS {
         let text = production(&root.join(file));
+        // The header names of the file's real `secret_header` calls.
+        let sent: Vec<Option<String>> = text
+            .split(".secret_header(")
+            .skip(1)
+            .map(|piece| header_name(piece.split(')').next().unwrap()))
+            .collect();
         assert!(
-            text.contains(carrier),
-            "{file} must send its credential with `{carrier}`"
+            sent.contains(&expected.map(str::to_owned)),
+            "{file} must send `{expected:?}` with `.secret_header`, it sends {sent:?}"
         );
     }
+    let graylog = production(&root.join("graylog.rs"));
+    assert!(graylog.contains(".basic_auth("), "graylog.rs sends Basic");
 }

@@ -105,7 +105,9 @@ fn json_credentials(value: &serde_json::Value, found: &mut Vec<String>) {
             }
         }
         serde_json::Value::Array(items) => {
-            items.iter().for_each(|item| json_credentials(item, found));
+            for item in items {
+                json_credentials(item, found);
+            }
         }
         _ => {}
     }
