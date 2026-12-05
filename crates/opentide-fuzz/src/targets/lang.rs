@@ -226,7 +226,11 @@ impl Work {
             "scans of the text from its start",
             n,
             grew(now.scans as u64, self.scans as u64),
-            budgets::SCANS,
+            if language == LanguageId::TideYaml {
+                budgets::TIDE_SCANS
+            } else {
+                budgets::SCANS
+            },
         );
         match language {
             LanguageId::Kql => oracles::linear_work(

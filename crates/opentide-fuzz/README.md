@@ -24,10 +24,13 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | Area | Targets | What each does with its input |
 |------|---------|-------------------------------|
 | `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | The input's text (up to its first invalid UTF-8 byte) goes through `analyze()`, then hover, completion and signature help at four offsets. No parse may take a repair (`opentide_parse::repairs`) |
-| `tide` | `tide` | The same, for a Tide YAML file, and its index, outline, links, lens and inlay hints |
-| `tide` | `from_node` | Bytes read as an object file, converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
+| `tide` | `tide` | The same, for a Tide YAML file (raw bytes, or an object from the generators), and its index, outline, links, lens and inlay hints |
+| `tide` | `from_node` | An object file (raw, or generated) converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
 | `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
-| `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Over 16 KiB it is skipped |
+| `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Generated: a rule and a configuration folder drawn together. Over 16 KiB it is skipped. Every issue has a code and a line in the file; the dry run's exit code is 0 to 2 and its payload reads as JSON |
+| `tide` | `revisions` | An object file through `revisions::dispatch::{select, read}` (they agree), `load_keeping_repeated_keys` (it loses no entry), and, when it reads, `migration::{path, chain}` and `migrate_to`: a migrated object validates (written and read back it is the same) and migrating twice changes nothing |
+| `tide` | `config_resolve` | Configuration folders: `configuration::{toml::parse, resolve, merge_layers, checks}`, `parse_lint_config` and `merge_sharing`. Every finding names a key of the document it is about, the merge keeps every layer's keys |
+| `tide` | `vocabularies` | `Vocabulary::{parse, from_file}` and `version::parse_version`: a version reads back from what it prints, a valid vocabulary reads with every key at its versions |
 | `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
@@ -48,10 +51,31 @@ answer.
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
 | `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
 | `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
-| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (#2774 on) |
+| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (`round_trip`: `from_node`, `revisions`; `idempotent`: `revisions`; #2774) |
 
 Counters are thread-local: a target reads them on the thread that did the work. The envelope check
 stays in `serve`.
+
+## Generators
+
+`opentide_fuzz::generate` (public, documented: #2775 builds on it) draws Tide objects and configuration
+folders from an `Unstructured`, through `Draw`:
+
+| Module | What it draws |
+|--------|---------------|
+| `generate::objects` | a rule (`rule::1.0`, `rule::1.1`) with a block for up to four of the 14 platforms, a threat vector, a detection objective; `valid` builds one that reads without a finding, `finish` breaks one field of one in five and writes the YAML |
+| `generate::config` | a configuration folder: `deployment.toml` (statuses, strategies, promotion, responders), `sharing.toml` (MISP connectors), a file for up to four platforms with tenants (`strategies`, `manual`, a `setup` of `$NAME` and `${NAME}` references, an Elastic stack's `url`, `space` and `version`) and modifiers; one folder in five has a field wrong; `lint` draws a `lint.toml` apart |
+| `generate::vocab` | a vocabulary document and the versions its keys name |
+| `generate::fault` | `inject`: one field made wrong (removed, another type, `null`, empty, an unknown name, out of range, an unknown key, repeated) |
+| `generate::render` | a JSON tree as YAML (every scalar style) and TOML |
+| `generate::pools` | the platform blocks of the repository's own fixtures (valid for the models), by platform, and the bundled vocabularies' names |
+
+`tests/generators.rs` holds them to their word: every valid object reads without a finding through its
+revision, every valid folder resolves without one, about one in five has a fault, and the models find
+most faults. A generator that drifts from the models fails there, not in a target.
+
+A target that takes generated input reads a **mode byte** first: `0` (or no byte) is raw, the rest as the
+target always read it; any other value draws from the generators. See `targets::tide::objects::mode`.
 
 ## Replaying
 
@@ -131,7 +155,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1.
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774): they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`.
 
 ## Adding a target
 
