@@ -1,0 +1,112 @@
+//! The 2 s timeout objective saves the input and ends the process (ADR 0020, #2829).
+//!
+//! LibAFL's in-process handler ends the process from whichever thread takes SIGALRM, so the loop
+//! must run on the thread that does: the main thread, as in the engine's `main`. libtest runs a
+//! test on a thread of its own, where the save races the process's end. This test has no
+//! harness (`harness = false`, so `main` is the process's main thread), runs the engine's loop
+//! in a child of itself, and looks at what the child saved. It answers nextest's `--list`.
+
+#![cfg(target_os = "linux")]
+#![expect(clippy::expect_used, reason = "a test: a panic is a failed test")]
+
+// The engine is a binary: its modules are compiled in here, as `main.rs` declares them.
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "the test uses the loop and the log, not every hook, and compiles the module's own tests as cfg(test) dead code"
+)]
+#[path = "../src/hooks.rs"]
+mod hooks;
+
+#[expect(dead_code, reason = "the test runs the loop only")]
+#[path = "../src/engine.rs"]
+mod engine;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use arbitrary::Unstructured;
+
+const CHILD: &str = "OPENTIDE_ENGINE_TIMEOUT_CHILD";
+
+/// Sleeps three times the timeout.
+fn sleeper(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    std::thread::sleep(engine::EXEC_TIMEOUT * 3);
+    Ok(())
+}
+
+fn child(out: PathBuf) -> ! {
+    let _ = engine::fuzz(&engine::Options {
+        run: sleeper,
+        duration: Duration::from_secs(60),
+        seed: Some(1),
+        out,
+        seeds: Vec::new(),
+    });
+    // Not reached: the handler ends the process after saving the input.
+    std::process::exit(0);
+}
+
+/// What LibAFL's in-process handler exits with after it saved the input.
+const SAVED_AND_ENDED: i32 = 55;
+
+fn parent() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let status = std::process::Command::new(std::env::current_exe().expect("this binary"))
+        .env(CHILD, out.path())
+        .status()
+        .expect("run the child");
+    assert_eq!(
+        status.code(),
+        Some(SAVED_AND_ENDED),
+        "the child ended on the timeout: {status:?}"
+    );
+    let names: Vec<String> = std::fs::read_dir(out.path().join("crashes"))
+        .expect("the crashes directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    // The objective is one input file with its name as LibAFL gives it. Its metadata and
+    // bookkeeping are dot files; a `.tmp` is a write the process left unfinished.
+    let inputs: Vec<&String> = names.iter().filter(|name| !name.starts_with('.')).collect();
+    assert_eq!(inputs.len(), 1, "exactly one saved input: {names:?}");
+    let input = inputs[0];
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with(&format!(".{input}")) && name.ends_with(".metadata")),
+        "the input's metadata is complete: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("tmp"))
+        }),
+        "no unfinished write: {names:?}"
+    );
+    let saved = std::fs::read(out.path().join("crashes").join(input)).expect("the saved input");
+    assert!(
+        !saved.is_empty(),
+        "the saved input holds the bytes that timed out"
+    );
+}
+
+fn main() {
+    if let Some(out) = std::env::var_os(CHILD) {
+        child(PathBuf::from(out));
+    }
+    let arguments: Vec<String> = std::env::args().collect();
+    if arguments.iter().any(|argument| argument == "--list") {
+        if !arguments.iter().any(|argument| argument == "--ignored") {
+            println!("timeout: test");
+        }
+        return;
+    }
+    parent();
+}

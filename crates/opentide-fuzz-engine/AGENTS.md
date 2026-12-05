@@ -38,4 +38,7 @@ tooling layer, above `opentide-fuzz` (the harness, #2760) and below `xtask` (`xt
 
 `cargo test` and nextest both pass: LibAFL's in-process executor is a process-wide singleton, so the
 tests that run a loop hold `engine::ONE_LOOP_AT_A_TIME`. A test that registers a counter region
-leaks it (the registry keeps the address for the process).
+leaks it (the registry keeps the address for the process). `tests/timeout.rs` has no harness
+(`harness = false`): LibAFL's timeout handler saves the input and ends the process from the thread
+that takes SIGALRM, which must be the main thread, as the engine's `main` is. It compiles `hooks.rs`
+and `engine.rs` in with `#[path]` and answers nextest's `--list`.

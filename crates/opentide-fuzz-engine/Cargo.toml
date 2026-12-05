@@ -59,6 +59,12 @@ assert_is_empty = "allow"
 name = "opentide-fuzz-engine"
 path = "src/main.rs"
 
+# No libtest: `main` is the process's main thread, which LibAFL's timeout handler needs to
+# save an input before it ends the process (tests/timeout.rs).
+[[test]]
+name = "timeout"
+harness = false
+
 # Fuzzing runs on Linux (ADR 0020): LibAFL's tree, the hooks and the loop are built
 # there only, so the macOS and Windows workspace tests never compile them.
 [target.'cfg(target_os = "linux")'.dependencies]
