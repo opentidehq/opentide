@@ -119,14 +119,6 @@ fn every_kind_and_every_platform_is_drawn() {
 /// What resolving the folder reports: `Err` when resolution stops, else the
 /// number of findings.
 fn resolved(config: &Config) -> Result<usize, String> {
-    if std::env::var_os("SHOW_ISSUES").is_some() {
-        for file in &config.files {
-            let path = format!("/ws/.opentide/configurations/{}", file.path);
-            for issue in checks::text_issues(&path, &file.text, &Layers::default()) {
-                eprintln!("TEXT {path}: {issue:?}");
-            }
-        }
-    }
     let folder = config.folder("<root>/ws/.opentide/configurations");
     let instance = Instance {
         workspace: Some(&folder),

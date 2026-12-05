@@ -367,14 +367,14 @@ pub mod budgets {
     /// scans the text from its start (it has no table of its own). Measured
     /// under #2774: 12 to 16 scans on inputs of 166 to 4537 bytes, the same
     /// count whatever the size, so the work is a constant number of linear
-    /// scans, not one scan a finding. 20 is that constant with a little room;
-    /// a count that grows with the text, or one more scan a request, fails.
+    /// scans, not one scan a finding. 16 is the measured maximum; a count that
+    /// grows with the text, or one more scan a request, fails.
     ///
-    /// A known deviation from the zero budget above, tracked in #2824; the
-    /// exit condition is to fix the requests and delete this budget.
+    /// A known deviation from the zero budget above, tracked in #2825; the
+    /// exit condition is to fix the requests and delete this budget (temporary).
     pub const TIDE_SCANS: Budget = Budget {
         per_byte: 0,
-        fixed: 20,
+        fixed: 16,
     };
     /// `opentide_spl::nested_scans` (debug builds).
     pub const SPL_NESTED: Budget = Budget {
