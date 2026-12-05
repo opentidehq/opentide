@@ -278,6 +278,8 @@ fn find_raw_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Opti
             reads@ <= old(reads)@ + 5 * (i - from),
         decreases bytes@.len() - i,
     {
+        #[cfg(test)]
+        note_read();
         *reads = Ghost(reads@ + 5);
         if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'{' && bytes[i + 3] == b'{'
             && bytes[i + 4] == b'/' {
@@ -670,6 +672,7 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
 /// that finds none is not made again (`raw`): none starts at or after where it began, so none
 /// starts at or after a later tag.
 #[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
+// The loop's invariants, with the accounting, need more than the default resource limit.
 #[verifier::rlimit(200)]
 fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     ensures
@@ -1516,6 +1519,22 @@ mod tests {
     /// A long run of closed raw tags with no `{{{{/` after them is read in time linear in its
     /// length: a search that finds no `{{{{/` is not made again (#2711). Each raw tag searched
     /// the rest of the text for one, so a text of `n` of them was read `n` times over.
+    #[test]
+    fn raw_tags_without_a_raw_close_read_each_byte_a_bounded_number_of_times() {
+        // Counted, so it fails at once without the memo: 2 000 raw tags would make the
+        // searches read millions of positions.
+        let text = "{{{{a}}}}".repeat(2_000);
+        READ.with(|read| read.set(0));
+        let _ = tokens(&text);
+        let read = READ.with(std::cell::Cell::get);
+        assert!(
+            read <= 3 * text.len(),
+            "the searches read {read} positions of {}",
+            text.len()
+        );
+    }
+
+    /// The same at a size where the unfixed scan does not finish.
     #[test]
     fn raw_tags_without_a_raw_close_are_linear() {
         let small = "{{{{a}}}} ".repeat(50);
