@@ -1,0 +1,4 @@
+- **Datadog's API and application keys are no longer shown when a tenant echoes the request** ([#2793](https://github.com/opentidehq/opentide/issues/2793)). A Datadog tenant, or a gateway in front of it, that echoed the request's headers in an error answer put `DD-API-KEY` and `DD-APPLICATION-KEY` into the message `opentide deploy`, `validate --live` and `query` print, and so into their logs and `--json` output.
+  - Datadog: both keys are masked in every quote of an answer
+  - Every platform: a credential header is marked sensitive where the request is built, whatever its name, and every sensitive header is masked, a cookie's pairs and a key with a space in it included
+  - Every platform: a credential a request sent in a form, a JSON body (at any depth), a URL's query or its user and password is masked in the forms an echo writes it in (percent-encoded in either case, JSON-escaped, HTML-escaped)

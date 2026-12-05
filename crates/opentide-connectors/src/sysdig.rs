@@ -264,7 +264,7 @@ impl<'a> Client<'a> {
             .request(method, &format!("{base}{path}"))
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {}", token.expose()));
+            .secret_header("Authorization", format!("Bearer {}", token.expose()));
         if let Some(body) = body {
             builder = builder.body(body);
         }
