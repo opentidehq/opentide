@@ -350,10 +350,11 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   space), which has a larger cap of its own in the profile. The baseline runs under the cap too,
   so a test that needs more fails the baseline and with it the whole shard: run
   `cargo nextest run --workspace --profile mutants` with `MUTANTS_TEST_AS_MB=2048` when a test
-  grows, and raise a cap only with the worst case, eight times it, in view of the runner's memory. The shard also prints every outcome
-  (`--caught --unviable`: a lost shard's log names what it tested, and the mutant after the last
-  line was the one in flight), a memory and disk line every five minutes, and the free space
-  before and after the same clean-up of the image `coverage.yml` does.
+  grows, and raise a cap only with the worst case, eight times it, in view of the runner's
+  memory. The shard also prints every outcome (`--caught --unviable`: a lost shard's log names
+  what it tested, and the mutant after the last line was the one in flight), a memory and disk
+  line every five minutes, and the free space before and after the same clean-up of the image
+  `coverage.yml` does.
 - **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
   baseline failure) fails it, and the nightly's report files that as any failure.

@@ -575,11 +575,18 @@ jobs:
         run: |
           mkdir -p mutants-shard
           status=0
-          # Memory and disk in the log every five minutes: a runner that dies
-          # takes the upload with it, the log is what is left.
-          (while sleep 300; do
-            echo "::notice::shard ${SHARD}: $(free -m | awk '/Mem:/{print "memory used " $3 " MB of " $2}'), $(df -h / | awk 'NR==2{print "disk free " $4}')"
-          done) &
+          # Memory and disk in the log every five minutes (a plain line: a step
+          # shows ten annotations at most): a runner that dies takes the upload
+          # with it, the log is what is left. It stops its own `sleep` with it.
+          (
+            trap 'kill "${sleeper}" 2>/dev/null; exit 0' TERM
+            while :; do
+              sleep 300 &
+              sleeper=$!
+              wait "${sleeper}"
+              echo "shard ${SHARD}: $(free -m | awk '/Mem:/{print "memory used " $3 " MB of " $2}'), $(df -h / | awk 'NR==2{print "disk free " $4}')"
+            done
+          ) &
           sampler=$!
           timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
             cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
@@ -587,6 +594,7 @@ jobs:
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output mutants-shard || status=$?
           kill "${sampler}" 2>/dev/null || true
+          wait "${sampler}" 2>/dev/null || true
           echo "${status}" > mutants-shard/status
           case "${status}" in
             0 | 2 | 3) ;;

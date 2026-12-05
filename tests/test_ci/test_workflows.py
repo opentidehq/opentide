@@ -409,6 +409,9 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     # and every outcome is in the log, which is what a lost shard leaves.
     assert "--cargo-test-arg=--profile=mutants" in script
     assert "--caught --unviable" in script
+    # An address-space cap, not a resident one: the tests' resident memory sits far below it
+    # (the whole workspace at 8 threads peaked at 3.7 GB, eight runaway mutants' tests at
+    # 5.4 GB), so its eight-fold sum may reach the runner's 16 GB, never pass it.
     assert (
         0
         < int(shards["env"]["MUTANTS_TEST_AS_MB"]) * int(shards["env"]["NEXTEST_TEST_THREADS"])

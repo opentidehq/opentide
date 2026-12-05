@@ -9,8 +9,10 @@
 # does not run doctests: `cargo test --workspace --doc` runs them, as CI does
 # (ci.yml, job `engine-test`: `cargo test --workspace --locked --doc`).
 
-# Wrapper scripts (the `mutants` profile, at the end) are an experimental nextest
-# feature the nightly's pinned version (0.9.148) has.
+# The `mutants` profile (at the end) needs wrapper scripts (0.9.98, experimental),
+# `relative-to` (0.9.99) and profile inheritance (0.9.115): an older nextest says so
+# here instead of failing to parse. CI pins 0.9.148.
+nextest-version = "0.9.115"
 experimental = ["wrapper-scripts"]
 
 [profile.default]
