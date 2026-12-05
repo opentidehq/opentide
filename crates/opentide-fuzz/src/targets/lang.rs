@@ -198,26 +198,13 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         oracles::lossless(text, &tree);
     }
     // The work of the analysis in the default dialect, which the document API
-    // reads: checked under no platform (Carbon Black's Lucene is tolerated only
-    // where it was drawn: #2794).
-    work.check(language, text.len(), "");
+    // reads.
+    work.check(language, text.len());
     // The same text read as the drawn setting says: the findings and tokens
     // are as right as the default's.
     let work = Work::read(language);
-    if let Some(engine) = opentide_analysis::engines::engine(language) {
-        let found = engine.analyze_for(text, &setting.engine());
-        let ranges: Vec<Range> = found
-            .diagnostics
-            .iter()
-            .map(|d| d.range)
-            .chain(found.tokens.iter().map(|t| t.range))
-            .collect();
-        oracles::ranges_valid(text, &ranges);
-        let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
-        oracles::spans_valid(text, &spans);
-        oracles::tokens_tile(text, &spans, Cover::Sparse);
-    }
-    work.check(language, text.len(), setting.platform);
+    read_as(language, text, setting);
+    work.check(language, text.len());
     // Twelve offsets, drawn from the text, in windows of two: each window asks
     // the document API (the default dialect) and then the engine (the drawn
     // setting), and holds each to the work budget of one analysis and twelve
@@ -233,12 +220,12 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         for &offset in window {
             requests::positional_document(&host, language, text, offset);
         }
-        work.check(language, text.len(), "");
+        work.check(language, text.len());
         let work = Work::read(language);
         for &offset in window {
             requests::positional_engine(language, text, offset, setting);
         }
-        work.check(language, text.len(), setting.platform);
+        work.check(language, text.len());
     }
     // A token's range is its span's place in the text. (After the work is
     // checked: building the line table counts as a table built, and a scan per
@@ -258,7 +245,7 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     if small {
         let work = Work::read(language);
         requests::whole(language, text);
-        work.check(language, text.len(), setting.platform);
+        work.check(language, text.len());
     }
     // The host's own dispatch, over a session: after the work is checked, as
     // the host converts the client's positions by a scan of the text.
@@ -288,6 +275,24 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         mended,
         "{language:?}: a scalar map took a repair"
     );
+}
+
+/// The text read as the drawn setting says: the findings and tokens are as
+/// right as the default's.
+fn read_as(language: LanguageId, text: &str, setting: &Setting) {
+    if let Some(engine) = opentide_analysis::engines::engine(language) {
+        let found = engine.analyze_for(text, &setting.engine());
+        let ranges: Vec<Range> = found
+            .diagnostics
+            .iter()
+            .map(|d| d.range)
+            .chain(found.tokens.iter().map(|t| t.range))
+            .collect();
+        oracles::ranges_valid(text, &ranges);
+        let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
+        oracles::spans_valid(text, &spans);
+        oracles::tokens_tile(text, &spans, Cover::Sparse);
+    }
 }
 
 /// What the analysis of `text` answers, as a value two runs can be compared
@@ -371,14 +376,6 @@ fn yara_token_spans_text(text: &str) -> String {
     out
 }
 
-/// Lucene's Carbon Black dialect is the one #2794 is about (its class row in
-/// `known.toml`): the scope this returns holds every other dialect's work
-/// strictly, whatever the class row says.
-fn strict_work(language: LanguageId, platform: &str) -> Option<crate::known::Scope> {
-    (language == LanguageId::Lucene && platform != "carbon_black_cloud")
-        .then(|| crate::known::Scope::enter("lucene", true))
-}
-
 /// The work counters a language's engine keeps, read before and after one
 /// input, so that the work it took is compared to the input's size
 /// ([`oracles::linear_work`]). The counters are thread-local: this is read on
@@ -410,15 +407,18 @@ impl Work {
     }
 
     /// Holds what the input took since [`Work::read`] to the language's budget.
-    pub(crate) fn check(&self, language: LanguageId, n: usize, platform: &str) {
-        let _strict = strict_work(language, platform);
+    pub(crate) fn check(&self, language: LanguageId, n: usize) {
         let now = Self::read(language);
         let grew = |after: u64, before: u64| after.saturating_sub(before);
         oracles::linear_work(
             "scans of the text from its start",
             n,
             grew(now.scans as u64, self.scans as u64),
-            budgets::SCANS,
+            if language == LanguageId::TideYaml {
+                budgets::TIDE_SCANS
+            } else {
+                budgets::SCANS
+            },
         );
         match language {
             LanguageId::Kql => oracles::linear_work(
@@ -484,30 +484,4 @@ language! {
     exabeam: "exabeam" => Exabeam,
     yara: "yara" => Yara,
     yaral: "yaral" => Yaral,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::known;
-
-    /// #2794's row tolerates `linear_work` for Carbon Black's dialect of
-    /// Lucene: every other dialect, and every other language, is strict.
-    #[test]
-    fn only_carbon_blacks_lucene_work_is_tolerated() {
-        let _run = known::Scope::enter("lucene", false);
-        assert!(
-            known::tolerated_here("linear_work"),
-            "the class row is in force"
-        );
-        for platform in ["", "elastic", "graylog"] {
-            let _strict = strict_work(LanguageId::Lucene, platform);
-            assert!(
-                !known::tolerated_here("linear_work"),
-                "Lucene on {platform:?} must be strict"
-            );
-        }
-        assert!(strict_work(LanguageId::Lucene, "carbon_black_cloud").is_none());
-        assert!(known::tolerated_here("linear_work"));
-    }
 }

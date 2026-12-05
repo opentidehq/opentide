@@ -24,6 +24,10 @@ past `-timeout`, is a failure.
 | `serve` | `crates/opentide-fuzz/seeds/serve/` (sessions: the recorded `serve` goldens' input, protocol problems, cancels, `invalidate`, shutdown) |
 | `from_node` | `crates/opentide-fuzz/seeds/from_node/` (every document of `crates/opentide-schema/tests/oracle/*_cases.toml`, and the sample fixture) |
 | `semantic` | `crates/opentide-fuzz/seeds/semantic/` (a rule with a valid block for every built-in platform, and the inputs of #1926, #1927 and #1928 on it) |
+| `tide` | `crates/opentide-fuzz/seeds/tide/` (object files, raw after a `0` byte, and objects drawn by the generators) |
+| `revisions` | `crates/opentide-fuzz/seeds/revisions/` (object files with registered, unregistered and other families' revisions; generated objects) |
+| `config_resolve` | `crates/opentide-fuzz/seeds/config_resolve/` (configuration files, raw; generated folders) |
+| `vocabularies` | `crates/opentide-fuzz/seeds/vocabularies/` (a version, then a vocabulary document; generated) |
 
 `semantic` (#1946) is the layer behind the parsers: its input is a rule file,
 written into a workspace in memory that enables every built-in platform

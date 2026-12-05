@@ -230,3 +230,33 @@ fn one_text_is_parsed_once_across_entry_points() {
     assert_eq!(opentide_esql::parse_count() - before, 2);
     assert_eq!(source_indices(source), Some(vec!["logs-*".to_string()]));
 }
+
+#[test]
+fn has_top_level_limit_reads_the_tree_of_the_query() {
+    use opentide_esql::has_top_level_limit;
+    for query in [
+        "FROM a | LIMIT 3",
+        "from a | limit ?n",
+        "FROM a | LIMIT 1 | LIMIT 5",
+        "SET x=1; FROM a | LIMIT 2",
+    ] {
+        assert!(has_top_level_limit(query), "{query}");
+    }
+    // A string, a comment, a branch and a subquery limit nothing.
+    for query in [
+        "FROM a | WHERE x == \"| LIMIT 3\"",
+        "FROM a /* | LIMIT 3 */",
+        "FROM a // | LIMIT 3",
+        "FROM a | FORK (LIMIT 1) (LIMIT 2)",
+        "FROM (FROM b | LIMIT 2)",
+        "FROM a",
+        "",
+    ] {
+        assert!(!has_top_level_limit(query), "{query}");
+    }
+    // A query with a syntax error is read from what the parse recovered.
+    assert!(has_top_level_limit("FROM a | LIMIT 3 |"));
+    // An unterminated string is a query the tenant refuses: the answer is
+    // whatever the recovery gives, and it does not panic.
+    let _ = has_top_level_limit("FROM a | WHERE \"unterminated | LIMIT 3");
+}

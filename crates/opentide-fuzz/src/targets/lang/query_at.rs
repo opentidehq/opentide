@@ -64,14 +64,10 @@ pub fn check(
     let request = QueryRequest::new(language, text)
         .with_platform(platform)
         .with_stack(stack);
-    // The work the check takes grows with the query and no faster. Lucene's
-    // Carbon Black dialect scans from the text's start (#2794): not held here
-    // until that is fixed (the `lucene` target holds its class row).
+    // The work the check takes grows with the query and no faster.
     let work = super::Work::read(language);
     let found = analyze_query_at(&request, position);
-    if !(language == LanguageId::Lucene && platform == Some("carbon_black_cloud")) {
-        work.check(language, text.len(), platform.unwrap_or(""));
-    }
+    work.check(language, text.len());
     // The position needs a platform, or says so and checks nothing.
     let refused = validate_position(&request, position).is_err();
     let needs = found

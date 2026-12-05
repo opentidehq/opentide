@@ -1,17 +1,6 @@
 
 
 [[known]]
-target = "lucene"
-input = "known/lucene/carbon-black-scans-from-the-start"
-issue = 2794
-
-[[class]]
-target = "lucene"
-code = "linear_work"
-issue = 2794
-reason = "the Carbon Black dialect places a finding by a scan of the text from its start"
-
-[[known]]
 target = "spl"
 input = "known/spl/comment-after-the-last-term-adds-a-wildcard-finding"
 issue = 2803
@@ -153,3 +142,14 @@ target = "datadog"
 code = "selection_range_at_end"
 issue = 2830
 reason = "selectionRange at the end of a text answers a parent that does not contain it"
+
+[[known]]
+target = "credentials"
+input = "known/credentials/http-client-debug-proxy-password"
+issue = 2832
+
+[[class]]
+target = "credentials"
+code = "no_secret_http_client_debug"
+issue = 2832
+reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug); only the HttpClient Debug check uses this code"

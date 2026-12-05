@@ -926,10 +926,22 @@ pub fn columns_of(rows: &[Row]) -> Vec<QueryColumn> {
 pub use opentide_schema::objects::platform::microsoft_defender::required_columns::kql_code;
 
 /// *query* with `| take limit+1` on a line of its own, unless it already
-/// ends in `take` or `limit` (`query.runner.kql_with_limit`).
+/// ends in `take` or `limit` (`query.runner.kql_with_limit`), or is a
+/// control command (`.show tables`): the engine's parser reads a stage after
+/// one as an error (#2798). A control command is the one the parse tree holds,
+/// not a text that starts with a dot. It is left as written, a command with
+/// stages of its own (`.show tables | where ...`) too: that has rows, and the
+/// tenant's own row cap, not this limit, bounds them. A text that does not
+/// parse as a command (`print 1; .show tables`) is limited as any query.
 pub fn kql_with_limit(query: &str, limit: usize) -> String {
     static TAIL: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim_end().trim_end_matches(';').trim_end();
+    if matches!(
+        opentide_kql::lower(text),
+        opentide_kql::Hir::ControlCommand { .. }
+    ) {
+        return text.to_owned();
+    }
     let ends_in_take = TAIL
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*(?:take|limit)\s+\d+\s*$").ok())
         .as_ref()
@@ -1464,6 +1476,63 @@ mod tests {
         assert_eq!(
             kql_with_limit("T | where x == ```| take 3```", 10),
             "T | where x == ```| take 3```\n| take 11"
+        );
+    }
+
+    /// #2798: `kql_with_limit(".show tables", 10)` wrote `.show tables\n| take 11`,
+    /// which the engine's parser rejects ("unexpected input after the query")
+    /// though it reads the command: a control command has no rows to limit.
+    #[test]
+    fn a_control_command_gets_no_limit_stage() {
+        for command in [
+            ".show tables",
+            ".show tables details",
+            "  .show tables;  ",
+            "// a comment\n.show database schema",
+            "let x = 1;\n.show tables",
+            ".show tables | where TableName startswith \"x\"",
+            ".SHOW tables // | take 3",
+        ] {
+            let sent = kql_with_limit(command, 10);
+            assert_eq!(
+                sent,
+                command.trim_end().trim_end_matches(';').trim_end(),
+                "{command:?}"
+            );
+            // What was sent reads as the command did.
+            assert_eq!(
+                opentide_kql::inspect::parse_error_count(&sent),
+                opentide_kql::inspect::parse_error_count(command.trim_end().trim_end_matches(';')),
+                "{command:?}"
+            );
+        }
+        assert_eq!(opentide_kql::inspect::parse_error_count(".show tables"), 0);
+    }
+
+    /// What is not a control command by its tree is limited, whatever its
+    /// text holds: a string, a comment and a dot that starts a name.
+    #[test]
+    fn a_query_that_mentions_a_control_command_still_gets_its_limit() {
+        for (query, sent) in [
+            (
+                "T | where x == \".show tables\"",
+                "T | where x == \".show tables\"\n| take 11",
+            ),
+            ("T // .show tables", "T // .show tables\n| take 11"),
+            ("T\n| where x == 1;", "T\n| where x == 1\n| take 11"),
+        ] {
+            assert_eq!(kql_with_limit(query, 10), sent, "{query:?}");
+            assert_eq!(
+                opentide_kql::inspect::parse_error_count(sent),
+                0,
+                "{sent:?}"
+            );
+        }
+        // No command by its tree (a command follows no query): limited as any
+        // query, as before, though the engine reads the result as an error.
+        assert_eq!(
+            kql_with_limit("print 1; .show tables", 10),
+            "print 1; .show tables\n| take 11"
         );
     }
 
