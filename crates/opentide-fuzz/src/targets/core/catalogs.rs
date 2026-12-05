@@ -11,8 +11,6 @@
 //! | 4 | `install_tide_fields` on a drawn `fields.json` |
 //! | 5 | `install_catalog`, then one language analysis under the catalog |
 
-use std::sync::{Mutex, MutexGuard};
-
 use arbitrary::{Result, Unstructured};
 use opentide_analysis::{
     AnalyzeRequest, Catalog, LanguageId, MemoryWorkspace, analyze, catalog_is_workspace,
@@ -491,25 +489,18 @@ fn tenants(u: &mut Unstructured<'_>) -> Result<()> {
 
 // --- install ---------------------------------------------------------------
 
-/// Installing is the process's: one run at a time holds it, and puts the
-/// bundled catalogs back when it is done, whatever happened.
-static INSTALL: Mutex<()> = Mutex::new(());
+/// Installing is the process's: the target runs alone ([`crate::global`]),
+/// and this puts the bundled catalogs back when the input is done, whatever
+/// happened.
+struct Installed;
 
-struct Installed<'a>(
-    #[allow(dead_code, reason = "held until the catalogs are put back")] MutexGuard<'a, ()>,
-);
-
-impl Installed<'_> {
-    fn take() -> Installed<'static> {
-        Installed(
-            INSTALL
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+impl Installed {
+    fn take() -> Installed {
+        Installed
     }
 }
 
-impl Drop for Installed<'_> {
+impl Drop for Installed {
     fn drop(&mut self) {
         install_catalog(&Catalog::default()).expect("the bundled catalogs install");
     }

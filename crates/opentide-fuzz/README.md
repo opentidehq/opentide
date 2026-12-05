@@ -85,9 +85,12 @@ Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never c
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
 
-The `catalogs` target installs catalogs for the whole process (`install_catalog`,
-`install_tide_fields`), one input at a time and put back after, so replay it under nextest, where each
-test is a process, not under `cargo test`, where the other targets' tests share it.
+The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
+and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
+`Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
+every target and exclusively around a target in `global::WRITERS`: `catalogs` runs alone, and
+`tests/global.rs` holds another target to never seeing its catalog. A driver calls `Target::call`, not
+`target.run`.
 
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin

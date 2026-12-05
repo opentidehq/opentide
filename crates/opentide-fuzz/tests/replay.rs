@@ -24,7 +24,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut u = arbitrary::Unstructured::new(bytes);
-        let _ = (target.run)(&mut u);
+        let _ = target.call(&mut u);
     }));
     outcome.err().map(|payload| {
         payload
