@@ -361,8 +361,10 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 - **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on
   another branch tests and summarises, and files nothing.
 
-An issue's mutant is closed by a test that fails on it, or as equivalent with the reason
-(`#[mutants::skip]` or an `exclude_re` in `.cargo/mutants.toml` keeps a recurring one out).
+An issue's mutant is closed by a test that fails on it, or as equivalent with the reason (an
+`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out; `#[mutants::skip]` does not compile
+here, as the workspace has no `mutants` dependency). The working loop is the
+[`mutants`](../../.agents/skills/mutants/SKILL.md) skill.
 
 ## Parity dashboard (retired)
 
