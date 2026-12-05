@@ -23,7 +23,8 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 
 | Area | Targets | What each does with its input |
 |------|---------|-------------------------------|
-| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | The input's text (up to its first invalid UTF-8 byte) goes through `analyze()`, then hover, completion and signature help at four offsets. No parse may take a repair (`opentide_parse::repairs`) |
+| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | Three setting bytes (the platform, which picks the dialect; the profile; the ES\|QL stack), then the input's text (up to its first invalid UTF-8 byte). It goes through `analyze()` and, under the drawn setting, the engine; then hover, completion and signature help at twelve offsets drawn from the text and its token edges, semantic tokens (checked against the highlight tokens), `compiled_kql` and `compiled_spl` (re-parse), and for YARA `format` (idempotent, re-parses), `rename`, `references`, `definition` and `folding`. KQL, SPL, ES\|QL and EQL queries that parse are also rewritten (comments, whitespace, a renamed `let`, parentheses) and must keep their diagnostic codes. No parse may take a repair (`opentide_parse::repairs`). Lucene's Carbon Black dialect is left out of the draw until #2794 is fixed |
+| `lang` | `query_at` | Four bytes (language, platform, position, stack), then a query: `analyze_query_at`, `validate_position` and `StackTarget::parse`; a rule with no platform is refused alone; an ES\|QL stack that does not parse checks every stack; at the rule position the findings are those of the same query in its platform's rule block |
 | `tide` | `tide` | The same, for a Tide YAML file, and its index, outline, links, lens and inlay hints |
 | `tide` | `from_node` | Bytes read as an object file, converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
 | `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
@@ -108,7 +109,7 @@ removes the row and adds a unit test that names the fault. The file is empty tod
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1.
+revert the fix, run `<target>_saved`, restore the fix). The language targets are at format 2 (three setting bytes in front of the text; saved inputs of `crates/testdata` get `0 0 0` in front when read, the files of `seeds/` and `regressions/` were rewritten with them). The others are at format 1.
 
 ## Adding a target
 

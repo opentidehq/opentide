@@ -21,6 +21,13 @@ libfuzzer-sys = "0.4"
 opentide-fuzz = { path = "../crates/opentide-fuzz" }
 
 [[bin]]
+name = "query_at"
+path = "fuzz_targets/query_at.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "kql"
 path = "fuzz_targets/kql.rs"
 test = false
