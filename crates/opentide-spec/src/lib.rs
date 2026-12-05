@@ -18,6 +18,9 @@
 //! `chars_within` the chars a byte offset covers; the lemmas tie a text's
 //! UTF-8 bytes (`vstd::utf8::encode_utf8`) to its chars.
 
+mod work;
+pub use work::*;
+
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_scalar, encode_utf8, is_char_boundary, is_continuation_byte};
