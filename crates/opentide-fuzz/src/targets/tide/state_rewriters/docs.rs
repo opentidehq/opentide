@@ -20,7 +20,7 @@
 //! that names the issue, so a random run stays clean until the fix removes the
 //! guard.
 //!
-//! The oracles: the HTML of tokens is the source, escaped, in spans of a
+//! What each checks: the HTML of tokens is the source, escaped, in spans of a
 //! class and nothing else; the helpers' Markdown reads as text and code, never
 //! as a link, an image or HTML, and in a cell or a code span as the one it
 //! is; a diagram has as many lines whatever its labels say; a page does

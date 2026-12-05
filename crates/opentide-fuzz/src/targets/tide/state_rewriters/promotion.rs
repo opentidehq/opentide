@@ -10,7 +10,7 @@
 //! | 1 | bytes a generator turns into a rule file and a promotion | the same, on a file that has blocks |
 //! | 2 | bytes a generator turns into a text, spans and an insertion | `splice_spans` |
 //!
-//! The oracles state what each answers, apart from the code that answers:
+//! What each checks is stated apart from the code that answers:
 //! `splice_spans` is `Some` exactly for spans in order within the text and
 //! then writes every byte outside them as it was and the insertion in each;
 //! a promotion that writes a file writes one that reads back, whose values

@@ -11,7 +11,7 @@
 //! | 3 | bytes a generator turns into a rule file with vendor ids | the same |
 //! | 4 | the text of a review window | `Window::parse` |
 //!
-//! The oracles: a shard that loads renders to a text that loads back as
+//! What each checks: a shard that loads renders to a text that loads back as
 //! itself, and rendering that again changes nothing; a migration that moves
 //! ids leaves every one in the shard, strips only whole lines of the rule,
 //! leaves a rule that plans to nothing more, and a second run does nothing;

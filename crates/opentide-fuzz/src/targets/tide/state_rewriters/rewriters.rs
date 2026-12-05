@@ -14,7 +14,7 @@
 //! | 8 | bytes a generator turns into exclusions | `compile_kql_query` |
 //! | 9 | `query \0 exclusion \0 let name \0 let value` | `compile_kql_query`, with one exclusion that sets one string |
 //!
-//! The oracles: what a limit rewriter writes parses when the query did, and
+//! What each checks: what a limit rewriter writes parses when the query did, and
 //! gets no second limit when it is written again (the limit appears once); a
 //! mask is a mask (as long as the text, a byte kept or blanked, and masking
 //! more only blanks more); a telemetry query that reads is written again as
