@@ -1,0 +1,330 @@
+//! `mcp`: the MCP server's `Server::{call, read}` (UC-3.7, #829) over the
+//! corpus workspace, for all 11 tools and every resource and template.
+//!
+//! Errors are data: a call answers a result (`isError` says whether it
+//! failed), a read an answer, and neither is the JSON-RPC internal error
+//! (`-32603`). A call that would reach a tenant (`validate_query` and
+//! `run_query` with `live`, `deploy_rule` without `dry_run`) gets no
+//! credentials and ends in a typed error, never in a success. The server's
+//! line reader (`mcp/line.rs`) is private and is for WASI, so it stays out.
+
+use arbitrary::Unstructured;
+use opentide_cli::mcp::{Answer, Server, TOOLS};
+use serde_json::{Map, Value, json};
+
+use crate::input::rest;
+
+/// The most operations an input holds.
+const MAX_OPERATIONS: usize = 6;
+
+/// The argument names of the tools, and one nobody reads.
+const KEYS: &[&str] = &[
+    "query",
+    "type",
+    "platform",
+    "status",
+    "technique",
+    "actor",
+    "uuid",
+    "depth",
+    "tactic",
+    "detail",
+    "file",
+    "object_type",
+    "queries",
+    "code",
+    "language",
+    "stack",
+    "position",
+    "live",
+    "tenant",
+    "rule",
+    "since",
+    "limit",
+    "index",
+    "dry_run",
+    "unknown",
+];
+
+/// What a string argument or a URI's variable is: the corpus' objects, the
+/// platforms, query text, and what breaks a reader.
+const STRINGS: &[&str] = &[
+    "00000000-0000-4000-8003-000000000001",
+    "00000000-0000-4000-8003-000000000002",
+    "00000000-0000-4000-8003-000000000004",
+    "00000000-0000-4000-8003-000000000006",
+    "00000000-0000-4000-8003-000000000008",
+    "00000000-0000-4000-8003-000000000009",
+    "00000000-0000-4000-8001-000000000001",
+    "00000000-0000-4000-8002-000000000001",
+    "00000000-0000-4000-8099-000000000001",
+    "00000000-0000-4000-8003-ffffffffffff",
+    "not-a-uuid",
+    "sentinel",
+    "microsoft_defender",
+    "splunk",
+    "sentinel_one",
+    "crowdstrike",
+    "harfanglab",
+    "carbon_black_cloud",
+    "elastic",
+    "sysdig",
+    "bitdefender",
+    "graylog",
+    "exabeam",
+    "google_secops",
+    "datadog",
+    "nope",
+    "rule",
+    "threat",
+    "objective",
+    "T1059",
+    "T1059.001",
+    "credential-access",
+    "SecurityEvent | where EventID == 4688 | take 1",
+    "index=main | stats count by host",
+    "process where process.name == \"cmd.exe\"",
+    "FROM logs | LIMIT 1",
+    "((((",
+    "",
+    " ",
+    "summary",
+    "full",
+    "kql",
+    "spl",
+    "search",
+    "att&ck",
+    "tactics",
+    "a/b",
+    "..",
+    "../../etc/passwd",
+    "/etc/passwd",
+    "objects/rules/rule-0001-sentinel-kql.yaml",
+    "100%",
+    "%00",
+    "%zz",
+    "é😀",
+    "7d",
+    "2026-01-01T00:00:00Z",
+    "validate_rule",
+    "tide_yaml_error",
+    "rule_unknown_field",
+];
+
+fn string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    // One in eight is text of the input's own.
+    if u.ratio(1, 8)? {
+        let len = u.int_in_range(0..=40)?;
+        let bytes = u.bytes(len)?;
+        return Ok(String::from_utf8_lossy(bytes).into_owned());
+    }
+    Ok((*u.choose(STRINGS)?).to_owned())
+}
+
+fn value(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Value> {
+    let top = if depth == 0 { 7 } else { 5 };
+    Ok(match u.int_in_range(0..=top)? {
+        0..=2 => Value::String(string(u)?),
+        3 => json!(*u.choose(&[-1_i64, 0, 1, 2, 5, 100, 1 << 40, i64::MAX])?),
+        4 => Value::Bool(u.arbitrary()?),
+        5 => Value::Null,
+        6 => Value::Array({
+            let len = u.int_in_range(0..=3)?;
+            (0..len)
+                .map(|_| value(u, depth + 1))
+                .collect::<arbitrary::Result<_>>()?
+        }),
+        _ => Value::Object(arguments(u, depth + 1)?),
+    })
+}
+
+fn arguments(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Map<String, Value>> {
+    let mut map = Map::new();
+    for _ in 0..u.int_in_range(0..=4)? {
+        let key = (*u.choose(KEYS)?).to_owned();
+        map.insert(key, value(u, depth)?);
+    }
+    Ok(map)
+}
+
+/// A resource URI: a fixed one, a template with a variable, or text.
+fn uri(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    const FIXED: &[&str] = &[
+        "opentide://index",
+        "opentide://rules",
+        "opentide://threats",
+        "opentide://objectives",
+        "opentide://vocabularies",
+        "opentide://platforms",
+    ];
+    const PREFIXES: &[&str] = &[
+        "opentide://rules/",
+        "opentide://threats/",
+        "opentide://objectives/",
+        "opentide://schemas/",
+        "opentide://templates/",
+        "opentide://vocabularies/",
+        "opentide://",
+        "",
+    ];
+    Ok(match u.int_in_range(0..=2)? {
+        0 => (*u.choose(FIXED)?).to_owned(),
+        1 => format!("{}{}", u.choose(PREFIXES)?, string(u)?),
+        _ => string(u)?,
+    })
+}
+
+/// The target: one byte (odd: the rest is a script of lines, `call <tool>
+/// <JSON arguments>` and `read <uri>`; even: up to six calls and reads drawn
+/// from the rest), run on a copy of the corpus workspace.
+pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let mode = u.arbitrary::<u8>()?;
+    let mut operations: Vec<Operation> = Vec::new();
+    if mode & 1 == 1 {
+        let script = String::from_utf8_lossy(rest(u)).into_owned();
+        for line in script.lines().take(MAX_OPERATIONS) {
+            if let Some(operation) = parse_line(line) {
+                operations.push(operation);
+            }
+        }
+    } else {
+        for _ in 0..u.int_in_range(1..=MAX_OPERATIONS)? {
+            if u.ratio(3, 4)? {
+                let name = if u.ratio(1, 16)? {
+                    string(u)?
+                } else {
+                    (*u.choose(TOOLS)?).to_owned()
+                };
+                operations.push(Operation::Call(name, arguments(u, 0)?));
+            } else {
+                operations.push(Operation::Read(uri(u)?));
+            }
+        }
+    }
+    exercise(&operations);
+    Ok(())
+}
+
+/// One call or read.
+#[derive(Debug)]
+pub enum Operation {
+    /// `tools/call`.
+    Call(String, Map<String, Value>),
+    /// `resources/read`.
+    Read(String),
+}
+
+/// `call <tool> <JSON object>` or `read <uri>`; anything else is no operation.
+pub fn parse_line(line: &str) -> Option<Operation> {
+    if let Some(rest) = line.strip_prefix("call ") {
+        let (name, json) = rest.split_once(' ').unwrap_or((rest, "{}"));
+        let arguments = match serde_json::from_str::<Value>(json) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        return Some(Operation::Call(name.to_owned(), arguments));
+    }
+    line.strip_prefix("read ")
+        .map(|uri| Operation::Read(uri.to_owned()))
+}
+
+/// Runs `operations` on a server over a copy of the corpus workspace, and
+/// checks each answer.
+pub fn exercise(operations: &[Operation]) {
+    let Ok(scratch) = tempfile::tempdir() else {
+        return;
+    };
+    let ws = scratch.path().join("ws");
+    super::copy_workspace(&ws);
+    let shown = ws.to_string_lossy().into_owned();
+    let env = opentide_cli::env::Env::from_pairs([
+        ("OPENTIDE_REPO_ROOT", shown.clone()),
+        ("OPENTIDE_TIDE_WORKSPACE", shown),
+    ]);
+    let server = Server::new(env, Some(ws), None, "1.0.0", None);
+    for operation in operations {
+        match operation {
+            Operation::Call(name, arguments) => {
+                check_call(name, arguments, &server.call(name, arguments));
+            }
+            Operation::Read(uri) => check_read(uri, &server.read(uri)),
+        }
+    }
+}
+
+/// An error is never the JSON-RPC internal one.
+fn not_internal(what: &str, answer: &Answer) {
+    if let Answer::Error(error) = answer {
+        assert_ne!(
+            error["code"], -32603,
+            "{what}: an internal error: {error}"
+        );
+        assert!(error["code"].is_i64(), "{what}: no code: {error}");
+        assert!(error["message"].is_string(), "{what}: no message: {error}");
+    }
+}
+
+fn check_call(name: &str, arguments: &Map<String, Value>, answer: &Answer) {
+    let what = format!("call {name} {}", Value::Object(arguments.clone()));
+    not_internal(&what, answer);
+    let Answer::Result(result) = answer else {
+        panic!("{what}: a call answers a result, errors are data: {answer:?}");
+    };
+    assert!(result["isError"].is_boolean(), "{what}: {result}");
+    let content = result["content"].as_array();
+    assert!(content.is_some_and(|c| !c.is_empty()), "{what}: {result}");
+    for part in content.into_iter().flatten() {
+        assert_eq!(part["type"], "text", "{what}: {result}");
+        assert!(part["text"].is_string(), "{what}: {result}");
+    }
+    // Every answer is a JSON-RPC response.
+    let response = json!({"jsonrpc": "2.0", "id": 1, "result": result});
+    assert!(serde_json::to_string(&response).is_ok(), "{what}");
+    reaches_no_tenant(&what, name, arguments, result);
+}
+
+/// A call that asks for a tenant gets no credentials: it fails, in a typed
+/// way, and does not deploy or query.
+fn reaches_no_tenant(what: &str, name: &str, arguments: &Map<String, Value>, result: &Value) {
+    let live = arguments.get("live") == Some(&Value::Bool(true));
+    let real_deploy = arguments.get("dry_run") == Some(&Value::Bool(false));
+    let asks = match name {
+        "validate_query" | "run_query" => live,
+        "deploy_rule" => real_deploy,
+        _ => false,
+    };
+    if !asks || result["isError"] == true {
+        return;
+    }
+    // Not an error: it must be an answer that did not reach the tenant (a
+    // platform without the check, an unknown rule).
+    let text = result.to_string();
+    assert!(
+        text.contains("supported") || text.contains("error") || text.contains("dry_run"),
+        "{what}: reached a tenant without credentials: {result}"
+    );
+    assert!(
+        !text.contains("\"deployed\":true") && !text.contains("\\\"deployed\\\": true"),
+        "{what}: deployed without credentials: {result}"
+    );
+}
+
+fn check_read(uri: &str, answer: &Answer) {
+    let what = format!("read {uri}");
+    not_internal(&what, answer);
+    if let Answer::Result(result) = answer {
+        let contents = result["contents"].as_array();
+        assert!(contents.is_some_and(|c| c.len() == 1), "{what}: {result}");
+        for item in contents.into_iter().flatten() {
+            assert_eq!(item["uri"], uri, "{what}: {result}");
+            let text = item["text"].as_str();
+            assert!(text.is_some(), "{what}: {result}");
+            if item["mimeType"] == "application/json" {
+                assert!(
+                    serde_json::from_str::<Value>(text.unwrap_or_default()).is_ok(),
+                    "{what}: not JSON: {result}"
+                );
+            }
+        }
+    }
+}
