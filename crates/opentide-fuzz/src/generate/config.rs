@@ -7,7 +7,7 @@
 //! `strategies`, `manual`, a `setup` of environment references like `$NAME`
 //! and `${NAME}`, an Elastic stack's `url`, `space` and `version`) and
 //! modifiers. About 80% of the folders are valid; in the rest one field of
-//! one file is wrong ([`fault`](super::fault)).
+//! one file is wrong ([`fault`]).
 
 use opentide_core::json::Json;
 use opentide_schema::configuration::resolve::Folder;

@@ -3,9 +3,9 @@
 //!
 //! [`rule`], [`threat`] and [`objective`] build a value that reads through
 //! the models without a finding; [`finish`] breaks one field of about one in
-//! five ([`fault`](super::fault)) and writes the result as YAML.
+//! five ([`fault`]) and writes the result as YAML.
 //! [`object`] draws the kind too. A rule carries a block for any of the 14
-//! platforms ([`pools`](super::pools): the blocks of the repository's
+//! platforms ([`pools`]: the blocks of the repository's
 //! fixtures), with the block's own `status` and `enabled` varied.
 //!
 //! The fields that name another object (a rule's `detection_model`, a threat's
