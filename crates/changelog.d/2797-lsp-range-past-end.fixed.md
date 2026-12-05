@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **A diagnostic's range is clamped to the end of the text** ([#2797](https://github.com/opentidehq/opentide/issues/2797)). A `yaml_parse` finding for a text with no final newline (`name: [[`) was placed on the line after the last one, so `publishDiagnostics`, `textDocument/diagnostic` and `analyze` sent a range outside the document; a finding on a line past the end, or an end line past it, now lies at the end of the last line.
