@@ -144,8 +144,8 @@ parse_external = 3191298
 parse_external_allocations = 8701
 
 [spl]
-analyze_corpus = 6670605
-analyze_corpus_allocations = 13603
+analyze_corpus = 6289506
+analyze_corpus_allocations = 13522
 analyze_external = 6647180
 analyze_external_allocations = 8437
 parse_corpus = 2824074
