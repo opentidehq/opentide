@@ -537,11 +537,15 @@ mod tests {
     #[test]
     fn a_client_that_leaves_fails_the_waiting_request() {
         let out = run(vec![Action::Leave], 1, 1);
+        // Closing the input cancels the run and fails the waiting request:
+        // the run reads it as cancelled or as the client having gone.
         let results = results(&out, 1);
+        assert!(results[0].get("status").is_none(), "{out:?}");
         assert!(
-            results[0]["error"]
-                .as_str()
-                .is_some_and(|e| e.contains("has gone")),
+            results[0]["cancelled"] == true
+                || results[0]["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("has gone")),
             "{out:?}"
         );
     }
