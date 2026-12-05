@@ -310,10 +310,11 @@ fn client(
         server.receive(format!("{{\"jsonrpc\":\"2.0\",\"id\":\"{id}\",{member}}}").as_bytes());
     };
     let mut idle = Duration::ZERO;
+    let mut outstanding = false;
     loop {
         // A held reply is sent once the server has written nothing for a
         // moment: the run waits for it, so nothing else comes.
-        let wait = if held.is_empty() {
+        let wait = if held.is_empty() && !outstanding {
             HANG
         } else {
             Duration::from_millis(300)
@@ -330,6 +331,12 @@ fn client(
                     }
                 }
                 continue;
+            }
+            // A request nothing answers (a reply the server could not read
+            // as one): the client gives up, as a client that has waited does.
+            Err(RecvTimeoutError::Timeout) if outstanding => {
+                server.close_input();
+                break;
             }
             Err(RecvTimeoutError::Timeout) => {
                 idle += wait;
@@ -348,6 +355,7 @@ fn client(
         if message["method"] == "opentide/fetch" {
             let id = message["id"].as_str().unwrap_or_default().to_owned();
             check_request(&message);
+            outstanding = true;
             let action = actions.get(seen).cloned().unwrap_or(Action::Leave);
             seen += 1;
             match action {
@@ -386,6 +394,7 @@ fn client(
             && message.get("method").is_none()
         {
             answered += 1;
+            outstanding = false;
             if answered >= runs {
                 server.close_input();
                 break;
