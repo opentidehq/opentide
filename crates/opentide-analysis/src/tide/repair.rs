@@ -48,3 +48,21 @@ pub fn repairs() -> usize {
 pub(crate) fn thread_repairs() -> usize {
     THREAD_REPAIRS.with(std::cell::Cell::get)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{note_repair, repairs, thread_repairs};
+
+    /// A repair is counted, in the process's total and in the thread's: the total only grows
+    /// (other tests make repairs at the same time), the thread's is exact.
+    #[test]
+    fn a_repair_is_counted() {
+        let (total, mine) = (repairs(), thread_repairs());
+        note_repair();
+        assert_eq!(thread_repairs(), mine + 1);
+        assert!(repairs() > total);
+        note_repair();
+        assert_eq!(thread_repairs(), mine + 2);
+        assert!(repairs() >= total + 2);
+    }
+}

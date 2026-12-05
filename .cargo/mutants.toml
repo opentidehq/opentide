@@ -28,3 +28,7 @@ cap_lints = true
 # held by the generator's own checks (`codegen --check`, the conformance rules),
 # and nearly half of a language crate's mutants.
 exclude_globs = ["**/src/generated/**", "bindings/python/src/models/generated.rs"]
+# `paths::prefix_of` reads a Windows prefix, which std parses only on Windows (a Unix build has
+# none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
+# nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.
+exclude_re = ["replace prefix_of -> ", "in prefix_of$"]

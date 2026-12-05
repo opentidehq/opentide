@@ -671,6 +671,26 @@ mod tests {
 
     use super::*;
 
+    /// `prefix_of` reads what std parses as a prefix: only a Windows build has one, so only there
+    /// can a test tell it from `(0, false)` (on Unix `C:\a` is a plain file name).
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_has_its_prefix_read_by_std() {
+        assert_eq!(prefix_of(Path::new(r"C:\a\b")), (2, false));
+        assert_eq!(prefix_of(Path::new(r"\\?\C:\a")), (6, true));
+        assert_eq!(prefix_of(Path::new(r"a\b")), (0, false));
+        let needle = Needle::new(Path::new(r"\\?\C:\a\b.yaml"));
+        assert_eq!((needle.pre, needle.verbatim), (6, true));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_unix_path_has_no_prefix() {
+        for path in [r"C:\a\b", r"\\?\C:\a", "/a/b", "a"] {
+            assert_eq!(prefix_of(Path::new(path)), (0, false), "{path}");
+        }
+    }
+
     /// `Needle::is` is `==`, for every pair of these spellings: the same file
     /// written with doubled, trailing and `.` separators, files that end the
     /// same way, and ones that do not.

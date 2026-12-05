@@ -868,6 +868,27 @@ mod tests {
         diagnostic
     }
 
+    /// An edit whose start is not before its end has no byte range: `byte_range` says so itself,
+    /// without leaning on the splicer's own refusal of an empty range.
+    #[test]
+    fn a_range_is_a_byte_range_only_when_it_starts_before_it_ends() {
+        let text = "a: b\nc: d\n";
+        let spans = line_spans(text);
+        assert_eq!(byte_range(text, &spans, &edit(1, 3, 4, "x")), Some((2, 3)));
+        assert_eq!(byte_range(text, &spans, &edit(1, 3, 3, "x")), None);
+        assert_eq!(byte_range(text, &spans, &edit(1, 4, 3, "x")), None);
+        // Across lines, and an empty range at a line's end.
+        let across = TextEdit {
+            line: 1,
+            column: 4,
+            end_line: 2,
+            end_column: 1,
+            replacement: String::new(),
+        };
+        assert_eq!(byte_range(text, &spans, &across), Some((3, 5)));
+        assert_eq!(byte_range(text, &spans, &edit(1, 5, 5, "x")), None);
+    }
+
     #[test]
     fn lines_split_where_yaml_breaks_them() {
         assert_eq!(
