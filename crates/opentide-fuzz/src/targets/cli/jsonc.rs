@@ -251,7 +251,10 @@ fn mutate(u: &mut Unstructured<'_>, text: &mut String) -> arbitrary::Result<()> 
 
 /// An independent reader of JSON with comments: comments and trailing commas
 /// stripped by a scan of its own, then `serde_json`. `None` when the text is
-/// not that.
+/// not that. One leniency is modelled on purpose: a raw control character in a
+/// string (a carriage return, a tab) is read, as `jsonc-parser` reads it, where
+/// `serde_json` would refuse it; whether setup should be stricter is a
+/// decision about the product, not a fault this target reports.
 fn model(text: &str) -> Option<Value> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let chars: Vec<char> = body.chars().collect();
@@ -335,7 +338,34 @@ fn model(text: &str) -> Option<Value> {
         }
         at += 1;
     }
-    serde_json::from_str(&out).ok()
+    serde_json::from_str(&escape_controls(&out)).ok()
+}
+
+/// `text` with each raw control character inside a string written as its
+/// escape.
+fn escape_controls(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in text.chars() {
+        if in_string && !escaped && c.is_control() {
+            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+            continue;
+        }
+        out.push(c);
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        }
+    }
+    out
 }
 
 /// `jsonc::parse` reads what the independent reader reads, to the same

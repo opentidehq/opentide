@@ -133,22 +133,25 @@ impl Runner for FetchRuns {
             match HttpClient::new(&label, &settings, &Environment::default(), None) {
                 Err(error) => results.push(json!({"setup": error.to_string()})),
                 Ok(client) => {
-                    for url in &urls {
+                    // A result names a request by its place, never by its URL: the
+                    // credentials of the URL are what the product must keep out
+                    // of what it writes, and the runner is not the product.
+                    for (index, url) in urls.iter().enumerate() {
                         let sent = match client.request(Method::GET, url).build() {
                             Ok(request) => client.send(request, &sending).await,
                             Err(error) => {
-                                results.push(json!({"url": url, "build": error.to_string()}));
+                                results.push(json!({"request": index, "build": error.to_string()}));
                                 continue;
                             }
                         };
                         results.push(match sent {
                             Ok(response) => {
-                                json!({"url": url, "status": response.status().as_u16()})
+                                json!({"request": index, "status": response.status().as_u16()})
                             }
                             Err(ConnectorError::Cancelled) => {
-                                json!({"url": url, "cancelled": true})
+                                json!({"request": index, "cancelled": true})
                             }
-                            Err(error) => json!({"url": url, "error": error.to_string()}),
+                            Err(error) => json!({"request": index, "error": error.to_string()}),
                         });
                     }
                 }

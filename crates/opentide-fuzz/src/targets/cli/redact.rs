@@ -36,6 +36,17 @@ pub fn secret(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
 
 /// A second secret made from `first` (8 bytes or more) on purpose.
 pub fn derived(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<String> {
+    let made = derived_from(u, first)?;
+    // A part of the first may be all digits and symbols, which the product
+    // rightly does not keep as a secret: then the second is independent.
+    if made.chars().any(|c| c.is_ascii_alphabetic()) {
+        Ok(made)
+    } else {
+        secret(u)
+    }
+}
+
+fn derived_from(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<String> {
     let bytes = first.len();
     Ok(match u.int_in_range(0..=6)? {
         // Independent of the first.
