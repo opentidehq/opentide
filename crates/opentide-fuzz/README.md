@@ -32,27 +32,8 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
-| `connectors` | `answers` | A platform (all 14), one thing to do with it (deploy a rule, run a query, check one live, probe, list) and a script of answers for a fake transport (`opentide_connectors::transport::install`): a recorded body of `tests/cassettes/` (`src/targets/connectors/bodies.json`) mutated as JSON, a drawn status, `Retry-After`, a failure of the wire, an echo of the request. Retries run on a paused tokio clock (feature `paused-clock`, on by default). Every answer is a result or a typed error, no planted credential is in an error, and a listing in honest pages comes back whole |
+| `connectors` | `answers` | A platform (all 14), one thing to do with it (deploy a rule, run a query, check one live, probe, list) and a script of answers for a fake transport (`opentide_connectors::transport::install`): a recorded body of `tests/cassettes/` (`src/targets/connectors/bodies.json`) mutated as JSON, a drawn status, `Retry-After`, a failure of the wire, an echo of the request. Retries run on a paused tokio clock (feature `paused-clock`, on by default; without it the target is left out). Every answer is a result or a typed error, its virtual wait stays under 130 s a request, no planted credential (nor its percent, form, JSON and base64 forms, nor the minted access token) is in an error, a result or a log line, and a listing in honest pages comes back whole for every client that follows `paging.rs` (Sentinel, Defender, Datadog, Carbon Black Cloud) |
 | `core` | none yet | |
-
-## Oracles
-
-A panic finds crashes; `src/oracles.rs` states what a right answer is (#2767). Each oracle panics with
-what it saw and returns when the statement holds, and each has a unit test that hands it a crafted bad
-answer.
-
-| Oracle | Statement | Used by |
-|--------|-----------|---------|
-| `lossless(text, tree)` | the tree prints back the input | every language target but SPL (#2791: its parser is private): the tree's text, or for YARA its CST tokens' spans |
-| `tokens_tile(text, spans, cover)` | sorted, in bounds, on characters, no overlap; no gap with `Cover::Whole` | every language target (highlight tokens, `Sparse`; KQL's and YARA-L's lexemes, `Whole`); a token's range is also held to its span's place |
-| `ranges_valid(text, ranges)`, `spans_valid` | both ends in the text, start <= end, on characters in UTF-8 and UTF-16 | every language target: diagnostics and tokens |
-| `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
-| `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
-| `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
-| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (#2774 on) |
-
-Counters are thread-local: a target reads them on the thread that did the work. The envelope check
-stays in `serve`.
 
 ## Oracles
 

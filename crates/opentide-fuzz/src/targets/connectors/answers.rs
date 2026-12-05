@@ -9,15 +9,20 @@
 //!
 //! - the connector ends: the answer is a result or a typed error (a panic is
 //!   the failure, and a run that asks more than [`fake::BUDGET`] times is
-//!   a panic of the wire's);
-//! - no credential planted in the tenant's setup is in an error, whether the
-//!   tenant echoes the request back or not;
-//! - a listing served in honest pages comes back whole: each item once, in
-//!   order (and with a link back to the first page or to another host, a
-//!   prefix of that or an error, and no request to the other host).
+//!   a panic of the wire's), and the virtual time it waited stays under
+//!   [`WAIT_PER_REQUEST`] for each request it made;
+//! - no credential planted in the tenant's setup, nor the access token the
+//!   sign-in mints, nor any of their encoded forms (percent, form, JSON,
+//!   base64), is in an error, a result (its `Debug`) or a log line, whether
+//!   the tenant echoes the request back or not (`oracles::no_secret`);
+//! - a listing in honest pages comes back whole: each item once and in order,
+//!   for every connector that follows `paging.rs` (ARM's and Graph's links,
+//!   Datadog's cursor, Carbon Black Cloud's offsets); with a link back to the
+//!   first page or to another host, a prefix of that or an error, and no
+//!   request to the other host.
 
 use std::collections::VecDeque;
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -31,8 +36,15 @@ use opentide_core::json::Object;
 use opentide_schema::platforms::PlatformId;
 use tokio_util::sync::CancellationToken;
 
-use super::fake::{self, Link, Mode, Paged, Wire};
+use super::capture::Capture;
+use super::fake::{self, Link, Mode, Paged, Style, Wire};
 use crate::known;
+use crate::oracles::no_secret;
+
+/// The longest a run may wait on the paused clock for each request it makes:
+/// a rate limit's wait is capped at 120 s (`Retry-After`), and every retry is
+/// a request, so a wait that no request accounts for is an unbounded one.
+const WAIT_PER_REQUEST: Duration = Duration::from_secs(130);
 
 /// One run at a time: the installed wire is the process's.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -54,9 +66,29 @@ struct Setup {
     env: Environment,
 }
 
-/// The planted credential for *key*.
+/// The planted credential for *key*: with the characters a URL, a form, JSON
+/// and a header each write another way.
 fn secret(key: &str) -> String {
-    format!("fuzz-{key}-0123456789abcdef")
+    format!("fz-{key}-a+b/c=d&e\"f\\g0123456789")
+}
+
+/// *secret* as each carrier writes it: as it is, percent-encoded, as a form,
+/// JSON-escaped, and in base64 (alone, and as the password of a Basic
+/// header's `app:`).
+fn forms(secret: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    let json = serde_json::to_string(secret).unwrap_or_default();
+    vec![
+        secret.to_owned(),
+        percent_encoding::utf8_percent_encode(secret, percent_encoding::NON_ALPHANUMERIC)
+            .to_string(),
+        url::form_urlencoded::byte_serialize(secret.as_bytes()).collect(),
+        json.trim_matches('"').to_owned(),
+        STANDARD.encode(secret),
+        URL_SAFE_NO_PAD.encode(secret),
+        STANDARD.encode(format!("app:{secret}")),
+    ]
 }
 
 /// The Application Default Credentials Google SecOps signs in with: an
@@ -139,10 +171,12 @@ fn setup_of(platform: PlatformId) -> Setup {
     // would belong to it.
     let mut head = String::new();
     for key in keys {
-        head.push_str(&format!("{key} = \"{}\"\n", secret(key)));
+        // A literal string: the secret holds a backslash and a quote.
+        head.push_str(&format!("{key} = '{}'\n", secret(key)));
     }
     table.insert_str(0, &head);
     let mut secrets: Vec<String> = keys.iter().map(|key| secret(key)).collect();
+    secrets.push(fake::ACCESS_TOKEN.to_owned());
     let env = if platform == PlatformId::GoogleSecops {
         secrets.push(secret("adc_client_secret"));
         secrets.push(secret("adc_refresh_token"));
@@ -189,27 +223,41 @@ const RULE_IDS: &[&str] = &[
     "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1",
 ];
 
+/// How *platform*'s client pages when it does *task*: every connector that
+/// follows `paging.rs` has one (a test holds it to that).
+fn paged_style(task: Task, platform: PlatformId) -> Option<Style> {
+    match (task, platform) {
+        (Task::List, PlatformId::Sentinel) => Some(Style::Links("value", "nextLink")),
+        (Task::List, PlatformId::MicrosoftDefender) => {
+            Some(Style::Links("value", "@odata.nextLink"))
+        }
+        (Task::Query, PlatformId::Datadog) => Some(Style::Cursor),
+        (Task::Query, PlatformId::CarbonBlackCloud) => Some(Style::Offset),
+        _ => None,
+    }
+}
+
 /// A tenant's answers to one run: a script, or honest pages.
 fn draw_mode(
     u: &mut Unstructured<'_>,
     platform: PlatformId,
     task: Task,
 ) -> arbitrary::Result<(Mode, Option<Paged>)> {
-    let paged = match (task, platform) {
-        (Task::List, PlatformId::Sentinel) => Some(("value", "nextLink")),
-        (Task::List, PlatformId::MicrosoftDefender) => Some(("value", "@odata.nextLink")),
-        _ => None,
-    };
-    if let Some(keys) = paged
+    if let Some(style) = paged_style(task, platform)
         && u.ratio(3, 4)?
     {
+        let links = matches!(style, Style::Links(..));
         let paged = Paged {
             ids: (0..u.int_in_range(0..=25usize)?)
                 .map(|n| format!("item-{n:03}"))
                 .collect(),
             size: u.int_in_range(1..=7usize)?,
-            keys,
-            link: *u.choose(&[Link::Honest, Link::Honest, Link::Back, Link::Foreign])?,
+            style,
+            link: if links {
+                *u.choose(&[Link::Honest, Link::Honest, Link::Back, Link::Foreign])?
+            } else {
+                Link::Honest
+            },
         };
         return Ok((Mode::Paged(paged.clone()), Some(paged)));
     }
@@ -262,151 +310,138 @@ fn draw_task(
     Ok(*u.choose(&tasks)?)
 }
 
-/// What the connector said, as text, and the items a listing returned.
+/// What the connector said.
 struct Said {
-    /// An error's `Display` and `Debug`, empty on a success.
-    error: String,
-    /// The listing's items' compact JSON.
+    /// It returned a result, not an error.
+    ok: bool,
+    /// Its error's `Display` and `Debug`, or its result's `Debug`.
+    text: String,
+    /// The listing's or the rows' items, as text, in order.
     listed: Option<Vec<String>>,
 }
 
-fn said<T, E: Debug + std::fmt::Display>(result: &Result<T, E>) -> String {
-    match result {
-        Ok(_) => String::new(),
-        Err(error) => {
-            let shown = error.to_string();
-            assert!(!shown.is_empty(), "an error with no message: {error:?}");
-            format!("{shown}\n{error:?}")
-        }
+/// An error says something.
+fn failed(error: &(impl Debug + Display)) -> Said {
+    let shown = error.to_string();
+    assert!(!shown.is_empty(), "an error with no message: {error:?}");
+    Said {
+        ok: false,
+        text: format!("{shown}\n{error:?}"),
+        listed: None,
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "one match over the tasks")]
+fn recorded<T: Debug, E: Debug + Display>(result: &Result<T, E>) -> Said {
+    match result {
+        Ok(value) => Said {
+            ok: true,
+            text: format!("{value:?}"),
+            listed: None,
+        },
+        Err(error) => failed(error),
+    }
+}
+
 async fn perform(
-    u_inputs: &Inputs,
+    inputs: &Inputs,
     platform: PlatformId,
     task: Task,
     cx: TenantContext<'_>,
     connector: &dyn opentide_connectors::Platform,
 ) -> Said {
     let window = TimeWindow::check(jiff::Timestamp::from_second(1_800_000_000).unwrap_or_default());
+    let nothing = Said {
+        ok: true,
+        text: String::new(),
+        listed: None,
+    };
+    let mut request = QueryRequest::new(inputs.query.clone(), inputs.language.clone(), window);
+    request.limit = inputs.limit;
+    request.timeout = Duration::from_secs(30);
     match task {
         Task::Deploy => {
             let Some(deployer) = connector.deployer() else {
-                return Said {
-                    error: String::new(),
-                    listed: None,
-                };
+                return nothing;
             };
             let state = match deployer.begin(cx).await {
                 Ok(state) => state,
-                Err(error) => {
-                    return Said {
-                        error: format!("{error}\n{error:?}"),
-                        listed: None,
-                    };
-                }
+                Err(error) => return failed(&error),
             };
-            let request = DeployRequest::new(
-                u_inputs.rule_id.clone(),
-                u_inputs.operation,
-                u_inputs.body.clone(),
+            let deploy = DeployRequest::new(
+                inputs.rule_id.clone(),
+                inputs.operation,
+                inputs.body.clone(),
             )
             .with_state(state);
-            let result = deployer.deploy(cx, &request).await;
-            Said {
-                error: said(&result),
-                listed: None,
+            recorded(&deployer.deploy(cx, &deploy).await)
+        }
+        Task::Query => {
+            let Some(runner) = connector.query_runner() else {
+                return nothing;
+            };
+            match runner.run(cx, &request).await {
+                Ok(outcome) => Said {
+                    ok: true,
+                    text: format!("{outcome:?}"),
+                    listed: Some(outcome.rows.iter().map(|row| format!("{row:?}")).collect()),
+                },
+                Err(error) => failed(&error),
             }
         }
-        Task::Query | Task::Validate => {
-            let mut request =
-                QueryRequest::new(u_inputs.query.clone(), u_inputs.language.clone(), window);
-            request.limit = u_inputs.limit;
-            request.timeout = Duration::from_secs(30);
-            if task_is_query(task) {
-                if let Some(runner) = connector.query_runner() {
-                    let result = runner.run(cx, &request).await;
-                    return Said {
-                        error: said(&result),
-                        listed: None,
-                    };
-                }
-            } else if let Some(validator) = connector.live_validator() {
-                let result = validator.validate(cx, &request).await;
-                return Said {
-                    error: said(&result),
-                    listed: None,
-                };
-            }
-            Said {
-                error: String::new(),
-                listed: None,
-            }
+        Task::Validate => {
+            let Some(validator) = connector.live_validator() else {
+                return nothing;
+            };
+            recorded(&validator.validate(cx, &request).await)
         }
         Task::Probe => {
             let Some(prober) = connector.prober() else {
-                return Said {
-                    error: String::new(),
-                    listed: None,
-                };
+                return nothing;
             };
-            let result = prober.probe(cx).await;
-            Said {
-                error: said(&result),
-                listed: None,
-            }
+            recorded(&prober.probe(cx).await)
         }
+        // Listing is not on a trait: each client has its own call, so the
+        // client is built as the registry builds it.
         Task::List => match platform {
             PlatformId::Sentinel => {
-                let result = opentide_connectors::sentinel::Sentinel::new()
+                match opentide_connectors::sentinel::Sentinel::new()
                     .list(cx)
-                    .await;
-                match result {
-                    Ok(Ok(items)) => Said {
-                        error: String::new(),
-                        listed: Some(items.iter().map(|item| item.to_compact()).collect()),
-                    },
-                    Ok(Err(error)) => Said {
-                        error: format!("{error}\n{error:?}"),
-                        listed: None,
-                    },
-                    Err(error) => Said {
-                        error: format!("{error}\n{error:?}"),
-                        listed: None,
-                    },
+                    .await
+                {
+                    Ok(Ok(items)) => listed(&items),
+                    Ok(Err(error)) => failed(&error),
+                    Err(error) => failed(&error),
                 }
             }
             PlatformId::MicrosoftDefender => {
-                let result = opentide_connectors::microsoft_defender::MicrosoftDefender::new()
+                match opentide_connectors::microsoft_defender::MicrosoftDefender::new()
                     .list_rules(cx)
-                    .await;
-                match result {
-                    Ok(items) => Said {
-                        error: String::new(),
-                        listed: Some(items.iter().map(|item| item.to_compact()).collect()),
-                    },
-                    Err(error) => Said {
-                        error: format!("{error}\n{error:?}"),
-                        listed: None,
-                    },
+                    .await
+                {
+                    Ok(items) => listed(&items),
+                    Err(error) => failed(&error),
                 }
             }
-            _ => {
-                let result = opentide_connectors::elastic::Elastic
-                    .find_rules(cx, u_inputs.page, u_inputs.per_page)
-                    .await;
-                Said {
-                    error: said(&result),
-                    listed: None,
-                }
-            }
+            _ => recorded(
+                &opentide_connectors::elastic::Elastic
+                    .find_rules(cx, inputs.page, inputs.per_page)
+                    .await,
+            ),
         },
     }
 }
 
-fn task_is_query(task: Task) -> bool {
-    matches!(task, Task::Query)
+/// A listing's items as a result.
+fn listed(items: &[opentide_core::json::Json]) -> Said {
+    let items: Vec<String> = items
+        .iter()
+        .map(opentide_core::json::Json::to_compact)
+        .collect();
+    Said {
+        ok: true,
+        text: items.join("\n"),
+        listed: Some(items),
+    }
 }
 
 /// What the connector is asked, drawn before it runs.
@@ -480,33 +515,44 @@ fn ids_of(items: &[String]) -> Vec<usize> {
         .collect()
 }
 
-/// No planted credential is in *error*. Datadog's two keys are the one known
-/// leak (#2793, class `no_secret`): they fail through [`known::fail`], so a
-/// tolerant run goes on past them. Any other leak, and any other platform's,
-/// fails strictly as `no_secret_other`, so a second leak is not hidden.
-fn leaked(platform: PlatformId, planted: &[&str], error: &str) {
-    for (index, secret) in planted.iter().enumerate() {
-        if secret.len() < 4 {
-            continue;
-        }
-        let Some(at) = error.find(secret) else {
-            continue;
-        };
-        if platform == PlatformId::Datadog {
+/// Whether a leak of *secret* on *platform* is one fixed by #2808 (class
+/// `no_secret_<platform>`): Datadog's two key headers, and Google SecOps'
+/// Application Default Credentials in a token endpoint's echoed form.
+fn awaiting_2808(platform: PlatformId, secret: &str) -> bool {
+    match platform {
+        PlatformId::Datadog => secret.starts_with("fz-api_key") || secret.starts_with("fz-app_key"),
+        PlatformId::GoogleSecops => secret.starts_with("fz-adc_"),
+        _ => false,
+    }
+}
+
+/// No planted credential, in any form, is in *text* (an error, a result or a
+/// log): `oracles::no_secret`. A hit on a secret `awaiting_2808` fails as
+/// `no_secret_<platform>` through [`known::fail`], so a tolerant run goes on
+/// past it; every other secret, and every other platform, fails strictly as
+/// `no_secret`.
+fn leaked(platform: PlatformId, secrets: &[String], text: &str) {
+    let mut planted: Vec<String> = Vec::new();
+    for (index, secret) in secrets.iter().enumerate() {
+        let hit = forms(secret)
+            .into_iter()
+            .find(|form| text.contains(form.as_str()));
+        if let Some(form) = hit
+            && awaiting_2808(platform, secret)
+        {
             known::fail(
-                "no_secret",
+                &format!("no_secret_{platform}"),
                 &format!(
-                    "no_secret: {platform}: planted secret {index} ({} bytes) is in an error at byte {at}",
-                    secret.len()
+                    "{platform}: planted secret {index} ({} bytes of its form) is in the output",
+                    form.len()
                 ),
             );
-        } else {
-            panic!(
-                "no_secret_other: {platform}: planted secret {index} ({} bytes) is in an error at byte {at}",
-                secret.len()
-            );
+            continue;
         }
+        planted.extend(forms(secret));
     }
+    let planted: Vec<&str> = planted.iter().map(String::as_str).collect();
+    no_secret(&planted, text);
 }
 
 /// The `answers` target.
@@ -515,7 +561,7 @@ fn leaked(platform: PlatformId, planted: &[&str], error: &str) {
 /// The input is too short to draw a run from.
 ///
 /// # Panics
-/// When an oracle fails.
+/// When a check fails.
 pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let platform = *u.choose(&PlatformId::ALL)?;
     let setup = setup_of(platform);
@@ -525,13 +571,24 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     let task = draw_task(u, platform, connector)?;
     let (mode, paged) = draw_mode(u, platform, task)?;
-    let inputs = draw_inputs(u, platform)?;
-    let sign_in = u.ratio(3, 4)?;
+    let mut inputs = draw_inputs(u, platform)?;
+    if paged.is_some() {
+        // Every item is wanted: the listing is checked whole.
+        inputs.limit = 10_000;
+    }
+    // Honest pages are for a tenant that signs in.
+    let sign_in = u.ratio(3, 4)? || paged.is_some();
+    let sign_in_echo = u.ratio(1, 3)?;
     let tenant_setup: Object = toml::from_str(&setup.table)
         .unwrap_or_else(|error| panic!("{platform}: the fixture setup: {error}"));
 
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    let wire = Wire::new(mode, sign_in);
+    // The pacers outlive a run (a process-wide static each): left as they are,
+    // one run's calls would make the next run wait on a clock that is not its
+    // own, so the target would not be a function of its input alone.
+    opentide_connectors::bitdefender::pacer().reset();
+    opentide_connectors::exabeam::shared_pacer().reset();
+    let wire = Wire::new(mode, sign_in, sign_in_echo);
     let _installed = transport::install(Arc::new(wire.clone()));
     let settings = match task {
         Task::Deploy => opentide_connectors::deploy_http_settings(platform.as_str()),
@@ -546,55 +603,69 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         Err(error) => panic!("no runtime: {error}"),
     };
     let cancel = CancellationToken::new();
-    let outcome = runtime.block_on(async {
-        match connect(
-            platform.as_str(),
-            "fuzz-tenant",
-            &tenant_setup,
-            &setup.env,
-            Resolve::Required,
-            &settings,
-            None,
-        ) {
-            Err(error) => Said {
-                error: format!("{error}\n{error:?}"),
-                listed: None,
-            },
-            Ok((tenant, http)) => {
-                let cx = TenantContext {
-                    tenant: &tenant,
-                    http: &http,
-                    cancel: &cancel,
-                };
-                perform(&inputs, platform, task, cx, connector).await
-            }
-        }
+    let logs = Capture::default();
+    let (outcome, waited) = logs.during(|| {
+        runtime.block_on(async {
+            let started = tokio::time::Instant::now();
+            let said = match connect(
+                platform.as_str(),
+                "fuzz-tenant",
+                &tenant_setup,
+                &setup.env,
+                Resolve::Required,
+                &settings,
+                None,
+            ) {
+                Err(error) => failed(&error),
+                Ok((tenant, http)) => {
+                    let cx = TenantContext {
+                        tenant: &tenant,
+                        http: &http,
+                        cancel: &cancel,
+                    };
+                    perform(&inputs, platform, task, cx, connector).await
+                }
+            };
+            (said, started.elapsed())
+        })
     });
     let seen = wire.seen();
 
-    let planted: Vec<&str> = setup.secrets.iter().map(String::as_str).collect();
-    leaked(platform, &planted, &outcome.error);
+    let allowed =
+        WAIT_PER_REQUEST.saturating_mul(u32::try_from(seen.requests + 1).unwrap_or(u32::MAX));
+    assert!(
+        waited <= allowed,
+        "virtual_wait: {platform} {task:?} waited {waited:?} on the paused clock for {} requests",
+        seen.requests
+    );
+    leaked(platform, &setup.secrets, &outcome.text);
+    leaked(platform, &setup.secrets, &logs.text());
     if let Some(paged) = paged {
         let hosts_ok = !seen.hosts.iter().any(|host| host == "elsewhere.invalid");
         assert!(
             hosts_ok,
             "{platform}: a request went to another host than the listing's"
         );
-        if let Some(items) = &outcome.listed {
-            let got = ids_of(items);
-            let served: Vec<usize> = (0..paged.ids.len()).collect();
-            match paged.link {
-                Link::Honest => assert_eq!(
+        let served: Vec<usize> = (0..paged.ids.len()).collect();
+        let got = ids_of(outcome.listed.as_deref().unwrap_or_default());
+        match paged.link {
+            Link::Honest => {
+                assert!(
+                    outcome.ok,
+                    "{platform}: honest pages ended in an error: {}",
+                    outcome.text
+                );
+                assert_eq!(
                     got,
                     served,
                     "{platform}: a listing in {} pages came back with an item lost or doubled",
                     paged.ids.len().div_ceil(paged.size.max(1))
-                ),
-                Link::Back | Link::Foreign => assert!(
-                    served.starts_with(&got),
-                    "{platform}: a listing with a spoilt link came back with {got:?}"
-                ),
+                );
             }
+            Link::Back | Link::Foreign => assert!(
+                served.starts_with(&got),
+                "{platform}: a listing with a spoilt link came back with {got:?}"
+            ),
         }
     }
     Ok(())
@@ -610,6 +681,65 @@ mod tests {
             let setup = setup_of(platform);
             let parsed: Result<Object, _> = toml::from_str(&setup.table);
             assert!(parsed.is_ok(), "{platform}: {:?}", parsed.err());
+        }
+    }
+
+    #[test]
+    fn every_connector_that_follows_paging_rs_has_a_paged_mode() {
+        // The connector files that read `paging.rs`, and the platform each
+        // is. MISP is `opentide share`'s, not a platform of the fourteen.
+        let paged: &[(&str, PlatformId)] = &[
+            ("sentinel.rs", PlatformId::Sentinel),
+            ("microsoft_defender.rs", PlatformId::MicrosoftDefender),
+            ("datadog.rs", PlatformId::Datadog),
+            ("carbon_black.rs", PlatformId::CarbonBlackCloud),
+        ];
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-connectors/src");
+        let mut found = 0;
+        for entry in std::fs::read_dir(&dir)
+            .expect("the connectors' sources")
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let uses = entry.path().extension().is_some_and(|ext| ext == "rs")
+                && !matches!(name.as_str(), "paging.rs" | "misp.rs")
+                && std::fs::read_to_string(entry.path())
+                    .is_ok_and(|text| text.contains("paging::"));
+            if !uses {
+                continue;
+            }
+            found += 1;
+            let platform = paged
+                .iter()
+                .find(|(file, _)| *file == name)
+                .unwrap_or_else(|| panic!("{name} follows paging.rs and has no paged mode"))
+                .1;
+            assert!(
+                [Task::List, Task::Query]
+                    .into_iter()
+                    .any(|task| paged_style(task, platform).is_some()),
+                "{name}: no task of {platform} is served in pages"
+            );
+        }
+        assert_eq!(
+            found,
+            paged.len(),
+            "a connector in the list no longer reads paging.rs"
+        );
+    }
+
+    #[test]
+    fn a_secret_is_found_in_each_of_its_forms() {
+        for form in forms(&secret("api_key")) {
+            let result = std::panic::catch_unwind(|| {
+                leaked(
+                    PlatformId::Sysdig,
+                    &[secret("api_key")],
+                    &format!("x {form} y"),
+                );
+            });
+            assert!(result.is_err(), "{form:?} was not found");
         }
     }
 

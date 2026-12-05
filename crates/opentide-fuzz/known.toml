@@ -4,8 +4,19 @@ target = "answers"
 input = "known/answers/datadog-echoes-keys"
 issue = 2793
 
+[[known]]
+target = "answers"
+input = "known/answers/google-secops-echoes-adc"
+issue = 2793
+
 [[class]]
 target = "answers"
-code = "no_secret"
+code = "no_secret_datadog"
 issue = 2793
 reason = "Datadog's DD-API-KEY and DD-APPLICATION-KEY are not masked when a tenant echoes the request"
+
+[[class]]
+target = "answers"
+code = "no_secret_google_secops"
+issue = 2793
+reason = "Google SecOps' ADC client secret and refresh token are not masked in an echoed token request (#2808 audits it)"

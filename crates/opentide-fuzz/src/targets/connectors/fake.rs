@@ -23,6 +23,11 @@ use opentide_connectors::{connector::BoxFuture, transport::SetupError};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+/// The access token the sign-in endpoints mint: planted, so a leak of it is
+/// found like a setup credential (it carries characters a form, a URL and JSON
+/// each write another way).
+pub const ACCESS_TOKEN: &str = "fz-access-a+b/c=d&e\"f\\g0123456789";
+
 /// The most requests one run may make.
 pub const BUDGET: usize = 6000;
 
@@ -111,10 +116,24 @@ pub struct Paged {
     pub ids: Vec<String>,
     /// Items per page.
     pub size: usize,
-    /// The key the page lists its items under and the one it links with.
-    pub keys: (&'static str, &'static str),
-    /// A spoilt link.
+    /// How the pages are asked for and linked.
+    pub style: Style,
+    /// A spoilt link (the `Links` style's).
     pub link: Link,
+}
+
+/// How a client pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// ARM's and Graph's: each page names the next by URL, under the key the
+    /// listing's items are under (`value`) and the key of the link.
+    Links(&'static str, &'static str),
+    /// Datadog's Logs Search: `POST` with `page.cursor`, answered with
+    /// `meta.page.after`.
+    Cursor,
+    /// Carbon Black Cloud's process search: a job, its progress, then
+    /// `results?start=&rows=`.
+    Offset,
 }
 
 /// What the link after the second page is.
@@ -151,17 +170,20 @@ struct State {
     seen: Seen,
     /// The sign-in endpoints answer a good token.
     sign_in: bool,
+    /// ...and say back the request they were sent.
+    sign_in_echo: bool,
 }
 
 impl Wire {
     /// A wire that answers by *mode*; *sign_in* answers a token request with a
     /// token.
-    pub fn new(mode: Mode, sign_in: bool) -> Self {
+    pub fn new(mode: Mode, sign_in: bool, sign_in_echo: bool) -> Self {
         Self {
             state: Arc::new(Mutex::new(State {
                 mode,
                 seen: Seen::default(),
                 sign_in,
+                sign_in_echo,
             })),
         }
     }
@@ -216,18 +238,25 @@ impl Wire {
         let lower = url.path().to_ascii_lowercase();
         let signing_in = lower.contains("token") || lower.contains("oauth");
         if signing_in && state.sign_in {
+            let mut document = serde_json::json!({
+                "access_token": ACCESS_TOKEN,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            });
+            if state.sign_in_echo {
+                document["received"] = Value::String(said(request));
+            }
             return Ok(response(
                 200,
                 &[("content-type".into(), "application/json".into())],
-                br#"{"access_token":"fuzz-access-token","token_type":"Bearer","expires_in":3600}"#
-                    .to_vec(),
+                document.to_string().into_bytes(),
                 &url,
                 false,
             ));
         }
         let sign_in = state.sign_in;
         match &mut state.mode {
-            Mode::Paged(paged) if !(signing_in && sign_in) => Ok(page(paged, &url)),
+            Mode::Paged(paged) if !(signing_in && sign_in) => Ok(page(paged, request)),
             Mode::Paged(_) => Ok(response(404, &[], b"{}".to_vec(), &url, false)),
             Mode::Script(replies) => {
                 let reply = replies.pop_front();
@@ -248,15 +277,7 @@ impl Wire {
                         echo,
                     }) => {
                         if echo {
-                            let mut said = String::new();
-                            for (name, value) in request.headers() {
-                                said.push_str(name.as_str());
-                                said.push_str(": ");
-                                said.push_str(&String::from_utf8_lossy(value.as_bytes()));
-                                said.push('\n');
-                            }
-                            said.push_str(&String::from_utf8_lossy(request.body().unwrap_or(b"")));
-                            body = said.into_bytes();
+                            body = said(request).into_bytes();
                         }
                         Ok(response(status, &headers, body, &url, unreadable))
                     }
@@ -264,6 +285,20 @@ impl Wire {
             }
         }
     }
+}
+
+/// What a request says: its headers and body, as an API that tells its caller
+/// what it was sent would.
+fn said(request: &Request) -> String {
+    let mut said = String::new();
+    for (name, value) in request.headers() {
+        said.push_str(name.as_str());
+        said.push_str(": ");
+        said.push_str(&String::from_utf8_lossy(value.as_bytes()));
+        said.push('\n');
+    }
+    said.push_str(&String::from_utf8_lossy(request.body().unwrap_or(b"")));
+    said
 }
 
 fn response(
@@ -298,19 +333,102 @@ fn response(
     )
 }
 
-/// The page a request asks for (`page=k`, 0 when it names none).
-fn page(paged: &Paged, url: &url::Url) -> Response {
+/// The page a request asks for, in the style of the client that asks.
+fn page(paged: &Paged, request: &Request) -> Response {
+    let url = request.url();
+    let (status, body) = match paged.style {
+        Style::Links(items, next) => (200, links_page(paged, url, (items, next))),
+        Style::Cursor => (200, cursor_page(paged, request)),
+        Style::Offset => offset_page(paged, request),
+    };
     response(
-        200,
+        status,
         &[("content-type".into(), "application/json".into())],
-        page_body(paged, url),
+        body,
         url,
         false,
     )
 }
 
-/// The body of that page.
-fn page_body(paged: &Paged, url: &url::Url) -> Vec<u8> {
+fn item(id: &str) -> Value {
+    serde_json::json!({
+        "id": id, "name": id, "process_guid": id,
+        "properties": {"displayName": id},
+        "attributes": {"timestamp": "2026-01-01T00:00:00Z", "message": id, "attributes": {"a": 1}},
+    })
+}
+
+/// Datadog's page: the events after the request's cursor (`c<k>`).
+fn cursor_page(paged: &Paged, request: &Request) -> Vec<u8> {
+    let asked: usize = request
+        .body()
+        .and_then(|body| serde_json::from_slice::<Value>(body).ok())
+        .and_then(|body| {
+            body.pointer("/page/cursor")?
+                .as_str()?
+                .strip_prefix('c')?
+                .parse()
+                .ok()
+        })
+        .unwrap_or(0);
+    let size = paged.size.max(1);
+    let from = asked.saturating_mul(size).min(paged.ids.len());
+    let to = from.saturating_add(size).min(paged.ids.len());
+    let data: Vec<Value> = paged
+        .ids
+        .get(from..to)
+        .unwrap_or_default()
+        .iter()
+        .map(|id| item(id))
+        .collect();
+    let mut document = serde_json::json!({"data": data, "meta": {"page": {}}});
+    if to < paged.ids.len() {
+        document["meta"]["page"]["after"] = Value::String(format!("c{}", asked + 1));
+    }
+    document.to_string().into_bytes()
+}
+
+/// Carbon Black Cloud's calls of a process search: the validation, the job,
+/// the job's progress (`rows=0`) and the pages (`start`, at most `size` rows).
+fn offset_page(paged: &Paged, request: &Request) -> (u16, Vec<u8>) {
+    let url = request.url();
+    let path = url.path();
+    let total = paged.ids.len();
+    let json = |value: Value| (200, value.to_string().into_bytes());
+    if path.ends_with("search_validation") {
+        return json(serde_json::json!({"valid": true, "value_search_query": true}));
+    }
+    if path.ends_with("search_jobs") {
+        return json(serde_json::json!({"job_id": "fuzz-job"}));
+    }
+    let ask = |name: &str| -> usize {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap_or(0)
+    };
+    let (start, rows) = (ask("start"), ask("rows"));
+    let from = start.min(total);
+    let to = if rows == 0 {
+        from
+    } else {
+        from.saturating_add(rows.min(paged.size.max(1))).min(total)
+    };
+    let results: Vec<Value> = paged
+        .ids
+        .get(from..to)
+        .unwrap_or_default()
+        .iter()
+        .map(|id| item(id))
+        .collect();
+    json(serde_json::json!({
+        "num_found": total, "num_available": total, "contacted": 1, "completed": 1,
+        "approximate_unaggregated": total, "num_aggregated": total, "results": results,
+    }))
+}
+
+/// ARM's and Graph's page: the items of page `page=k`, and a link to the next.
+fn links_page(paged: &Paged, url: &url::Url, keys: (&str, &str)) -> Vec<u8> {
     let asked: usize = url
         .query_pairs()
         .find(|(key, _)| key == "page")
@@ -324,10 +442,10 @@ fn page_body(paged: &Paged, url: &url::Url) -> Vec<u8> {
         .get(from..to)
         .unwrap_or_default()
         .iter()
-        .map(|id| serde_json::json!({"id": id, "name": id, "properties": {"displayName": id}}))
+        .map(|id| item(id))
         .collect();
     let mut document = serde_json::Map::new();
-    document.insert(paged.keys.0.to_owned(), Value::Array(items));
+    document.insert(keys.0.to_owned(), Value::Array(items));
     if to < paged.ids.len() {
         let mut next = url.clone();
         let link = match (paged.link, asked) {
@@ -353,7 +471,7 @@ fn page_body(paged: &Paged, url: &url::Url) -> Vec<u8> {
                 next.to_string()
             }
         };
-        document.insert(paged.keys.1.to_owned(), Value::String(link));
+        document.insert(keys.1.to_owned(), Value::String(link));
     }
     Value::Object(document).to_string().into_bytes()
 }
@@ -420,7 +538,7 @@ pub fn recorded(
             body,
             unreadable: false,
         },
-        echo: u.ratio(1, 25)?,
+        echo: u.ratio(1, 6)?,
     })
 }
 
@@ -467,7 +585,7 @@ pub fn reply(u: &mut Unstructured<'_>, pool: &[(u16, String)]) -> arbitrary::Res
             body,
             unreadable: u.ratio(1, 40)?,
         },
-        echo: u.ratio(1, 10)?,
+        echo: u.ratio(1, 4)?,
     })
 }
 
@@ -624,11 +742,12 @@ mod tests {
         let paged = Paged {
             ids: (0..5).map(|n| format!("i{n}")).collect(),
             size: 2,
-            keys: ("value", "nextLink"),
+            style: Style::Links("value", "nextLink"),
             link: Link::Honest,
         };
         let url = url::Url::parse("https://tenant.invalid/rules?api-version=1").expect("url");
-        let body: Value = serde_json::from_slice(&page_body(&paged, &url)).expect("json");
+        let body: Value =
+            serde_json::from_slice(&links_page(&paged, &url, ("value", "nextLink"))).expect("json");
         assert_eq!(body["value"].as_array().map(Vec::len), Some(2));
         assert!(
             body["nextLink"]
