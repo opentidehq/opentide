@@ -44,3 +44,10 @@ fn another_target_never_sees_the_installed_catalog() {
     });
     assert!(looked.load(Ordering::Relaxed) > 0, "the observer never ran");
 }
+
+#[test]
+fn every_exclusive_target_is_a_real_target() {
+    for name in opentide_fuzz::global::WRITERS {
+        assert!(find(name).is_some(), "{name}: no such target");
+    }
+}
