@@ -41,6 +41,7 @@ opentide-spl.workspace = true
 opentide-workspace.workspace = true
 opentide-yaral.workspace = true
 serde.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 # Declared now, so a later issue adds targets without touching this file
 # (#2779: the connectors' answers through a fake transport).
@@ -48,6 +49,3 @@ opentide = { path = "../opentide" }
 opentide-cassette.workspace = true
 opentide-connectors.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }
-
-[dev-dependencies]
-tempfile.workspace = true

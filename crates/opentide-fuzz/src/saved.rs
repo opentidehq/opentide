@@ -54,6 +54,9 @@ pub struct Directory {
     /// Whether each file's first line is a metadata tag and not input
     /// (`crates/testdata/corpus/`).
     pub tagged: bool,
+    /// Whether the files are text a Windows checkout may have converted to
+    /// CRLF: read with `\n` line ends, as `parser_baseline.rs` reads them.
+    pub text: bool,
 }
 
 /// The directories that can hold `target`'s inputs, whether they exist or
@@ -65,24 +68,29 @@ pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
         Directory {
             path: testdata.join("corpus").join(target),
             tagged: true,
+            text: true,
         },
         Directory {
             path: testdata.join("conformance/external").join(target),
             tagged: false,
+            text: true,
         },
         Directory {
             path: own.join("seeds").join(target),
             tagged: false,
+            text: false,
         },
         Directory {
             path: own.join("regressions").join(target),
             tagged: false,
+            text: false,
         },
     ];
     if let Some(corpus) = corpus {
         directories.push(Directory {
             path: corpus.join(target),
             tagged: false,
+            text: false,
         });
     }
     directories
@@ -95,6 +103,21 @@ pub fn without_first_line(bytes: &[u8]) -> &[u8] {
         Some(end) => bytes.get(end + 1..).unwrap_or_default(),
         None => &[],
     }
+}
+
+/// `bytes` with each `\r\n` a `\n`.
+pub fn with_lf_line_ends(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
+            at += 1;
+            continue;
+        }
+        out.push(byte);
+        at += 1;
+    }
+    out
 }
 
 /// Every file below `dir`, in path order; none when `dir` does not exist.
@@ -141,6 +164,11 @@ pub fn inputs(target: &str, corpus: Option<&Path>, known: &[Known]) -> Vec<Input
             }
             let bytes =
                 std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let bytes = if directory.text {
+                with_lf_line_ends(&bytes)
+            } else {
+                bytes
+            };
             let bytes = if directory.tagged {
                 without_first_line(&bytes).to_vec()
             } else {
@@ -153,10 +181,20 @@ pub fn inputs(target: &str, corpus: Option<&Path>, known: &[Known]) -> Vec<Input
 }
 
 /// `$OPENTIDE_FUZZ_CORPUS`, when set and not empty.
+///
+/// # Panics
+/// When it names a folder that does not exist: a typo must not replay nothing
+/// and pass.
 pub fn corpus_from_environment() -> Option<PathBuf> {
-    std::env::var_os(CORPUS_VARIABLE)
+    let dir = std::env::var_os(CORPUS_VARIABLE)
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+        .map(PathBuf::from)?;
+    assert!(
+        dir.is_dir(),
+        "{CORPUS_VARIABLE}={} is not a folder",
+        dir.display()
+    );
+    Some(dir)
 }
 
 /// Whether `name`'s replay runs: always, unless `$OPENTIDE_FUZZ_TARGET` names
@@ -166,8 +204,18 @@ pub fn selected(name: &str, limit: Option<&str>) -> bool {
 }
 
 /// [`selected`] for the process's environment.
+///
+/// # Panics
+/// When `$OPENTIDE_FUZZ_TARGET` names no target: a typo must not run nothing
+/// and pass.
 pub fn selected_by_environment(name: &str) -> bool {
     let limit = std::env::var(TARGET_VARIABLE).ok();
+    if let Some(limit) = limit.as_deref().filter(|limit| !limit.is_empty()) {
+        assert!(
+            crate::find(limit).is_some(),
+            "{TARGET_VARIABLE}={limit} names no target"
+        );
+    }
     selected(name, limit.as_deref())
 }
 
@@ -238,6 +286,13 @@ mod tests {
     }
 
     #[test]
+    fn crlf_line_ends_become_lf() {
+        assert_eq!(with_lf_line_ends(b"a\r\nb\r\n"), b"a\nb\n");
+        assert_eq!(with_lf_line_ends(b"a\rb\r"), b"a\rb\r");
+        assert_eq!(with_lf_line_ends(b""), b"");
+    }
+
+    #[test]
     fn a_target_is_limited_by_the_variable_only_when_it_names_another() {
         assert!(selected("kql", None));
         assert!(selected("kql", Some("")));
@@ -272,6 +327,8 @@ mod tests {
         let plain = directories("spl", None);
         let tagged: Vec<bool> = plain.iter().map(|d| d.tagged).collect();
         assert_eq!(tagged, [true, false, false, false]);
+        let text: Vec<bool> = plain.iter().map(|d| d.text).collect();
+        assert_eq!(text, [true, true, false, false]);
         assert!(plain[0].path.ends_with("testdata/corpus/spl"));
         assert!(plain[1].path.ends_with("testdata/conformance/external/spl"));
         assert!(plain[2].path.ends_with("seeds/spl"));
