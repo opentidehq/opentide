@@ -728,3 +728,47 @@ fn no_grammar_site_words_an_expected_error_itself() {
         assert!(!code.contains("\"expected "), "parser.rs:{}: {line}", n + 1);
     }
 }
+
+#[test]
+fn ending_reads_a_top_level_head_or_tail_stage_from_the_tree() {
+    for query in [
+        "x | head(5)",
+        "x |HEAD(limit=2)",
+        "x | tail(3)",
+        "x head(5)",
+    ] {
+        assert!(ending(query).limited, "{query}");
+    }
+    // Text that only looks like one: a string, a comment, a nested branch, a
+    // function argument, a negated call, a space before the parenthesis.
+    for query in [
+        r#"msg = "a | head(5)""#,
+        "x // | head(5)",
+        "x /* | tail(1) */",
+        "case { a | head(1); * }",
+        "groupBy(a, function=head(3))",
+        "x | !head(5)",
+        "x | head (5)",
+        "",
+    ] {
+        assert!(!ending(query).limited, "{query}");
+    }
+}
+
+#[test]
+fn ending_sees_a_trailing_pipe_through_white_space_and_comments() {
+    assert!(ending("x |").trailing_pipe);
+    assert!(ending("x | \n").trailing_pipe);
+    assert!(ending("x | // c\n").trailing_pipe);
+    assert!(!ending("x").trailing_pipe);
+    assert!(!ending("x | y").trailing_pipe);
+    assert!(!ending("").trailing_pipe);
+}
+
+#[test]
+fn ending_of_a_query_with_a_syntax_error_is_read_from_what_the_parse_recovered() {
+    assert!(ending("x | head(5").limited);
+    assert!(ending("x | tail(5) ||").limited);
+    assert!(!ending("x | foo(").limited);
+    assert!(!ending("x | \"unterminated").limited);
+}

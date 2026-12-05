@@ -18,7 +18,7 @@
 use super::Catalog;
 use super::scan::{
     HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_of_macro, end_quoted,
-    skip_comment, skip_ws, walk_pipelines,
+    skip_comment, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -236,12 +236,19 @@ fn end_of_term(bytes: &[u8], mut i: usize, end: usize) -> usize {
 )]
 fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize)>, bool)>, usize) {
     let bytes = source.as_bytes();
+    // Blanks and comments (trivia) between the field and its operator.
     let mut j = i;
-    while j < end && bytes[j] == b' ' {
-        j += 1;
+    loop {
+        while j < end && bytes[j] == b' ' {
+            j += 1;
+        }
+        match skip_comment(source, j, end) {
+            Some(next) => j = next,
+            None => break,
+        }
     }
     if j + 1 < end && bytes[j] == b'!' && bytes[j + 1] == b'=' {
-        let (_, next) = value(bytes, skip_ws(bytes, j + 2, end), end);
+        let (_, next) = value(bytes, skip_ws_and_comments(source, j + 2, end), end);
         return (Some((Vec::new(), true)), next);
     }
     if j + 1 < end && bytes[j] == b':' && bytes[j + 1] == b':' {
@@ -252,16 +259,16 @@ fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize
         if bytes.get(j + 1) == Some(&b'=') {
             return (None, j + 2);
         }
-        let (v, next) = value(bytes, skip_ws(bytes, j + 1, end), end);
+        let (v, next) = value(bytes, skip_ws_and_comments(source, j + 1, end), end);
         return (Some((v.into_iter().collect(), false)), next);
     }
     if j + 2 <= end && bytes[j..j + 2].eq_ignore_ascii_case(b"in") {
-        let mut k = skip_ws(bytes, j + 2, end);
+        let mut k = skip_ws_and_comments(source, j + 2, end);
         if k < end && bytes[k] == b'(' {
             k += 1;
             let mut values = Vec::new();
             while k < end && bytes[k] != b')' {
-                k = skip_ws(bytes, k, end);
+                k = skip_ws_and_comments(source, k, end);
                 if k < end && bytes[k] == b',' {
                     k += 1;
                     continue;

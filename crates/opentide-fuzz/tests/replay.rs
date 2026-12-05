@@ -148,6 +148,7 @@ macro_rules! target {
 }
 
 target! {
+    magic: magic_saved, magic_random;
     kql: kql_saved, kql_random;
     spl: spl_saved, spl_random;
     esql: esql_saved, esql_random;
