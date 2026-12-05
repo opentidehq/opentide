@@ -2638,6 +2638,35 @@ configurations:
 /// `analyze --blocks` adds a Tide object's platform-block findings, which
 /// `opentide lint` reports and the server does not (UC-2.6, #821): the
 /// Falco oracle reads the engine's whole judgement of a rule this way.
+/// #2797: a YAML error at the end of a text with no final newline is reported
+/// by the loader on the line after the last; the range stays in the text.
+#[test]
+fn analyze_clamps_a_yaml_parse_range_to_the_end_of_the_text() {
+    let scratch = Scratch::new("analyze-yaml-past-the-end");
+    let rules = scratch.0.join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    let file = rules.join("a.yaml");
+    std::fs::write(&file, "name: [[").unwrap();
+    let out = Command::new(bin())
+        .arg("analyze")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let found: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let parse = found
+        .iter()
+        .find(|d| d["code"] == "yaml_parse")
+        .unwrap_or_else(|| panic!("no yaml_parse in {found:?}"));
+    let point = serde_json::json!({ "line": 0, "character": 8 });
+    assert_eq!(parse["range"]["start"], point, "{parse}");
+    assert_eq!(parse["range"]["end"], point, "{parse}");
+}
+
 #[test]
 fn analyze_blocks_adds_the_platform_block_findings() {
     let scratch = Scratch::new("analyze-blocks");

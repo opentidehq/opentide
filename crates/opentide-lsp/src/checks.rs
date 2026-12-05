@@ -1294,16 +1294,29 @@ pub(crate) fn finding_range(text: &str, finding: &Diagnostic) -> Range {
         return Range::point(0, 0);
     };
     let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len();
     let line_text = |line: usize| {
         lines
             .get(line - 1)
             .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
     };
+    // A loader reports an error at the end of its input as the line after
+    // the last one (`line 2, column 1` for `name: [[`, with no final
+    // newline): such a line is the end of the text, not a line past it.
+    let past = line > last;
+    let line = line.min(last);
     let start_text = line_text(line);
-    let start = utf16_column(start_text, finding.column.unwrap_or(1).saturating_sub(1));
-    let end_line = finding.end_line.unwrap_or(line).max(line);
+    let start = if past {
+        utf16_column(start_text, usize::MAX)
+    } else {
+        utf16_column(start_text, finding.column.unwrap_or(1).saturating_sub(1))
+    };
+    let named_end = finding.end_line.unwrap_or(line).max(line);
+    let end_past = named_end > last;
+    let end_line = named_end.min(last);
     let end_text = line_text(end_line);
     let end = match finding.end_column {
+        Some(_) if end_past => utf16_column(end_text, usize::MAX),
         Some(column) => utf16_column(end_text, column.saturating_sub(1)),
         None if finding.column.is_some() && end_line == line => start,
         None => utf16_column(end_text, usize::MAX),
@@ -1443,6 +1456,35 @@ mod tests {
             Range {
                 start: Position::new(1, 0),
                 end: Position::new(1, 6),
+            }
+        );
+    }
+
+    #[test]
+    fn a_line_past_the_end_of_the_text_is_clamped_to_its_end() {
+        // The loader's `line 2, column 1` for `name: [[`, with no final newline.
+        let mut finding = Diagnostic::error("yaml_parse", "broken");
+        finding.line = Some(2);
+        finding.column = Some(1);
+        assert_eq!(finding_range("name: [[", &finding), Range::point(0, 8));
+        // A trailing `\r` is not a column; a multi-byte last line counts UTF-16 units.
+        assert_eq!(finding_range("a: [\r", &finding), Range::point(0, 4));
+        assert_eq!(finding_range("k: é𝄞 [[", &finding), Range::point(0, 9));
+        // Several lines: the last one. Far past the end, and an end line past it too.
+        finding.line = Some(40);
+        finding.end_line = Some(41);
+        finding.end_column = Some(3);
+        assert_eq!(finding_range("a: 1\nb: [[", &finding), Range::point(1, 5));
+        // An empty text.
+        assert_eq!(finding_range("", &finding), Range::point(0, 0));
+        // A start in the text and an end line past it: to the end of the text.
+        finding.line = Some(1);
+        finding.column = Some(2);
+        assert_eq!(
+            finding_range("a: 1\nb: [[", &finding),
+            Range {
+                start: Position::new(0, 1),
+                end: Position::new(1, 5),
             }
         );
     }
