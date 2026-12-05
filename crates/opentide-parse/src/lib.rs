@@ -66,9 +66,14 @@ mod tree;
 pub mod walk;
 
 pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, describe_expected};
-pub use input::{Grammar, Input, Lexeme, TokenStream, lex, lex_tokens, push_lexeme};
+pub use input::{
+    Grammar, Input, Lexeme, LogosTokens, StrToken, TokenStream, lex, lex_bom, lex_tokens,
+    push_lexeme, set_kind,
+};
 #[cfg(verus_keep_ghost)]
-pub use input::{lemma_tiles_push, lexeme_span, stream_at, stream_text, tiled, tiles};
+pub use input::{
+    lemma_tiled_rekinded, lemma_tiles_push, lexeme_span, stream_at, stream_text, tiled, tiles,
+};
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
 pub use token_set::{TokenKind, TokenSet};

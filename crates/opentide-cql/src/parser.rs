@@ -14,6 +14,16 @@
 use crate::lexer;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Parser, TokenSet, build};
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lexer::lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lexer::lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting deeper than this is one error. tree-sitter took 10,000 levels; the floor every
 /// language keeps is `deep_queries`' `NESTING_CEILING` (1,000), and no more: a call with a
@@ -83,7 +93,7 @@ pub const GRAMMAR: Grammar = Grammar {
 
 /// Parses `source`.
 pub fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = Input::new(source, lexer::lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
     if !p.at_eof() {
