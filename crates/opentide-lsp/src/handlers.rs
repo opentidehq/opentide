@@ -3317,7 +3317,7 @@ mod tests {
             "rule a { condition: true }\n",
         ];
         for text in texts {
-            let lines = text.split('\n').count() as u32;
+            let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
             for line in 0..lines + 2 {
                 for character in 0..40 {
                     assert_nested(text, lsp::Position::new(line, character));
