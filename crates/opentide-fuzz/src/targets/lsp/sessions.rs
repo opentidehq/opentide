@@ -1371,7 +1371,8 @@ const ATTEMPTS: usize = 3;
 /// disagrees with a fresh one. The first server of a process can analyse a
 /// document before the generated field catalogs of the Tide schemas arrive
 /// (#2164: the differential test waits on a debug-only request, which a fuzz
-/// build does not have), and a fresh one after: a plan that disagrees is run
+/// build does not have; #2814 fixes it and removes the reruns), and a fresh
+/// one after: a plan that disagrees is run
 /// again, whole and on a new disk, and reported when it disagrees every time.
 /// A stale cache disagrees on every run of the plan; a race, once.
 fn check(plan: &Plan, mode: Mode) {
