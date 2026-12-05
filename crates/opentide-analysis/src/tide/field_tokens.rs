@@ -103,14 +103,14 @@ fn tokens_of(scalar: &Scalar, syntax: FieldSyntax) -> Option<FieldTokens> {
         return None;
     }
     let start = *scalar.map().get(lead)?;
-    let end = scalar
-        .end()
-        .max(scalar.map().get(lead + text.len() - 1)? + 1);
+    // The scalar ends after every byte it maps (`ScalarBuf`'s `map_ok`): the value's end is its own.
+    let end = scalar.end();
     let host = |from: usize, to: usize| -> Option<ByteSpan> {
         let first = *scalar.map().get(lead + from)?;
         let last = escape_end(scalar.escapes(), *scalar.map().get(lead + to - 1)?);
-        // A token that crosses a line break of a folded scalar is not one token.
-        (last > first).then(|| ByteSpan::new(first, last))
+        // With `from < to` (the filter below) the map never goes back and `escape_end` is past
+        // its byte (both proved): `first < last`, so the span is never empty.
+        Some(ByteSpan::new(first, last))
     };
     let mut tokens: Vec<(usize, usize, Capture)> = match syntax {
         FieldSyntax::GraylogCondition => graylog::condition::lex(text)

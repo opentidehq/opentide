@@ -445,8 +445,8 @@ macro_rules! blob {
 #[cfg(test)]
 mod tests {
     use super::{
-        DatasetError, HEADER_LEN, Kind, MAGIC, MAX_RESERVE, VERSION, decode, inflate, raw_len,
-        text, value,
+        DatasetError, HEADER_LEN, Kind, MAGIC, MAX_RESERVE, VERSION, compiled_text, compiled_value,
+        decode, inflate, raw_len, text, value,
     };
 
     /// A blob of `kind` stating `len` raw bytes, around a zstd frame of `bytes`.
@@ -481,6 +481,23 @@ mod tests {
         let out = inflate(&frame, two_mib.len()).unwrap();
         assert_eq!(out, two_mib);
         assert_eq!(out.capacity(), two_mib.len());
+    }
+
+    /// What `text!` and `value!` call: the decoded text and model, or a panic that names the
+    /// dataset.
+    #[test]
+    fn the_compiled_readers_return_the_data_or_panic_naming_it() {
+        let words = whole(Kind::Text, b"lsass\n");
+        assert_eq!(compiled_text("words", &words), "lsass\n");
+        let model = postcard::to_stdvec(&7_u32).unwrap();
+        assert_eq!(
+            compiled_value::<u32>("seven", &whole(Kind::Postcard, &model)),
+            7
+        );
+        let caught =
+            std::panic::catch_unwind(|| compiled_text("words", b"not a blob")).unwrap_err();
+        let message = caught.downcast_ref::<String>().unwrap();
+        assert!(message.starts_with("words: "), "{message}");
     }
 
     #[test]
