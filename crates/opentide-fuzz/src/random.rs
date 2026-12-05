@@ -156,6 +156,8 @@ pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
             );
         }
     }
+    // The classes `known.toml` listed that hid a failure in this run.
+    crate::known::report(target.name);
 }
 
 /// Runs `body`; when it panics, says how to run just this input again.
