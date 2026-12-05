@@ -404,6 +404,18 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     )
     assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
     assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    # A mutant that loops while allocating must fail its test, not kill the runner (run
+    # 47460346599): the tests run under nextest's `mutants` profile and its address-space cap,
+    # and every outcome is in the log, which is what a lost shard leaves.
+    assert "--cargo-test-arg=--profile=mutants" in script
+    assert "--caught --unviable" in script
+    assert (
+        0
+        < int(shards["env"]["MUTANTS_TEST_AS_MB"]) * int(shards["env"]["NEXTEST_TEST_THREADS"])
+        <= 16 * 1024
+    )
+    nextest = (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
+    assert "[profile.mutants]" in nextest and 'run-wrapper = "mutants-cap"' in nextest
     assert shards["permissions"] == {"contents": "read"}
     # Every job checks out the run's own commit, never a job output (CodeQL's cache poisoning).
     for job in (plan, shards, report):

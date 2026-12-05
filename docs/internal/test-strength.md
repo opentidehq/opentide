@@ -332,6 +332,25 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
   a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
   than that many gaps. One report runs at a time.
+- **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
+  shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
+  dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
+  gone and the report leaves the base where it was (the window runs again the next night). It
+  happened in #844's run (shards 13 and 14) and on 2026-12-05 (run 47460346599, shard 9, 30
+  minutes in). The cause found: a mutant that loops while allocating. `run_of_tables ->
+  Some(0)` in `opentide-schema`'s `configuration/merge.rs` grows its test process by about 200 MB a
+  second, and with eight tests at once (`NEXTEST_TEST_THREADS`) the runner's 16 GB last seconds.
+  So each test process runs under an **address-space cap** (`MUTANTS_TEST_AS_MB`, 2048): the
+  shard passes `--cargo-test-arg=--profile=mutants`, and nextest's `mutants` profile
+  ([`.config/nextest.toml`](../../.config/nextest.toml)) wraps every test in
+  [`scripts/ci/mutants-test-wrapper.sh`](../../scripts/ci/mutants-test-wrapper.sh) (`prlimit --as`).
+  A runaway allocation fails, its test fails, and the mutant is **caught** in seconds. The cap
+  wraps the tests only, never cargo-mutants, cargo, rustc or the linker; a normal test needs far
+  less, and the cap is the same for every crate (raise `MUTANTS_TEST_AS_MB` only with the worst
+  case, eight times it, in view of the runner's memory). The shard also prints every outcome
+  (`--caught --unviable`: a lost shard's log names what it tested, and the mutant after the last
+  line was the one in flight), a memory and disk line every five minutes, and the free space
+  before and after the same clean-up of the image `coverage.yml` does.
 - **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
   baseline failure) fails it, and the nightly's report files that as any failure.

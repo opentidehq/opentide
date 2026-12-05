@@ -9,6 +9,10 @@
 # does not run doctests: `cargo test --workspace --doc` runs them, as CI does
 # (ci.yml, job `engine-test`: `cargo test --workspace --locked --doc`).
 
+# Wrapper scripts (the `mutants` profile, at the end) are an experimental nextest
+# feature the nightly's pinned version (0.9.148) has.
+experimental = ["wrapper-scripts"]
+
 [profile.default]
 # A test past 60s is reported as slow. The LSP stdio tests drive a child server,
 # and one that hangs would otherwise hold the run until the job times out.
@@ -67,3 +71,20 @@ failure-output = "immediate-final"
 # target/nextest/ci/junit.xml, under the workspace root (nextest's store
 # directory does not follow CARGO_TARGET_DIR).
 path = "junit.xml"
+
+# The nightly's mutation testing (nightly.yml's `mutants` job passes
+# `--cargo-test-arg=--profile=mutants`): the default profile's tests, each
+# process under an address-space cap (MUTANTS_TEST_AS_MB, set by the job), so a
+# mutant that loops while allocating fails its test instead of exhausting the
+# runner's memory ("The runner has received a shutdown signal", run
+# 47460346599). Linux only: prlimit is util-linux's.
+[scripts.wrapper.mutants-cap]
+command = { command-line = "scripts/ci/mutants-test-wrapper.sh", relative-to = "workspace-root" }
+
+[profile.mutants]
+inherits = "default"
+
+[[profile.mutants.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "all()"
+run-wrapper = "mutants-cap"
