@@ -209,11 +209,11 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     // before the answer is asked for a second time, so that an input run
     // twice carries no more counts than the others.
     let mut work = work;
-    for window in offsets(language, text, &response.tokens, 12).chunks(2) {
+    for window in offsets(text, &response.tokens, 12).chunks(2) {
         for &offset in window {
             requests::positional(&host, language, text, offset, setting);
         }
-        work.check(language, text.len());
+        work.check(language, text.len(), setting.platform);
         work = Work::read(language);
     }
     // A token's range is its span's place in the text. (After the work is
@@ -230,7 +230,9 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
-    requests::whole(language, text, setting);
+    let work = Work::read(language);
+    requests::whole(language, text);
+    work.check(language, text.len(), setting.platform);
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -338,7 +340,7 @@ fn yara_token_spans_text(text: &str) -> String {
 /// input, so that the work it took is compared to the input's size
 /// ([`oracles::linear_work`]). The counters are thread-local: this is read on
 /// the thread that does the work.
-struct Work {
+pub(crate) struct Work {
     scans: usize,
     parses: u64,
     steps: usize,
@@ -346,7 +348,7 @@ struct Work {
 }
 
 impl Work {
-    fn read(language: LanguageId) -> Self {
+    pub(crate) fn read(language: LanguageId) -> Self {
         let mut work = Self {
             scans: scans_from_the_start(),
             parses: 0,
@@ -365,7 +367,12 @@ impl Work {
     }
 
     /// Holds what the input took since [`Work::read`] to the language's budget.
-    fn check(&self, language: LanguageId, n: usize) {
+    pub(crate) fn check(&self, language: LanguageId, n: usize, platform: &str) {
+        // Lucene's Carbon Black dialect is the one #2794 is about (its class
+        // row in `known.toml`): every other dialect's work is held strictly,
+        // whatever the class row says.
+        let _strict = (language == LanguageId::Lucene && platform != "carbon_black_cloud")
+            .then(|| crate::known::Scope::enter("lucene", true));
         let now = Self::read(language);
         let grew = |after: u64, before: u64| after.saturating_sub(before);
         oracles::linear_work(

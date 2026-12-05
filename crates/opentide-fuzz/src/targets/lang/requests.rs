@@ -10,15 +10,13 @@ use crate::oracles::{self, Cover};
 /// `count` offsets of `text`, drawn from the text itself: the same text gives
 /// the same offsets, so a saved input stays one input. The ends, the edges of
 /// the tokens (where an editor's cursor is: after a name, before a bracket)
-/// and offsets from a hash of the bytes, each on a character boundary. Fewer
-/// when the text has few.
+/// and offsets from a hash of the bytes, each on a character boundary. The
+/// places an editor's column arithmetic goes wrong are aimed at, not left to
+/// the text the fuzzer happens to have: just before and after a character of
+/// four bytes (two UTF-16 units: a surrogate pair), and before and after the
+/// `\r` of a CRLF pair (between its two bytes).
 #[must_use]
-pub fn offsets(
-    _language: LanguageId,
-    text: &str,
-    tokens: &[HighlightToken],
-    count: usize,
-) -> Vec<usize> {
+pub fn offsets(text: &str, tokens: &[HighlightToken], count: usize) -> Vec<usize> {
     let mut state = oracles::fingerprint(text.as_bytes()) | 1;
     let mut next = move || {
         // xorshift64: a draw is a function of the text alone.
@@ -32,6 +30,19 @@ pub fn offsets(
         .flat_map(|token| [token.span.start, token.span.end])
         .collect();
     let mut found = vec![0, text.len()];
+    let mut sharp: Vec<usize> = Vec::new();
+    for (at, ch) in text.char_indices() {
+        if ch.len_utf8() == 4 {
+            sharp.extend([at, at + ch.len_utf8()]);
+        } else if ch == '\r' && text.as_bytes().get(at + 1) == Some(&b'\n') {
+            sharp.extend([at, at + 1]);
+        }
+    }
+    // Up to four of them, drawn.
+    for _ in 0..sharp.len().min(4) {
+        let pick = usize::try_from(next() % sharp.len() as u64).unwrap_or(0);
+        found.push(sharp.swap_remove(pick));
+    }
     while found.len() < count {
         let draw = next();
         let at = match (draw & 3, edges.is_empty()) {
@@ -73,7 +84,7 @@ pub fn positional(
 
 /// The requests that are about the whole document: semantic tokens,
 /// the compiled forms and, for YARA, the editing requests.
-pub fn whole(language: LanguageId, text: &str, setting: &Setting) {
+pub fn whole(language: LanguageId, text: &str) {
     semantic_tokens(language, text);
     match language {
         LanguageId::Kql if parses(language, text) => {
@@ -84,7 +95,7 @@ pub fn whole(language: LanguageId, text: &str, setting: &Setting) {
         LanguageId::Spl if parses(language, text) => {
             oracles::reparses(language, &opentide_analysis::compiled_spl(text));
         }
-        LanguageId::Yara => yara(text, setting),
+        LanguageId::Yara => yara(text),
         _ => {}
     }
 }
@@ -159,7 +170,7 @@ const NAMES: [&str; 3] = ["renamed", "$renamed", "é"];
 /// YARA's own requests: `format` (idempotent, and what it writes parses),
 /// `rename` (edits that change only the places they name), `references`,
 /// `definition` and `folding` (spans in the text).
-fn yara(text: &str, _setting: &Setting) {
+fn yara(text: &str) {
     let language = LanguageId::Yara;
     if let Some(formatted) = opentide_analysis::format(language, text) {
         oracles::reparses(language, &formatted);
@@ -171,9 +182,8 @@ fn yara(text: &str, _setting: &Setting) {
     if let Some(folds) = opentide_analysis::folding(language, text) {
         oracles::spans_valid(text, &folds);
     }
-    let host = MemoryWorkspace::default();
     let tokens = opentide_analysis::highlight(language, text).tokens;
-    for offset in offsets(language, text, &tokens, 6) {
+    for offset in offsets(text, &tokens, 6) {
         if let Some(span) = opentide_analysis::definition(language, text, offset) {
             oracles::spans_valid(text, &[span]);
         }
@@ -197,7 +207,6 @@ fn yara(text: &str, _setting: &Setting) {
             }
         }
     }
-    let _ = host;
 }
 
 /// `edits` applied to `text`, the ones that are out of place left out: the

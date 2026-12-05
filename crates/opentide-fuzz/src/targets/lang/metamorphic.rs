@@ -33,6 +33,10 @@ pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
     }
     let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
     for (name, rewritten) in rewrites(language, text, &spans) {
+        // `spl` tolerates `same_codes` for #2803 (a comment after the last
+        // term): that one rewrite. The others are held strictly.
+        let _strict = (language == LanguageId::Spl && name != "a comment last")
+            .then(|| crate::known::Scope::enter("spl", true));
         let after = engine
             .analyze_for(&rewritten, &setting.engine())
             .diagnostics;
@@ -88,11 +92,17 @@ fn rewrites(language: LanguageId, text: &str, tokens: &[ByteSpan]) -> Vec<(&'sta
 }
 
 /// `text` with each space or line break that is outside every token doubled.
+/// One walk over the tokens, which come sorted: linear in the text.
 fn doubled_gaps(text: &str, tokens: &[ByteSpan]) -> String {
     let mut out = String::with_capacity(text.len() * 2);
+    let mut next = 0usize;
     for (at, ch) in text.char_indices() {
         out.push(ch);
-        if (ch == ' ' || ch == '\n') && !tokens.iter().any(|t| t.start <= at && at < t.end) {
+        while tokens.get(next).is_some_and(|t| t.end <= at) {
+            next += 1;
+        }
+        let inside = tokens.get(next).is_some_and(|t| t.start <= at);
+        if (ch == ' ' || ch == '\n') && !inside {
             out.push(ch);
         }
     }

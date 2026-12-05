@@ -64,7 +64,14 @@ pub fn check(
     let request = QueryRequest::new(language, text)
         .with_platform(platform)
         .with_stack(stack);
+    // The work the check takes grows with the query and no faster. Lucene's
+    // Carbon Black dialect scans from the text's start (#2794): not held here
+    // until that is fixed (the `lucene` target holds its class row).
+    let work = super::Work::read(language);
     let found = analyze_query_at(&request, position);
+    if !(language == LanguageId::Lucene && platform == Some("carbon_black_cloud")) {
+        work.check(language, text.len(), platform.unwrap_or(""));
+    }
     // The position needs a platform, or says so and checks nothing.
     let refused = validate_position(&request, position).is_err();
     let needs = found
@@ -132,31 +139,50 @@ fn rule_object(language: LanguageId, platform: &str, text: &str) -> Option<Strin
     if !plain {
         return None;
     }
-    let head = match (platform, language) {
+    // The block's own lines before the query, the key the query is under, and
+    // how far the query's lines are indented.
+    let (head, key, indent) = match (platform, language) {
         ("sentinel" | "microsoft_defender", LanguageId::Kql)
         | ("splunk", LanguageId::Spl)
         | ("crowdstrike", LanguageId::Cql)
-        | ("carbon_black_cloud", LanguageId::Lucene) => String::new(),
-        ("elastic", LanguageId::Esql) => "    type: esql\n".to_string(),
-        ("elastic", LanguageId::Eql) => "    type: eql\n".to_string(),
-        ("elastic", LanguageId::Kuery) => "    type: query\n    language: kuery\n".to_string(),
-        ("elastic", LanguageId::Lucene) => "    type: query\n    language: lucene\n".to_string(),
+        | ("carbon_black_cloud" | "graylog", LanguageId::Lucene) => ("", "    query: |-\n", 6),
+        ("elastic", LanguageId::Esql) => ("    type: esql\n", "    query: |-\n", 6),
+        ("elastic", LanguageId::Eql) => ("    type: eql\n", "    query: |-\n", 6),
+        ("elastic", LanguageId::Kuery) => (
+            "    type: query\n    language: kuery\n",
+            "    query: |-\n",
+            6,
+        ),
+        ("elastic", LanguageId::Lucene) => (
+            "    type: query\n    language: lucene\n",
+            "    query: |-\n",
+            6,
+        ),
+        ("datadog", LanguageId::Datadog) => ("    queries:\n", "      - query: |-\n", 10),
+        ("exabeam", LanguageId::Exabeam) => ("    sequences:\n", "      - query: |-\n", 10),
+        ("sysdig", LanguageId::Falco) => ("", "    condition: |-\n", 6),
+        ("bitdefender", LanguageId::Yara) => ("    yara:\n", "      signature: |-\n", 8),
         _ => return None,
     };
+    let pad = " ".repeat(indent);
     let body: String = text
         .lines()
         .map(|line| {
             if line.is_empty() {
                 "\n".to_string()
             } else {
-                format!("      {line}\n")
+                format!("{pad}{line}\n")
             }
         })
         .collect();
     Some(format!(
-        "name: r\nmetadata:\n  schema: rule::1.0\nconfigurations:\n  {platform}:\n{head}    query: |-\n{body}"
+        "name: r\nmetadata:\n  schema: rule::1.0\nconfigurations:\n  {platform}:\n{head}{key}{body}"
     ))
 }
+
+/// Codes a rule block raises from its other fields, which a query on its own
+/// cannot: Defender's alert mapping (`opentide_analysis::analyze_query_at`).
+const BLOCK_ONLY: [&str; 1] = ["microsoft_defender_unprojected_output"];
 
 /// The findings of the query in `object` are `found`'s.
 fn in_block(
@@ -165,19 +191,27 @@ fn in_block(
     text: &str,
     object: &str,
     found: &[opentide_analysis::Diagnostic],
-) {
+) -> bool {
     let host = MemoryWorkspace::default();
     let reports = analyze_queries(&host, object);
     let mut ours = reports.iter().filter(|report| {
         report.language == language
             && report.platform == platform
-            && report.field_path.last().map(String::as_str) == Some("query")
+            && matches!(
+                report.field_path.last().map(String::as_str),
+                Some("query" | "condition" | "signature")
+            )
     });
     let (Some(report), None) = (ours.next(), ours.next()) else {
-        return;
+        return false;
     };
+    // The checks that read the rest of a block need the object, not the
+    // query (`analyze_query_at`'s docs): they are left out of both.
+    let keep = |d: &&opentide_analysis::Diagnostic| !BLOCK_ONLY.contains(&d.code.as_str());
+    let ours: Vec<_> = found.iter().filter(keep).cloned().collect();
+    let block: Vec<_> = report.diagnostics.iter().filter(keep).cloned().collect();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        oracles::same_codes(found, &report.diagnostics);
+        oracles::same_codes(&ours, &block);
     }));
     if let Err(payload) = result {
         let message = payload
@@ -189,5 +223,81 @@ fn in_block(
             "query_at: {language:?} on {platform} at rule differs from the same query in its block: {message}\n  query: {}",
             text.escape_debug()
         );
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every platform and language `rule_object` knows reaches a report in its
+    /// block: the comparison runs, it is not skipped for want of a match.
+    #[test]
+    fn every_head_reaches_its_block() {
+        let heads: [(LanguageId, &str, &str); 14] = [
+            (LanguageId::Kql, "sentinel", "SecurityEvent | take 1"),
+            (
+                LanguageId::Kql,
+                "microsoft_defender",
+                "DeviceProcessEvents | take 1",
+            ),
+            (
+                LanguageId::Spl,
+                "splunk",
+                "index=main | stats count by host",
+            ),
+            (
+                LanguageId::Cql,
+                "crowdstrike",
+                "#event_simpleName=ProcessRollup2",
+            ),
+            (
+                LanguageId::Lucene,
+                "carbon_black_cloud",
+                "process_name:cmd.exe",
+            ),
+            (LanguageId::Lucene, "graylog", "message:foo"),
+            (LanguageId::Lucene, "elastic", "process.name:cmd.exe"),
+            (LanguageId::Esql, "elastic", "FROM logs-* | LIMIT 1"),
+            (
+                LanguageId::Eql,
+                "elastic",
+                "process where process.name == \"a\"",
+            ),
+            (LanguageId::Kuery, "elastic", "process.name: a"),
+            (LanguageId::Datadog, "datadog", "source:okta"),
+            (
+                LanguageId::Exabeam,
+                "exabeam",
+                "SELECT user WHERE vendor:\"a\"",
+            ),
+            (LanguageId::Falco, "sysdig", "evt.type = open"),
+            (
+                LanguageId::Yara,
+                "bitdefender",
+                "rule a { condition: true }",
+            ),
+        ];
+        for (language, platform, text) in heads {
+            let request = QueryRequest::new(language, text).with_platform(Some(platform));
+            let found = analyze_query_at(&request, QueryPosition::Rule);
+            let object = rule_object(language, platform, text)
+                .unwrap_or_else(|| panic!("{platform} {language:?}: no rule block"));
+            assert!(
+                in_block(language, platform, text, &object, &found),
+                "{platform} {language:?}: no report found in the block:\n{object}"
+            );
+        }
+    }
+
+    /// What no block carries: YARA-L, HarfangLab's YARA, a text a block scalar
+    /// cannot hold.
+    #[test]
+    fn what_has_no_block_is_not_compared() {
+        assert!(rule_object(LanguageId::Yaral, "google_secops", "rule r {}").is_none());
+        assert!(rule_object(LanguageId::Yara, "harfanglab", "rule a {}").is_none());
+        assert!(rule_object(LanguageId::Kql, "sentinel", " T").is_none());
+        assert!(rule_object(LanguageId::Kql, "sentinel", "T\t| take 1").is_none());
     }
 }
