@@ -1669,7 +1669,8 @@ fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
 /// Trusted too: logos reads at most four bytes past the token it returns,
 /// where a longer match failed and it fell back (`1e+x` reads `1`, `e`, `+`
 /// and `x` and returns `1`; the longest such overrun in `Tok`'s regexes is
-/// three bytes and the byte that ends it), and at most four for a character
+/// two bytes and the byte that ends it, the number regex's `1e+x`: three in
+/// all, and four is deliberate slack), and at most four for a character
 /// no token starts with (`reads`).
 #[verifier::external_body]
 #[cfg_attr(
@@ -2107,7 +2108,7 @@ spec fn work_ok(m: Scans, n: int, pos: int) -> bool {
 /// Every byte the scans read, at most `410` per byte of the source: the
 /// strings' at most `n` each (a memo's `reads` is no more than its `front`,
 /// inside the source), the others' as `work_ok` says (48 per byte), and the block
-/// comments' at most `356 n` (`n (n + 8) / 2` up to 700 bytes, `18 n +
+/// comments' at most `356 n` (`n (n + 12) / 2` up to 700 bytes, `18 n +
 /// 200000` after).
 spec fn total_reads(m: Scans) -> int {
     m.local@ + m.block@ + m.string_miss.reads@ + m.triple_miss.reads@
@@ -2643,6 +2644,21 @@ mod tests {
                     assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
                 }
             }
+        }
+    }
+
+    /// `\"` repeated, then a backslash and a line feed: the reading from the first `"` fails at
+    /// the end of the line, and so would the reading from each `\"` after it. The lexer reads
+    /// the line once (it read it once per quote, quadratically, before #2639): at this size the
+    /// quadratic reading would not end in minutes. The work is bounded by the proof of `lex`
+    /// (`lemma_reads_total`); this holds the input to a lex that ends and tiles the source.
+    #[test]
+    fn a_string_cut_by_a_line_break_is_read_once() {
+        for pairs in [1_000_usize, 10_000, 200_000] {
+            let source = format!("FROM a | WHERE x == \"{}\\\n", "\\\"".repeat(pairs));
+            let lexemes = lex(&source);
+            let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
+            assert_eq!(end, source.len(), "{pairs}");
         }
     }
 
