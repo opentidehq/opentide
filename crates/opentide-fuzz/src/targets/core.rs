@@ -5,13 +5,13 @@
 //! mutation of that byte moves between facets):
 //!
 //! - `core`: [`opentide_core::json::Json`], `text`, `ids`, `duration` and the
-//!   UTF-16 positions ([`primitives`]), the node tree's
+//!   UTF-16 positions (`primitives`), the node tree's
 //!   [`Builder`](opentide_core::tree::Builder) with its depth limit
-//!   ([`builder`]), and the SDK's `Workspace::from_files` ([`sdk`]).
+//!   (`builder`), and the SDK's `Workspace::from_files` (`sdk`).
 //! - `catalogs`: `install_catalog`, `install_tide_fields`,
 //!   `DeclaredDatasets::from_visibility`, `glob_matches`, `declare_dataset`
 //!   and `elastic_tenants` on drawn `fields.json`, `visibility.toml` and
-//!   `elastic.toml` ([`catalogs`]).
+//!   `elastic.toml` (`catalogs`).
 
 #![expect(
     clippy::cast_possible_truncation,

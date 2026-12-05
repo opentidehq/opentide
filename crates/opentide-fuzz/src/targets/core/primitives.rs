@@ -3,13 +3,13 @@
 //!
 //! | Byte % 7 | Facet |
 //! |---|---|
-//! | 0 | [`Json`](opentide_core::json::Json) ([`super::json`]) |
-//! | 1 | `text` and `text_bound` ([`super::text`]) |
-//! | 2 | `ids` ([`super::ids`]) |
-//! | 3 | `duration` ([`super::durations`]) |
-//! | 4 | positions and UTF-16 ([`super::positions`]) |
-//! | 5 | the node tree's builder ([`super::builder`]) |
-//! | 6 | `Workspace::from_files` ([`super::sdk`]) |
+//! | 0 | `Json` (`super::json`) |
+//! | 1 | `text` and `text_bound` (`super::text`) |
+//! | 2 | `ids` (`super::ids`) |
+//! | 3 | `duration` (`super::durations`) |
+//! | 4 | positions and UTF-16 (`super::positions`) |
+//! | 5 | the node tree's builder (`super::builder`) |
+//! | 6 | `Workspace::from_files` (`super::sdk`) |
 
 use arbitrary::Unstructured;
 
