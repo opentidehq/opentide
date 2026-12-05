@@ -36,8 +36,9 @@ Options:
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
                 ci), doctests, the editor against validate (lsp parity, the
                 nightly's), rustdoc, the crates' package and licence scan;
-                the WebAssembly build, the grammar drift check and the fuzz
-                smoke run when their tools are installed (each says what it
+                the WebAssembly build, the grammar drift check, the fuzz
+                smoke runs and, on Linux, the Rust fuzz engine's smoke test
+                when their tools are installed (each says what it
                 skipped and why) — pre-push
   --coverage    Alias for --full
   --store-e2e-durations
@@ -154,6 +155,17 @@ rust_jobs() {
       echo "==> Fuzz smoke: $target (${seconds}s)"
       bash scripts/engine/fuzz.sh "$target" "$seconds"
     done
+  fi
+
+  # The Rust engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
+  # once built, Linux only.
+  if [[ "$seconds" == "0" ]]; then
+    skip "fuzz engine smoke: FUZZ_SMOKE_SECONDS=0"
+  elif [[ "$(uname -s)" != "Linux" ]]; then
+    skip "fuzz engine smoke: the engine runs on Linux only"
+  else
+    echo "==> Fuzz engine smoke (cargo xtask fuzz smoke)"
+    cargo xtask fuzz smoke
   fi
 }
 
