@@ -171,3 +171,24 @@ name = "catalogs"
 path = "fuzz_targets/catalogs.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "revisions"
+path = "fuzz_targets/revisions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_resolve"
+path = "fuzz_targets/config_resolve.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vocabularies"
+path = "fuzz_targets/vocabularies.rs"
+test = false
+doc = false
+bench = false
