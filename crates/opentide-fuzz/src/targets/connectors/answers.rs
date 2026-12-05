@@ -38,7 +38,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::capture::Capture;
 use super::fake::{self, Link, Mode, Paged, Style, Wire};
-use crate::known;
 use crate::oracles::no_secret;
 
 /// The longest a run may wait on the paused clock for each request it makes:
@@ -515,42 +514,12 @@ fn ids_of(items: &[String]) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a leak of *secret* on *platform* is one fixed by #2808 (class
-/// `no_secret_<platform>`): Datadog's two key headers, and Google SecOps'
-/// Application Default Credentials in a token endpoint's echoed form.
-fn awaiting_2808(platform: PlatformId, secret: &str) -> bool {
-    match platform {
-        PlatformId::Datadog => secret.starts_with("fz-api_key") || secret.starts_with("fz-app_key"),
-        PlatformId::GoogleSecops => secret.starts_with("fz-adc_"),
-        _ => false,
-    }
-}
-
 /// No planted credential, in any form, is in *text* (an error, a result or a
-/// log): `oracles::no_secret`. A hit on a secret `awaiting_2808` fails as
-/// `no_secret_<platform>` through [`known::fail`], so a tolerant run goes on
-/// past it; every other secret, and every other platform, fails strictly as
-/// `no_secret`.
-fn leaked(platform: PlatformId, secrets: &[String], text: &str) {
-    let mut planted: Vec<String> = Vec::new();
-    for (index, secret) in secrets.iter().enumerate() {
-        let hit = forms(secret)
-            .into_iter()
-            .find(|form| text.contains(form.as_str()));
-        if let Some(form) = hit
-            && awaiting_2808(platform, secret)
-        {
-            known::fail(
-                &format!("no_secret_{platform}"),
-                &format!(
-                    "{platform}: planted secret {index} ({} bytes of its form) is in the output",
-                    form.len()
-                ),
-            );
-            continue;
-        }
-        planted.extend(forms(secret));
-    }
+/// log): `oracles::no_secret`, for every secret on every platform. The forms
+/// are this target's own, not the connectors' `secret_forms`: a check that
+/// took the masker's forms would share its gaps.
+fn leaked(secrets: &[String], text: &str) {
+    let planted: Vec<String> = secrets.iter().flat_map(|secret| forms(secret)).collect();
     let planted: Vec<&str> = planted.iter().map(String::as_str).collect();
     no_secret(&planted, text);
 }
@@ -638,8 +607,8 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         "virtual_wait: {platform} {task:?} waited {waited:?} on the paused clock for {} requests",
         seen.requests
     );
-    leaked(platform, &setup.secrets, &outcome.text);
-    leaked(platform, &setup.secrets, &logs.text());
+    leaked(&setup.secrets, &outcome.text);
+    leaked(&setup.secrets, &logs.text());
     if let Some(paged) = paged {
         let hosts_ok = !seen.hosts.iter().any(|host| host == "elsewhere.invalid");
         assert!(
@@ -733,11 +702,7 @@ mod tests {
     fn a_secret_is_found_in_each_of_its_forms() {
         for form in forms(&secret("api_key")) {
             let result = std::panic::catch_unwind(|| {
-                leaked(
-                    PlatformId::Sysdig,
-                    &[secret("api_key")],
-                    &format!("x {form} y"),
-                );
+                leaked(&[secret("api_key")], &format!("x {form} y"));
             });
             assert!(result.is_err(), "{form:?} was not found");
         }
