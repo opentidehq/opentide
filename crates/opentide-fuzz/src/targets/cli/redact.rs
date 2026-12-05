@@ -53,7 +53,7 @@ fn plant(secrets: &[String; 2], pieces: &[String]) -> String {
     text
 }
 
-/// What the oracle may hold the output to: a secret the mask itself holds
+/// What the check may hold the output to: a secret the mask itself holds
 /// (`***` and the `*` and `"` in it) shows up in any output.
 fn checkable<'a>(secrets: &'a [&'a str], mask: &str) -> Vec<&'a str> {
     secrets
