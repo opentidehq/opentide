@@ -6,6 +6,7 @@ use arbitrary::Unstructured;
 use crate::Target;
 use crate::input::rest;
 
+mod fetch;
 mod jsonc;
 mod mcp;
 mod redact;
@@ -101,94 +102,24 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
-/// The `serve` target, as `format` 2 reads it: a count of 0 to 7 replies
-/// (0: the input is the client's stdin and nothing else, as `format` 1
-/// read it). With replies, the client first says `initialize` with
-/// `capabilities.fetch`, then sends the replies to `opentide/fetch` requests
-/// the server never made (a drawn id `h1` to `h9`, a drawn status, headers
-/// and body or an error of a drawn kind, and malformed ones), then the rest
-/// of the bytes as lines.
+/// The `serve` target, as `format` 2 reads it: a count of 0 to 7 (0: the
+/// input is the client's stdin and nothing else, as `format` 1 read it).
+/// With a count, a client that answers `opentide/fetch` runs against a
+/// runner that makes tenant requests ([`fetch`]): the drawn runs, the
+/// requests they make, and what the client does to each (a good answer,
+/// an error, a malformed or a doubled one, one held back or sent early, a
+/// cancel, leaving); the rest of the bytes are lines it sends first.
 fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let replies = u.int_in_range(0..=7)?;
-    let mut input = Vec::new();
-    if replies > 0 {
-        input.extend_from_slice(
-            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{\"fetch\":true}}}\n",
-        );
-        for _ in 0..replies {
-            input.extend_from_slice(fetch_reply(u)?.as_bytes());
-            input.push(b'\n');
-        }
+    if u.int_in_range(0..=7)? == 0 {
+        serve(rest(u));
+        return Ok(());
     }
-    input.extend_from_slice(rest(u));
-    serve(&input);
-    Ok(())
-}
-
-/// One client reply to an `opentide/fetch`: a good answer, a failure of
-/// each kind the server names, and the malformed.
-fn fetch_reply(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
-    const STATUSES: &[&str] = &[
-        "200",
-        "204",
-        "301",
-        "401",
-        "404",
-        "429",
-        "500",
-        "0",
-        "-1",
-        "99999999999",
-        "\"200\"",
-        "null",
-    ];
-    const HEADERS: &[&str] = &[
-        "[]",
-        "[[\"content-type\",\"application/json\"]]",
-        "[[\"set-cookie\",\"a=b\"],[\"set-cookie\",\"c=d\"]]",
-        "[[\"bad name\",\"v\"]]",
-        "[[\"x\"]]",
-        "{}",
-        "null",
-    ];
-    const BODIES: &[&str] = &[
-        "\"\"",
-        "\"e30=\"",
-        "\"eyJ2YWx1ZSI6W119\"",
-        "\"not base64!\"",
-        "\"/////w==\"",
-        "null",
-        "7",
-    ];
-    const KINDS: &[&str] = &[
-        "timeout",
-        "connect",
-        "tls",
-        "cancelled",
-        "dns",
-        "proxy",
-        "other",
-        "",
-    ];
-    let id = format!("\"h{}\"", u.int_in_range(1..=9)?);
-    let shape = u.int_in_range(0..=6)?;
-    let status = *u.choose(STATUSES)?;
-    let headers = *u.choose(HEADERS)?;
-    let body = *u.choose(BODIES)?;
-    let kind = *u.choose(KINDS)?;
-    let envelope = |member: &str| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},{member}}}");
-    Ok(match shape {
-        0..=2 => envelope(&format!(
-            "\"result\":{{\"status\":{status},\"headers\":{headers},\"body\":{body}}}"
-        )),
-        3 | 4 => envelope(&format!(
-            "\"error\":{{\"code\":-32000,\"message\":\"the client failed\",\"data\":{{\"kind\":\"{kind}\"}}}}"
-        )),
-        5 => envelope("\"result\":null,\"error\":null"),
-        _ => envelope(&format!(
-            "\"result\":{{\"status\":{status}}},\"error\":{{}}"
-        )),
-    })
+    // The bytes after the draws are the client's lines; the draws are made
+    // first, and read what they need from the front.
+    let session_bytes = rest(u);
+    let split = session_bytes.len().min(48);
+    let (draws, tail) = session_bytes.split_at(split);
+    fetch::session(&mut Unstructured::new(draws), tail)
 }
 
 /// The `opentide` command line (UC-3.3, #825): `\0`-separated arguments
@@ -220,9 +151,29 @@ fn run_checked(argv: &[String], env: Vec<(String, String)>, workspace: bool) {
         "{argv:?} crashed: {stderr}"
     );
     assert!(matches!(code, 0..=2), "{argv:?} exited {code}");
-    // A JSON-mode run prints one document or nothing on stdout.
-    if argv.iter().any(|arg| arg == "--json") && !stdout.is_empty() && !stdout.starts_with(' ') {
-        assert!(stdout.ends_with('\n'), "{argv:?}: {stdout}");
+    // `--json` prints one document: stdout is exactly one JSON value, with
+    // nothing before or after, whatever the exit code.
+    // (After `--` it is an argument, not the option.)
+    if argv
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json")
+    {
+        json_one_document(argv, code, &stdout);
+    }
+}
+
+/// `stdout` of a `--json` run parses as exactly one JSON value (serde's
+/// reader allows only whitespace around it).
+fn json_one_document(argv: &[String], code: i32, stdout: &str) {
+    if let Err(error) = serde_json::from_str::<serde_json::Value>(stdout) {
+        let shown: String = stdout.chars().take(200).collect();
+        crate::known::fail(
+            "json_one_document",
+            &format!(
+                "{argv:?} exited {code} with stdout that is not one JSON document ({error}): {shown:?}"
+            ),
+        );
     }
 }
 
@@ -335,16 +286,21 @@ pub fn copy_workspace(to: &std::path::Path) {
 /// is the failure.
 pub fn serve(data: &[u8]) {
     for line in serve_session(data) {
-        assert!(!line.contains('\n'), "{line}");
-        assert!(
-            line.starts_with("{\"jsonrpc\":\"2.0\","),
-            "not a JSON-RPC message: {line}"
-        );
-        assert!(
-            !line.contains("\"code\":-32603"),
-            "an internal error: {line}"
-        );
+        check_line(&line);
     }
+}
+
+/// One message the server wrote: one line, a JSON-RPC message, no internal error.
+pub fn check_line(line: &str) {
+    assert!(!line.contains('\n'), "{line}");
+    assert!(
+        line.starts_with("{\"jsonrpc\":\"2.0\","),
+        "not a JSON-RPC message: {line}"
+    );
+    assert!(
+        !line.contains("\"code\":-32603"),
+        "an internal error: {line}"
+    );
 }
 
 /// Serves `data` as a session's input with [`NoRuns`]; every message written.
