@@ -126,13 +126,19 @@ fn tokens_of(scalar: &Scalar, syntax: FieldSyntax) -> Option<FieldTokens> {
     tokens.sort_by_key(|t| (t.0, t.1));
     let spans = tokens
         .into_iter()
-        .filter(|(from, to, _)| from < to && !text.get(*from..*to).unwrap_or("\n").contains('\n'))
+        .filter(|(from, to, _)| one_line_token(text, *from, *to))
         .filter_map(|(from, to, capture)| Some((host(from, to)?, capture.name())))
         .collect();
     Some(FieldTokens {
         host: ByteSpan::new(start, end),
         spans,
     })
+}
+
+/// Whether `from..to` is a token of `text` to colour: not empty, inside the text on character
+/// boundaries, and on one line (a colour does not span a line break).
+fn one_line_token(text: &str, from: usize, to: usize) -> bool {
+    from < to && !text.get(from..to).unwrap_or("\n").contains('\n')
 }
 
 fn graylog_capture(class: graylog::condition::TokenClass) -> Capture {
@@ -222,6 +228,21 @@ mod tests {
             .flat_map(|f| f.spans)
             .map(|(span, capture)| (source.get(span.start..span.end).unwrap_or(""), capture))
             .collect()
+    }
+
+    #[test]
+    fn a_token_to_colour_is_not_empty_in_range_and_on_one_line() {
+        assert!(one_line_token("ab cd", 0, 2));
+        assert!(one_line_token("ab cd", 3, 5));
+        // Empty, or backwards.
+        assert!(!one_line_token("ab cd", 1, 1));
+        assert!(!one_line_token("ab cd", 2, 1));
+        // Across a line break.
+        assert!(!one_line_token("ab\ncd", 0, 5));
+        assert!(!one_line_token("ab\ncd", 1, 4));
+        // Past the text, or inside a character.
+        assert!(!one_line_token("ab", 0, 3));
+        assert!(!one_line_token("é", 0, 1));
     }
 
     #[test]
