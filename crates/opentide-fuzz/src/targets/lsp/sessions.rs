@@ -955,7 +955,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
 
 /// The messages of `plan` over `base`, the model left at the end, and the
 /// final pulls: `initialize` to `exit`.
-fn build(plan: &Plan, base: &Path) -> Model {
+fn build(plan: &Plan, base: &Path, warm: bool) -> Model {
     let root = plan.workspace.then(|| base.to_path_buf());
     let mut model = Model {
         base: base.to_path_buf(),
@@ -979,16 +979,16 @@ fn build(plan: &Plan, base: &Path) -> Model {
         previous: false,
     });
     model.notify("initialized", json!({}), Vec::new());
-    // The server loads the workspace on a thread of its own, and a file made
-    // or changed while it loads is sometimes never seen (#2839: a kept server
-    // lacked `nested_object_file` for a file saved right after the start).
-    // A workspace pull joins that load before the first disk change.
-    // remove with #2839
-    model.request(
-        "workspace/diagnostic",
-        json!({ "previousResultIds": [] }),
-        Kind::Other,
-    );
+    if warm {
+        // The server loads the workspace on a thread of its own: a workspace
+        // pull joins that load before the first disk change (the rerun for
+        // #2839 asks for it).
+        model.request(
+            "workspace/diagnostic",
+            json!({ "previousResultIds": [] }),
+            Kind::Other,
+        );
+    }
     for op in &plan.ops {
         model.apply(op);
     }
@@ -1626,8 +1626,9 @@ const CATALOG_CODES: &[&str] = &["schema_validation", "platform_not_enabled"];
 /// How many times a disagreement is run again for the catalogs, in all.
 static RERUNS: AtomicU64 = AtomicU64::new(0);
 
-/// Whether the process has had a session in which both servers agreed: from
-/// then on the catalogs have arrived, and a disagreement is the server's.
+/// Whether the process has had a session with catalog-dependent findings in
+/// which both servers agreed: from then on the catalogs have arrived, and a
+/// disagreement is the server's.
 static CALM: AtomicBool = AtomicBool::new(false);
 
 /// The most a plan is run again while the process is not calm.
@@ -1647,20 +1648,48 @@ fn catalogs_still_arriving(difference: &Difference) -> bool {
         && !CALM.load(Ordering::Relaxed)
 }
 
+/// The codes the race of #2839 produced: a file made or changed while the
+/// server loads the workspace is sometimes never seen (`nested_object_file` of
+/// a saved new file; `yaml_parse` of an open document).
+const LOAD_CODES: &[&str] = &["nested_object_file", "yaml_parse"];
+
+/// How many times a plan was run again with the load joined.
+static LOAD_RERUNS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a session of this process had a catalog-dependent finding: only
+/// then does an agreement show that the catalogs have arrived.
+static SAW_CATALOG: AtomicBool = AtomicBool::new(false);
+
+/// Whether a disagreement is only what the race of #2839 produced: the codes
+/// of [`LOAD_CODES`] and no answer.
+// remove with #2839
+fn load_race(difference: &Difference) -> bool {
+    !difference.answers
+        && !difference.codes.is_empty()
+        && difference
+            .codes
+            .iter()
+            .all(|code| LOAD_CODES.contains(&code.as_str()))
+}
+
 /// Runs `plan` and panics when the server that was told every change
 /// disagrees with a fresh one.
 ///
-/// The first servers of a process can analyse a document before the generated
-/// field catalogs arrive (#2814). Until a session of the process has agreed, a
-/// disagreement in the catalog-dependent codes alone is run again (up to
-/// [`WARM_UP_RERUNS`] times, waiting longer each time), whole and on a new
-/// disk. Every rerun is printed and counted ([`RERUNS`]). Nothing else is run
-/// again, and once a session has agreed nothing is: a disagreement then is
-/// reported at once.
+/// Two races of the server are known, and each has one narrow rerun, printed
+/// and counted. The first servers of a process can analyse before the field
+/// catalogs arrive (#2814): until a session that had catalog findings has
+/// agreed, a disagreement in those codes alone is run again (up to
+/// [`WARM_UP_RERUNS`] times, waiting longer each time). A file made or changed
+/// while the workspace loads is sometimes never seen (#2839): a disagreement
+/// in [`LOAD_CODES`] alone is run once more with a workspace pull that joins
+/// the load before the first disk change. Nothing else is run again, and a
+/// disagreement that survives its rerun is reported. `OPENTIDE_FUZZ_NO_RERUN`
+/// switches both off, to see the races.
 fn check(plan: &Plan, mode: Mode) {
-    let mut found = attempt_of(plan, mode, None);
+    let off = std::env::var_os("OPENTIDE_FUZZ_NO_RERUN").is_some();
+    let mut found = attempt_of(plan, mode, None, false);
     for round in 1..=WARM_UP_RERUNS {
-        if !found.as_ref().is_some_and(catalogs_still_arriving) {
+        if off || !found.as_ref().is_some_and(catalogs_still_arriving) {
             break;
         }
         let n = RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1669,10 +1698,22 @@ fn check(plan: &Plan, mode: Mode) {
             found.as_ref().map(|difference| &difference.codes)
         );
         std::thread::sleep(Duration::from_millis(200 * round));
-        found = attempt_of(plan, mode, None);
+        found = attempt_of(plan, mode, None, false);
+    }
+    if !off && found.as_ref().is_some_and(load_race) {
+        let n = LOAD_RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "{mode:?}: load rerun {n} (#2839): {:?} differ; once more with the load joined",
+            found.as_ref().map(|difference| &difference.codes)
+        );
+        found = attempt_of(plan, mode, None, true);
     }
     match found {
-        None => CALM.store(true, Ordering::Relaxed),
+        None => {
+            if SAW_CATALOG.swap(false, Ordering::Relaxed) {
+                CALM.store(true, Ordering::Relaxed);
+            }
+        }
         Some(difference) => {
             // A class `known.toml` names (the one code that differs, else
             // `kept_vs_fresh`) is looked past in a random run.
@@ -1695,14 +1736,14 @@ fn check(plan: &Plan, mode: Mode) {
 /// One run of `plan` on a disk of its own: what differs between the client of
 /// the server that was told every change and the client of a fresh server.
 /// With `skip`, a stepwise server is not told of the notifications of that method.
-fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference> {
+fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>, warm: bool) -> Option<Difference> {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let scratch = tempfile::tempdir().ok()?;
     let base = scratch.path().join("ws");
     prepare(&base, plan);
-    let mut model = build(plan, &base);
+    let mut model = build(plan, &base, warm);
     finish(&mut model);
     let run = match mode {
         Mode::Batch => run_batch(&model),
@@ -1713,6 +1754,13 @@ fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference>
         run.seen.view(plan.init.pull, &open, plan.workspace),
         run.seen.answers,
     );
+    if kept.0.values().flatten().any(|d| {
+        d["code"]
+            .as_str()
+            .is_some_and(|code| CATALOG_CODES.contains(&code))
+    }) {
+        SAW_CATALOG.store(true, Ordering::Relaxed);
+    }
     let fresh = fresh_view(&model, &open);
     difference(&kept, &fresh, &base)
 }
@@ -1888,6 +1936,22 @@ mod tests {
     }
 
     #[test]
+    fn only_the_load_race_codes_and_no_answer_are_the_load_race() {
+        let base = Path::new("/ws");
+        let empty = (BTreeMap::new(), BTreeMap::new());
+        let nested = difference(&views("nested_object_file"), &empty, base).expect("a difference");
+        assert!(load_race(&nested));
+        let yaml = difference(&views("yaml_parse"), &empty, base).expect("a difference");
+        assert!(load_race(&yaml));
+        let other = difference(&views("duplicate_id"), &empty, base).expect("a difference");
+        assert!(!load_race(&other));
+        let mut kept = views("nested_object_file");
+        kept.1.insert("k".to_string(), json!(1));
+        let with_answer = difference(&kept, &empty, base).expect("a difference");
+        assert!(!load_race(&with_answer));
+    }
+
+    #[test]
     fn a_column_inside_a_surrogate_pair_is_after_the_pair() {
         // `a😀b`: the emoji is columns 1 and 2.
         assert_eq!(model_offset("a😀b", 0, 0), 0);
@@ -1930,7 +1994,7 @@ mod tests {
         };
         // The server's own text is compared with the client's first.
         let caught = std::panic::catch_unwind(|| {
-            attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"))
+            attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"), false)
         });
         let payload = caught.expect_err("a server that missed the edit is caught");
         let message = payload
@@ -1941,6 +2005,6 @@ mod tests {
             message.contains("another text than the client sent"),
             "{message}"
         );
-        assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
+        assert!(attempt_of(&plan, Mode::Stepwise, None, false).is_none());
     }
 }
