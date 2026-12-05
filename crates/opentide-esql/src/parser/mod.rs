@@ -145,6 +145,24 @@ mod tests {
         }
     }
 
+    /// `at_end` is where a command with optional operands stops: at a `|`, at a `)`
+    /// that closes a subquery, and at the end of the input.
+    #[test]
+    fn a_command_with_optional_operands_ends_at_a_pipe_a_paren_or_the_end() {
+        for source in [
+            "FROM a | STATS",
+            "FROM a | STATS | LIMIT 1",
+            "FROM a | FORK (STATS) (KEEP x)",
+            "FROM a | HIGHLIGHT",
+            "FROM a | HIGHLIGHT | LIMIT 1",
+            "FROM a | FORK (HIGHLIGHT) (KEEP x)",
+            "FROM a | DENSE_VECTOR x",
+            "FROM a | DENSE_VECTOR x | LIMIT 1",
+        ] {
+            clean(source);
+        }
+    }
+
     #[test]
     fn operators_bind_as_the_grammar_says() {
         // A chain of `or` is one flat node; `and` binds tighter; arithmetic under comparison.
