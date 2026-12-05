@@ -73,6 +73,11 @@ impl Runner for FetchRuns {
     }
 
     fn run(&self, _: &RunRequest, plan: &Plan, job: &Arc<Job>, _: EventSink) -> RunOutcome {
+        // `initialize` runs `commands` for its digest: that one fetches nothing.
+        if request.argv.first().map(String::as_str) != Some("fetch") {
+            job.finish();
+            return opentide_cli::serve::runner::document(&plan.words, "{\"ok\": true}", 0);
+        }
         let label = TenantLabel::new(self.label.0.clone(), self.label.1.clone());
         let urls = self.urls.clone();
         let watched = Arc::clone(job);
