@@ -30,7 +30,7 @@ pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
 /// themselves: a corpus file that big is a list of queries (Datadog's published
 /// rules, `published.jsonl`, 789 KB: the one file of the saved inputs that is),
 /// and each line is one.
-const SAMPLED_LINES: usize = 8;
+const SAMPLED_LINES: usize = 32;
 
 /// The bytes at the front of a language target's input that pick its
 /// [`Setting`]: the platform (its dialect), the profile and the ES|QL stack,
