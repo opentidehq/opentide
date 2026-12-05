@@ -315,7 +315,7 @@ pub fn drive(
     tail: &[u8],
 ) -> Vec<String> {
     let (sender, receiver) = channel::<String>();
-    let ender = sender.clone();
+    let wake = sender.clone();
     let write: Writer = Box::new(move |line: &str| {
         let _gone = sender.send(line.to_owned());
         Ok(())
@@ -341,12 +341,12 @@ pub fn drive(
     let written = std::thread::scope(|scope| {
         let server = &server;
         let client = scope.spawn(move || client(server, &receiver, &actions, runs));
-        let ended = server.serve(&|| false);
+        let finished = server.serve(&|| false);
         // The session is over: wake the client, which has read everything
         // the server wrote.
-        let _gone = ender.send(END.to_owned());
+        let _gone = wake.send(END.to_owned());
         let written = client.join();
-        assert!(ended, "the session did not end");
+        assert!(finished, "the session did not end");
         written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
     for line in &written {

@@ -46,20 +46,26 @@ pub fn derived(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<Strin
     }
 }
 
+/// The characters of `text` from index `from` to `to` (a secret is ASCII, so
+/// these are bytes).
+fn part(text: &str, from: usize, to: usize) -> String {
+    text.chars().skip(from).take(to - from).collect()
+}
+
 fn derived_from(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<String> {
     let bytes = first.len();
     Ok(match u.int_in_range(0..=6)? {
         // Independent of the first.
         0 => secret(u)?,
         // A prefix of it, 8 bytes or more.
-        1 => first[..u.int_in_range(8..=bytes)?].to_owned(),
+        1 => part(first, 0, u.int_in_range(8..=bytes)?),
         // A suffix.
-        2 => first[bytes - u.int_in_range(8..=bytes)?..].to_owned(),
+        2 => part(first, bytes - u.int_in_range(8..=bytes)?, bytes),
         // A middle part.
         3 => {
             let len = u.int_in_range(8..=bytes)?;
             let from = u.int_in_range(0..=bytes - len)?;
-            first[from..from + len].to_owned()
+            part(first, from, from + len)
         }
         // Contains it, before or after.
         4 => {
@@ -73,7 +79,7 @@ fn derived_from(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<Stri
         // Starts with the end of the first and goes on.
         5 => {
             let shared = u.int_in_range(1..=bytes.min(12))?;
-            format!("{}{}", &first[bytes - shared..], secret(u)?)
+            format!("{}{}", part(first, bytes - shared, bytes), secret(u)?)
         }
         // The first, in the other case.
         _ => first
