@@ -441,7 +441,7 @@ fn escape_controls(text: &str, all: bool) -> String {
 }
 
 /// Whether `jsonc::parse`'s answer is the reference's.
-fn agrees(theirs: &Result<Value, String>, ours: &Option<Value>) -> bool {
+fn agrees(theirs: &Result<Value, String>, ours: Option<&Value>) -> bool {
     match (theirs, ours) {
         (Ok(a), Some(b)) => a == b,
         (Err(_), None) => true,
@@ -454,20 +454,15 @@ fn agrees(theirs: &Result<Value, String>, ours: &Option<Value>) -> bool {
 /// makes the reference agree (both when it takes both), and `jsonc_reference`,
 /// which no row hides, for anything else. Empty when they agree.
 fn explain(text: &str, theirs: &Result<Value, String>) -> Vec<&'static str> {
-    if agrees(theirs, &model(text, Lenient::default())) {
+    if agrees(theirs, model(text, Lenient::default()).as_ref()) {
         return Vec::new();
     }
     let with = |missing_comma, controls| {
-        agrees(
-            theirs,
-            &model(
-                text,
-                Lenient {
-                    missing_comma,
-                    controls,
-                },
-            ),
-        )
+        let lenient = Lenient {
+            missing_comma,
+            controls,
+        };
+        agrees(theirs, model(text, lenient).as_ref())
     };
     if with(true, false) {
         vec!["jsonc_missing_comma"]
