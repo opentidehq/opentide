@@ -33,7 +33,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use arbitrary::Unstructured;
 use opentide_core::{ByteSpan, Range, span_to_range};
@@ -84,7 +86,9 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// How the client starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Init {
-    /// Capabilities that offer UTF-8 positions (the server picks UTF-16).
+    /// Capabilities that offer UTF-8 positions. The server always picks UTF-16
+    /// (`positionEncoding`), and the plan sends UTF-16 positions, so this
+    /// exercises the negotiation, not a second encoding.
     pub utf8: bool,
     /// A pull client (`textDocument/diagnostic`), not a push one.
     pub pull: bool,
@@ -187,6 +191,11 @@ pub enum Op {
         to: u32,
         text: String,
         full: bool,
+        /// What kind of edit: 0 to 5 a plain one; 6 a version that is not
+        /// newer (ignored); 7 an end column past the end of its line
+        /// (clamped); 8 two changes in one notification; 9 an empty range at
+        /// the end of the text.
+        shape: u8,
     },
     Save {
         file: usize,
@@ -312,6 +321,7 @@ impl Op {
                     to: u.arbitrary()?,
                     text: snippet,
                     full: u.int_in_range(0..=7)? == 0,
+                    shape: u.int_in_range(0..=9)?,
                 }
             }
             42..=49 => Self::Save { file },
@@ -439,6 +449,9 @@ enum Kind {
     /// `textDocument/diagnostic` of this document.
     Pull(String),
     WorkspacePull,
+    /// An answer both servers must give alike: the key names the method and the
+    /// document.
+    Compare(String),
 }
 
 /// One message of the client.
@@ -530,7 +543,8 @@ impl Model {
             );
         } else if !effects.is_empty() {
             // The disk changes with nothing to tell: it rides on a message
-            // that carries no change (a notification the server ignores).
+            // that carries no change: `$/fuzz/ignored`, a notification no server
+            // knows (a `$/` method is optional in LSP, and ignored).
             self.notify("$/fuzz/ignored", json!({}), effects);
         }
     }
@@ -539,7 +553,10 @@ impl Model {
         match op {
             Op::Open { file, text } => {
                 let file = *file;
-                if self.open.contains_key(&file) {
+                if let Some((open, version)) = self.open.get(&file).cloned() {
+                    // A second `didOpen` of an open buffer, with the text it
+                    // already holds: the server goes on with that text.
+                    self.open_notification(file, &open, version);
                     return;
                 }
                 let text = self.disk[file].clone().unwrap_or_else(|| text.clone());
@@ -547,14 +564,14 @@ impl Model {
                 self.open_notification(file, &text, 1);
             }
             Op::Close { file } => {
-                if self.open.remove(file).is_some() {
-                    let uri = self.uri(*file);
-                    self.notify(
-                        "textDocument/didClose",
-                        json!({ "textDocument": { "uri": uri } }),
-                        Vec::new(),
-                    );
-                }
+                // Sent when the buffer is not open too: the server ignores it.
+                self.open.remove(file);
+                let uri = self.uri(*file);
+                self.notify(
+                    "textDocument/didClose",
+                    json!({ "textDocument": { "uri": uri } }),
+                    Vec::new(),
+                );
             }
             Op::Edit {
                 file,
@@ -562,7 +579,8 @@ impl Model {
                 to,
                 text,
                 full,
-            } => self.edit(*file, *from, *to, text, *full),
+                shape,
+            } => self.edit(*file, *from, *to, text, *full, *shape),
             Op::Save { .. } | Op::Write { .. } | Op::Delete { .. } | Op::Rename { .. } => {
                 self.apply_disk(op);
             }
@@ -660,29 +678,72 @@ impl Model {
         );
     }
 
-    fn edit(&mut self, file: usize, from: u32, to: u32, replacement: &str, full: bool) {
+    fn edit(&mut self, file: usize, from: u32, to: u32, replacement: &str, full: bool, shape: u8) {
+        let uri = self.uri(file);
         let Some((text, version)) = self.open.get(&file).cloned() else {
+            // An edit of a buffer that is not open: the server ignores it.
+            self.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri, "version": 2 },
+                    "contentChanges": [{ "text": replacement }] }),
+                Vec::new(),
+            );
             return;
         };
         let (a, b) = (
             snap(&text, from as usize % (text.len() + 1)),
             snap(&text, to as usize % (text.len() + 1)),
         );
-        let (start, end) = (a.min(b), a.max(b));
-        let range = span_to_range(&text, ByteSpan::new(start, end));
+        let (mut start, mut end) = (a.min(b), a.max(b));
+        if shape == 9 {
+            (start, end) = (text.len(), text.len());
+        }
+        let mut sent_range = span_to_range(&text, ByteSpan::new(start, end));
+        let mut applied_end = end;
+        if shape == 7 {
+            // The end column is past the end of its line: the line's end.
+            let before = text.get(..end).unwrap_or_default();
+            let after = text.get(end..).unwrap_or_default();
+            let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+            let line_end = end + after.find('\n').unwrap_or(after.len());
+            let width: usize = text
+                .get(line_start..line_end)
+                .unwrap_or_default()
+                .chars()
+                .map(char::len_utf16)
+                .sum();
+            sent_range.end.character = u32::try_from(width + 5).unwrap_or(u32::MAX);
+            applied_end = line_end;
+        }
         let mut next = text.clone();
-        next.replace_range(start..end, replacement);
-        let change = if full {
+        next.replace_range(start..applied_end, replacement);
+        let mut changes = vec![if full {
             json!({ "text": next })
         } else {
-            json!({ "range": lsp_range(range), "text": replacement })
-        };
+            json!({ "range": lsp_range(sent_range), "text": replacement })
+        }];
+        if shape == 8 {
+            // A second change in the same notification, to the text the
+            // first made: the replacement again, at the end.
+            let end_range = span_to_range(&next, ByteSpan::new(next.len(), next.len()));
+            changes.push(json!({ "range": lsp_range(end_range), "text": replacement }));
+            next.push_str(replacement);
+        }
+        if shape == 6 {
+            // A version that is not newer: the server ignores the change.
+            self.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri, "version": version },
+                    "contentChanges": changes }),
+                Vec::new(),
+            );
+            return;
+        }
         self.open.insert(file, (next, version + 1));
-        let uri = self.uri(file);
         self.notify(
             "textDocument/didChange",
             json!({ "textDocument": { "uri": uri, "version": version + 1 },
-                "contentChanges": [change] }),
+                "contentChanges": changes }),
             Vec::new(),
         );
     }
@@ -879,6 +940,26 @@ fn build(plan: &Plan, base: &Path) -> Model {
 
 /// The pulls a pull client ends with, and the end of the session.
 fn finish(model: &mut Model) {
+    let files: Vec<usize> = model.open.keys().copied().collect();
+    for method in [
+        "textDocument/documentSymbol",
+        "textDocument/semanticTokens/full",
+        "textDocument/formatting",
+    ] {
+        if !model.advertised.contains(&method) {
+            continue;
+        }
+        for file in &files {
+            let uri = model.uri(*file);
+            let params = if method == "textDocument/formatting" {
+                json!({ "textDocument": { "uri": uri },
+                    "options": { "tabSize": 2, "insertSpaces": true } })
+            } else {
+                json!({ "textDocument": { "uri": uri } })
+            };
+            model.request(method, params, Kind::Compare(format!("{method} {uri}")));
+        }
+    }
     if model.init.pull {
         let files: Vec<usize> = model.open.keys().copied().collect();
         for file in files {
@@ -943,6 +1024,8 @@ struct Seen {
     held: Held,
     /// The URIs the last workspace pull reported.
     reported: BTreeSet<String>,
+    /// The answers of the requests both servers must answer alike.
+    answers: BTreeMap<String, Value>,
 }
 
 impl Seen {
@@ -1164,6 +1247,13 @@ impl Run {
                         self.seen.reported.insert(uri);
                     }
                 }
+                Kind::Compare(key) => {
+                    if message.get("error").is_none() {
+                        self.seen
+                            .answers
+                            .insert(key.clone(), message["result"].clone());
+                    }
+                }
                 Kind::Other => {}
             }
         }
@@ -1203,6 +1293,13 @@ fn run_batch(model: &Model) -> Run {
 /// One message at a time through [`MessageSession::handle`], each disk change
 /// just before its message. A pull carries the result id the client holds.
 fn run_stepwise(model: &Model) -> Run {
+    run_stepwise_with(model, None)
+}
+
+/// [`run_stepwise`], with the notifications of the method `skip` names left
+/// out: a server that was never told of a change, for the test that the
+/// comparison sees one.
+fn run_stepwise_with(model: &Model, skip: Option<&str>) -> Run {
     let mut session = MessageSession::new();
     let mut run = Run {
         seen: Seen::default(),
@@ -1211,6 +1308,9 @@ fn run_stepwise(model: &Model) -> Run {
     for sent in &model.sent {
         for effect in &sent.effects {
             effect.apply();
+        }
+        if skip.is_some_and(|method| sent.message["method"] == method) {
+            continue;
         }
         let mut message = sent.message.clone();
         if sent.previous {
@@ -1231,7 +1331,7 @@ fn run_stepwise(model: &Model) -> Run {
                             .collect(),
                     );
                 }
-                Kind::Other => {}
+                Kind::Other | Kind::Compare(_) => {}
             }
         }
         if message["method"] == "textDocument/didClose" {
@@ -1253,64 +1353,107 @@ fn run_stepwise(model: &Model) -> Run {
 }
 
 /// What a fresh server's client sees on the disk as it is, with the documents
-/// open as the plan left them. Asked until two asks agree: the field catalogs
-/// are generated on a thread of the server's own, and an analysis made before
-/// they arrive differs from one made after (#2164; the differential test waits
-/// on a debug-only request, which the fuzz build does not have).
-fn fresh_view(model: &Model, open: &BTreeSet<String>) -> BTreeMap<String, Vec<Value>> {
-    let ask = || {
-        let mut fresh = Model {
-            base: model.base.clone(),
-            root: model.root.clone(),
-            init: Init {
-                supplied: model.supplied.clone(),
-                ..model.init.clone()
-            },
+/// open as the plan left them: its view of the diagnostics and its answers to
+/// the requests both servers must answer alike.
+fn fresh_view(model: &Model, open: &BTreeSet<String>) -> Views {
+    let mut fresh = Model {
+        base: model.base.clone(),
+        root: model.root.clone(),
+        init: Init {
             supplied: model.supplied.clone(),
-            disk: model.disk.clone(),
-            open: BTreeMap::new(),
-            sent: Vec::new(),
-            next_id: 1,
-            ids: Vec::new(),
-            advertised: Vec::new(),
-        };
-        let initialize = fresh.init.initialize(0, fresh.root.as_deref(), &fresh.base);
-        fresh.sent.push(Sent {
-            message: initialize,
-            id: Some(0),
-            kind: Kind::Other,
-            effects: Vec::new(),
-            texts: BTreeMap::new(),
-            previous: false,
-        });
-        fresh.notify("initialized", json!({}), Vec::new());
-        for (file, (text, version)) in &model.open {
-            fresh.open.insert(*file, (text.clone(), *version));
-            fresh.open_notification(*file, text, *version);
-        }
-        finish(&mut fresh);
-        run_stepwise(&fresh)
-            .seen
-            .view(model.init.pull, open, model.root.is_some())
+            ..model.init.clone()
+        },
+        supplied: model.supplied.clone(),
+        disk: model.disk.clone(),
+        open: BTreeMap::new(),
+        sent: Vec::new(),
+        next_id: 1,
+        ids: Vec::new(),
+        advertised: model.advertised.clone(),
     };
-    let mut view = ask();
-    for _ in 0..4 {
-        let again = ask();
-        if again == view {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-        view = again;
+    let initialize = fresh.init.initialize(0, fresh.root.as_deref(), &fresh.base);
+    fresh.sent.push(Sent {
+        message: initialize,
+        id: Some(0),
+        kind: Kind::Other,
+        effects: Vec::new(),
+        texts: BTreeMap::new(),
+        previous: false,
+    });
+    fresh.notify("initialized", json!({}), Vec::new());
+    for (file, (text, version)) in &model.open {
+        fresh.open.insert(*file, (text.clone(), *version));
+        fresh.open_notification(*file, text, *version);
     }
-    view
+    finish(&mut fresh);
+    let run = run_stepwise(&fresh);
+    (
+        run.seen.view(model.init.pull, open, model.root.is_some()),
+        run.seen.answers,
+    )
 }
 
-/// What differs between two views, for a failure message.
-fn difference(
-    kept: &BTreeMap<String, Vec<Value>>,
-    fresh: &BTreeMap<String, Vec<Value>>,
-    base: &Path,
-) -> Option<String> {
+/// What a client shows of the diagnostics, by URI, and the answers to the
+/// requests both servers must answer alike, by method and document.
+type Views = (BTreeMap<String, Vec<Value>>, BTreeMap<String, Value>);
+
+/// What two servers' clients differ in.
+struct Difference {
+    /// For the failure message.
+    text: String,
+    /// The diagnostic codes one view has more of than the other.
+    codes: BTreeSet<String>,
+    /// An answer differs, or one server has an answer the other has not.
+    answers: bool,
+}
+
+/// The codes a view has more of than another, with their counts.
+fn surplus(a: &BTreeMap<String, Vec<Value>>, b: &BTreeMap<String, Vec<Value>>) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for uri in a.keys().chain(b.keys()) {
+        let count = |view: &BTreeMap<String, Vec<Value>>, code: &str| {
+            view.get(uri).map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|d| d["code"].as_str() == Some(code))
+                    .count()
+            })
+        };
+        let codes: BTreeSet<&str> = [a, b]
+            .iter()
+            .filter_map(|view| view.get(uri))
+            .flatten()
+            .filter_map(|d| d["code"].as_str())
+            .collect();
+        for code in codes {
+            if count(a, code) != count(b, code) {
+                found.insert(code.to_string());
+            }
+        }
+        // A finding with no code (or a file with findings against none) is
+        // not a known class.
+        if a.get(uri).is_some() != b.get(uri).is_some() && codes_missing(a, b, uri) {
+            found.insert(String::new());
+        }
+    }
+    found
+}
+
+/// Whether a file one view lacks has a finding with no code.
+fn codes_missing(
+    a: &BTreeMap<String, Vec<Value>>,
+    b: &BTreeMap<String, Vec<Value>>,
+    uri: &str,
+) -> bool {
+    [a, b]
+        .iter()
+        .filter_map(|view| view.get(uri))
+        .flatten()
+        .any(|d| d["code"].as_str().is_none())
+}
+
+/// What differs between two clients' views, for a failure message.
+fn difference(kept: &Views, fresh: &Views, base: &Path) -> Option<Difference> {
     let prefix = format!("file://{}/", base.display());
     let codes = |found: Option<&Vec<Value>>| -> String {
         found
@@ -1330,8 +1473,8 @@ fn difference(
             .unwrap_or_default()
     };
     let mut out = String::new();
-    for uri in kept.keys().chain(fresh.keys()).collect::<BTreeSet<_>>() {
-        let (a, b) = (kept.get(uri), fresh.get(uri));
+    for uri in kept.0.keys().chain(fresh.0.keys()).collect::<BTreeSet<_>>() {
+        let (a, b) = (kept.0.get(uri), fresh.0.get(uri));
         if a != b {
             out.push_str(&format!(
                 "  {}\n    kept:  [{}]\n    fresh: [{}]\n",
@@ -1341,7 +1484,29 @@ fn difference(
             ));
         }
     }
-    (!out.is_empty()).then_some(out)
+    let mut answers = false;
+    for key in kept.1.keys().chain(fresh.1.keys()).collect::<BTreeSet<_>>() {
+        let (a, b) = (kept.1.get(key), fresh.1.get(key));
+        if a != b {
+            answers = true;
+            let show = |value: Option<&Value>| {
+                value.map_or("no answer".to_string(), |value| {
+                    value.to_string().chars().take(300).collect()
+                })
+            };
+            out.push_str(&format!(
+                "  {}\n    kept:  {}\n    fresh: {}\n",
+                key.replace(&prefix, ""),
+                show(a),
+                show(b)
+            ));
+        }
+    }
+    (!out.is_empty()).then(|| Difference {
+        text: out,
+        codes: surplus(&kept.0, &fresh.0),
+        answers,
+    })
 }
 
 /// The two runs a session makes.
@@ -1364,39 +1529,71 @@ pub fn session(u: &mut Unstructured<'_>, mode: Mode) -> arbitrary::Result<()> {
     Ok(())
 }
 
-/// How many times a disagreement is run again before it is reported.
-const ATTEMPTS: usize = 3;
+/// The codes of the findings that need the generated field catalogs of the
+/// Tide schemas (the ones a document gets once they have arrived).
+const CATALOG_CODES: &[&str] = &["schema_validation", "platform_not_enabled"];
+
+/// How long after a process's first session a disagreement in those codes may
+/// be the catalogs still being generated.
+const CATALOG_WINDOW: Duration = Duration::from_secs(10);
+
+/// How many times a disagreement was run again for the catalogs.
+static RERUNS: AtomicU64 = AtomicU64::new(0);
+
+/// The start of the process's first session.
+static FIRST: OnceLock<Instant> = OnceLock::new();
+
+/// Whether a disagreement may be the first server of the process analysing
+/// before the field catalogs arrived: only the catalog-dependent codes differ,
+/// no answer does, and the process is young.
+// remove with #2814
+fn catalogs_still_arriving(difference: &Difference) -> bool {
+    !difference.answers
+        && !difference.codes.is_empty()
+        && difference
+            .codes
+            .iter()
+            .all(|code| CATALOG_CODES.contains(&code.as_str()))
+        && FIRST
+            .get()
+            .is_some_and(|first| first.elapsed() < CATALOG_WINDOW)
+}
 
 /// Runs `plan` and panics when the server that was told every change
-/// disagrees with a fresh one. The first server of a process can analyse a
-/// document before the generated field catalogs of the Tide schemas arrive
-/// (#2164: the differential test waits on a debug-only request, which a fuzz
-/// build does not have; #2814 fixes it and removes the reruns), and a fresh
-/// one after: a plan that disagrees is run
-/// again, whole and on a new disk, and reported when it disagrees every time.
-/// A stale cache disagrees on every run of the plan; a race, once.
+/// disagrees with a fresh one.
+///
+/// The first server of a process can analyse a document before the generated
+/// field catalogs arrive and a fresh one after (#2814), so a disagreement in
+/// the catalog-dependent codes alone, in the first seconds of the process, is
+/// run once more, whole and on a new disk. Every rerun is printed and counted
+/// ([`RERUNS`]). Nothing else is run again: a disagreement of any other kind,
+/// or of these codes later, is reported at once.
 fn check(plan: &Plan, mode: Mode) {
-    let mut found = None;
-    for attempt in 0..ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        found = attempt_of(plan, mode);
-        if found.is_none() {
-            return;
-        }
+    FIRST.get_or_init(Instant::now);
+    let mut found = attempt_of(plan, mode, None);
+    if found.as_ref().is_some_and(catalogs_still_arriving) {
+        let n = RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "{mode:?}: rerun {n}: the codes {:?} differ in the first seconds of the process \
+             (#2814)",
+            found.as_ref().map(|difference| &difference.codes)
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        found = attempt_of(plan, mode, None);
     }
     if let Some(difference) = found {
         panic!(
             "{mode:?}: the server that was told every change disagrees with a fresh one on the \
-             same files, {ATTEMPTS} times of {ATTEMPTS}:\n{difference}plan: {plan:#?}"
+             same files:\n{}plan: {plan:#?}",
+            difference.text
         );
     }
 }
 
 /// One run of `plan` on a disk of its own: what differs between the client of
 /// the server that was told every change and the client of a fresh server.
-fn attempt_of(plan: &Plan, mode: Mode) -> Option<String> {
+/// With `skip`, a stepwise server is not told of the notifications of that method.
+fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference> {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1407,10 +1604,13 @@ fn attempt_of(plan: &Plan, mode: Mode) -> Option<String> {
     finish(&mut model);
     let run = match mode {
         Mode::Batch => run_batch(&model),
-        Mode::Stepwise => run_stepwise(&model),
+        Mode::Stepwise => run_stepwise_with(&model, skip),
     };
     let open: BTreeSet<String> = model.texts().into_keys().collect();
-    let kept = run.seen.view(plan.init.pull, &open, plan.workspace);
+    let kept = (
+        run.seen.view(plan.init.pull, &open, plan.workspace),
+        run.seen.answers,
+    );
     let fresh = fresh_view(&model, &open);
     difference(&kept, &fresh, &base)
 }
@@ -1545,17 +1745,85 @@ mod tests {
         }
     }
 
+    fn views(code: &str) -> Views {
+        let finding = json!({ "code": code, "range": { "start": { "line": 3 } } });
+        (
+            BTreeMap::from([("file:///ws/a.yaml".to_string(), vec![finding])]),
+            BTreeMap::new(),
+        )
+    }
+
     #[test]
     fn two_views_that_differ_are_told_apart() {
         let base = Path::new("/ws");
-        let finding = json!({ "code": "yaml_parse", "range": { "start": { "line": 3 } } });
-        let kept = BTreeMap::from([("file:///ws/a.yaml".to_string(), vec![finding])]);
-        let fresh = BTreeMap::new();
-        let text = difference(&kept, &fresh, base).expect("a difference");
+        let kept = views("yaml_parse");
+        let fresh = (BTreeMap::new(), BTreeMap::new());
+        let found = difference(&kept, &fresh, base).expect("a difference");
         assert!(
-            text.contains("a.yaml") && text.contains("yaml_parse@3"),
-            "{text}"
+            found.text.contains("a.yaml") && found.text.contains("yaml_parse@3"),
+            "{}",
+            found.text
         );
-        assert_eq!(difference(&kept, &kept, base), None);
+        assert_eq!(found.codes, BTreeSet::from(["yaml_parse".to_string()]));
+        assert!(difference(&kept, &kept, base).is_none());
+    }
+
+    #[test]
+    fn a_different_answer_is_a_difference_and_not_a_catalog_one() {
+        let base = Path::new("/ws");
+        let mut kept = views("schema_validation");
+        kept.1.insert("k".to_string(), json!([1]));
+        let fresh = (
+            kept.0.clone(),
+            BTreeMap::from([("k".to_string(), json!([2]))]),
+        );
+        let found = difference(&kept, &fresh, base).expect("a difference");
+        assert!(found.answers && found.codes.is_empty());
+        assert!(!catalogs_still_arriving(&found));
+    }
+
+    #[test]
+    fn only_catalog_codes_in_a_young_process_may_be_the_catalogs() {
+        let base = Path::new("/ws");
+        let empty = (BTreeMap::new(), BTreeMap::new());
+        FIRST.get_or_init(Instant::now);
+        let catalog = difference(&views("schema_validation"), &empty, base).expect("a difference");
+        assert!(catalogs_still_arriving(&catalog));
+        let other = difference(&views("duplicate_id"), &empty, base).expect("a difference");
+        assert!(!catalogs_still_arriving(&other));
+    }
+
+    /// The comparison is not vacuous: a server that is never told of an edit
+    /// keeps what it computed, and a fresh one given the text does not.
+    #[test]
+    fn a_server_never_told_of_an_edit_is_caught() {
+        let rule = rule_text(&mut Unstructured::new(&[0, 1, 0, 0, 0, 0])).expect("a rule");
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: true,
+            disk: vec![Some(rule), None, None, None, None, None],
+            ops: vec![
+                Op::Open {
+                    file: 0,
+                    text: String::new(),
+                },
+                // A `[` at the start: the YAML no longer loads.
+                Op::Edit {
+                    file: 0,
+                    from: 0,
+                    to: 0,
+                    text: "[".to_string(),
+                    full: false,
+                    shape: 0,
+                },
+            ],
+        };
+        let found = attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"))
+            .expect("a server that missed the edit differs");
+        assert!(found.text.contains("yaml_parse"), "{}", found.text);
+        assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
     }
 }
