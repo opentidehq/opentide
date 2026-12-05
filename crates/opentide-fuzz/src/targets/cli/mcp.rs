@@ -272,7 +272,8 @@ fn check_call(name: &str, arguments: &Map<String, Value>, answer: &Answer) {
     };
     assert!(result["isError"].is_boolean(), "{what}: {result}");
     let content = result["content"].as_array();
-    assert!(content.is_some_and(|c| !c.is_empty()), "{what}: {result}");
+    // A list answers its items in `structuredContent`: `content` may be empty.
+    assert!(content.is_some(), "{what}: {result}");
     for part in content.into_iter().flatten() {
         assert_eq!(part["type"], "text", "{what}: {result}");
         assert!(part["text"].is_string(), "{what}: {result}");
