@@ -32,7 +32,6 @@ use opentide_connectors::splunk::spl_search;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
-use crate::known;
 use crate::oracles;
 
 /// The limits a rewriter is given: none, one, a few, many, and the largest.
@@ -94,27 +93,12 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     if let Some(language) = language
         && well_formed
     {
-        // A control command (`.show tables`) is #2798: the engine rejects a
-        // stage after it. The class is tolerated in random runs; the known
-        // input is strict.
-        if language == LanguageId::Kql
-            && query.trim_start().starts_with('.')
-            && !oracles::syntax_errors(language, &once).is_empty()
-        {
-            known::fail(
-                "kql_control_command",
-                &format!(
-                    "kql_control_command: the engine does not parse the control command with a limit: {:?}",
-                    once.escape_debug().to_string()
-                ),
-            );
-            return;
-        }
         oracles::reparses(language, &once);
     }
     // The limit appears: the query's own stage, or the one written. (Only
     // for a text the engine reads: what a lexer cannot read has no stages.)
-    if well_formed {
+    let control = query.trim_start().starts_with('.');
+    if well_formed && !control {
         let stage = ["take", "limit", "head", "tail"]
             .iter()
             .any(|word| query.to_lowercase().contains(word));
@@ -353,7 +337,8 @@ fn compile(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         for _ in 0..u.int_in_range(0..=3)? {
             let value = match u.int_in_range(0..=3)? {
                 0 => LetValue::Bool(u.arbitrary()?),
-                1 => LetValue::Number(u.int_in_range(0..=999)?.to_string()),
+                1 => LetValue::Long(u.arbitrary()?),
+                2 => LetValue::Real(u.arbitrary()?),
                 _ => LetValue::String((*u.choose(STRINGS)?).to_owned()),
             };
             lets.push(((*u.choose(NAMES)?).to_owned(), value));
@@ -399,7 +384,10 @@ fn compile_text(text: &str) {
 /// The compiled query holds the query, each let once, only the exclusions of
 /// its tenant, and parses when the pieces do.
 fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
-    let out = compile_kql_query(base, exclusions, tenant);
+    // A name that is no identifier (or a keyword) writes nothing.
+    let Ok(out) = compile_kql_query(base, exclusions, tenant) else {
+        return;
+    };
     assert!(out.contains(base), "the query is not in the compiled one");
     let mut last = std::collections::BTreeSet::new();
     for exclusion in exclusions {
@@ -428,26 +416,6 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
         .iter()
         .all(|e| oracles::syntax_errors(LanguageId::Kql, &format!("T\n{}", e.query)).is_empty());
     if alone && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
-        // A string that holds a quote, a backslash or a line break is #2799:
-        // it is written as it is. The class is tolerated in random runs; the
-        // known input is strict.
-        let unescaped = exclusions
-            .iter()
-            .filter(|e| e.tenant.as_deref().is_none_or(|t| t == tenant))
-            .flat_map(|e| &e.lets)
-            .any(|(_, value)| {
-                matches!(value, LetValue::String(text) if text.contains(['"', '\\', '\n', '\r']))
-            });
-        if unescaped && !oracles::syntax_errors(LanguageId::Kql, &out).is_empty() {
-            known::fail(
-                "compile_let_string",
-                &format!(
-                    "compile_let_string: a string let is written as it is, and the query does not parse: {:?}",
-                    out.escape_debug().to_string()
-                ),
-            );
-            return;
-        }
         oracles::reparses(LanguageId::Kql, &out);
     }
 }

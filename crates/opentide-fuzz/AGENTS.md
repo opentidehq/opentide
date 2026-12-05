@@ -9,8 +9,9 @@ replay, `known.toml`, `FORMAT`.
 | Path | What |
 |------|------|
 | `src/lib.rs` | `Target { name, format, run }`, `all()`, `find()`: the whole API the drivers use |
-| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs` | The targets by area, each a `pub const TARGETS`; `connectors` and `core` are empty until #2779 and #2781 |
+| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs`, `src/targets/tide/objects.rs` (the mode byte; `revisions`, `config_resolve`, `vocabularies`) | The targets by area, each a `pub const TARGETS`; `connectors` and `core` are empty until #2779 and #2781 |
 | `src/targets/tide/state_rewriters/` | `state`, `promotion`, `rewriters` and `docs` (#2776), one module each, listed in `state_rewriters.rs`; each module's header says its input and its oracles |
+| `src/generate/` | Public generators (#2774): `objects` (rules for the 14 platforms, threat, objective), `config` (a configuration folder), `vocab`, `fault` (one field wrong), `render` (YAML, TOML), `pools` (fixture blocks, vocabularies), `Draw` (the choices). #2775 builds on them; `tests/generators.rs` holds them to the models |
 | `src/input.rs` | `rest` and `text`: how a target reads its bytes (the longest valid UTF-8 prefix for text) |
 | `src/saved.rs` | The saved inputs of a target (language corpora without their first line, `seeds/`, `regressions/`, `$OPENTIDE_FUZZ_CORPUS`) and `known.toml` |
 | `src/random.rs` | arbtest runs: seeded by the name under `CI`, a failure prints its seed |
