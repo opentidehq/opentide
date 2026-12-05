@@ -915,4 +915,159 @@ done
             "file:///tmp/a%20b/rule-1.yaml"
         );
     }
+
+    #[test]
+    fn a_whole_text_keystroke_types_a_line_and_takes_it_away_in_turn() {
+        let text = "name: a\n";
+        let typed = "name: a\n\n# typed\n";
+        for cycle in [0, 2, 4] {
+            assert_eq!(
+                keystroke_change(Keystroke::Whole, cycle, text),
+                json!({ "text": typed }),
+                "cycle {cycle}"
+            );
+        }
+        for cycle in [1, 3, 5] {
+            assert_eq!(
+                keystroke_change(Keystroke::Whole, cycle, text),
+                json!({ "text": text }),
+                "cycle {cycle}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_keystroke_types_at_the_documents_end_and_takes_it_away_in_turn() {
+        // The document ends on its second line, `b: é`: 4 UTF-16 units.
+        let text = "name: a\nb: é";
+        let end = json!({ "line": 1, "character": 4 });
+        for cycle in [0, 2, 4] {
+            assert_eq!(
+                keystroke_change(Keystroke::Range, cycle, text),
+                json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" }),
+                "cycle {cycle}"
+            );
+        }
+        for cycle in [1, 3, 5] {
+            assert_eq!(
+                keystroke_change(Keystroke::Range, cycle, text),
+                json!({
+                    "range": { "start": end, "end": { "line": 3, "character": 0 } },
+                    "text": ""
+                }),
+                "cycle {cycle}"
+            );
+        }
+        // A document that ends on a line end: the end is the empty last line.
+        let end = json!({ "line": 1, "character": 0 });
+        assert_eq!(
+            keystroke_change(Keystroke::Range, 0, "a\n"),
+            json!({ "range": { "start": end, "end": end }, "text": "\n# typed\n" })
+        );
+    }
+
+    /// A language server in `sh` that answers every request with `null` and
+    /// appends each message it receives to `$LOG`, one per line.
+    #[cfg(target_os = "linux")]
+    const RECORDING_SERVER: &str = r#"#!/bin/sh
+send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
+while :; do
+  len=
+  while IFS= read -r line; do
+    line=$(printf '%s' "$line" | tr -d '\r')
+    [ -z "$line" ] && break
+    case $line in Content-Length:*) len=${line#Content-Length: } ;; esac
+  done
+  [ -z "$len" ] && exit 0
+  body=$(dd bs=1 count="$len" 2>/dev/null)
+  printf '%s\n' "$body" >> "$LOG"
+  case $body in
+    *'"method":"exit"'*) exit 0 ;;
+    *'"method":"initialize"'*) send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}' ;;
+    *'"method":"shutdown"'*) send '{"jsonrpc":"2.0","id":2000000,"result":null}' ;;
+    *'"id":'*'"method":'*|*'"method":'*'"id":'*)
+      id=$(printf '%s' "$body" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;;
+  esac
+done
+"#;
+
+    /// Runs `drive_editor` against [`RECORDING_SERVER`]: what it measured and
+    /// the messages the server received.
+    #[cfg(target_os = "linux")]
+    fn recorded_editor(keystroke: Keystroke) -> ((Duration, Duration, Duration), Vec<Value>) {
+        let temp = tempfile::tempdir().unwrap();
+        let server = temp.path().join("server");
+        crate::script::write_executable(&server, RECORDING_SERVER).unwrap();
+        let log = temp.path().join("log");
+        let mut child = std::process::Command::new(&server)
+            .env("LOG", &log)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, messages) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            loop {
+                let message = read_message(&mut stdout);
+                let done = !matches!(message, Ok(Some(_)));
+                if sender.send(message).is_err() || done {
+                    break;
+                }
+            }
+        });
+        let session = SessionInfo {
+            root_uri: "file:///work".to_owned(),
+            uri: "file:///work/a.yaml".to_owned(),
+            text: "name: a\n".to_owned(),
+            start: Instant::now(),
+        };
+        let measured = drive_editor(&mut stdin, &messages, &session, keystroke).unwrap();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        let received = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (measured, received)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn count(received: &[Value], method: &str) -> usize {
+        received.iter().filter(|m| m["method"] == method).count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_without_a_keystroke_sends_no_didchange_and_measures_waits() {
+        let ((worst, first_pull, repeat_pull), received) = recorded_editor(Keystroke::None);
+        assert!(
+            worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
+        );
+        assert_eq!(count(&received, "textDocument/didChange"), 0);
+        assert_eq!(count(&received, "textDocument/diagnostic"), 1);
+        let cycles = usize::try_from(EDITOR_CYCLES).unwrap();
+        assert_eq!(count(&received, "textDocument/completion"), cycles);
+        assert_eq!(
+            count(&received, "workspace/diagnostic"),
+            1 + usize::try_from(SETTLE_PULLS).unwrap() + cycles
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_editor_run_with_a_keystroke_sends_a_didchange_and_a_document_pull_each_cycle() {
+        let ((worst, first_pull, repeat_pull), received) = recorded_editor(Keystroke::Whole);
+        assert!(
+            worst > Duration::ZERO && first_pull > Duration::ZERO && repeat_pull > Duration::ZERO
+        );
+        let cycles = usize::try_from(EDITOR_CYCLES).unwrap();
+        assert_eq!(count(&received, "textDocument/didChange"), cycles);
+        assert_eq!(count(&received, "textDocument/diagnostic"), 1 + cycles);
+        assert_eq!(count(&received, "textDocument/completion"), cycles);
+    }
 }

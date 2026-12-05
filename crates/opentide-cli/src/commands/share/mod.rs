@@ -1312,7 +1312,7 @@ mod from_cli_tests {
 
 #[cfg(test)]
 mod mask_tests {
-    use super::{REDACTION_MARKER, mask_secrets};
+    use super::{Json, Object, Payload, REDACTION_MARKER, mask_secrets, redact_json};
 
     fn secrets(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
@@ -1341,5 +1341,64 @@ mod mask_tests {
         // `zz` masked after `tok` made `tok[RED`, a secret.
         let masked = mask_secrets("tokzz", &secrets(&["tok[RED", "zz"]));
         assert!(!masked.contains("tok[RED"), "{masked}");
+    }
+
+    fn object(members: Vec<(&str, Json)>) -> Json {
+        let mut object = Object::new();
+        for (key, value) in members {
+            object.put(key.to_owned(), value);
+        }
+        Json::Object(object)
+    }
+
+    #[test]
+    fn redact_json_masks_a_string_however_deep_it_sits() {
+        // A secret in the JSON a share run prints must not reach the output:
+        // in a string, in an array's elements and in an object's members,
+        // nested; what is not a string is left as it is.
+        let marked = format!("key={REDACTION_MARKER}");
+        let mut value = object(vec![
+            ("token", Json::str("key=s3cret")),
+            (
+                "list",
+                Json::Array(vec![
+                    Json::str("s3cret"),
+                    Json::Int(7),
+                    object(vec![
+                        ("inner", Json::str("a s3cret b")),
+                        ("flag", Json::Bool(true)),
+                    ]),
+                ]),
+            ),
+            ("none", Json::Null),
+        ]);
+        redact_json(&mut value, &secrets(&["s3cret"]));
+        let expected = object(vec![
+            ("token", Json::str(marked)),
+            (
+                "list",
+                Json::Array(vec![
+                    Json::str(REDACTION_MARKER),
+                    Json::Int(7),
+                    object(vec![
+                        ("inner", Json::str(format!("a {REDACTION_MARKER} b"))),
+                        ("flag", Json::Bool(true)),
+                    ]),
+                ]),
+            ),
+            ("none", Json::Null),
+        ]);
+        assert_eq!(value, expected);
+    }
+
+    #[test]
+    fn a_payload_masks_secrets_in_its_data() {
+        let mut payload = Payload::default();
+        payload.put("error", Json::str("denied for s3cret"));
+        let payload = payload.redacted(&secrets(&["s3cret"]));
+        assert_eq!(
+            payload.data.get("error"),
+            Some(&Json::str(format!("denied for {REDACTION_MARKER}")))
+        );
     }
 }

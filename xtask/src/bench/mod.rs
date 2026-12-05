@@ -1011,6 +1011,39 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
     Ok(())
 }
 
+/// Whether a selected scenario drives the language server, so that the
+/// server is built for the run.
+fn needs_lsp(selected: &[&Scenario]) -> bool {
+    selected.iter().any(|s| {
+        matches!(
+            s.kind,
+            Kind::Lsp
+                | Kind::LspEditor
+                | Kind::LspEditorTyping
+                | Kind::LspEditorRangeTyping
+                | Kind::LspTokensDuringPull
+        )
+    })
+}
+
+/// The keystroke an editor scenario sends before each pull.
+fn keystroke_for(kind: Kind) -> lsp::Keystroke {
+    match kind {
+        Kind::LspEditorTyping => lsp::Keystroke::Whole,
+        Kind::LspEditorRangeTyping => lsp::Keystroke::Range,
+        _ => lsp::Keystroke::None,
+    }
+}
+
+/// What the editor note says each cycle sent before its pull.
+fn keystroke_phrase(keystroke: lsp::Keystroke) -> &'static str {
+    match keystroke {
+        lsp::Keystroke::Range => "a keystroke sent as a range edit, the pull of its document and ",
+        lsp::Keystroke::Whole => "a keystroke, the pull of its document and ",
+        lsp::Keystroke::None => "",
+    }
+}
+
 /// Builds, installs or takes from the options the programs the selected
 /// scenarios run.
 fn build_programs(
@@ -1051,20 +1084,9 @@ fn build_programs(
     };
     let lsp = match (options.engine, &options.lsp) {
         (Engine::Rust, Some(path)) => Some(path.clone()),
-        (Engine::Rust, None)
-            if selected.iter().any(|s| {
-                matches!(
-                    s.kind,
-                    Kind::Lsp
-                        | Kind::LspEditor
-                        | Kind::LspEditorTyping
-                        | Kind::LspEditorRangeTyping
-                        | Kind::LspTokensDuringPull
-                )
-            }) =>
-        {
-            Some(oracle::build_lsp(root)?)
-        }
+        (Engine::Rust, None) => needs_lsp(selected)
+            .then(|| oracle::build_lsp(root))
+            .transpose()?,
         _ => None,
     };
     Ok(Built {
@@ -1400,12 +1422,7 @@ fn editor_sample(
         );
         return Ok((measured.sample, note));
     }
-    let keystroke = match kind {
-        Kind::LspEditorTyping => lsp::Keystroke::Whole,
-        Kind::LspEditorRangeTyping => lsp::Keystroke::Range,
-        _ => lsp::Keystroke::None,
-    };
-    let typing = keystroke != lsp::Keystroke::None;
+    let keystroke = keystroke_for(kind);
     let latency = lsp::editor_latency(program, args, run_dir, &ws.rule, keystroke)?;
     let note = format!(
         "{}: the longest a textDocument/completion waited, of {} each sent 2 ms \
@@ -1413,13 +1430,7 @@ fn editor_sample(
          first pull took {:.3} s, the median of the others {:.3} s)",
         display(program, args),
         lsp::EDITOR_CYCLES,
-        if keystroke == lsp::Keystroke::Range {
-            "a keystroke sent as a range edit, the pull of its document and "
-        } else if typing {
-            "a keystroke, the pull of its document and "
-        } else {
-            ""
-        },
+        keystroke_phrase(keystroke),
         ws.rules,
         latency.first_pull.as_secs_f64(),
         latency.repeat_pull.as_secs_f64()
@@ -1950,5 +1961,58 @@ mod tests {
 
     fn args_of(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn scenario_of(kind: Kind) -> Scenario {
+        Scenario {
+            kind,
+            ..SCENARIOS[0]
+        }
+    }
+
+    #[test]
+    fn the_language_server_is_built_only_for_scenarios_that_drive_it() {
+        for kind in [
+            Kind::Lsp,
+            Kind::LspEditor,
+            Kind::LspEditorTyping,
+            Kind::LspEditorRangeTyping,
+            Kind::LspTokensDuringPull,
+        ] {
+            assert!(needs_lsp(&[&scenario_of(kind)]), "{kind:?}");
+            // One such scenario among others is enough.
+            assert!(
+                needs_lsp(&[&scenario_of(Kind::Cli), &scenario_of(kind)]),
+                "{kind:?}"
+            );
+        }
+        assert!(!needs_lsp(&[]));
+        assert!(!needs_lsp(&[
+            &scenario_of(Kind::Cli),
+            &scenario_of(Kind::Load)
+        ]));
+    }
+
+    #[test]
+    fn an_editor_scenario_sends_the_keystroke_its_kind_names() {
+        assert_eq!(keystroke_for(Kind::LspEditorTyping), lsp::Keystroke::Whole);
+        assert_eq!(
+            keystroke_for(Kind::LspEditorRangeTyping),
+            lsp::Keystroke::Range
+        );
+        assert_eq!(keystroke_for(Kind::LspEditor), lsp::Keystroke::None);
+    }
+
+    #[test]
+    fn the_editor_note_says_what_each_cycle_sent() {
+        assert_eq!(keystroke_phrase(lsp::Keystroke::None), "");
+        assert_eq!(
+            keystroke_phrase(lsp::Keystroke::Whole),
+            "a keystroke, the pull of its document and "
+        );
+        assert_eq!(
+            keystroke_phrase(lsp::Keystroke::Range),
+            "a keystroke sent as a range edit, the pull of its document and "
+        );
     }
 }
