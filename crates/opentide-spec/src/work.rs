@@ -213,6 +213,7 @@ proof fn lemma_chain_owes(
     requires
         0 <= k,
         0 <= f,
+        0 <= d,
         0 <= n,
         chain_paid_slack(k, f, d, n, ends, works),
         0 <= m <= ends.len(),
@@ -226,6 +227,8 @@ proof fn lemma_chain_owes(
 {
     if m == 0 {
         assert(works[0] == no_work());
+        assert(0 <= f * n) by (nonlinear_arith)
+            requires 0 <= f, 0 <= n;
     } else {
         lemma_chain_owes(k, f, d, n, ends, works, m - 1);
         let i = m - 1;
