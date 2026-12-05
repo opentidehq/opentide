@@ -1401,4 +1401,22 @@ mod mask_tests {
             Some(&Json::str(format!("denied for {REDACTION_MARKER}")))
         );
     }
+
+    #[test]
+    fn a_payload_result_carries_its_message_status_exit_code_and_warnings() {
+        // `exit_code` is the exit status of `opentide share`.
+        let payload = Payload::result("shared", 3, "failed", vec!["careful".to_owned()]);
+        assert_eq!(payload.message, "shared");
+        assert_eq!(payload.status, "failed");
+        assert_eq!(payload.exit_code, 3);
+        assert_eq!(payload.warnings, ["careful"]);
+        assert!(payload.data.is_empty());
+        assert!(payload.failure_code.is_none() && payload.outcome.is_none());
+        let payload = Payload::result("", 0, "completed", Vec::new());
+        assert_eq!(
+            (payload.status.as_str(), payload.exit_code),
+            ("completed", 0)
+        );
+        assert!(payload.warnings.is_empty());
+    }
 }
