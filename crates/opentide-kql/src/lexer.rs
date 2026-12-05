@@ -211,6 +211,16 @@ impl Default for Memo {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes the callbacks' scans read on this thread (a work count, not a
+    /// wall clock): what the ghost `Memo::work` counts.
+    static SCAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The bytes the post-pass read on this thread: what `fix_spans`' ghost
+    /// count counts.
+    static FIX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 verus! {
 
 // Every scan a logos callback makes past its match is proved with Verus
@@ -233,6 +243,26 @@ verus! {
 // at least one byte, so the token starts at or before `at - 1`, which the
 // scans' `paid` counts from) and the lexer's `extras`, and bump by what the
 // scans return.
+
+/// Counts `n` bytes read by a callback's scan, in a test build: the same
+/// count as the ghost `Work`'s `reads`, bumped where it is.
+#[verifier::external_body]
+fn count_scan_reads(n: usize) {
+    #[cfg(test)]
+    SCAN_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// Counts `n` bytes read by the post-pass (`fix_spans`), in a test build: the
+/// same count as its ghost one, bumped where it is.
+#[verifier::external_body]
+fn count_fix_reads(n: usize) {
+    #[cfg(test)]
+    FIX_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
 
 /// The bytes each scan reads for each byte of its token, at most: a white-space
 /// probe reads up to 3 bytes for a character of at least 1.
@@ -257,6 +287,27 @@ pub open spec fn work_c() -> int {
 /// each scan is paid for (the `ensures` of the scans below), and the tokens
 /// tile the source of `n` bytes; then the scans read at most `work_c() * n`
 /// bytes in all, however hostile the text.
+///
+/// The driver model this takes as its premise (`chain_paid` over the tokens'
+/// ends), trusted:
+///
+/// - No callback fails: each returns its token (an unclosed string is the
+///   token `String(false)`, a typed literal that does not close is
+///   `Word(false)`), never logos's error, so every scan is paid by the token
+///   it bumps over, or, for the typed literal's, by the memo's front. logos's
+///   error comes only from its DFA, before any callback, when no regex
+///   matches: `lex_tokens` cuts it to one character (`end = start + 1` for an
+///   ASCII byte, at most 4 bytes) and resumes after it with the same
+///   `extras`, so the bytes the DFA read past that character are read again,
+///   at most the longest prefix with no accepting state: 3 bytes (two
+///   backticks or tildes and the byte that is not the third).
+/// - Every regex's lookahead is bounded: the DFA reads its token and at most
+///   16 bytes past it, the longest being a near hyphen keyword
+///   (`graph-mark-component` and the byte that is not `s`, 16 bytes past the
+///   word `graph` it falls back to); a timespan at most 10 past the match it
+///   falls back to (`5m`, from `5millisecon` and a byte that is not `d`), a
+///   number 3 (`1.5e+`). Those reads are charged to each token, not counted
+///   in `Work`.
 pub proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
         0 <= n,
@@ -361,6 +412,7 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, boo
         decreases len - i,
     {
         let byte = bytes[i];
+        count_scan_reads(1);
         proof {
             read = read + 1;
         }
@@ -377,11 +429,15 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, boo
         }
         if byte == b'\\' {
             if i + 1 < len && bytes[i + 1] != b'\n' {
+                count_scan_reads(1);
                 proof {
                     read = read + 1;
                 }
                 i += 2;
             } else {
+                if i + 1 < len {
+                    count_scan_reads(1);
+                }
                 proof {
                     if i + 1 < len {
                         read = read + 1;
@@ -449,11 +505,13 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, b
         decreases len - i,
     {
         let byte = bytes[i];
+        count_scan_reads(1);
         proof {
             read = read + 1;
         }
         if byte == quote {
             if i + 1 < len {
+                count_scan_reads(1);
                 proof {
                     read = read + 1;
                 }
@@ -527,6 +585,7 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (r: (usize, boo
         decreases len - i,
     {
         let byte = bytes[i];
+        count_scan_reads(1);
         proof {
             read = read + 1;
         }
@@ -623,6 +682,7 @@ fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> (r: usize)
         decreases b@.len() - i,
     {
         let white = is_white_space_at(b, i);
+        count_scan_reads(3);
         proof {
             read = read + 3;
         }
@@ -875,6 +935,7 @@ fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> (r: Option<usize>)
     } else {
         len - at
     };
+    count_scan_reads(if j < len { j + 1 - at } else { len - at });
     if j < len && b[j] == b')' {
         proof {
             encode_utf8_valid_utf8(s@);
@@ -1216,6 +1277,10 @@ fn split_word(
         {
             cut += 1;
         }
+        count_fix_reads(cut - from);
+        if cut < end {
+            count_fix_reads(1);
+        }
         proof {
             read = read + (cut - from) + if cut < end { 1int } else { 0 };
         }
@@ -1226,6 +1291,7 @@ fn split_word(
         }
         if cut > from {
             let kind = piece_kind(source, from, cut);
+            count_fix_reads(cut - from);
             proof {
                 read = read + (cut - from);
             }
@@ -1242,6 +1308,7 @@ fn split_word(
             return (last, Ghost(read));
         }
         let kind = made_kind(if b[cut] == b'.' { Made::Dot } else { Made::Minus });
+        count_fix_reads(1);
         proof {
             read = read + 1;
         }
@@ -1257,6 +1324,10 @@ fn split_word(
 /// question asked of the lexeme before it (`opens_name` reads the string
 /// after a `[`), by `splits`, and by `split_word`.
 #[expect(clippy::too_many_lines, reason = "most of its lines are the proof's ghost steps")]
+// Its own prover and 4x the default budget: the read count's nonlinear
+// invariant (`4 * pos` plus the lexeme ahead) is re-proved on each of the
+// three paths (trivia, quoted name, word) over the tiling's sequence facts,
+// which ran out of the default 10 in the shared prover.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Vec<Lexeme>, Ghost<int>))
@@ -1324,6 +1395,8 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
                     lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 1);
                     read = read + (sp[i as int + 1].1 - sp[i as int + 1].0);
                 }
+                let (ahead_start, ahead_end) = span(&lexemes[i + 1]);
+                count_fix_reads(ahead_end - ahead_start);
                 opens_name(source, lexemes, i, previous, index_at)
             } else {
                 false
@@ -1345,6 +1418,7 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
             } else {
                 in_facet = facet_after(&l, in_facet);
                 let split = splits(source, &l, previous, in_facet, index_at);
+                count_fix_reads(end - start);
                 proof {
                     // `splits` reads this lexeme.
                     read = read + (end - start);
@@ -1408,6 +1482,8 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
 /// The driver's call and the post-pass, proved in a module of their own:
 /// `fix_spans`' proof is sensitive to what else its module declares.
 mod driver {
+    #[cfg(verus_keep_ghost)]
+    use super::fix_k;
     use super::{Token, fix_spans, kind_of};
     #[cfg(verus_keep_ghost)]
     use opentide_parse::tiled;
@@ -1451,8 +1527,23 @@ mod driver {
         ensures
             tiled(r@, source.spec_bytes()),
     {
+        let mut reads: Ghost<int> = Ghost(0);
+        lex_kql_reading(source, index_at, &mut reads)
+    }
+
+    /// [`lex_kql_indexing`], counting in `reads` the bytes of the source its
+    /// post-pass reads ([`fix_up`]): at most `fix_k() = 4` for each byte. The
+    /// scans logos's callbacks make are counted in its `extras` (`Memo::work`),
+    /// which the driver does not hand back: their bound, at most `work_c() = 4`
+    /// a byte, is `lex_reads_linear`, over logos's run as trusted
+    /// (docs/internal/proofs.md).
+    fn lex_kql_reading(source: &str, index_at: &[TextSize], reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
+        ensures
+            tiled(r@, source.spec_bytes()),
+            old(reads)@ <= final(reads)@ <= old(reads)@ + fix_k() * source.spec_bytes().len(),
+    {
         let lexemes = lex::<Token>(source, token_kind);
-        fix_up(source, lexemes, index_at)
+        fix_up(source, lexemes, index_at, reads)
     }
 
     /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
@@ -1469,13 +1560,30 @@ mod driver {
     ///   it may start one, unless the parser said it starts an expression;
     /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
     ///   name: split into `[`, the string and `]`.
-    pub(super) fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> (r: Vec<Lexeme>)
+    ///
+    /// It reads at most `fix_k() = 4` bytes of the source for each byte of
+    /// it, added to `reads` (`fix_spans`).
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the proof reads the count")
+    )]
+    pub(super) fn fix_up(
+        source: &str,
+        lexemes: Vec<Lexeme>,
+        index_at: &[TextSize],
+        reads: &mut Ghost<int>,
+    ) -> (r: Vec<Lexeme>)
         requires
             tiled(lexemes@, source.spec_bytes()),
         ensures
             tiled(r@, source.spec_bytes()),
+            old(reads)@ <= final(reads)@ <= old(reads)@ + fix_k() * source.spec_bytes().len(),
     {
-        fix_spans(source, &lexemes, index_at).0
+        let (out, Ghost(read)) = fix_spans(source, &lexemes, index_at);
+        proof {
+            *reads = Ghost(reads@ + read);
+        }
+        out
     }
 
     } // verus!
@@ -1638,12 +1746,212 @@ pub(crate) mod tests {
             let every: Vec<TextSize> = lexemes.iter().map(|l| l.range.start()).collect();
             for index_at in [&[][..], &every[..]] {
                 assert_eq!(
-                    fix_up(source, lexemes.clone(), index_at),
+                    fix_up(source, lexemes.clone(), index_at, &mut Ghost::assume_new()),
                     fix_up_as_before(source, lexemes.clone(), index_at),
                     "{source:?} {index_at:?}"
                 );
             }
         }
+    }
+
+    /// Every text of up to `max` items of `alphabet`.
+    fn texts(alphabet: &[&str], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..max {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        all
+    }
+
+    /// `verbatim`'s scan as it was before its proof (#2711), over the rest
+    /// of the source after `@"`: the bytes to bump, and whether it closed.
+    fn verbatim_as_before(rest: &str, quote: u8) -> (usize, bool) {
+        let bytes = rest.as_bytes();
+        let mut i = 0;
+        while let Some(&byte) = bytes.get(i) {
+            if byte == quote {
+                if bytes.get(i + 1) == Some(&quote) {
+                    i += 2;
+                    continue;
+                }
+                return (i + 1, true);
+            }
+            i += 1;
+        }
+        (bytes.len(), false)
+    }
+
+    /// `fenced`'s scan as it was before its proof (#2711).
+    fn fenced_as_before(rest: &str, fence: u8) -> (usize, bool) {
+        let bytes = rest.as_bytes();
+        let mut run = 0;
+        for (i, &byte) in bytes.iter().enumerate() {
+            run = if byte == fence { run + 1 } else { 0 };
+            if run == 3 {
+                return (i + 1, true);
+            }
+        }
+        (bytes.len(), false)
+    }
+
+    /// The white space `white_space_run` took before its scan read bytes
+    /// (#2711): tree-sitter's `\s`, by `char`.
+    fn is_white_space_as_before(c: char) -> bool {
+        matches!(
+            c,
+            '\t' | '\n'
+                | '\u{0B}'
+                | '\u{0C}'
+                | '\r'
+                | ' '
+                | '\u{85}'
+                | '\u{A0}'
+                | '\u{1680}'
+                | '\u{2000}'
+                ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        )
+    }
+
+    /// `white_space_run`'s scan as it was before (#2711): the bytes to bump.
+    fn white_space_as_before(rest: &str) -> usize {
+        rest.char_indices()
+            .find(|&(_, c)| !is_white_space_as_before(c))
+            .map_or(rest.len(), |(at, _)| at)
+    }
+
+    /// The char boundaries of `source` after its first character: where a
+    /// callback's scan may start (after a match of at least one byte).
+    fn starts(source: &str) -> impl Iterator<Item = usize> + '_ {
+        (1..=source.len()).filter(|&at| source.is_char_boundary(at))
+    }
+
+    #[test]
+    fn the_proved_string_scans_are_the_ones_before_them() {
+        let alphabet = ["\"", "'", "`", "~", "\\", "a", "\n", "é"];
+        let mut cases = 0;
+        for source in texts(&alphabet, 7) {
+            for at in starts(&source) {
+                let rest = source.get(at..).unwrap_or_default();
+                for quote in *b"\"'" {
+                    let (end, closed) = verbatim_end(&source, at, quote, &mut Memo::new());
+                    assert_eq!(
+                        (end - at, closed),
+                        verbatim_as_before(rest, quote),
+                        "verbatim {source:?} {at}"
+                    );
+                }
+                for fence in *b"`~" {
+                    let (end, closed) = fenced_end(&source, at, fence, &mut Memo::new());
+                    assert_eq!(
+                        (end - at, closed),
+                        fenced_as_before(rest, fence),
+                        "fenced {source:?} {at}"
+                    );
+                }
+                cases += 1;
+            }
+        }
+        assert!(cases > 500_000, "{cases}");
+    }
+
+    #[test]
+    fn the_proved_white_space_scan_is_the_one_before_it() {
+        // Every white space by its lead byte, and the characters that share a
+        // lead byte or a second byte with one but are not white space.
+        let alphabet = [
+            " ", "\t", "\r", "x", "\u{85}", "\u{A0}", "\u{A1}", "\u{1680}", "\u{1681}", "\u{2000}",
+            "\u{200A}", "\u{200B}", "\u{2028}", "\u{202F}", "\u{205F}", "\u{2060}", "\u{3000}",
+            "\u{3001}", "\u{180E}",
+        ];
+        let mut cases = 0;
+        for source in texts(&alphabet, 4) {
+            for at in starts(&source) {
+                let end = white_space_end(&source, at, &mut Memo::new());
+                assert_eq!(
+                    end - at,
+                    white_space_as_before(source.get(at..).unwrap_or_default()),
+                    "{source:?} {at}"
+                );
+                cases += 1;
+            }
+        }
+        assert!(cases > 300_000, "{cases}");
+    }
+
+    /// The reads of the callbacks' scans and of the post-pass in one
+    /// `lex_kql` of `source` (the runtime twins of the ghost counts).
+    fn reads_of(source: &str) -> (usize, usize) {
+        SCAN_READS.with(|r| r.set(0));
+        FIX_READS.with(|r| r.set(0));
+        let lexemes = lex_kql(source);
+        assert_eq!(
+            lexemes.last().map(|l| usize::from(l.range.end())),
+            (!source.is_empty()).then_some(source.len())
+        );
+        (
+            SCAN_READS.with(std::cell::Cell::get),
+            FIX_READS.with(std::cell::Cell::get),
+        )
+    }
+
+    #[test]
+    fn hostile_repeats_read_at_most_the_proved_bytes_a_byte() {
+        // The proved constants: `work_c()` for the scans (`lex_reads_linear`),
+        // `fix_k()` for the post-pass (`fix_spans`).
+        const WORK_C: usize = 4;
+        const FIX_K: usize = 4;
+        let n = 2_000;
+        let cases: Vec<(&str, String)> = vec![
+            ("quoted openers", "\"a\\\"".repeat(n)),
+            ("verbatim openers", "@'a'' ".repeat(n)),
+            ("verbatim doubled", format!("@\"{}", "\"\"a".repeat(n))),
+            ("fence openers", "```a`` ".repeat(n)),
+            ("escaped line ends", "'a\\\n".repeat(n)),
+            ("white space then not", "\u{3000}\u{2000}x".repeat(n)),
+            ("near white space", "\u{2000}\u{2010}".repeat(n)),
+            ("one white space each", " x".repeat(n)),
+            ("bracketed strings", "[\"a b\" ".repeat(n)),
+            ("bracketed names", "['a']".repeat(n)),
+            ("split words", "x = a-b-project-away ".repeat(n)),
+            ("near hyphen keywords", "graph-mark-component ".repeat(n)),
+            ("typed literals", "int(1) long(".repeat(n)),
+            ("unclosed typed literals", "datetime(".repeat(n)),
+            ("unclosed on one line", format!("{}\n)", "int( ".repeat(n))),
+        ];
+        for (name, source) in cases {
+            let (scans, fix) = reads_of(&source);
+            assert!(
+                scans <= WORK_C * source.len(),
+                "{name}: the scans read {scans} for {}",
+                source.len()
+            );
+            assert!(
+                fix <= FIX_K * source.len(),
+                "{name}: the post-pass read {fix} for {}",
+                source.len()
+            );
+        }
+        // The counts count: a source of one unclosed string reads each byte.
+        let (scans, _) = reads_of(&format!("\"{}", "a".repeat(n)));
+        assert_eq!(scans, n);
+    }
+
+    #[test]
+    fn the_typed_scan_reads_a_line_once_however_many_literals_open_on_it() {
+        // With the memo, `n` unclosed `int(` on one line read the line once,
+        // plus the stop; without it, each would read the rest of the line.
+        let n = 2_000;
+        let source = "int(".repeat(n);
+        let (scans, _) = reads_of(&source);
+        assert!(scans <= source.len() + 1, "{scans} for {}", source.len());
     }
 
     fn kinds(source: &str) -> Vec<(K, &str)> {
