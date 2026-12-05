@@ -216,6 +216,21 @@ fn sentinel_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         matches!(flat, Json::Object(_)),
         "flat_rule: anything in, an object out, not {flat:?}"
     );
+    // Every property survives, merged up: a key that snake-casing leaves as it
+    // is (lower case letters and digits) is there under its own name.
+    if let Some(Json::Object(properties)) = rule.get("properties") {
+        for key in properties.keys().filter(|key| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        }) {
+            assert!(
+                flat.get(key).is_some(),
+                "flat_rule: the property {key:?} is gone from {flat:?}"
+            );
+        }
+    }
     if let Json::Object(flat) = &flat
         && let Ok(Some((name, text))) = sentinel::render(flat, &tenant)
     {

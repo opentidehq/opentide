@@ -1,0 +1,11 @@
+
+[[known]]
+target = "credentials"
+input = "known/credentials/http-client-debug-proxy-password"
+issue = 2832
+
+[[class]]
+target = "credentials"
+code = "no_secret"
+issue = 2832
+reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug)"

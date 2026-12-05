@@ -54,6 +54,9 @@ const SETUP_KEYS: &[&str] = &[
     "proxy",
 ];
 
+/// A value that is no key, planted in the credentials value that names none.
+const PLANTED_VALUE: &str = "PLANTED-value-0xC0FFEE";
+
 /// The setup keys that hold a secret.
 const SECRET_KEYS: &[&str] = &[
     "azure_client_secret",
@@ -75,6 +78,23 @@ const NAMES: CredentialNames = CredentialNames {
         audience: "oidc_audience",
     },
 };
+
+/// Nothing planted is in what a value shows of itself (`Debug`).
+fn debug_of(planted: &[&str], value: &impl std::fmt::Debug) {
+    oracles::no_secret(planted, &format!("{value:?}"));
+}
+
+/// Nothing planted is in what a result shows of itself, a value's `Debug`
+/// or an error's `Display` and `Debug`.
+fn shows<T: std::fmt::Debug, E: std::fmt::Display + std::fmt::Debug>(
+    planted: &[&str],
+    result: &Result<T, E>,
+) {
+    match result {
+        Ok(value) => debug_of(planted, value),
+        Err(error) => oracles::no_secret(planted, &format!("{error} {error:?}")),
+    }
+}
 
 fn credentials(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     match u.int_in_range(0..=5)? {
@@ -112,6 +132,13 @@ fn environment(u: &mut Unstructured<'_>) -> arbitrary::Result<Environment> {
     if u.arbitrary::<bool>()? {
         pairs.push(("TOKEN".to_owned(), SECRET.to_owned()));
     }
+    if u.ratio(1, 4)? {
+        let name = *u.choose(&["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"])?;
+        pairs.push((
+            name.to_owned(),
+            format!("http://user:{SECRET}@{}", string(u)?),
+        ));
+    }
     Ok(Environment::from_pairs(pairs))
 }
 
@@ -133,10 +160,10 @@ fn resolve(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         tenant: "t",
         key: "client_secret",
     };
-    match credentials::resolve(&value, &env, mode(u)?, origin) {
-        Ok(resolved) => oracles::no_secret(&[SECRET], &format!("{resolved:?}")),
-        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
-    }
+    shows(
+        &[SECRET],
+        &credentials::resolve(&value, &env, mode(u)?, origin),
+    );
     Ok(())
 }
 
@@ -148,6 +175,9 @@ fn tenant_setup(u: &mut Unstructured<'_>) -> arbitrary::Result<Object> {
                 Json::Str((*u.choose(&["client_secret", "oidc", "other"])?).to_owned())
             } else if u.ratio(1, 8)? {
                 Json::Object(object(u, 1, SETUP_KEYS)?)
+            } else if *key == "proxy" && u.arbitrary::<bool>()? {
+                // A proxy URL with a password: the likeliest value to be echoed.
+                Json::Str(format!("http://user:{SECRET}@{}", string(u)?))
             } else if SECRET_KEYS.contains(key) {
                 Json::Str(setup_value(u)?)
             } else {
@@ -167,15 +197,14 @@ fn entra_source(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let setup = tenant_setup(u)?;
     let env = environment(u)?;
     let defaults = HttpSettings::default();
-    let tenant = match Tenant::from_setup("sentinel", "t", &setup, &env, mode(u)?, &defaults) {
-        Ok(tenant) => tenant,
-        Err(error) => {
-            oracles::no_secret(&[SECRET], &format!("{error} {error:?}"));
-            return Ok(());
-        }
+    let made = Tenant::from_setup("sentinel", "t", &setup, &env, mode(u)?, &defaults);
+    shows(&[SECRET], &made);
+    let Ok(tenant) = made else {
+        return Ok(());
     };
-    oracles::no_secret(&[SECRET], &format!("{tenant:?}"));
-    let Ok(http) = HttpClient::new(&tenant.label, &tenant.http, &env, None) else {
+    let client = HttpClient::new(&tenant.label, &tenant.http, &env, None);
+    shows(&[SECRET], &client);
+    let Ok(http) = client else {
         return Ok(());
     };
     let cancel = CancellationToken::new();
@@ -184,10 +213,7 @@ fn entra_source(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         http: &http,
         cancel: &cancel,
     };
-    match entra::source(cx, NAMES) {
-        Ok(source) => oracles::no_secret(&[SECRET], &format!("{source:?}")),
-        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
-    }
+    shows(&[SECRET], &entra::source(cx, NAMES));
     Ok(())
 }
 
@@ -249,23 +275,28 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         0 => None,
         1 => Some(Credential::Value(Secret::new(path))),
         2 => Some(Credential::Value(Secret::new(key_text))),
-        3 => Some(Credential::Value(Secret::new(string(u)?))),
+        3 => Some(Credential::Value(Secret::new(format!(
+            "{PLANTED_VALUE}{}",
+            string(u)?
+        )))),
         _ => Some(Credential::Placeholder {
             variable: string(u)?,
         }),
     };
-    match auth::load(value.as_ref(), &env) {
+    // The key's private parts, and a value that is no key, are never in the
+    // loaded credentials' `Debug` or in the reason (`LoadError` has no `Display`).
+    let mut planted: Vec<&str> = ["private_key", "client_secret", "refresh_token"]
+        .iter()
+        .filter_map(|name| key.get(name).and_then(Json::as_str))
+        .collect();
+    planted.push(PLANTED_VALUE);
+    let loaded = auth::load(value.as_ref(), &env);
+    match &loaded {
         Ok(credentials) => {
             let _ = credentials.quota_project();
+            debug_of(&planted, credentials);
         }
-        Err(error) => {
-            // The key's private parts are never in the reason.
-            let planted: Vec<&str> = ["private_key", "client_secret", "refresh_token"]
-                .iter()
-                .filter_map(|name| key.get(name).and_then(Json::as_str))
-                .collect();
-            oracles::no_secret(&planted, &format!("{error:?}"));
-        }
+        Err(error) => debug_of(&planted, error),
     }
     Ok(())
 }
@@ -273,19 +304,24 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// A CA bundle of any bytes, and a proxy URL of any text.
 fn bundle_and_proxy(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     if u.arbitrary::<bool>()? {
-        let bytes = rest(u);
+        let plant = u.arbitrary::<bool>()?;
+        let mut bytes = rest(u).to_vec();
+        if plant {
+            // A line of the secret in the file: a refusal must not quote it.
+            bytes.extend_from_slice(format!("\n{SECRET}\n").as_bytes());
+        }
         let Ok(dir) = tempfile::tempdir() else {
             return Ok(());
         };
         let path = dir.path().join("bundle.pem");
         if std::fs::write(&path, bytes).is_ok() {
-            match tls::read_bundle(&path) {
-                Ok(certificates) => {
-                    assert!(!certificates.is_empty(), "an empty bundle was accepted");
-                }
-                Err(error) => {
-                    let _ = format!("{error} {error:?}");
-                }
+            let read = tls::read_bundle(&path);
+            if let Ok(certificates) = &read {
+                assert!(!certificates.is_empty(), "an empty bundle was accepted");
+            }
+            // Certificates are public; the error is what could quote the file.
+            if let Err(error) = &read {
+                oracles::no_secret(&[SECRET], &format!("{error} {error:?}"));
             }
         }
         return Ok(());
@@ -301,7 +337,9 @@ fn bundle_and_proxy(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     match proxy::parse(&text) {
         Ok(_) => {
-            // What is shown is the origin: no user, no password.
+            // The `Url` itself holds the password (its `Debug` prints it, as a
+            // URL does); what a command shows is `redact`'s origin: no user, no
+            // password.
             if let Some(shown) = proxy::redact(&text) {
                 oracles::no_secret(&[SECRET], &shown);
             }

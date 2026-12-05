@@ -177,10 +177,10 @@ fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     let mut once = Ledger::load(&path);
     let records: Vec<Object> = once.records().into_iter().cloned().collect();
-    if once.save().is_err() {
-        return Ok(());
-    }
-    let written = std::fs::read(&path).unwrap_or_default();
+    // A ledger that was just loaded from a writable folder saves.
+    once.save()
+        .unwrap_or_else(|error| panic!("a loaded ledger does not save: {error}"));
+    let written = read_back(&path);
     let mut twice = Ledger::load(&path);
     let again: Vec<Object> = twice.records().into_iter().cloned().collect();
     assert_eq!(
@@ -197,14 +197,20 @@ fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             "a record is not found by its own key"
         );
     }
-    if twice.save().is_ok() {
-        assert_eq!(
-            std::fs::read(&path).unwrap_or_default(),
-            written,
-            "saving a loaded ledger wrote other bytes"
-        );
-    }
+    twice
+        .save()
+        .unwrap_or_else(|error| panic!("a reloaded ledger does not save: {error}"));
+    assert_eq!(
+        read_back(&path),
+        written,
+        "saving a loaded ledger wrote other bytes"
+    );
     Ok(())
+}
+
+/// The bytes of the file the ledger just wrote; it is there.
+fn read_back(path: &std::path::Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|error| panic!("the saved ledger cannot be read: {error}"))
 }
 
 /// Records put, saved and loaded: the last record of a key is what comes back.
@@ -240,9 +246,9 @@ fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             last.push((identity, record));
         }
     }
-    if ledger.save().is_err() {
-        return Ok(());
-    }
+    ledger
+        .save()
+        .unwrap_or_else(|error| panic!("a ledger of put records does not save: {error}"));
     let loaded = Ledger::load(&path);
     for (identity, record) in &last {
         assert_eq!(
