@@ -2934,6 +2934,7 @@ dependencies = [
  "opentide-cql",
  "opentide-esql",
  "opentide-schema",
+ "opentide-spl",
  "opentide-workspace",
  "percent-encoding",
  "regex",
