@@ -21,7 +21,7 @@
 
 use super::scan::{
     HiddenRule, Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment,
-    skip_hidden, skip_ws, split_segments, walk_pipelines,
+    skip_hidden, skip_ws_and_comments, split_segments, walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -357,9 +357,9 @@ fn tstats_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
             continue;
         }
         if keyword_at(source, i, end, "datamodel") {
-            let mut j = skip_ws(bytes, i + "datamodel".len(), end);
+            let mut j = skip_ws_and_comments(source, i + "datamodel".len(), end);
             if j < end && bytes[j] == b'=' {
-                j = skip_ws(bytes, j + 1, end);
+                j = skip_ws_and_comments(source, j + 1, end);
                 if let Some(r) = value_at(source, j, end) {
                     i = r.end;
                     out.push(r);
@@ -381,7 +381,7 @@ fn from_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let Some(&(_, after_from)) = words.first() else {
         return Vec::new();
     };
-    let i = skip_ws(bytes, after_from, end);
+    let i = skip_ws_and_comments(source, after_from, end);
     if !keyword_at(source, i, end, "datamodel") {
         return Vec::new();
     }
@@ -391,7 +391,7 @@ fn from_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     } else if j < end && !bytes[j].is_ascii_whitespace() {
         return Vec::new();
     }
-    let j = skip_ws(bytes, j, end);
+    let j = skip_ws_and_comments(source, j, end);
     value_at(source, j, end).into_iter().collect()
 }
 
@@ -640,7 +640,7 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             b' '
         };
         let next = if i < end { bytes[i] } else { b' ' };
-        let after = skip_ws(bytes, i, end);
+        let after = skip_ws_and_comments(source, i, end);
         let assignment = assigns
             && after < end
             && bytes[after] == b'='

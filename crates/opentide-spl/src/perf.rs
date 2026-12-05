@@ -206,6 +206,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
     let mut i = start;
     let mut brackets = 0i32;
     let mut out = Vec::new();
+    let mut no_close = [None; 2];
     while i < end {
         if bytes[i].is_ascii_whitespace() {
             i += 1;
@@ -255,7 +256,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             }
             continue;
         }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
+        if (bytes[i] == b'"' || bytes[i] == b'\'') && quote_closes(bytes, i, end, &mut no_close) {
             let next = end_quoted(bytes, i, end);
             out.push(Term {
                 start: i,
@@ -270,6 +271,11 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             continue;
         }
         let term_start = i;
+        // A quote that never closes is no string (the lexer reads it as a character of a
+        // word): it does not run to the end of the text, over the comments after it (#2803).
+        if matches!(bytes[i], b'"' | b'\'') {
+            i += 1;
+        }
         while i < end {
             let c = bytes[i];
             if c.is_ascii_whitespace()
@@ -283,7 +289,11 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             i += 1;
         }
         // `field="value"` is one term.
-        if i < end && bytes[i - 1] == b'=' && (bytes[i] == b'"' || bytes[i] == b'\'') {
+        if i < end
+            && bytes[i - 1] == b'='
+            && (bytes[i] == b'"' || bytes[i] == b'\'')
+            && quote_closes(bytes, i, end, &mut no_close)
+        {
             i = end_quoted(bytes, i, end);
         }
         out.push(Term {
@@ -293,6 +303,31 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
         });
     }
     out
+}
+
+/// Whether the quote at `start` has its closing quote before `end` (`\` escapes the byte after
+/// it, as in [`end_quoted`], which gives `end` for a string that never closes).
+///
+/// `no_close` remembers, per quote kind, the first start found with no closing quote: every later
+/// quote of that kind has none either (each one is escaped in that scan, or past its end), so a
+/// text of many unclosed quotes is read once, not once per quote (linear, as the lexer's scan).
+fn quote_closes(bytes: &[u8], start: usize, end: usize, no_close: &mut [Option<usize>; 2]) -> bool {
+    let end = end.min(bytes.len());
+    let quote = bytes[start];
+    let kind = usize::from(quote == b'\'');
+    if no_close[kind].is_some_and(|first| first < start) {
+        return false;
+    }
+    let mut i = start + 1;
+    while i < end {
+        match bytes[i] {
+            b'\\' => i += 2,
+            c if c == quote => return true,
+            _ => i += 1,
+        }
+    }
+    no_close[kind].get_or_insert(start);
+    false
 }
 
 /// Fields Splunk indexes for every event, so a value narrows the read.
