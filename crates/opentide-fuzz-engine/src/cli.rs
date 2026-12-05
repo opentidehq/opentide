@@ -11,8 +11,8 @@ use std::time::Duration;
 ///
 /// Exit status: 0 the time ran out, 2 a usage error or the engine failed. A crash or a
 /// timeout of the target ends the process after LibAFL's in-process handler has saved the
-/// input to `<out>/crashes`; a panic ends it with SIGABRT (134), as the `fuzz` profile
-/// aborts on panic.
+/// input to `<out>/crashes`: a timeout ends it with 55, a panic with SIGABRT (134 in a shell),
+/// as the `fuzz` profile aborts on panic.
 #[derive(Parser, Debug)]
 #[command(name = "opentide-fuzz-engine")]
 pub struct Args {
