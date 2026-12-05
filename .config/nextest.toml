@@ -81,8 +81,19 @@ path = "junit.xml"
 [scripts.wrapper.mutants-cap]
 command = { command-line = "scripts/ci/mutants-test-wrapper.sh", relative-to = "workspace-root" }
 
+# The one test that needs more: opentide-lucene's million-field long run holds
+# about 2.1 GB resident (2.8 GB of address space; it aborted under 2 GiB, which
+# fails the baseline and so the whole shard).
+[scripts.wrapper.mutants-cap-large]
+command = { command-line = "scripts/ci/mutants-test-wrapper.sh --as-mb=4096", relative-to = "workspace-root" }
+
 [profile.mutants]
 inherits = "default"
+
+[[profile.mutants.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "binary_id(opentide-lucene::long_runs) and test(a_million_fields_groups_and_ranges)"
+run-wrapper = "mutants-cap-large"
 
 [[profile.mutants.scripts]]
 platform = 'cfg(target_os = "linux")'
