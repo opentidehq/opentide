@@ -524,7 +524,10 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz"}),
         ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
         ("xtask/src/fuzz/wrapper.rs", {"fuzz"}),
-        ("rust-toolchain.toml", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
+        (
+            "rust-toolchain.toml",
+            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
+        ),
         ("xtask/src/bench/mod.rs", set()),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
