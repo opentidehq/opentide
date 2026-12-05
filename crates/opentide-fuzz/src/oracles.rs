@@ -213,7 +213,14 @@ pub fn fingerprint(bytes: &[u8]) -> u64 {
 /// Whether `key` is one of the inputs in [`SAMPLE`] that [`deterministic`] runs.
 #[must_use]
 pub fn sampled(key: &[u8]) -> bool {
-    fingerprint(key).is_multiple_of(u64::from(SAMPLE))
+    // FNV-1a's low four bits depend only on each byte's low four, so the hash is
+    // mixed (splitmix64's finalizer) before it is cut: a case flip, which changes
+    // only a letter's high nibble, can change the choice.
+    let mut z = fingerprint(key);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    z.is_multiple_of(u64::from(SAMPLE))
 }
 
 /// The same input gives the same answer: `f` runs twice and the answers are
@@ -272,45 +279,49 @@ pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
     );
 }
 
-/// What a language target's counters may take, from the guards of the crates'
-/// `tests/linear_ranges.rs` and `tests/parse_once.rs`: the analysis plus twelve
-/// editor requests of the language target parse the text once each, and place no
-/// finding by a scan of the text from its start (`scans_from_the_start`).
-/// A bound is a bound of work, not a measure of it: it is the guards' own number
-/// with room for the requests the target adds.
+/// What a language target's counters may take. **Measured, not taken from the
+/// guards**: the crates' `tests/*.rs` guards assert shapes (a parse once, no scan,
+/// a ratio of steps for four times the input), not a number for each byte, so each
+/// budget is about twice what a sweep and the replay corpus showed, and a
+/// regression to a quadratic cost fails it at a few kilobytes.
+///
+/// - KQL, ES|QL: the replay corpus took at most 2 and 1 parses
+///   (`tests/parse_once.rs`, `tests/entry_points.rs` hold one parse a text).
+/// - EQL: a sweep of 0.1 to 6.4 thousand repeats of `and` chains, `|` stages, an
+///   `in` list, comments and lines took 0.54 to 3.45 steps a byte. Nesting
+///   parentheses past the parser's depth limit takes a flat 1.07 million steps
+///   whatever follows, so `fixed` is 2 million, which a text under the limit
+///   never nears.
+/// - SPL (debug builds): closed subsearches took no nested scan
+///   (`tests/subsearch_depth.rs`); unclosed `[search ` took 2 a level, 0.25 a byte.
+/// - Scans from the start: none (`tests/linear_ranges.rs`).
 pub mod budgets {
     use super::Budget;
 
-    /// `opentide_kql::inspect::parse_count`: a parse for the analysis, and one
-    /// for each of the twelve requests (`tests/parse_once.rs`): constant in `n`.
+    /// `opentide_kql::inspect::parse_count`.
     pub const KQL_PARSES: Budget = Budget {
         per_byte: 0,
-        fixed: 13,
+        fixed: 4,
     };
-    /// `opentide_esql::parse_count`: one a call of an entry point
-    /// (`tests/entry_points.rs`), the same thirteen.
+    /// `opentide_esql::parse_count`.
     pub const ESQL_PARSES: Budget = Budget {
         per_byte: 0,
-        fixed: 13,
+        fixed: 2,
     };
-    /// `opentide_eql::steps`: the steps of the analysis's inner loops. The guard
-    /// of `tests/analysis_runs.rs` holds them to a constant for each byte.
+    /// `opentide_eql::steps`.
     pub const EQL_STEPS: Budget = Budget {
-        per_byte: 64,
-        fixed: 4096,
+        per_byte: 8,
+        fixed: 2_000_000,
     };
-    /// `opentide_core::scans_from_the_start`: findings placed by a scan of the text
-    /// from its start. The analysis installs a line table, so none (the guards
-    /// of `tests/linear_ranges.rs` assert it for each language).
+    /// `opentide_core::scans_from_the_start`.
     pub const SCANS: Budget = Budget {
         per_byte: 0,
         fixed: 0,
     };
-    /// `opentide_spl::nested_scans` (debug builds): each level of a subsearch is
-    /// scanned a bounded number of times (`tests/subsearch_depth.rs`).
+    /// `opentide_spl::nested_scans` (debug builds).
     pub const SPL_NESTED: Budget = Budget {
-        per_byte: 16,
-        fixed: 256,
+        per_byte: 1,
+        fixed: 4096,
     };
 }
 
@@ -418,10 +429,13 @@ pub fn edits_in_spans(before: &str, edits: &[Edit<'_>], after: &str) {
 /// When the loaded value differs from `x`, or does not load.
 pub fn round_trip<X: PartialEq + Debug, T: Debug, E: Debug>(
     load: impl Fn(&T) -> Result<X, E>,
-    render: impl Fn(&X) -> T,
+    render: impl Fn(&X) -> Result<T, E>,
     x: &X,
 ) {
-    let rendered = render(x);
+    let rendered = match render(x) {
+        Ok(rendered) => rendered,
+        Err(error) => panic!("round_trip: it does not render: {error:?}\n    was: {x:?}"),
+    };
     match load(&rendered) {
         Ok(back) => assert!(
             &back == x,
@@ -441,18 +455,28 @@ pub fn round_trip<X: PartialEq + Debug, T: Debug, E: Debug>(
 /// On the first planted secret found, naming it by its position and length (the
 /// failure message is a log: the secret itself is not repeated).
 pub fn no_secret(planted: &[&str], output: &str) {
-    for (index, secret) in planted.iter().enumerate() {
-        if secret.len() < 4 {
-            continue;
-        }
-        if let Some(at) = output.find(secret) {
-            panic!(
-                "no_secret: planted secret {index} ({} bytes) is in the output at byte {at}, near `{}`",
-                secret.len(),
-                around(output, at).replace(secret, "…")
-            );
-        }
+    let found = planted
+        .iter()
+        .enumerate()
+        .find(|(_, secret)| secret.len() >= 4 && output.contains(**secret));
+    let Some((index, secret)) = found else {
+        return;
+    };
+    // The message is a log: blank every planted secret out of the output
+    // first, then window and escape, so no part of one is printed whole,
+    // cut or escaped.
+    let at = output.find(secret).unwrap_or_default();
+    let mut blanked = output.to_string();
+    for planted in planted.iter().filter(|s| s.len() >= 4) {
+        blanked = blanked.replace(planted, "\u{2026}");
     }
+    let near = blanked
+        .find('\u{2026}')
+        .map_or_else(String::new, |where_| around(&blanked, where_));
+    panic!(
+        "no_secret: planted secret {index} ({} bytes) is in the output at byte {at}, near `{near}`",
+        secret.len(),
+    );
 }
 
 /// Two answers carry the same diagnostic codes, as many times each, in any
@@ -634,8 +658,9 @@ mod tests {
 
     #[test]
     fn deterministic_runs_on_one_input_in_sixteen() {
+        // Printable text, as an input is: the bytes have high nibbles too.
         let ran = (0u32..4096)
-            .filter(|n| deterministic(&n.to_le_bytes(), || 1))
+            .filter(|n| deterministic(format!("Event | where Id == {n}").as_bytes(), || 1))
             .count();
         // FNV's spread is even enough: 256 expected.
         assert!((128..=384).contains(&ran), "{ran} of 4096");
@@ -643,6 +668,17 @@ mod tests {
         let key = key_where(true);
         assert!(deterministic(&key, || 1));
         assert!(deterministic(&key, || 1));
+    }
+
+    #[test]
+    fn the_choice_of_inputs_depends_on_the_high_bits_of_every_byte() {
+        // A case flip changes only the high nibble of a letter: it must be able
+        // to change whether an input is run twice.
+        let changed = (0u32..512)
+            .map(|n| format!("event where id == {n}"))
+            .filter(|text| sampled(text.as_bytes()) != sampled(text.to_uppercase().as_bytes()))
+            .count();
+        assert!(changed > 0, "a case flip never changed the choice");
     }
 
     #[test]
@@ -755,7 +791,11 @@ mod tests {
 
     #[test]
     fn round_trip_accepts_a_value_that_comes_back() {
-        round_trip(|s: &String| s.parse::<u32>(), |n: &u32| n.to_string(), &42);
+        round_trip(
+            |s: &String| s.parse::<u32>(),
+            |n: &u32| Ok::<_, std::num::ParseIntError>(n.to_string()),
+            &42,
+        );
     }
 
     #[test]
@@ -763,7 +803,7 @@ mod tests {
     fn round_trip_fires_on_a_value_that_comes_back_changed() {
         round_trip(
             |s: &String| s.parse::<u32>().map(|n| n + 1),
-            |n: &u32| n.to_string(),
+            |n: &u32| Ok::<_, std::num::ParseIntError>(n.to_string()),
             &42,
         );
     }
@@ -773,7 +813,7 @@ mod tests {
     fn round_trip_fires_on_a_render_that_does_not_load() {
         round_trip(
             |s: &String| s.parse::<u32>(),
-            |_: &u32| "forty-two".to_string(),
+            |_: &u32| Ok::<_, std::num::ParseIntError>("forty-two".to_string()),
             &42,
         );
     }
@@ -790,16 +830,69 @@ mod tests {
     fn no_secret_fires_on_a_secret_in_the_output_and_does_not_repeat_it() {
         let result = std::panic::catch_unwind(|| {
             no_secret(
-                &["unrelated", "sk-live-1234"],
-                "Authorization: sk-live-1234",
+                &["unrelated", "planted-1234"],
+                "Authorization: planted-1234",
             );
         });
         let message = result
             .err()
             .and_then(|e| e.downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        assert!(!message.contains("sk-live-1234"), "{message}");
+        assert!(!message.contains("planted-1234"), "{message}");
         panic!("{message}");
+    }
+
+    /// The message of the panic `f` ends in.
+    fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        std::panic::catch_unwind(f)
+            .err()
+            .and_then(|e| e.downcast_ref::<String>().cloned())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn no_secret_does_not_print_a_long_secret_cut_or_whole() {
+        let secret = format!(
+            "planted-token-{}",
+            "0123456789abcdefghijklmnopqrstuvwxyz".repeat(2)
+        );
+        let secret = secret.as_str();
+        let output = format!("Authorization: {secret} and more");
+        let message = panic_message(|| no_secret(&["unrelated", secret], &output));
+        assert!(message.contains("no_secret: planted secret 1"), "{message}");
+        // Not whole, and not the 40 bytes a window would have cut from it.
+        assert!(
+            !message.contains(secret.get(..12).unwrap_or(secret)),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn no_secret_does_not_print_a_secret_that_needs_escaping() {
+        for secret in ["pa'ss\"word-1234", "line1\nline2-secret"] {
+            let output = format!("out: {secret} end");
+            let message = panic_message(|| no_secret(&[secret], &output));
+            assert!(message.contains("no_secret: planted secret 0"), "{message}");
+            let escaped = secret.escape_debug().to_string();
+            assert!(
+                !message.contains(secret) && !message.contains(&escaped),
+                "{message}"
+            );
+            assert!(
+                !message.contains("word-1234") && !message.contains("secret end"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "round_trip: it does not render")]
+    fn round_trip_fires_on_a_value_that_does_not_render() {
+        round_trip(
+            |s: &String| s.parse::<u32>().map_err(|e| e.to_string()),
+            |_: &u32| Err::<String, _>("no yaml".to_string()),
+            &42,
+        );
     }
 
     #[test]
