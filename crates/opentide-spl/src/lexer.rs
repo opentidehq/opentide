@@ -2513,10 +2513,10 @@ impl TickMemo {
     }
 }
 
-/// What a scan that sets the memo's `triple` may read: the text, once.
+/// What a scan that sets the memo's `triple` may read: the text, once (three bytes a position).
 pub open spec fn trip_cost(old_triple: usize, new_triple: usize, n: int) -> int {
     if old_triple == usize::MAX && new_triple != usize::MAX {
-        n
+        3 * n
     } else {
         0int
     }
@@ -2542,7 +2542,8 @@ spec fn tick_memo_ok(b: Seq<u8>, m: TickMemo) -> bool {
 /// no run of three, and a closing run; a macro is a name, optional arguments
 /// in parentheses that may hold anything but a backtick, and a backtick.
 ///
-/// The bytes it reads (`reads`) are at most the comment or macro and eleven
+/// The bytes it reads (`reads`) are at most three for each byte of the comment or
+/// macro (the search for a closing run reads three at each position) and eleven
 /// more, and two memos keep the others amortised: a comment scan that finds no
 /// closing run reads to the end of the text, once (`triple`: later starts know
 /// there is none), and a macro scan that fails reads no further than the next
@@ -2576,7 +2577,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>
         final(memo).gap_hi <= s.spec_bytes().len(),
         old(memo).triple != usize::MAX ==> final(memo).triple == old(memo).triple,
         final(reads)@ <= old(reads)@ + 11 + (match r {
-            Some(t) => t.1 - pos,
+            Some(t) => 3 * (t.1 - pos),
             None => 0int,
         }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
 {
@@ -2616,7 +2617,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>
                 b@ == s.spec_bytes(),
                 pos + 3 <= j <= n,
                 forall|p: int| pos + 3 <= p < j ==> !#[trigger] triple_at(b@, p),
-                reads@ <= old(reads)@ + 1 + (run - pos) + (j - pos - 3),
+                reads@ <= old(reads)@ + 1 + (run - pos) + 3 * (j - pos - 3),
                 run - pos <= 6,
             decreases n - j,
         {
@@ -2643,7 +2644,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>
                 return Some((true, end));
             }
             j += 1;
-            *reads = Ghost(reads@ + 1);
+            *reads = Ghost(reads@ + 3);
         }
         proof {
             assert forall|p: int| p >= pos + 3 implies !#[trigger] triple_at(b@, p) by {
@@ -3696,7 +3697,7 @@ spec fn runs_same(a: Scans, b: Scans) -> bool {
 /// when a comment scan found no closing run, and the macro gap's end.
 spec fn tick_slack(m: Scans, n: int) -> int {
     m.tick.gap_hi + if m.tick.triple != usize::MAX {
-        n
+        3 * n
     } else {
         0int
     }
@@ -3791,7 +3792,7 @@ fn tick_token(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) 
         old(memo).gap_hi <= final(memo).gap_hi,
         final(memo).gap_hi <= s.spec_bytes().len(),
         old(memo).triple != usize::MAX ==> final(memo).triple == old(memo).triple,
-        final(reads)@ <= old(reads)@ + 11 + r.1 + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
+        final(reads)@ <= old(reads)@ + 11 + 3 * r.1 + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
 {
     match scan_tick_at(s, pos, memo, reads) {
         Some((true, end)) => (K::COMMENT, end - pos),
@@ -3818,7 +3819,7 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 2,
-        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + 3 * r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
             - tick_slack(*old(scans), s.spec_bytes().len() as int)),
 {
     proof {
@@ -3868,7 +3869,7 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 1,
-        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + 3 * r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
             - tick_slack(*old(scans), s.spec_bytes().len() as int)),
 {
     let b = s.as_bytes();
@@ -3956,7 +3957,7 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + r.1
             + 3,
-        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + 3 * r.1 + (tick_slack(
             *final(scans),
             s.spec_bytes().len() as int,
         ) - tick_slack(*old(scans), s.spec_bytes().len() as int)),
@@ -4003,14 +4004,15 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
 /// The bytes the run scans have read are at most twelve for each byte of the
 /// source: eight for each byte lexed (what a token reads beyond its memos'
 /// growth), and the memos' ends, four of at most `n` each. The tick scans'
-/// are at most eighteen: sixteen for each byte lexed, the text once for a
-/// comment that never closes, and the macro gap's end.
+/// are at most eighteen: fourteen for each byte lexed (a token reads at most three bytes a byte it
+/// returns, and eleven more), three for the text once for a comment that never closes (it reads
+/// three bytes at each position it looks at), and one for the macro gap's end.
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
     requires
         n == b.len(),
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
-        m.ticks@ <= 16 * n + tick_slack(m, n),
+        m.ticks@ <= 14 * n + tick_slack(m, n),
     ensures
         m.runs@ + m.ticks@ <= 30 * n,
 {
@@ -4045,7 +4047,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             is_char_boundary(source.spec_bytes(), pos as int),
             scans_ok(scans, source.spec_bytes(), pos as int),
             scans.runs@ <= 8 * pos + hisum(scans),
-            scans.ticks@ <= 16 * pos + tick_slack(scans, n as int),
+            scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
             out@.len() == spans.len(),
             forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
             tiles(spans, source.spec_bytes(), pos as int),
@@ -4814,5 +4816,55 @@ mod tests {
         let source = "| rename é😀'x' as y | fields + \u{70f}+é";
         let text: String = kinds(source).iter().map(|(_, text)| *text).collect();
         assert_eq!(text, source.replace(' ', ""));
+    }
+
+    /// The lexemes of every short text with backticks in it, behind each mode that reads them
+    /// differently (a search, an expression, a directive's raw text, a nested search, a list,
+    /// an open string), are the lexemes the lexer gave when logos read backticks through its
+    /// own callback, before `tick_token` took them over (#2735): a hash of every lexeme's kind
+    /// and range, FNV-1a over 449 000 texts. It was computed with the lexer of the commit
+    /// before that change (`fe7f290fc`, #2734); a change that reads backticks in another
+    /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
+    /// what the lexer returns is the only reason to compute it again.
+    #[test]
+    fn backticks_lex_as_they_did_when_logos_read_them() {
+        const EXPECTED: u64 = 0x67be_c909_99ff_4197;
+        const PREFIXES: [&str; 12] = [
+            "",
+            "| eval x=",
+            "| where ",
+            "| foreach f [eval y=",
+            "| fields ",
+            "x TERM(",
+            "| stats count(",
+            "| rex field=a ",
+            "| tstats count where ",
+            "| eval x=\"",
+            "`m( ",
+            "``` ",
+        ];
+        let alphabet = ['`', '(', ')', 'a', ' ', '"', '|', 'é'];
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for len in 1..=5_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for prefix in PREFIXES {
+                    for lexeme in lex(&format!("{prefix}{source}")) {
+                        feed(u64::from(lexeme.kind.0));
+                        feed(u64::from(u32::from(lexeme.range.start())));
+                        feed(u64::from(u32::from(lexeme.range.end())));
+                    }
+                    feed(u64::MAX);
+                }
+            }
+        }
+        assert_eq!(hash, EXPECTED, "{hash:#x}");
     }
 }
