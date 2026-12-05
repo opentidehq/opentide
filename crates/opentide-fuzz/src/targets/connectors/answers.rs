@@ -32,7 +32,7 @@ use opentide_schema::platforms::PlatformId;
 use tokio_util::sync::CancellationToken;
 
 use super::fake::{self, Link, Mode, Paged, Wire};
-use crate::oracles::no_secret;
+use crate::known;
 
 /// One run at a time: the installed wire is the process's.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -480,6 +480,35 @@ fn ids_of(items: &[String]) -> Vec<usize> {
         .collect()
 }
 
+/// No planted credential is in *error*. Datadog's two keys are the one known
+/// leak (#2793, class `no_secret`): they fail through [`known::fail`], so a
+/// tolerant run goes on past them. Any other leak, and any other platform's,
+/// fails strictly as `no_secret_other`, so a second leak is not hidden.
+fn leaked(platform: PlatformId, planted: &[&str], error: &str) {
+    for (index, secret) in planted.iter().enumerate() {
+        if secret.len() < 4 {
+            continue;
+        }
+        let Some(at) = error.find(secret) else {
+            continue;
+        };
+        if platform == PlatformId::Datadog {
+            known::fail(
+                "no_secret",
+                &format!(
+                    "no_secret: {platform}: planted secret {index} ({} bytes) is in an error at byte {at}",
+                    secret.len()
+                ),
+            );
+        } else {
+            panic!(
+                "no_secret_other: {platform}: planted secret {index} ({} bytes) is in an error at byte {at}",
+                secret.len()
+            );
+        }
+    }
+}
+
 /// The `answers` target.
 ///
 /// # Errors
@@ -544,7 +573,7 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let seen = wire.seen();
 
     let planted: Vec<&str> = setup.secrets.iter().map(String::as_str).collect();
-    no_secret(&planted, &outcome.error);
+    leaked(platform, &planted, &outcome.error);
     if let Some(paged) = paged {
         let hosts_ok = !seen.hosts.iter().any(|host| host == "elsewhere.invalid");
         assert!(
