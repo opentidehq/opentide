@@ -108,7 +108,7 @@ The `catalogs` target installs catalogs for the whole process (`install_catalog`
 and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
 `Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
 every target and exclusively around a target in `global::WRITERS`: `catalogs` runs alone, and
-`tests/global.rs` holds another target to never seeing its catalog. A driver calls `Target::call`, not
+`tests/global.rs` holds another target to never seeing its catalog (only under `cargo test`, whose tests share a process: nextest runs each test in its own, so it never exercises the lock). A driver calls `Target::call`, not
 `target.run`.
 
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,

@@ -24,8 +24,12 @@ pub enum Held {
     Exclusive(RwLockWriteGuard<'static, ()>),
 }
 
-/// The lock a target named `name` takes; a poisoned lock is taken as it is (a
-/// panic is a target's verdict, not damage to the lock).
+/// The lock a target named `name` takes. A target must not call
+/// [`Target::call`](crate::Target::call) itself: a write lock taken twice on
+/// one thread deadlocks.
+///
+/// A poisoned lock is taken as it is (a panic is a target's verdict, not
+/// damage to the lock).
 pub fn hold(name: &str) -> Held {
     if WRITERS.contains(&name) {
         Held::Exclusive(
