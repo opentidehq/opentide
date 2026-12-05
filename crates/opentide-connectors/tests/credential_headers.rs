@@ -56,8 +56,16 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 /// The text of a source without its test module (the tests are last).
 fn production(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap();
-    text.split_once("#[cfg(test)]")
-        .map_or(text.clone(), |(production, _)| production.to_owned())
+    // The test module, not a `#[cfg(test)] mod previous;` declared earlier.
+    let production = text
+        .split_once("#[cfg(test)]\nmod tests")
+        .map_or(text.as_str(), |(production, _)| production);
+    // Comments name headers without sending them.
+    production
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The header name of the call whose argument list begins at *args*: the

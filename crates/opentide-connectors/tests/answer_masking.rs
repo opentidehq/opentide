@@ -489,3 +489,94 @@ async fn datadog_failures_that_echo_the_request_hold_neither_key() {
         }
     }
 }
+
+/// A sensitive header that is not `Authorization` is a credential whole, and
+/// so is each part of it: a cookie's pairs, a key with a space in it.
+#[test]
+fn a_sensitive_header_with_a_space_is_masked_whole_and_by_its_parts() {
+    let cookie = built(Method::GET, |b| {
+        b.secret_header("Cookie", "session=SESSIONSECRET123; other=OTHERSECRET456")
+    });
+    assert_masked(
+        "cookie",
+        &cookie,
+        &["SESSIONSECRET123", "OTHERSECRET456"],
+        "cookie: ",
+    );
+    let key = built(Method::GET, |b| {
+        b.secret_header("X-Vendor-Key", "first-part-secret second-part-secret")
+    });
+    assert_masked(
+        "spaced key",
+        &key,
+        &["first-part-secret", "second-part-secret"],
+        "x-vendor-key: ",
+    );
+}
+
+/// The forms an echo writes a credential in, whatever carried it: lower-case
+/// hex, `encodeURIComponent`'s, PHP's `\/`, an HTML page's entities, JSON's
+/// escapes; and the credentials of nested JSON, a URL's user and password
+/// and the query names the form fields share.
+#[test]
+fn a_credential_is_masked_in_every_form_it_may_be_echoed_in() {
+    let secret = "Ab~cdefgh/ijk<l&m";
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded")
+            .body(
+                url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("refresh_token", secret)
+                    .finish(),
+            )
+    });
+    let credentials = Credentials::of(&request);
+    for echoed in [
+        "Ab%7Ecdefgh%2Fijk%3Cl%26m",
+        "Ab%7ecdefgh%2fijk%3cl%26m",
+        "Ab~cdefgh%2Fijk%3Cl%26m",
+        "Ab~cdefgh\\/ijk<l&m",
+        "Ab~cdefgh/ijk\\u003cl\\u0026m",
+        "Ab~cdefgh&#x2F;ijk&lt;l&amp;m",
+        secret,
+    ] {
+        let masked = credentials.mask_text(&format!("echo {echoed} end"));
+        assert_eq!(masked, "echo *** end", "{echoed}");
+    }
+    // Nested JSON.
+    let nested = built(Method::POST, |b| {
+        b.header("Content-Type", "application/json").body(
+            br#"{"auth":{"client_secret":"nested-secret-123"},"list":[{"token":"listed-token-456"}]}"#
+                .to_vec(),
+        )
+    });
+    assert_masked(
+        "nested json",
+        &nested,
+        &["nested-secret-123", "listed-token-456"],
+        "auth",
+    );
+    // A URL's user and password, and a query name only the list has.
+    let url_request = opentide_connectors::transport::Request::new(
+        Method::GET,
+        "https://admin:Sup3rSecretPw@x.test/api?sig=signature-0123&secret=query-secret-1"
+            .parse()
+            .unwrap(),
+    );
+    let masked = Credentials::of(&url_request).mask_text(
+        "GET https://admin:Sup3rSecretPw@x.test/api?sig=signature-0123&secret=query-secret-1",
+    );
+    for leaked in ["admin:Sup3rSecretPw", "signature-0123", "query-secret-1"] {
+        assert!(!masked.contains(leaked), "{masked}");
+    }
+    // A form field only the unified list names.
+    let form = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded")
+            .body("code=authorization-code-1&code_verifier=verifier-0123456&private_key=pk-0123456789")
+    });
+    assert_masked(
+        "form names",
+        &form,
+        &["authorization-code-1", "verifier-0123456", "pk-0123456789"],
+        "code=",
+    );
+}

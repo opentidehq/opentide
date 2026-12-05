@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 pub const INTEGRATION_MISP: &str = "misp";
 
 /// One destination, its key resolved (`MispBlock`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Block {
     /// The block's name.
     pub name: String,
@@ -33,6 +33,24 @@ pub struct Block {
     pub publish: bool,
     /// `verify_ssl`.
     pub verify_ssl: bool,
+}
+
+impl std::fmt::Debug for Block {
+    /// The key is never printed: only whether one is set.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Block")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("max_tlp", &self.max_tlp)
+            .field("api_key", &self.api_key.as_ref().map(|_| "***"))
+            .field("enabled", &self.enabled)
+            .field("object_types", &self.object_types)
+            .field("rule_statuses", &self.rule_statuses)
+            .field("organisation_uuid", &self.organisation_uuid)
+            .field("publish", &self.publish)
+            .field("verify_ssl", &self.verify_ssl)
+            .finish()
+    }
 }
 
 impl Block {

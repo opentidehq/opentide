@@ -62,19 +62,54 @@ impl std::fmt::Debug for Credentials {
 /// password like `token`) would be hidden wherever the answer says it.
 const MIN_CREDENTIAL: usize = 8;
 
-/// The fields of a form or JSON body that hold a credential (a token
-/// endpoint's).
-const FORM_CREDENTIALS: [&str; 6] = [
+/// The names of the form fields, JSON members and query parameters that
+/// hold a credential: one list for all three, compared without case.
+const CREDENTIAL_NAMES: [&str; 18] = [
     "client_secret",
     "client_assertion",
     "assertion",
     "refresh_token",
+    "access_token",
+    "id_token",
+    "token",
     "password",
+    "secret",
     "api_key",
+    "api-key",
+    "apikey",
+    "key",
+    "code",
+    "code_verifier",
+    "private_key",
+    "sig",
+    "signature",
 ];
 
-/// The query parameters that hold a credential, besides [`FORM_CREDENTIALS`].
-const QUERY_CREDENTIALS: [&str; 4] = ["access_token", "token", "key", "apikey"];
+/// Whether a field, member or parameter called *name* holds a credential.
+fn holds_credential(name: &str) -> bool {
+    CREDENTIAL_NAMES
+        .iter()
+        .any(|credential| name.eq_ignore_ascii_case(credential))
+}
+
+/// The credential strings a JSON value holds: the string of each member
+/// named as a credential's, at any depth.
+fn json_credentials(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(members) => {
+            for (name, member) in members {
+                match member.as_str() {
+                    Some(text) if holds_credential(name) => found.push(text.to_owned()),
+                    _ => json_credentials(member, found),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| json_credentials(item, found));
+        }
+        _ => {}
+    }
+}
 
 impl Credentials {
     /// The credentials *request* sends: the value of every header marked
@@ -95,19 +130,33 @@ impl Credentials {
                 continue;
             }
             let Ok(value) = value.to_str() else { continue };
-            // `Bearer <token>`: the token, the scheme staying readable; a
-            // value with no scheme (an API key) is the credential whole.
-            let Some((scheme, parameter)) = value.trim().split_once(' ') else {
-                found.push(value.trim().to_owned());
-                continue;
-            };
-            let parameter = parameter.trim();
-            found.push(parameter.to_owned());
-            if scheme.eq_ignore_ascii_case("basic") {
-                let decoded = base64::engine::general_purpose::STANDARD.decode(parameter);
-                if let Some(pair) = decoded.ok().and_then(|bytes| String::from_utf8(bytes).ok()) {
-                    // A password may hold a colon: split once.
-                    found.extend(pair.splitn(2, ':').map(str::to_owned));
+            let value = value.trim();
+            // Only `Authorization`'s first word is a scheme (`Bearer
+            // <token>`, the scheme staying readable); any other header's
+            // value is a credential whole, and so is each of its parts (a
+            // cookie's `a=b; c=d`).
+            if name == header::AUTHORIZATION || name == header::PROXY_AUTHORIZATION {
+                let Some((scheme, parameter)) = value.split_once(' ') else {
+                    found.push(value.to_owned());
+                    continue;
+                };
+                let parameter = parameter.trim();
+                found.push(parameter.to_owned());
+                if scheme.eq_ignore_ascii_case("basic") {
+                    let decoded = base64::engine::general_purpose::STANDARD.decode(parameter);
+                    if let Some(pair) = decoded.ok().and_then(|bytes| String::from_utf8(bytes).ok())
+                    {
+                        // A password may hold a colon: split once.
+                        found.extend(pair.splitn(2, ':').map(str::to_owned));
+                    }
+                }
+            } else {
+                found.push(value.to_owned());
+                for part in value.split(|c: char| c == ';' || c.is_whitespace()) {
+                    found.push(part.to_owned());
+                    if let Some((_, written)) = part.split_once('=') {
+                        found.push(written.to_owned());
+                    }
                 }
             }
         }
@@ -121,60 +170,46 @@ impl Credentials {
             (true, Some(body)) => {
                 found.extend(
                     url::form_urlencoded::parse(body)
-                        .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_ref()))
+                        .filter(|(name, _)| holds_credential(name))
                         .map(|(_, value)| value.into_owned()),
                 );
-                // An echo of the body holds the value as it was written:
-                // `%7E` for the `~` of an Entra secret, which the decoded
-                // value does not match.
-                found.extend(body.split(|byte| *byte == b'&').filter_map(|pair| {
-                    let pair = std::str::from_utf8(pair).ok()?;
-                    let (name, written) = pair.split_once('=')?;
-                    let name = url::form_urlencoded::parse(name.as_bytes()).next()?.0;
-                    FORM_CREDENTIALS
-                        .contains(&name.as_ref())
-                        .then(|| written.to_owned())
-                }));
+                // As the body wrote it, too (`%7E` for a `~`).
+                found.extend(written_values(&String::from_utf8_lossy(body), '&'));
             }
             // `{"client_id": ..., "client_secret": ...}`, as Exabeam signs in.
             (false, Some(body)) => {
-                if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) {
-                    for (_, value) in fields
-                        .iter()
-                        .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_str()))
-                    {
-                        let Some(value) = value.as_str() else {
-                            continue;
-                        };
-                        found.push(value.to_owned());
-                        // As the body writes it: `\"` for a quote, `\\` for
-                        // a backslash.
-                        if let Ok(written) = serde_json::to_string(value) {
-                            found.push(written.trim_matches('"').to_owned());
-                        }
-                    }
+                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
+                    json_credentials(&json, &mut found);
                 }
             }
             _ => {}
         }
         // A credential in the URL's query (none of the connectors sends one;
-        // a connector that does stays masked).
-        for (name, value) in request.url().query_pairs() {
-            if QUERY_CREDENTIALS.contains(&name.as_ref())
-                || FORM_CREDENTIALS.contains(&name.as_ref())
-            {
-                found.push(value.into_owned());
-            }
+        // a connector that does stays masked), as decoded and as written.
+        found.extend(
+            request
+                .url()
+                .query_pairs()
+                .filter(|(name, _)| holds_credential(name))
+                .map(|(_, value)| value.into_owned()),
+        );
+        found.extend(written_values(
+            request.url().query().unwrap_or_default(),
+            '&',
+        ));
+        // The URL's user and password, as decoded and as written.
+        let (user, password) = (request.url().username(), request.url().password());
+        for written in std::iter::once(user).chain(password) {
+            found.push(written.to_owned());
+            found.push(
+                percent_encoding::percent_decode_str(written)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            );
         }
-        if let Some(raw) = request.url().query() {
-            for pair in raw.split('&') {
-                if let Some((name, written)) = pair.split_once('=')
-                    && (QUERY_CREDENTIALS.contains(&name) || FORM_CREDENTIALS.contains(&name))
-                {
-                    found.push(written.to_owned());
-                }
-            }
-        }
+        // Each in every form an echo may write it in.
+        let forms: Vec<String> = found.iter().flat_map(|found| secret_forms(found)).collect();
+        found.extend(forms);
         found.retain(|credential| credential.len() >= MIN_CREDENTIAL);
         // The longest first, so a credential that holds another is masked
         // whole, not left with a tail.
@@ -479,6 +514,97 @@ pub(crate) fn answer_to_bearer(body: &str) -> Answer {
 #[cfg(test)]
 pub(crate) const TEST_BEARER: &str = "abcdefgh12345678";
 
+/// The forms *secret* may be echoed in: as it is; form-encoded, a space as
+/// `+` or `%20`; percent-encoded as a URI component or byte by byte; each
+/// escape's hex in either case; and as a JSON string's content. Longest
+/// first, so a longer form is masked whole; none when the secret is empty.
+pub(crate) fn secret_forms(secret: &str) -> Vec<String> {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    /// RFC 3986's unreserved characters left as they are.
+    const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    /// JavaScript's `encodeURIComponent`.
+    const COMPONENT: &AsciiSet = &UNRESERVED
+        .remove(b'!')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+    if secret.is_empty() {
+        return Vec::new();
+    }
+    let encoded = [
+        url::form_urlencoded::byte_serialize(secret.as_bytes()).collect(),
+        utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string(),
+        utf8_percent_encode(secret, UNRESERVED).to_string(),
+        utf8_percent_encode(secret, COMPONENT).to_string(),
+    ];
+    // A `+` the secret holds is `%2B` in each: a `+` there is a space.
+    let mut forms: Vec<String> = encoded
+        .iter()
+        .flat_map(|text| [text.replace('+', "%20"), text.replace("%20", "+")])
+        .flat_map(|text| [lower_hex(&text), text])
+        .collect();
+    forms.push(secret.to_owned());
+    if let Ok(quoted) = serde_json::to_string(secret)
+        && let Some(inner) = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"'))
+    {
+        forms.push(inner.to_owned());
+        // PHP writes a `/` as `\/`, Go writes `<`, `>` and `&` as `\u003c`...
+        forms.push(inner.replace('/', "\\/"));
+        forms.push(
+            inner
+                .replace('<', "\\u003c")
+                .replace('>', "\\u003e")
+                .replace('&', "\\u0026"),
+        );
+    }
+    // An HTML error page escapes what it echoes.
+    forms.push(
+        secret
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#x27;")
+            .replace('/', "&#x2F;"),
+    );
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    forms.dedup();
+    forms
+}
+
+/// *text* with the hex digits of each `%XX` escape in lower case.
+fn lower_hex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after = 0;
+    for c in text.chars() {
+        if c == '%' {
+            after = 2;
+            out.push(c);
+        } else if after > 0 {
+            after -= 1;
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The values of the credential fields of *text*, a `&`-separated list of
+/// `name=value`, as written (not decoded).
+fn written_values(text: &str, separator: char) -> impl Iterator<Item = String> + '_ {
+    text.split(separator).filter_map(|pair| {
+        let (name, written) = pair.split_once('=')?;
+        let name = url::form_urlencoded::parse(name.as_bytes()).next()?.0;
+        holds_credential(&name).then(|| written.to_owned())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,5 +816,29 @@ mod tests {
         );
         // Any other slow answer still reads as a gateway's.
         assert!(gateway_answer(500, waited).is_some_and(|hint| hint.contains("after 40s")));
+    }
+
+    #[test]
+    fn a_secret_is_masked_in_every_form_it_may_be_echoed_in() {
+        let secret = "aB3~Q8_x.y+z/w=v&u%t s~9";
+        let forms = secret_forms(secret);
+        for echoed in [
+            secret,
+            "aB3%7EQ8_x.y%2Bz%2Fw%3Dv%26u%25t+s%7E9",
+            "aB3%7EQ8_x.y%2Bz%2Fw%3Dv%26u%25t%20s%7E9",
+            "aB3~Q8_x.y%2Bz%2Fw%3Dv%26u%25t+s~9",
+            "aB3~Q8_x.y%2Bz%2Fw%3Dv%26u%25t%20s~9",
+            "aB3~Q8_x.y%2bz%2fw%3dv%26u%25t+s~9",
+            "aB3%7EQ8%5Fx%2Ey%2Bz%2Fw%3Dv%26u%25t%20s%7E9",
+        ] {
+            assert!(
+                forms.iter().any(|form| form == echoed),
+                "{echoed}: {forms:?}"
+            );
+        }
+        assert!(secret_forms("").is_empty());
+        // Longest first: the `+` form is masked before a shorter one could
+        // leave part of it.
+        assert!(forms.windows(2).all(|pair| pair[0].len() >= pair[1].len()));
     }
 }
