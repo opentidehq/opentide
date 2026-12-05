@@ -32,6 +32,7 @@ use opentide_connectors::splunk::spl_search;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
+use crate::known;
 use crate::oracles;
 
 /// The limits a rewriter is given: none, one, a few, many, and the largest.
@@ -79,14 +80,6 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     {
         return;
     }
-    // A control command (`.show tables`) is held by #2798: the engine
-    // rejects a stage after it. Only `.show` commands are checked, as the
-    // known input is one; any other starts with a dot as random text does.
-    // Remove this with the fix.
-    let control = query.trim_start().starts_with('.');
-    if control && !query.trim_start().starts_with(".show ") {
-        return;
-    }
     let once = rewrite(query, limit);
     // What the engine reads: its own text, or for a dialect with no engine
     // here one with no string or comment to hide a stage in.
@@ -101,6 +94,22 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     if let Some(language) = language
         && well_formed
     {
+        // A control command (`.show tables`) is #2798: the engine rejects a
+        // stage after it. The class is tolerated in random runs; the known
+        // input is strict.
+        if language == LanguageId::Kql
+            && query.trim_start().starts_with('.')
+            && !oracles::syntax_errors(language, &once).is_empty()
+        {
+            known::fail(
+                "kql_control_command",
+                &format!(
+                    "kql_control_command: the engine does not parse the control command with a limit: {:?}",
+                    once.escape_debug().to_string()
+                ),
+            );
+            return;
+        }
         oracles::reparses(language, &once);
     }
     // The limit appears: the query's own stage, or the one written. (Only
@@ -322,10 +331,14 @@ fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Rewriter, Op
 /// A query's tail, and a let's name and value.
 const EXCLUSIONS: &[&str] = &["| where A != 1", "| where B !in (\"x\", \"y\")", "| take 5"];
 const NAMES: &[&str] = &["a", "limit", "x_1", "b2"];
-/// The generated strings: none with a quote, a backslash or a line break
-/// until #2799 is fixed (`compile_kql_query` writes a string as it is); the
-/// hand-written mode 9 holds the fault. Remove the guard with the fix.
-const STRINGS: &[&str] = &["plain", "with space", "é"];
+const STRINGS: &[&str] = &[
+    "plain",
+    "with space",
+    "q\"uote",
+    "back\\slash",
+    "new\nline",
+    "é",
+];
 
 /// `compile_kql_query` on a base query and exclusions of some tenants: each
 /// let is written once, with the last value given; an exclusion of another
@@ -415,6 +428,26 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
         .iter()
         .all(|e| oracles::syntax_errors(LanguageId::Kql, &format!("T\n{}", e.query)).is_empty());
     if alone && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
+        // A string that holds a quote, a backslash or a line break is #2799:
+        // it is written as it is. The class is tolerated in random runs; the
+        // known input is strict.
+        let unescaped = exclusions
+            .iter()
+            .filter(|e| e.tenant.as_deref().is_none_or(|t| t == tenant))
+            .flat_map(|e| &e.lets)
+            .any(|(_, value)| {
+                matches!(value, LetValue::String(text) if text.contains(['"', '\\', '\n', '\r']))
+            });
+        if unescaped && !oracles::syntax_errors(LanguageId::Kql, &out).is_empty() {
+            known::fail(
+                "compile_let_string",
+                &format!(
+                    "compile_let_string: a string let is written as it is, and the query does not parse: {:?}",
+                    out.escape_debug().to_string()
+                ),
+            );
+            return;
+        }
         oracles::reparses(LanguageId::Kql, &out);
     }
 }

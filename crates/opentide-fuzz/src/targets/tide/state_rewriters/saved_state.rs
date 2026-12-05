@@ -119,7 +119,7 @@ fn renders_to_itself(shard: &Shard) {
     };
     oracles::round_trip(
         reads,
-        |shard: &Shard| shard.render().unwrap_or_default(),
+        |shard: &Shard| shard.render().map_err(|error| error.to_string()),
         shard,
     );
     let rendered = shard.render().unwrap_or_default();

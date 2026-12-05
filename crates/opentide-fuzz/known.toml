@@ -34,3 +34,33 @@ issue = 2802
 target = "docs"
 input = "known/docs/page-organisation-markup"
 issue = 2802
+
+[[class]]
+target = "rewriters"
+code = "kql_control_command"
+issue = 2798
+reason = "the KQL parser rejects the control command a limit was appended to"
+
+[[class]]
+target = "rewriters"
+code = "compile_let_string"
+issue = 2799
+reason = "compile_kql_query writes a string let as it is: a quote or a line break breaks the query"
+
+[[class]]
+target = "docs"
+code = "markdown_text_blank_line"
+issue = 2800
+reason = "markdown_text keeps a backtick pair across a blank line, which CommonMark reads as a paragraph break"
+
+[[class]]
+target = "docs"
+code = "code_span_break"
+issue = 2801
+reason = "code_span fences text that has a line break, and a paragraph break or a block start ends the span"
+
+[[class]]
+target = "docs"
+code = "table_cell_metadata"
+issue = 2802
+reason = "a rule page writes the author and the organisation name through table_cell alone, so their Markdown and HTML are live"

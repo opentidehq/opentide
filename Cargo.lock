@@ -3548,9 +3548,13 @@ dependencies = [
  "opentide-datadog",
  "opentide-eql",
  "opentide-esql",
+ "opentide-exabeam",
+ "opentide-falco",
  "opentide-highlight",
  "opentide-kql",
+ "opentide-kuery",
  "opentide-lsp",
+ "opentide-lucene",
  "opentide-parse",
  "opentide-schema",
  "opentide-spl",
@@ -3562,6 +3566,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "yara-x-parser",
 ]
 
 [[package]]
@@ -6481,6 +6486,7 @@ dependencies = [
  "opentide-cassette",
  "opentide-cli",
  "opentide-core",
+ "opentide-fuzz",
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",

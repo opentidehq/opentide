@@ -1,7 +1,7 @@
 //! `docs` (#2776): what generates text for people to read, and must write a
 //! rule's words as words.
 //!
-//! The input is `<mode byte><rest>`; the mode (the byte modulo 8) says what
+//! The input is `<mode byte><rest>`; the mode (the byte modulo 7) says what
 //! the rest is:
 //!
 //! | mode | the rest | what runs |
@@ -9,22 +9,21 @@
 //! | 0 | `<options byte><markdown>` | `markdown::to_text`, in each of its four options |
 //! | 1 | `<language byte><text>` | the engine's tokens through `tokens_to_html` |
 //! | 2 | `<text>` and bytes that cut it into tokens | `tokens_to_html` on tokens of any shape |
-//! | 3 | a text of one line (the first) | the Markdown helpers of the pages: `markdown_text`, `table_cell`, `code_span`, `inline_code` |
-//! | 7 | a text, any lines | the same helpers on text with line breaks |
+//! | 3 | a text | the Markdown helpers of the pages: `markdown_text`, `table_cell`, `code_span`, `inline_code` |
 //! | 4 | bytes a generator turns into a diagram | `mermaid::render` and `legend`, in each dialect |
-//! | 5 | `<flavour byte>` and bytes a generator turns into the objects' names | every page, index page and export of a workspace (names that hold no markup a known fault lets through, until it is fixed) |
+//! | 5 | `<flavour byte>` and bytes a generator turns into the objects' names | every page, index page and export of a workspace |
 //! | 6 | `<flavour byte>` and the names, `\0`-separated: rule, author, organisation, threat, actor, objective, signal | the same, for names written by hand |
-//!
-//! Known faults (`known.toml`) are held by the hand-written modes 6 and 7; the
-//! generators of the other modes keep clear of what they need, with a comment
-//! that names the issue, so a random run stays clean until the fix removes the
-//! guard.
 //!
 //! What each checks: the HTML of tokens is the source, escaped, in spans of a
 //! class and nothing else; the helpers' Markdown reads as text and code, never
 //! as a link, an image or HTML, and in a cell or a code span as the one it
 //! is; a diagram has as many lines whatever its labels say; a page does
 //! not turn a name into markup, and an export is JSON.
+//!
+//! Three faults are open (`known.toml`): `markdown_text_blank_line` (#2800),
+//! `code_span_break` (#2801) and `table_cell_metadata` (#2802). A check that
+//! meets one fails through `known::fail` with that code, so a random run
+//! goes on past it; the known inputs run strict and fail.
 
 use arbitrary::Unstructured;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
@@ -48,12 +47,13 @@ use opentide_workspace::{Options as WorkspaceOptions, RootOptions, Workspace};
 use pulldown_cmark::{CodeBlockKind, Event, Options as CmarkOptions, Parser, Tag, TagEnd};
 
 use crate::input::text;
+use crate::known;
 
 /// The most a text of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
 
 pub(super) fn docs(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    match u.arbitrary::<u8>()? % 8 {
+    match u.arbitrary::<u8>()? % 7 {
         0 => {
             let options = u.arbitrary::<u8>()?;
             to_text(text(u), options);
@@ -66,12 +66,10 @@ pub(super) fn docs(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             let source = u.arbitrary::<String>()?;
             made_up_html(&source, u)?;
         }
-        // One line, as Markdown counts them: a lone CR ends one too.
-        3 => helpers(text(u).split(['\n', '\r']).next().unwrap_or_default()),
+        3 => helpers(text(u)),
         4 => diagram(u)?,
         5 => pages_and_exports(u)?,
-        6 => named_pages(u)?,
-        _ => helpers(text(u)),
+        _ => named_pages(u)?,
     }
     Ok(())
 }
@@ -269,10 +267,20 @@ fn helpers(text: &str) {
     if text.len() > MAX_TEXT {
         return;
     }
+    let broken = text.contains(['\n', '\r']);
     // A name written as Markdown is text: no link, no image, no HTML.
     let name = markdown_text(text);
     if let Some(markup) = events(&name).iter().find(|event| is_markup(event)) {
-        panic!("markdown_text({text:?}) = {name:?} reads as {markup:?}");
+        let message = format!("markdown_text({text:?}) = {name:?} reads as {markup:?}");
+        // A backtick pair across a blank line is #2800.
+        if text.contains('`') && broken {
+            known::fail(
+                "markdown_text_blank_line",
+                &format!("markdown_text_blank_line: {message}"),
+            );
+        } else {
+            panic!("{message}");
+        }
     }
     // A cell is one cell of one row, however its text is written.
     for cell in [table_cell(text), table_cell(&name)] {
@@ -296,32 +304,46 @@ fn helpers(text: &str) {
             "{cell:?} (of {text:?}) is not one cell of one row"
         );
     }
-    // A code span is one code span, and holds the text it was given.
-    for span in [code_span(text), inline_code(text)] {
+    // A code span is one code span, and holds the text it was given. A text
+    // with a line break is #2801 for `code_span`; `inline_code` collapses it.
+    for (span, open) in [(code_span(text), broken), (inline_code(text), false)] {
         if span.is_empty() {
             continue;
         }
-        let read = events(&span);
-        let codes: Vec<&Event<'_>> = read
-            .iter()
-            .filter(|event| matches!(event, Event::Code(_)))
-            .collect();
-        assert_eq!(
-            codes.len(),
-            1,
-            "{span:?} (of {text:?}) is not one code span: {read:?}"
-        );
-        assert!(
-            !read.iter().any(is_markup)
-                && !read.iter().any(|event| matches!(
-                    event,
-                    Event::Start(Tag::CodeBlock(
-                        CodeBlockKind::Fenced(_) | CodeBlockKind::Indented
-                    ))
-                )),
-            "{span:?} (of {text:?}) reads as markup: {read:?}"
-        );
+        let Some(problem) = code_span_problem(&span, text) else {
+            continue;
+        };
+        if open {
+            known::fail("code_span_break", &format!("code_span_break: {problem}"));
+        } else {
+            panic!("{problem}");
+        }
     }
+}
+
+/// What is wrong with `span` as the code span of `text`, if anything: it is
+/// not one code span, or it reads as markup around one.
+fn code_span_problem(span: &str, text: &str) -> Option<String> {
+    let read = events(span);
+    let codes = read
+        .iter()
+        .filter(|event| matches!(event, Event::Code(_)))
+        .count();
+    if codes != 1 {
+        return Some(format!(
+            "{span:?} (of {text:?}) is not one code span: {read:?}"
+        ));
+    }
+    let blocks = read.iter().any(|event| {
+        matches!(
+            event,
+            Event::Start(Tag::CodeBlock(
+                CodeBlockKind::Fenced(_) | CodeBlockKind::Indented
+            ))
+        )
+    });
+    (read.iter().any(is_markup) || blocks)
+        .then(|| format!("{span:?} (of {text:?}) reads as markup: {read:?}"))
 }
 
 // ---- Mermaid ----
@@ -452,34 +474,6 @@ fn name(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     Ok(name)
 }
 
-/// `name` without what #2800 lets through: a backtick in a name that has a
-/// line break pairs with another across a blank line and leaves the rest
-/// as Markdown. The hand-written mode 6 holds the fault; remove this with the
-/// fix.
-fn shielded(name: String) -> String {
-    if name.contains('`') && name.contains(['\n', '\r']) {
-        name.replace('`', "'")
-    } else {
-        name
-    }
-}
-
-/// A name of letters and spaces, for the two fields #2802 writes as they
-/// are (the rule's author and its organisation's name). The hand-written
-/// mode 6 holds the fault; remove this with the fix.
-fn plain_name(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
-    Ok(if u.ratio(1, 2)? {
-        (*u.choose(&["Analyst", "Org Inc", "é"])?).to_owned()
-    } else {
-        let drawn: String = u.arbitrary()?;
-        drawn
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == ' ')
-            .take(16)
-            .collect()
-    })
-}
-
 /// `text` as a YAML double-quoted scalar.
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"x\"".to_owned())
@@ -591,13 +585,13 @@ struct Names {
 impl Names {
     fn draw(u: &mut Unstructured<'_>) -> arbitrary::Result<Self> {
         Ok(Self {
-            rule: shielded(name(u)?),
-            author: plain_name(u)?,
-            org: plain_name(u)?,
-            threat: shielded(name(u)?),
+            rule: name(u)?,
+            author: name(u)?,
+            org: name(u)?,
+            threat: name(u)?,
             actor: name(u)?,
-            objective: shielded(name(u)?),
-            signal: shielded(name(u)?),
+            objective: name(u)?,
+            signal: name(u)?,
         })
     }
 
@@ -759,20 +753,42 @@ fn no_markup_from_a_name(path: &str, page: &str, names: &Names) {
             ),
             _ => continue,
         };
-        assert!(
-            !bad,
-            "{path}: a name became {kind}: {text:?}\nnames: {:?}\n{page}",
-            [
-                &names.rule,
-                &names.author,
-                &names.org,
-                &names.threat,
-                &names.actor,
-                &names.objective,
-                &names.signal
-            ]
-        );
+        if bad {
+            let message = format!(
+                "{path}: a name became {kind}: {text:?}\nnames: {:?}\n{page}",
+                [
+                    &names.rule,
+                    &names.author,
+                    &names.org,
+                    &names.threat,
+                    &names.actor,
+                    &names.objective,
+                    &names.signal
+                ]
+            );
+            match culprit(names, text) {
+                Some(code) => {
+                    known::fail(code, &format!("{code}: {message}"));
+                    return;
+                }
+                None => panic!("{message}"),
+            }
+        }
     }
+}
+
+/// The open fault a page's markup comes from, when it does: the text it
+/// holds is in the rule's author or its organisation's name (#2802: written
+/// through `table_cell` alone), or in a name that has a backtick and a line
+/// break (#2800). Anything else is a fault nobody knows.
+fn culprit(names: &Names, markup: &str) -> Option<&'static str> {
+    if names.author.contains(markup) || names.org.contains(markup) {
+        return Some("table_cell_metadata");
+    }
+    [&names.rule, &names.threat, &names.objective, &names.signal]
+        .iter()
+        .any(|name| name.contains('`') && name.contains(['\n', '\r']) && name.contains(markup))
+        .then_some("markdown_text_blank_line")
 }
 
 const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
