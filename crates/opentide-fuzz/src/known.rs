@@ -212,7 +212,7 @@ pub fn fail_in(rows: &[Class], code: &str, message: &str) {
         }
         return;
     }
-    panic!("{message}");
+    panic!("[{code}] {message}");
 }
 
 #[cfg(test)]

@@ -65,8 +65,12 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 12] = [
+    let cases: [Case; 14] = [
         ("unclosed quotes", |n| "a=\"b ".repeat(n)),
+        ("unclosed single quotes", |n| "a='b ".repeat(n)),
+        ("escaped single quotes", |n| {
+            format!("a='{}", "\\'".repeat(n))
+        }),
         ("escaped quotes", |n| format!("a=\"{}", "\\\"".repeat(n))),
         ("stray closers", |n| "a ) ".repeat(n)),
         ("stray brackets", |n| "a ] ".repeat(n)),

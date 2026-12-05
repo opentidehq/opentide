@@ -93,6 +93,12 @@ fn seeds_and_regressions_are_replayed_whole() {
     assert!(checked > 150, "only {checked} seeds and regressions");
 }
 
+/// A target a feature turns on, with the feature off: its folders and rows
+/// name a target this build does not have.
+fn gated_off(name: &str) -> bool {
+    name == "answers" && !cfg!(feature = "paused-clock")
+}
+
 /// Every saved directory belongs to a target: a folder with a typo's name
 /// would be replayed by nothing.
 #[test]
@@ -101,6 +107,9 @@ fn every_seed_and_regression_folder_names_a_target() {
         for entry in std::fs::read_dir(crate_dir().join(directory)).unwrap() {
             let entry = entry.unwrap();
             let name = entry.file_name().to_string_lossy().into_owned();
+            if gated_off(&name) {
+                continue;
+            }
             assert!(
                 opentide_fuzz::find(&name).is_some(),
                 "{directory}/{name}: no target of that name"
