@@ -1184,6 +1184,15 @@ mod tests {
         assert_eq!(found.len(), 5);
     }
 
+    /// The tenant's HTTP settings carry the timeout asked for and the
+    /// connectors' retries, not the library's defaults.
+    #[test]
+    fn the_tenant_is_reached_with_the_timeout_asked_for_and_the_standard_retries() {
+        let settings = http_settings(Duration::from_secs(7));
+        assert_eq!(settings.timeout, Duration::from_secs(7));
+        assert_eq!(settings.retry, RetryPolicy::standard());
+    }
+
     /// A listing whose rows all came with the first page is not read again:
     /// the rows read equal the server's total, so there is no next page.
     #[test]

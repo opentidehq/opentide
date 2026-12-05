@@ -883,6 +883,108 @@ async fn a_write_that_cannot_connect_is_not_sent_again() {
     assert!(stand.slept().is_empty());
 }
 
+/// The tenant's HTTP settings: 30 s a request (the library's default is
+/// 120 s) and no transport retries, since the session waits out rate limits
+/// itself.
+#[test]
+fn the_tenant_is_reached_with_a_30_second_timeout_and_no_transport_retries() {
+    let settings = datadog::http_defaults();
+    assert_eq!(settings.timeout, Duration::from_secs(30));
+    assert_eq!(
+        settings.retry,
+        opentide_connectors::retry::RetryPolicy::none()
+    );
+}
+
+/// A rate limit that outlasts the waits fails the rule's live check with
+/// `datadog_rate_limited`; it is never a pass.
+#[tokio::test]
+async fn a_rate_limit_that_outlasts_the_waits_fails_the_live_check_of_a_rule() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(VALIDATION))
+        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "500"))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let check = datadog::check_rule(&stand.session(), &golden())
+        .await
+        .unwrap();
+    assert_eq!(check.errors.len(), 1, "{:?}", check.errors);
+    assert!(
+        check.errors[0].starts_with("datadog_rate_limited: POST "),
+        "{}",
+        check.errors[0]
+    );
+}
+
+/// A search with 10,000 events or more is cut at 10,000 and says so.
+#[tokio::test]
+async fn a_search_cut_at_the_most_events_it_reads_carries_a_warning() {
+    let stand = Stand::start().await;
+    let events: Vec<serde_json::Value> = (0..datadog::MAX_ROWS)
+        .map(|n| serde_json::json!({"id": format!("e{n}"), "attributes": {"service": "okta"}}))
+        .collect();
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": events,
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest {
+        limit: datadog::MAX_ROWS,
+        ..QueryRequest::new("source:okta", "datadog", window())
+    };
+    let outcome = datadog::run_query(&stand.session(), &request)
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows.len(), datadog::MAX_ROWS);
+    assert_eq!(
+        outcome.warnings,
+        ["opentide reads at most 10000 Datadog events per search"]
+    );
+    assert!(!outcome.truncated);
+    let names: Vec<&str> = outcome.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "service"]);
+}
+
+/// The live check of a search keeps the one event it read: its columns,
+/// the row and the language.
+#[tokio::test]
+async fn the_live_check_of_a_search_keeps_the_event_it_read() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [event("e1")],
+        })))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let request = QueryRequest::new("source:okta", "datadog", window());
+    let check = datadog::check_query(&stand.session(), &request)
+        .await
+        .unwrap();
+    let result = check.result.expect("the search's answer");
+    assert_eq!(result.language.as_deref(), Some("datadog"));
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(result.rows[0]["service"], Json::Str("okta".into()));
+    let names: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        result.rows[0]
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        names.contains(&"service") && names.contains(&"@usr.email"),
+        "{names:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_refused_key_stops_the_tenant() {
     for status in [401_u16, 403] {
