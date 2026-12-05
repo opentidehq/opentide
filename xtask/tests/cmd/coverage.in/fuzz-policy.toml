@@ -1,0 +1,8 @@
+default_lines = 80
+
+[fuzz]
+ratchet = 2
+
+[fuzz.floor]
+core = 40
+schema = 20
