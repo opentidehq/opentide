@@ -444,7 +444,10 @@ macro_rules! blob {
 
 #[cfg(test)]
 mod tests {
-    use super::{DatasetError, HEADER_LEN, Kind, MAGIC, VERSION, decode, raw_len, text, value};
+    use super::{
+        DatasetError, HEADER_LEN, Kind, MAGIC, MAX_RESERVE, VERSION, decode, inflate, raw_len, text,
+        value,
+    };
 
     /// A blob of `kind` stating `len` raw bytes, around a zstd frame of `bytes`.
     fn blob(kind: u8, len: u32, bytes: &[u8]) -> Vec<u8> {
@@ -458,6 +461,26 @@ mod tests {
 
     fn whole(kind: Kind, bytes: &[u8]) -> Vec<u8> {
         blob(kind.byte(), u32::try_from(bytes.len()).unwrap(), bytes)
+    }
+
+    /// What a crafted header may make `inflate` reserve: exactly 16 MiB, however much the header
+    /// states, and the stated length itself when that is less.
+    #[test]
+    fn the_reservation_before_decoding_is_the_header_length_up_to_16_mib() {
+        assert_eq!(MAX_RESERVE, 16 * 1024 * 1024);
+        let frame = zstd::encode_all(&b"tiny"[..], 3).unwrap();
+        let huge = inflate(&frame, u32::MAX as usize).unwrap();
+        assert_eq!(huge, b"tiny");
+        assert_eq!(huge.capacity(), MAX_RESERVE);
+        let small = inflate(&frame, 100).unwrap();
+        assert_eq!(small.capacity(), 100);
+        // Above the 1 MiB a smaller reservation would hold, a real blob of that size fills the
+        // reservation exactly: nothing grows it.
+        let two_mib = vec![7_u8; 2 * 1024 * 1024];
+        let frame = zstd::encode_all(&two_mib[..], 3).unwrap();
+        let out = inflate(&frame, two_mib.len()).unwrap();
+        assert_eq!(out, two_mib);
+        assert_eq!(out.capacity(), two_mib.len());
     }
 
     #[test]

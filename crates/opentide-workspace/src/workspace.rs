@@ -1926,6 +1926,45 @@ mod tests {
         assert_eq!(done.changed, [PathBuf::from(r0)]);
     }
 
+    /// A cached link is stale when the form names its target, and a link the cache does not
+    /// hold is not, whatever it points at; a cached link to another file is left alone.
+    #[test]
+    fn a_cached_link_is_stale_only_when_it_points_at_a_named_file() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for name in ["a", "b", "c", "d"] {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                format!("name: {name}\n"),
+            );
+        }
+        let mut ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let file = |name: &str| PathBuf::from(format!("/ws/objects/rules/{name}.yaml"));
+        ws.links = [
+            // Cached, pointing at the named file: stale.
+            (file("d"), file("a")),
+            // Cached, pointing elsewhere: not stale.
+            (file("c"), file("b")),
+            // Pointing at the named file, but not cached: not stale.
+            (file("ghost"), file("a")),
+        ]
+        .into_iter()
+        .collect();
+        let forms = ws.forms(&[Change::changed(file("a"))]);
+        let expected: HashSet<PathBuf> = [file("a"), file("d")].into_iter().collect();
+        assert_eq!(ws.stale(&forms), expected);
+    }
+
     /// What a run narrowed to one file reports of it, and the editor's lint of
     /// it: by code, file and message.
     fn narrowed(ws: &Workspace, path: &str) -> (Vec<String>, Vec<String>) {
