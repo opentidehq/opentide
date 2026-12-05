@@ -853,3 +853,32 @@ mod walk_tests {
         }
     }
 }
+
+/// Sources made to make a scan read what it read before, once for each opener, lex in time
+/// linear in their length (#2711: the scans are proved to read at most a constant number of
+/// bytes for each; a rescan for each of 200 000 openers would not finish). The lexemes tile
+/// the source.
+#[test]
+fn hostile_openers_lex_in_linear_time() {
+    let n = 200_000;
+    let sources = [
+        "?\"".repeat(n),
+        "?'x".repeat(n),
+        format!("?\"{}", "\\\"".repeat(n)),
+        "`".repeat(n),
+        format!("{}x", "``".repeat(n)),
+        "[1 ".repeat(n),
+        "[ ".repeat(n),
+        "/* ".repeat(n),
+        "/*/".repeat(n),
+        "\"\"\"".repeat(n),
+        "'\\".repeat(n),
+        "1e+".repeat(n),
+        ".5e".repeat(n),
+    ];
+    for source in sources {
+        let lexemes = crate::lexer::lex(&source);
+        let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
+        assert_eq!(end, source.len(), "{:?}", &source[..source.len().min(12)]);
+    }
+}
