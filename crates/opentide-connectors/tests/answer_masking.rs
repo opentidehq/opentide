@@ -545,7 +545,7 @@ fn a_credential_is_masked_in_every_form_it_may_be_echoed_in() {
     // Nested JSON.
     let nested = built(Method::POST, |b| {
         b.header("Content-Type", "application/json").body(
-            br#"{"auth":{"client_secret":"nested-secret-123"},"list":[{"token":"listed-token-456"}]}"#
+            br#"{"auth":{"client_secret":"nested-secret-123"},"list":[{"refresh_token":"listed-token-456"}]}"#
                 .to_vec(),
         )
     });
@@ -579,4 +579,30 @@ fn a_credential_is_masked_in_every_form_it_may_be_echoed_in() {
         &["authorization-code-1", "verifier-0123456", "pk-0123456789"],
         "code=",
     );
+}
+
+/// A rule's own JSON is not a sign-in: its `code` and `key` members are the
+/// rule's, and an answer that quotes them keeps them readable.
+#[test]
+fn a_rule_payloads_generic_members_are_not_masked() {
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/json").body(
+            br#"{"code":"high-severity","key":"detection-rule-one","client_secret":"sign-in-secret-1"}"#
+                .to_vec(),
+        )
+    });
+    let masked = Credentials::of(&request)
+        .mask_text("rule invalid: high-severity detection-rule-one sign-in-secret-1");
+    assert_eq!(masked, "rule invalid: high-severity detection-rule-one ***");
+}
+
+/// The length that spares a short word spares its longer forms too.
+#[test]
+fn a_short_credential_is_not_masked_in_its_longer_forms() {
+    let request = opentide_connectors::transport::Request::new(
+        Method::GET,
+        "https://user:%26%26@x.test/api".parse().unwrap(),
+    );
+    let said = "a &amp;&amp; b %26%26";
+    assert_eq!(Credentials::of(&request).mask_text(said), said);
 }

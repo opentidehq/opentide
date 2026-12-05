@@ -58,7 +58,7 @@ fn production(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap();
     // The test module, not a `#[cfg(test)] mod previous;` declared earlier.
     let production = text
-        .split_once("#[cfg(test)]\nmod tests")
+        .split_once("#[cfg(test)]\nmod tests {")
         .map_or(text.as_str(), |(production, _)| production);
     // Comments name headers without sending them.
     production

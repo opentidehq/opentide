@@ -92,6 +92,17 @@ fn holds_credential(name: &str) -> bool {
         .any(|credential| name.eq_ignore_ascii_case(credential))
 }
 
+/// Names too common in a rule's own JSON (`code`, `key`, `sig`, `token`,
+/// `secret`) to read as a credential there: a form or a query still does.
+const GENERIC_NAMES: [&str; 5] = ["code", "key", "sig", "token", "secret"];
+
+/// Whether *name* is one of the [`GENERIC_NAMES`].
+fn is_generic(name: &str) -> bool {
+    GENERIC_NAMES
+        .iter()
+        .any(|generic| name.eq_ignore_ascii_case(generic))
+}
+
 /// The credential strings a JSON value holds: the string of each member
 /// named as a credential's, at any depth.
 fn json_credentials(value: &serde_json::Value, found: &mut Vec<String>) {
@@ -99,7 +110,9 @@ fn json_credentials(value: &serde_json::Value, found: &mut Vec<String>) {
         serde_json::Value::Object(members) => {
             for (name, member) in members {
                 match member.as_str() {
-                    Some(text) if holds_credential(name) => found.push(text.to_owned()),
+                    Some(text) if holds_credential(name) && !is_generic(name) => {
+                        found.push(text.to_owned());
+                    }
                     _ => json_credentials(member, found),
                 }
             }
@@ -209,6 +222,9 @@ impl Credentials {
                     .into_owned(),
             );
         }
+        // A credential too short to mask is not masked in any form: the
+        // length is judged before the forms, which are longer.
+        found.retain(|credential| credential.len() >= MIN_CREDENTIAL);
         // Each in every form an echo may write it in.
         let forms: Vec<String> = found.iter().flat_map(|found| secret_forms(found)).collect();
         found.extend(forms);
