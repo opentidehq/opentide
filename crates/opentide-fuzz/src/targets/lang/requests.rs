@@ -104,10 +104,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
     let mut starts: Vec<Position> = Vec::new();
     let mut lengths: Vec<u32> = Vec::new();
     let (mut line, mut character) = (0u32, 0u32);
-    for chunk in encoded.data.chunks_exact(5) {
-        let [delta_line, delta_start, length, ..] = *chunk else {
-            continue;
-        };
+    for &[delta_line, delta_start, length, _, _] in encoded.data.as_chunks::<5>().0 {
         line = line.saturating_add(delta_line);
         character = if delta_line == 0 {
             character.saturating_add(delta_start)
@@ -126,8 +123,7 @@ fn semantic_tokens(language: LanguageId, text: &str) {
         if let [before, after] = pair {
             assert!(
                 (before.line, before.character) < (after.line, after.character),
-                "semantic tokens: token {} starts at {before:?} and the next at {after:?}",
-                index,
+                "semantic tokens: token {index} starts at {before:?} and the next at {after:?}"
             );
         }
     }
@@ -136,9 +132,16 @@ fn semantic_tokens(language: LanguageId, text: &str) {
             .tokens
             .iter()
             .find(|t| t.range.start == *start)
-            .unwrap_or_else(|| panic!("semantic tokens: a token at {start:?} is no highlight token"));
+            .unwrap_or_else(|| {
+                panic!("semantic tokens: a token at {start:?} is no highlight token")
+            });
         if token.range.end.line == start.line {
-            let want = token.range.end.character.saturating_sub(start.character).max(1);
+            let want = token
+                .range
+                .end
+                .character
+                .saturating_sub(start.character)
+                .max(1);
             assert_eq!(
                 *length, want,
                 "semantic tokens: the token at {start:?} has length {length}, its range {want}"
@@ -178,10 +181,15 @@ fn yara(text: &str, _setting: &Setting) {
             let spans = opentide_analysis::references(language, text, offset, with_definition);
             oracles::spans_valid(text, &spans);
         }
-        let name = NAMES.get(offset % NAMES.len()).copied().unwrap_or("renamed");
+        let name = NAMES
+            .get(offset % NAMES.len())
+            .copied()
+            .unwrap_or("renamed");
         if let Ok(edits) = opentide_analysis::rename(language, text, offset, name) {
-            let edits: Vec<(ByteSpan, &str)> =
-                edits.iter().map(|(span, with)| (*span, with.as_str())).collect();
+            let edits: Vec<(ByteSpan, &str)> = edits
+                .iter()
+                .map(|(span, with)| (*span, with.as_str()))
+                .collect();
             let after = applied(text, &edits);
             oracles::edits_in_spans(text, &edits, &after);
             if parses(language, text) {

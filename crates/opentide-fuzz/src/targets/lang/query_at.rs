@@ -9,7 +9,7 @@
 
 use arbitrary::Unstructured;
 use opentide_analysis::{
-    LanguageId, MemoryWorkspace, QueryPosition, QueryRequest, analyze_query_at, analyze_queries,
+    LanguageId, MemoryWorkspace, QueryPosition, QueryRequest, analyze_queries, analyze_query_at,
     codes, validate_position,
 };
 use opentide_core::Range;
@@ -21,7 +21,13 @@ use crate::oracles;
 
 /// The target: see the module.
 pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let mut byte = || u.bytes(1).ok().and_then(<[u8]>::first).copied().unwrap_or(0);
+    let mut byte = || {
+        u.bytes(1)
+            .ok()
+            .and_then(<[u8]>::first)
+            .copied()
+            .unwrap_or(0)
+    };
     let languages = LanguageId::QUERY_LANGUAGES;
     let language = languages
         .get(byte() as usize % languages.len())
@@ -119,7 +125,10 @@ fn rule_object(language: LanguageId, platform: &str, text: &str) -> Option<Strin
         && !text.starts_with([' ', '\n'])
         && !text.contains(['\u{85}', '\u{2028}', '\u{2029}', '\u{feff}'])
         && text.chars().all(|c| c == '\n' || !c.is_control())
-        && text.trim_end().len() == text.len().saturating_sub(text.len() - text.trim_end().len());
+        && text.trim_end().len()
+            == text
+                .len()
+                .saturating_sub(text.len() - text.trim_end().len());
     if !plain {
         return None;
     }

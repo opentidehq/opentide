@@ -24,12 +24,18 @@ pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
         return;
     };
     let found = engine.analyze_for(text, &setting.engine());
-    if found.diagnostics.iter().any(|d| d.code.ends_with("_parse_error")) {
+    if found
+        .diagnostics
+        .iter()
+        .any(|d| d.code.ends_with("_parse_error"))
+    {
         return;
     }
     let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
     for (name, rewritten) in rewrites(language, text, &spans) {
-        let after = engine.analyze_for(&rewritten, &setting.engine()).diagnostics;
+        let after = engine
+            .analyze_for(&rewritten, &setting.engine())
+            .diagnostics;
         let verdict = catch_unwind(AssertUnwindSafe(|| {
             oracles::same_codes(&found.diagnostics, &after);
         }));
@@ -101,12 +107,17 @@ fn renamed_let(text: &str) -> Option<String> {
         return None;
     }
     let mut names = Vec::new();
-    let mut words = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).peekable();
+    let mut words = text
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .peekable();
     while let Some(word) = words.next() {
         if word == "let"
             && let Some(name) = words.peek().copied()
             && !name.is_empty()
-            && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
             names.push(name);
@@ -146,8 +157,22 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
         return None;
     }
     match language {
-        LanguageId::Kql if !text.contains(';') => Some(format!("({text}\n)")),
-        LanguageId::Spl if !text.contains(['|', '[']) => Some(format!("({text}\n)")),
+        // A control command (`.show`) is no expression to put in parentheses.
+        LanguageId::Kql if !text.contains(';') && !trimmed.starts_with('.') => {
+            Some(format!("({text}\n)"))
+        }
+        // An implicit search starts with a `field=value` term: `tstats` and
+        // the other commands do not read in parentheses, and a parenthesis
+        // the text leaves open is the engine's to forgive.
+        LanguageId::Spl
+            if !text.contains(['|', '[', '(', ')'])
+                && trimmed
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|w| w.contains('=')) =>
+        {
+            Some(format!("({text}\n)"))
+        }
         LanguageId::Esql | LanguageId::Spl => {
             let lower = text.to_ascii_lowercase();
             let at = lower.rfind("| where ")?;
@@ -160,7 +185,7 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             let (head, condition) = text.split_at(at + " where ".len());
             (!lower.starts_with("sequence")
                 && !lower.starts_with("sample")
-                && !lower.contains("[")
+                && !lower.contains('[')
                 && !condition.trim().is_empty())
             .then(|| format!("{head}({condition}\n)"))
         }
