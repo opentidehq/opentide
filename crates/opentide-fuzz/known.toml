@@ -1,0 +1,11 @@
+
+[[known]]
+target = "fix"
+input = "known/fix/lint-fix-converge"
+issue = 2844
+
+[[class]]
+target = "fix"
+code = "lint_fix_converge"
+issue = 2844
+reason = "lint --fix renames three files that share a stem to names the next lint expects swapped, and cannot fix them"

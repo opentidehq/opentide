@@ -1,0 +1,628 @@
+//! A Tide workspace in memory (#2775): the objects of [`super::objects`]
+//! with the references between them drawn over the whole set, a
+//! configuration folder ([`super::config`]), a `lint.toml` and the files a
+//! repository holds that are not objects, written into a
+//! [`MemoryFs`].
+//!
+//! A valid object here reads without a finding alone. The fields that name
+//! another object (a rule's `detection_model`, a threat's `chaining`, an
+//! objective's `threats`, a signal's `parent`) are drawn here, over the UUIDs
+//! of the workspace: most of them name an object that exists, some a UUID
+//! nothing holds, some the same UUID in another case. Some UUIDs are used by
+//! two objects; some values are written in a spelling that only a safe fix
+//! corrects (`high` for `High`); some file names are the ones lint expects,
+//! most are not; a file may carry a byte-order mark or `\r\n` line ends.
+//!
+//! [`workspace`] draws a whole workspace; [`linked`] and [`file_text`] draw
+//! one object over a [`Names`], for a target that edits one file at a time.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use opentide_core::json::Json;
+use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
+
+use super::config::{self, Config};
+use super::objects::{self, ObjectKind};
+use super::{Draw, pools, render};
+
+/// The workspace's root in the filesystem.
+pub const ROOT: &str = "/ws";
+
+/// The folder of each family, under `objects/`.
+pub const FAMILIES: [(&str, &str); 3] = [
+    ("rule", "rules"),
+    ("threat", "threats"),
+    ("objective", "objectives"),
+];
+
+/// The UUIDs a workspace holds, by family, and its signals' UUIDs: what a
+/// reference field names.
+#[derive(Debug, Clone, Default)]
+pub struct Names {
+    /// The rules' UUIDs.
+    pub rules: Vec<String>,
+    /// The threats' UUIDs.
+    pub threats: Vec<String>,
+    /// The objectives' UUIDs.
+    pub objectives: Vec<String>,
+    /// The signals' UUIDs.
+    pub signals: Vec<String>,
+}
+
+impl Names {
+    /// Takes in the UUIDs of `value`, an object of `kind`.
+    pub fn add(&mut self, kind: ObjectKind, value: &Json) {
+        let Some(uuid) = uuid_of(value) else {
+            return;
+        };
+        match kind.family() {
+            "rule" => self.rules.push(uuid),
+            "threat" => self.threats.push(uuid),
+            _ => {
+                self.objectives.push(uuid);
+                for signal in signals(value) {
+                    if let Some(Json::Str(id)) = signal.get("uuid") {
+                        self.signals.push(id.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn signals(value: &Json) -> Vec<&Json> {
+    match value
+        .get("objective")
+        .and_then(|objective| objective.get("signals"))
+    {
+        Some(Json::Array(items)) => items.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The `metadata.uuid` of an object.
+pub fn uuid_of(value: &Json) -> Option<String> {
+    match value.get("metadata")?.get("uuid")? {
+        Json::Str(uuid) => Some(uuid.clone()),
+        _ => None,
+    }
+}
+
+/// Gives `value` the UUID `uuid`.
+pub fn set_uuid(value: &mut Json, uuid: &str) {
+    if let Json::Object(root) = value
+        && let Some(Json::Object(metadata)) = root.get_mut("metadata")
+    {
+        metadata.insert("uuid".to_owned(), Json::str(uuid));
+    }
+}
+
+/// Something a reference names: an existing UUID, mostly; else one nothing
+/// holds, or an existing one in upper case.
+fn target(draw: &mut Draw<'_, '_>, pool: &[String]) -> String {
+    if pool.is_empty() || draw.chance(1, 6) {
+        return draw.uuid();
+    }
+    let name = draw.pick_ref(pool).clone();
+    if draw.chance(1, 8) {
+        name.to_uppercase()
+    } else {
+        name
+    }
+}
+
+/// `value`, an object of `kind`, with the fields that name another object
+/// drawn over `names`.
+pub fn link(draw: &mut Draw<'_, '_>, kind: ObjectKind, value: &mut Json, names: &Names) {
+    let Json::Object(root) = value else {
+        return;
+    };
+    match kind.family() {
+        "rule" => {
+            if draw.flip() {
+                let pool: Vec<String> = names
+                    .objectives
+                    .iter()
+                    .chain(&names.signals)
+                    .cloned()
+                    .collect();
+                root.insert("detection_model".to_owned(), Json::Str(target(draw, &pool)));
+            }
+        }
+        "threat" => {
+            if let Some(Json::Object(body)) = root.get_mut("threat")
+                && draw.flip()
+            {
+                let relations = pools::vocabulary("chaining_relations");
+                let links = (0..=draw.below(3))
+                    .map(|_| {
+                        let relation = if relations.is_empty() || draw.chance(1, 8) {
+                            "precedes".to_owned()
+                        } else {
+                            draw.pick_ref(relations).clone()
+                        };
+                        Json::object([
+                            ("relation", Json::Str(relation)),
+                            ("vector", Json::Str(target(draw, &names.threats))),
+                        ])
+                    })
+                    .collect();
+                body.insert("chaining".to_owned(), Json::Array(links));
+            }
+        }
+        _ => {
+            if let Some(Json::Object(body)) = root.get_mut("objective") {
+                if draw.flip() {
+                    let threats = (0..=draw.below(3))
+                        .map(|_| Json::Str(target(draw, &names.threats)))
+                        .collect();
+                    body.insert("threats".to_owned(), Json::Array(threats));
+                }
+                if let Some(Json::Array(items)) = body.get_mut("signals") {
+                    let own: Vec<String> = items
+                        .iter()
+                        .filter_map(|signal| match signal.get("uuid") {
+                            Some(Json::Str(id)) => Some(id.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    for signal in items.iter_mut() {
+                        if let Json::Object(signal) = signal
+                            && draw.chance(1, 4)
+                        {
+                            let pool: Vec<String> =
+                                own.iter().chain(&names.signals).cloned().collect();
+                            signal.insert("parent".to_owned(), Json::Str(target(draw, &pool)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The words of the vocabularies whose fields a safe fix corrects.
+fn vocabulary_words() -> &'static std::collections::HashSet<String> {
+    static WORDS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        [
+            "severity",
+            "impact",
+            "leverage",
+            "viability",
+            "tlp",
+            "criticality",
+            "killchain",
+            "chaining_relations",
+            "detection.methodology",
+        ]
+        .into_iter()
+        .flat_map(|field| pools::vocabulary(field).iter().cloned())
+        .collect()
+    })
+}
+
+/// A vocabulary word in a spelling a safe fix corrects.
+fn respell(draw: &mut Draw<'_, '_>, word: &str) -> String {
+    match draw.below(5) {
+        0 => word.to_lowercase(),
+        1 => word.to_uppercase(),
+        2 => word.replace(' ', "_"),
+        3 => word.replace([' ', '_'], "-").to_lowercase(),
+        _ => format!("{} ", word.replace(' ', "")),
+    }
+}
+
+/// Writes some vocabulary words of `value` in another case, with `_` or `-`
+/// for a space: what `validate` reports as `vocab_unknown` with a safe fix.
+pub fn respelled(draw: &mut Draw<'_, '_>, value: &mut Json) {
+    match value {
+        Json::Str(text) => {
+            if vocabulary_words().contains(text.as_str()) && draw.chance(1, 3) {
+                *text = respell(draw, text);
+            }
+        }
+        Json::Array(items) => items.iter_mut().for_each(|item| respelled(draw, item)),
+        Json::Object(map) => map.values_mut().for_each(|item| respelled(draw, item)),
+        _ => {}
+    }
+}
+
+/// Gives a rule's Elastic and Graylog blocks a schedule the engine advises
+/// against (a zero or very long lookback, a window longer than the interval):
+/// what `opentide lint` reports as block findings.
+pub fn advised(draw: &mut Draw<'_, '_>, value: &mut Json) {
+    let Json::Object(root) = value else {
+        return;
+    };
+    let Some(Json::Object(blocks)) = root.get_mut("configurations") else {
+        return;
+    };
+    if let Some(Json::Object(elastic)) = blocks.get_mut("elastic")
+        && draw.chance(2, 3)
+    {
+        let lookback = Json::str(draw.pick(&["0m", "2h", "90m", "30s"]));
+        match elastic.get_mut("scheduling") {
+            Some(Json::Object(scheduling)) => {
+                scheduling.insert("lookback".to_owned(), lookback);
+            }
+            _ => {
+                elastic.insert(
+                    "scheduling".to_owned(),
+                    Json::object([("interval", Json::str("5m")), ("lookback", lookback)]),
+                );
+            }
+        }
+    }
+    if let Some(Json::Object(graylog)) = blocks.get_mut("graylog")
+        && !graylog.contains_key("aggregation")
+        && let Some(Json::Object(schedule)) = graylog.get_mut("schedule")
+        && draw.chance(2, 3)
+    {
+        schedule.shift_remove("cron");
+        schedule.insert("window".to_owned(), Json::str("1h"));
+        schedule.insert("every".to_owned(), Json::str("5m"));
+    }
+}
+
+/// One object of `kind` over `names`: valid, with its references drawn and
+/// some of its values respelled, before a fault is injected.
+pub fn linked(draw: &mut Draw<'_, '_>, kind: ObjectKind, names: &Names) -> Json {
+    let mut value = objects::valid(draw, kind);
+    link(draw, kind, &mut value, names);
+    if draw.chance(1, 3) {
+        respelled(draw, &mut value);
+    }
+    if draw.chance(1, 3) {
+        advised(draw, &mut value);
+    }
+    value
+}
+
+/// A file's line ends and byte-order mark: `\r\n` one time in twelve, a mark
+/// one in sixteen.
+fn decorate(draw: &mut Draw<'_, '_>, mut text: String) -> Vec<u8> {
+    if draw.chance(1, 12) {
+        text = text.replace('\n', "\r\n");
+    }
+    if draw.chance(1, 16) {
+        text.insert(0, '\u{feff}');
+    }
+    text.into_bytes()
+}
+
+/// The bytes of an object file: the YAML of `value` (one in five has a field
+/// wrong, `finish`), with a byte-order mark one time in sixteen and `\r\n`
+/// line ends one in twelve. Returns whether a fault was injected too.
+pub fn file_text(draw: &mut Draw<'_, '_>, kind: ObjectKind, value: Json) -> (Vec<u8>, bool) {
+    let object = objects::finish(draw, kind, value);
+    let fault = object.fault.is_some();
+    (decorate(draw, object.text), fault)
+}
+
+/// [`file_text`] with no field broken.
+pub fn valid_file_text(draw: &mut Draw<'_, '_>, kind: ObjectKind, value: Json) -> Vec<u8> {
+    let object = objects::finish_without_fault(draw, kind, value);
+    decorate(draw, object.text)
+}
+
+/// One file of the workspace.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    /// Its path from the root (`objects/rules/a.yaml`).
+    pub path: String,
+    /// What it is, for an object file.
+    pub kind: Option<ObjectKind>,
+    /// Its `metadata.uuid`, for an object file.
+    pub uuid: Option<String>,
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+    /// Whether a field of it was broken.
+    pub fault: bool,
+}
+
+/// A generated workspace.
+#[derive(Debug, Clone, Default)]
+pub struct Workspace {
+    /// Every file that is not configuration, in the order they were drawn.
+    pub entries: Vec<Entry>,
+    /// The configuration folder.
+    pub config: Config,
+    /// The text of `lint.toml`, when the workspace has one.
+    pub lint: Option<String>,
+    /// The text of `paths.toml`, when the workspace has one.
+    pub paths: Option<String>,
+}
+
+fn stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
+    let name = match value.get("name") {
+        Some(Json::Str(name)) => name.clone(),
+        _ => String::new(),
+    };
+    match draw.below(4) {
+        0 | 1 => opentide_workspace::lint::stems::expected_stem(&name, "slug")
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or_else(|| draw.slug()),
+        2 => draw.slug(),
+        _ => uuid_of(value).unwrap_or_else(|| draw.slug()),
+    }
+}
+
+/// The path of an object file of `family`: in its folder, mostly with the
+/// name lint expects or a slug, sometimes `.yml`, `.debug.yaml`, nested or
+/// with no folder of its own.
+fn place(draw: &mut Draw<'_, '_>, family: &str, stem: &str, taken: &[Entry]) -> String {
+    let folder = FAMILIES
+        .iter()
+        .find(|(name, _)| *name == family)
+        .map_or("rules", |(_, folder)| folder);
+    let suffix = match draw.below(12) {
+        0 | 1 => ".yml",
+        2 => ".debug.yaml",
+        _ => ".yaml",
+    };
+    let nested = if draw.chance(1, 10) { "team/" } else { "" };
+    let mut path = format!("objects/{folder}/{nested}{stem}{suffix}");
+    let mut copy = 0;
+    while taken.iter().any(|entry| entry.path == path) {
+        copy += 1;
+        path = format!("objects/{folder}/{nested}{stem}-{copy}{suffix}");
+    }
+    path
+}
+
+/// A workspace: up to four rules, three threats and three objectives with
+/// their references drawn over each other, the files that are not objects,
+/// a configuration folder, a `lint.toml` and a `paths.toml`.
+pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
+    let mut kinds = Vec::new();
+    for _ in 0..draw.below(5) {
+        kinds.push(if draw.flip() {
+            ObjectKind::RuleV1_1
+        } else {
+            ObjectKind::RuleV1_0
+        });
+    }
+    kinds.extend((0..draw.below(4)).map(|_| ObjectKind::ThreatV1_0));
+    kinds.extend((0..draw.below(4)).map(|_| ObjectKind::ObjectiveV1_0));
+    // Every object first, so a reference can name any of them.
+    let mut values: Vec<(ObjectKind, Json)> = kinds
+        .into_iter()
+        .map(|kind| (kind, objects::valid(draw, kind)))
+        .collect();
+    // A UUID used twice: the index keeps one and reports the other.
+    if values.len() > 1 && draw.chance(1, 8) {
+        let from = draw.below(values.len());
+        let to = draw.below(values.len());
+        if let Some(uuid) = values.get(from).and_then(|(_, value)| uuid_of(value))
+            && let Some((_, value)) = values.get_mut(to)
+        {
+            set_uuid(value, &uuid);
+        }
+    }
+    let mut names = Names::default();
+    for (kind, value) in &values {
+        names.add(*kind, value);
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    for (kind, mut value) in values {
+        link(draw, kind, &mut value, &names);
+        if draw.chance(1, 3) {
+            respelled(draw, &mut value);
+        }
+        if draw.chance(1, 3) {
+            advised(draw, &mut value);
+        }
+        let stem = stem(draw, &value);
+        let uuid = uuid_of(&value);
+        let (bytes, fault) = file_text(draw, kind, value);
+        let path = place(draw, kind.family(), &stem, &entries);
+        entries.push(Entry {
+            path,
+            kind: Some(kind),
+            uuid,
+            bytes,
+            fault,
+        });
+    }
+    for _ in 0..draw.below(3) {
+        let (path, bytes): (&str, &[u8]) = match draw.below(6) {
+            0 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
+            1 => ("objects/threats/binary.yaml", b"\xff\xfe not text"),
+            2 => ("objects/objectives/empty.yaml", b""),
+            3 => (
+                "objects/rules/no-uuid.yaml",
+                b"name: no uuid\nmetadata:\n  name: x\n",
+            ),
+            4 => ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
+            _ => ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
+        };
+        if entries.iter().all(|entry| entry.path != path) {
+            entries.push(Entry {
+                path: path.to_owned(),
+                kind: None,
+                uuid: None,
+                bytes: bytes.to_vec(),
+                fault: true,
+            });
+        }
+    }
+    let config = if draw.chance(3, 4) {
+        config::configuration_without_fault(draw)
+    } else {
+        config::configuration(draw)
+    };
+    let lint = draw.chance(3, 4).then(|| render::toml(&config::lint(draw)));
+    let paths = draw.chance(1, 8).then(|| {
+        match draw.below(3) {
+            0 => "[paths.objects]\nrule = \"detections/\"\n",
+            1 => "[paths.objects]\nrule = \"objects/rules/\"\n",
+            _ => "[paths.objects]\nrule = \"objects/rules/team/\"\n",
+        }
+        .to_owned()
+    });
+    Workspace {
+        entries,
+        config,
+        lint,
+        paths,
+    }
+}
+
+impl Workspace {
+    /// The workspace written into a fresh [`MemoryFs`], under [`ROOT`].
+    pub fn fs(&self) -> Arc<MemoryFs> {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir(Path::new(ROOT).join(".opentide/configurations/platforms"));
+        for (_, folder) in FAMILIES {
+            fs.create_dir(Path::new(ROOT).join("objects").join(folder));
+        }
+        for file in &self.config.files {
+            fs.write(
+                Path::new(ROOT)
+                    .join(".opentide/configurations")
+                    .join(&file.path),
+                file.text.as_str(),
+            );
+        }
+        if let Some(lint) = &self.lint {
+            fs.write(
+                Path::new(ROOT).join(".opentide/configurations/lint.toml"),
+                lint.as_str(),
+            );
+        }
+        if let Some(paths) = &self.paths {
+            fs.write(
+                Path::new(ROOT).join(".opentide/configurations/paths.toml"),
+                paths.as_str(),
+            );
+        }
+        for entry in &self.entries {
+            fs.write(Path::new(ROOT).join(&entry.path), entry.bytes.clone());
+        }
+        fs
+    }
+}
+
+/// How a workspace opens: the repository is [`ROOT`].
+pub fn options() -> Options {
+    Options {
+        roots: RootOptions {
+            repo: Some(PathBuf::from(ROOT)),
+            cwd: PathBuf::from(ROOT),
+            ..RootOptions::default()
+        },
+    }
+}
+
+/// Opens the workspace over `fs`; `None` when its configuration cannot be
+/// read (a generated configuration may have one field wrong).
+pub fn open(fs: &Arc<MemoryFs>) -> Option<opentide_workspace::Workspace> {
+    opentide_workspace::Workspace::open(Arc::clone(fs) as Arc<dyn FileSystem>, options()).ok()
+}
+
+/// The bytes a deterministic spread of inputs is read from: 4 KiB of a
+/// multiplicative sequence per `seed`. For the tests of the generators and of
+/// the targets that draw from them.
+#[cfg(test)]
+pub(crate) fn spread(seed: u32) -> Vec<u8> {
+    (0..4096u32)
+        .map(|i| {
+            let mixed = i
+                .wrapping_mul(2_654_435_761)
+                .wrapping_add(seed.wrapping_mul(40_503));
+            u8::try_from((mixed >> 13) & 0xff).unwrap_or(0)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arbitrary::Unstructured;
+
+    fn drawn(bytes: &[u8]) -> Workspace {
+        let mut u = Unstructured::new(bytes);
+        workspace(&mut Draw::new(&mut u))
+    }
+
+    #[test]
+    fn an_empty_input_is_an_empty_workspace_that_opens() {
+        let workspace = drawn(&[]);
+        assert!(workspace.entries.is_empty());
+        let fs = workspace.fs();
+        assert!(open(&fs).is_some());
+    }
+
+    #[test]
+    fn the_spread_draws_every_family_and_a_reference_of_each_kind() {
+        let (mut rules, mut threats, mut objectives) = (0, 0, 0);
+        let (mut detection, mut chaining, mut threats_field, mut parent) = (0, 0, 0, 0);
+        let mut broken = 0;
+        for seed in 0..200 {
+            for entry in drawn(&spread(seed)).entries {
+                let text = String::from_utf8_lossy(&entry.bytes);
+                match entry.kind.map(ObjectKind::family) {
+                    Some("rule") => rules += 1,
+                    Some("threat") => threats += 1,
+                    Some("objective") => objectives += 1,
+                    _ => broken += 1,
+                }
+                detection += usize::from(text.contains("detection_model"));
+                chaining += usize::from(text.contains("chaining"));
+                threats_field +=
+                    usize::from(text.contains("threats:") || text.contains("\"threats\""));
+                parent += usize::from(text.contains("parent"));
+            }
+        }
+        for (what, count) in [
+            ("rules", rules),
+            ("threats", threats),
+            ("objectives", objectives),
+            ("odd files", broken),
+            ("detection_model", detection),
+            ("chaining", chaining),
+            ("objective threats", threats_field),
+            ("signal parent", parent),
+        ] {
+            assert!(count > 0, "the spread never drew {what}");
+        }
+    }
+
+    #[test]
+    fn a_generated_workspace_opens_unless_its_configuration_is_wrong() {
+        let mut opened = 0;
+        for seed in 0..100 {
+            let workspace = drawn(&spread(seed));
+            if open(&workspace.fs()).is_some() {
+                opened += 1;
+            } else {
+                assert!(
+                    workspace.config.fault.is_some() || workspace.paths.is_some(),
+                    "seed {seed}: it does not open and nothing was broken"
+                );
+            }
+        }
+        assert!(opened > 50, "{opened} of 100 open");
+    }
+
+    #[test]
+    fn a_respelled_word_is_the_same_word() {
+        let mut u = Unstructured::new(&[3, 1, 4, 1, 5, 9, 2, 6]);
+        let mut draw = Draw::new(&mut u);
+        for word in ["High", "Data Breach", "clear"] {
+            for _ in 0..8 {
+                let spelled = respell(&mut draw, word);
+                let fold = |text: &str| {
+                    text.chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .flat_map(char::to_lowercase)
+                        .collect::<String>()
+                };
+                assert_eq!(fold(&spelled), fold(word), "{spelled}");
+            }
+        }
+    }
+}

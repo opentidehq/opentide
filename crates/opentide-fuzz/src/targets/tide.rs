@@ -6,6 +6,7 @@ use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
 pub mod objects;
+pub mod workspace;
 
 use super::lang::exercise;
 use crate::Target;
