@@ -9,6 +9,12 @@
 # does not run doctests: `cargo test --workspace --doc` runs them, as CI does
 # (ci.yml, job `engine-test`: `cargo test --workspace --locked --doc`).
 
+# The `mutants` profile (at the end) needs wrapper scripts (0.9.98, experimental),
+# `relative-to` (0.9.99) and profile inheritance (0.9.115): an older nextest says so
+# here instead of failing to parse. CI pins 0.9.148.
+nextest-version = "0.9.115"
+experimental = ["wrapper-scripts"]
+
 [profile.default]
 # A test past 60s is reported as slow. The LSP stdio tests drive a child server,
 # and one that hangs would otherwise hold the run until the job times out.
@@ -67,3 +73,31 @@ failure-output = "immediate-final"
 # target/nextest/ci/junit.xml, under the workspace root (nextest's store
 # directory does not follow CARGO_TARGET_DIR).
 path = "junit.xml"
+
+# The nightly's mutation testing (nightly.yml's `mutants` job passes
+# `--cargo-test-arg=--profile=mutants`): the default profile's tests, each
+# process under an address-space cap (MUTANTS_TEST_AS_MB, set by the job), so a
+# mutant that loops while allocating fails its test instead of exhausting the
+# runner's memory ("The runner has received a shutdown signal", run
+# 47460346599). Linux only: prlimit is util-linux's.
+[scripts.wrapper.mutants-cap]
+command = { command-line = "scripts/ci/mutants-test-wrapper.sh", relative-to = "workspace-root" }
+
+# The one test that needs more: opentide-lucene's million-field long run holds
+# about 2.1 GB resident (2.8 GB of address space; it aborted under 2 GiB, which
+# fails the baseline and so the whole shard).
+[scripts.wrapper.mutants-cap-large]
+command = { command-line = "scripts/ci/mutants-test-wrapper.sh --as-mb=4096", relative-to = "workspace-root" }
+
+[profile.mutants]
+inherits = "default"
+
+[[profile.mutants.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "binary_id(opentide-lucene::long_runs) and test(a_million_fields_groups_and_ranges)"
+run-wrapper = "mutants-cap-large"
+
+[[profile.mutants.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "all()"
+run-wrapper = "mutants-cap"
