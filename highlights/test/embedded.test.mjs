@@ -198,12 +198,33 @@ test('the Elastic query languages are their own grammars', () => {
   assert.ok(where && where[1].some((s) => s.startsWith('keyword.')), JSON.stringify(where));
 });
 
-test('the Elastic key and value stay YAML key and value scopes', () => {
+test('the Elastic key is a YAML key and its selector value an enumeration member, as the server colours them (#1809)', () => {
   const all = tokens(elasticRule('    type: esql\n    query: FROM logs-*'));
   const key = scopesOf(all, 'type')[0];
-  assert.ok(key.some((s) => s.startsWith('variable.other.property')), key.join(' '));
+  assert.equal(key.at(-1), 'entity.name.tag.yaml.tide', key.join(' '));
   const value = scopesOf(all, 'esql')[0];
-  assert.ok(value.some((s) => s.startsWith('string.unquoted.plain')), value.join(' '));
+  assert.deepEqual(value.slice(-2), ['variable.other.enummember.tide', 'support.constant.enum.tide']);
+});
+
+test('every Elastic selector value the server reads is an enumeration member, any other `language` a plain value (#1809)', () => {
+  for (const [head, word] of [
+    ['    type: esql', 'esql'],
+    ['    type: eql', 'eql'],
+    ['    type: query', 'query'],
+    ['    type: threshold', 'threshold'],
+    ['    type: new_terms', 'new_terms'],
+    ['    type: query\n    language: kuery', 'kuery'],
+    ['    type: query\n    language: lucene', 'lucene'],
+    ['    language: lucene', 'lucene'],
+    ['    type: "esql"', 'esql'],
+  ]) {
+    const all = tokens(elasticRule(`${head}\n    query: x`));
+    const scopes = scopesOf(all, word)[0];
+    assert.deepEqual(scopes.slice(-2), ['variable.other.enummember.tide', 'support.constant.enum.tide'], head);
+  }
+  // `language: other` after an event type is no enumeration value: the server colours it as a string.
+  const other = scopesOf(tokens(elasticRule('    type: query\n    language: other\n    query: x')), 'other')[0];
+  assert.equal(other.at(-1), 'string.unquoted.plain.out.yaml.tide', other.join(' '));
 });
 
 test('the Elastic query is left to the server when no type or language selects it', () => {
