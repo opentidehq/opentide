@@ -19,6 +19,7 @@ opentide-core.workspace = true
 foldhash.workspace = true
 opentide-highlight.workspace = true
 opentide-parse.workspace = true
+opentide-spec.workspace = true
 logos.workspace = true
 rowan.workspace = true
 strsim.workspace = true

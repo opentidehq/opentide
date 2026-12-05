@@ -720,6 +720,26 @@ pub proof fn lemma_ascii_char(bytes: Seq<u8>, at: int)
     lemma_char_end(bytes, at);
 }
 
+/// Whether a white-space character starts at `i` of `b`: Unicode's
+/// `White_Space` (`char::is_whitespace`), as UTF-8 bytes. U+0009 to U+000D,
+/// U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+/// U+205F and U+3000. A lexer that reads it from bytes holds its reader to
+/// `char::is_whitespace` with a test over every `char`.
+pub open spec fn white_space_at(b: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i < b.len()
+    &&& {
+        let c = b[i];
+        ||| 0x09u8 <= c <= 0x0Du8
+        ||| c == 0x20u8
+        ||| c == 0xC2u8 && i + 1 < b.len() && (b[i + 1] == 0x85u8 || b[i + 1] == 0xA0u8)
+        ||| c == 0xE1u8 && i + 2 < b.len() && b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
+            <= 0x8Au8 || b[i + 2] == 0xA8u8 || b[i + 2] == 0xA9u8 || b[i + 2] == 0xAFu8)
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
+        ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
+    }
+}
+
 /// The value of an ASCII hex digit (`0`-`9`, `a`-`f`, `A`-`F`), and `None`
 /// for any other byte: no sign, no blank, no `0x`.
 pub open spec fn hex_digit(b: u8) -> Option<u8> {
