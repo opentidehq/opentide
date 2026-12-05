@@ -1639,6 +1639,81 @@ mod tests {
         }
     }
 
+    const MILLION: usize = 1_000_000;
+
+    /// `tests/long_runs.rs`'s million openers, counted (`count_reads`).
+    fn million_openers() -> Vec<String> {
+        let mut all = Vec::new();
+        for quote in ["\"", "'"] {
+            all.push(format!(
+                "a.b = {quote}{}",
+                format!("\\{quote}").repeat(MILLION / 2)
+            ));
+            all.push(format!(
+                "a.b = {quote}{} and c.d = 'x' and e.f = \"y\"",
+                format!("\\{quote}").repeat(MILLION / 2)
+            ));
+            all.push(quote.repeat(MILLION));
+        }
+        all
+    }
+
+    /// `tests/long_runs.rs`'s million words, cuts and transformers, counted.
+    fn million_words() -> Vec<String> {
+        vec![
+            "a.".repeat(MILLION / 2),
+            "a.b".repeat(MILLION / 3),
+            "len(".repeat(MILLION / 4),
+            format!("a.b {}", "inv ".repeat(MILLION / 4)),
+            format!("a.b {}", "existsin.x ".repeat(MILLION / 11)),
+            format!("a.b {}", "intolower( ".repeat(MILLION / 11)),
+            format!("{{{}", "val(".repeat(MILLION / 4)),
+            "< val(".repeat(MILLION / 6),
+        ]
+    }
+
+    /// The bytes `lex` reads of `source`, counted.
+    fn counted(source: &str) -> usize {
+        READS.set(0);
+        assert!(!lex(source).is_empty());
+        READS.get()
+    }
+
+    /// Found by review (#2366), #2377: each quote of an unterminated string
+    /// of escaped quotes scanned to the end of the text for a closing one.
+    /// The bytes the scans read are counted, not timed: a million openers
+    /// are read about once (measured: at most 1.0 per byte; the bound is the
+    /// old test's 2), each a scan to the end without the memo.
+    #[test]
+    fn a_million_unterminated_openers_are_read_once() {
+        for source in million_openers() {
+            let reads = counted(&source);
+            assert!(
+                reads <= 2 * source.len(),
+                "{reads} bytes read for {}: {:?}",
+                source.len(),
+                source.get(..12)
+            );
+        }
+    }
+
+    /// A word's parts, a transformer's `(` and the post-pass's cuts, a
+    /// million bytes of each: each reads its own bytes about twice (measured:
+    /// at most 2.09 per byte, `existsin.x`; the bound is 2.25, the proved one
+    /// 90).
+    #[test]
+    fn a_million_words_and_cuts_are_read_about_twice() {
+        for source in million_words() {
+            let reads = counted(&source);
+            assert!(
+                4 * reads <= 9 * source.len(),
+                "{reads} bytes read for {}: {:?}",
+                source.len(),
+                source.get(..12)
+            );
+        }
+    }
+
     /// The proved transformer check is the list's: every name, and every
     /// name with a letter changed, dropped or added.
     #[test]

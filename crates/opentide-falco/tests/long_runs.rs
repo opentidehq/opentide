@@ -54,6 +54,9 @@ fn one_huge_token_of_every_kind() {
 /// linear (`lexer::lex_reads_total`, #2711); this holds the shapes that would
 /// rescan, at a size where a scan per opener to the end of the text could not
 /// finish: a million openers, each of which used to read to the end.
+/// The same inputs are counted in the crate (`lexer::tests::a_million_*`:
+/// at most 2 bytes read per byte for the quotes, 2.25 for the words); this
+/// runs them through the whole analysis, on the browser module's stack.
 #[test]
 fn unterminated_openers_are_read_once() {
     on_small_stack(|| {
