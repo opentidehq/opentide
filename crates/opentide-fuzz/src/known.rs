@@ -14,7 +14,7 @@
 //! target says which target runs and whether it is strict. The replay opens
 //! one with `strict` for each known input and each regression, and the random
 //! runs open a tolerant one. With no scope open nothing is tolerated: the
-//! the tests of each check, and any other caller, are strict.
+//! tests of each check, and any other caller, are strict.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
