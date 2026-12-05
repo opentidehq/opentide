@@ -219,6 +219,9 @@ thread_local! {
     /// The bytes the post-pass read on this thread: what `fix_spans`' ghost
     /// count counts.
     static FIX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The bytes the typed literal's scan read on this thread (a part of
+    /// `SCAN_READS`).
+    static TYPED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 verus! {
@@ -252,6 +255,15 @@ fn count_scan_reads(n: usize) {
     SCAN_READS.with(|reads| reads.set(reads.get() + n));
     #[cfg(not(test))]
     let _ = n;
+}
+
+/// Counts `n` bytes read by the typed literal's scan, in a test build: a
+/// callback's scan (`count_scan_reads`), also counted on its own.
+#[verifier::external_body]
+fn count_typed_reads(n: usize) {
+    #[cfg(test)]
+    TYPED_READS.with(|reads| reads.set(reads.get() + n));
+    count_scan_reads(n);
 }
 
 /// Counts `n` bytes read by the post-pass (`fix_spans`), in a test build: the
@@ -935,7 +947,7 @@ fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> (r: Option<usize>)
     } else {
         len - at
     };
-    count_scan_reads(if j < len { j + 1 - at } else { len - at });
+    count_typed_reads(if j < len { j + 1 - at } else { len - at });
     if j < len && b[j] == b')' {
         proof {
             encode_utf8_valid_utf8(s@);
@@ -1942,6 +1954,56 @@ pub(crate) mod tests {
         // The counts count: a source of one unclosed string reads each byte.
         let (scans, _) = reads_of(&format!("\"{}", "a".repeat(n)));
         assert_eq!(scans, n);
+    }
+
+    /// The bytes the typed literal's scan read in one `lex_kql` of `source`.
+    fn typed_reads_of(source: &str) -> usize {
+        TYPED_READS.with(|r| r.set(0));
+        let lexemes = lex_kql(source);
+        assert_eq!(
+            lexemes.last().map(|l| usize::from(l.range.end())),
+            (!source.is_empty()).then_some(source.len())
+        );
+        TYPED_READS.with(std::cell::Cell::get)
+    }
+
+    /// #1694, counted (it was timed, and failed on a busy runner): the
+    /// scan read its line at every `datetime(`. The bytes it reads stay within
+    /// the input's length, and four times the input reads four times the
+    /// bytes; scanning per `datetime(` read 16 times.
+    #[test]
+    fn unclosed_typed_literals_are_linear() {
+        let n = 5_000;
+        let small = typed_reads_of(&"datetime(a ".repeat(n));
+        let large = typed_reads_of(&"datetime(a ".repeat(4 * n));
+        assert!(small > 0, "the scan ran");
+        assert!(
+            large <= "datetime(a ".len() * 4 * n,
+            "{large} bytes read for {} of input: a scan per literal",
+            "datetime(a ".len() * 4 * n
+        );
+        assert!(
+            large < small * 8,
+            "{small} bytes read for {n} literals, {large} for {}: not linear",
+            4 * n
+        );
+        // Each line is scanned once, from its first `datetime(` to its end: 14
+        // bytes a line (`(a datetime(b` and the newline). Scanning again at the
+        // second `datetime(` reads 17.
+        assert_eq!(typed_reads_of(&"datetime(a datetime(b\n".repeat(n)), 14 * n);
+    }
+
+    /// #2639: a character no token takes (`#`) once restarted logos with
+    /// fresh `extras`, dropping the memo at every such character.
+    #[test]
+    fn an_error_token_keeps_the_typed_literal_memo() {
+        let source = "datetime(a #".repeat(20_000);
+        let read = typed_reads_of(&source);
+        assert!(
+            read <= source.len(),
+            "{read} bytes read for {} of input: a scan per literal",
+            source.len()
+        );
     }
 
     #[test]
