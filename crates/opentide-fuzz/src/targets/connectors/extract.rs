@@ -1,0 +1,325 @@
+//! Rule extraction (#2780): what `opentide generate extract` turns a tenant's
+//! listing into. The listing is the tenant's word, so the conversions read
+//! JSON that has any shape; what they write is a file in a folder.
+//!
+//! Oracles: every file stem is one safe path component and no two plans'
+//! files share a name (compared in lower case); every file's YAML loads back
+//! as a mapping; a document written as YAML reads back as the same document.
+
+use arbitrary::Unstructured;
+use opentide_connectors::extract::plan::{self, Item, Names, Plan};
+use opentide_connectors::extract::{
+    STEM_LIMIT, defender, elastic, rule_yaml, sanitize_filename, sentinel,
+};
+use opentide_core::json::{Json, Object};
+
+use super::values::{list, object, string};
+use crate::{Target, oracles};
+
+/// The `extract` target.
+pub const TARGET: Target = Target {
+    name: "extract",
+    format: 1,
+    run: extract,
+};
+
+/// The keys of a Sentinel, Defender and Elastic listing, and of the
+/// documents they become.
+const KEYS: &[&str] = &[
+    // Sentinel (ARM nests a rule under `properties`)
+    "id",
+    "name",
+    "kind",
+    "etag",
+    "properties",
+    "displayName",
+    "enabled",
+    "query",
+    "queryFrequency",
+    "queryPeriod",
+    "severity",
+    "triggerOperator",
+    "triggerThreshold",
+    "suppressionDuration",
+    "suppressionEnabled",
+    "tactics",
+    "techniques",
+    "subTechniques",
+    "alertRuleTemplateName",
+    "templateVersion",
+    "eventGroupingSettings",
+    "aggregationKind",
+    "incidentConfiguration",
+    "createIncident",
+    "groupingConfiguration",
+    "reopenClosedIncident",
+    "entityMappings",
+    "customDetails",
+    "alertDetailsOverride",
+    "description",
+    // Defender
+    "title",
+    "schedule",
+    "frequency",
+    "lookback",
+    "status",
+    "createdBy",
+    "createdDateTime",
+    "lastModifiedBy",
+    "queryCondition",
+    "queryText",
+    "detectionAction",
+    "alertTemplate",
+    "category",
+    "recommendedActions",
+    "mitreTechniques",
+    "organizationalScope",
+    "responseActions",
+    "automatedActions",
+    "deviceGroups",
+    "isExcludedFromIncidentCorrelation",
+    "eventGroupingKind",
+    // Elastic
+    "rule_id",
+    "type",
+    "language",
+    "interval",
+    "from",
+    "to",
+    "risk_score",
+    "author",
+    "threat",
+    "tactic",
+    "technique",
+    "subtechnique",
+    "reference",
+    "filters",
+    "index",
+    "data_view_id",
+    "threshold",
+    "field",
+    "value",
+    "cardinality",
+    "suppression",
+    "duration",
+    "machine_learning_job_id",
+    "anomaly_threshold",
+    "threat_query",
+    "threat_mapping",
+    "threat_indicator_path",
+    "new_terms_fields",
+    "history_window_start",
+    "timeline_title",
+    "building_block_type",
+    "investigation_fields",
+    "meta",
+    "immutable",
+    "rule_source",
+    "created_at",
+    "updated_at",
+    "exceptions_list",
+    "namespace_type",
+    "list_id",
+    "entries",
+    "negate",
+    "action_type_id",
+    "params",
+    "config",
+    "command",
+    "setup",
+    "note",
+    "max_signals",
+    "tags",
+    "false_positives",
+    "version",
+];
+
+fn extract(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    match u.int_in_range(0..=6)? {
+        0 => sentinel_plan(u),
+        1 => defender_plan(u),
+        2 => elastic_plan(u),
+        3 => sentinel_render(u),
+        4 => defender_render(u),
+        5 => elastic_document(u),
+        _ => files_and_yaml(u),
+    }
+}
+
+/// A rule that is an object with the fields a conversion needs most of the
+/// time, so a run gets past its first `need_text`.
+fn seeded_rule(u: &mut Unstructured<'_>) -> arbitrary::Result<Json> {
+    let mut members = object(u, 3, KEYS)?;
+    for key in ["id", "name", "displayName", "kind", "query"] {
+        if !members.contains_key(key) && u.ratio(3, 4)? {
+            members.insert(key.to_owned(), Json::Str(string(u)?));
+        }
+    }
+    Ok(Json::Object(members))
+}
+
+fn sentinel_plan(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let listed = list(u, 4, seeded_rule)?;
+    let tenant = string(u)?;
+    let key = Json::Array(listed.clone()).to_compact();
+    let build = |names: &mut Names| plan::sentinel(&listed, &tenant, names);
+    let mut names = Names::new();
+    let first = build(&mut names);
+    let mut taken = Vec::new();
+    check_plan("sentinel", &first, &mut taken);
+    // A second import into the same names: no file takes a name the first did.
+    let second = build(&mut names);
+    check_plan("sentinel (second run)", &second, &mut taken);
+    oracles::deterministic(key.as_bytes(), || build(&mut Names::new()));
+    Ok(())
+}
+
+fn defender_plan(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let listed = list(u, 3, |u| {
+        let id = string(u)?;
+        let copies = list(u, 3, |u| Ok((string(u)?, seeded_rule(u)?)))?;
+        Ok((id, copies))
+    })?;
+    let first = plan::defender(&listed);
+    check_plan("defender", &first, &mut Vec::new());
+    let key = format!("{listed:?}");
+    oracles::deterministic(key.as_bytes(), || plan::defender(&listed));
+    Ok(())
+}
+
+fn elastic_plan(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let rules = list(u, 4, seeded_rule)?;
+    let include_prebuilt = u.arbitrary()?;
+    let mut names = Names::new();
+    let mut taken = Vec::new();
+    let first = plan::elastic_page(&rules, include_prebuilt, &mut names);
+    check_plan("elastic", &first, &mut taken);
+    let second = plan::elastic_page(&rules, include_prebuilt, &mut names);
+    check_plan("elastic (second page)", &second, &mut taken);
+    let key = Json::Array(rules.clone()).to_compact();
+    oracles::deterministic(key.as_bytes(), || {
+        plan::elastic_page(&rules, include_prebuilt, &mut Names::new())
+    });
+    Ok(())
+}
+
+fn sentinel_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let rule = seeded_rule(u)?;
+    let tenant = string(u)?;
+    let flat = sentinel::flat_rule(&rule);
+    // Flattening twice changes nothing more: `properties` is merged up once.
+    oracles::idempotent(sentinel::flat_rule, &flat);
+    if let Json::Object(flat) = &flat
+        && let Ok(Some((name, text))) = sentinel::render(flat, &tenant)
+    {
+        let _ = name;
+        reads_back("sentinel::render", &text);
+    }
+    let _ = sentinel::file_stem(&string(u)?, &tenant, &string(u)?);
+    Ok(())
+}
+
+fn defender_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let rule = seeded_rule(u)?;
+    let uuid = string(u)?;
+    let tenants = list(u, 3, string)?;
+    let (resolved, _) = defender::rule_uuid(&uuid);
+    let _ = resolved;
+    if let Ok((stem, text)) = defender::render(&rule, &uuid, &tenants) {
+        reads_back("defender::render", &text);
+        stem_is_safe("defender::render", &stem);
+    }
+    let _ = defender::content(&rule);
+    Ok(())
+}
+
+fn elastic_document(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let rule = seeded_rule(u)?;
+    let make_custom = u.arbitrary()?;
+    let document = elastic::document(&rule, make_custom);
+    document_round_trips("elastic::document", &document);
+    let name = string(u)?;
+    stem_is_safe("elastic::filename", &elastic::filename(&name));
+    let _ = elastic::is_prebuilt(&rule);
+    Ok(())
+}
+
+/// `sanitize_filename`, `rule_yaml` and the YAML round trip on documents the
+/// bytes spell.
+fn files_and_yaml(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let name = string(u)?;
+    stem_is_safe("sanitize_filename", &sanitize_filename(&name));
+    let document = object(u, 4, KEYS)?;
+    document_round_trips("rule_yaml", &document);
+    Ok(())
+}
+
+/// A file named `stem` + `.yaml` is one file in the folder it is written to,
+/// on every system: no separator, no character Windows refuses, no control
+/// character, and a length the file systems accept.
+fn stem_is_safe(what: &str, stem: &str) {
+    assert!(
+        stem.len() <= STEM_LIMIT + 1,
+        "{what}: the stem is {} bytes, past {STEM_LIMIT}: {stem:?}",
+        stem.len()
+    );
+    assert!(
+        !stem
+            .chars()
+            .any(|c| "<>:\"/\\|?*".contains(c) || c.is_control()),
+        "{what}: the stem holds a character no file name may: {stem:?}"
+    );
+    let file = format!("{stem}.yaml");
+    let mut parts = std::path::Path::new(&file).components();
+    assert!(
+        matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        ),
+        "{what}: `{file}` is not one file inside its folder"
+    );
+}
+
+/// Every file of a plan is safe and loads as a mapping, and no file shares a
+/// name (case folded) with another of the plans that fed `taken`.
+fn check_plan(what: &str, plan: &Plan, taken: &mut Vec<String>) {
+    for item in &plan.items {
+        if let Item::File { stem, text } = item {
+            stem_is_safe(what, stem);
+            reads_back(what, text);
+            let lower = stem.to_lowercase();
+            assert!(
+                !taken.contains(&lower),
+                "{what}: two files are named {lower:?}"
+            );
+            taken.push(lower);
+        }
+    }
+}
+
+/// `text` is YAML whose root is a mapping.
+fn reads_back(what: &str, text: &str) {
+    let loaded = opentide_schema::node::load(text)
+        .unwrap_or_else(|error| panic!("{what}: the YAML written does not load: {error:?}"));
+    assert!(
+        matches!(
+            loaded.root_node().map(Json::from_node),
+            Some(Json::Object(_))
+        ),
+        "{what}: the YAML written is not a mapping:\n{text}"
+    );
+}
+
+/// The document as YAML reads back as the same document.
+fn document_round_trips(what: &str, document: &Object) {
+    let Ok(text) = rule_yaml(document) else {
+        return;
+    };
+    let loaded = opentide_schema::node::load(&text)
+        .unwrap_or_else(|error| panic!("{what}: the YAML written does not load: {error:?}"));
+    let back = loaded.root_node().map(Json::from_node);
+    assert!(
+        back.as_ref() == Some(&Json::Object(document.clone())),
+        "{what}: the document did not come back as it was:\n   was: {document:?}\n  back: {back:?}\n  yaml: {text:?}"
+    );
+}

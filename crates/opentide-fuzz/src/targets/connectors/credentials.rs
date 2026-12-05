@@ -1,0 +1,470 @@
+//! Credentials, TLS, proxies and the CI event (#2780): what a person's setup
+//! and environment hand the connectors, and what `deploy` reads from the CI
+//! platform's variables and the GitHub event file.
+//!
+//! Oracles: an error is a typed value; no secret planted in a value the
+//! connectors only carry appears in an error, a `Debug` or a message
+//! (`no_secret`).
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::OnceLock;
+
+use arbitrary::Unstructured;
+use opentide_compile::git;
+use opentide_connectors::connector::TenantContext;
+use opentide_connectors::credentials::{self, Mode, Origin};
+use opentide_connectors::entra::{self, CredentialNames, FederationNames};
+use opentide_connectors::google_secops::auth;
+use opentide_connectors::proxy;
+use opentide_connectors::tenant::Tenant;
+use opentide_connectors::{Credential, Environment, HttpClient, HttpSettings, Secret, tls};
+use opentide_core::json::{Json, Object};
+use tokio_util::sync::CancellationToken;
+
+use super::values::{list, object, string};
+use crate::input::rest;
+use crate::{Target, oracles};
+
+/// The `credentials` target.
+pub const TARGET: Target = Target {
+    name: "credentials",
+    format: 1,
+    run: credentials,
+};
+
+/// A token that must not come out anywhere: it is put in the values a
+/// connector holds as a secret.
+const SECRET: &str = "s3cr3t-Tok3n-ZZ91";
+
+/// The setup keys of Entra-backed tenants.
+const SETUP_KEYS: &[&str] = &[
+    "auth",
+    "azure_tenant_id",
+    "azure_client_id",
+    "azure_client_secret",
+    "oidc_token",
+    "oidc_token_file",
+    "oidc_request_url",
+    "oidc_request_token",
+    "oidc_audience",
+    "credentials",
+    "ssl",
+    "ca_bundle",
+    "proxy",
+];
+
+const NAMES: CredentialNames = CredentialNames {
+    auth: "auth",
+    tenant_id: "azure_tenant_id",
+    client_id: "azure_client_id",
+    client_secret: "azure_client_secret",
+    federation: FederationNames {
+        token: "oidc_token",
+        token_file: "oidc_token_file",
+        request_url: "oidc_request_url",
+        request_token: "oidc_request_token",
+        audience: "oidc_audience",
+    },
+};
+
+fn credentials(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    match u.int_in_range(0..=5)? {
+        0 => resolve(u),
+        1 => entra_source(u),
+        2 => adc(u),
+        3 => bundle_and_proxy(u),
+        4 => ci_event(u),
+        _ => revision(u),
+    }
+}
+
+/// A setup value: `$NAME`, `${NAME}`, the secret itself, a literal.
+fn setup_value(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    Ok(match u.int_in_range(0..=5)? {
+        0 => format!("${}", variable(u)?),
+        1 => format!("${{{}}}", variable(u)?),
+        2 => SECRET.to_owned(),
+        3 => format!("${SECRET}"),
+        _ => string(u)?,
+    })
+}
+
+fn variable(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    Ok(match u.int_in_range(0..=3)? {
+        0 => "TOKEN".to_owned(),
+        1 => "AZ-SECRET".to_owned(),
+        _ => string(u)?,
+    })
+}
+
+/// An environment of a few variables, one of them holding the secret.
+fn environment(u: &mut Unstructured<'_>) -> arbitrary::Result<Environment> {
+    let mut pairs = list(u, 5, |u| Ok((variable(u)?, string(u)?)))?;
+    if u.arbitrary::<bool>()? {
+        pairs.push(("TOKEN".to_owned(), SECRET.to_owned()));
+    }
+    Ok(Environment::from_pairs(pairs))
+}
+
+fn mode(u: &mut Unstructured<'_>) -> arbitrary::Result<Mode> {
+    Ok(if u.arbitrary()? {
+        Mode::Counting
+    } else {
+        Mode::Required
+    })
+}
+
+/// The secret is in the environment: the resolved value is `***` wherever it
+/// is shown, and a refusal names the variable, not its value.
+fn resolve(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let value = setup_value(u)?;
+    let env = environment(u)?;
+    let origin = Origin {
+        platform: "sentinel",
+        tenant: "t",
+        key: "client_secret",
+    };
+    match credentials::resolve(&value, &env, mode(u)?, origin) {
+        Ok(resolved) => oracles::no_secret(&[SECRET], &format!("{resolved:?}")),
+        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
+    }
+    Ok(())
+}
+
+fn tenant_setup(u: &mut Unstructured<'_>) -> arbitrary::Result<Object> {
+    let mut setup = Object::new();
+    for key in SETUP_KEYS {
+        if u.ratio(1, 3)? {
+            let value = if *key == "auth" {
+                Json::Str((*u.choose(&["client_secret", "oidc", "other"])?).to_owned())
+            } else if u.ratio(1, 8)? {
+                Json::Object(object(u, 1, SETUP_KEYS)?)
+            } else {
+                Json::Str(setup_value(u)?)
+            };
+            setup.insert((*key).to_owned(), value);
+        }
+    }
+    Ok(setup)
+}
+
+/// A tenant's setup through `Tenant::from_setup`, then the Entra credential it
+/// chose; the secret is in the tenant and must not be in a message.
+fn entra_source(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let setup = tenant_setup(u)?;
+    let env = environment(u)?;
+    let defaults = HttpSettings::default();
+    let tenant = match Tenant::from_setup("sentinel", "t", &setup, &env, mode(u)?, &defaults) {
+        Ok(tenant) => tenant,
+        Err(error) => {
+            oracles::no_secret(&[SECRET], &format!("{error} {error:?}"));
+            return Ok(());
+        }
+    };
+    oracles::no_secret(&[SECRET], &format!("{tenant:?}"));
+    let Ok(http) = HttpClient::new(&tenant.label, &tenant.http, &env, None) else {
+        return Ok(());
+    };
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    match entra::source(cx, NAMES) {
+        Ok(source) => oracles::no_secret(&[SECRET], &format!("{source:?}")),
+        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
+    }
+    Ok(())
+}
+
+/// Google SecOps credentials: a service account key as JSON or a path, and the
+/// Application Default Credentials the environment names.
+fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let Ok(dir) = tempfile::tempdir() else {
+        return Ok(());
+    };
+    let key_file = dir.path().join("key.json");
+    let key = Json::Object(object(
+        u,
+        2,
+        &[
+            "type",
+            "client_email",
+            "private_key",
+            "private_key_id",
+            "token_uri",
+            "client_id",
+            "client_secret",
+            "refresh_token",
+            "quota_project_id",
+            "project_id",
+        ],
+    )?);
+    let key_text = if u.arbitrary::<bool>()? {
+        key.to_compact()
+    } else {
+        string(u)?
+    };
+    if std::fs::write(&key_file, &key_text).is_err() {
+        return Ok(());
+    }
+    let path = key_file.to_string_lossy().into_owned();
+    let mut pairs = vec![("HOME".to_owned(), dir.path().to_string_lossy().into_owned())];
+    if u.arbitrary::<bool>()? {
+        pairs.push((auth::credentials_variable(), path.clone()));
+    }
+    if u.ratio(1, 4)? {
+        pairs.push(("GCE_METADATA_HOST".to_owned(), string(u)?));
+    }
+    let env = Environment::from_pairs(pairs);
+    let value = match u.int_in_range(0..=4)? {
+        0 => None,
+        1 => Some(Credential::Value(Secret::new(path))),
+        2 => Some(Credential::Value(Secret::new(key_text))),
+        3 => Some(Credential::Value(Secret::new(string(u)?))),
+        _ => Some(Credential::Placeholder {
+            variable: string(u)?,
+        }),
+    };
+    match auth::load(value.as_ref(), &env) {
+        Ok(credentials) => {
+            let _ = credentials.quota_project();
+        }
+        Err(error) => {
+            // The key's private parts are never in the reason.
+            let planted: Vec<&str> = ["private_key", "client_secret", "refresh_token"]
+                .iter()
+                .filter_map(|name| key.get(name).and_then(Json::as_str))
+                .collect();
+            oracles::no_secret(&planted, &format!("{error:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// A CA bundle of any bytes, and a proxy URL of any text.
+fn bundle_and_proxy(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    if u.arbitrary::<bool>()? {
+        let bytes = rest(u);
+        let Ok(dir) = tempfile::tempdir() else {
+            return Ok(());
+        };
+        let path = dir.path().join("bundle.pem");
+        if std::fs::write(&path, bytes).is_ok() {
+            match tls::read_bundle(&path) {
+                Ok(certificates) => {
+                    assert!(!certificates.is_empty(), "an empty bundle was accepted");
+                }
+                Err(error) => {
+                    let _ = format!("{error} {error:?}");
+                }
+            }
+        }
+        return Ok(());
+    }
+    let text = if u.ratio(1, 2)? {
+        format!(
+            "{}://user:{SECRET}@{}",
+            *u.choose(&["http", "https", "socks5", ""])?,
+            string(u)?
+        )
+    } else {
+        string(u)?
+    };
+    match proxy::parse(&text) {
+        Ok(_) => {
+            // What is shown is the origin: no user, no password.
+            if let Some(shown) = proxy::redact(&text) {
+                oracles::no_secret(&[SECRET], &shown);
+            }
+        }
+        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
+    }
+    Ok(())
+}
+
+/// A repository of two commits that touch `rules/`, built once with the `git`
+/// program (fixed data: no input changes it, so one copy serves every input).
+fn repository() -> Option<&'static std::path::Path> {
+    static REPOSITORY: OnceLock<Option<PathBuf>> = OnceLock::new();
+    REPOSITORY
+        .get_or_init(|| {
+            let dir = tempfile::tempdir().ok()?.keep();
+            let git_in = |args: &[&str]| {
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_AUTHOR_NAME", "t")
+                    .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                    .env("GIT_COMMITTER_NAME", "t")
+                    .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+            };
+            git_in(&["init", "-q", "-b", "main"])?;
+            std::fs::create_dir_all(dir.join("rules")).ok()?;
+            std::fs::write(dir.join("rules/a.yaml"), "name: a\n").ok()?;
+            git_in(&["add", "-A"])?;
+            git_in(&["commit", "-q", "-m", "first"])?;
+            std::fs::write(dir.join("rules/b.yaml"), "name: b\n").ok()?;
+            std::fs::write(dir.join("rules/a.yaml"), "name: a2\n").ok()?;
+            git_in(&["add", "-A"])?;
+            git_in(&["commit", "-q", "-m", "second"])?;
+            Some(dir)
+        })
+        .as_deref()
+}
+
+/// The commit the repository's HEAD is at.
+fn head_of(repo: &std::path::Path) -> Option<String> {
+    let head = std::fs::read_to_string(repo.join(".git/refs/heads/main")).ok()?;
+    Some(head.trim().to_owned())
+}
+
+/// The variables of a CI run (GitHub's, GitLab's, Azure's) and the event file
+/// GitHub writes: the diff source, the pushed branch, the default branch, and
+/// the files changed in a repository of two commits.
+fn ci_event(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let (Ok(dir), Some(repo)) = (tempfile::tempdir(), repository()) else {
+        return Ok(());
+    };
+    let event = dir.path().join("event.json");
+    let body = if u.ratio(3, 4)? {
+        Json::Object(object(
+            u,
+            3,
+            &[
+                "before",
+                "after",
+                "ref",
+                "repository",
+                "default_branch",
+                "pull_request",
+                "base",
+                "head",
+                "sha",
+                "number",
+                "commits",
+                "forced",
+                "created",
+            ],
+        )?)
+        .to_compact()
+    } else {
+        string(u)?
+    };
+    if std::fs::write(&event, body).is_err() {
+        return Ok(());
+    }
+    let mut vars: Vec<(&str, String)> = Vec::new();
+    for name in [
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_REF",
+        "GITHUB_SHA",
+        "GITHUB_BASE_REF",
+        "TF_BUILD",
+        "BUILD_REASON",
+        "BUILD_SOURCEBRANCH",
+        "CI",
+        "CI_PIPELINE_SOURCE",
+        "CI_COMMIT_BRANCH",
+        "CI_COMMIT_BEFORE_SHA",
+        "CI_DEFAULT_BRANCH",
+        "OPENTIDE_DEFAULT_BRANCH",
+        "OPENTIDE_PUSH_BASE",
+    ] {
+        if u.ratio(1, 3)? {
+            let value = match name {
+                "GITHUB_ACTIONS" | "TF_BUILD" | "CI" => "true".to_owned(),
+                "GITHUB_EVENT_NAME" => {
+                    (*u.choose(&["push", "pull_request", "schedule"])?).to_owned()
+                }
+                "GITHUB_REF" => format!("refs/heads/{}", string(u)?),
+                _ => string(u)?,
+            };
+            vars.push((name, value));
+        }
+    }
+    if u.arbitrary::<bool>()? {
+        vars.push(("GITHUB_EVENT_PATH", event.to_string_lossy().into_owned()));
+    }
+    vars.push(("GITHUB_TOKEN", SECRET.to_owned()));
+    // The checkout of each platform is the repository.
+    for name in [
+        "GITHUB_WORKSPACE",
+        "CI_PROJECT_DIR",
+        "BUILD_SOURCESDIRECTORY",
+    ] {
+        vars.push((name, repo.to_string_lossy().into_owned()));
+    }
+    // A commit the repository holds, among the ones it does not.
+    let named = u.ratio(1, 2)?;
+    if let Some(head) = head_of(repo).filter(|_| named) {
+        vars.push(("GITHUB_SHA", head.clone()));
+        vars.push(("CI_COMMIT_SHA", head.clone()));
+        vars.push(("BUILD_SOURCEVERSION", head));
+    }
+    let lookup = |name: &str| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let ci = git::ci(&lookup);
+    let _ = git::is_change_request(ci, &lookup);
+    let _ = git::pushed_branch(ci, &lookup);
+    let _ = git::default_branch(ci, &lookup);
+    let _ = git::default_branch_push(ci, &lookup);
+    let source = git::diff_source(&lookup);
+    if let Err(error) = git::changed_paths_noted(repo, repo, &lookup, source) {
+        oracles::no_secret(&[SECRET], &format!("{} {error:?}", error.message()));
+        assert!(
+            matches!(error.exit_code(), 1 | 2),
+            "an exit code of {}",
+            error.exit_code()
+        );
+    }
+    Ok(())
+}
+
+/// A rev spec of any text through `commit_changes` in a repository of two
+/// commits: the files of a commit, or an error that says something.
+fn revision(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let Some(repo) = repository() else {
+        return Ok(());
+    };
+    let spec = match u.int_in_range(0..=6)? {
+        0 => "HEAD".to_owned(),
+        1 => format!("HEAD~{}", string(u)?),
+        2 => format!("HEAD^{{{}}}", string(u)?),
+        3 => format!("{}^{{{}}}", string(u)?, string(u)?),
+        4 => format!("@{{{}}}", string(u)?),
+        5 => format!(":/{}", string(u)?),
+        _ => string(u)?,
+    };
+    let folder = (*u.choose(&["", "rules", "rules/a.yaml", "."])?).to_owned();
+    let folder = if u.ratio(1, 4)? { string(u)? } else { folder };
+    let no_env = |_: &str| None::<std::ffi::OsString>;
+    match git::commit_changes(repo, &no_env, &spec, &folder) {
+        Ok(changes) => {
+            // Sorted by path, as `git diff` lists them.
+            let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+            let mut sorted = paths.clone();
+            sorted.sort_unstable();
+            assert_eq!(
+                paths, sorted,
+                "the changes of {spec:?} are not in path order"
+            );
+        }
+        Err(error) => assert!(
+            !error.message().is_empty(),
+            "an error with no message for {spec:?}"
+        ),
+    }
+    Ok(())
+}
