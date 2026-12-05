@@ -209,8 +209,13 @@ fn sentinel_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let rule = seeded_rule(u)?;
     let tenant = string(u)?;
     let flat = sentinel::flat_rule(&rule);
-    // Flattening twice changes nothing more: `properties` is merged up once.
-    oracles::idempotent(sentinel::flat_rule, &flat);
+    // Not an idempotence check: `properties` is merged up once, and a rule
+    // that nests `properties.properties` is flattened again by a second pass,
+    // which nothing promises against.
+    assert!(
+        matches!(flat, Json::Object(_)),
+        "flat_rule: anything in, an object out, not {flat:?}"
+    );
     if let Json::Object(flat) = &flat
         && let Ok(Some((name, text))) = sentinel::render(flat, &tenant)
     {
