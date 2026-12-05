@@ -5,10 +5,113 @@ use arbitrary::Unstructured;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
 
 use opentide_core::{ByteSpan, Range, scans_from_the_start};
+use opentide_highlight::Profile;
 
 use crate::Target;
 use crate::input::text;
 use crate::oracles::{self, Cover, budgets};
+
+mod metamorphic;
+mod query_at;
+mod requests;
+pub use requests::offsets;
+
+/// The bytes at the front of a language target's input that pick its
+/// [`Setting`]: the platform (its dialect), the profile and the ES|QL stack,
+/// one byte each. A missing byte is 0, and 0 is each choice's default.
+pub const SETTING_BYTES: usize = 3;
+
+/// The bytes that pick the default setting: what a saved input of format 1
+/// (text only) is given in front, so it runs as it always did.
+pub const DEFAULT_SETTING: [u8; SETTING_BYTES] = [0; SETTING_BYTES];
+
+/// The saved inputs of the corpora in `crates/testdata` are text, as they
+/// were before the setting: `saved::inputs` puts the default setting in
+/// front of them. A target of another area has no setting.
+#[must_use]
+pub fn corpus_prefix(target: &str) -> &'static [u8] {
+    if TARGETS
+        .iter()
+        .any(|t| t.name == target && t.name != "query_at")
+    {
+        &DEFAULT_SETTING
+    } else {
+        &[]
+    }
+}
+
+/// What a language target draws before the query: the dialect or profile the
+/// query is read in. Drawn from the front of the input ([`draw`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setting {
+    /// The platform, as a `configurations` key, or `""`: it names the dialect
+    /// (Defender or Sentinel KQL, Carbon Black or Graylog Lucene, HarfangLab
+    /// or Bitdefender YARA).
+    pub platform: &'static str,
+    /// Where the text sits: a file, a search, or a rule block's query (CQL
+    /// correlation, Exabeam and Datadog rule, YARA-L sections).
+    pub profile: Profile,
+    /// The Elastic stack an ES|QL query runs on; `"nine"` is one that does not
+    /// parse and checks every stack.
+    pub stack: Option<&'static str>,
+}
+
+impl Setting {
+    /// The setting the engines call theirs.
+    pub fn engine(&self) -> opentide_highlight::Setting<'_> {
+        opentide_highlight::Setting {
+            platform: self.platform,
+            profile: self.profile,
+            stack: self.stack,
+        }
+    }
+}
+
+/// The platforms a language's queries run on, whose dialect or checks differ:
+/// the first is none. Every language has at least that one.
+#[must_use]
+pub fn platforms(language: LanguageId) -> &'static [&'static str] {
+    match language {
+        LanguageId::Kql => &["", "sentinel", "microsoft_defender"],
+        LanguageId::Lucene => &["", "elastic", "carbon_black_cloud", "graylog"],
+        LanguageId::Yara => &["", "harfanglab", "bitdefender"],
+        LanguageId::Spl => &["", "splunk"],
+        LanguageId::Esql | LanguageId::Eql | LanguageId::Kuery => &["", "elastic"],
+        LanguageId::Cql => &["", "crowdstrike"],
+        LanguageId::Exabeam => &["", "exabeam"],
+        LanguageId::Datadog => &["", "datadog"],
+        LanguageId::Yaral => &["", "google_secops"],
+        LanguageId::Falco => &["", "sysdig"],
+        _ => &[""],
+    }
+}
+
+/// The stacks a target draws from; the first is none.
+pub const STACKS: [Option<&str>; 6] = [
+    None,
+    Some("8.19"),
+    Some("9.1"),
+    Some("9.5"),
+    Some("serverless"),
+    Some("nine"),
+];
+
+const PROFILES: [Profile; 3] = [Profile::File, Profile::Search, Profile::Rule];
+
+/// Reads the setting from the front of the input: [`SETTING_BYTES`] bytes,
+/// each taken modulo the number of its choices.
+pub fn draw(u: &mut Unstructured<'_>, language: LanguageId) -> Setting {
+    let mut byte = || u.bytes(1).ok().and_then(<[u8]>::first).copied().unwrap_or(0);
+    let platforms = platforms(language);
+    let platform = platforms.get(byte() as usize % platforms.len()).copied();
+    let profile = PROFILES.get(byte() as usize % PROFILES.len()).copied();
+    let stack = STACKS.get(byte() as usize % STACKS.len()).copied();
+    Setting {
+        platform: platform.unwrap_or(""),
+        profile: profile.unwrap_or_default(),
+        stack: stack.flatten(),
+    }
+}
 
 /// What a file's path is called in the in-memory workspace a target builds.
 const QUERY_PATH: &str = "/w/fuzz.query";
@@ -16,14 +119,30 @@ const QUERY_PATH: &str = "/w/fuzz.query";
 /// The path of a Tide object file in that workspace.
 const TIDE_PATH: &str = "/w/objects/rules/fuzz.yaml";
 
+/// Everything an editor asks of a document, for the text alone: [`exercise_with`]
+/// under the default setting. Tide YAML takes this one.
+pub fn exercise(language: LanguageId, text: &str) {
+    let default = Setting {
+        platform: "",
+        profile: Profile::File,
+        stack: None,
+    };
+    exercise_with(language, text, &default);
+}
+
 /// Everything an editor asks of a document: analysis, hover, completion and
-/// signature help at a few offsets, and for Tide its index, outline, links,
+/// signature help at offsets drawn from the text, semantic tokens, and each
+/// language's own requests ([`requests`]); for Tide its index, outline, links,
 /// lens and inlay hints. A panic or a run past the fuzzer's `-timeout` is
 /// the failure, and so is a parse whose events took a repair
 /// (`opentide_parse::repairs`): a grammar's bug, which `build` survives,
 /// and so is a scalar map or an assembled injection that took one
 /// (`opentide_analysis::tide::repairs`): a decoder's bug.
-pub fn exercise(language: LanguageId, text: &str) {
+///
+/// `setting` is what the query is read as: the engines take it for the
+/// analysis, hover, completion and signature help, so the Defender or the Graylog
+/// dialect, the rule profile and an ES|QL stack are all reached.
+pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     let path = match language {
         LanguageId::TideYaml => TIDE_PATH,
         _ => QUERY_PATH,
@@ -61,13 +180,33 @@ pub fn exercise(language: LanguageId, text: &str) {
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
-        let _ = opentide_analysis::hover(&host, language, text, offset);
-        let _ = opentide_analysis::completions(&host, language, text, offset);
-        let _ = opentide_analysis::signature_help(&host, language, text, offset);
+    // The same text read as the drawn setting says: the findings and tokens
+    // are as right as the default's.
+    if let Some(engine) = opentide_analysis::engines::engine(language) {
+        let found = engine.analyze_for(text, &setting.engine());
+        let ranges: Vec<Range> = found
+            .diagnostics
+            .iter()
+            .map(|d| d.range)
+            .chain(found.tokens.iter().map(|t| t.range))
+            .collect();
+        oracles::ranges_valid(text, &ranges);
+        let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
+        oracles::spans_valid(text, &spans);
+        oracles::tokens_tile(text, &spans, Cover::Sparse);
     }
-    work.check(language, text.len());
+    // Twelve offsets, drawn from the text, in windows of two (six requests
+    // each, as the default's and as the setting's): a window's work is held
+    // to the budget of one analysis and twelve requests.
+    let mut work = work;
+    for window in offsets(language, text, &response.tokens, 12).chunks(2) {
+        for &offset in window {
+            requests::positional(&host, language, text, offset, setting);
+        }
+        work.check(language, text.len());
+        work = Work::read(language);
+    }
+    requests::whole(language, text, setting);
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -77,6 +216,7 @@ pub fn exercise(language: LanguageId, text: &str) {
         let _ = opentide_analysis::tide::reference_lens(text, &index);
         let _ = opentide_analysis::tide::inlay_hints(text, &index);
     }
+    metamorphic::exercise(language, text, setting);
     assert_eq!(
         opentide_parse::repairs(),
         repairs,
@@ -203,19 +343,23 @@ impl Work {
     }
 }
 
-/// One target for a language: the input's text, up to its first invalid byte.
+/// One target for a language: the setting, then the input's text, up to its
+/// first invalid byte (`FORMAT` 2: format 1 was the text alone).
 macro_rules! language {
     ($($function:ident: $name:literal => $language:ident,)*) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-                exercise(LanguageId::$language, text(u));
+                let setting = draw(u, LanguageId::$language);
+                exercise_with(LanguageId::$language, text(u), &setting);
                 Ok(())
             }
         )*
 
-        /// The language targets, in the order cargo-fuzz's binaries had.
+        /// The language targets, in the order cargo-fuzz's binaries had, and
+        /// `query_at`.
         pub const TARGETS: &[Target] = &[
-            $(Target { name: $name, format: 1, run: $function },)*
+            $(Target { name: $name, format: 2, run: $function },)*
+            Target { name: "query_at", format: 1, run: query_at::run },
         ];
     };
 }

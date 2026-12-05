@@ -151,6 +151,7 @@ target! {
     exabeam: exabeam_saved, exabeam_random;
     yara: yara_saved, yara_random;
     yaral: yaral_saved, yaral_random;
+    query_at: query_at_saved, query_at_random;
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;

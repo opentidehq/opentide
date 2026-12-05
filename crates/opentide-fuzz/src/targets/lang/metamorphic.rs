@@ -1,0 +1,169 @@
+//! Rewrites that must not change what is wrong with a query (#2768): adding
+//! comments and whitespace between tokens, renaming a `let`, adding
+//! parentheses. The diagnostic codes of the rewritten query are the codes of
+//! the query (`oracles::same_codes`), for KQL, SPL, ES|QL and EQL. Only a
+//! query that parses is rewritten: what an engine recovers to is its own.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use opentide_analysis::LanguageId;
+use opentide_core::ByteSpan;
+
+use super::Setting;
+use crate::oracles;
+
+/// Holds each rewrite of `text` to the codes of `text`.
+pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
+    if !matches!(
+        language,
+        LanguageId::Kql | LanguageId::Spl | LanguageId::Esql | LanguageId::Eql
+    ) {
+        return;
+    }
+    let Some(engine) = opentide_analysis::engines::engine(language) else {
+        return;
+    };
+    let found = engine.analyze_for(text, &setting.engine());
+    if found.diagnostics.iter().any(|d| d.code.ends_with("_parse_error")) {
+        return;
+    }
+    let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
+    for (name, rewritten) in rewrites(language, text, &spans) {
+        let after = engine.analyze_for(&rewritten, &setting.engine()).diagnostics;
+        let verdict = catch_unwind(AssertUnwindSafe(|| {
+            oracles::same_codes(&found.diagnostics, &after);
+        }));
+        if let Err(payload) = verdict {
+            let message = payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|m| (*m).to_owned()))
+                .unwrap_or_default();
+            panic!(
+                "metamorphic ({name}) on {language:?}: {message}\n  query: {}\n  rewritten: {}",
+                text.escape_debug(),
+                rewritten.escape_debug()
+            );
+        }
+    }
+}
+
+/// The comment each language ends a line with or brackets.
+fn comment(language: LanguageId, body: &str) -> (String, bool) {
+    match language {
+        // SPL's comment is bracketed by backticks, and has no end of line.
+        LanguageId::Spl => (format!("```{body}```"), false),
+        _ => (format!("// {body}"), true),
+    }
+}
+
+/// The rewrites of `text` that apply, each named.
+fn rewrites(language: LanguageId, text: &str, tokens: &[ByteSpan]) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    // A comment before and one after.
+    let (note, line) = comment(language, "note");
+    let sep = if line { "\n" } else { " " };
+    out.push(("a comment first", format!("{note}{sep}{text}")));
+    out.push(("a comment last", format!("{text}\n{note}")));
+    // Whitespace doubled where it lies between tokens.
+    let doubled = doubled_gaps(text, tokens);
+    if doubled != text {
+        out.push(("whitespace doubled between tokens", doubled));
+    }
+    if language == LanguageId::Kql
+        && let Some(renamed) = renamed_let(text)
+    {
+        out.push(("a let renamed", renamed));
+    }
+    if let Some(wrapped) = parenthesised(language, text) {
+        out.push(("parentheses added", wrapped));
+    }
+    out
+}
+
+/// `text` with each space or line break that is outside every token doubled.
+fn doubled_gaps(text: &str, tokens: &[ByteSpan]) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for (at, ch) in text.char_indices() {
+        out.push(ch);
+        if (ch == ' ' || ch == '\n') && !tokens.iter().any(|t| t.start <= at && at < t.end) {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// The text with its one `let name =` renamed everywhere, when that is safe
+/// to say: no quote or comment in the text to hide a use of the name in, and
+/// the name appears as a whole word only.
+fn renamed_let(text: &str) -> Option<String> {
+    if text.contains(['\'', '"', '`', '/', '@']) || text.contains("renamed_") {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut words = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).peekable();
+    while let Some(word) = words.next() {
+        if word == "let"
+            && let Some(name) = words.peek().copied()
+            && !name.is_empty()
+            && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            names.push(name);
+        }
+    }
+    let [name] = names.as_slice() else {
+        return None;
+    };
+    // Whole-word replacement by a scan that keeps every other byte.
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word == name {
+            out.push_str("renamed_");
+        }
+        out.push_str(word);
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    Some(out)
+}
+
+/// The text with parentheses put round what they leave the meaning of: a
+/// whole KQL tabular expression (with no statement before it), a condition
+/// after the last `where` of a pipeline, a whole implicit SPL search.
+fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || text.contains(['/', '`', '\'', '"']) {
+        return None;
+    }
+    match language {
+        LanguageId::Kql if !text.contains(';') => Some(format!("({text}\n)")),
+        LanguageId::Spl if !text.contains(['|', '[']) => Some(format!("({text}\n)")),
+        LanguageId::Esql | LanguageId::Spl => {
+            let lower = text.to_ascii_lowercase();
+            let at = lower.rfind("| where ")?;
+            let (head, condition) = text.split_at(at + "| where ".len());
+            (!condition.contains('|')).then(|| format!("{head}({condition}\n)"))
+        }
+        LanguageId::Eql if !text.contains('|') => {
+            let lower = text.to_ascii_lowercase();
+            let at = lower.find(" where ")?;
+            let (head, condition) = text.split_at(at + " where ".len());
+            (!lower.starts_with("sequence")
+                && !lower.starts_with("sample")
+                && !lower.contains("[")
+                && !condition.trim().is_empty())
+            .then(|| format!("{head}({condition}\n)"))
+        }
+        _ => None,
+    }
+}

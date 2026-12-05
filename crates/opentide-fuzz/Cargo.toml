@@ -33,6 +33,7 @@ opentide-cql.workspace = true
 opentide-datadog.workspace = true
 opentide-eql.workspace = true
 opentide-esql.workspace = true
+opentide-highlight.workspace = true
 opentide-kql.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true

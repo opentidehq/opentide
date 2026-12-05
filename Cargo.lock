@@ -3548,6 +3548,7 @@ dependencies = [
  "opentide-datadog",
  "opentide-eql",
  "opentide-esql",
+ "opentide-highlight",
  "opentide-kql",
  "opentide-lsp",
  "opentide-parse",
