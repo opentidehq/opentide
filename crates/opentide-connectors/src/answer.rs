@@ -158,9 +158,11 @@ impl Credentials {
         if !self.echoed(text) {
             return text.to_owned();
         }
-        self.0.iter().fold(text.to_owned(), |text, credential| {
-            text.replace(credential.as_str(), "***")
-        })
+        // Proved (`opentide_core::mask`, #2632): every byte an occurrence of a
+        // credential covers is masked, those that overlap one another as one,
+        // and no credential is left, a masked neighbour's `*` included.
+        let credentials: Vec<&str> = self.0.iter().map(String::as_str).collect();
+        opentide_core::mask::mask_secrets(text, &credentials, "***")
     }
 
     /// Every string and key of *json* with each credential it holds
@@ -569,6 +571,34 @@ mod tests {
             .insert("x-api-key", "abcdefgh12345678".parse().unwrap());
         let masked = Credentials::of(&request).mask(b"abcdefgh12345678-and-more".to_vec());
         assert_eq!(String::from_utf8(masked).unwrap(), "***");
+    }
+
+    #[test]
+    fn credentials_that_overlap_are_masked_whole() {
+        // Longest first, the sequential replace left `CDEFGH` of the second
+        // in clear once the first was replaced (#2632).
+        let mut request = request_with("authorization", "Bearer 12345678AB");
+        request
+            .headers_mut()
+            .insert("x-api-key", "ABCDEFGHIJ".parse().unwrap());
+        let credentials = Credentials::of(&request);
+        assert_eq!(credentials.mask_text("12345678ABCDEFGHIJ"), "***");
+        assert_eq!(
+            credentials.mask_text("x 12345678AB y ABCDEFGHIJ"),
+            "x *** y ***"
+        );
+    }
+
+    #[test]
+    fn a_credential_the_mask_would_join_is_masked_again() {
+        let mut request = request_with("authorization", "Bearer Pr0d-key-admin*");
+        request
+            .headers_mut()
+            .insert("x-api-key", "swordfish42".parse().unwrap());
+        let credentials = Credentials::of(&request);
+        let masked = credentials.mask_text("Pr0d-key-adminswordfish42");
+        assert!(!masked.contains("Pr0d-key-admin*"), "{masked}");
+        assert_eq!(credentials.mask_text(&masked), masked);
     }
 
     #[test]

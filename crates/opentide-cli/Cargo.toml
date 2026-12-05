@@ -56,6 +56,8 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
 opentide-dataset.workspace = true
 clap = { workspace = true, features = ["env", "string"] }
 # The renderers' styles (render::text) and the console streams they reach.
@@ -223,3 +225,7 @@ portable-pty = "0.9"
 insta.workspace = true
 # The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
 snapbox.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

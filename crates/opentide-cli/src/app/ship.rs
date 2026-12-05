@@ -244,7 +244,7 @@ impl Run<'_> {
             let document = run.document(self.duration_ms());
             out.write_all(document_text(&document, self.indent).as_bytes())?;
             out.flush()?;
-            return Ok(outcome.exit_code.code());
+            return Ok(outcome.exit().code());
         }
         let stdout = self.console(self.host.stdout_tty);
         let stderr = self.console(self.host.stderr_tty);
@@ -272,7 +272,7 @@ impl Run<'_> {
             )?;
             err.flush()?;
         }
-        if !run.refused && outcome.exit_code != ExitCode::Usage {
+        if !run.refused && outcome.exit() != ExitCode::Usage {
             let markdown = summary::fit(
                 &summary::deploy_summary(&run.result, None, Some(true)),
                 summary::MAX_SUMMARY_BYTES,
@@ -316,7 +316,7 @@ impl Run<'_> {
         }
         out.flush()?;
         err.flush()?;
-        Ok(outcome.exit_code.code())
+        Ok(outcome.exit().code())
     }
 
     /// `share` and its subcommands (UC-4.4b, #834): the group's options

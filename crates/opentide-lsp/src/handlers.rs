@@ -984,22 +984,27 @@ fn mark_configuration(session: &Session) {
     }
 }
 
+/// The text after the editor's changes, in order (`didChange`): a change with
+/// a range replaces it, one without replaces the whole text. Proved
+/// (`crate::edit`, #2634): the result is the editor's text for every text and
+/// every sequence of changes, and no position can fall off a char boundary,
+/// since the edit counts chars and never slices bytes.
 fn apply_content_changes(
     text: impl Into<String>,
     changes: impl IntoIterator<Item = lsp::TextDocumentContentChangeEvent>,
 ) -> String {
-    let mut current = text.into();
-    for change in changes {
-        match change.range {
-            Some(range) => {
-                let start = offset(&current, range.start);
-                let end = offset(&current, range.end).max(start);
-                current.replace_range(start..end, &change.text);
-            }
-            None => current = change.text,
-        }
-    }
-    current
+    let position = |p: lsp::Position| crate::edit::Pos {
+        line: p.line,
+        character: p.character,
+    };
+    let changes: Vec<crate::edit::Change> = changes
+        .into_iter()
+        .map(|change| crate::edit::Change {
+            range: change.range.map(|r| (position(r.start), position(r.end))),
+            text: change.text,
+        })
+        .collect();
+    crate::edit::apply_changes(text.into(), &changes)
 }
 
 /// Read again the files a watcher reports: an object file re-indexes its
@@ -2671,18 +2676,25 @@ fn suggestion_range(code: &str, range: Range, text: Option<&str>) -> Range {
         return range;
     }
     let units: usize = word.chars().map(char::len_utf16).sum();
-    let end = Position::new(
-        range.start.line,
-        range
-            .start
-            .character
-            .saturating_add(u32::try_from(units).unwrap_or(u32::MAX)),
-    );
-    // Never past the diagnostic's own end.
-    if (end.line, end.character) > (range.end.line, range.end.character) {
-        return range;
+    // Proved (`crate::fixes::narrowed`, #2665): inside `range`, on its first
+    // line, unless it is the range itself.
+    let narrowed = crate::fixes::narrowed(fix_span(range), units);
+    Range::new(
+        Position::new(narrowed.start.line, narrowed.start.character),
+        Position::new(narrowed.end.line, narrowed.end.character),
+    )
+}
+
+/// `range` as the fix-all kernel reads it.
+fn fix_span(range: Range) -> crate::fixes::Span {
+    let pos = |p: Position| crate::edit::Pos {
+        line: p.line,
+        character: p.character,
+    };
+    crate::fixes::Span {
+        start: pos(range.start),
+        end: pos(range.end),
     }
-    Range::new(range.start, end)
 }
 
 /// Every suggestion of the document as one edit; overlapping ones after the
@@ -2709,20 +2721,16 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         })
         .collect();
     fixes.sort_by_key(|(range, _)| (range.start.line, range.start.character));
-    let mut edits: Vec<lsp::TextEdit> = Vec::new();
-    let mut last_end: Option<Position> = None;
-    for (range, new_text) in fixes {
-        if last_end.is_some_and(|end| {
-            (range.start.line, range.start.character) < (end.line, end.character)
-        }) {
-            continue;
-        }
-        last_end = Some(range.end);
-        edits.push(lsp::TextEdit {
-            range: lsp_range(range),
-            new_text,
-        });
-    }
+    // Proved (`crate::fixes::select_disjoint`, #2665): each edit is a
+    // suggestion's own, and they are sorted and pairwise disjoint.
+    let spans: Vec<crate::fixes::Span> = fixes.iter().map(|(range, _)| fix_span(*range)).collect();
+    let edits: Vec<lsp::TextEdit> = crate::fixes::select_disjoint(&spans)
+        .into_iter()
+        .map(|at| lsp::TextEdit {
+            range: lsp_range(fixes[at].0),
+            new_text: fixes[at].1.clone(),
+        })
+        .collect();
     if edits.is_empty() {
         return None;
     }

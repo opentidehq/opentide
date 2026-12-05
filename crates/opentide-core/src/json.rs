@@ -625,7 +625,7 @@ impl Object {
     /// [...]. If no equivalent key existed in the map: the new key-value pair
     /// is inserted, last in order"), and the keys of an `IndexMap` are unique.
     #[verifier::external_body]
-    pub(crate) fn put(&mut self, key: String, value: Json) -> (r: Option<Json>)
+    pub fn put(&mut self, key: String, value: Json) -> (r: Option<Json>)
         ensures
             final(self)@ == insert_member(old(self)@, key, value),
             r == match index_of(old(self)@, key@) {
@@ -639,12 +639,31 @@ impl Object {
 
     /// The value of `key`. Trusted adapter: `IndexMap::get`.
     #[verifier::external_body]
-    pub(crate) fn member(&self, key: &str) -> (r: Option<&Json>)
+    pub fn member(&self, key: &str) -> (r: Option<&Json>)
         ensures
             r matches Some(value) ==> index_of(self@, key@) matches Some(i) && *value == self@[i].1,
             r is None ==> index_of(self@, key@) is None,
     {
         self.0.get(key)
+    }
+
+    /// The value of `key`, taken out; the other members keep their order.
+    /// Trusted adapter: `IndexMap::shift_remove` (indexmap 2.14, "Remove the
+    /// key-value pair equivalent to `key` and return its value. Like
+    /// `Vec::remove`, the pair is removed by shifting all of the elements that
+    /// follow it, preserving their relative order"), and the keys of an
+    /// `IndexMap` are unique.
+    #[verifier::external_body]
+    pub fn take(&mut self, key: &str) -> (r: Option<Json>)
+        ensures
+            unique_keys(old(self)@),
+            unique_keys(final(self)@),
+            match index_of(old(self)@, key@) {
+                Some(i) => final(self)@ == old(self)@.remove(i) && r == Some(old(self)@[i].1),
+                None => final(self)@ == old(self)@ && r is None,
+            },
+    {
+        self.0.shift_remove(key)
     }
 
     /// Member `index`, in order. Trusted adapter: `IndexMap::get_index`, whose

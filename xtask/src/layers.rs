@@ -1131,6 +1131,8 @@ mod tests {
                 ("opentide-highlight", None),
                 ("opentide-kql", None),
                 ("opentide-spl", None),
+                ("opentide-spec", None),
+                ("vstd", None),
             ],
         ),
         (
@@ -1158,8 +1160,11 @@ mod tests {
             ],
         ),
         ("opentide-schema-derive", &[]),
-        ("opentide-cli", &[]),
-        ("opentide-cassette", &[("vstd", None)]),
+        ("opentide-cli", &[("vstd", None)]),
+        (
+            "opentide-cassette",
+            &[("opentide-core", None), ("vstd", None)],
+        ),
         (
             "opentide-connectors",
             &[("opentide-workspace", None), ("vstd", None)],

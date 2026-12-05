@@ -3182,6 +3182,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "opentide-core",
  "percent-encoding",
  "rcgen",
  "reqwest",
@@ -3258,6 +3259,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "vstd",
  "vt100",
  "walkdir",
  "which",
@@ -3577,6 +3579,7 @@ dependencies = [
  "opentide-core",
  "opentide-highlight",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -3589,6 +3592,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "url",
+ "vstd",
 ]
 
 [[package]]
