@@ -87,7 +87,7 @@ fn scan_tick(s: &str) -> Option<(Tick, usize)> {
 /// The dotted segments of a name (`a.b.c`): a callback, because logos'
 /// generated code for a repeated group recurses once per repetition and
 /// aborts the process on a long token.
-fn ident_tail(lex: &mut Lexer<'_, Expr>) {
+fn ident_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
     loop {
         let rest = lex.remainder().as_bytes();
         if rest.first() != Some(&b'.') {
@@ -870,9 +870,65 @@ enum Search {
 }
 
 /// Eval and where expressions, and the arguments of a call outside an
-/// aggregate: names, numbers and operators, each its own token.
+/// aggregate: names, numbers and operators, each its own token. A dynamic name
+/// (`a{b.c}d`) and a token name (`$name$`) are not read here: `dynamic_end` and
+/// `token_name_end` read them, proved, before this (#2748); logos reads the rest,
+/// and ends none of them past its token and four more bytes.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum Expr {
+    #[regex(r"\s", space_tail)]
+    Whitespace,
+    #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
+    Ident,
+    #[regex(r"[0-9]+(\.[0-9]+)?")]
+    Number,
+    #[token("|")]
+    Pipe,
+    #[token("[")]
+    LBracket,
+    #[token("]")]
+    RBracket,
+    #[token("(")]
+    LParen,
+    #[token(")")]
+    RParen,
+    #[token(",")]
+    Comma,
+    #[token("=")]
+    Eq,
+    #[token("==")]
+    Eq2,
+    #[token("!=")]
+    Ne,
+    #[token("<")]
+    Lt,
+    #[token(">")]
+    Gt,
+    #[token("<=")]
+    Le,
+    #[token(">=")]
+    Ge,
+    #[token("!")]
+    Bang,
+    #[token("+")]
+    Plus,
+    #[token("-")]
+    Minus,
+    #[token("*")]
+    Star,
+    #[token("/")]
+    Slash,
+    #[token("%")]
+    Percent,
+    #[token(".")]
+    Dot,
+}
+
+/// `Expr` as it was before `Dynamic` and `TokenName` moved out of logos (#2748): the reference
+/// that the proved scans and the reduced `Expr` are held to, token for token.
+#[cfg(test)]
+#[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
+enum ExprAsBefore {
     #[regex(r"\s", space_tail)]
     Whitespace,
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
@@ -1872,9 +1928,8 @@ thread_local! {
     static COMPOUND_REFUSALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The bytes the string scans read on this thread.
     static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The bytes the word and template scans read on this thread: logos's search words, the
-    /// searches inside a word for a `'`, a `+` or a `*`, and the `foreach` template scans.
-    static EXPR_EXTRA_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The bytes the dynamic name and token name scans read on this thread.
+    static NAME_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TERM_TAIL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -2181,8 +2236,6 @@ fn expr_kind(token: Expr) -> K {
         Expr::Whitespace => K::WHITESPACE,
         Expr::Ident => K::IDENT,
         Expr::Number => K::NUMBER_TOKEN,
-        Expr::Dynamic => K::DYNAMIC_NAME,
-        Expr::TokenName => K::TOKEN_NAME,
         Expr::Pipe => K::PIPE,
         Expr::LBracket => K::L_BRACKET,
         Expr::RBracket => K::R_BRACKET,
@@ -2356,14 +2409,12 @@ fn search_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(Search,
 
 /// The expression token at `pos` of `s`, logos's longest match (`Expr`): its
 /// kind and length. Trusted, as `search_at`. The bytes it reads (`reads`) are at
-/// most the token's and four more, except for the name runs that `Dynamic` and
-/// `TokenName` read before they fail and the longest match falls back to a
-/// shorter token: from the start, the run `[A-Za-z0-9_]*` and, after a `{`,
-/// `[A-Za-z_][A-Za-z0-9_.]*`; after a `$`, `[A-Za-z_][A-Za-z0-9_.:]*`. Those
-/// bytes are not counted: they are read again only by a start inside the run,
-/// which the token structure prevents (a name token takes the whole run, its
-/// dotted tail included) and the proof does not have (docs/internal/proofs.md;
-/// the test-only `EXPR_EXTRA_READS` counts them).
+/// most the token's and four more: a name or a number reads the character that ends it (a
+/// number, one more, the `.` and the character after it), a dotted name's tail (`ident_tail`)
+/// reads the `.` and the character after it, and white space reads its run and the character
+/// after it (`space_tail`, up to four bytes). The two tokens whose regexes read a run past the
+/// token before they fail, a dynamic name (`a{b}c`) and a token name (`$name$`), are not in
+/// `Expr`: `dynamic_end` and `token_name_end` read them, with proofs of their own.
 #[verifier::external_body]
 fn expr_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, usize)>)
     ensures
@@ -2379,18 +2430,7 @@ fn expr_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, usize)
 {
     let _ = reads;
     let mut lexer = Expr::lexer(s.get(pos..).unwrap_or(""));
-    let token = lexer.next();
-    #[cfg(test)]
-    count_expr_extra_reads(
-        s,
-        pos,
-        if matches!(token, Some(Ok(_))) {
-            lexer.span().end
-        } else {
-            0
-        },
-    );
-    match token {
+    match lexer.next() {
         Some(Ok(token)) => Some((expr_kind(token), lexer.span().end)),
         _ => None,
     }
@@ -2426,41 +2466,15 @@ fn count_compound_refusal() {
     COMPOUND_REFUSALS.with(|n| n.set(n.get() + 1));
 }
 
-/// Counts, in a test build, the bytes that `Dynamic` and `TokenName` read past the token `expr_at`
-/// returns, `token_len` bytes long (none: `0`), at `pos` of `s`: how far the name runs reach, by
-/// the row of docs/internal/proofs.md, from `pos` less the token. `Dynamic` reads `[A-Za-z0-9_]*`
-/// from the start, which a number or a name cut short of it (`1aaaa{b`) reads past its token, and,
-/// after a `{`, `[A-Za-z_][A-Za-z0-9_.]*`; `TokenName` reads, after a `$`, `[A-Za-z_][A-Za-z0-9_.:]*`.
-#[cfg(test)]
-fn count_expr_extra_reads(s: &str, pos: usize, token_len: usize) {
-    let b = s.as_bytes();
-    let name = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    let mut reach = pos;
-    while reach < b.len() && name(b[reach]) {
-        reach += 1;
-    }
-    if b.get(reach) == Some(&b'{') {
-        let mut j = reach + 1;
-        if b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
-            j += 1;
-            while j < b.len() && (name(b[j]) || b[j] == b'.') {
-                j += 1;
-            }
-        }
-        reach = j;
-    }
-    if b.get(pos) == Some(&b'$') {
-        let mut j = pos + 1;
-        if b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
-            j += 1;
-            while j < b.len() && (name(b[j]) || b[j] == b'.' || b[j] == b':') {
-                j += 1;
-            }
-        }
-        reach = reach.max(j);
-    }
-    let extra = reach.saturating_sub(pos + token_len);
-    EXPR_EXTRA_READS.with(|reads| reads.set(reads.get() + extra));
+/// Counts the bytes a dynamic name or token name scan read, in a test build: `n` of them and the one
+/// that ended the run, which the proof adds to `Names::dynr` and `Names::tnr`. This mirrors them, so
+/// that a test can hold the proved bound to a measure.
+#[verifier::external_body]
+fn count_name_reads(n: usize) {
+    #[cfg(test)]
+    NAME_READS.with(|reads| reads.set(reads.get() + n + 1));
+    #[cfg(not(test))]
+    let _ = n;
 }
 
 /// Counts `n` bytes read by the scan of a raw-text quoted part that does not
@@ -2565,7 +2579,7 @@ pub open spec fn alpha(c: u8) -> bool {
 
 /// Whether the byte class `class` takes `c`: `0` letters, digits and `_`;
 /// `1` those and `:`; `2` those and `.`, `*`; `4` those and `.`; `5` letters and
-/// `_`; any other, upper-case letters, digits and `_`.
+/// `_`; `6` those of `0` and `.`, `:`; any other, upper-case letters, digits and `_`.
 pub open spec fn class_takes(class: u8, c: u8) -> bool {
     let name = alpha(c) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8;
     if class == 0 {
@@ -2578,6 +2592,8 @@ pub open spec fn class_takes(class: u8, c: u8) -> bool {
         name || c == 0x2Eu8
     } else if class == 5 {
         alpha(c) || c == 0x5Fu8
+    } else if class == 6 {
+        name || c == 0x2Eu8 || c == 0x3Au8
     } else {
         (0x41u8 <= c <= 0x5Au8) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8
     }
@@ -2651,6 +2667,7 @@ fn run_of(s: &str, i: usize, class: u8, reads: &mut Ghost<int>) -> (end: usize)
             2 => is_name(c) || c == b'.' || c == b'*',
             4 => is_name(c) || c == b'.',
             5 => is_alpha(c) || c == b'_',
+            6 => is_name(c) || c == b'.' || c == b':',
             _ => (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') || c == b'_',
         };
         assert(takes == class_takes(class, c));
@@ -3549,6 +3566,308 @@ fn prefix_field_end(s: &str, pos: usize, memo: &mut RunMemo, reads: &mut Ghost<i
     }
 }
 
+/// The bytes `class` takes from `i` up to where its run ends are all taken.
+proof fn lemma_run_takes(b: Seq<u8>, class: u8, i: int, k: int)
+    requires
+        0 <= i <= k < run_end(b, class, i),
+    ensures
+        class_takes(class, b[k]),
+    decreases k - i,
+{
+    if i < k {
+        lemma_run_takes(b, class, i + 1, k);
+    }
+}
+
+/// Whether the dynamic name that logos's `Dynamic` reads from where a run of name characters
+/// ends, at `r`, ends where `e` says (`end_is`): `{`, a letter or `_`, name characters and `.`,
+/// `}`, and name characters, as many as there are.
+pub open spec fn dyn_tail(b: Seq<u8>, r: int) -> Option<int> {
+    let j = run_end(b, 4, r + 2);
+    if 0 <= r && r + 1 < b.len() && b[r] == 0x7Bu8 && class_takes(5, b[r + 1]) && j < b.len()
+        && b[j] == 0x7Du8 {
+        Some(run_end(b, 0, j + 1))
+    } else {
+        None
+    }
+}
+
+/// The end of the dynamic name that starts at `p` (`[A-Za-z0-9_]*\{[A-Za-z_][A-Za-z0-9_.]*\}
+/// [A-Za-z0-9_]*`, logos's `Dynamic` before #2748), when there is one. The `{` no name character
+/// is, so the run before it is the whole run from `p`, the name's end is where its run ends
+/// (a `}` is no name byte), and the longest match takes every name character after the `}`: the
+/// match is unique, and this is it.
+pub open spec fn dynamic_ref(b: Seq<u8>, p: int) -> Option<int> {
+    dyn_tail(b, run_end(b, 0, p))
+}
+
+/// The end of the token name that starts at `p` (`\$[A-Za-z_][A-Za-z0-9_.:]*\$`, logos's
+/// `TokenName` before #2748), when there is one: the name's run ends at the first byte it does
+/// not take, which a `$` is not, so it must be the closing `$`.
+pub open spec fn token_name_ref(b: Seq<u8>, p: int) -> Option<int> {
+    let j = run_end(b, 6, p + 2);
+    if 0 <= p && p + 1 < b.len() && b[p] == 0x24u8 && class_takes(5, b[p + 1]) && j < b.len()
+        && b[j] == 0x24u8 {
+        Some(j + 1)
+    } else {
+        None
+    }
+}
+
+/// A scan's answer is the end the reference says.
+pub open spec fn end_is(a: Option<int>, e: Option<usize>) -> bool {
+    match (a, e) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x == y as int,
+        _ => false,
+    }
+}
+
+/// What the dynamic name scan knows: the starts `lo..=hi` read the same run of name characters,
+/// ending at `hi`, and the scan from each of them ends at `end` (none: it does not find one),
+/// so that a later start in it is answered without reading (`lo > hi`: nothing known, `hi` and
+/// `fend` are then `0`); and `fend`, the end of the last run of name characters and `.` that a scan read
+/// after a `{`, before which, after `hi`, there is no `{`: the next `{` that a scan reads a name
+/// after is at or past it, so its name is read for the first time.
+#[derive(Clone, Copy)]
+struct DynMemo {
+    lo: usize,
+    hi: usize,
+    end: Option<usize>,
+    fend: usize,
+}
+
+impl DynMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.lo > r.hi,
+            r.hi == 0,
+            r.fend == 0,
+    {
+        DynMemo { lo: 1, hi: 0, end: None, fend: 0 }
+    }
+}
+
+/// What the dynamic name memo says of the source is true.
+#[verifier::opaque]
+spec fn dyn_memo_ok(b: Seq<u8>, m: DynMemo) -> bool {
+    &&& m.lo > m.hi ==> m.hi == 0 && m.fend == 0
+    &&& m.hi <= b.len()
+    &&& m.fend <= b.len()
+    &&& m.lo <= m.hi ==> {
+        &&& forall|p: int| m.lo <= p <= m.hi ==> end_is(#[trigger] dynamic_ref(b, p), m.end)
+        &&& m.end matches Some(e) ==> m.hi < e <= b.len() && is_char_boundary(b, e as int)
+    }
+    &&& forall|k: int| m.hi < k < m.fend ==> #[trigger] b[k] != 0x7Bu8
+}
+
+/// The end of the dynamic name at `pos` (`dynamic_ref`), through its memo. The run of name
+/// characters from `pos` is read from `pos`, past the memo's end (a start in the memo is answered
+/// by it), so its bytes are the growth of the memo's end and one more; the name after a `{` is
+/// read from after the `{`, which is at or past `fend`, so its bytes are the growth of `fend`
+/// (and what it reads after the closing `}`, the token's); the name characters after the `}`
+/// are the token's. The bytes read (`reads`) are at most those, and four more.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "byte-scan names, as the reference scans it is held to"
+)]
+fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo, reads: &mut Ghost<int>) -> (r: Option<
+    usize,
+>)
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        dyn_memo_ok(s.spec_bytes(), *old(memo)),
+        old(memo).lo <= old(memo).hi ==> old(memo).lo <= pos,
+    ensures
+        dyn_memo_ok(s.spec_bytes(), *final(memo)),
+        end_is(dynamic_ref(s.spec_bytes(), pos as int), r),
+        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).lo <= final(memo).hi,
+        final(memo).lo <= pos,
+        old(memo).hi <= final(memo).hi,
+        old(memo).fend <= final(memo).fend,
+        final(reads)@ <= old(reads)@ + (final(memo).hi - old(memo).hi)
+            + (final(memo).fend - old(memo).fend) + (match r {
+            Some(e) => (e - pos) as int,
+            None => 0int,
+        }) + 4,
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    proof {
+        reveal(dyn_memo_ok);
+    }
+    if memo.lo <= pos && pos <= memo.hi {
+        return memo.end;
+    }
+    let r0 = run_of(s, pos, 0, reads);
+    let mut res: Option<usize> = None;
+    let mut fend = memo.fend;
+    let mut stop = r0;
+    proof {
+        // A start past the memo's end, or the memo knows nothing: a `{` at `r0` is at or after
+        // where the last name read ended.
+        if memo.lo <= memo.hi {
+            assert(memo.hi < pos);
+        }
+        assert(r0 as int == run_end(s.spec_bytes(), 0, pos as int));
+    }
+    if n - r0 > 1 && b[r0] == b'{' {
+        proof {
+            lemma_after_ascii(s, r0 as int);
+            if memo.lo <= memo.hi {
+                if (r0 as int) < memo.fend {
+                    assert(s.spec_bytes()[r0 as int] != 0x7Bu8);
+                }
+            }
+            assert(memo.fend <= r0);
+        }
+        // The byte after the `{`, which the scan reads whether or not a name starts there.
+        count_name_reads(0);
+        *reads = Ghost(reads@ + 1);
+        if is_alpha(b[r0 + 1]) || b[r0 + 1] == b'_' {
+            proof {
+                lemma_after_ascii(s, r0 as int + 1);
+            }
+            let j = run_of(s, r0 + 2, 4, reads);
+            fend = j;
+            stop = j;
+            if j < n && b[j] == b'}' {
+                proof {
+                    lemma_after_ascii(s, j as int);
+                }
+                let e = run_of(s, j + 1, 0, reads);
+                res = Some(e);
+                stop = e;
+            }
+        }
+    }
+    proof {
+        let bs = s.spec_bytes();
+        assert forall|p: int| pos <= p <= r0 implies end_is(#[trigger] dynamic_ref(bs, p), res) by {
+            lemma_run_end_from(bs, 0, pos as int, p);
+        }
+        assert forall|k: int| r0 < k < fend implies #[trigger] bs[k] != 0x7Bu8 by {
+            if fend != memo.fend {
+                if k > r0 + 1 {
+                    lemma_run_takes(bs, 4, r0 as int + 2, k);
+                }
+            }
+        }
+    }
+    count_name_reads(stop - pos);
+    memo.lo = pos;
+    memo.hi = r0;
+    memo.end = res;
+    memo.fend = fend;
+    res
+}
+
+/// What the token name scan knows: there is no `$` from `lo` up to `fend`, the end of the run
+/// of name characters, `.` and `:` that the last scan read after a `$`, so that the next `$`
+/// that a scan reads a name after is at or past it: its name is read for the first time.
+#[derive(Clone, Copy)]
+struct NameMemo {
+    lo: usize,
+    fend: usize,
+}
+
+impl NameMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.lo == 0,
+            r.fend == 0,
+    {
+        NameMemo { lo: 0, fend: 0 }
+    }
+}
+
+/// What the token name memo says of the source is true.
+#[verifier::opaque]
+spec fn name_memo_ok(b: Seq<u8>, m: NameMemo) -> bool {
+    &&& m.fend <= b.len()
+    &&& forall|k: int| m.lo <= k < m.fend ==> #[trigger] b[k] != 0x24u8
+}
+
+/// The end of the token name at `pos` (`token_name_ref`), when a `$` starts one. A scan reads the
+/// bytes from `pos` to where its run ends, one more, and the `$` before it: the growth of
+/// `fend` and three bytes (`reads`). Only a `$` starts a scan, and a `$` is not in a run, so the
+/// next one starts at or after the end of the run this one read.
+fn token_name_end(s: &str, pos: usize, memo: &mut NameMemo, reads: &mut Ghost<int>) -> (r: Option<
+    usize,
+>)
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        name_memo_ok(s.spec_bytes(), *old(memo)),
+        old(memo).lo <= pos,
+    ensures
+        name_memo_ok(s.spec_bytes(), *final(memo)),
+        end_is(token_name_ref(s.spec_bytes(), pos as int), r),
+        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).lo <= pos + 1,
+        old(memo).fend <= final(memo).fend,
+        final(reads)@ <= old(reads)@ + (final(memo).fend - old(memo).fend) + 3,
+{
+    let b = s.as_bytes();
+    let n = b.len();
+    proof {
+        reveal(name_memo_ok);
+    }
+    if b[pos] != b'$' {
+        count_name_reads(0);
+        *reads = Ghost(reads@ + 1);
+        return None;
+    }
+    proof {
+        lemma_after_ascii(s, pos as int);
+        // The `$` is not in `lo..fend`: the scan starts at or after the end of the last one's run.
+        assert(memo.fend <= pos);
+    }
+    if n - pos > 1 && (is_alpha(b[pos + 1]) || b[pos + 1] == b'_') {
+        proof {
+            lemma_after_ascii(s, pos as int + 1);
+        }
+        *reads = Ghost(reads@ + 1);
+        let j = run_of(s, pos + 2, 6, reads);
+        proof {
+            let bs = s.spec_bytes();
+            assert forall|k: int| pos + 1 <= k < j implies #[trigger] bs[k] != 0x24u8 by {
+                if k > pos + 1 {
+                    lemma_run_takes(bs, 6, pos as int + 2, k);
+                }
+            }
+        }
+        count_name_reads(j - pos);
+        *reads = Ghost(reads@ + 1);
+        memo.lo = pos + 1;
+        memo.fend = j;
+        if j < n && b[j] == b'$' {
+            proof {
+                lemma_after_ascii(s, j as int);
+            }
+            Some(j + 1)
+        } else {
+            None
+        }
+    } else {
+        count_name_reads(1);
+        *reads = Ghost(reads@ + 2);
+        memo.lo = pos + 1;
+        memo.fend = pos + 1;
+        None
+    }
+}
+
 /// A byte that ends a search word, or starts none: ``"()[]|=<>!,`` and a
 /// backtick.
 pub open spec fn word_stop_byte(c: u8) -> bool {
@@ -4267,6 +4586,50 @@ impl Scans {
     }
 }
 
+/// What the expression scans of dynamic names and token names remember between tokens, apart
+/// from the other scans' (`Scans`): their memos, and, as a ghost, the bytes each has read.
+struct Names {
+    dm: DynMemo,
+    tm: NameMemo,
+    dynr: Ghost<int>,
+    tnr: Ghost<int>,
+}
+
+/// The name scans' memos are true of the source, and the next scan of each starts at or after its
+/// memo's start (`pos`).
+spec fn names_memos(m: Names, b: Seq<u8>, pos: int) -> bool {
+    &&& dyn_memo_ok(b, m.dm)
+    &&& m.dm.lo <= m.dm.hi ==> m.dm.lo <= pos
+    &&& name_memo_ok(b, m.tm)
+    &&& m.tm.lo <= pos
+}
+
+/// The name scans' memos are true of the source, and the bytes they have read are at most five
+/// (the dynamic name scans') and three (the token name scans') to a byte of the text lexed, and the
+/// memos' ends.
+spec fn names_ok(m: Names, b: Seq<u8>, pos: int) -> bool {
+    &&& names_memos(m, b, pos)
+    &&& m.dynr@ <= 5 * pos + m.dm.hi + m.dm.fend
+    &&& m.tnr@ <= 3 * pos + m.tm.fend
+}
+
+impl Names {
+    /// The name scans, which remember nothing yet.
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] names_ok(r, b, 0),
+    {
+        let r = Names { dm: DynMemo::new(), tm: NameMemo::new(), dynr: Ghost(0), tnr: Ghost(0) };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] names_ok(r, b, 0) by {
+                reveal(dyn_memo_ok);
+                reveal(name_memo_ok);
+            }
+        }
+        r
+    }
+}
+
 /// The string at `pos` when one starts there (`string_at`): its end.
 fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Option<usize>)
     requires
@@ -4326,21 +4689,72 @@ fn tick_token(s: &str, pos: usize, tick: Option<(bool, usize)>) -> (r: (K, usize
     }
 }
 
+/// The expression token at `pos` that is no string, the longest match of what logos's `Expr` was
+/// before #2748: a dynamic name when one starts here (it contains a `{` and a `}`, which no other
+/// token does, so nothing is longer or equal), else a token name (the only token that starts with a
+/// `$`), else the longest match of the rest (`expr_at`). It is read through the name scans' memos,
+/// which this moves on (`names_memos` at the next byte: the token is at least one long); the
+/// bytes they read are the growth of their memos' ends and the token's, and four (three) more.
+fn expr_found(s: &str, pos: usize, names: &mut Names, logos: &mut Ghost<int>) -> (r: Option<
+    (K, usize),
+>)
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        names_memos(*old(names), s.spec_bytes(), pos as int),
+    ensures
+        r matches Some(t) ==> 0 < t.1 && pos + t.1 <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            pos + t.1,
+        ),
+        names_memos(*final(names), s.spec_bytes(), pos as int + 1),
+        old(names).dm.hi <= final(names).dm.hi,
+        old(names).dm.fend <= final(names).dm.fend,
+        old(names).tm.fend <= final(names).tm.fend,
+        old(logos)@ <= final(logos)@,
+        final(logos)@ <= old(logos)@ + (match r {
+            Some(t) => t.1 as int,
+            None => 0int,
+        }) + 4,
+        final(names).dynr@ <= old(names).dynr@ + (final(names).dm.hi - old(names).dm.hi)
+            + (final(names).dm.fend - old(names).dm.fend) + (match r {
+            Some(t) => t.1 as int,
+            None => 0int,
+        }) + 4,
+        final(names).tnr@ <= old(names).tnr@ + (final(names).tm.fend - old(names).tm.fend) + 3,
+{
+    if let Some(end) = dynamic_end(s, pos, &mut names.dm, &mut names.dynr) {
+        return Some((K::DYNAMIC_NAME, end - pos));
+    }
+    if let Some(end) = token_name_end(s, pos, &mut names.tm, &mut names.tnr) {
+        return Some((K::TOKEN_NAME, end - pos));
+    }
+    expr_at(s, pos, logos)
+}
+
 /// A token inside an expression's parentheses.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 // The proof of the expression dispatch, with the memos of every scan it calls, takes more than the
 // default budget (the counts of the run, tick, word and logos scans made it longer).
 #[verifier::rlimit(100)]
-fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: (K, usize))
+fn expr_token(
+    s: &str,
+    pos: usize,
+    first_char: usize,
+    scans: &mut Scans,
+    names: &mut Names,
+) -> (r: (K, usize))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         first_char == lead_width(s.spec_bytes()[pos as int]),
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        names_ok(*old(names), s.spec_bytes(), pos as int),
     ensures
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        names_ok(*final(names), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 2,
         ticks_same(*old(scans), *final(scans)),
         final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
@@ -4354,7 +4768,7 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
     proof {
         assert(scans_ok(*scans, s.spec_bytes(), pos + 1));
     }
-    match expr_at(s, pos, &mut scans.logos) {
+    match expr_found(s, pos, names, &mut scans.logos) {
         Some((kind, len)) => {
             if let Some(t) = template_at(
                 s,
@@ -4540,16 +4954,24 @@ fn raw_branch(
 /// byte long and ends on a char boundary inside the source, whatever the stage
 /// tracker says, and the scans' memos stay true.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
-fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> (r: (K, usize))
+fn next_token(
+    s: &str,
+    pos: usize,
+    modes: &mut Modes<'_>,
+    scans: &mut Scans,
+    names: &mut Names,
+) -> (r: (K, usize))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        names_ok(*old(names), s.spec_bytes(), pos as int),
         part_floor(*old(scans), pos as int),
     ensures
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        names_ok(*final(names), s.spec_bytes(), pos + r.1),
         part_floor(*final(scans), (pos + r.1) as int),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + r.1
             + 3,
@@ -4617,7 +5039,7 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
     }
     let (expr, ctx) = context(modes);
     if expr {
-        expr_token(s, pos, first_char, scans)
+        expr_token(s, pos, first_char, scans, names)
     } else {
         search_token(s, pos, first_char, ctx, scans)
     }
@@ -4632,9 +5054,10 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
 /// scans' are at most fourteen: the four furthest ends the memo and the scans have reached
 /// (`front`, `hi`, `hit` and `fail_end`) and ten for each scan, which are at most `n`
 /// (`compound_ok`, `lemma_compound_cost`).
-proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
+proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
     requires
         n == b.len(),
+        names_ok(nm, b, n),
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
         m.ticks@ <= 14 * n + tick_slack(m, n),
@@ -4645,18 +5068,18 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
         m.logos@ <= 5 * n,
         compound_ok(m.no_compound, b),
     ensures
-        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@
-            + m.no_compound.reads@ <= 78 * n,
+        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ + nm.dynr@
+            + nm.tnr@ + m.no_compound.reads@ <= 89 * n,
 {
+    reveal(dyn_memo_ok);
+    reveal(name_memo_ok);
     lemma_run_reads(m.words, b);
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most seventy-eight for each byte of the
+/// scans read are counted in `reads`, at most eighty-nine for each byte of the
 /// source (`lemma_reads_total`), the compound scan's included (`compound_scan`, failed parts and
-/// all, `compound_ok`), one scan family excepted: the name runs that logos's `Dynamic` and
-/// `TokenName` read before they fail (`expr_at`), whose reads are held by tests only
-/// (docs/internal/proofs.md).
+/// all, `compound_ok`). The dynamic names' and token names' scans are in it (`Names`).
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(unused_variables, reason = "ghost: only the proof reads the count")
@@ -4664,11 +5087,12 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 78 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 89 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
     let mut scans = Scans::new();
+    let mut names = Names::new();
     let mut out: Vec<Lexeme> = Vec::with_capacity(n / 4 + 1);
     let mut pos = 0;
     let ghost mut spans: Seq<(int, int)> = Seq::empty();
@@ -4682,6 +5106,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             pos <= n,
             is_char_boundary(source.spec_bytes(), pos as int),
             scans_ok(scans, source.spec_bytes(), pos as int),
+            names_ok(names, source.spec_bytes(), pos as int),
             scans.runs@ <= 8 * pos + hisum(scans),
             scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
             scans.raw@ <= 14 * pos + scans.part.hi,
@@ -4692,7 +5117,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             tiles(spans, source.spec_bytes(), pos as int),
         decreases n - pos,
     {
-        let (kind, len) = next_token(source, pos, &mut modes, &mut scans);
+        let (kind, len) = next_token(source, pos, &mut modes, &mut scans, &mut names);
         let end = pos + len;
         follow(&mut modes, kind, pos, end);
         let ghost before = out@;
@@ -4710,10 +5135,10 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     }
     proof {
         assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
-        lemma_reads_total(scans, source.spec_bytes(), n as int);
+        lemma_reads_total(scans, names, source.spec_bytes(), n as int);
         *reads = Ghost(
             reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@
-                + scans.no_compound.reads@,
+                + names.dynr@ + names.tnr@ + scans.no_compound.reads@,
         );
     }
     out
@@ -6620,17 +7045,17 @@ mod tests {
         }
     }
 
-    /// The name runs that logos's `Dynamic` and `TokenName` read before they fail (`expr_at`) are
-    /// not counted by the proof: a name token takes the whole run, so a start inside it is a
-    /// number cut before a `.` or a name cut at a `:`, and the run is read again only a constant
-    /// number of times. The test-only `EXPR_EXTRA_READS` counts what each start reads past its
-    /// token (how far the run reaches from the start, less the token) and holds it to four bytes
-    /// of the source's, on the shapes that read a long run from many starts if any does: a run
-    /// after a `{` or a `$` that is a thousand units long (`long`: the counter must see most of it,
-    /// so that the shape is not vacuous), and the same with the closing `}` or `$` that makes the
-    /// run the token, where nothing is read past it.
+    /// The dynamic name and token name scans (`dynamic_end`, `token_name_end`) read each byte of a
+    /// run a constant number of times, whatever shape of text would make them read a run again
+    /// from many starts if they did (#2748). The proof bounds the bytes they read at seven and
+    /// four to a byte of the source (`lemma_reads_total`); `NAME_READS` mirrors what the proof
+    /// counts, and holds it to four on the shapes that read a long run from many starts if any
+    /// does: a run after a `{` or a `$` that is a thousand units long (`long`: the counter must see
+    /// most of it, so that the shape is not vacuous), and the same with the closing `}` or `$`
+    /// that makes the run the token. With the dynamic name memo off (`dynamic_end` never answering
+    /// from it) the count on `a{` repeated a thousand times is 9008 for 2011 bytes, and this fails.
     #[test]
-    fn the_name_runs_logos_reads_past_a_token_are_read_a_constant_number_of_times() {
+    fn the_name_runs_the_scans_read_are_read_a_constant_number_of_times() {
         for (head, unit, tail, long) in [
             ("", "1.", "1", false),
             ("", "a.", "a", false),
@@ -6655,10 +7080,10 @@ mod tests {
         ] {
             for repeats in [1_000_usize, 10_000, 20_000] {
                 let source = format!("| eval x=f({head}{}{tail}", unit.repeat(repeats));
-                EXPR_EXTRA_READS.with(|n| n.set(0));
+                NAME_READS.with(|n| n.set(0));
                 let started = std::time::Instant::now();
                 let lexemes = lex(&source);
-                let reads = EXPR_EXTRA_READS.with(std::cell::Cell::get);
+                let reads = NAME_READS.with(std::cell::Cell::get);
                 assert!(
                     reads <= 4 * source.len(),
                     "{head}{unit:?} x {repeats}: {reads} reads, {} bytes",
@@ -6679,6 +7104,210 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What `expr_kind` made of a token before `Dynamic` and `TokenName` moved out of `Expr`.
+    fn kind_before(token: ExprAsBefore) -> K {
+        match token {
+            ExprAsBefore::Dynamic => K::DYNAMIC_NAME,
+            ExprAsBefore::TokenName => K::TOKEN_NAME,
+            ExprAsBefore::Whitespace => K::WHITESPACE,
+            ExprAsBefore::Ident => K::IDENT,
+            ExprAsBefore::Number => K::NUMBER_TOKEN,
+            ExprAsBefore::Pipe => K::PIPE,
+            ExprAsBefore::LBracket => K::L_BRACKET,
+            ExprAsBefore::RBracket => K::R_BRACKET,
+            ExprAsBefore::LParen => K::L_PAREN,
+            ExprAsBefore::RParen => K::R_PAREN,
+            ExprAsBefore::Comma => K::COMMA,
+            ExprAsBefore::Eq => K::EQ,
+            ExprAsBefore::Eq2 => K::EQ2,
+            ExprAsBefore::Ne => K::NE,
+            ExprAsBefore::Lt => K::LT,
+            ExprAsBefore::Gt => K::GT,
+            ExprAsBefore::Le => K::LE,
+            ExprAsBefore::Ge => K::GE,
+            ExprAsBefore::Bang => K::BANG,
+            ExprAsBefore::Plus => K::PLUS,
+            ExprAsBefore::Minus => K::MINUS,
+            ExprAsBefore::Star => K::STAR,
+            ExprAsBefore::Slash => K::SLASH,
+            ExprAsBefore::Percent => K::PERCENT,
+            ExprAsBefore::Dot => K::DOT,
+        }
+    }
+
+    /// The expression token logos read at `pos` before #2748: its kind and length.
+    fn expr_before(source: &str, pos: usize) -> Option<(K, usize)> {
+        let mut lexer = ExprAsBefore::lexer(source.get(pos..).unwrap_or(""));
+        match lexer.next() {
+            Some(Ok(token)) => Some((kind_before(token), lexer.span().end)),
+            _ => None,
+        }
+    }
+
+    /// The expression token at every start of `source`, as the driver reads it now: the proved
+    /// scans (`expr_found`), through the memos of the starts before it, which are every start in
+    /// turn, not only the starts of tokens, so that the memos answer for starts the lexer does not
+    /// make. It is the token logos read at that start before the two moved out of it, or its
+    /// absence.
+    fn check_expr_found_against_before(source: &str) {
+        let mut names = Names::new();
+        let mut logos = Ghost::assume_new();
+        for pos in 0..source.len() {
+            if !source.is_char_boundary(pos) {
+                continue;
+            }
+            let found = expr_found(source, pos, &mut names, &mut logos);
+            assert_eq!(found, expr_before(source, pos), "{source:?} at {pos}");
+        }
+    }
+
+    /// `expr_found` is the longest match of the `Expr` that logos read before `Dynamic` and
+    /// `TokenName` moved out of it (#2748), at every start of every text of up to six characters
+    /// of the alphabet that makes or breaks a name token, then of long random texts, and of the
+    /// hostile shapes of the read-count test, through the memos.
+    #[test]
+    fn the_name_scans_and_the_reduced_expr_are_the_expr_logos_read_before() {
+        let alphabet = ['a', '1', '_', '.', ':', '{', '}', '$', '(', '=', ' '];
+        for len in 1..=6_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let mut source = String::new();
+                for i in 0..len {
+                    source.push(alphabet[n / alphabet.len().pow(i) % alphabet.len()]);
+                }
+                check_expr_found_against_before(&source);
+            }
+        }
+        let pieces = [
+            "a", "ab", "b1", "_", "1", "12", ".", ":", "{", "}", "{a}", "{a.b}", "$", "$a$",
+            "$a.b:c$", "$a", "(", ")", "=", " ", "x{y}z", "1{a}", "{1}", "1.5", "\u{e9}",
+            "{\u{e9}}",
+        ];
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..3_000 {
+            let mut source = String::new();
+            for _ in 0..(20 + next() % 180) {
+                source.push_str(pieces[usize::try_from(next()).unwrap_or(0) % pieces.len()]);
+            }
+            check_expr_found_against_before(&source);
+        }
+        for (head, unit, tail, _long) in [
+            ("", "1.", "1", false),
+            ("", "a.", "a", false),
+            ("", "a:", "a", false),
+            ("", "${", "", false),
+            ("", "a{", "", false),
+            ("", "a{b.", "", false),
+            ("", "a{b.", "}", false),
+            ("", "$a.b", "", false),
+            ("", "$a:b.", "$", false),
+            ("", "1a", "", false),
+            ("", "a_", "a", false),
+            ("", "$", "", false),
+            ("a{", "b.", "", true),
+            ("a{", "b.", "}", false),
+            ("{", "b.", "", true),
+            ("a{", "_1", "", true),
+            ("$", "a.", "", true),
+            ("$", "a.", "$", false),
+            ("$a", ":a", "", true),
+            ("1", "a", "{b.c", true),
+        ] {
+            for repeats in [50_usize, 200] {
+                let source = format!("{head}{}{tail}", unit.repeat(repeats));
+                check_expr_found_against_before(&source);
+            }
+        }
+    }
+
+    /// The expression lexer's name tokens (`a{b}c`, `$name$`) and the tokens around them lex as
+    /// they did when logos read them (#2748): a hash of every lexeme's kind and range, FNV-1a,
+    /// over every text of up to six characters of the alphabet that makes or breaks one (a name
+    /// character, a digit, `_`, `.`, `:`, `{`, `}`, `$`, `(`, `=`, a space) behind a prefix that
+    /// opens an expression. It was computed with the lexer of the commit before the two moved out
+    /// of logos (`f915c0077`); a deliberate change of what the lexer returns is the only reason to
+    /// compute it again.
+    #[test]
+    fn name_tokens_lex_as_they_did_when_logos_read_them() {
+        const EXPECTED: [u64; 2] = [0xb494_89b3_ea2a_dd29, 0x559d_d74f_1270_4582];
+        const PREFIXES: [(&str, u32); 2] = [("| eval x=f(", 6), ("| where ", 5)];
+        let alphabet = ['a', '1', '_', '.', ':', '{', '}', '$', '(', '=', ' '];
+        let mut got = [0_u64; 2];
+        for (index, (prefix, longest)) in PREFIXES.into_iter().enumerate() {
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            let mut feed = |value: u64| {
+                for byte in value.to_le_bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            };
+            for len in 1..=longest {
+                for n in 0..alphabet.len().pow(len) {
+                    let mut source = String::from(prefix);
+                    for i in 0..len {
+                        source.push(alphabet[n / alphabet.len().pow(i) % alphabet.len()]);
+                    }
+                    for lexeme in lex(&source) {
+                        feed(u64::from(lexeme.kind.0));
+                        feed(u64::from(u32::from(lexeme.range.start())));
+                        feed(u64::from(u32::from(lexeme.range.end())));
+                    }
+                    feed(u64::MAX);
+                }
+            }
+            got[index] = hash;
+        }
+        assert_eq!(got, EXPECTED, "{got:#x?}");
+    }
+
+    /// The same as `name_tokens_lex_as_they_did_when_logos_read_them`, over long random texts:
+    /// names, dots, braces and dollar signs in runs, so that a name token, a failed one and a
+    /// number cut short of one follow each other (a xorshift generator with a fixed seed).
+    #[test]
+    fn long_random_texts_lex_as_they_did_when_logos_read_the_name_tokens() {
+        const EXPECTED: u64 = 0xbdc6_2823_b7d0_a717;
+        let pieces = [
+            "a", "ab", "b1", "_", "1", "12", ".", ":", "{", "}", "{a}", "{a.b}", "$", "$a$",
+            "$a.b:c$", "$a", "(", ")", "=", " ", ",", "x{y}z", "1{a}", "\"", "|", "\u{e9}",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for round in 0..4_000_usize {
+            let mut source = String::from(if round % 2 == 0 {
+                "| eval x=f("
+            } else {
+                "| where "
+            });
+            let count = 20 + usize::try_from(next() % 180).unwrap_or(0);
+            for _ in 0..count {
+                let piece = pieces[usize::try_from(next()).unwrap_or(0) % pieces.len()];
+                source.push_str(piece);
+            }
+            for lexeme in lex(&source) {
+                feed(u64::from(lexeme.kind.0));
+                feed(u64::from(u32::from(lexeme.range.start())));
+                feed(u64::from(u32::from(lexeme.range.end())));
+            }
+            feed(u64::MAX);
+        }
+        assert_eq!(hash, EXPECTED, "{hash:#x}");
     }
 
     /// The lexemes of every short text behind each directive that takes raw text (`TERM(`,
