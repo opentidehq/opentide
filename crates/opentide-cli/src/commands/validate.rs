@@ -94,7 +94,7 @@ impl From<&crate::tree::ValidateArgs> for Args {
 }
 
 /// What a run reads besides its options.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     /// `--repo`.
     pub repo: Option<&'a str>,
@@ -108,6 +108,19 @@ pub struct Context<'a> {
     pub terminal: &'a Terminal,
     /// `--proxy`: the CVE check's lookups go through it.
     pub proxy: Option<&'a str>,
+}
+
+impl std::fmt::Debug for Context<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("repo", &self.repo)
+            .field("env", &self.env)
+            .field("cwd", &self.cwd)
+            .field("version", &self.version)
+            .field("terminal", &self.terminal)
+            .field("proxy", &crate::redact::proxy_shown(self.proxy))
+            .finish()
+    }
 }
 
 /// `--queries`'s name.

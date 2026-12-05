@@ -20,6 +20,8 @@ pub mod app;
 pub mod catalog;
 pub mod commands;
 pub mod crash;
+#[cfg(test)]
+mod debug_secrets;
 pub mod embed;
 pub mod env;
 pub mod envelope;

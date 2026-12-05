@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 
+pub mod generate;
 pub mod input;
 pub mod known;
 pub mod oracles;
@@ -47,8 +48,10 @@ pub fn all() -> &'static [Target] {
     static ALL: OnceLock<Vec<Target>> = OnceLock::new();
     ALL.get_or_init(|| {
         [
+            targets::builtin::TARGETS,
             targets::lang::TARGETS,
             targets::tide::TARGETS,
+            targets::tide::objects::TARGETS,
             targets::lsp::TARGETS,
             targets::cli::TARGETS,
             targets::connectors::TARGETS,

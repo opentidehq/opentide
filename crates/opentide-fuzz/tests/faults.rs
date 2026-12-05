@@ -19,8 +19,16 @@ use opentide_workspace::validate::Validation;
 /// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more.
 const BUDGET: Duration = Duration::from_secs(30);
 
+/// The rule a `semantic` seed holds: its bytes after the mode byte (format 2
+/// puts a `0`, raw, in front of what the target reads).
 fn seed(name: &str) -> Vec<u8> {
-    std::fs::read(crate_dir().join("seeds/semantic").join(name)).unwrap()
+    let bytes = std::fs::read(crate_dir().join("seeds/semantic").join(name)).unwrap();
+    assert_eq!(
+        bytes.first(),
+        Some(&0),
+        "{name}: a format 2 seed starts with 0"
+    );
+    bytes[1..].to_vec()
 }
 
 /// Each issue's code and field path (`code at a.b.c`).

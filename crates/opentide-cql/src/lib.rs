@@ -125,6 +125,48 @@ pub fn debug_productions() -> Vec<String> {
         .collect()
 }
 
+/// How a query ends, read from its parse tree: what a caller that appends a
+/// `head()` stage to a query needs to know (#2813).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ending {
+    /// The query's top-level pipeline has a `head()` or `tail()` stage of its
+    /// own, so it already limits its rows. A string, a comment or a nested
+    /// `case`/`match` branch that mentions one is no such stage.
+    pub limited: bool,
+    /// The last thing in the query is a `|` (the grammar allows one), so a
+    /// stage appended after it needs no pipe of its own.
+    pub trailing_pipe: bool,
+}
+
+/// The [`Ending`] of `source`, from the tree of its parse. A query with a
+/// syntax error is read from what the parse recovered.
+#[must_use]
+pub fn ending(source: &str) -> Ending {
+    let (root, _) = parser::parse(source);
+    let Some(pipeline) = root.children().find(|n| n.kind() == K::PIPELINE) else {
+        return Ending::default();
+    };
+    let limited = pipeline.children().any(|step| {
+        step.kind() == K::FUNCTION_CALL
+            && step
+                .children()
+                .find(|n| n.kind() == K::FUNCTION_NAME)
+                .is_some_and(|name| {
+                    let name = name.text().to_string();
+                    name.eq_ignore_ascii_case("head") || name.eq_ignore_ascii_case("tail")
+                })
+    });
+    let trailing_pipe = pipeline
+        .children_with_tokens()
+        .filter(|e| !matches!(e.kind(), K::WHITESPACE | K::LINE_COMMENT | K::BLOCK_COMMENT))
+        .last()
+        .is_some_and(|e| e.kind() == K::PIPE);
+    Ending {
+        limited,
+        trailing_pipe,
+    }
+}
+
 /// Analyze a CQL query on its own (a raw `.cql` file or a hunt search).
 pub fn analyze(source: &str) -> AnalyzeResult {
     analyze_with(source, &Profile::default())
