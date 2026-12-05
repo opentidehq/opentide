@@ -128,8 +128,8 @@ pub open spec fn ex_step(b: Seq<u8>, d: u8, i: int) -> (bool, int)
 /// within the last `from` bytes and before the stop (`stop` bytes from the
 /// end) stops there without a close: a quote byte the failed scan passed was
 /// an escaped one, after which it was in the state a fresh scan starts in.
-/// Lengths to the end, because opentide-parse restarts logos on the rest of
-/// the text after an error: the offset of a fresh lexer is not the source's.
+/// Lengths to the end: they mean the same whichever text the lexer was started on
+/// (`opentide_parse::lex` now resumes over the same source after an error).
 pub open spec fn memo_ok(b: Seq<u8>, d: u8, from: usize, stop: usize) -> bool {
     forall|k: int|
         1 <= k <= b.len() && b.len() - k <= from && b.len() - k > stop && #[trigger] b[k - 1] == d
@@ -377,9 +377,8 @@ thread_local! {
     /// Per delimiter (`"`, `'`), the last scan that found no closing quote,
     /// as `(from, stop)`: the kernel's memo (`quote_end`, `memo_ok`), the
     /// bytes left after the opening quote, and where it stopped (bytes left;
-    /// `0` at the end of the text). Lengths to the end, because
-    /// opentide-parse restarts logos on the rest of the text after an error:
-    /// the offset of a fresh lexer is not the source's.
+    /// `0` at the end of the text). Lengths to the end: they mean the same whichever text the lexer
+    /// was started on (`opentide_parse::lex` now resumes over the same source after an error).
     static UNCLOSED: Cell<[(usize, usize); 2]> = const { Cell::new([(0, 0); 2]) };
 }
 

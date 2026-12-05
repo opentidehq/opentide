@@ -14,9 +14,14 @@
 use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
-use opentide_parse::{Lexeme, lex};
+use opentide_parse::{Lexeme, lex, push_lexeme};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::lemma_ascii_char;
+use opentide_parse::{lexeme_span, tiled};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    lemma_ascii_char, lemma_tiles_between_append, lemma_tiles_between_bounds,
+    lemma_tiles_between_one, tiles_between,
+};
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -635,63 +640,7 @@ const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
 /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
 ///   name: split into `[`, the string and `]`.
 fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
-    let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
-    let mut previous = None;
-    // Since the last pipe, a `facet` came: its `with` may start an operator.
-    let mut in_facet = false;
-    let mut i = 0;
-    while let Some(lexeme) = lexemes.get(i) {
-        i += 1;
-        let kind = K::from_raw(lexeme.kind);
-        if kind == K::WHITESPACE || kind == K::COMMENT {
-            out.push(*lexeme);
-            continue;
-        }
-        if kind == K::L_BRACKET
-            && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
-            && index_at.binary_search(&lexeme.range.start()).is_err()
-            && let Some(range) = quoted_name(source, &lexemes[i - 1..])
-        {
-            // `['Display Name']`: three tokens that touch, a name.
-            out.push(Lexeme {
-                kind: K::QUOTED_IDENT.raw(),
-                range,
-            });
-            previous = Some(K::QUOTED_IDENT);
-            i += 2;
-            continue;
-        }
-        match kind {
-            K::PIPE => in_facet = false,
-            K::FACET_KW => in_facet = true,
-            _ => {}
-        }
-        let text = slice(source, lexeme.range);
-        let split_at: Vec<usize> = match kind {
-            K::GRANNY_ASC_KW | K::GRANNY_DESC_KW => Vec::new(),
-            kind if text.contains('-') && kind.is_word() => {
-                let facet_with = previous == Some(K::WITH_KW) && in_facet;
-                // Where the parser wanted an expression (`count(project-away)`):
-                // names and a minus, whatever came before.
-                let in_expression = index_at.binary_search(&lexeme.range.start()).is_ok();
-                if !in_expression
-                    && (facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
-                {
-                    Vec::new()
-                } else {
-                    text.match_indices('-').map(|(at, _)| at).collect()
-                }
-            }
-            _ => Vec::new(),
-        };
-        if split_at.is_empty() {
-            out.push(*lexeme);
-            previous = Some(kind);
-            continue;
-        }
-        previous = Some(split_words(lexeme.range, text, &split_at, &mut out));
-    }
-    out
+    fix_spans(source, &lexemes, index_at)
 }
 
 /// The range of `['Display Name']` or `["c"]` when `lexemes` starts with its
@@ -711,46 +660,493 @@ fn quoted_name(source: &str, lexemes: &[Lexeme]) -> Option<TextRange> {
         .then(|| TextRange::new(open.range.start(), close.range.end()))
 }
 
-/// Cuts the word at `range` at the separators `at` (byte offsets of a `-` or
-/// a `.` in `text`): each piece is a word (a keyword or a name), each
-/// separator a `-` or a `.`. Returns the kind of the last lexeme.
-#[expect(
-    clippy::string_slice,
-    reason = "`at` holds the offsets of ASCII `-` and `.` in `text`: each piece starts after one, or at 0, and ends at one or at the end"
-)]
-fn split_words(range: TextRange, text: &str, at: &[usize], out: &mut Vec<Lexeme>) -> K {
-    let base = range.start();
-    let to = |n: usize| base + TextSize::try_from(n).unwrap_or_default();
-    let mut from = 0;
-    let mut last = K::IDENT;
-    for &cut in at.iter().chain(std::iter::once(&text.len())) {
-        if cut > from {
-            last = word_kind(&text[from..cut]).unwrap_or(K::IDENT);
-            out.push(Lexeme {
-                kind: last.raw(),
-                range: TextRange::new(to(from), to(cut)),
-            });
+verus! {
+
+// `fix_up` is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`) over
+// the lexemes' spans: when the lexemes it is given tile the source (as
+// `opentide_parse::lex`'s do, `lex_tokens`), so do the ones it gives back.
+// A quoted name is the three touching lexemes `[`, string, `]` as one, from
+// the first's start to the third's end; a split word is cut at each ASCII
+// `-` it holds, into the non-empty pieces between and the `-` each, so every
+// cut is a char boundary. Which kinds the lexemes have and what the parser
+// asked for (`index_at`) only choose between cuts that each tile: the proof
+// holds whatever they answer.
+
+/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
+#[verifier::external_body]
+fn span(l: &Lexeme) -> (r: (usize, usize))
+    ensures
+        (r.0 as int, r.1 as int) == lexeme_span(*l),
+{
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
+/// `l` itself. Trusted: a `Lexeme` is `Copy`.
+#[verifier::external_body]
+fn copied(l: &Lexeme) -> (r: Lexeme)
+    ensures
+        r == *l,
+{
+    *l
+}
+
+/// Whether `l` is blank or a comment. Trusted to return; the tiling holds
+/// whatever it answers.
+#[verifier::external_body]
+fn is_trivia(l: &Lexeme) -> bool {
+    matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT)
+}
+
+/// `l`'s kind. Trusted to return.
+#[verifier::external_body]
+fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
+    l.kind
+}
+
+/// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
+/// that follows no value and that the parser did not read as an index, a
+/// plain string and a `]`, touching. Trusted to return; the tiling holds
+/// whatever it answers.
+#[verifier::external_body]
+fn opens_name(
+    source: &str,
+    lexemes: &[Lexeme],
+    i: usize,
+    previous: Option<rowan::SyntaxKind>,
+    index_at: &[TextSize],
+) -> bool {
+    let Some(lexeme) = lexemes.get(i) else {
+        return false;
+    };
+    K::from_raw(lexeme.kind) == K::L_BRACKET
+        && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
+        && index_at.binary_search(&lexeme.range.start()).is_err()
+        && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
+}
+
+/// Whether a `facet` came since the last pipe, after `l`. Trusted to return.
+#[verifier::external_body]
+fn facet_after(l: &Lexeme, in_facet: bool) -> bool {
+    match K::from_raw(l.kind) {
+        K::PIPE => false,
+        K::FACET_KW => true,
+        _ => in_facet,
+    }
+}
+
+/// Whether the word `l` is split at its hyphens: a hyphen keyword that does
+/// not start an operator here, or that the parser read as an expression.
+/// Trusted to return; the tiling holds whatever it answers.
+#[verifier::external_body]
+fn splits(
+    source: &str,
+    l: &Lexeme,
+    previous: Option<rowan::SyntaxKind>,
+    in_facet: bool,
+    index_at: &[TextSize],
+) -> bool {
+    let kind = K::from_raw(l.kind);
+    let text = slice(source, l.range);
+    if matches!(kind, K::GRANNY_ASC_KW | K::GRANNY_DESC_KW) || !(text.contains('-') && kind.is_word()) {
+        return false;
+    }
+    let previous = previous.map(K::from_raw);
+    let facet_with = previous == Some(K::WITH_KW) && in_facet;
+    let in_expression = index_at.binary_search(&l.range.start()).is_ok();
+    in_expression || !(facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
+}
+
+/// The kind of the piece `source[from..to]` of a split word: the keyword it
+/// spells, or a name. Trusted to return.
+#[verifier::external_body]
+fn piece_kind(source: &str, from: usize, to: usize) -> rowan::SyntaxKind {
+    word_kind(source.get(from..to).unwrap_or_default()).unwrap_or(K::IDENT).raw()
+}
+
+/// A kind the pass gives: a quoted name, a `.` or a `-`, a name. Trusted to
+/// return.
+#[verifier::external_body]
+fn made_kind(made: Made) -> rowan::SyntaxKind {
+    match made {
+        Made::QuotedIdent => K::QUOTED_IDENT,
+        Made::Dot => K::DOT,
+        Made::Minus => K::MINUS,
+        Made::Ident => K::IDENT,
+    }
+    .raw()
+}
+
+/// The kinds of [`made_kind`].
+pub enum Made {
+    /// `['Display Name']`.
+    QuotedIdent,
+    /// A `.` cut off a word.
+    Dot,
+    /// A `-` cut off a word.
+    Minus,
+    /// A name.
+    Ident,
+}
+
+/// The spans of `ls`, in order.
+pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
+    ls.map_values(|l: Lexeme| lexeme_span(l))
+}
+
+/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
+/// `pos..end`.
+fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos),
+        lexeme_span(l).0 == pos,
+        lexeme_span(l).0 < lexeme_span(l).1,
+        is_char_boundary(b, lexeme_span(l).1),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
+{
+    let ghost before = spans_of(out@);
+    out.push(l);
+    proof {
+        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
+        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
+        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
+    };
+}
+
+/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
+/// tile `b[0..pos]`.
+fn push_new(
+    out: &mut Vec<Lexeme>,
+    kind: rowan::SyntaxKind,
+    pos: usize,
+    end: usize,
+    Ghost(b): Ghost<Seq<u8>>,
+)
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos as int),
+        pos < end,
+        is_char_boundary(b, end as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, end as int),
+{
+    let ghost before = spans_of(out@);
+    push_lexeme(out, kind, pos, end);
+    proof {
+        assert(out@ =~= old(out)@.push(out@.last()));
+        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
+        lemma_tiles_between_one(b, pos as int, end as int);
+        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
+    };
+}
+
+/// Cuts the word at `start..end` at its hyphens: the non-empty pieces
+/// between them, each a keyword or a name, and each `-`. Gives the kind of
+/// the last lexeme.
+fn split_word(
+    source: &str,
+    b: &[u8],
+    start: usize,
+    end: usize,
+    out: &mut Vec<Lexeme>,
+) -> (last: rowan::SyntaxKind)
+    requires
+        b@ == source.spec_bytes(),
+        vstd::utf8::valid_utf8(b@),
+        start < end <= b@.len(),
+        is_char_boundary(b@, end as int),
+        tiles_between(spans_of(old(out)@), b@, 0, start as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b@, 0, end as int),
+{
+    let mut last = made_kind(Made::Ident);
+    let mut from = start;
+    loop
+        invariant
+            b@ == source.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            start <= from <= end <= b@.len(),
+            is_char_boundary(b@, end as int),
+            tiles_between(spans_of(out@), b@, 0, from as int),
+        decreases end - from,
+    {
+        let mut cut = from;
+        while cut < end && b[cut] != b'-'
+            invariant
+                from <= cut <= end <= b@.len(),
+            decreases end - cut,
+        {
+            cut += 1;
         }
-        if cut < text.len() {
-            last = if text.as_bytes()[cut] == b'.' {
-                K::DOT
-            } else {
-                K::MINUS
+        if cut < end {
+            proof {
+                lemma_ascii_char(b@, cut as int);
             };
-            out.push(Lexeme {
-                kind: last.raw(),
-                range: TextRange::new(to(cut), to(cut + 1)),
-            });
         }
+        if cut > from {
+            let kind = piece_kind(source, from, cut);
+            push_new(out, kind, from, cut, Ghost(b@));
+            last = kind;
+        }
+        if cut >= end {
+            return last;
+        }
+        let kind = made_kind(if b[cut] == b'.' { Made::Dot } else { Made::Minus });
+        push_new(out, kind, cut, cut + 1, Ghost(b@));
+        last = kind;
         from = cut + 1;
     }
-    last
 }
+
+/// [`fix_up`] over the lexemes' spans: when `lexemes` tile `source`, so do
+/// the lexemes it returns.
+fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (out: Vec<Lexeme>)
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(out@, source.spec_bytes()),
+{
+    let b = source.as_bytes();
+    let ghost bs = source.spec_bytes();
+    proof {
+        encode_utf8_valid_utf8(source@);
+        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
+    let n = lexemes.len();
+    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
+    let mut previous: Option<rowan::SyntaxKind> = None;
+    // Since the last pipe, a `facet` came: its `with` may start an operator.
+    let mut in_facet = false;
+    let mut i: usize = 0;
+    let ghost mut pos: int = 0;
+    proof {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    while i < n
+        invariant
+            n == lexemes@.len(),
+            b@ == bs,
+            bs == source.spec_bytes(),
+            vstd::utf8::valid_utf8(bs),
+            i <= n,
+            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
+            tiles_between(spans_of(out@), bs, 0, pos),
+            i < n ==> pos == lexeme_span(lexemes@[i as int]).0,
+            i == n ==> pos == bs.len(),
+        decreases n - i,
+    {
+        let l = copied(&lexemes[i]);
+        let (start, end) = span(&l);
+        let ghost sp = spans_of(lexemes@);
+        proof {
+            assert(sp[i as int] == lexeme_span(lexemes@[i as int]));
+            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int);
+        }
+        let mut taken: usize = 1;
+        if is_trivia(&l) {
+            push(&mut out, l, Ghost(bs), Ghost(pos));
+        } else if n - i > 2 && opens_name(source, lexemes, i, previous, index_at) {
+            // `['Display Name']`: three tokens that touch, a name.
+            let close_end = span(&lexemes[i + 2]).1;
+            proof {
+                assert(sp[i as int + 2] == lexeme_span(lexemes@[i as int + 2]));
+                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 2);
+                assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
+                assert(sp[i as int].1 == sp[i as int + 1].0);
+                assert(sp[i as int + 1].1 == sp[i as int + 2].0);
+                assert(sp[i as int + 1].0 < sp[i as int + 1].1);
+            }
+            push_new(&mut out, made_kind(Made::QuotedIdent), start, close_end, Ghost(bs));
+            previous = Some(made_kind(Made::QuotedIdent));
+            taken = 3;
+        } else {
+            in_facet = facet_after(&l, in_facet);
+            if splits(source, &l, previous, in_facet, index_at) {
+                previous = Some(split_word(source, b, start, end, &mut out));
+            } else {
+                push(&mut out, l, Ghost(bs), Ghost(pos));
+                previous = Some(kind_of_lexeme(&l));
+            }
+        }
+        proof {
+            let last = (i + taken - 1) as int;
+            assert(sp[last] == lexeme_span(lexemes@[last]));
+            pos = sp[last].1;
+            let next = (i + taken) as int;
+            if next < n {
+                assert(sp[next] == lexeme_span(lexemes@[next]));
+                assert(sp[next - 1].1 == sp[next].0);
+            } else {
+                assert(sp.last() == sp[n - 1]);
+            }
+        }
+        i += taken;
+    }
+    proof {
+        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
+    out
+}
+
+} // verus!
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::syntax::{OPERATOR_WORDS, TEXTS};
+
+    /// The pass as it was before its proof (#2639).
+    fn fix_up_as_before(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
+        let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
+        let mut previous = None;
+        // Since the last pipe, a `facet` came: its `with` may start an operator.
+        let mut in_facet = false;
+        let mut i = 0;
+        while let Some(lexeme) = lexemes.get(i) {
+            i += 1;
+            let kind = K::from_raw(lexeme.kind);
+            if kind == K::WHITESPACE || kind == K::COMMENT {
+                out.push(*lexeme);
+                continue;
+            }
+            if kind == K::L_BRACKET
+                && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
+                && index_at.binary_search(&lexeme.range.start()).is_err()
+                && let Some(range) = quoted_name(source, &lexemes[i - 1..])
+            {
+                // `['Display Name']`: three tokens that touch, a name.
+                out.push(Lexeme {
+                    kind: K::QUOTED_IDENT.raw(),
+                    range,
+                });
+                previous = Some(K::QUOTED_IDENT);
+                i += 2;
+                continue;
+            }
+            match kind {
+                K::PIPE => in_facet = false,
+                K::FACET_KW => in_facet = true,
+                _ => {}
+            }
+            let text = slice(source, lexeme.range);
+            let split_at: Vec<usize> = match kind {
+                K::GRANNY_ASC_KW | K::GRANNY_DESC_KW => Vec::new(),
+                kind if text.contains('-') && kind.is_word() => {
+                    let facet_with = previous == Some(K::WITH_KW) && in_facet;
+                    // Where the parser wanted an expression (`count(project-away)`):
+                    // names and a minus, whatever came before.
+                    let in_expression = index_at.binary_search(&lexeme.range.start()).is_ok();
+                    if !in_expression
+                        && (facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
+                    {
+                        Vec::new()
+                    } else {
+                        text.match_indices('-').map(|(at, _)| at).collect()
+                    }
+                }
+                _ => Vec::new(),
+            };
+            if split_at.is_empty() {
+                out.push(*lexeme);
+                previous = Some(kind);
+                continue;
+            }
+            previous = Some(split_words_as_before(
+                lexeme.range,
+                text,
+                &split_at,
+                &mut out,
+            ));
+        }
+        out
+    }
+
+    /// Cuts the word at `range` at the separators `at` (byte offsets of a `-` or
+    /// a `.` in `text`): each piece is a word (a keyword or a name), each
+    /// separator a `-` or a `.`. Returns the kind of the last lexeme.
+    #[expect(
+        clippy::string_slice,
+        reason = "`at` holds the offsets of ASCII `-` and `.` in `text`: each piece starts after one, or at 0, and ends at one or at the end"
+    )]
+    fn split_words_as_before(
+        range: TextRange,
+        text: &str,
+        at: &[usize],
+        out: &mut Vec<Lexeme>,
+    ) -> K {
+        let base = range.start();
+        let to = |n: usize| base + TextSize::try_from(n).unwrap_or_default();
+        let mut from = 0;
+        let mut last = K::IDENT;
+        for &cut in at.iter().chain(std::iter::once(&text.len())) {
+            if cut > from {
+                last = word_kind(&text[from..cut]).unwrap_or(K::IDENT);
+                out.push(Lexeme {
+                    kind: last.raw(),
+                    range: TextRange::new(to(from), to(cut)),
+                });
+            }
+            if cut < text.len() {
+                last = if text.as_bytes()[cut] == b'.' {
+                    K::DOT
+                } else {
+                    K::MINUS
+                };
+                out.push(Lexeme {
+                    kind: last.raw(),
+                    range: TextRange::new(to(cut), to(cut + 1)),
+                });
+            }
+            from = cut + 1;
+        }
+        last
+    }
+
+    #[test]
+    fn the_proved_fix_up_is_the_one_before_it() {
+        let alphabet = [
+            "parse-where",
+            "project-away",
+            "a-b",
+            "-",
+            "facet",
+            "with",
+            "[",
+            "'x'",
+            "\"y\"",
+            "]",
+            "|",
+            "(",
+            ",",
+            ".",
+            "d",
+            " ",
+            "x-",
+            "é",
+        ];
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for source in &all {
+            let lexemes = lex::<Token>(source, |token, text| kind_of(token, text).raw());
+            let every: Vec<TextSize> = lexemes.iter().map(|l| l.range.start()).collect();
+            for index_at in [&[][..], &every[..]] {
+                assert_eq!(
+                    fix_up(source, lexemes.clone(), index_at),
+                    fix_up_as_before(source, lexemes.clone(), index_at),
+                    "{source:?} {index_at:?}"
+                );
+            }
+        }
+    }
 
     fn kinds(source: &str) -> Vec<(K, &str)> {
         lex_kql(source)

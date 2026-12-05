@@ -7,9 +7,14 @@
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
-use opentide_parse::Lexeme;
+use opentide_parse::{Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::lemma_ascii_char;
+use opentide_parse::{lexeme_span, tiled};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{
+    lemma_ascii_char, lemma_tiles_between_append, lemma_tiles_between_bounds,
+    lemma_tiles_between_one, tiles_between,
+};
 use std::cell::Cell;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -129,9 +134,9 @@ proof fn lemma_none_from(b: Seq<u8>, d: u8, j: int, k: int)
 /// What the memo says of the text `b`: `left` is a count of bytes left to the
 /// end, and every scan that starts after a `d` within the last `left` bytes
 /// finds no closing delimiter. A scan starts right after a `d`, which is no
-/// backslash, so it reads what the failed scan read from there. Lengths to
-/// the end, because opentide-parse restarts logos on the rest of the text
-/// after an error: the offset of a fresh lexer is not the source's.
+/// backslash, so it reads what the failed scan read from there. Lengths to the end: they mean the
+/// same whichever text the lexer was started on (`opentide_parse::lex` now resumes over the same
+/// source after an error).
 pub open spec fn memo_ok(b: Seq<u8>, d: u8, left: usize) -> bool {
     forall|k: int|
         1 <= k <= b.len() && b.len() - k <= left && #[trigger] b[k - 1] == d ==> first_close(
@@ -139,50 +144,6 @@ pub open spec fn memo_ok(b: Seq<u8>, d: u8, left: usize) -> bool {
             d,
             k,
         ) is None
-}
-
-/// A fresh lexer restarts on the text after an error: the memo's facts are
-/// true of the text from `base` on as they were of the whole.
-proof fn lemma_memo_restart(b: Seq<u8>, d: u8, left: usize, base: int)
-    requires
-        0 <= base <= b.len(),
-        memo_ok(b, d, left),
-    ensures
-        memo_ok(b.subrange(base, b.len() as int), d, left),
-{
-    let t = b.subrange(base, b.len() as int);
-    assert forall|k: int|
-        1 <= k <= t.len() && t.len() - k <= left && #[trigger] t[k - 1] == d implies first_close(
-        t,
-        d,
-        k,
-    ) is None by {
-        assert(t[k - 1] == b[base + k - 1]);
-        lemma_restart_close(b, d, base, k);
-    }
-}
-
-/// From `k` (at least 1) the scan reads the same bytes in the text from `base`
-/// on as in the whole.
-proof fn lemma_restart_close(b: Seq<u8>, d: u8, base: int, k: int)
-    requires
-        0 <= base <= b.len(),
-        1 <= k <= b.len() - base,
-    ensures
-        first_close(b.subrange(base, b.len() as int), d, k) == match first_close(b, d, base + k) {
-            Some(e) => Some(e - base),
-            None => None,
-        },
-    decreases b.len() - base - k,
-{
-    let t = b.subrange(base, b.len() as int);
-    if k < t.len() {
-        assert(t[k] == b[base + k]);
-        assert(t[k - 1] == b[base + k - 1]);
-        if !closes(t, d, k) {
-            lemma_restart_close(b, d, base, k + 1);
-        }
-    }
 }
 
 /// What a scan answers: where the string ends (after its closing delimiter),
@@ -346,9 +307,8 @@ proof fn lemma_reads_total(reads: int, left0: usize, left1: usize, len: int)
 thread_local! {
     /// Per delimiter (`"`, `'`), the bytes left after the opening quote of the
     /// last scan that found no closing quote: the kernel's memo (`quote_end`,
-    /// `memo_ok`). Lengths to the end, because opentide-parse restarts logos
-    /// on the rest of the text after an error: the offset of a fresh lexer is
-    /// not the source's.
+    /// `memo_ok`). Lengths to the end: they mean the same whichever text the lexer was started on
+    /// (`opentide_parse::lex` now resumes over the same source after an error).
     static UNCLOSED: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     /// The bytes [`quoted`] read on this thread: [`quoted_bytes_scanned`].
     static SCANNED: Cell<usize> = const { Cell::new(0) };
@@ -457,77 +417,9 @@ verus! {
 // and which word is a transformer only choose between cuts that each tile:
 // the proof holds whatever they answer.
 
-/// The bytes lexeme `l` covers. Trusted, with `span` and the constructors
-/// below (docs/internal/proofs.md).
-pub uninterp spec fn lexeme_span(l: Lexeme) -> (int, int);
-
 /// The spans of `ls`, in order.
 pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
-}
-
-/// `spans` tile `b[from..to]`: in order, contiguous, non-empty, from `from`
-/// to `to`, each ending on a char boundary of `b`.
-pub open spec fn tiles(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int) -> bool {
-    &&& spans.len() == 0 ==> from == to
-    &&& spans.len() > 0 ==> spans[0].0 == from && spans.last().1 == to
-    &&& forall|k: int|
-        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
-            b,
-            spans[k].1,
-        )
-    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
-}
-
-/// Two tilings, one after the other, tile both.
-proof fn lemma_tiles_append(a: Seq<(int, int)>, c: Seq<(int, int)>, b: Seq<u8>, x: int, y: int, z: int)
-    requires
-        tiles(a, b, x, y),
-        tiles(c, b, y, z),
-    ensures
-        tiles(a + c, b, x, z),
-{
-    let s = a + c;
-    assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 < s[k].1 && is_char_boundary(
-        b,
-        s[k].1,
-    ) by {
-        if k < a.len() {
-            assert(s[k] == a[k]);
-            assert(a[k].0 < a[k].1 && is_char_boundary(b, a[k].1));
-        } else {
-            assert(s[k] == c[k - a.len()]);
-            assert(c[k - a.len()].0 < c[k - a.len()].1 && is_char_boundary(b, c[k - a.len()].1));
-        }
-    }
-    assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 == s[k + 1].0 by {
-        if k + 1 < a.len() {
-            assert(s[k] == a[k] && s[k + 1] == a[k + 1]);
-        } else if k + 1 == a.len() {
-            assert(s[k] == a[k] && s[k + 1] == c[0]);
-        } else {
-            assert(s[k] == c[k - a.len()] && s[k + 1] == c[k + 1 - a.len()]);
-        }
-    }
-    if c.len() > 0 {
-        assert(s.last() == c.last());
-    }
-    if a.len() > 0 {
-        assert(s[0] == a[0]);
-    }
-    if a.len() == 0 {
-        assert(s =~= c);
-    }
-}
-
-/// One span tiles itself.
-proof fn lemma_tiles_one(b: Seq<u8>, x: int, y: int)
-    requires
-        x < y,
-        is_char_boundary(b, y),
-    ensures
-        tiles(seq![(x, y)], b, x, y),
-{
 }
 
 /// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
@@ -548,20 +440,16 @@ fn copied(l: &Lexeme) -> (r: Lexeme)
     *l
 }
 
-/// A lexeme of `kind` over `start..end`. Trusted: rowan's `TextRange` (a
-/// `TextSize` is a `u32`: an offset past 4 GiB is clamped, which the proof
-/// does not model).
+/// The kind the post-pass gives a cut. Trusted to return; the tiling holds
+/// whatever it answers.
 #[verifier::external_body]
-fn made(kind: Cut, start: usize, end: usize) -> (r: Lexeme)
-    ensures
-        lexeme_span(r) == (start as int, end as int),
-{
-    let kind = match kind {
+fn cut_kind(kind: Cut) -> rowan::SyntaxKind {
+    match kind {
         Cut::Identifier => K::Identifier,
         Cut::LParen => K::LParen,
         Cut::TransformerName => K::TransformerName,
-    };
-    Lexeme { kind: kind.raw(), range: rowan::TextRange::new(offset(start), offset(end)) }
+    }
+    .raw()
 }
 
 /// The kinds the post-pass makes.
@@ -633,7 +521,7 @@ fn relexed(source: &str, start: usize, end: usize) -> (r: Vec<Lexeme>)
         is_char_boundary(source.spec_bytes(), start as int),
         is_char_boundary(source.spec_bytes(), end as int),
     ensures
-        tiles(spans_of(r@), source.spec_bytes(), start as int, end as int),
+        tiles_between(spans_of(r@), source.spec_bytes(), start as int, end as int),
 {
     let shift = offset(start);
     lex(source.get(start..end).unwrap_or(""))
@@ -724,29 +612,56 @@ fn all_ascii(b: &[u8], from: usize, to: usize) -> (r: bool)
     true
 }
 
+/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
+/// tile `b[0..pos]`.
+fn push_new(
+    out: &mut Vec<Lexeme>,
+    kind: Cut,
+    pos: usize,
+    end: usize,
+    Ghost(b): Ghost<Seq<u8>>,
+)
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos as int),
+        pos < end,
+        is_char_boundary(b, end as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, end as int),
+{
+    let ghost before = spans_of(out@);
+    push_lexeme(out, cut_kind(kind), pos, end);
+    proof {
+        assert(out@ =~= old(out)@.push(out@.last()));
+        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
+        lemma_tiles_between_one(b, pos as int, end as int);
+        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
+    };
+}
+
 /// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
 /// `pos..end`.
 fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
     requires
-        tiles(spans_of(old(out)@), b, 0, pos),
+        tiles_between(spans_of(old(out)@), b, 0, pos),
         lexeme_span(l).0 == pos,
         lexeme_span(l).0 < lexeme_span(l).1,
         is_char_boundary(b, lexeme_span(l).1),
     ensures
-        tiles(spans_of(final(out)@), b, 0, lexeme_span(l).1),
+        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
 {
     let ghost before = spans_of(out@);
     out.push(l);
     proof {
         assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
-        lemma_tiles_one(b, lexeme_span(l).0, lexeme_span(l).1);
-        lemma_tiles_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
+        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
+        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
     };
 }
 
 /// The cuts the context-free lexer leaves to its caller (see the comment on
 /// [`split_glued_transformers`]), over the lexemes' spans: when `lexemes`
 /// tile `source`, so do the lexemes it returns.
+#[verifier::rlimit(40)]
 #[expect(
     clippy::too_many_lines,
     clippy::many_single_char_names,
@@ -755,10 +670,13 @@ fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): 
 )]
 fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
     requires
-        tiles(spans_of(lexemes@), source.spec_bytes(), 0, source.spec_bytes().len() as int),
+        tiled(lexemes@, source.spec_bytes()),
     ensures
-        tiles(spans_of(out@), source.spec_bytes(), 0, source.spec_bytes().len() as int),
+        tiled(out@, source.spec_bytes()),
 {
+    proof {
+        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
     let b = source.as_bytes();
     let ghost bs = source.spec_bytes();
     proof {
@@ -779,8 +697,8 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
             bs == source.spec_bytes(),
             vstd::utf8::valid_utf8(bs),
             k <= n,
-            tiles(spans_of(lexemes@), bs, 0, bs.len() as int),
-            tiles(spans_of(out@), bs, 0, pos),
+            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
+            tiles_between(spans_of(out@), bs, 0, pos),
             k < n ==> pos == lexeme_span(lexemes@[k as int]).0,
             k == n ==> pos == bs.len(),
             0 <= pos <= bs.len(),
@@ -794,11 +712,11 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
             if k + 1 < n {
                 assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
                 // Every span ends before the source does.
-                lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int);
+                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
             } else {
                 assert(sp.last() == sp[k as int]);
             }
-            lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int);
+            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
         }
         let touching = out.len() > 0 && span(&out[out.len() - 1]).1 == start && kind_is(
             &out[out.len() - 1],
@@ -812,8 +730,8 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
             proof {
                 lemma_ascii_char(bs, paren as int);
             }
-            push(&mut out, made(Cut::Identifier, start, paren), Ghost(bs), Ghost(pos));
-            push(&mut out, made(Cut::LParen, paren, end), Ghost(bs), Ghost(paren as int));
+            push_new(&mut out, Cut::Identifier, start, paren, Ghost(bs));
+            push_new(&mut out, Cut::LParen, paren, end, Ghost(bs));
         } else {
             let op = if kind_is(&l, Asked::Name) && follows_operand(out.as_slice()) {
                 prefix_operator(b, start, end)
@@ -826,7 +744,7 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
                 proof {
                     lemma_ascii_char(bs, cut as int - 1);
                 }
-                push(&mut out, made(Cut::Identifier, start, cut), Ghost(bs), Ghost(pos));
+                push_new(&mut out, Cut::Identifier, start, cut, Ghost(bs));
                 // `inval(`: the operator and a transformer.
                 let paren = k + 1 < n && kind_is(&l, Asked::Identifier) && kind_is(&lexemes[k + 1], Asked::LParen)
                     && span(&lexemes[k + 1]).0 == end;
@@ -835,12 +753,12 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
                     if paren {
                         let sp = spans_of(lexemes@);
                         assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
-                        lemma_tiles_ends(sp, bs, 0, bs.len() as int, k as int + 1);
+                        lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int + 1);
                     }
                 }
                 if paren && is_transformer(source, cut, end) {
                     let paren_end = span(&lexemes[k + 1]).1;
-                    push(&mut out, made(Cut::TransformerName, cut, paren_end), Ghost(bs), Ghost(cut as int));
+                    push_new(&mut out, Cut::TransformerName, cut, paren_end, Ghost(bs));
                 } else {
                     // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
                     // `_` and `a`.
@@ -851,9 +769,9 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
                     while r < rest.len()
                         invariant
                             rs == spans_of(rest@),
-                            tiles(rs, bs, cut as int, end as int),
+                            tiles_between(rs, bs, cut as int, end as int),
                             r <= rest@.len(),
-                            tiles(spans_of(out@), bs, 0, at),
+                            tiles_between(spans_of(out@), bs, 0, at),
                             r < rest@.len() ==> rs[r as int].0 == at,
                             r == rest@.len() ==> at == end,
                         decreases rest@.len() - r,
@@ -898,45 +816,10 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> (out: Vec<Lexeme>)
         }
         k += taken;
     }
+    proof {
+        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
     out
-}
-
-/// A span of a tiling is inside it, its start a char boundary.
-proof fn lemma_tiles_ends(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
-    requires
-        tiles(spans, b, from, to),
-        is_char_boundary(b, from),
-        0 <= k < spans.len(),
-    ensures
-        from <= spans[k].0 < spans[k].1 <= to,
-        is_char_boundary(b, spans[k].0),
-    decreases spans.len() - k,
-{
-    if k + 1 < spans.len() {
-        lemma_tiles_ends(spans, b, from, to, k + 1);
-        assert(spans[k].1 == spans[k + 1].0);
-    } else {
-        assert(spans.last() == spans[k]);
-    }
-    lemma_tiles_starts(spans, b, from, to, k);
-}
-
-/// A span of a tiling starts at or after the tiling does, on a char
-/// boundary.
-proof fn lemma_tiles_starts(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
-    requires
-        tiles(spans, b, from, to),
-        is_char_boundary(b, from),
-        0 <= k < spans.len(),
-    ensures
-        from <= spans[k].0,
-        is_char_boundary(b, spans[k].0),
-    decreases k,
-{
-    if k > 0 {
-        lemma_tiles_starts(spans, b, from, to, k - 1);
-        assert(spans[k - 1].1 == spans[k].0);
-    }
 }
 
 /// Whether the last lexeme of `out` that is not blank is a field, a `]` or
