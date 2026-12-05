@@ -4,7 +4,8 @@
 # (docs/internal/supply-chain.md says why this file says what it says).
 #
 # Scope: the workspace in the root Cargo.toml and its Cargo.lock, for every
-# target (the fuzzing engine's LibAFL tree, Linux-only, included: ADR 0020). `fuzz/` (its own workspace and lock, never distributed) is checked
+# target (the fuzzing engine's LibAFL tree, Linux-only, included: ADR 0020).
+# `fuzz/` (its own workspace and lock, never distributed) is checked
 # by the same job with this file: `cargo deny --manifest-path fuzz/Cargo.toml
 # check advisories bans sources`. Its licences are not: nothing from fuzz/ is
 # shipped. The crate that reserves `opentide` on crates.io

@@ -53,7 +53,7 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
    inline 8-bit counters and compare tracing calls `__sanitizer_cov_8bit_counters_init`,
    `__sanitizer_cov_trace_{cmp,const_cmp}{1,2,4,8}` and `__sanitizer_cov_trace_switch`. Written in
    Rust, they record each counter region (merged when the linker gives every module the same
-   bounds, which makes 152,169 counters of the `kql` build one region, not one per module) and
+   bounds, which makes the 771,211 counters of the full target set one region, not one per module) and
    append each comparison's operands to an atomic log, 16,384 entries, that implements LibAFL's
    `CmpMap`. The engine itself is never instrumented, or its hooks would call themselves.
 3. **`cargo xtask fuzz` builds with a compiler wrapper.** `fuzz build` runs cargo with
@@ -123,6 +123,19 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
 - One engine process stops at its first crash: LibAFL's in-process handler saves the input to
   `<out>/crashes` and ends the process (status 134 on a panic, 55 on a signal). `cargo xtask
   fuzz run` is a supervisor over such processes (the next section).
+- **A map costs per input in proportion to its size.** Resetting, classifying the hit counts and
+  scanning for novelty touch every counter on every input, about 0.67 ns each, wherever the
+  target runs: a target that does nothing costs 510 µs an input at 771,211 counters and 229 µs
+  at 330,042 (measured in review). One binary links every target, so `kql` carries the counters
+  of the command line, `serve` and the connectors it never reaches (56% of the map). Narrowing
+  the set to what `kql` reaches is worth +46% (428 to 627 inputs/s), and
+  `OPENTIDE_FUZZ_INSTRUMENT` does it: each set builds in a directory of its own
+  (`target/fuzz-instrument/<names>-<hash>`), because cargo's fingerprint does not see the
+  variable. A per-target set or a smaller map is for #2762 and #2766 (#2810).
+- **The comparison log keeps no per-site count.** A wide `switch` logs every case at every call,
+  so 16,384 entries can fill within a few thousand lexer steps and later comparisons of a long
+  input are dropped; `libafl_targets` keys by site and bounds each site's entries. `magic`
+  does not show it and the parsers may feel it (#2811).
 - Only Linux fuzzes. A contributor on macOS or Windows runs `cargo xtask fuzz` in a container, or
   replays the saved inputs under nextest (#2760), which runs everywhere.
 - A change to LibAFL's version is a change of this crate's `Cargo.toml` and a re-read of the
@@ -178,8 +191,29 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   the prototype it quotes ran today's `kql` target for 2 minutes on one core at 1,099 inputs a second
   against 750 for libFuzzer without ASan, and reached 98% of libFuzzer's coverage when both corpora
   were scored by the libFuzzer build (94% by each engine's own count), on rustc 1.97.
-- This change's measurements are in the pull request that implements it: the dependency tree, the
-  `CC=/bin/false` build, `cargo xtask fuzz smoke` on 1.99.1, a 2-minute `kql` run, the compiler
-  cache's behaviour under the wrapper, `cargo deny check` and the crate's line coverage.
+- This change's measurements (rustc 1.99.1, 4 cores, `CARGO_INCREMENTAL=0`, the full target set
+  instrumented: 771,211 counters in one region):
+  - **Tree.** `cargo tree -p libafl -p libafl_bolts -e normal,build --target all` lists no `cc`,
+    `cmake` or `bindgen`; libafl adds 64 crates, and `cargo deny check` (0.20.2) passes with one
+    exception, RUSTSEC-2025-0141 (#2786). Engine, libafl, hooks and `magic` build with
+    `CC=/bin/false CXX=/bin/false AR=/bin/false` in 38.7 s. `kql` cannot: `zstd-sys` is a host
+    build-dependency of `opentide-dataset` (absent from `cargo tree -e normal`), and `ring` is
+    in the normal tree through the connectors: both are code under test building its own,
+    uninstrumented C.
+  - **`cargo xtask fuzz smoke`.** `magic` solved in 0.3 to 0.8 s (seed 1, with the seed file
+    `seeds/magic/zeros`; without a seed file seed 1 and 2 solve in under 1 s and seed 3 does not
+    in 60 s: replacement cannot lengthen a 4-byte input to hold the second constant); `kql` 30 s
+    clean at about 400 inputs/s; the command takes 35 s once built, 6 min 19 s with a cold build.
+  - **`cargo xtask fuzz run kql --minutes 2 --seed 1`.** 120 s, 46,438 inputs, 386 inputs/s,
+    corpus 925, edges 2,477 to 4,516.
+  - **sccache** (0.19.0). Through the workspace wrapper, all 22 workspace-crate compiles
+    "non-cacheable"; with xtask as the outer wrapper a rebuild after `cargo clean` hit 237 of 237
+    cacheable compiles in 30.5 s, against 3 min 36 s cold.
+  - **Throughput of `kql`** (review, seed 5, 30 s): uninstrumented 1,182 inputs/s (846 µs);
+    instrumented for the 21 crates it reaches (330,042 counters) 627 (1,595 µs); the full set
+    428 (2,336 µs). A no-op target runs 620,000 uninstrumented and 1,961 at the full set.
+    The prototype's 1,099 is near this machine's uninstrumented `kql`: its target or its machine
+    was lighter, so it does not compare directly.
+  - **Coverage.** `cargo llvm-cov nextest -p opentide-fuzz-engine`: 96.8% of lines.
 - `docs/internal/unsafe.md` (the six sites), `docs/internal/supply-chain.md` (the exception),
   `xtask/src/fuzz/` (the wrapper and its decision tests), `crates/opentide-fuzz-engine/`.

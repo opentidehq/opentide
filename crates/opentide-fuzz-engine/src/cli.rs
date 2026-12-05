@@ -507,6 +507,9 @@ mod tests {
 
     #[test]
     fn a_short_worker_run_ends_with_success_and_a_failing_one_with_a_status_of_2() {
+        let _one = crate::engine::ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let dir = out.path().join("run");
         let dir = dir.to_str().expect("a UTF-8 path");
@@ -546,6 +549,9 @@ mod tests {
 
     #[test]
     fn seeds_start_the_corpus() {
+        let _one = crate::engine::ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let seed = out.path().join("seed");
         std::fs::write(&seed, b"seed input bytes").expect("write the seed");

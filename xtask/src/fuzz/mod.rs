@@ -260,7 +260,14 @@ pub fn build() -> Result<PathBuf> {
     let workspace = workspace()?;
     let triple = host()?;
     let me = std::env::current_exe().context("find this binary, to be the wrapper")?;
+    // Cargo's fingerprint does not see OPENTIDE_FUZZ_INSTRUMENT, so another list on the same
+    // target directory would reuse the first list's artifacts and say `Finished`. Each list
+    // builds in a directory of its own (the default list in the usual one).
+    let instrument =
+        wrapper::parse_instrument(std::env::var(wrapper::INSTRUMENT_VAR).ok().as_deref());
+    let target_directory = target_directory_for(&workspace.target_directory, instrument.as_deref());
     let mut command = Command::new(cargo());
+    command.env("CARGO_TARGET_DIR", &target_directory);
     command
         .current_dir(&workspace.root)
         .args([
@@ -298,15 +305,37 @@ pub fn build() -> Result<PathBuf> {
     if !status.success() {
         bail!("cargo build of {ENGINE} failed ({status})");
     }
-    let binary = workspace
-        .target_directory
-        .join(&triple)
-        .join("fuzz")
-        .join(ENGINE);
+    let binary = target_directory.join(&triple).join("fuzz").join(ENGINE);
     if !binary.is_file() {
         bail!("{} was not built", binary.display());
     }
     Ok(binary)
+}
+
+/// Where a build with this instrument list goes: `base` for the default (every `opentide_*`
+/// crate), else `<base>/fuzz-instrument/<names>-<hash>`: a list is a set (sorted, without
+/// repeats, as `parse_instrument` gives it), and two sets never share a directory.
+#[must_use]
+pub fn target_directory_for(base: &Path, instrument: Option<&[String]>) -> PathBuf {
+    let Some(names) = instrument else {
+        return base.to_path_buf();
+    };
+    let joined = names.join(",");
+    let hash = crate::files::sha256_hex(joined.as_bytes());
+    let label: String = if names.is_empty() {
+        "none".to_string()
+    } else {
+        joined
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ',')
+            .take(40)
+            .collect()
+    };
+    base.join("fuzz-instrument").join(format!(
+        "{}-{}",
+        label.replace(',', "+"),
+        hash.get(..12).unwrap_or(&hash)
+    ))
 }
 
 /// The engine's names, one per line of `--list`.
@@ -371,6 +400,7 @@ pub fn run_engine(
     seconds: u64,
     seed: Option<u64>,
     out: &Path,
+    seed_files: &[PathBuf],
 ) -> Result<Outcome> {
     let mut command = Command::new(binary);
     command
@@ -382,6 +412,7 @@ pub fn run_engine(
     if let Some(seed) = seed {
         command.args(["--seed", &seed.to_string()]);
     }
+    command.args(seed_files);
     let status = command.status().context("run the engine")?;
     Ok(Outcome {
         code: status.code(),
@@ -690,6 +721,34 @@ mod tests {
             Ok(Cmd::Triage(args)) if args.json && args.target.as_deref() == Some("kql")
         ));
         assert!(crate::parse_subcommand::<Cmd>(&["triage"]).is_err());
+    }
+
+    #[test]
+    fn each_instrument_set_builds_in_a_directory_of_its_own() {
+        let base = Path::new("/t");
+        let list = |text: &str| wrapper::parse_instrument(Some(text));
+        assert_eq!(target_directory_for(base, None), base);
+        let kql = target_directory_for(base, list("opentide-kql").as_deref());
+        let spl = target_directory_for(base, list("opentide_spl").as_deref());
+        let none = target_directory_for(base, list("none").as_deref());
+        assert_ne!(kql, base);
+        assert!(kql.starts_with("/t/fuzz-instrument"));
+        assert_eq!(
+            [&kql, &spl, &none]
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            3,
+            "{kql:?} {spl:?} {none:?}"
+        );
+        // The same set, spelled another way, is the same directory.
+        let again = target_directory_for(base, list("opentide_kql, opentide-kql").as_deref());
+        assert_eq!(kql, again);
+        let both = target_directory_for(base, list("opentide-kql,opentide-spl").as_deref());
+        let reversed = target_directory_for(base, list("opentide-spl,opentide-kql").as_deref());
+        assert_eq!(both, reversed);
+        // An empty value is the default.
+        assert_eq!(target_directory_for(base, list("").as_deref()), base);
     }
 
     #[test]

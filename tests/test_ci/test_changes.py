@@ -79,6 +79,7 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     "opentide-compare": ("crates/opentide-compare", []),
     # The fuzzing engine (#2761): a binary no other crate reads.
     "opentide-fuzz-engine": ("crates/opentide-fuzz-engine", []),
+    "opentide-fuzz": ("crates/opentide-fuzz", []),
     # The anchors (changes.ANCHORS), built with every pull request's crates,
     # both verified (xtask/verus.toml), as in the real workspace: the
     # connectors read the workspace, which reads opentide-schema.
@@ -524,6 +525,9 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz"}),
         ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
         ("xtask/src/fuzz/wrapper.rs", {"fuzz"}),
+        # `magic` and `kql` are the smoke test's fixtures (the harness crate, #2760).
+        ("crates/opentide-fuzz/src/targets/builtin.rs", {"fuzz"}),
+        ("crates/opentide-fuzz/seeds/magic/zeros", {"fuzz"}),
         (
             "rust-toolchain.toml",
             {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},

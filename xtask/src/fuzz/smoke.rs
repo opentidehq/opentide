@@ -21,10 +21,22 @@ pub struct SmokeArgs {
     pub seed: u64,
 }
 
-/// Whether a run of `magic` solved it: the engine ended on a crash it saved.
+/// The two constants `magic` (`crates/opentide-fuzz/src/targets/builtin.rs`) compares against,
+/// little-endian, in the order it draws them: what a solving input begins with.
+pub const MAGIC_INPUT: [u8; 12] = [
+    0x21, 0x4c, 0x51, 0x4b, // 0x4b51_4c21
+    0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // 0x1122_3344_5566_7788
+];
+
+/// The seed file `magic` starts from, so that the run does not rest on one lucky random seed:
+/// twelve zero bytes, which hold room for both draws.
+pub const MAGIC_SEED_FILE: &str = "crates/opentide-fuzz/seeds/magic/zeros";
+
+/// Whether a run of `magic` solved it: the engine ended on a crash, and a saved input is one
+/// that begins with the two constants (an unrelated crash does not pass).
 #[must_use]
-pub fn magic_solved(code: Option<i32>, crashes: usize) -> bool {
-    crashes > 0 && code != Some(0)
+pub fn magic_solved(code: Option<i32>, crashes: &[Vec<u8>]) -> bool {
+    code != Some(0) && crashes.iter().any(|input| input.starts_with(&MAGIC_INPUT))
 }
 
 /// Whether a run of `kql` was clean: it ran out its time and found nothing.
@@ -39,14 +51,28 @@ pub fn kql_clean(code: Option<i32>, crashes: usize) -> bool {
 /// When the engine cannot be built or started.
 pub fn run(args: &SmokeArgs) -> Result<u8> {
     let binary = build()?;
+    let root = super::workspace()?.root;
     let scratch = tempfile::tempdir().context("make a scratch directory")?;
     let mut failed = false;
 
     let out = scratch.path().join("magic");
     eprintln!("smoke: magic, seed {}, up to {MAGIC_SECONDS} s", args.seed);
     let started = std::time::Instant::now();
-    let outcome = run_engine(&binary, "magic", MAGIC_SECONDS, Some(args.seed), &out)?;
-    let solved = magic_solved(outcome.code, outcome.crashes.len());
+    let seed_file = root.join(MAGIC_SEED_FILE);
+    let outcome = run_engine(
+        &binary,
+        "magic",
+        MAGIC_SECONDS,
+        Some(args.seed),
+        &out,
+        &[seed_file],
+    )?;
+    let inputs: Vec<Vec<u8>> = outcome
+        .crashes
+        .iter()
+        .filter_map(|file| std::fs::read(file).ok())
+        .collect();
+    let solved = magic_solved(outcome.code, &inputs);
     eprintln!(
         "smoke: magic {} in {:.1} s",
         if solved { "solved" } else { "NOT solved" },
@@ -56,7 +82,7 @@ pub fn run(args: &SmokeArgs) -> Result<u8> {
 
     let out = scratch.path().join("kql");
     eprintln!("smoke: kql, {KQL_SECONDS} s");
-    let outcome = run_engine(&binary, "kql", KQL_SECONDS, None, &out)?;
+    let outcome = run_engine(&binary, "kql", KQL_SECONDS, None, &out, &[])?;
     let clean = kql_clean(outcome.code, outcome.crashes.len());
     eprintln!("smoke: kql {}", if clean { "ran clean" } else { "FAILED" });
     if !clean {
@@ -89,21 +115,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn magic_is_solved_by_a_saved_crash_and_not_by_a_quiet_run() {
-        assert!(magic_solved(Some(55), 1));
-        assert!(magic_solved(None, 2));
-        assert!(!magic_solved(Some(0), 0));
+    fn magic_is_solved_by_a_crash_input_that_holds_the_constants() {
+        let mut solving = MAGIC_INPUT.to_vec();
+        solving.extend_from_slice(b"tail");
+        assert!(magic_solved(Some(134), &[solving.clone()]));
+        assert!(magic_solved(None, &[vec![1, 2, 3], solving.clone()]));
+        assert!(!magic_solved(Some(0), &[]));
         assert!(
-            !magic_solved(Some(55), 0),
+            !magic_solved(Some(134), &[]),
             "an exit with no input saved is not a finding"
         );
-        assert!(!magic_solved(Some(0), 1));
+        assert!(!magic_solved(Some(0), &[solving]));
+        assert!(
+            !magic_solved(Some(134), &[vec![0; 12], MAGIC_INPUT[..11].to_vec()]),
+            "an unrelated crash, or one constant, is not magic"
+        );
     }
 
     #[test]
     fn kql_is_clean_when_it_runs_out_its_time() {
         assert!(kql_clean(Some(0), 0));
-        assert!(!kql_clean(Some(55), 1));
+        assert!(!kql_clean(Some(134), 1));
         assert!(!kql_clean(Some(0), 1));
         assert!(!kql_clean(Some(2), 0));
         assert!(!kql_clean(None, 0));

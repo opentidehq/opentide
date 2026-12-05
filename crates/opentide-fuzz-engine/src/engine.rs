@@ -336,6 +336,12 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     })
 }
 
+/// LibAFL's in-process executor is a process-wide singleton: two loops at once, as threads of
+/// `cargo test` run them, trip its `crash_handler.is_null()` assertion. Every test that runs
+/// [`fuzz`] holds this (nextest runs a process each, and needs no lock).
+#[cfg(test)]
+pub(crate) static ONE_LOOP_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,16 +359,18 @@ mod tests {
 
     #[test]
     fn the_loop_runs_for_its_time_on_the_stand_in_map_and_learns() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let options = Options {
             seed: Some(7),
             ..Options::new(bump, Duration::from_secs(1), out.path().to_path_buf())
         };
         let report = fuzz(&options).expect("the loop runs");
-        assert_eq!(
-            report.instrumented, 0,
-            "an uninstrumented test binary has no regions"
-        );
+        // An uninstrumented test binary registers no region of its own (another test of this
+        // process may have registered one, under `cargo test`).
+        assert_eq!(report.instrumented, hooks::regions().counters());
         assert!(report.elapsed >= Duration::from_secs(1));
         assert!(report.executions > 100, "{report:?}");
         assert!(report.corpus >= 1, "{report:?}");

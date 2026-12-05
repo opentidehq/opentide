@@ -43,3 +43,9 @@ commands are `run` (the supervisor), `worker`, `cmin`, `triage`, `list`, and the
 ## Place
 
 tooling layer, above `opentide-fuzz` (the harness, #2760) and below `xtask` (`xtask/layers.toml`).
+
+## Tests
+
+`cargo test` and nextest both pass: LibAFL's in-process executor is a process-wide singleton, so the
+tests that run a loop hold `engine::ONE_LOOP_AT_A_TIME`. A test that registers a counter region
+leaks it (the registry keeps the address for the process).
