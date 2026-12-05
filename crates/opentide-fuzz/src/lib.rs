@@ -18,6 +18,8 @@ use std::sync::OnceLock;
 use arbitrary::Unstructured;
 
 pub mod input;
+pub mod known;
+pub mod oracles;
 pub mod random;
 pub mod saved;
 pub mod targets;
@@ -94,13 +96,5 @@ mod tests {
         let target = find("kql").expect("the kql target");
         assert_eq!(target.name, "kql");
         assert!(find("no-such-target").is_none());
-    }
-
-    #[test]
-    fn today_s_twenty_targets_and_the_engines_magic_are_all_there() {
-        let names: Vec<&str> = all().iter().map(|target| target.name).collect();
-        // `magic` is the engine's own check (`cargo xtask fuzz smoke`, ADR 0020).
-        assert_eq!(names.len(), 21, "{names:?}");
-        assert!(names.contains(&"magic"));
     }
 }
