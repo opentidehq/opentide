@@ -69,7 +69,8 @@ pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> Datase
         }
     };
     match DeclaredDatasets::from_visibility(text) {
-        Ok(declared) if declared.names(platform).iter().any(|n| n == name) => {
+        // `from_visibility` trims a name; so does this comparison.
+        Ok(declared) if declared.names(platform).iter().any(|n| n == name.trim()) => {
             return DatasetDeclaration::AlreadyDeclared;
         }
         Ok(_) => {}

@@ -1569,11 +1569,60 @@ fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
     // Refused, and the client does not: no action.
     assert!(declare_actions(false, "NTAIpDetails | take 1", visibility).is_empty());
 
-    // Declared already: nothing to add, with or without the capability.
-    let declared = "[[logsources]]\nname = \"NTAIpDetails\"\nsystem = \"sentinel\"\n";
-    for support in [true, false] {
-        assert!(declare_actions(support, "NTAIpDetails | take 1", declared).is_empty());
-    }
+    // Declared already: the diagnostic is stale (a watching client has not
+    // told the server of the new file), so the action is offered to the
+    // finding and `declare_dataset` answers `AlreadyDeclared`: no action.
+    let scratch = Scratch::new("declare-already");
+    let root = &scratch.0;
+    let file = root.join(".opentide/configurations/visibility.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let before = "[[logsources]]\nname = \"NTANetAnalytics\"\nsystem = \"sentinel\"\n";
+    std::fs::write(&file, before).unwrap();
+    let uri = file_uri(&root.join("hunt.kql"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({
+            "capabilities": { "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } },
+            "rootUri": file_uri(root)
+        }),
+    );
+    lsp.notify("initialized", json!({}));
+    let register = lsp.read();
+    assert_eq!(
+        register["method"], "client/registerCapability",
+        "{register}"
+    );
+    lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));
+    let codes = published_codes(&mut lsp, &uri, "kql", "NTAIpDetails | take 1");
+    assert_eq!(codes, vec!["kql_table_not_declared".to_string()]);
+    let ask = |lsp: &mut Lsp| {
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("NTAIpDetails"))
+            })
+            .count()
+    };
+    // Undeclared: the action is there (so the absence below is not vacuous).
+    assert_eq!(ask(&mut lsp), 1);
+    // The file now declares it, behind the server's back.
+    let after =
+        format!("{before}\n[[logsources]]\nname = \"NTAIpDetails\"\nsystem = \"sentinel\"\n");
+    std::fs::write(&file, after).unwrap();
+    assert_eq!(ask(&mut lsp), 0);
 }
 
 #[test]
