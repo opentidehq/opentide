@@ -73,7 +73,7 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     // A text with no code (blank, or only comments) is no query, and one that
     // ends in a pipe is not finished:
     // the CQL engine lets a trailing pipe by, and a limit after it is a
-    // second pipe.
+    // second pipe (the audit of `cql_with_limit` is #2813).
     if query.len() > MAX_TEXT
         || mask_query(query, true).trim().is_empty()
         || query.trim_end().ends_with('|')
