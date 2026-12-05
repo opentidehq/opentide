@@ -9,12 +9,6 @@
 //!
 //! `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "a test: a missing file or a bad row is a failure"
-)]
-
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};

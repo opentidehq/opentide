@@ -173,7 +173,7 @@ pub fn configuration(data: &[u8]) {
     let file = CONFIGURATION_FILES[usize::from(pick) % CONFIGURATION_FILES.len()];
     let path = format!("/w/{}{file}", opentide_analysis::CONFIGURATIONS_DIRECTORY);
     let diagnostics = opentide_analysis::place_configuration_issues(text, issues);
-    let lines = text.split('\n').count() as u32;
+    let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
     for d in &diagnostics {
         assert!(d.range.start.line < lines.max(1), "{d:?}");
         assert!(d.range.end.line < lines.max(1), "{d:?}");
@@ -211,6 +211,10 @@ pub fn from_node(data: &[u8]) {
     convert::<ObjectiveV1_0>(&document);
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a model that does not write, read back or convert is the failure this target looks for"
+)]
 fn convert<T>(document: &opentide_schema::node::Document)
 where
     T: opentide_schema::FromNode + serde::Serialize + PartialEq + std::fmt::Debug,
@@ -299,6 +303,10 @@ pub struct SemanticRun {
 /// rule for both run strategies, over the template workspace whose rule file
 /// is `data`; `None` for an input over [`SEMANTIC_MAX_INPUT`] or a
 /// workspace that does not open.
+#[expect(
+    clippy::expect_used,
+    reason = "the template's configuration is fixed: a failure to read it is the harness's bug"
+)]
 pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
     use opentide_compile::dry_run::{self, Request};
     use opentide_compile::plan::Scope;

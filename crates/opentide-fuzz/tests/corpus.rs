@@ -1,11 +1,6 @@
 //! What the replay reads: the language corpora without their metadata line,
 //! and the schemas the `config` target compiles in.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "a test: an unreadable file is a failure"
-)]
-
 use opentide_fuzz::saved::{self, crate_dir, files, without_first_line};
 use opentide_fuzz::targets::{lang, tide};
 
