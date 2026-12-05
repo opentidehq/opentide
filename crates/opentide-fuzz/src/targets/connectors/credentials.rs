@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::values::{list, object, string};
 use crate::input::rest;
-use crate::{Target, oracles};
+use crate::{Target, known, oracles};
 
 /// The `credentials` target.
 pub const TARGET: Target = Target {
@@ -78,6 +78,20 @@ const NAMES: CredentialNames = CredentialNames {
         audience: "oidc_audience",
     },
 };
+
+/// `HttpClient`'s `Debug` holds no planted proxy password. It does today
+/// (`ProxySettings` derives `Debug`, #2832), so this one check fails under its
+/// own code, which `known.toml` tolerates until the fix; every other check of
+/// this target stays strict.
+fn http_client_debug(client: &HttpClient) {
+    if format!("{client:?}").contains(SECRET) {
+        known::fail(
+            "no_secret_http_client_debug",
+            "no_secret_http_client_debug: an HttpClient's Debug holds the planted proxy password \
+             (#2832)",
+        );
+    }
+}
 
 /// Nothing planted is in what a value shows of itself (`Debug`).
 fn debug_of(planted: &[&str], value: &impl std::fmt::Debug) {
@@ -203,7 +217,10 @@ fn entra_source(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         return Ok(());
     };
     let client = HttpClient::new(&tenant.label, &tenant.http, &env, None);
-    shows(&[SECRET], &client);
+    match &client {
+        Ok(http) => http_client_debug(http),
+        Err(error) => oracles::no_secret(&[SECRET], &format!("{error} {error:?}")),
+    }
     let Ok(http) = client else {
         return Ok(());
     };
@@ -350,12 +367,21 @@ fn bundle_and_proxy(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 }
 
 /// A repository of two commits that touch `rules/`, built once with the `git`
-/// program (fixed data: no input changes it, so one copy serves every input).
+/// program. It is fixed data that no input changes, so one copy serves every
+/// input and every process: it lives at one path in the temp directory and is
+/// reused, so a run leaves no directory behind but that one. It is built in a
+/// folder of its own and renamed into place, so two processes starting
+/// together never see a half-built one.
 fn repository() -> Option<&'static std::path::Path> {
     static REPOSITORY: OnceLock<Option<PathBuf>> = OnceLock::new();
     REPOSITORY
         .get_or_init(|| {
-            let dir = tempfile::tempdir().ok()?.keep();
+            let fixed = std::env::temp_dir().join("opentide-fuzz-git-repository-v1");
+            if fixed.join(".git/refs/heads/main").is_file() {
+                return Some(fixed);
+            }
+            let built = tempfile::tempdir_in(std::env::temp_dir()).ok()?;
+            let dir = built.path().to_path_buf();
             let git_in = |args: &[&str]| {
                 Command::new("git")
                     .args(args)
@@ -379,7 +405,16 @@ fn repository() -> Option<&'static std::path::Path> {
             std::fs::write(dir.join("rules/a.yaml"), "name: a2\n").ok()?;
             git_in(&["add", "-A"])?;
             git_in(&["commit", "-q", "-m", "second"])?;
-            Some(dir)
+            // Renamed into place; if another process got there first, its copy
+            // is the one used and `built` (dropped here) is removed.
+            let built = built.keep();
+            if std::fs::rename(&built, &fixed).is_err() {
+                let _ = std::fs::remove_dir_all(&built);
+            }
+            fixed
+                .join(".git/refs/heads/main")
+                .is_file()
+                .then_some(fixed)
         })
         .as_deref()
 }

@@ -250,6 +250,15 @@ fn defender_render(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     if let Ok((stem, text)) = defender::render(&rule, &uuid, &tenants) {
         reads_back("defender::render", &text);
         stem_is_safe("defender::render", &stem);
+        // Rendered only when `displayName` is a string: the stem is made of it.
+        let shown = rule
+            .get("displayName")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        assert!(
+            is_model_stem(shown, &stem),
+            "defender::render: the stem {stem:?} is not the file name of {shown:?}"
+        );
     }
     let _ = defender::content(&rule);
     Ok(())
@@ -260,8 +269,32 @@ fn elastic_document(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let make_custom = u.arbitrary()?;
     let document = elastic::document(&rule, make_custom);
     document_round_trips("elastic::document", &document);
+    // The document is named as the rule is (a string name), plus ` (Custom)`
+    // for a prebuilt rule made custom.
+    if let Some(name) = rule.get("name").and_then(Json::as_str) {
+        let suffix = if make_custom && elastic::is_prebuilt(&rule) {
+            " (Custom)"
+        } else {
+            ""
+        };
+        assert_eq!(
+            document.get("name").and_then(Json::as_str),
+            Some(format!("{name}{suffix}").as_str()),
+            "elastic::document: the rule's name is not the document's"
+        );
+    }
     let name = string(u)?;
-    stem_is_safe("elastic::filename", &elastic::filename(&name));
+    let file = elastic::filename(&name);
+    stem_is_safe("elastic::filename", &file);
+    // The Elastic file name is the stem with its whitespace runs collapsed.
+    let collapsed = model_stem(&name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        file == collapsed || file.strip_prefix('_') == Some(collapsed.as_str()),
+        "elastic::filename: {file:?} is not {collapsed:?}"
+    );
     let _ = elastic::is_prebuilt(&rule);
     Ok(())
 }
@@ -270,10 +303,44 @@ fn elastic_document(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// bytes spell.
 fn files_and_yaml(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let name = string(u)?;
-    stem_is_safe("sanitize_filename", &sanitize_filename(&name));
+    let stem = sanitize_filename(&name);
+    stem_is_safe("sanitize_filename", &stem);
+    assert!(
+        is_model_stem(&name, &stem),
+        "sanitize_filename({name:?}) is {stem:?}, not the file name the rule gives"
+    );
     let document = object(u, 4, KEYS)?;
     document_round_trips("rule_yaml", &document);
     Ok(())
+}
+
+/// The file name an importer makes of `name`, written again from the rule
+/// the docs state, independently of `sanitize_filename`: each character
+/// Windows refuses in a file name and each control character is a space, and
+/// the stem is cut to [`STEM_LIMIT`] bytes at a character boundary. A reserved
+/// device name gets a `_` before it, which the model leaves to the caller.
+fn model_stem(name: &str) -> String {
+    let mut stem = String::new();
+    for c in name.chars() {
+        let c = if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || c.is_control()
+        {
+            ' '
+        } else {
+            c
+        };
+        if stem.len() + c.len_utf8() > STEM_LIMIT {
+            break;
+        }
+        stem.push(c);
+    }
+    stem
+}
+
+/// `got` is the model's stem for `name`, or that with the `_` of a device name.
+fn is_model_stem(name: &str, got: &str) -> bool {
+    let model = model_stem(name);
+    got == model || got.strip_prefix('_') == Some(model.as_str())
 }
 
 /// A file named `stem` + `.yaml` is one file in the folder it is written to,

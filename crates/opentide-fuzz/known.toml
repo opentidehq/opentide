@@ -6,6 +6,6 @@ issue = 2832
 
 [[class]]
 target = "credentials"
-code = "no_secret"
+code = "no_secret_http_client_debug"
 issue = 2832
-reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug)"
+reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug); only the HttpClient Debug check uses this code"
