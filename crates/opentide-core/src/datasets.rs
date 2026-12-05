@@ -293,7 +293,7 @@ verus! {
 /// search, linear in both lengths (`memchr::memmem::find`'s documented
 /// bound). Trusted, not proved: docs/internal/proofs.md.
 #[verifier::external_body]
-fn find(haystack: &[u8], needle: &[u8]) -> (r: Option<usize>)
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> (r: Option<usize>)
     ensures
         match r {
             Some(k) => occurs_at(haystack@, needle@, k as int) && forall|j: int|

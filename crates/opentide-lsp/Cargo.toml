@@ -54,6 +54,9 @@ url.workspace = true
 # A `file:` URI's path where `url` gives no file path (a UNC URI off
 # Windows, the browser build), decoded and encoded.
 percent-encoding.workspace = true
+# The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
+vstd.workspace = true
+opentide-spec.workspace = true
 
 # WASI's stdin, asked whether the client sent more without waiting for it
 # (`src/stdin.rs`): `poll` and `fcntl` with safe signatures.
@@ -66,3 +69,7 @@ shlex.workspace = true
 snapbox.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
+
+# `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

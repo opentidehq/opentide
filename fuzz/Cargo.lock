@@ -2676,6 +2676,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "vstd",
  "walkdir",
  "which",
 ]
@@ -2987,6 +2988,7 @@ dependencies = [
  "opentide-core",
  "opentide-highlight",
  "opentide-schema",
+ "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -2995,6 +2997,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "vstd",
 ]
 
 [[package]]

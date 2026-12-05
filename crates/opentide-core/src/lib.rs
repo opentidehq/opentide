@@ -2713,6 +2713,7 @@ pub mod ids;
 pub mod json;
 #[cfg(feature = "markdown")]
 pub mod markdown;
+pub mod mask;
 pub mod node;
 pub mod suggest;
 pub mod text;

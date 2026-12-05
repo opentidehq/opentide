@@ -109,13 +109,12 @@ impl Redaction {
 
     /// *text* with every known secret replaced.
     pub fn text(&self, text: &str) -> String {
-        let mut out = text.to_owned();
-        for secret in &self.secrets {
-            if out.contains(secret.as_str()) {
-                out = out.replace(secret.as_str(), REDACTED);
-            }
-        }
-        out
+        // Proved (`opentide_core::mask`, #2632): every byte an occurrence of a
+        // secret covers is masked, those that overlap one another as one.
+        // The sequential replace that was here left `CDEFGH` of `ABCDEFGH`
+        // once `12345678AB` was replaced first.
+        let secrets: Vec<&str> = self.secrets.iter().map(String::as_str).collect();
+        opentide_core::mask::mask_secrets(text, &secrets, REDACTED)
     }
 
     /// A header value, redacted when its name or content is a secret.
@@ -255,4 +254,40 @@ fn decode(name: &str) -> String {
         .next()
         .map(|(key, _)| key.into_owned())
         .unwrap_or_else(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REDACTED, Redaction};
+
+    #[test]
+    fn a_mask_never_re_forms_a_secret() {
+        // `zzz` masked as `REDACTED` after `ok-key-` made `ok-key-RED`, a
+        // secret, which the one pass the cassettes ran left in clear.
+        let redaction = Redaction::new(["ok-key-RED".to_owned(), "zzz".to_owned()]);
+        let text = redaction.text("ok-key-zzz");
+        assert!(!text.contains("ok-key-RED"), "{text}");
+    }
+
+    #[test]
+    fn secrets_that_overlap_are_replaced_whole() {
+        // Longest first, the sequential replace left `CDEFGH` of the second
+        // in clear once the first was replaced (#2632).
+        let redaction = Redaction::new(["12345678AB".to_owned(), "ABCDEFGH".to_owned()]);
+        assert_eq!(redaction.text("12345678ABCDEFGH"), REDACTED);
+        assert_eq!(
+            redaction.text("a 12345678AB b ABCDEFGH c"),
+            format!("a {REDACTED} b {REDACTED} c")
+        );
+    }
+
+    #[test]
+    fn a_secret_apart_from_the_others_is_replaced_where_it_is() {
+        let redaction = Redaction::new(["hunter2".to_owned()]);
+        assert_eq!(
+            redaction.text("pw=hunter2&x=1"),
+            format!("pw={REDACTED}&x=1")
+        );
+        assert_eq!(redaction.text("nothing"), "nothing");
+    }
 }
