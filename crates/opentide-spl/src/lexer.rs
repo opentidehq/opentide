@@ -3337,15 +3337,31 @@ proof fn lemma_first_hit(b: Seq<u8>, kind: u8, p: int, end: int)
 struct Cursor {
     from: usize,
     at: usize,
+    /// The bytes the cursor's scans have read in this run.
+    cr: Ghost<int>,
 }
 
-/// What a cursor says of the source is true, inside the run `lo..end`.
+/// What a cursor says of the source is true, inside the run `lo..end`, and the
+/// bytes it has read in the run are at most the run's up to where it found
+/// (one more than it: the byte that hit).
 spec fn cursor_ok(c: Cursor, b: Seq<u8>, kind: u8, lo: int, end: int) -> bool {
-    c.from <= c.at ==> lo <= c.from && c.at <= end && c.at == first_hit(b, kind, c.from as int, end)
+    &&& c.from <= c.at ==> lo <= c.from && c.at <= end && c.at == first_hit(
+        b,
+        kind,
+        c.from as int,
+        end,
+    ) && c.cr@ <= c.at - lo + 1
+    &&& c.from > c.at ==> c.cr@ == 0
 }
 
 /// The cursor that knows nothing.
-const UNKNOWN: Cursor = Cursor { from: 1, at: 0 };
+fn unknown() -> (c: Cursor)
+    ensures
+        c.from > c.at,
+        c.cr@ == 0,
+{
+    Cursor { from: 1, at: 0, cr: Ghost(0) }
+}
 
 /// The run of word bytes the last search word read, `lo..end`, so that a word
 /// cut inside it does not read it again (a word of a command that takes names
@@ -3360,11 +3376,26 @@ struct WordRun {
     plus: Cursor,
     star: Cursor,
     other: Cursor,
+    /// The bytes the scan of the run has read (three to a byte it took,
+    /// which is what `word_stops` looks at, and three more).
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: only the proof reads the count")
+    )]
+    scan: Ghost<int>,
+}
+
+/// The bytes the run's scans have read: its own and its cursors'.
+spec fn run_reads(r: WordRun) -> int {
+    r.scan@ + r.quote.cr@ + r.plus.cr@ + r.star.cr@ + r.other.cr@
 }
 
 /// What the word memo says of the source is true.
 spec fn run_ok(r: WordRun, b: Seq<u8>) -> bool {
     &&& r.lo <= r.end <= b.len()
+    &&& r.lo < r.end ==> r.scan@ <= 3 * (r.end - r.lo) + 3
+    &&& r.lo >= r.end ==> r.scan@ == 0 && r.quote.cr@ == 0 && r.plus.cr@ == 0 && r.star.cr@ == 0
+        && r.other.cr@ == 0
     &&& r.lo < r.end ==> word_end(b, r.lo as int) == r.end
     &&& cursor_ok(r.quote, b, 0, r.lo as int, r.end as int)
     &&& cursor_ok(r.plus, b, 1, r.lo as int, r.end as int)
@@ -3372,13 +3403,44 @@ spec fn run_ok(r: WordRun, b: Seq<u8>) -> bool {
     &&& cursor_ok(r.other, b, 3, r.lo as int, r.end as int)
 }
 
+/// A run's scans, if the run is not empty, have read at most fourteen bytes for
+/// each byte of it: six for the scan, two for each of four cursors.
+proof fn lemma_run_reads(r: WordRun, b: Seq<u8>)
+    requires
+        run_ok(r, b),
+    ensures
+        run_reads(r) <= 14 * (r.end - r.lo),
+{
+}
+
+/// The cursors of a run start at or before the token at `pos`, which is
+/// where a new scan of one starts at or after.
+spec fn cursors_before(r: WordRun, pos: int) -> bool {
+    &&& r.quote.from <= r.quote.at ==> r.quote.from <= pos
+    &&& r.plus.from <= r.plus.at ==> r.plus.from <= pos
+    &&& r.star.from <= r.star.at ==> r.star.from <= pos
+    &&& r.other.from <= r.other.at ==> r.other.from <= pos
+}
+
 impl WordRun {
     /// The memo that says nothing.
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>| #[trigger] run_ok(r, b),
+            r.lo == 0,
+            r.end == 0,
+            run_reads(r) == 0,
+            forall|pos: int| #[trigger] cursors_before(r, pos),
     {
-        WordRun { lo: 0, end: 0, quote: UNKNOWN, plus: UNKNOWN, star: UNKNOWN, other: UNKNOWN }
+        WordRun {
+            lo: 0,
+            end: 0,
+            quote: unknown(),
+            plus: unknown(),
+            star: unknown(),
+            other: unknown(),
+            scan: Ghost(0),
+        }
     }
 }
 
@@ -3396,10 +3458,12 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, lo: Ghost<int>, end: usize)
     requires
         cursor_ok(*old(c), s.spec_bytes(), kind, lo@, end as int),
         lo@ <= p <= end <= s.spec_bytes().len(),
+        old(c).from <= old(c).at ==> old(c).from <= p,
     ensures
         cursor_ok(*final(c), s.spec_bytes(), kind, lo@, end as int),
         r == first_hit(s.spec_bytes(), kind, p as int, end as int),
         p <= r <= end,
+        final(c).from <= final(c).at ==> final(c).from <= p,
 {
     if c.from <= p && p <= c.at {
         proof {
@@ -3419,6 +3483,9 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, lo: Ghost<int>, end: usize)
         k += 1;
     }
     count_word_reads(k - p);
+    // A start outside the cursor's is past its end, so the bytes read are the
+    // run's from `p` to the hit and no more of them than the run holds.
+    c.cr = Ghost(c.cr@ + (k - p) + 1);
     c.from = p;
     c.at = k;
     k
@@ -3478,23 +3545,41 @@ fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
 /// ends where it does, and the cursors find the next `'`, `+`, `*` and byte
 /// that is no letter without reading again what they read, so a run of words
 /// cut inside it is read once.
-fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (r: (K, usize))
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan of a word, with the proof of its memo's reads"
+)]
+fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost<int>) -> (r: (
+    K,
+    usize,
+))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         !stops_word(s.spec_bytes(), pos as int),
         run_ok(*old(run), s.spec_bytes()),
+        cursors_before(*old(run), pos as int),
+        old(run).lo <= pos,
+        old(done)@ <= 14 * old(run).lo,
     ensures
         run_ok(*final(run), s.spec_bytes()),
         r.1 == word_len_ref(s.spec_bytes(), pos as int, ctx),
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
+        cursors_before(*final(run), (pos + r.1) as int),
+        final(run).lo <= pos,
+        final(done)@ <= 14 * final(run).lo,
 {
     let b = s.as_bytes();
     let n = b.len();
     let ghost bs = b@;
     if !(run.lo <= pos && pos < run.end) {
-        // A new run: read it to its end once.
+        // A new run: read it to its end once. The runs before it end at or
+        // before `pos`, and their scans' reads are `done`.
+        proof {
+            lemma_run_reads(*run, bs);
+        }
+        *done = Ghost(done@ + run_reads(*run));
         let mut e = pos;
         while !word_stops(b, e)
             invariant
@@ -3502,13 +3587,22 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (r: (K, usize
                 bs == s.spec_bytes(),
                 n == bs.len(),
                 pos <= e <= n,
+                e == pos ==> !stops_word(bs, pos as int),
                 word_end(bs, e as int) == word_end(bs, pos as int),
             decreases n - e,
         {
             e += 1;
         }
         count_word_reads(e - pos);
-        *run = WordRun { lo: pos, end: e, quote: UNKNOWN, plus: UNKNOWN, star: UNKNOWN, other: UNKNOWN };
+        *run = WordRun {
+            lo: pos,
+            end: e,
+            quote: unknown(),
+            plus: unknown(),
+            star: unknown(),
+            other: unknown(),
+            scan: Ghost(3 * (e - pos) + 3),
+        };
     }
     proof {
         lemma_word_end(bs, run.lo as int);
@@ -3645,6 +3739,7 @@ struct Scans {
     runs: Ghost<int>,
     tick: TickMemo,
     ticks: Ghost<int>,
+    wdone: Ghost<int>,
 }
 
 /// The run scans' memos are true of the source, and each start the scans make
@@ -3713,6 +3808,15 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& compound_ok(m.no_compound, b)
     &&& run_ok(m.words, b)
     &&& runs_ok(m, b, pos)
+    &&& words_ok(m, pos)
+}
+
+/// The word run's cursors and start are at or before the token at `pos`, and the
+/// reads of the runs before it are at most fourteen to a byte of them.
+spec fn words_ok(m: Scans, pos: int) -> bool {
+    &&& cursors_before(m.words, pos)
+    &&& m.words.lo <= pos
+    &&& m.wdone@ <= 14 * m.words.lo
 }
 
 impl Scans {
@@ -3725,6 +3829,8 @@ impl Scans {
             r.ticks@ == 0,
             r.tick.gap_hi == 0,
             r.tick.triple == usize::MAX,
+            r.wdone@ == 0,
+            run_reads(r.words) == 0,
     {
         let r = Scans {
             quote_miss: QuoteMemo::new(),
@@ -3737,6 +3843,7 @@ impl Scans {
             runs: Ghost(0),
             tick: TickMemo::new(),
             ticks: Ghost(0),
+            wdone: Ghost(0),
         };
         proof {
             assert forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0) by {
@@ -3761,6 +3868,7 @@ fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Op
         r is None ==> forall|p: int| p > pos ==> #[trigger] scans_ok(*final(scans), s.spec_bytes(), p),
         runs_same(*old(scans), *final(scans)),
         runs_ok(*final(scans), s.spec_bytes(), pos as int),
+        words_ok(*final(scans), pos as int),
 {
     let b = s.as_bytes();
     if b[pos] != b'"' && b[pos] != b'\'' {
@@ -3855,6 +3963,9 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
 
 /// A token in a search or a list.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+// The proof of the whole search dispatch, with the memos of every scan it calls, takes more than
+// the default budget (the word state made it longer); `opentide-core`'s `mask.rs` does the same.
+#[verifier::rlimit(100)]
 fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Scans) -> (r: (
     K,
     usize,
@@ -3917,7 +4028,7 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
     }
     if !word_stops(b, pos) {
         // A word, or a call word: read without logos, with the word memo.
-        return word_token(s, pos, ctx, &mut scans.words);
+        return word_token(s, pos, ctx, &mut scans.words, &mut scans.wdone);
     }
     if b[pos] == b'`' {
         return tick_token(s, pos, &mut scans.tick, &mut scans.ticks);
@@ -4013,13 +4124,16 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
         m.ticks@ <= 14 * n + tick_slack(m, n),
+        run_ok(m.words, b),
+        m.wdone@ <= 14 * m.words.lo,
     ensures
-        m.runs@ + m.ticks@ <= 30 * n,
+        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) <= 44 * n,
 {
+    lemma_run_reads(m.words, b);
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most thirty for each byte of the
+/// scans read are counted in `reads`, at most forty-four for each byte of the
 /// source (`lemma_reads_total`).
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -4028,7 +4142,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 30 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 44 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -4072,7 +4186,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     proof {
         assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
         lemma_reads_total(scans, source.spec_bytes(), n as int);
-        *reads = Ghost(reads@ + scans.runs@ + scans.ticks@);
+        *reads = Ghost(reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words));
     }
     out
 }
@@ -4516,7 +4630,7 @@ mod tests {
                                 search_at(&source, at)
                                     .map(|(t, l)| (search_kind_at(t, &source, at, at + l), l))
                             } else {
-                                Some(word_token(&source, at, flat, run))
+                                Some(word_token(&source, at, flat, run, &mut Ghost::assume_new()))
                             }
                         };
                         assert_eq!(
