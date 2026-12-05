@@ -827,6 +827,60 @@ fn the_author_the_contributors_and_the_organisation_are_text_on_a_rule_page() {
     }
 }
 
+/// A signal's data requirements (a YAML block scalar, so several lines) and
+/// its entities are text on the page: they add no heading, list or fence
+/// (the rest of the page would be swallowed) and no HTML, in every flavour.
+#[test]
+fn a_signals_requirements_and_entities_are_text_on_a_page() {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/objectives/objective-0001-credential-access.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("        - Host::Hostname\n"));
+        let text = text
+            .replacen(
+                "        - Host::Hostname\n",
+                "        - \"```` <img src=x onerror=alert(6)> ````\"\n",
+                1,
+            )
+            .replacen(
+                "        requirements: Security event logs",
+                "        requirements: \"need logs\\n\\n# Injected heading\\n\\n- a\\n\\n```\\nswallow\\n---\\n<b>x</b>\"",
+                1,
+            );
+        std::fs::write(&file, text).unwrap();
+    });
+    for flavor in ["generic", "github", "gitlab", "azure-devops"] {
+        let written = render(&workspace, Some(flavor)).unwrap();
+        let page = written
+            .values()
+            .find(|page| page.contains("**Data:**") && page.contains("Suspicious logon"))
+            .unwrap_or_else(|| panic!("{flavor}: no page with the signal"));
+        let mut in_block = false;
+        for event in Parser::new_ext(&without_mermaid(page), Options::ENABLE_TABLES) {
+            match &event {
+                Event::Html(text) | Event::InlineHtml(text) => assert!(
+                    !text.contains("onerror") && !text.contains("<b>"),
+                    "{flavor}: HTML from the signal's text: {text:?}\n{page}"
+                ),
+                Event::Start(Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_)) => {
+                    in_block = true;
+                }
+                Event::End(_) => in_block = false,
+                Event::Text(text) => assert!(
+                    !(in_block && (text.contains("Injected") || text.contains("swallow"))),
+                    "{flavor}: the signal's text starts a block: {text:?}\n{page}"
+                ),
+                _ => {}
+            }
+        }
+        assert!(
+            page.contains("need logs # Injected heading - a"),
+            "{flavor}:\n{page}"
+        );
+    }
+}
+
 /// Azure DevOps: wiki links from the wiki's root, a table of contents on
 /// the index pages, and Mermaid in `::: mermaid` blocks with `graph`.
 #[test]

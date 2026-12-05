@@ -1013,7 +1013,7 @@ impl Pages<'_, '_> {
             format!(
                 "**Data:** {}. {}",
                 table_cell(&markdown_text(&data.availability)),
-                markdown_text(data.requirements.trim())
+                markdown_text(&collapse(&data.requirements))
             ),
             if logsources.is_empty() {
                 String::new()
@@ -1032,7 +1032,7 @@ impl Pages<'_, '_> {
                 signal
                     .entities
                     .iter()
-                    .map(|entity| self.vocab.enrich("signal.entities", entity).label)
+                    .map(|entity| self.vocab.enrich("signal.entities", entity).text_label())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),

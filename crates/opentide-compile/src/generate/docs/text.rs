@@ -454,7 +454,53 @@ mod tests {
         })
     }
 
+    /// Whether `events` hold a block other than the paragraphs given.
+    fn blocks(events: &[Event<'_>]) -> usize {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Start(
+                        Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)
+                    ) | Event::Rule
+                )
+            })
+            .count()
+    }
+
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// `markdown_text` writes inline text: on one line (what every caller
+        /// gives it: names, cells, collapsed free text) it is one paragraph,
+        /// whatever it holds; on several lines it is still never markup
+        /// (`markdown_text_is_never_markup`).
+        #[test]
+        fn one_line_of_markdown_text_is_one_paragraph(text in drawn_text()) {
+            let line = collapse(&text);
+            let paragraph = format!("x {}", markdown_text(&line));
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, Options::all()).collect();
+            prop_assert_eq!(markup(&events), None, "{:?}", paragraph);
+            prop_assert_eq!(blocks(&events), 0, "{:?}: {:?}", paragraph, events);
+            let paragraphs = events.iter().filter(|e| matches!(e, Event::Start(Tag::Paragraph))).count();
+            prop_assert_eq!(paragraphs, 1, "{:?}: {:?}", paragraph, events);
+        }
+
+        /// A pipe in a code span in a table cell is written `\|`, so the
+        /// cell does not end there (GFM splits cells before it reads code).
+        #[test]
+        fn a_code_span_in_a_cell_stays_in_its_cell(text in drawn_text()) {
+            let row = super::super::page::table(&["h"], &[[inline_code(&text)]]);
+            let events: Vec<Event<'_>> = Parser::new_ext(&row, Options::ENABLE_TABLES).collect();
+            let cells = events.iter().filter(|e| matches!(e, Event::Start(Tag::TableCell))).count();
+            // The header's cell and the one cell of the row.
+            prop_assert_eq!(cells, 2, "{:?}", row);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
         /// Text through `markdown_text` is never HTML, a link or an image,
         /// in a paragraph, a table cell or a heading, and in a cell or a
         /// heading it adds no block: one table (a header, a rule and one row
