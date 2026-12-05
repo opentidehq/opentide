@@ -625,19 +625,18 @@ struct JobStart<'a> {
 }
 
 /// *query* with `| head(limit=limit+1)` appended, unless it has a `head` or
-/// `tail` of its own (`cql_with_limit`).
+/// `tail` stage of its own (`cql_with_limit`). The tree decides, not the text:
+/// a string or a comment that mentions `| head(` is no stage (#2813). A query
+/// that already ends in `|` gets the stage without a second pipe, which CQL
+/// rejects (`||`).
 pub fn cql_with_limit(query: &str, limit: usize) -> String {
-    static HEAD: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
-    let has_head = HEAD
-        .get_or_init(|| regex::Regex::new(r"(?i)\|\s*(?:head|tail)\s*\(").ok())
-        .as_ref()
-        .is_some_and(|head| head.is_match(text));
-    if has_head {
-        text.to_owned()
-    } else {
-        format!("{text}\n| head(limit={})", limit.saturating_add(1))
+    let ending = opentide_cql::ending(text);
+    if ending.limited {
+        return text.to_owned();
     }
+    let pipe = if ending.trailing_pipe { "" } else { "| " };
+    format!("{text}\n{pipe}head(limit={})", limit.saturating_add(1))
 }
 
 /// The platform: a deployer and the CQL runner, which share each tenant's
@@ -983,8 +982,37 @@ mod tests {
     #[test]
     fn a_limit_is_appended_unless_the_query_has_one() {
         assert_eq!(cql_with_limit("  x  ", 100), "x\n| head(limit=101)");
-        assert_eq!(cql_with_limit("x | HEAD (5)", 1), "x | HEAD (5)");
+        assert_eq!(cql_with_limit("x | HEAD(5)", 1), "x | HEAD(5)");
+        // A space before the parenthesis makes it free text, not a call.
+        assert_eq!(
+            cql_with_limit("x | HEAD (5)", 1),
+            "x | HEAD (5)\n| head(limit=2)"
+        );
         assert_eq!(cql_with_limit("x |tail(limit=3)", 1), "x |tail(limit=3)");
         assert_eq!(cql_with_limit("headline", 0), "headline\n| head(limit=1)");
+    }
+
+    #[test]
+    fn a_string_or_comment_that_mentions_head_does_not_suppress_the_limit() {
+        // #2813: the text said `| head(`, the tree has no such stage.
+        assert_eq!(
+            cql_with_limit(r#"msg = "a | head(5)""#, 9),
+            "msg = \"a | head(5)\"\n| head(limit=10)"
+        );
+        assert_eq!(
+            cql_with_limit("x // | tail(3)", 9),
+            "x // | tail(3)\n| head(limit=10)"
+        );
+        // A nested branch is no top-level stage either.
+        assert!(!opentide_cql::ending("case { a | head(2) ; * } ").limited);
+    }
+
+    #[test]
+    fn a_trailing_pipe_takes_the_limit_without_a_second_pipe() {
+        // The engine reads `W|` and refuses `||`.
+        assert_eq!(cql_with_limit("W|", 9), "W|\nhead(limit=10)");
+        assert_eq!(cql_with_limit("W | ", 9), "W |\nhead(limit=10)");
+        assert!(opentide_cql::parses(&cql_with_limit("W|", 9)));
+        assert!(opentide_cql::parses(&cql_with_limit("W", 9)));
     }
 }

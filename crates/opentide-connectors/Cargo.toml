@@ -23,6 +23,9 @@ opentide-workspace.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
 opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true
+# `cql_with_limit` reads the query's parse tree, not its text (#2813).
+opentide-cql.workspace = true
+opentide-esql.workspace = true
 # The request and answer types under the transport (src/transport.rs): reqwest's own.
 http = "1"
 # `no_proxy` read by the proxy matcher reqwest's own transport uses, so the

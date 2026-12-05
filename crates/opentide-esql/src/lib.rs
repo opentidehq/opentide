@@ -126,6 +126,21 @@ pub fn syntax_tree(source: &str) -> SyntaxNode {
     SyntaxNode::new_root(parser::parse(source).green)
 }
 
+/// Whether the query's own pipeline has a `LIMIT` command: read from the tree,
+/// so a string, a comment, or a `FORK` branch or `EXPLAIN` subquery that
+/// mentions one does not count (#2813).
+#[must_use]
+pub fn has_top_level_limit(source: &str) -> bool {
+    let root = syntax_tree(source);
+    root.children()
+        .find(|n| n.kind() == SyntaxKind::QUERY)
+        .is_some_and(|query| {
+            query
+                .children()
+                .any(|command| command.kind() == SyntaxKind::LIMIT_COMMAND)
+        })
+}
+
 /// Analyze against every supported stack (8.19 and 9.x). Same as
 /// `analyze_with(source, None)`.
 pub fn analyze(source: &str) -> AnalyzeResult {

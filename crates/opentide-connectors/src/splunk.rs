@@ -353,6 +353,10 @@ fn flag(text: &str) -> Option<bool> {
 
 /// *query* as Splunk runs it: a query that does not start with a command
 /// searches (`spl_search`).
+///
+/// Text is enough here (#2813): the decision reads only the query's first
+/// token, `|` or `search`, and nothing a string or a comment holds can stand
+/// there; this rewriter prepends, it never looks for a stage inside the query.
 pub fn spl_search(query: &str) -> String {
     let text = query.trim();
     if text.starts_with('|') || text.to_lowercase().starts_with("search ") {

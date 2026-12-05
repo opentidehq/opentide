@@ -3342,6 +3342,8 @@ dependencies = [
  "opentide-cassette",
  "opentide-compile",
  "opentide-core",
+ "opentide-cql",
+ "opentide-esql",
  "opentide-schema",
  "opentide-workspace",
  "percent-encoding",

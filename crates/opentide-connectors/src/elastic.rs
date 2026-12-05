@@ -2004,15 +2004,12 @@ fn int(value: usize) -> Json {
     Json::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-/// `esql_with_limit`: `| LIMIT limit+1` appended unless the query has one.
+/// `esql_with_limit`: `| LIMIT limit+1` appended unless the query's own
+/// pipeline has a `LIMIT` command, which the tree says: a string, a comment or
+/// a `FORK` branch that mentions one is not it (#2813).
 pub fn esql_with_limit(query: &str, limit: usize) -> String {
-    static LIMIT: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();
-    let has_limit = LIMIT
-        .get_or_init(|| regex::Regex::new(r"(?i)\|\s*limit\s+\d+").ok())
-        .as_ref()
-        .is_some_and(|limit| limit.is_match(&mask_query(text, false)));
-    if has_limit {
+    if opentide_esql::has_top_level_limit(text) {
         return text.to_owned();
     }
     format!("{text}\n| LIMIT {}", limit.saturating_add(1))
@@ -4152,6 +4149,11 @@ mod tests {
             "FROM a // | LIMIT 3\n| LIMIT 2"
         );
         assert_eq!(esql_with_limit("FROM a | limit 3", 1), "FROM a | limit 3");
+        // A `LIMIT` in a `FORK` branch limits the branch, not the answer (#2813).
+        assert_eq!(
+            esql_with_limit("FROM a | FORK (WHERE x | LIMIT 3) (WHERE y)", 1),
+            "FROM a | FORK (WHERE x | LIMIT 3) (WHERE y)\n| LIMIT 2"
+        );
         assert!(esql_has_metadata_id("FROM a METADATA _index, _id | x"));
         assert!(!esql_has_metadata_id(
             "FROM a | WHERE m == \"METADATA _id\""
