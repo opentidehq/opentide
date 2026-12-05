@@ -27,7 +27,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
+// The bytes the scans read on this thread (a work count, not a wall clock): the tests hold it
+// to the proved bound.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 verus! {
+
+/// Counts `n` bytes read, for the tests. Trusted, and read by no proof.
+#[verifier::external_body]
+pub(super) fn count_reads(n: usize) {
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get().saturating_add(n)));
+    #[cfg(not(test))]
+    let _ = n;
+}
 
 /// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
 /// comments: 6 steps for each byte and 4096 more, saturating.
@@ -185,7 +201,12 @@ pub(super) proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
 /// cut from where the last ended and its scan paid for (the kernels' `paid`, with the memo's
 /// fronts within bound, `lemma_work_front`). That logos runs the callbacks so, in order, once
 /// each, with the source and the memo the kernels are given, is the edge
-/// (docs/internal/proofs.md).
+/// (docs/internal/proofs.md). Two things it says: a scan that fails cuts the one character
+/// (`opentide_parse::lex_tokens` resumes after it, so what the DFA consumed is read again, by
+/// the next token), so a failed scan is paid by its one byte token; and every regex's
+/// lookahead is bounded: the longest is one byte (`name~` falls back to a name, `!` to
+/// `!=` or `![`), and logos's DFA reads of words, white space and operators are charged to
+/// their tokens, not counted.
 pub(super) proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
         0 <= n,
@@ -223,6 +244,10 @@ fn digits_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     {
         j += 1;
     }
+    count_reads(j - i);
+    if j < b.len() {
+        count_reads(1);
+    }
     *rd = Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
@@ -246,12 +271,14 @@ fn exponent_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     if i >= len {
         return i;
     }
+    count_reads(1);
     *rd = Ghost(rd@ + 1);
     if b[i] != b'e' && b[i] != b'E' {
         return i;
     }
     let mut sign = i + 1;
     if sign < len {
+        count_reads(1);
         *rd = Ghost(rd@ + 1);
         if b[sign] == b'+' || b[sign] == b'-' {
             sign += 1;
@@ -451,6 +478,10 @@ fn ws_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     {
         j += 1;
     }
+    count_reads(j - i);
+    if j < b.len() {
+        count_reads(1);
+    }
     *rd = Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
@@ -483,6 +514,10 @@ fn ticks_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
         decreases b@.len() - j,
     {
         j += 1;
+    }
+    count_reads(j - i);
+    if j < b.len() {
+        count_reads(1);
     }
     *rd = Ghost(
         rd@ + (j - i) + if j < b@.len() {
@@ -518,6 +553,10 @@ fn line_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     {
         j += 1;
     }
+    count_reads(j - i);
+    if j < b.len() {
+        count_reads(1);
+    }
     *rd = Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
@@ -545,11 +584,13 @@ fn find_open(b: &[u8], from: usize, to: usize, rd: &mut Ghost<int>) -> (r: bool)
         decreases to - i,
     {
         if b[i] == b'/' && b[i + 1] == b'*' {
+            count_reads(i + 2 - from);
             *rd = Ghost(rd@ + (i + 2 - from));
             return true;
         }
         i += 1;
     }
+    count_reads(to - from);
     *rd = Ghost(rd@ + (to - from));
     false
 }
@@ -598,6 +639,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
     }
     let quote = b[start + 1];
     if quote != b'"' && quote != b'\'' {
+        count_reads(1);
         memo.reads = Ghost(memo.reads@ + 1);
         memo.last = Ghost(start as int + 1);
         proof {
@@ -660,6 +702,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         }
         lemma_mono(before, bs, end);
     }
+    count_reads((if i < len { i + 1 } else { len }) - (start + 2));
     let ghost reads = ex - (start as int + 2);
     memo.reads = Ghost(memo.reads@ + reads);
     if quote == b'"' {
@@ -772,6 +815,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
                 i = re;
             }
         } else {
+            count_reads(1);
             rd = Ghost(rd@ + 1);
             i += 1;
             proof {
@@ -955,6 +999,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
         }
         return (start + 1, SLASH_PLAIN);
     }
+    count_reads(1);
     rd = Ghost(rd@ + 1);
     if b[start + 1] == b'/' {
         let le = line_end(b, start, &mut rd);

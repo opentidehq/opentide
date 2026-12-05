@@ -24,7 +24,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
-mod scans;
+pub(crate) mod scans;
 pub(crate) use scans::comment_fuel;
 
 verus! {
@@ -1002,6 +1002,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
                 assert(b@[end - 1] == quote);
                 lemma_ascii_char(b@, end as int - 1);
             }
+            scans::count_reads(end - start);
             memo.reads = Ghost(memo.reads@ + (end - start) as int);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
@@ -1016,6 +1017,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
             } else {
                 b@.len() as int
             };
+            scans::count_reads((if failed < len { failed + 1 } else { len }) - start);
             memo.reads = Ghost(memo.reads@ + (read - start));
             memo.front = Ghost(read);
             memo.last = Ghost(start as int + 1);
@@ -1095,6 +1097,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         end as int
                     };
+                    scans::count_reads((if end < len && b[end] != b'"' { end + 1 } else { end }) - start);
                     triple.reads = Ghost(triple.reads@ + (stop - start));
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(end as int);
@@ -1122,6 +1125,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         line as int
                     };
+                    scans::count_reads((if line < len { line + 1 } else { line }) - start);
                     triple.reads = Ghost(triple.reads@ + (stop - start));
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(line as int);
@@ -1244,11 +1248,13 @@ fn find_block_end(bytes: &[u8], from: usize, rd: &mut Ghost<int>) -> (r: Option<
         decreases bytes@.len() - i,
     {
         if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            scans::count_reads(i + 2 - from);
             *rd = Ghost(rd@ + (i + 2 - from));
             return Some(i + 2);
         }
         i += 1;
     }
+    scans::count_reads(len - from);
     *rd = Ghost(rd@ + (len - from));
     None
 }
@@ -1396,6 +1402,7 @@ fn comment_scan(
         decreases bytes@.len() - pos,
     {
         let c = bytes[pos];
+        scans::count_reads(1);
         *rd = Ghost(rd@ + 1);
         let Some(left) = fuel.checked_sub(states.len()) else {
             proof {

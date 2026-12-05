@@ -33,6 +33,12 @@ mod highlight;
 // AST, for the crate's corpus, tree and conformance tests (`tests/`). Not an API.
 #[doc(hidden)]
 pub mod lexer;
+#[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "a copy of the old lexer: the tests call its `lex` only"
+)]
+mod lexer_as_before;
 #[doc(hidden)]
 pub mod lexical;
 mod nav;
