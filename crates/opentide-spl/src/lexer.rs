@@ -5510,6 +5510,85 @@ mod tests {
         }
     }
 
+    /// The expression lexer's name tokens (`a{b}c`, `$name$`) and the tokens around them lex as
+    /// they did when logos read them (#2748): a hash of every lexeme's kind and range, FNV-1a,
+    /// over every text of up to six characters of the alphabet that makes or breaks one (a name
+    /// character, a digit, `_`, `.`, `:`, `{`, `}`, `$`, `(`, `=`, a space) behind a prefix that
+    /// opens an expression. It was computed with the lexer of the commit before the two moved out
+    /// of logos (`f915c0077`); a deliberate change of what the lexer returns is the only reason to
+    /// compute it again.
+    #[test]
+    fn name_tokens_lex_as_they_did_when_logos_read_them() {
+        const EXPECTED: [u64; 2] = [0xb494_89b3_ea2a_dd29, 0x559d_d74f_1270_4582];
+        const PREFIXES: [(&str, u32); 2] = [("| eval x=f(", 6), ("| where ", 5)];
+        let alphabet = ['a', '1', '_', '.', ':', '{', '}', '$', '(', '=', ' '];
+        let mut got = [0_u64; 2];
+        for (index, (prefix, longest)) in PREFIXES.into_iter().enumerate() {
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            let mut feed = |value: u64| {
+                for byte in value.to_le_bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            };
+            for len in 1..=longest {
+                for n in 0..alphabet.len().pow(len) {
+                    let mut source = String::from(prefix);
+                    for i in 0..len {
+                        source.push(alphabet[n / alphabet.len().pow(i) % alphabet.len()]);
+                    }
+                    for lexeme in lex(&source) {
+                        feed(u64::from(lexeme.kind.0));
+                        feed(u64::from(u32::from(lexeme.range.start())));
+                        feed(u64::from(u32::from(lexeme.range.end())));
+                    }
+                    feed(u64::MAX);
+                }
+            }
+            got[index] = hash;
+        }
+        assert_eq!(got, EXPECTED, "{got:#x?}");
+    }
+
+    /// The same as `name_tokens_lex_as_they_did_when_logos_read_them`, over long random texts:
+    /// names, dots, braces and dollar signs in runs, so that a name token, a failed one and a
+    /// number cut short of one follow each other (a xorshift generator with a fixed seed).
+    #[test]
+    fn long_random_texts_lex_as_they_did_when_logos_read_the_name_tokens() {
+        const EXPECTED: u64 = 0xbdc6_2823_b7d0_a717;
+        let pieces = [
+            "a", "ab", "b1", "_", "1", "12", ".", ":", "{", "}", "{a}", "{a.b}", "$", "$a$", "$a.b:c$",
+            "$a", "(", ")", "=", " ", ",", "x{y}z", "1{a}", "\"", "|", "\u{e9}",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for round in 0..4_000_usize {
+            let mut source = String::from(if round % 2 == 0 { "| eval x=f(" } else { "| where " });
+            let count = 20 + usize::try_from(next() % 180).unwrap_or(0);
+            for _ in 0..count {
+                let piece = pieces[usize::try_from(next()).unwrap_or(0) % pieces.len()];
+                source.push_str(piece);
+            }
+            for lexeme in lex(&source) {
+                feed(u64::from(lexeme.kind.0));
+                feed(u64::from(u32::from(lexeme.range.start())));
+                feed(u64::from(u32::from(lexeme.range.end())));
+            }
+            feed(u64::MAX);
+        }
+        assert_eq!(hash, EXPECTED, "{hash:#x}");
+    }
+
     /// The lexemes of every short text behind each directive that takes raw text (`TERM(`,
     /// `CASE(`, in a search, after `where`, after `=`), over the characters that end the text,
     /// start a quoted part, a call word, a comment or a macro, are the lexemes the lexer gave
