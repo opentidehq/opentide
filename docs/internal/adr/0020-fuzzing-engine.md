@@ -43,7 +43,7 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
    `libafl_bolts`, both `=0.16.1` and `default-features = false`, with the features `std` (the
    in-process executor and the on-disk corpus), `derive` and `serdeany_autoreg` (the registry of
    the state's typed metadata, which the `ctor` crate fills at start-up; `ctor` writes link
-   sections and runs no C). It never depends on `libafl_targets`, whose build script compiles C
+   sections and runs no C; without it the state panics with "Empty types registry"). It never depends on `libafl_targets`, whose build script compiles C
    with `cc`. `cargo tree -p libafl -p libafl_bolts -e normal,build --target all` lists no `cc`,
    `cmake` or `bindgen`, and the crate builds with `CC=/bin/false CXX=/bin/false`.
    The feedback is edge coverage with hit counts (`MultiMapObserver` over every counter region,
@@ -65,7 +65,18 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
    `--target` (an explicit target builds build scripts and proc macros for the host, without it),
    that are not proc macros and are not `opentide_fuzz_engine`; `OPENTIDE_FUZZ_INSTRUMENT` narrows
    the set for a pull request that changes some. Third-party crates are built as they always are,
-   uninstrumented: the code under test builds its own C (`ring`, `psm`) as a release does.
+   uninstrumented: the code under test builds its own C (`ring`, `psm`, and `zstd-sys` in
+   `opentide-dataset`'s build script) as a release does.
+
+   **The compiler cache.** sccache cannot cache a call that goes through the workspace wrapper:
+   cargo runs `sccache xtask rustc ...`, and sccache reads `rustc` and the crate's source as two
+   inputs. Measured on the engine with the `kql` target (`fuzz build`, sccache 0.19.0): all 22
+   workspace-crate compiles were "non-cacheable (multiple input files)", while the third-party
+   crates hit. So when `RUSTC_WRAPPER` is set, `fuzz build` makes xtask the outer wrapper for every
+   crate (`OPENTIDE_FUZZ_CACHE` holds the cache's name, `OPENTIDE_FUZZ_MEMBERS` the workspace
+   directories), and xtask runs `<cache> rustc ... <flags>`; the flags are then part of the cache's
+   key. A rebuild after `cargo clean` hit 237 of 237 cacheable compiles and took 30.5 s, against
+   3 min 36 s cold.
 4. **AddressSanitizer is dropped.** Our crates forbid `unsafe`; the memory errors a sanitizer finds
    would be in dependencies, and the 8× it costs buys inputs the oracles of #2767 find more
    bugs with. A run still turns panics, overflow (overflow checks are on), debug assertions and
