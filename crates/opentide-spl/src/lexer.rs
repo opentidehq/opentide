@@ -33,6 +33,7 @@ use vstd::utf8::{
 };
 
 /// What a backtick starts.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tick {
     /// A comment between runs of three or more backticks.
@@ -45,7 +46,9 @@ enum Tick {
 /// with a backtick. A comment is three or more backticks, a body with no
 /// run of three, and a closing run; a macro is a name (`[A-Za-z0-9_]+`),
 /// optional arguments in parentheses that may hold anything but a backtick,
-/// and a closing backtick.
+/// and a closing backtick. The scan as it was before it was proved (#2735), kept as the
+/// tests' reference for [`scan_tick_at`].
+#[cfg(test)]
 fn scan_tick(s: &str) -> Option<(Tick, usize)> {
     let bytes = s.as_bytes();
     let run = bytes.iter().take_while(|&&b| b == b'`').count();
@@ -79,13 +82,6 @@ fn scan_tick(s: &str) -> Option<(Tick, usize)> {
         }
         _ => None,
     }
-}
-
-fn backtick<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) -> Option<Tick> {
-    let start = lex.span().start;
-    let (tick, len) = scan_tick(lex.source().get(start..)?)?;
-    lex.bump(len - 1);
-    Some(tick)
 }
 
 /// The dotted segments of a name (`a.b.c`): a callback, because logos'
@@ -833,8 +829,6 @@ fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 enum Search {
     #[regex(r"\s", space_tail)]
     Whitespace,
-    #[token("`", backtick)]
-    Backtick(Tick),
     #[regex(r#"[^\s"()\[\]|=<>!,`]"#, word_tail)]
     Word,
     #[regex(r"[A-Za-z_]+\(\)", priority = 5)]
@@ -881,8 +875,6 @@ enum Search {
 enum Expr {
     #[regex(r"\s", space_tail)]
     Whitespace,
-    #[token("`", backtick)]
-    Backtick(Tick),
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
     Ident,
     #[regex(r"[0-9]+(\.[0-9]+)?")]
@@ -1988,8 +1980,6 @@ fn starts_with_sign(word: &str) -> bool {
 fn search_kind(token: Search, text: &str) -> K {
     match token {
         Search::Whitespace => K::WHITESPACE,
-        Search::Backtick(Tick::Comment) => K::COMMENT,
-        Search::Backtick(Tick::Macro) => K::MACRO_TOKEN,
         Search::Word => classify(text),
         Search::CallWord => K::CALL_WORD,
         Search::Pipe => K::PIPE,
@@ -2015,8 +2005,6 @@ fn search_kind(token: Search, text: &str) -> K {
 fn expr_kind(token: Expr) -> K {
     match token {
         Expr::Whitespace => K::WHITESPACE,
-        Expr::Backtick(Tick::Comment) => K::COMMENT,
-        Expr::Backtick(Tick::Macro) => K::MACRO_TOKEN,
         Expr::Ident => K::IDENT,
         Expr::Number => K::NUMBER_TOKEN,
         Expr::Dynamic => K::DYNAMIC_NAME,
@@ -2500,46 +2488,144 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo, reads: &mut Gho
     end
 }
 
+/// What the tick scans know: where no run of three backticks starts at or after
+/// (`triple`, `usize::MAX`: nothing known), and a scan of a macro that failed
+/// and read `gap_lo..gap_hi`, none of whose bytes after the first is a
+/// backtick (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
+#[derive(Clone, Copy)]
+struct TickMemo {
+    triple: usize,
+    gap_lo: usize,
+    gap_hi: usize,
+}
+
+impl TickMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.triple == usize::MAX,
+            r.gap_lo > r.gap_hi,
+            r.gap_hi == 0,
+    {
+        TickMemo { triple: usize::MAX, gap_lo: 1, gap_hi: 0 }
+    }
+}
+
+/// What a scan that sets the memo's `triple` may read: the text, once.
+pub open spec fn trip_cost(old_triple: usize, new_triple: usize, n: int) -> int {
+    if old_triple == usize::MAX && new_triple != usize::MAX {
+        n
+    } else {
+        0int
+    }
+}
+
+/// Whether three backticks start at `p`.
+pub open spec fn triple_at(b: Seq<u8>, p: int) -> bool {
+    0 <= p && p + 2 < b.len() && b[p] == 0x60u8 && b[p + 1] == 0x60u8 && b[p + 2] == 0x60u8
+}
+
+/// What the tick memo says of the source is true.
+spec fn tick_memo_ok(b: Seq<u8>, m: TickMemo) -> bool {
+    &&& m.triple != usize::MAX ==> forall|p: int| p >= m.triple ==> !#[trigger] triple_at(b, p)
+    &&& m.gap_lo > m.gap_hi ==> m.gap_hi == 0
+    &&& m.gap_lo <= m.gap_hi ==> {
+        &&& m.gap_hi <= b.len()
+        &&& forall|k: int| m.gap_lo < k < m.gap_hi ==> #[trigger] b[k] != 0x60u8
+    }
+}
+
 /// The comment or macro at the backtick at `pos` (`scan_tick`): whether it is
 /// a comment, and its end. A comment is three or more backticks, a body with
 /// no run of three, and a closing run; a macro is a name, optional arguments
 /// in parentheses that may hold anything but a backtick, and a backtick.
-fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
+///
+/// The bytes it reads (`reads`) are at most the comment or macro and eleven
+/// more, and two memos keep the others amortised: a comment scan that finds no
+/// closing run reads to the end of the text, once (`triple`: later starts know
+/// there is none), and a macro scan that fails reads no further than the next
+/// backtick, so the scan of the next start (a backtick, at or past it) reads
+/// bytes this one did not (`gap_lo..gap_hi`). A start is past the memo's
+/// (`old(memo).gap_lo < pos`) and, where the memo knows no run of three, within
+/// three bytes of it (`old(memo).triple <= pos + 3`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan, comment and macro, with the proof of its memos' reads"
+)]
+fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) -> (r: Option<(
+    bool,
+    usize,
+)>)
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
+        tick_memo_ok(s.spec_bytes(), *old(memo)),
+        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
     ensures
+        tick_memo_ok(s.spec_bytes(), *final(memo)),
         r matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             t.1 as int,
         ),
+        final(memo).triple != usize::MAX ==> final(memo).triple <= pos + 3,
+        final(memo).gap_lo <= final(memo).gap_hi ==> final(memo).gap_lo <= pos,
+        old(memo).gap_hi <= final(memo).gap_hi,
+        final(memo).gap_hi <= s.spec_bytes().len(),
+        old(memo).triple != usize::MAX ==> final(memo).triple == old(memo).triple,
+        final(reads)@ <= old(reads)@ + 11 + (match r {
+            Some(t) => t.1 - pos,
+            None => 0int,
+        }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
 {
     let b = s.as_bytes();
     let n = b.len();
     let mut run = pos;
-    while run < n && b[run] == b'`'
+    while run < n && run - pos < 6 && b[run] == b'`'
         invariant
+            *memo == *old(memo),
+            tick_memo_ok(s.spec_bytes(), *old(memo)),
+            old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+            old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= run <= n,
+            run - pos <= 6,
             forall|k: int| pos <= k < run ==> b@[k] == 0x60u8,
+            reads@ == old(reads)@ + (run - pos),
         decreases n - run,
     {
         run += 1;
+        *reads = Ghost(reads@ + 1);
     }
+    *reads = Ghost(reads@ + 1);
     if run - pos >= 3 {
+        if memo.triple <= pos + 3 {
+            return None;
+        }
         let mut j = pos + 3;
         while j < n && n - j >= 3
             invariant
+                *memo == *old(memo),
+                tick_memo_ok(s.spec_bytes(), *old(memo)),
+                old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+                old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
                 n == s.spec_bytes().len(),
                 b@ == s.spec_bytes(),
-                pos + 3 <= j,
+                pos + 3 <= j <= n,
+                forall|p: int| pos + 3 <= p < j ==> !#[trigger] triple_at(b@, p),
+                reads@ <= old(reads)@ + 1 + (run - pos) + (j - pos - 3),
+                run - pos <= 6,
             decreases n - j,
         {
             if b[j] == b'`' && b[j + 1] == b'`' && b[j + 2] == b'`' {
                 let mut end = j;
                 while end < n && b[end] == b'`'
                     invariant
+                        *memo == *old(memo),
+                        tick_memo_ok(s.spec_bytes(), *old(memo)),
+                        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+                        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
                         n == s.spec_bytes().len(),
                         b@ == s.spec_bytes(),
                         j <= end <= n,
@@ -2548,13 +2634,24 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
                 {
                     end += 1;
                 }
+                *reads = Ghost(reads@ + 3 + (end - j) + 1);
                 proof {
                     lemma_after_ascii(s, end - 1);
                 }
                 return Some((true, end));
             }
             j += 1;
+            *reads = Ghost(reads@ + 1);
         }
+        proof {
+            assert forall|p: int| p >= pos + 3 implies !#[trigger] triple_at(b@, p) by {
+                if p < j {
+                } else {
+                    assert(p + 2 >= n);
+                }
+            }
+        }
+        memo.triple = pos + 3;
         return None;
     }
     if run - pos != 1 {
@@ -2563,8 +2660,18 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
     proof {
         lemma_after_ascii(s, pos as int);
     }
-    let after = run_of(s, pos + 1, 0, &mut Ghost(0));
+    proof {
+        // The memo's gap is before this backtick.
+        if memo.gap_lo <= memo.gap_hi {
+            assert(b@[pos as int] == 0x60u8);
+        }
+        lemma_no_tick_in_run(b@, pos as int + 1);
+    }
+    let after = run_of(s, pos + 1, 0, reads);
     if after == pos + 1 || after >= n {
+        // A failed macro: nothing after the first backtick up to `after` is one.
+        memo.gap_lo = pos;
+        memo.gap_hi = after;
         return None;
     }
     if b[after] == b'`' {
@@ -2574,25 +2681,49 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
         return Some((false, after + 1));
     }
     if b[after] != b'(' {
+        memo.gap_lo = pos;
+        memo.gap_hi = after;
         return None;
     }
     let mut close = after;
     while close < n && b[close] != b'`'
         invariant
+            *memo == *old(memo),
+            tick_memo_ok(s.spec_bytes(), *old(memo)),
+            old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+            old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             after <= close <= n,
+            forall|k: int| after <= k < close ==> b@[k] != 0x60u8,
+            reads@ <= old(reads)@ + 1 + (run - pos) + (after - pos) + (close - after),
         decreases n - close,
     {
         close += 1;
+        *reads = Ghost(reads@ + 1);
     }
     if close >= n || close <= after + 1 || b[close - 1] != b')' {
+        memo.gap_lo = pos;
+        memo.gap_hi = close;
         return None;
     }
     proof {
         lemma_after_ascii(s, close as int);
     }
     Some((false, close + 1))
+}
+
+/// A run of name bytes holds no backtick.
+proof fn lemma_no_tick_in_run(b: Seq<u8>, i: int)
+    requires
+        0 <= i,
+    ensures
+        forall|k: int| i <= k < run_end(b, 0, i) ==> #[trigger] b[k] != 0x60u8,
+    decreases b.len() - i,
+{
+    if i < b.len() && class_takes(0, b[i]) {
+        lemma_no_tick_in_run(b, i + 1);
+    }
 }
 
 /// Where the raw text of a directive from `pos` ends (`term_text_len_up_to`):
@@ -3508,6 +3639,8 @@ struct Scans {
     prefix: RunMemo,
     call: RunMemo,
     runs: Ghost<int>,
+    tick: TickMemo,
+    ticks: Ghost<int>,
 }
 
 /// The run scans' memos are true of the source, and each start the scans make
@@ -3529,6 +3662,9 @@ spec fn runs_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.probe.hi <= b.len()
     &&& m.prefix.hi <= b.len()
     &&& m.call.hi <= b.len()
+    &&& tick_memo_ok(b, m.tick)
+    &&& m.tick.triple != usize::MAX ==> m.tick.triple <= pos + 3
+    &&& m.tick.gap_lo <= m.tick.gap_hi ==> m.tick.gap_lo < pos
 }
 
 /// The ends of the run scans' memos, which bound what they have read.
@@ -3547,6 +3683,20 @@ spec fn runs_same(a: Scans, b: Scans) -> bool {
     &&& a.call.lo == b.call.lo
     &&& a.call.hi == b.call.hi
     &&& a.runs@ == b.runs@
+    &&& a.tick.triple == b.tick.triple
+    &&& a.tick.gap_lo == b.tick.gap_lo
+    &&& a.tick.gap_hi == b.tick.gap_hi
+    &&& a.ticks@ == b.ticks@
+}
+
+/// What the tick scans may still read beyond the bytes lexed: the text, once,
+/// when a comment scan found no closing run, and the macro gap's end.
+spec fn tick_slack(m: Scans, n: int) -> int {
+    m.tick.gap_hi + if m.tick.triple != usize::MAX {
+        n
+    } else {
+        0int
+    }
 }
 
 /// The scans' memos are true of the source, and the next string scan of each
@@ -3568,6 +3718,9 @@ impl Scans {
             forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0),
             r.runs@ == 0,
             hisum(r) == 0,
+            r.ticks@ == 0,
+            r.tick.gap_hi == 0,
+            r.tick.triple == usize::MAX,
     {
         let r = Scans {
             quote_miss: QuoteMemo::new(),
@@ -3578,6 +3731,8 @@ impl Scans {
             prefix: RunMemo::new(),
             call: RunMemo::new(),
             runs: Ghost(0),
+            tick: TickMemo::new(),
+            ticks: Ghost(0),
         };
         proof {
             assert forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0) by {
@@ -3612,6 +3767,41 @@ fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Op
     end
 }
 
+/// The comment or macro at the backtick at `pos`, or the backtick alone when
+/// none starts there (logos never reads a backtick: `scan_tick_at` does, with
+/// its memo). The bytes read are at most the token and twelve more, and the
+/// growth of the memo's slack (`reads`).
+fn tick_token(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) -> (r: (K, usize))
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        s.spec_bytes()[pos as int] == 0x60u8,
+        tick_memo_ok(s.spec_bytes(), *old(memo)),
+        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        tick_memo_ok(s.spec_bytes(), *final(memo)),
+        final(memo).triple != usize::MAX ==> final(memo).triple <= pos + 3,
+        final(memo).gap_lo <= final(memo).gap_hi ==> final(memo).gap_lo <= pos,
+        old(memo).gap_hi <= final(memo).gap_hi,
+        final(memo).gap_hi <= s.spec_bytes().len(),
+        old(memo).triple != usize::MAX ==> final(memo).triple == old(memo).triple,
+        final(reads)@ <= old(reads)@ + 11 + r.1 + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
+{
+    match scan_tick_at(s, pos, memo, reads) {
+        Some((true, end)) => (K::COMMENT, end - pos),
+        Some((false, end)) => (K::MACRO_TOKEN, end - pos),
+        None => {
+            proof {
+                lemma_after_ascii(s, pos as int);
+            }
+            (K::ERROR_TOKEN, 1)
+        },
+    }
+}
+
 /// A token inside an expression's parentheses.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: (K, usize))
@@ -3625,6 +3815,8 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 2,
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
+            - tick_slack(*old(scans), s.spec_bytes().len() as int)),
 {
     proof {
         lemma_step(s, pos as int);
@@ -3634,6 +3826,9 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
     }
     proof {
         assert(scans_ok(*scans, s.spec_bytes(), pos + 1));
+    }
+    if s.as_bytes()[pos] == b'`' {
+        return tick_token(s, pos, &mut scans.tick, &mut scans.ticks);
     }
     match expr_at(s, pos) {
         Some((kind, len)) => {
@@ -3670,6 +3865,8 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 1,
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(*final(scans), s.spec_bytes().len() as int)
+            - tick_slack(*old(scans), s.spec_bytes().len() as int)),
 {
     let b = s.as_bytes();
     let n = b.len();
@@ -3718,6 +3915,9 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         // A word, or a call word: read without logos, with the word memo.
         return word_token(s, pos, ctx, &mut scans.words);
     }
+    if b[pos] == b'`' {
+        return tick_token(s, pos, &mut scans.tick, &mut scans.ticks);
+    }
     match search_at(s, pos) {
         Some((token, len)) => (search_kind_at(token, s, pos, pos + len), len),
         None => (K::ERROR_TOKEN, first_char),
@@ -3731,7 +3931,8 @@ fn tick_wins(s: &str, pos: usize) -> bool
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
 {
-    match scan_tick_at(s, pos) {
+    // Its own memo and count: the raw-text branch's reads are bounded with it (#2737).
+    match scan_tick_at(s, pos, &mut TickMemo::new(), &mut Ghost(0)) {
         Some((true, _)) => true,
         Some((false, end)) => end - pos >= term_text_end(s, pos, end - pos) - pos,
         None => false,
@@ -3752,6 +3953,10 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + r.1
             + 3,
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + r.1 + (tick_slack(
+            *final(scans),
+            s.spec_bytes().len() as int,
+        ) - tick_slack(*old(scans), s.spec_bytes().len() as int)),
 {
     let b = s.as_bytes();
     proof {
@@ -3794,19 +3999,22 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
 
 /// The bytes the run scans have read are at most twelve for each byte of the
 /// source: eight for each byte lexed (what a token reads beyond its memos'
-/// growth), and the memos' ends, four of at most `n` each.
+/// growth), and the memos' ends, four of at most `n` each. The tick scans'
+/// are at most eighteen: sixteen for each byte lexed, the text once for a
+/// comment that never closes, and the macro gap's end.
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
     requires
         n == b.len(),
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
+        m.ticks@ <= 16 * n + tick_slack(m, n),
     ensures
-        m.runs@ <= 12 * n,
+        m.runs@ + m.ticks@ <= 30 * n,
 {
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most twelve for each byte of the
+/// scans read are counted in `reads`, at most thirty for each byte of the
 /// source (`lemma_reads_total`).
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -3815,7 +4023,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 12 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 30 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -3834,6 +4042,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             is_char_boundary(source.spec_bytes(), pos as int),
             scans_ok(scans, source.spec_bytes(), pos as int),
             scans.runs@ <= 8 * pos + hisum(scans),
+            scans.ticks@ <= 16 * pos + tick_slack(scans, n as int),
             out@.len() == spans.len(),
             forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
             tiles(spans, source.spec_bytes(), pos as int),
@@ -3858,7 +4067,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     proof {
         assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
         lemma_reads_total(scans, source.spec_bytes(), n as int);
-        *reads = Ghost(reads@ + scans.runs@);
+        *reads = Ghost(reads@ + scans.runs@ + scans.ticks@);
     }
     out
 }
@@ -4193,13 +4402,21 @@ mod tests {
                 let mut kept_probe = RunMemo::new();
                 let mut kept_prefix = RunMemo::new();
                 let mut kept_call = RunMemo::new();
+                let mut kept_tick = TickMemo::new();
                 for (at, _) in source.char_indices() {
                     let rest = source.split_at(at).1;
                     let tick = scan_tick(rest).map(|(t, l)| (t == Tick::Comment, l));
                     assert_eq!(
-                        scan_tick_at(&source, at).map(|(c, e)| (c, e - at)),
+                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new())
+                            .map(|(c, e)| (c, e - at)),
                         tick,
                         "{source:?} at {at}"
+                    );
+                    assert_eq!(
+                        scan_tick_at(&source, at, &mut kept_tick, &mut Ghost::assume_new())
+                            .map(|(c, e)| (c, e - at)),
+                        tick,
+                        "{source:?} at {at}, with the memo"
                     );
                     for cap in [0, 1, 2, usize::MAX] {
                         assert_eq!(
@@ -4340,6 +4557,70 @@ mod tests {
                         "{source:?} at {at}"
                     );
                 }
+            }
+        }
+    }
+
+    /// The tick scan with its memos is the scan as it was, at every start of every text over
+    /// the characters that make comments and macros (`` ` ``, `(`, `)`, a name, a space, `"`),
+    /// runs of backticks of every length up to the longest the text holds included.
+    #[test]
+    fn the_tick_scan_is_the_reference_with_and_without_its_memo() {
+        let alphabet = ['`', '(', ')', 'a', ' ', '"'];
+        for len in 1..=9_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let mut kept = TickMemo::new();
+                for (at, _) in source.match_indices('`') {
+                    let reference =
+                        scan_tick(source.split_at(at).1).map(|(t, l)| (t == Tick::Comment, l));
+                    let alone =
+                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new());
+                    let with_memo = scan_tick_at(&source, at, &mut kept, &mut Ghost::assume_new());
+                    assert_eq!(
+                        alone.map(|(c, e)| (c, e - at)),
+                        reference,
+                        "{source:?} at {at}"
+                    );
+                    assert_eq!(
+                        with_memo.map(|(c, e)| (c, e - at)),
+                        reference,
+                        "{source:?} at {at}, with the memo"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Backticks that start nothing are read once, not from each start: a comment that never
+    /// closes (the scan to the end of the text was repeated from each run of three), a macro
+    /// whose arguments never close (`` `a( `` repeated) and a name run with no backtick after.
+    #[test]
+    fn backticks_that_open_nothing_are_read_once() {
+        for (head, unit, tail) in [
+            ("", "``` a `` b ", ""),
+            ("", "`a(", ""),
+            ("", "`a(b", "`"),
+            ("", "`a", ""),
+            ("| eval x=", "`a(", ""),
+            ("| eval x=", "```` ``", ""),
+            ("| foreach ", "`a(x ", ""),
+        ] {
+            for repeats in [1_000_usize, 10_000, 20_000] {
+                let source = format!("{head}{}{tail}", unit.repeat(repeats));
+                let started = std::time::Instant::now();
+                let lexemes = lex(&source);
+                assert!(
+                    started.elapsed().as_secs() < 10,
+                    "{head}{unit:?} x {repeats}: {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
             }
         }
     }
