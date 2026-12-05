@@ -10,6 +10,7 @@ replay, `known.toml`, `FORMAT`.
 |------|------|
 | `src/lib.rs` | `Target { name, format, run }`, `all()`, `find()`: the whole API the drivers use |
 | `src/targets/{lang,tide,lsp,cli,connectors,core}.rs` | The targets by area, each a `pub const TARGETS`; `connectors` and `core` are empty until #2779 and #2781 |
+| `src/dictionary.rs` | The tokens of a language target (the engines' keyword tables and catalog function names) for the engine's token mutations (#2762); none for other targets |
 | `src/input.rs` | `rest` and `text`: how a target reads its bytes (the longest valid UTF-8 prefix for text) |
 | `src/saved.rs` | The saved inputs of a target (language corpora without their first line, `seeds/`, `regressions/`, `$OPENTIDE_FUZZ_CORPUS`) and `known.toml` |
 | `src/random.rs` | arbtest runs: seeded by the name under `CI`, a failure prints its seed |

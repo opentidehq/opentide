@@ -327,19 +327,21 @@ fn minimise(args: &CminArgs) -> ExitCode {
                 eprintln!("cmin: left out, it killed the trace: {}", path.display());
             }
             println!(
-                "cmin: inputs {} -> {}, bytes {} -> {}, edges {} -> {}",
+                "cmin: inputs {} -> {}, bytes {} -> {}, edges {} -> {} (a second run of the kept inputs: {})",
                 outcome.inputs,
                 outcome.kept,
                 outcome.bytes_before,
                 outcome.bytes_after,
                 outcome.edges_before,
-                outcome.edges_after
+                outcome.edges_kept,
+                outcome.edges_rerun
             );
-            if outcome.edges_after < outcome.edges_before {
+            if outcome.edges_kept < outcome.edges_before {
                 eprintln!(
-                    "cmin: {} edge(s) fewer after the second run: the target's coverage varies from run to run",
-                    outcome.edges_before - outcome.edges_after
+                    "cmin: {} edge(s) lost: the choice of inputs is wrong",
+                    outcome.edges_before - outcome.edges_kept
                 );
+                return ExitCode::from(2);
             }
             ExitCode::SUCCESS
         }

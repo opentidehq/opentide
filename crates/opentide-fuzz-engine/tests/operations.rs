@@ -328,7 +328,10 @@ fn cmin_keeps_the_smallest_input_for_each_edge_and_loses_none() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     // c only in abc, a and b in one byte each, z in zz: four inputs of six, four edges kept of four.
     assert!(stdout.contains("inputs 6 -> 4"), "{stdout}");
-    assert!(stdout.contains("edges 4 -> 4"), "{stdout}");
+    assert!(
+        stdout.contains("edges 4 -> 4 (a second run of the kept inputs: 4)"),
+        "{stdout}"
+    );
     let mut kept: Vec<String> = std::fs::read_dir(&dir)
         .expect("the corpus")
         .flatten()

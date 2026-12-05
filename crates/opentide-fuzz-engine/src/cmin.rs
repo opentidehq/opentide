@@ -2,9 +2,12 @@
 //!
 //! The model is libFuzzer's `-merge=1`: every input is run once, each edge (a counter with a
 //! non-zero value) goes to the smallest input that covers it, and the inputs that own an edge are
-//! kept. The union of the edges of the kept inputs is the union of all of them, by construction;
-//! a second pass runs the kept inputs again and counts, so that a target whose coverage moves
-//! from run to run shows it.
+//! kept. The union of the edges of the kept inputs is the union of all of them, by construction
+//! (`edges_kept`, counted from the first pass, so that a mistake in the choice shows); a second
+//! pass runs the kept inputs again in fresh processes and counts (`edges_rerun`). The two differ
+//! by a few edges on a target whose coverage moves from run to run (a `HashMap`'s order, a thread's
+//! timing): measured on `kql`, the same corpus covers between 6,296 and 6,302 edges in
+//! three runs.
 //!
 //! The inputs run in a child process (`trace`) that prints one line of edges per input as it
 //! goes: an input that kills it (a crash, a hang, too much memory) is skipped, and the child is
@@ -45,10 +48,12 @@ pub struct Outcome {
     pub bytes_before: u64,
     /// Bytes of the inputs kept.
     pub bytes_after: u64,
-    /// Edges of all the inputs.
+    /// Edges of all the inputs, in the first pass.
     pub edges_before: usize,
-    /// Edges of the kept inputs, run again.
-    pub edges_after: usize,
+    /// Edges of the kept inputs, in the same pass: equal to `edges_before` unless the choice is wrong.
+    pub edges_kept: usize,
+    /// Edges of the kept inputs, run again in fresh processes.
+    pub edges_rerun: usize,
     /// Inputs that killed the trace and were left out.
     pub skipped: Vec<PathBuf>,
 }
@@ -279,7 +284,8 @@ pub fn cmin(options: &Options) -> Result<Outcome> {
         bytes_before: traced.iter().map(|input| input.size).sum(),
         bytes_after: kept.iter().map(|&i| traced[i].size).sum(),
         edges_before: union_size(&traced),
-        edges_after: after.len(),
+        edges_kept: union_size(&kept.iter().map(|&i| traced[i].clone()).collect::<Vec<_>>()),
+        edges_rerun: after.len(),
         skipped,
     })
 }

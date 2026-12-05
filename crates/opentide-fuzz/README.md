@@ -60,6 +60,9 @@ Each target has two tests:
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
 
+`cargo xtask fuzz replay <target|--all> [--dir DIR]` is that replay over a folder a run wrote (a
+`<target>/corpus/` is read, a `<target>/crashes/` is not).
+
 Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
