@@ -3546,6 +3546,8 @@ fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo, reads: &mut Ghost<int>) 
             }
             assert(memo.fend <= r0);
         }
+        // The byte after the `{`, which the scan reads whether or not a name starts there.
+        count_name_reads(0);
         *reads = Ghost(reads@ + 1);
         if is_alpha(b[r0 + 1]) || b[r0 + 1] == b'_' {
             proof {
