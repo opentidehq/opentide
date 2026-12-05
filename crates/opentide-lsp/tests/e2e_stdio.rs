@@ -2635,9 +2635,6 @@ configurations:
     );
 }
 
-/// `analyze --blocks` adds a Tide object's platform-block findings, which
-/// `opentide lint` reports and the server does not (UC-2.6, #821): the
-/// Falco oracle reads the engine's whole judgement of a rule this way.
 /// #2797: a YAML error at the end of a text with no final newline is reported
 /// by the loader on the line after the last; the range stays in the text.
 #[test]
@@ -2667,6 +2664,9 @@ fn analyze_clamps_a_yaml_parse_range_to_the_end_of_the_text() {
     assert_eq!(parse["range"]["end"], point, "{parse}");
 }
 
+/// `analyze --blocks` adds a Tide object's platform-block findings, which
+/// `opentide lint` reports and the server does not (UC-2.6, #821): the
+/// Falco oracle reads the engine's whole judgement of a rule this way.
 #[test]
 fn analyze_blocks_adds_the_platform_block_findings() {
     let scratch = Scratch::new("analyze-blocks");

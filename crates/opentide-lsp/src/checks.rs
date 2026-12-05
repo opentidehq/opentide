@@ -1316,7 +1316,7 @@ pub(crate) fn finding_range(text: &str, finding: &Diagnostic) -> Range {
     let end_line = named_end.min(last);
     let end_text = line_text(end_line);
     let end = match finding.end_column {
-        Some(_) if end_past => utf16_column(end_text, usize::MAX),
+        _ if end_past => utf16_column(end_text, usize::MAX),
         Some(column) => utf16_column(end_text, column.saturating_sub(1)),
         None if finding.column.is_some() && end_line == line => start,
         None => utf16_column(end_text, usize::MAX),
@@ -1477,6 +1477,21 @@ mod tests {
         assert_eq!(finding_range("a: 1\nb: [[", &finding), Range::point(1, 5));
         // An empty text.
         assert_eq!(finding_range("", &finding), Range::point(0, 0));
+        // An end line past the text and no end column: to the end of the text.
+        finding.line = Some(2);
+        finding.column = Some(1);
+        finding.end_line = Some(9);
+        finding.end_column = None;
+        assert_eq!(
+            finding_range("a: 1\nb: [[", &finding),
+            Range {
+                start: Position::new(1, 0),
+                end: Position::new(1, 5),
+            }
+        );
+        finding.line = Some(40);
+        finding.end_line = Some(41);
+        finding.end_column = Some(3);
         // A start in the text and an end line past it: to the end of the text.
         finding.line = Some(1);
         finding.column = Some(2);
