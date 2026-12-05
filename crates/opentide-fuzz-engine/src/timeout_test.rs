@@ -1,4 +1,6 @@
-//! The 2 s timeout objective saves the input and ends the process (ADR 0020, #2829).
+//! The 2 s timeout objective saves the input and ends the process (ADR 0020, #2829). A test
+//! target in `src/`, not in `tests/`: the sdist leaves `crates/*/tests` out, and cargo reads a
+//! `[[test]]` table's file whenever it parses the manifest (tests/test_package/test_layout.py).
 //!
 //! LibAFL's in-process handler ends the process from whichever thread takes SIGALRM, so the loop
 //! must run on the thread that does: the main thread, as in the engine's `main`. libtest runs a
@@ -15,11 +17,11 @@
     unused_imports,
     reason = "the test uses the loop and the log, not every hook, and compiles the module's own tests as cfg(test) dead code"
 )]
-#[path = "../src/hooks.rs"]
+#[path = "hooks.rs"]
 mod hooks;
 
 #[expect(dead_code, reason = "the test runs the loop only")]
-#[path = "../src/engine.rs"]
+#[path = "engine.rs"]
 mod engine;
 
 use std::path::PathBuf;

@@ -60,9 +60,11 @@ name = "opentide-fuzz-engine"
 path = "src/main.rs"
 
 # No libtest: `main` is the process's main thread, which LibAFL's timeout handler needs to
-# save an input before it ends the process (tests/timeout.rs).
+# save an input before it ends the process. Its file is in src/ because the sdist leaves
+# crates/*/tests out and a [[test]] table names its file (tests/test_package/test_layout.py).
 [[test]]
 name = "timeout"
+path = "src/timeout_test.rs"
 harness = false
 
 # Fuzzing runs on Linux (ADR 0020): LibAFL's tree, the hooks and the loop are built

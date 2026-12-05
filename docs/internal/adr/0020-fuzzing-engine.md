@@ -147,7 +147,7 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
 - **The loop must run on the process's main thread.** LibAFL's handler saves the input and ends
   the process from the thread that takes SIGALRM. On the main thread, as in the engine's `main`,
   a timeout leaves exit status 55 and one complete input file with its metadata, every time
-  (`tests/timeout.rs`: 10 of 10 under nextest's `ci` profile, 15 of 15 on a pinned, loaded CPU).
+  (`src/timeout_test.rs`: 10 of 10 under nextest's `ci` profile, 15 of 15 on a pinned, loaded CPU).
   In a libtest thread the same loop exited 101 and left only an unfinished `.tmp` write, which
   is why that test has no harness (`harness = false`). A target that starts threads of its own
   (the connectors' tokio runtime, `serve`, the language server's sessions) can let one of them
