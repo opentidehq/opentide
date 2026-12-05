@@ -32,6 +32,10 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
+| `tide` | `state` | A deployment state shard (`Shard::from_file`/`load`/`render`), a rule file's vendor ids (`migrate::plan`, then `migrate-state` over a workspace in memory) and a review window (`Window::parse`). A shard that loads renders to itself; a migration leaves every id in its shard, strips whole lines and does nothing the second time |
+| `tide` | `promotion` | `splice_spans` on any spans (checked against the statement of splicing) and `promote_block_statuses` on rule files, written by hand or generated: the result reads back, differs by the promoted statuses and no more, and promoting again moves nothing |
+| `tide` | `rewriters` | `kql_with_limit`, `cql_with_limit`, `esql_with_limit`, `powerquery_with_limit`, `spl_search`, `mask_query`, `parse_telemetry_query` and `compile_kql_query`: the output parses and takes no second limit, a mask is a mask, a telemetry query reads back as itself |
+| `tide` | `docs` | `markdown::to_text`, the engine's tokens through `tokens_to_html`, the Markdown helpers of the pages, `mermaid::render`, and every page, index page and export of a generated workspace: a name is never markup in a page, the HTML of tokens is the source escaped, an export is JSON |
 | `connectors`, `core` | none yet | |
 
 ## Oracles
@@ -48,7 +52,7 @@ answer.
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
 | `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
 | `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
-| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (#2774 on) |
+| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (#2774 on); `rewriters` uses `idempotent` and `reparses`, `state` uses `round_trip` and `idempotent` |
 
 Counters are thread-local: a target reads them on the thread that did the work. The envelope check
 stays in `serve`.
@@ -108,7 +112,7 @@ removes the row and adds a unit test that names the fault. The file is empty tod
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1.
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1. The targets of `state_rewriters` read a mode byte first (`state`, `promotion`, `rewriters`, `docs`), then what their module's header says; the modes that take text take it as it is, so a saved input is readable apart from its first byte or two.
 
 ## Adding a target
 

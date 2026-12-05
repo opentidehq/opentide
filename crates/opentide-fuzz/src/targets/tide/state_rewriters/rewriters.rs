@@ -69,8 +69,22 @@ pub(super) fn rewriters(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// `query` through `rewrite`: the answer parses when the query did, and
 /// writing it again adds no limit.
 fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<LanguageId>) {
-    // A blank text is no query: a limit alone is not one either.
-    if query.len() > MAX_TEXT || query.trim().is_empty() {
+    // A text with no code (blank, or only comments) is no query, and one that
+    // ends in a pipe is not finished:
+    // the CQL engine lets a trailing pipe by, and a limit after it is a
+    // second pipe.
+    if query.len() > MAX_TEXT
+        || mask_query(query, true).trim().is_empty()
+        || query.trim_end().ends_with('|')
+    {
+        return;
+    }
+    // A control command (`.show tables`) is held by #2798: the engine
+    // rejects a stage after it. Only `.show` commands are checked, as the
+    // known input is one; any other starts with a dot as random text does.
+    // Remove this with the fix.
+    let control = query.trim_start().starts_with('.');
+    if control && !query.trim_start().starts_with(".show ") {
         return;
     }
     let once = rewrite(query, limit);
@@ -78,7 +92,8 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     // here one with no string or comment to hide a stage in.
     let balanced = ['\'', '"', '`']
         .iter()
-        .all(|quote| query.matches(*quote).count() % 2 == 0);
+        .all(|quote| query.matches(*quote).count() % 2 == 0)
+        && query.matches("/*").count() == query.matches("*/").count();
     let well_formed = match language {
         Some(language) => balanced && oracles::syntax_errors(language, query).is_empty(),
         None => !query.contains(['\'', '"', '`', '/', '#']),
@@ -87,6 +102,17 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
         && well_formed
     {
         oracles::reparses(language, &once);
+    }
+    // The limit appears: the query's own stage, or the one written. (Only
+    // for a text the engine reads: what a lexer cannot read has no stages.)
+    if well_formed {
+        let stage = ["take", "limit", "head", "tail"]
+            .iter()
+            .any(|word| query.to_lowercase().contains(word));
+        assert!(
+            stage || once.contains(&limit.saturating_add(1).to_string()),
+            "no limit in {once:?} for {query:?}"
+        );
     }
     // The limit appears once: a query that has one is not given another. A
     // text that is no query (an unclosed string swallows what follows it)
@@ -296,14 +322,10 @@ fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Rewriter, Op
 /// A query's tail, and a let's name and value.
 const EXCLUSIONS: &[&str] = &["| where A != 1", "| where B !in (\"x\", \"y\")", "| take 5"];
 const NAMES: &[&str] = &["a", "limit", "x_1", "b2"];
-const STRINGS: &[&str] = &[
-    "plain",
-    "with space",
-    "q\"uote",
-    "back\\slash",
-    "new\nline",
-    "é",
-];
+/// The generated strings: none with a quote, a backslash or a line break
+/// until #2799 is fixed (`compile_kql_query` writes a string as it is); the
+/// hand-written mode 9 holds the fault. Remove the guard with the fix.
+const STRINGS: &[&str] = &["plain", "with space", "é"];
 
 /// `compile_kql_query` on a base query and exclusions of some tenants: each
 /// let is written once, with the last value given; an exclusion of another
@@ -366,7 +388,7 @@ fn compile_text(text: &str) {
 fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
     let out = compile_kql_query(base, exclusions, tenant);
     assert!(out.contains(base), "the query is not in the compiled one");
-    let mut last = std::collections::BTreeMap::new();
+    let mut last = std::collections::BTreeSet::new();
     for exclusion in exclusions {
         let applies = exclusion.tenant.as_deref().is_none_or(|t| t == tenant);
         assert_eq!(
@@ -376,11 +398,11 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
         );
         if applies {
             for (name, _) in &exclusion.lets {
-                last.insert(name.as_str(), ());
+                last.insert(name.as_str());
             }
         }
     }
-    for name in last.keys() {
+    for name in &last {
         let lines = out
             .lines()
             .filter(|line| line.starts_with(&format!("let {name} = ")))

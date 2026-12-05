@@ -66,7 +66,8 @@ pub(super) fn docs(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             let source = u.arbitrary::<String>()?;
             made_up_html(&source, u)?;
         }
-        3 => helpers(text(u).lines().next().unwrap_or_default()),
+        // One line, as Markdown counts them: a lone CR ends one too.
+        3 => helpers(text(u).split(['\n', '\r']).next().unwrap_or_default()),
         4 => diagram(u)?,
         5 => pages_and_exports(u)?,
         6 => named_pages(u)?,
@@ -216,7 +217,7 @@ fn is_the_source(source: &str, html: &str) {
                 "unescaped {c:?} in the page for {source:?}: {rest:?}"
             );
             got.push(c);
-            rest = &rest[c.len_utf8()..];
+            rest = rest.get(c.len_utf8()..).unwrap_or_default();
         }
     }
     assert!(!open, "a span left open");
