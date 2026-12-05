@@ -2334,6 +2334,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #2839: the load parsed an older text of a file, the disk and the buffer
+    /// then hold a newer one before any watcher event: the buffer equals the
+    /// disk, but not what the workspace parsed, so the change is handed on and
+    /// the workspace holds the newer text.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_file_the_load_parsed_with_older_text_is_read_again_when_opened_with_newer() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let newer = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let older = newer.replace("severity: High", "severity: Nope");
+        let path = root.join("objects/rules/a.yaml");
+        std::fs::write(&path, &older).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Mended on disk after the load parsed it, no event yet, then opened.
+        std::fs::write(&path, &newer).unwrap();
+        kept.disk().forget();
+        let buffers = Buffers {
+            files: [(path.clone(), newer.clone())].into(),
+            stubs: Vec::new(),
+        };
+        let holds_newer = kept.workspace(&root, buffers).is_some_and(|workspace| {
+            workspace
+                .index()
+                .sources
+                .iter()
+                .any(|source| source.path == path && source.document.source() == newer)
+        });
+        assert!(holds_newer, "the kept workspace parsed the newer text");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #2320: a client that watches no files is told of nothing that changes
     /// on disk while the workspace loads on its own thread: a file mended,
     /// one deleted and one added after the load read them are what the kept
