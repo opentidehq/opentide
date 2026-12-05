@@ -72,7 +72,7 @@ impl Runner for FetchRuns {
         }
     }
 
-    fn run(&self, _: &RunRequest, plan: &Plan, job: &Arc<Job>, _: EventSink) -> RunOutcome {
+    fn run(&self, request: &RunRequest, plan: &Plan, job: &Arc<Job>, _: EventSink) -> RunOutcome {
         // `initialize` runs `commands` for its digest: that one fetches nothing.
         if request.argv.first().map(String::as_str) != Some("fetch") {
             job.finish();
