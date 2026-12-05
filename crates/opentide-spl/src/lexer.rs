@@ -4000,6 +4000,8 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
 
 /// A token in a search or a list.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+// The proof of the whole search dispatch, with the memos of every scan it calls, takes more than
+// the default budget (the word state made it longer); `opentide-core`'s `mask.rs` does the same.
 #[verifier::rlimit(100)]
 fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Scans) -> (r: (
     K,

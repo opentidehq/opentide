@@ -29,6 +29,7 @@ mod ecs;
 mod highlight;
 mod lexer;
 mod parser;
+mod scan;
 mod syntax;
 #[cfg(test)]
 mod tests;
