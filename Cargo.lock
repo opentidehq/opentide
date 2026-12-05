@@ -6450,6 +6450,18 @@ dependencies = [
  "toml_edit",
  "ungrammar",
  "wait4",
+ "xtask-verus",
+]
+
+[[package]]
+name = "xtask-verus"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

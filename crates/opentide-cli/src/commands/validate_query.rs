@@ -1031,7 +1031,7 @@ fn check_query_files(
                 target.replace('\\', "/")
             }
         };
-        let problem = match std::fs::read(&file_path) {
+        let problem = match opentide_workspace::read_bounded(&file_path) {
             Err(error) => Some(os_problem(&error)),
             Ok(bytes) => match crate::queries::decode(&bytes) {
                 Err(error) => {
@@ -1617,7 +1617,7 @@ mod tests {
         // The OS's own words, which differ by platform: only the
         // `(os error N)` suffix Rust appends is dropped.
         let dir = tempfile::tempdir().unwrap();
-        let error = std::fs::read(dir.path().join("missing.yaml")).unwrap_err();
+        let error = opentide_workspace::read_bounded(dir.path().join("missing.yaml")).unwrap_err();
         let code = error.raw_os_error().unwrap();
         let problem = os_problem(&error);
         assert!(!problem.is_empty());

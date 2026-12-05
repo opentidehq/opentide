@@ -106,6 +106,26 @@ pub proof fn lemma_utf16_len_concat(a: Seq<char>, b: Seq<char>)
     }
 }
 
+/// The text bound (#2713, #843): a text of `len` bytes is within it when
+/// `len < u32::MAX`. Every offset into such a text (`0..=len`) is a `u32`
+/// below `u32::MAX`, so a rowan `TextSize` or an LSP `u32` offset made from
+/// it is exact, never clamped or wrapped; the lexers' and position kernels'
+/// "text under 4 GiB" preconditions are this. `opentide_core::text_bound`
+/// is the one exec check that decides it, at every edge text enters.
+pub open spec fn text_within_bound(len: nat) -> bool {
+    len < u32::MAX
+}
+
+/// Every offset into a text within the bound is exact as a `u32`.
+pub proof fn lemma_offsets_exact(len: nat, offset: nat)
+    requires
+        text_within_bound(len),
+        offset <= len,
+    ensures
+        offset < u32::MAX,
+{
+}
+
 /// Text has at least one UTF-16 unit per char, no more units than bytes, and
 /// at most four bytes per char.
 pub proof fn lemma_lengths_bounded(s: Seq<char>)
