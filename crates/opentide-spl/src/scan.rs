@@ -128,14 +128,26 @@ pub open spec fn ticks(b: Seq<u8>, j: int) -> bool {
     0 <= j && j + 3 <= b.len() && b[j] == 0x60u8 && b[j + 1] == 0x60u8 && b[j + 2] == 0x60u8
 }
 
-/// The end of a comment's body from `j`: after the first three backticks
-/// that end before `stop`, or `stop`.
+/// The end of the run of backticks that starts at `j`, no further than `stop`.
+pub open spec fn tick_run_end(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() && b[j] == 0x60u8 {
+        tick_run_end(b, j + 1, stop)
+    } else {
+        j
+    }
+}
+
+/// The end of a comment's body from `j`: after the whole run of backticks
+/// that starts with the first three that end before `stop` (the lexer's
+/// closing run, `scan_tick`: `` ```a```` `` ends after all four), or `stop`.
 pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
     decreases stop - j,
 {
     if stop - j >= 3 && j >= 0 {
         if ticks(b, j) {
-            j + 3
+            tick_run_end(b, j + 3, stop)
         } else {
             comment_close(b, j + 1, stop)
         }
@@ -231,6 +243,18 @@ pub open spec fn opt(r: Option<usize>) -> Option<int> {
     }
 }
 
+proof fn lemma_tick_run_end(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j <= stop,
+    ensures
+        j <= tick_run_end(b, j, stop) <= stop,
+    decreases stop - j,
+{
+    if j < stop && stop <= b.len() && b[j] == 0x60u8 {
+        lemma_tick_run_end(b, j + 1, stop);
+    }
+}
+
 proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
     requires
         0 <= j <= stop,
@@ -240,6 +264,9 @@ proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
 {
     if stop - j >= 3 && !ticks(b, j) {
         lemma_comment_close(b, j + 1, stop);
+    }
+    if stop - j >= 3 && stop <= b.len() && ticks(b, j) {
+        lemma_tick_run_end(b, j + 3, stop);
     }
 }
 
@@ -362,13 +389,28 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
         proof {
             lemma_comment_close(bytes@, i + 3, stop as int);
         }
-        return Some(
-            if stop - j >= 3 {
-                j + 3
-            } else {
-                stop
-            },
-        );
+        if stop - j >= 3 {
+            // The closing run is one lexeme: it ends after its last backtick.
+            let mut k = j + 3;
+            proof {
+                lemma_tick_run_end(bytes@, k as int, stop as int);
+            }
+            while k < stop && bytes[k] == b'`'
+                invariant
+                    j + 3 <= k <= stop,
+                    stop <= bytes@.len(),
+                    tick_run_end(bytes@, k as int, stop as int) == tick_run_end(
+                        bytes@,
+                        j as int + 3,
+                        stop as int,
+                    ),
+                decreases stop - k,
+            {
+                k += 1;
+            }
+            return Some(k);
+        }
+        return Some(stop);
     }
     None
 }
