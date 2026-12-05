@@ -100,6 +100,7 @@ env:
 #   stubs           `stubs`: the extension with PyO3's introspection, xtask
 #   throughput      `throughput`: the throughput bench (bench profile), xtask
 #   wiring          `wiring`: xtask's language_wiring test
+#   fuzz-smoke      `fuzz-smoke`: the fuzzing engine's instrumented build, xtask
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
 #   engine-variants `engine-lint-variants`: clippy without `terminal`, on
 #                   wasm32 and on opentide-schema's `stubs`
@@ -157,6 +158,7 @@ jobs:
       throughput: ${{ steps.plan.outputs.throughput }}
       verify: ${{ steps.plan.outputs.verify }}
       verify_packages: ${{ steps.plan.outputs.verify_packages }}
+      fuzz: ${{ steps.plan.outputs.fuzz }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,10 +317,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/engine/release.py vendor
-          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
-          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-wasm bindings/node bindings/python
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
@@ -1864,6 +1866,53 @@ jobs:
           path: target
           key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
+  # The fuzzing engine's own check (#2761, ADR 0020): `cargo xtask fuzz smoke`
+  # builds crates/opentide-fuzz-engine with SanitizerCoverage on the crates under
+  # test, then solves the built-in `magic` target (two constants behind
+  # `arbitrary` draws, which only comparison tracing finds) from a fixed seed
+  # within 60 s, and runs `kql` for 30 s without a crash. When the engine, the
+  # command that builds it or the toolchain change (`fuzz`: scripts/ci/changes.py;
+  # the hooks and the wrapper's flags are rustc's interface), and on every push
+  # and nightly. sccache is the build's outer cache: xtask, the compiler
+  # wrapper, runs it itself, because sccache cannot cache a call that goes
+  # through cargo's workspace wrapper (xtask/src/fuzz/wrapper.rs).
+  fuzz-smoke:
+    name: Fuzz engine smoke
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+
+      - name: cargo xtask fuzz smoke
+        run: cargo xtask fuzz smoke
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
   # version of a shipped crate, OpenSSL, and any source but crates.io. fuzz/
@@ -2184,6 +2233,7 @@ jobs:
       - wasm
       - textmate
       - verify
+      - fuzz-smoke
       - deny
       - release
       - python-matrix

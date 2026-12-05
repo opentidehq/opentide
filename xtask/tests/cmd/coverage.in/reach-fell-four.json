@@ -1,0 +1,1 @@
+{"version": 1, "crates": {"core": {"lines": 100, "reached": 46, "files": {"crates/core/src/lib.rs": {"lines": 100, "reached": 46, "ranges": []}}}, "schema": {"lines": 50, "reached": 25, "files": {"crates/schema/src/lib.rs": {"lines": 50, "reached": 25, "ranges": []}}}}}

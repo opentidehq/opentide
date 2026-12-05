@@ -27,10 +27,24 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
 opentide-core.workspace = true
+# The engines whose trees and work counters these checks read (#2767): the
+# harness is tooling, the top layer, so it may.
+opentide-cql.workspace = true
+opentide-datadog.workspace = true
+opentide-eql.workspace = true
+opentide-esql.workspace = true
+opentide-exabeam.workspace = true
+opentide-falco.workspace = true
+opentide-kuery.workspace = true
+opentide-kql.workspace = true
+opentide-lucene.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true
 opentide-schema.workspace = true
+opentide-spl.workspace = true
 opentide-workspace.workspace = true
+opentide-yaral.workspace = true
+yara-x-parser.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 toml.workspace = true
@@ -40,3 +54,5 @@ opentide = { path = "../opentide" }
 opentide-cassette.workspace = true
 opentide-connectors.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }
+# The connectors' cancellation token, which a tenant's context holds (#2780).
+tokio-util = { workspace = true, features = ["rt"] }

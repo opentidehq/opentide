@@ -1,0 +1,87 @@
+[package]
+name = "opentide-fuzz-engine"
+# Never published: the engine `cargo xtask fuzz` builds and runs (ADR 0020).
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+description = "The coverage-guided fuzzing engine: LibAFL's core with SanitizerCoverage hooks written in Rust, built and run by cargo xtask fuzz"
+
+# The workspace's lints (root Cargo.toml, [workspace.lints], which gives each
+# allowed lint its reason), copied because the SanitizerCoverage hooks must be
+# `#[unsafe(no_mangle)]` symbols and read the raw counter and comparison tables
+# LLVM hands them, which `forbid` refuses. `unsafe_code` is `deny` here and each
+# site allows it with its reason (`#[expect(unsafe_code, reason = "...")]`);
+# docs/internal/unsafe.md lists every site and ADR 0020 bounds them.
+# xtask/tests/lint_policy.rs fails when this copy differs from the workspace's
+# table in anything else.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = [
+  "cfg(fuzzing)",
+  "cfg(coverage)",
+  "cfg(verus_keep_ghost)",
+  "cfg(verus_keep_ghost_body)",
+  "cfg(verus_only)",
+] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+string_slice = "warn"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+needless_pass_by_value = "allow"
+unused_self = "allow"
+unnecessary_wraps = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+match_same_arms = "allow"
+map_unwrap_or = "allow"
+redundant_closure_for_method_calls = "allow"
+format_push_string = "allow"
+needless_raw_string_hashes = "allow"
+items_after_statements = "allow"
+single_match_else = "allow"
+assert_is_empty = "allow"
+
+[[bin]]
+name = "opentide-fuzz-engine"
+path = "src/main.rs"
+
+# No libtest: `main` is the process's main thread, which LibAFL's timeout handler needs to
+# save an input before it ends the process. Its file is in src/ because the sdist leaves
+# crates/*/tests out and a [[test]] table names its file (tests/test_package/test_layout.py).
+[[test]]
+name = "timeout"
+path = "src/timeout_test.rs"
+harness = false
+
+# Fuzzing runs on Linux (ADR 0020): LibAFL's tree, the hooks and the loop are built
+# there only, so the macOS and Windows workspace tests never compile them.
+[target.'cfg(target_os = "linux")'.dependencies]
+# Pinned exactly, with no default features: `std` for the in-process executor and the
+# on-disk corpus, `derive` for the serde derives, `serdeany_autoreg` for the registry of the
+# state's typed metadata (the `ctor` crate: link-section constructors, no C). Never
+# `libafl_targets`, which compiles C.
+libafl = { version = "=0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg"] }
+libafl_bolts = { version = "=0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg"] }
+arbitrary.workspace = true
+# The targets (#2760): the engine links all of them and takes one by name.
+opentide-fuzz.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true

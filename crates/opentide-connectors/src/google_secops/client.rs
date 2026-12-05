@@ -378,7 +378,13 @@ impl<'a> Client<'a> {
             builder = builder.read_only();
         }
         for (name, value) in headers {
-            builder = builder.header(name, value);
+            // The bearer token is a credential, marked so its echo is masked
+            // (#2793); the quota project is an identifier.
+            builder = if name.eq_ignore_ascii_case("authorization") {
+                builder.secret_header(name, value)
+            } else {
+                builder.header(name, value)
+            };
         }
         if let Some(body) = body {
             builder = builder
