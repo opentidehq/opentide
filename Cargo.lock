@@ -6471,6 +6471,7 @@ dependencies = [
  "opentide-cassette",
  "opentide-cli",
  "opentide-core",
+ "opentide-fuzz",
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",
