@@ -229,7 +229,42 @@ impl Reach {
                 reach.version
             );
         }
+        reach.validate()?;
         Ok(reach)
+    }
+
+    /// Checks what a hand-edited or truncated file would break: a crate's
+    /// sums are its files' sums, a file reached no more lines than it has,
+    /// and its ranges are in order and never touch.
+    fn validate(&self) -> Result<()> {
+        for (name, krate) in &self.crates {
+            let lines: u64 = krate.files.values().map(|f| f.lines).sum();
+            let reached: u64 = krate.files.values().map(|f| f.reached).sum();
+            if (lines, reached) != (krate.lines, krate.reached) {
+                bail!(
+                    "reach.json: `{name}` says {} / {} lines but its files hold {reached} / {lines}",
+                    krate.reached,
+                    krate.lines
+                );
+            }
+            for (path, file) in &krate.files {
+                if file.reached > file.lines {
+                    bail!(
+                        "reach.json: {path} reached {} of {} lines",
+                        file.reached,
+                        file.lines
+                    );
+                }
+                let mut next = 0u32;
+                for &[first, last] in &file.ranges {
+                    if first < next || first > last {
+                        bail!("reach.json: {path} has ranges out of order or overlapping");
+                    }
+                    next = last.saturating_add(2);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The document, pretty-printed with a final newline.
@@ -261,8 +296,7 @@ pub fn build_reach(
     let mut outside = Vec::new();
     for file in summary {
         let Some(member) = scope.owner(&file.path) else {
-            // The harness's own files are not placed; anything else is.
-            if !file.path.starts_with(&scope.root) || !is_harness_file(scope, &file.path) {
+            if unplaced(scope, &file.path) {
                 outside.push(file.path.display().to_string());
             }
             continue;
@@ -273,10 +307,18 @@ pub fn build_reach(
         // The ranges are lcov's view of the lines that ran; llvm-cov's JSON
         // summary counts lines differently (a line in a macro expansion, a
         // line of a region), so the sums come from the summary alone.
-        let ranges = lcov
-            .get(&file.path)
-            .map(|lcov_file| compact(&lcov_file.reached()))
-            .unwrap_or_default();
+        let ranges = match lcov.get(&file.path) {
+            Some(lcov_file) => compact(&lcov_file.reached()),
+            // A file that ran lines and has no lcov entry is a path the two
+            // exports spell differently: empty ranges would make `gaps` call
+            // every line of it a gap.
+            None if file.covered > 0 => bail!(
+                "{}: {} lines ran in the summary, but the lcov report has no such file",
+                file.path.display(),
+                file.covered
+            ),
+            None => Vec::new(),
+        };
         let entry = crates.entry(member.name.clone()).or_default();
         entry.lines += file.count;
         entry.reached += file.covered;
@@ -308,6 +350,12 @@ fn is_harness_file(scope: &Scope, path: &Path) -> bool {
     path.starts_with(scope.root.join("crates").join(HARNESS))
 }
 
+/// A file no crate owns and that is not the harness's: a path mismatch or
+/// generated code, which both outputs refuse alike.
+fn unplaced(scope: &Scope, path: &Path) -> bool {
+    scope.owner(path).is_none() && !is_harness_file(scope, path)
+}
+
 /// `reach-by-target/<target>.json`: the lines one target's inputs reach.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,10 +370,21 @@ pub struct TargetMap {
 
 /// One target's map from the LCOV report of its run alone. Files with no line
 /// that ran, and the harness's, are left out.
-pub fn target_map(scope: &Scope, target: &str, lcov: &BTreeMap<PathBuf, LcovFile>) -> TargetMap {
+///
+/// # Errors
+///
+/// A file under no workspace member, as [`build_reach`] refuses.
+pub fn target_map(
+    scope: &Scope,
+    target: &str,
+    lcov: &BTreeMap<PathBuf, LcovFile>,
+) -> Result<TargetMap> {
     let mut files = BTreeMap::new();
     for (path, file) in lcov {
         if scope.owner(path).is_none() {
+            if unplaced(scope, path) {
+                bail!("{}: under no workspace member's directory", path.display());
+            }
             continue;
         }
         let ranges = compact(&file.reached());
@@ -333,11 +392,11 @@ pub fn target_map(scope: &Scope, target: &str, lcov: &BTreeMap<PathBuf, LcovFile
             files.insert(relative(&scope.root, path), ranges);
         }
     }
-    TargetMap {
+    Ok(TargetMap {
         version: VERSION,
         target: target.to_owned(),
         files,
-    }
+    })
 }
 
 // ----- the gate -----
@@ -697,7 +756,7 @@ fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
             "opentide-fuzz-%4m.profraw".to_owned(),
         ),
     ];
-    if let Some(corpus) = args.corpus.as_ref().filter(|dir| dir.is_dir()) {
+    if let Some(corpus) = &args.corpus {
         envs.push(("OPENTIDE_FUZZ_CORPUS", corpus.display().to_string()));
     }
     if let Some(target) = target {
@@ -729,8 +788,23 @@ fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
 ///
 /// A run failed, or its exports do not agree.
 pub fn measure(args: &MeasureArgs, root: &Path, members: &[Member]) -> Result<Reach> {
+    // A corpus that was asked for and is not there is a typo: a seeds-only
+    // reach would look like a fall against a grown corpus's (the harness
+    // refuses it the same way).
+    if let Some(corpus) = args.corpus.as_ref().filter(|dir| !dir.is_dir()) {
+        bail!(
+            "--corpus / OPENTIDE_FUZZ_CORPUS names {}, which is not a directory",
+            corpus.display()
+        );
+    }
     let scope = Scope::new(root.to_path_buf(), members, &[HARNESS]);
+    // Only this run's maps: one from a target since removed, or from an
+    // earlier run, must not sit beside them.
     let by_target = args.out.join("reach-by-target");
+    if by_target.is_dir() {
+        std::fs::remove_dir_all(&by_target)
+            .with_context(|| format!("clear {}", by_target.display()))?;
+    }
     std::fs::create_dir_all(&by_target)
         .with_context(|| format!("create {}", by_target.display()))?;
     let lcov_file = args.out.join("replay.lcov");
@@ -747,7 +821,7 @@ pub fn measure(args: &MeasureArgs, root: &Path, members: &[Member]) -> Result<Re
         )?;
         let text = std::fs::read_to_string(&lcov_file)
             .with_context(|| format!("read {}", lcov_file.display()))?;
-        let map = target_map(&scope, target, &parse_lcov(&text)?);
+        let map = target_map(&scope, target, &parse_lcov(&text)?)?;
         let mut json = serde_json::to_string_pretty(&map)?;
         json.push('\n');
         let path = by_target.join(format!("{target}.json"));
@@ -894,7 +968,7 @@ end_of_record
             "{LCOV}SF:/w/crates/opentide-fuzz/tests/replay.rs\nDA:1,1\nend_of_record\n\
              SF:/w/crates/kql/src/b.rs\nDA:1,0\nend_of_record\n"
         ));
-        let map = target_map(&scope(), "kql", &report);
+        let map = target_map(&scope(), "kql", &report).unwrap();
         assert_eq!(map.target, "kql");
         assert_eq!(
             map.files,
@@ -956,10 +1030,11 @@ end_of_record
             (reach.crates["kql"].lines, reach.crates["kql"].reached),
             (6, 3)
         );
-        // A file lcov does not list has no ranges.
+        // A file that ran nothing needs no lcov entry; one that ran lines does:
+        // its path is spelled differently in the two exports.
         let reach = build_reach(
             &scope(),
-            &[file("/w/crates/kql/src/none.rs", 2, 1)],
+            &[file("/w/crates/kql/src/none.rs", 2, 0)],
             &lcov(LCOV),
         )
         .unwrap();
@@ -968,8 +1043,58 @@ end_of_record
                 .ranges
                 .is_empty()
         );
+        let mismatch = build_reach(
+            &scope(),
+            &[file("/w/crates/kql/src/none.rs", 2, 1)],
+            &lcov(LCOV),
+        );
+        assert!(
+            mismatch
+                .unwrap_err()
+                .to_string()
+                .contains("the lcov report has no such file")
+        );
         let outside = build_reach(&scope(), &[file("/elsewhere/x.rs", 1, 1)], &lcov(LCOV));
         assert!(outside.unwrap_err().to_string().contains("/elsewhere/x.rs"));
+    }
+
+    #[test]
+    fn a_targets_map_refuses_a_file_outside_every_crate_as_reach_does() {
+        let report = lcov("SF:/elsewhere/gen.rs\nDA:1,1\nend_of_record\n");
+        let error = target_map(&scope(), "kql", &report).unwrap_err();
+        assert!(error.to_string().contains("/elsewhere/gen.rs"), "{error}");
+        // The harness's own files are the one exception.
+        let report = lcov("SF:/w/crates/opentide-fuzz/src/lib.rs\nDA:1,1\nend_of_record\n");
+        assert!(
+            target_map(&scope(), "kql", &report)
+                .unwrap()
+                .files
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_reach_that_contradicts_itself_is_refused() {
+        let file = |lines, reached, ranges: &str| {
+            format!(r#"{{"lines":{lines},"reached":{reached},"ranges":{ranges}}}"#)
+        };
+        let doc = |krate_lines, krate_reached, f: String| {
+            format!(
+                r#"{{"version":1,"crates":{{"kql":{{"lines":{krate_lines},"reached":{krate_reached},"files":{{"a.rs":{f}}}}}}}}}"#
+            )
+        };
+        assert!(Reach::parse(&doc(10, 4, file(10, 4, "[[1,2],[4,5]]"))).is_ok());
+        let sums = Reach::parse(&doc(10, 5, file(10, 4, "[]"))).unwrap_err();
+        assert!(sums.to_string().contains("its files hold 4 / 10"), "{sums}");
+        let more = Reach::parse(&doc(10, 11, file(10, 11, "[]"))).unwrap_err();
+        assert!(more.to_string().contains("reached 11 of 10"), "{more}");
+        for ranges in ["[[4,5],[1,2]]", "[[1,3],[3,4]]", "[[1,2],[3,4]]", "[[5,4]]"] {
+            let error = Reach::parse(&doc(10, 4, file(10, 4, ranges))).unwrap_err();
+            assert!(
+                error.to_string().contains("ranges out of order"),
+                "{ranges}: {error}"
+            );
+        }
     }
 
     #[test]
