@@ -73,7 +73,9 @@ fn secret(key: &str) -> String {
 
 /// *secret* as each carrier writes it: as it is, percent-encoded, as a form,
 /// JSON-escaped, and in base64 (alone, and as the password of a Basic
-/// header's `app:`).
+/// header's `app:`: the setups' client ids are `app` on the platforms that sign
+/// in with one, so a platform with another user part is covered by the other
+/// forms only).
 fn forms(secret: &str) -> Vec<String> {
     use base64::Engine as _;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
