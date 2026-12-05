@@ -156,33 +156,11 @@ pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
     }
 }
 
-/// Whether a closing run of three backticks starts at or after `j`, before `stop`.
-pub open spec fn comment_shut(b: Seq<u8>, j: int, stop: int) -> bool
-    decreases stop - j,
-{
-    if stop - j >= 3 && j >= 0 {
-        if ticks(b, j) {
-            true
-        } else {
-            comment_shut(b, j + 1, stop)
-        }
-    } else {
-        false
-    }
-}
-
-/// The reference comment scan at `i`: the end of the ```` ``` ```` comment, and `None` for a
-/// comment that never closes: the lexer (`scan_tick`) reads no comment there either, but
-/// stray backticks (the last of a run may open a macro) and then the text after them as it
-/// would any other, so a scan does not hide that text as a comment.
+/// The reference comment scan: the end of the ```` ``` ```` comment at `i`.
 pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
     let stop = stop_at(b, end);
     if 0 <= i && stop - i >= 3 && ticks(b, i) {
-        if comment_shut(b, i + 3, stop) {
-            Some(comment_close(b, i + 3, stop))
-        } else {
-            None
-        }
+        Some(comment_close(b, i + 3, stop))
     } else {
         None
     }
@@ -334,7 +312,6 @@ pub proof fn lemma_skip_ref(b: Seq<u8>, i: int, end: int)
     let stop = stop_at(b, end);
     if 0 <= i && stop - i >= 3 && ticks(b, i) {
         lemma_comment_close(b, i + 3, stop);
-        lemma_tick_run_end(b, i + 3, stop);
     } else if 0 <= i < stop {
         lemma_quote_close(b, i + 1, stop, b[i]);
         lemma_macro_close(b, i + 1, stop);
@@ -383,8 +360,8 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usiz
     None
 }
 
-/// The end of the ```` ``` ```` comment that starts at `i`; `None` if no run of three starts
-/// there, or the comment is not closed before `end` (the lexer reads none either: #2828).
+/// The end of the ```` ``` ```` comment that starts at `i`, or `end` if it
+/// is not closed before; `None` if none starts there.
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usize>)
     ensures
         opt(r) == comment_ref(source.spec_bytes(), i as int, end as int),
@@ -403,11 +380,6 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
                 comment_close(bytes@, j as int, stop as int) == comment_close(
                     bytes@,
                     i + 3,
-                    stop as int,
-                ),
-                comment_shut(bytes@, j as int, stop as int) == comment_shut(
-                    bytes@,
-                    i as int + 3,
                     stop as int,
                 ),
             decreases stop - j,
@@ -438,8 +410,7 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
             }
             return Some(k);
         }
-        // No closing run: no comment (the lexer reads none either).
-        return None;
+        return Some(stop);
     }
     None
 }
