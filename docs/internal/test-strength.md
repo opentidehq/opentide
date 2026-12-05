@@ -102,7 +102,8 @@ are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). T
 - **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
   lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
   in percent that starts at the first measured value, rounded down, and only rises: raise it in
-  the change that raises the reach, never lower it. A crate that has a floor, or was measured
+  the change that raises the reach, never lower it. "Floors only rise" is a review rule: no check compares the table with the base
+  branch, so a pull request that lowers a floor is refused in review. A crate that has a floor, or was measured
   before, and has no line measured now fails (the replay no longer reaches it).
 - **The gaps** are a set difference, per line: lines in the suite's `lcov.info` (coverage.yml
   uploads it as `rust-coverage`) that ran, minus the lines `reach.json` says the replay ran. Files
