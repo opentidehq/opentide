@@ -138,3 +138,23 @@ fn nested_aliases_neither_hang_nor_exhaust_memory() {
     from_node(text.as_bytes());
     assert!(started.elapsed() < BUDGET, "{:?}", started.elapsed());
 }
+
+/// Each saved session (seeds and regressions of `protocol`) is served to its
+/// end: `serve` returns `Ok`, and `shutdown` is answered. A random session may
+/// send `exit` early, so the target itself checks only for `-32603`.
+#[test]
+fn saved_protocol_sessions_end_and_answer_shutdown() {
+    let mut ran = 0;
+    for input in opentide_fuzz::saved::inputs("protocol", None, &[]) {
+        let (result, output) = opentide_fuzz::targets::lsp::run_session(&input.bytes);
+        let text = String::from_utf8_lossy(&output);
+        assert!(result.is_ok(), "{}: {result:?}", input.path.display());
+        assert!(
+            text.contains("\"id\":999999"),
+            "{}: no shutdown reply: {text}",
+            input.path.display()
+        );
+        ran += 1;
+    }
+    assert!(ran >= 3, "only {ran} sessions");
+}

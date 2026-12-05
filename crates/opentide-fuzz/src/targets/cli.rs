@@ -56,22 +56,31 @@ pub fn cli(data: &[u8]) {
     }
 }
 
-/// The folder the fuzzed command lines run in: a line such as `generate docs`
-/// writes files where it runs, and never in the source tree (#931).
-fn scratch() -> std::path::PathBuf {
-    static SCRATCH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    SCRATCH
-        .get_or_init(|| {
-            let dir =
-                std::env::temp_dir().join(format!("opentide-fuzz-cli-{}", std::process::id()));
-            let _ = std::fs::create_dir_all(&dir);
-            dir
-        })
-        .clone()
+/// The variables an in-process run holds to stay below its scratch folder:
+/// no search for a repository goes above the temporary directory (a
+/// `setup hooks` line would otherwise find a checkout above `TMPDIR` and
+/// install a hook into it), and git reads no configuration of the host's.
+fn isolation() -> [(String, String); 3] {
+    let temp = std::env::temp_dir();
+    let ceiling = canonical(&temp);
+    [
+        ("GIT_CEILING_DIRECTORIES".to_owned(), ceiling),
+        ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+        ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+    ]
 }
 
-/// Runs `opentide` in-process on `argv` in the scratch folder: exit code,
-/// stdout, stderr.
+/// `path`, canonical (macOS's `/var` is `/private/var`), as text.
+fn canonical(path: &std::path::Path) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Runs `opentide` in-process on `argv` in a scratch folder of its own, which
+/// goes when the run ends (a line such as `generate docs` writes files where
+/// it runs, and never in the source tree, #931): exit code, stdout, stderr.
 pub fn run_cli(argv: &[String]) -> (i32, String, String) {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
@@ -87,17 +96,18 @@ pub fn run_cli(argv: &[String]) -> (i32, String, String) {
             Ok(())
         }
     }
+    let scratch = tempfile::tempdir().ok();
     let err = Buffer::default();
     let host = opentide_cli::Host {
         version: "0.0.0".into(),
         stdout_tty: false,
         stderr_tty: false,
         log_sink: Arc::new(Mutex::new(err.clone())),
-        cwd: Some(scratch()),
+        cwd: scratch.as_ref().map(|dir| dir.path().to_path_buf()),
         width: None,
         interrupt: opentide_cli::app::Interrupt::default(),
     };
-    let env = opentide_cli::env::Env::default();
+    let env = opentide_cli::env::Env::from_pairs(isolation());
     let mut out = Vec::new();
     let code = opentide_cli::run(argv, &env, &host, &mut out, &mut err.clone());
     let stderr = err

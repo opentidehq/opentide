@@ -49,11 +49,13 @@ Each target has two tests:
   query text: in SPL it opens a comment that never closes) and
   `crates/testdata/conformance/external/<t>/`, read where they are; `seeds/<t>/` (written by hand);
   `regressions/<t>/` (one for each bug the fuzzer found); and `$OPENTIDE_FUZZ_CORPUS/<t>/` when that
-  variable is set. A failure names the file. An input slower than 30 s fails too.
-- **`<target>_random`** runs [arbtest](https://docs.rs/arbtest) for two seconds on random bytes.
-  `ARBTEST_BUDGET_MS` sets the time and `0` skips the run (coverage.yml sets it: coverage must not
-  move with random inputs). Under `CI` the seeds follow from the target's name, so a pull request
-  runs the same inputs each time; elsewhere they are random. A failure prints its seed:
+  variable is set. A failure names the file. An input slower than 30 s fails too. A target with no saved input at all (only `tide`, today) fails the test, so a renamed folder cannot pass with nothing in it. `OPENTIDE_FUZZ_TARGET` naming no target, or `OPENTIDE_FUZZ_CORPUS` naming no folder, fails loudly.
+- **`<target>_random`** runs [arbtest](https://docs.rs/arbtest) on random bytes, for two seconds
+  (`ARBTEST_BUDGET_MS`; `0` skips the run: coverage.yml sets it, since coverage must not move with
+  random inputs). Under `CI` it is not a time but a count: 400 inputs whose seeds follow from the
+  target's name, the same on every run and every runner, so a pull request gate passes or fails the
+  same code the same way (about two seconds for the slowest target; the budget is ignored but for `0`).
+  A failure prints its seed:
   `ARBTEST_SEED=0x… cargo nextest run -p opentide-fuzz <target>_random` runs that one input again.
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).

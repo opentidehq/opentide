@@ -3122,6 +3122,7 @@ dependencies = [
  "opentide-schema",
  "opentide-workspace",
  "serde",
+ "tempfile",
  "tokio",
  "toml",
 ]
