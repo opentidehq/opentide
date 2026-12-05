@@ -248,6 +248,7 @@ CRATE_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/*/Cargo.toml", ("deny",)),
     ("bindings/*/Cargo.toml", ("deny",)),
     ("xtask/Cargo.toml", ("deny",)),
+    ("xtask/verus/Cargo.toml", ("deny",)),
 )
 
 #: Checks inside a job that run when their own inputs change (and on every
@@ -313,16 +314,15 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
     "website": ("docs/*", "crates/*/Cargo.toml"),
-    # `cargo xtask verify` (the `verify` job): the pin, the command (its
-    # module, the library and binary that declare it, xtask's manifest) and
-    # the script that installs Verus. A change to a verified crate, or to a
-    # workspace crate below it, runs it too (`plan_for_paths`, VERIFIED).
+    # `cargo xtask verify` (the `verify` job): the pin, the command (the
+    # package xtask-verus, #2716), the proof budgets it holds each crate to
+    # (#2718) and the script that installs Verus. A change to a verified
+    # crate, or to a workspace crate below it, runs it too (`plan_for_paths`,
+    # VERIFIED). xtask's own `verify` subcommand only calls xtask-verus.
     "verify": (
         "xtask/verus.toml",
-        "xtask/src/verify.rs",
-        "xtask/src/lib.rs",
-        "xtask/src/main.rs",
-        "xtask/Cargo.toml",
+        "xtask/verus/*",
+        "tests/bench/verus.toml",
         "scripts/verus-install.sh",
     ),
 }

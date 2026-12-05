@@ -1070,7 +1070,7 @@ impl App {
     pub fn hover(&self, finding: &Finding) -> Option<String> {
         let catalogue = self.catalogue.as_ref()?;
         let path = finding.path.as_deref()?;
-        let text = std::fs::read(path)
+        let text = opentide_workspace::read_bounded(path)
             .ok()
             .and_then(|bytes| crate::queries::decode(&bytes).ok())?;
         catalogue
@@ -1749,7 +1749,7 @@ fn draw_palette(frame: &mut Frame<'_>, palette: &Palette) {
 /// reads them.
 fn query_languages(path: Option<&Path>) -> BTreeMap<String, String> {
     let Some(text) = path
-        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|path| opentide_workspace::read_bounded(path).ok())
         .and_then(|bytes| crate::queries::decode(&bytes).ok())
     else {
         return BTreeMap::new();

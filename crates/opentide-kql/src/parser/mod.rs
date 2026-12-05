@@ -13,9 +13,9 @@ mod tabular;
 #[cfg(test)]
 mod tests;
 
-use crate::lexer::lex_kql_indexing;
+use crate::lexer::input;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, TokenSet, build};
+use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
 
 /// The deepest nesting of expressions and sub-pipelines the parser takes
 /// (tree-sitter took 35 on a 1 MB stack). Past it: one error and the rest
@@ -44,7 +44,7 @@ pub(crate) fn parse(source: &str) -> Parse {
     PARSES.with(|n| n.set(n.get() + 1));
     let mut index_at = Vec::new();
     for _ in 0..4 {
-        let input = Input::new(source, lex_kql_indexing(source, &index_at), GRAMMAR);
+        let input = input(source, &index_at, GRAMMAR);
         let mut p = P::new(Parser::new(&input));
         statement::source_file(&mut p);
         let found = std::mem::take(&mut p.1.index_at);
@@ -58,7 +58,7 @@ pub(crate) fn parse(source: &str) -> Parse {
         index_at.sort_unstable();
         index_at.dedup();
     }
-    let input = Input::new(source, lex_kql_indexing(source, &index_at), GRAMMAR);
+    let input = input(source, &index_at, GRAMMAR);
     let mut p = P::new(Parser::new(&input));
     statement::source_file(&mut p);
     build(&input, p.0.finish())

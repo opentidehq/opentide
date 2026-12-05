@@ -39,6 +39,7 @@ members = [
     "crates/opentide",
     "bindings/python",
     "bindings/node",
+    "xtask/verus",
     "xtask",
 ]
 

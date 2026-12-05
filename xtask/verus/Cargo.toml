@@ -1,0 +1,22 @@
+[package]
+name = "xtask-verus"
+# `cargo xtask verify`'s driver (#2716), apart from xtask so that CI's proof
+# job builds five small dependencies, not the workspace, before Verus runs.
+# Never published, so it keeps no version of the engine's.
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The Verus proof driver: cargo xtask verify, and CI's proof job (cargo run -p xtask-verus)"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

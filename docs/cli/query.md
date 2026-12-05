@@ -151,7 +151,7 @@ A failed tenant has `status: "failed"`, `error` and, when the platform gave one,
 |------|------|
 | `0` | Every tenant answered, rows or none |
 | `1` | A tenant refused the query or could not be reached; the others' rows are still printed |
-| `2` | The call could not run: no query or two, an unknown rule, tenant or language, a bad window, no tenant configured |
+| `2` | The call could not run: no query or two, an unknown rule, tenant or language, a bad window, no tenant configured, a query file or stdin of 4 GiB or more (`4294967295` bytes: the text is too large) |
 
 ## Safety
 
