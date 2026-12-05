@@ -1333,21 +1333,19 @@ fn after_number_operator(source: &str, out: &[Lexeme]) -> bool {
 mod tests {
     use super::*;
 
-    /// Reading a quoted string adds the bytes it read to the work count
-    /// (`quoted_bytes_scanned`), on top of what was read before: the count is
-    /// the sum, whatever the thread had counted already.
+    /// Reading a quoted string adds the bytes it read to the work count (`READS`), on top of
+    /// what was read before: the count of a text with a string is the count of the text
+    /// without it and the string's bytes, whatever the thread had counted already.
     #[test]
     fn quoted_strings_add_to_the_bytes_scanned() {
-        let start = quoted_bytes_scanned();
-        let _ = driven("a = \"bc\"");
-        let first = quoted_bytes_scanned();
-        assert_eq!(first - start, 3, "one double-quoted string");
-        let _ = driven("a = 'bc'");
-        assert_eq!(
-            quoted_bytes_scanned() - first,
-            3,
-            "one single-quoted string"
-        );
+        let reading = |source: &str| {
+            let before = READS.get();
+            let _ = driven(source);
+            READS.get() - before
+        };
+        let plain = reading("a = ");
+        assert_eq!(reading("a = \"bc\"") - plain, 3, "one double-quoted string");
+        assert_eq!(reading("a = 'bc'") - plain, 3, "one single-quoted string");
     }
 
     /// The lexemes logos and the driver give, before the post-pass.
