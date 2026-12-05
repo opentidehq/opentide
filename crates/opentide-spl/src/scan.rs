@@ -486,13 +486,6 @@ pub(crate) fn end_of_brackets(source: &str, start: usize, end: usize) -> usize {
     end
 }
 
-pub(crate) fn skip_ws(bytes: &[u8], mut i: usize, end: usize) -> usize {
-    while i < end && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    i
-}
-
 /// The stage that reads the index: the first stage when the pipeline does
 /// not start with `|` (Splunk runs it as `search`), or a leading
 /// `| search ...`. A leading `| tstats`, `| inputlookup` and the like read no
