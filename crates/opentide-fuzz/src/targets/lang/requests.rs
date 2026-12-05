@@ -212,7 +212,7 @@ fn yara(text: &str) {
 }
 
 /// `edits` applied to `text`, the ones that are out of place left out: the
-/// oracle that is handed the result names the first edit that is.
+/// check that is handed the result names the first edit that is.
 fn applied(text: &str, edits: &[(ByteSpan, &str)]) -> String {
     let mut out = String::new();
     let mut at = 0usize;

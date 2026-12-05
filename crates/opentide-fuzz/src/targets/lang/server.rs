@@ -366,7 +366,7 @@ fn held_to_spans(text: &str, set: &[(Range, String)], what: &str) {
     let mut at = 0usize;
     for (span, with) in &spans {
         if span.start < at {
-            // Edits that overlap: the oracle names them.
+            // Edits that overlap: `edits_in_spans` names them.
             break;
         }
         after.push_str(text.get(at..span.start).unwrap_or_default());
