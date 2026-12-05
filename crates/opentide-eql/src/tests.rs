@@ -853,3 +853,96 @@ mod walk_tests {
         }
     }
 }
+
+/// Sources made to make a scan read what it read before, once for each opener, read at most
+/// the proved bound (`scans::lex_reads_linear`: `(WORK_K + WORK_F) * len + WORK_D`, 21 bytes
+/// for each byte and 4096) and lex in time linear in their length (a rescan for each of
+/// 200 000 openers would not finish). The count is the scans' own (`scans::READS`), so a
+/// disabled memo or a wrong offset fails here, not on a clock. The lexemes tile the source.
+#[test]
+fn hostile_openers_lex_in_linear_time() {
+    let n = 200_000;
+    let sources = [
+        "?\"".repeat(n),
+        "?'x".repeat(n),
+        format!("?\"{}", "\\\"".repeat(n)),
+        "`".repeat(n),
+        format!("{}x", "``".repeat(n)),
+        "[1 ".repeat(n),
+        "[ ".repeat(n),
+        "/* ".repeat(n),
+        "/*/".repeat(n),
+        "/* /* ".repeat(n),
+        "\"\"\"".repeat(n),
+        "'\\".repeat(n),
+        "1e+".repeat(n),
+        ".5e".repeat(n),
+    ];
+    for source in sources {
+        crate::lexer::scans::READS.with(|reads| reads.set(0));
+        let lexemes = crate::lexer::lex(&source);
+        let reads = crate::lexer::scans::READS.with(std::cell::Cell::get);
+        let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
+        assert_eq!(end, source.len(), "{:?}", source.get(..12));
+        assert!(
+            reads <= 21 * source.len() + 4096,
+            "{:?}: {reads} reads, {} bytes",
+            source.get(..12),
+            source.len()
+        );
+    }
+}
+
+/// The proved scans lex as the scans before them did (`lexer_as_before`): every source of up
+/// to five characters of an alphabet that holds each scan's openers, closers and escapes, and a
+/// pseudo-random set of longer ones.
+#[test]
+fn the_proved_scans_are_the_ones_before_them() {
+    let alphabet: Vec<char> = "\"'?`[]/*\\1e.+ \nx\r-0é".chars().collect();
+    let same = |source: &str| {
+        let now = crate::lexer::lex(source);
+        let before = crate::lexer_as_before::lex(source);
+        let spans = |lexemes: &[opentide_parse::Lexeme]| -> Vec<_> {
+            lexemes.iter().map(|l| (l.kind, l.range)).collect()
+        };
+        assert_eq!(spans(&now), spans(&before), "{source:?}");
+    };
+    let mut source = String::new();
+    let mut counters = vec![0_usize; 0];
+    for len in 0..=5_usize {
+        counters.clear();
+        counters.resize(len, 0);
+        loop {
+            source.clear();
+            source.extend(counters.iter().map(|&i| alphabet[i]));
+            same(&source);
+            let mut at = 0;
+            while at < len {
+                counters[at] += 1;
+                if counters[at] < alphabet.len() {
+                    break;
+                }
+                counters[at] = 0;
+                at += 1;
+            }
+            if at == len {
+                break;
+            }
+        }
+    }
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for _ in 0..200_000 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let len = usize::try_from(state >> 59).unwrap_or(0) + 6;
+        source.clear();
+        let mut bits = state;
+        for _ in 0..len {
+            bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let index = usize::try_from((bits >> 33) % alphabet.len() as u64).unwrap_or(0);
+            source.push(alphabet[index]);
+        }
+        same(&source);
+    }
+}

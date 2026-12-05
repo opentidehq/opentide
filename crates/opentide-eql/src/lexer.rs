@@ -15,7 +15,8 @@ use logos::{Lexer, Logos};
 use opentide_parse::Lexeme;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    CommentReading, comment_end, comment_run, comment_step, lemma_ascii_char, push_reading,
+    CommentReading, Work, comment_end, comment_run, comment_step, lemma_ascii_char, paid,
+    push_reading,
 };
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -23,8 +24,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
-/// The simulation of a nested comment may do this many steps for each byte of the source.
-const FUEL_PER_BYTE: usize = 6;
+pub(crate) mod scans;
+pub(crate) use scans::comment_fuel;
 
 verus! {
 
@@ -43,18 +44,53 @@ struct Memo {
     triple: Triple,
     /// What the scans of `'` strings remember.
     single: Skip,
+    /// The end of the last token cut (ghost: the work bound's proof, [`scans`]).
+    last: Ghost<int>,
+    /// The bytes the scans of `scans` read, besides those of the strings' memos.
+    reads: Ghost<int>,
+    /// Where the `?"` scans have read to: no `"` from the last token's end up to it.
+    qd: Ghost<int>,
+    /// Where the `?'` scans have read to: no `'` from the last token's end up to it.
+    qs: Ghost<int>,
+    /// No backtick at or after `tail`: a name's scan that found no close read the rest of the
+    /// source once, and need not again.
+    tail: Option<usize>,
+    /// Where the `[` index scans have read to: no `[` from the last token's end up to it.
+    bracket: Ghost<int>,
+    /// The fuel the simulation of nested comments has spent, of `fuel`'s start.
+    spent: Ghost<int>,
 }
 
 impl Memo {
     /// A memo that says nothing.
-    fn new() -> (r: Self) {
-        Memo {
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] scans::memo_wf(r, b),
+    {
+        let (double, triple, single) = (Skip::new(), Triple::new(), Skip::new());
+        let r = Memo {
             no_block_end: false,
             fuel: None,
-            double: Skip::new(),
-            triple: Triple::new(),
-            single: Skip::new(),
+            double,
+            triple,
+            single,
+            last: Ghost(0),
+            reads: Ghost(0),
+            qd: Ghost(0),
+            qs: Ghost(0),
+            tail: None,
+            bracket: Ghost(0),
+            spent: Ghost(0),
+        };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] scans::memo_wf(r, b) by {
+                assert(memo_ok(double, b, 0x22u8));
+                assert(memo_ok(single, b, 0x27u8));
+                assert(triple_ok(triple, b, 0));
+                assert(scans::fuel_spec(b.len() as int) >= 0);
+            }
         }
+        r
     }
 }
 
@@ -158,23 +194,6 @@ impl Token {
 
 // ---- Characters ----------------------------------------------------------------------------
 
-/// The whitespace of the grammar: `\t` to `\r`, and the space.
-fn is_space(b: u8) -> bool {
-    matches!(b, b'\t'..=b'\r' | b' ')
-}
-
-fn skip(bytes: &[u8], mut i: usize, keep: impl Fn(u8) -> bool) -> usize {
-    while bytes.get(i).is_some_and(|&b| keep(b)) {
-        i += 1;
-    }
-    i
-}
-
-/// The offset of the next `\r` or `\n` at or after `i`, or the length of `bytes`.
-fn line_end(bytes: &[u8], i: usize) -> usize {
-    skip(bytes, i, |b| b != b'\r' && b != b'\n')
-}
-
 /// Extends the token to `end` (an absolute offset into the lexer's source).
 fn extend(lex: &mut Lexer<'_, Token>, end: usize) {
     let have = lex.span().end;
@@ -182,49 +201,37 @@ fn extend(lex: &mut Lexer<'_, Token>, end: usize) {
 }
 
 // ---- Numbers -------------------------------------------------------------------------------
-
-/// The end of the exponent `[eE][+-]?[0-9]+` at `i`, or `i` when there is none.
-fn exponent(bytes: &[u8], i: usize) -> usize {
-    if !matches!(bytes.get(i), Some(b'e' | b'E')) {
-        return i;
-    }
-    let sign = i + 1 + usize::from(matches!(bytes.get(i + 1), Some(b'+' | b'-')));
-    let end = skip(bytes, sign, |b| b.is_ascii_digit());
-    if end > sign { end } else { i }
-}
+// The scans of numbers, `?` strings, names, indexes and comments are the kernels of `scans`,
+// proved to read within `scans::WORK_K` bytes for each byte of their token, and what their
+// memos' fronts moved (#2711). logos's callbacks below are the edge: they hand a kernel the
+// source, the token's offset and the lexer's `extras`, and extend the token by what it returns.
 
 /// `[0-9]+`, `[0-9]+\.[0-9]*(exp)?` and `[0-9]+exp`: a digit starts it.
 fn number(lex: &mut Lexer<'_, Token>) -> K {
-    let bytes = lex.source().as_bytes();
-    let mut end = skip(bytes, lex.span().end, |b| b.is_ascii_digit());
-    if bytes.get(end) == Some(&b'.') {
-        end = exponent(bytes, skip(bytes, end + 1, |b| b.is_ascii_digit()));
-    } else {
-        end = exponent(bytes, end);
-    }
+    let start = lex.span().start;
+    let end = scans::number_end(lex.source(), start, &mut lex.extras);
     extend(lex, end);
     K::NUMBER_TOKEN
 }
 
 /// `.` is a delimiter, and `\.[0-9]+(exp)?` a number.
 fn dot(lex: &mut Lexer<'_, Token>) -> K {
-    let bytes = lex.source().as_bytes();
-    let digits = skip(bytes, lex.span().end, |b| b.is_ascii_digit());
-    if digits == lex.span().end {
+    let start = lex.span().start;
+    let end = scans::dot_end(lex.source(), start, &mut lex.extras);
+    if end == start + 1 {
         return K::DOT;
     }
-    extend(lex, exponent(bytes, digits));
+    extend(lex, end);
     K::NUMBER_TOKEN
 }
 
 // ---- Strings and names ---------------------------------------------------------------------
 
 /// `"""` to the first `"""` on the line, and up to two more `"`; else `"` ... `"`. The scan is
-/// [`double_end`], proved (#2639); this is logos's side of it.
+/// [`scans::double_scan`], over [`double_end`], proved (#2639); this is logos's side of it.
 fn double_quote(lex: &mut Lexer<'_, Token>) -> K {
     let (source, start) = (lex.source(), lex.span().start);
-    let memo = &mut lex.extras;
-    match double_end(source, start, &mut memo.double, &mut memo.triple) {
+    match scans::double_scan(source, start, &mut lex.extras) {
         Some(end) => {
             extend(lex, end);
             K::STRING_TOKEN
@@ -233,10 +240,10 @@ fn double_quote(lex: &mut Lexer<'_, Token>) -> K {
     }
 }
 
-/// `'` ... `'`. The scan is [`quote_end`], proved (#2639).
+/// `'` ... `'`. The scan is [`scans::single_scan`], over [`quote_end`], proved (#2639).
 fn single_quote(lex: &mut Lexer<'_, Token>) -> K {
     let start = lex.span().start;
-    match quote_end(lex.source(), start, b'\'', &mut lex.extras.single) {
+    match scans::single_scan(lex.source(), start, &mut lex.extras) {
         Some(end) => {
             extend(lex, end);
             K::STRING_TOKEN
@@ -840,6 +847,7 @@ impl Skip {
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>, q: u8| #[trigger] memo_ok(r, b, q),
+            r.last@ == 0,
     {
         let r = Skip { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), last: Ghost(0) };
         proof {
@@ -849,6 +857,16 @@ impl Skip {
         }
         r
     }
+}
+
+/// The work of one memo of the string scans: the bytes its scans read and where they got to.
+spec fn skip_work(m: Skip) -> Work {
+    Work { reads: m.reads@, front: m.front@ }
+}
+
+/// The work of the `"` scans' memos together: the `"` memo and the `"""` memo.
+spec fn pair_work(m: Skip, t: Triple) -> Work {
+    Work { reads: m.reads@ + t.reads@, front: m.front@ + t.front@ }
 }
 
 /// A scan not skipped starts past what the last scan read: either that was no
@@ -949,6 +967,16 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
             quote,
             start as int,
         ),
+        paid(
+            0,
+            skip_work(*old(memo)),
+            skip_work(*final(memo)),
+            start as int,
+            match r {
+                Some(e) => e as int,
+                None => start as int + 1,
+            },
+        ),
 {
     let b = s.as_bytes();
     let len = b.len();
@@ -974,6 +1002,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
                 assert(b@[end - 1] == quote);
                 lemma_ascii_char(b@, end as int - 1);
             }
+            scans::count_reads(end - start);
             memo.reads = Ghost(memo.reads@ + (end - start) as int);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
@@ -988,6 +1017,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
             } else {
                 b@.len() as int
             };
+            scans::count_reads((if failed < len { failed + 1 } else { len }) - start);
             memo.reads = Ghost(memo.reads@ + (read - start));
             memo.front = Ghost(read);
             memo.last = Ghost(start as int + 1);
@@ -1030,6 +1060,20 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
         } else {
             quote_read(*old(memo), s.spec_bytes(), 0x22u8, start as int)
         },
+        final(memo).last@ == match r {
+            Some(e) => e as int,
+            None => start as int + 1,
+        },
+        paid(
+            0,
+            pair_work(*old(memo), *old(triple)),
+            pair_work(*final(memo), *final(triple)),
+            start as int,
+            match r {
+                Some(e) => e as int,
+                None => start as int + 1,
+            },
+        ),
 {
     let b = s.as_bytes();
     let len = b.len();
@@ -1053,6 +1097,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         end as int
                     };
+                    scans::count_reads((if end < len && b[end] != b'"' { end + 1 } else { end }) - start);
                     triple.reads = Ghost(triple.reads@ + (stop - start));
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(end as int);
@@ -1080,6 +1125,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         line as int
                     };
+                    scans::count_reads((if line < len { line + 1 } else { line }) - start);
                     triple.reads = Ghost(triple.reads@ + (stop - start));
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(line as int);
@@ -1106,28 +1152,10 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
 
 /// `?"` and `?'` open a raw string (a backslash is a character, `\"` too); a lone `?` is the
 /// optional-field marker. The string ends at the first quote not after a backslash, else at
-/// the last quote of the line (a `\"` may close it too).
+/// the last quote of the line (a `\"` may close it too). The scan is [`scans::question_end`].
 fn question(lex: &mut Lexer<'_, Token>) -> K {
     let start = lex.span().start;
-    let bytes = lex.source().as_bytes();
-    let Some(&quote @ (b'"' | b'\'')) = bytes.get(start + 1) else {
-        return K::QUESTION;
-    };
-    let mut last = None;
-    let mut i = start + 2;
-    while let Some(&b) = bytes.get(i) {
-        if b == b'\r' || b == b'\n' {
-            break;
-        }
-        if b == quote {
-            last = Some(i + 1);
-            if bytes[i - 1] != b'\\' {
-                break;
-            }
-        }
-        i += 1;
-    }
-    match last {
+    match scans::question_end(lex.source(), start, &mut lex.extras) {
         Some(end) => {
             extend(lex, end);
             K::STRING_TOKEN
@@ -1138,27 +1166,10 @@ fn question(lex: &mut Lexer<'_, Token>) -> K {
 
 /// A name in backticks: a doubled backtick is one inside. Of a run of backticks, an odd run
 /// ends the name at its end, and an even one is all content, unless nothing closes later, when
-/// the name ends one backtick before the run's end.
+/// the name ends one backtick before the run's end. The scan is [`scans::quoted_name_end`].
 fn quoted_name(lex: &mut Lexer<'_, Token>) -> K {
-    let bytes = lex.source().as_bytes();
-    let mut i = lex.span().end;
-    let mut fallback = None;
-    loop {
-        match bytes.get(i) {
-            None => break,
-            Some(b'`') => {
-                let end = skip(bytes, i, |b| b == b'`');
-                if (end - i) % 2 == 1 {
-                    extend(lex, end);
-                    return K::QUOTED_IDENT_TOKEN;
-                }
-                fallback = Some(end - 1);
-                i = end;
-            }
-            Some(_) => i += 1,
-        }
-    }
-    match fallback {
+    let start = lex.span().start;
+    match scans::quoted_name_end(lex.source(), start, &mut lex.extras) {
         Some(end) => {
             extend(lex, end);
             K::QUOTED_IDENT_TOKEN
@@ -1169,65 +1180,37 @@ fn quoted_name(lex: &mut Lexer<'_, Token>) -> K {
 
 // ---- Indexes and comments ------------------------------------------------------------------
 
-/// `[` (`\s*[0-9]+`)+ `\s*]` is an index token; else the bracket opens an event.
+/// `[` (`\s*[0-9]+`)+ `\s*]` is an index token; else the bracket opens an event. The scan is
+/// [`scans::bracket_end`].
 fn bracket(lex: &mut Lexer<'_, Token>) -> K {
-    let bytes = lex.source().as_bytes();
-    let mut i = lex.span().end;
-    let mut numbers = 0;
-    loop {
-        i = skip(bytes, i, is_space);
-        let end = skip(bytes, i, |b| b.is_ascii_digit());
-        if end == i {
-            break;
+    let start = lex.span().start;
+    match scans::bracket_end(lex.source(), start, &mut lex.extras) {
+        Some(end) => {
+            extend(lex, end);
+            K::INDEX_TOKEN
         }
-        numbers += 1;
-        i = end;
+        None => K::L_BRACK,
     }
-    if numbers > 0 && bytes.get(i) == Some(&b']') {
-        extend(lex, i + 1);
-        return K::INDEX_TOKEN;
-    }
-    K::L_BRACK
 }
 
-/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division.
+/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division. Without
+/// an inner `/*` the first `*/` ends a block comment. Otherwise where Elasticsearch ends it;
+/// where it reads no comment at all, the first `*/` (the grammar's reading, which the
+/// analysis reports). The scan is [`scans::slash_end`].
 fn slash(lex: &mut Lexer<'_, Token>) -> K {
     let start = lex.span().start;
-    let bytes = lex.source().as_bytes();
-    match bytes.get(start + 1) {
-        Some(b'/') => {
-            extend(lex, line_end(bytes, start));
+    let (end, kind) = scans::slash_end(lex.source(), start, &mut lex.extras);
+    match kind {
+        scans::SLASH_LINE => {
+            extend(lex, end);
             K::LINE_COMMENT
         }
-        Some(b'*') if !lex.extras.no_block_end => {
-            let Some(first) = find_block_end(bytes, start + 2) else {
-                lex.extras.no_block_end = true;
-                return K::SLASH;
-            };
-            // Without an inner `/*` the first `*/` ends it. Otherwise where Elasticsearch ends
-            // it; where it reads no comment at all, the first `*/` (the grammar's reading,
-            // which the analysis reports).
-            let end = if find_open(&bytes[start + 2..first - 1]) {
-                let fuel = lex.extras.fuel.get_or_insert(comment_fuel(bytes.len()));
-                es_comment_end(bytes, start, fuel).0.unwrap_or(first)
-            } else {
-                first
-            };
+        scans::SLASH_BLOCK => {
             extend(lex, end);
             K::BLOCK_COMMENT
         }
         _ => K::SLASH,
     }
-}
-
-/// The fuel [`es_comment_end`] has for a whole source of `len` bytes.
-pub(crate) fn comment_fuel(len: usize) -> usize {
-    FUEL_PER_BYTE.saturating_mul(len).saturating_add(4_096)
-}
-
-/// Whether `bytes` has a `/*`.
-fn find_open(bytes: &[u8]) -> bool {
-    bytes.windows(2).any(|w| w == b"/*")
 }
 
 verus! {
@@ -1237,13 +1220,21 @@ pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
     0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
 }
 
-/// The end of the first `*/` at or after `from`.
-fn find_block_end(bytes: &[u8], from: usize) -> (r: Option<usize>)
+/// The end of the first `*/` at or after `from`, counting the bytes read in `rd`: up to the
+/// end of the `*/`, or up to the end of the source when there is none.
+fn find_block_end(bytes: &[u8], from: usize, rd: &mut Ghost<int>) -> (r: Option<usize>)
+    requires
+        from <= bytes@.len(),
     ensures
         match r {
             Some(e) => from + 2 <= e <= bytes@.len() && closes_at(bytes@, e - 2) && forall|j: int|
                 from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
             None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+        old(rd)@ <= final(rd)@,
+        match r {
+            Some(e) => final(rd)@ <= old(rd)@ + (e - from),
+            None => final(rd)@ <= old(rd)@ + (bytes@.len() - from),
         },
 {
     let len = bytes.len();
@@ -1252,14 +1243,19 @@ fn find_block_end(bytes: &[u8], from: usize) -> (r: Option<usize>)
         invariant
             len == bytes@.len(),
             from <= i,
+            rd@ == old(rd)@,
             forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
         decreases bytes@.len() - i,
     {
         if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            scans::count_reads(i + 2 - from);
+            *rd = Ghost(rd@ + (i + 2 - from));
             return Some(i + 2);
         }
         i += 1;
     }
+    scans::count_reads(len - from);
+    *rd = Ghost(rd@ + (len - from));
     None
 }
 
@@ -1308,7 +1304,33 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
         *final(fuel) <= *old(fuel),
 {
     let mut steps: Ghost<nat> = Ghost(0);
-    comment_scan(bytes, start, fuel, &mut steps)
+    let mut rd: Ghost<int> = Ghost(0);
+    comment_scan(bytes, start, fuel, &mut steps, &mut rd)
+}
+
+/// What [`fallback_end`] reads: up to the end of the `*/` it finds, or the end of the source.
+spec fn fb_bound(n: int, start: int, found: Option<usize>) -> int {
+    match found {
+        Some(e) => e - (start + 2),
+        None => n - (start + 2),
+    }
+}
+
+/// The grammar's reading of a comment: the first `*/`, which is not Elasticsearch's end, so
+/// the second value is `false`. The bytes read are counted in `rd`.
+fn fallback_end(bytes: &[u8], start: usize, rd: &mut Ghost<int>) -> (r: (Option<usize>, bool))
+    requires
+        start + 2 <= bytes@.len(),
+    ensures
+        r.1 == false,
+        match r.0 {
+            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
+            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
+        },
+        old(rd)@ <= final(rd)@ <= old(rd)@ + fb_bound(bytes@.len() as int, start as int, r.0),
+{
+    let _len = bytes.len();
+    (find_block_end(bytes, start + 2, rd), false)
 }
 
 /// [`es_comment_end`] with its work counted in `steps`: one per state stepped over one
@@ -1321,10 +1343,13 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (r: (Opti
     clippy::vec_init_then_push,
     reason = "the loop invariants are the proof (#2667); Verus reads `vec![x]` only as clones of `x`"
 )]
-fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<nat>) -> (r: (
-    Option<usize>,
-    bool,
-))
+fn comment_scan(
+    bytes: &[u8],
+    start: usize,
+    fuel: &mut usize,
+    steps: &mut Ghost<nat>,
+    rd: &mut Ghost<int>,
+) -> (r: (Option<usize>, bool))
     requires
         start + 2 <= bytes@.len(),
     ensures
@@ -1334,9 +1359,19 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
         },
         r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
         final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
+        *final(fuel) <= *old(fuel),
+        // The bytes read (`rd`): a character for each fuel spent, one more, and where the
+        // simulation was given up, the search for the first `*/`.
+        old(rd)@ <= final(rd)@,
+        final(rd)@ <= old(rd)@ + (*old(fuel) - *final(fuel)) + 1 + (if r.1 {
+            0int
+        } else {
+            fb_bound(bytes@.len() as int, start as int, r.0)
+        }),
 {
     // The fuel spent: one unit per state per character.
     let ghost mut spent: nat = 0;
+    let ghost rd0 = rd@;
     let mut states: Vec<(u32, u8)> = Vec::new();
     states.push((1, NORMAL));
     let mut best: Option<usize> = None;
@@ -1352,6 +1387,9 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
             start + 2 <= pos <= bytes@.len(),
             states@.len() <= MAX_STATES,
             spent + *fuel == *old(fuel),
+            rd0 == old(rd)@,
+            rd@ == rd0 + (pos - (start + 2)),
+            pos - (start + 2) <= spent,
             steps@ <= old(steps)@ + spent,
             states_hold(states@, bytes@, start, pos),
             best_holds(best, states@, bytes@, start, pos),
@@ -1364,12 +1402,17 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
         decreases bytes@.len() - pos,
     {
         let c = bytes[pos];
+        scans::count_reads(1);
+        *rd = Ghost(rd@ + 1);
         let Some(left) = fuel.checked_sub(states.len()) else {
             proof {
                 spent = (spent + *fuel) as nat;
             }
             *fuel = 0;
-            return (find_block_end(bytes, start + 2), false);
+            proof {
+                assert(rd0 <= rd@);
+            }
+            return fallback_end(bytes, start, rd);
         };
         proof {
             spent = spent + states@.len();
@@ -1388,6 +1431,9 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                 0 <= k <= states@.len(),
                 states@.len() <= MAX_STATES,
                 spent + *fuel == *old(fuel),
+                rd0 == old(rd)@,
+                rd@ == rd0 + (pos - (start + 2)) + 1,
+                pos - (start + 2) <= spent,
                 base + states@.len() <= old(steps)@ + spent,
                 // One step per state stepped over this character.
                 steps@ <= base + k + if closed {
@@ -1472,7 +1518,10 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                 if phase == SLASH && c == b'*' {
                     if depth == u32::MAX {
                         // Deeper than a path can count: the grammar's reading.
-                        return (find_block_end(bytes, start + 2), false);
+                        proof {
+                assert(rd0 <= rd@);
+            }
+            return fallback_end(bytes, start, rd);
                     }
                     push((depth + 1, NORMAL), &mut next);
                     proof {
@@ -1491,7 +1540,10 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
         }
         if next.len() > MAX_STATES {
             // Pathological input: the grammar's reading.
-            return (find_block_end(bytes, start + 2), false);
+            proof {
+                assert(rd0 <= rd@);
+            }
+            return fallback_end(bytes, start, rd);
         }
         proof {
             if !closed && before is None {

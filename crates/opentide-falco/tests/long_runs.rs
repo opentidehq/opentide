@@ -7,10 +7,7 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_falco::{
-    Context, analyze_with, highlight_captures, hover, hover_target, quoted_bytes_scanned,
-    tree_fields,
-};
+use opentide_falco::{Context, analyze_with, highlight_captures, hover, hover_target, tree_fields};
 
 /// Runs `f` on a thread with a 1 MB stack, as the browser module has.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
@@ -53,35 +50,45 @@ fn one_huge_token_of_every_kind() {
 
 /// Found by review (#2366), #2377: each quote of an unterminated string of
 /// escaped quotes scanned to the end of the text for a closing one, so the
-/// analysis of 1 MB took over a minute. The lexer's work is counted, not
-/// timed: a text of `n` bytes may be read about once, whatever its quotes.
+/// analysis of 1 MB took over a minute. The lexer's reads are now proved
+/// linear (`lexer::lex_reads_total`, #2711); this holds the shapes that would
+/// rescan, at a size where a scan per opener to the end of the text could not
+/// finish: a million openers, each of which used to read to the end.
+/// The same inputs are counted in the crate (`lexer::tests::a_million_*`:
+/// at most 2 bytes read per byte for the quotes, 2.25 for the words); this
+/// runs them through the whole analysis, on the browser module's stack.
 #[test]
-fn an_unterminated_string_of_escaped_quotes_is_read_once() {
-    let ctx = Context::default();
-    for quote in ["\"", "'"] {
-        for source in [
-            format!("a.b = {quote}{}", format!("\\{quote}").repeat(16_000)),
-            // The other delimiter's strings still close, past the failed scan.
-            format!(
-                "a.b = {quote}{} and c.d = 'x' and e.f = \"y\"",
-                format!("\\{quote}").repeat(16_000)
-            ),
-        ] {
-            let before = quoted_bytes_scanned();
-            let found = analyze_with(&source, &ctx);
-            let scanned = quoted_bytes_scanned() - before;
-            assert!(
-                !found.diagnostics.is_empty(),
-                "an unterminated string is an error"
-            );
-            assert!(
-                scanned <= 2 * source.len(),
-                "{} bytes read for {} bytes of text: a quote scanned to the end",
-                scanned,
-                source.len()
-            );
+fn unterminated_openers_are_read_once() {
+    on_small_stack(|| {
+        for quote in ["\"", "'"] {
+            for source in [
+                format!("a.b = {quote}{}", format!("\\{quote}").repeat(MILLION / 2)),
+                // The other delimiter's strings still close, past the failed scan.
+                format!(
+                    "a.b = {quote}{} and c.d = 'x' and e.f = \"y\"",
+                    format!("\\{quote}").repeat(MILLION / 2)
+                ),
+                // Every quote an error, each a scan the memo covers.
+                quote.repeat(MILLION),
+            ] {
+                assert!(!highlight_captures(&source).is_empty());
+            }
         }
-    }
+        // A word's parts, a transformer's `(` and the post-pass's cuts, many
+        // times over: each reads its own bytes only.
+        for source in [
+            "a.".repeat(MILLION / 2),
+            "a.b".repeat(MILLION / 3),
+            "len(".repeat(MILLION / 4),
+            format!("a.b {}", "inv ".repeat(MILLION / 4)),
+            format!("a.b {}", "existsin.x ".repeat(MILLION / 11)),
+            format!("a.b {}", "intolower( ".repeat(MILLION / 11)),
+            format!("{{{}", "val(".repeat(MILLION / 4)),
+            "< val(".repeat(MILLION / 6),
+        ] {
+            assert!(!highlight_captures(&source).is_empty());
+        }
+    });
 }
 
 /// The same shape at 1 MB, on the browser module's stack: the analysis ends.
