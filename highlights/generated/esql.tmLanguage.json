@@ -1,6 +1,6 @@
 {
   "name": "opentide esql",
-  "opentideHighlightSpec": "0.3.3",
+  "opentideHighlightSpec": "0.3.4",
   "patterns": [
     {
       "comment": "capture:comment",

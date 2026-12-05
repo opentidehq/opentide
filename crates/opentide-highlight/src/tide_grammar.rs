@@ -1,19 +1,43 @@
 //! The Tide YAML grammar's scopes, generated from the language server's
 //! semantic-token mapping (`lsp_token_type_index`), so that a rule does not
-//! change colour when the server's tokens arrive.
+//! change colour when the server's tokens arrive, in every theme.
 //!
 //! A theme colours a semantic token by the TextMate scopes its *type* maps to
-//! (`semanticTokenScopes`; the standard defaults, and the editor's own for
-//! `opentide-yaml`). The grammar's last scope for a construct must be one
-//! of those scopes or below one, whatever the theme, so every scope here is
-//! built as `<scope of the token type of the construct's capture>.<suffix>`:
+//! (`semanticTokenScopes`: the standard defaults, which the `opentide-yaml`
+//! language contribution of the VS Code extension refines). The grammar's
+//! **last (innermost) scope** for a construct must be the first scope the
+//! contribution lists for the construct's token type, or below one of them,
+//! whatever the theme. A scope below a type's *default* scope
+//! (`variable.other.property.tide` under `variable.other.property`) is not
+//! enough: GitHub, Dracula, Monokai and Catppuccin leave `variable.other`
+//! plain, and Light+ colours `string` and a YAML value differently. So the
+//! three types a YAML file's own grammar colours distinctly take the scopes a
+//! YAML file has, which every theme colours:
+//!
+//! - a key (`property`) is [`KEY_SCOPE`], `entity.name.tag.yaml.tide`;
+//! - a plain value (`string`) is [`VALUE_SCOPE`], `string.unquoted.plain.out.yaml.tide`,
+//!   a quoted value adds it to its quote scope ([`quoted_value_scope`]: the
+//!   server's `string` is the text between the quotes, the quotes take its
+//!   colour too), and the text of a block scalar is [`BLOCK_TEXT_SCOPE`];
+//! - an enumeration member (`enumMember`) keeps `variable.other.enummember.tide`
+//!   and adds [`ENUM_VALUE_SCOPE`], `support.constant.enum.tide`, innermost
+//!   ([`ENUM_MEMBER_SCOPE`], two scopes): a theme with a rule for neither
+//!   keeps the enummember colour.
+//!
+//! The extension's contribution lists exactly these first for `property`,
+//! `string` and `enumMember` (copied to
+//! `highlights/test/fixtures/semantic-token-scopes.json`, which
+//! `tests/tide_scopes.rs` and `highlights/test/tide_alignment.test.mjs` hold
+//! the grammar to). Every other construct is built as
+//! `<default scope of the token type of the construct's capture>.<suffix>`:
 //! [`construct_scope`]. The key colon and the list dash get no semantic token
-//! (the server sends none, `lsp_capture_has_semantic_token`), so their
-//! scopes are YAML punctuation: [`KEY_VALUE_SCOPE`] and [`LIST_DASH_SCOPE`].
+//! (the server sends none, `lsp_capture_has_semantic_token`), so their scopes
+//! are YAML punctuation: [`KEY_VALUE_SCOPE`] and [`LIST_DASH_SCOPE`].
 //!
 //! What a grammar cannot know stays with the server: the language of an
-//! Elastic query (its `type`/`language` is a sibling key), and an enumerated
-//! field whose key name is not an enumeration everywhere in the catalog.
+//! Elastic query when `type`/`language` is written after it, and an
+//! enumerated field whose key name is not an enumeration everywhere in the
+//! catalog.
 
 use crate::{HighlightSpec, LSP_TOKEN_TYPES, lsp_token_type_index, tide_catalog};
 use serde_json::{Value, json};
@@ -48,6 +72,20 @@ pub const LSP_TYPE_SCOPES: &[(&str, &str)] = &[
     ("operator", "keyword.operator"),
     ("decorator", "entity.name.decorator"),
 ];
+
+/// A key, `property` to the server: what a YAML file's key is, which every
+/// theme colours.
+pub const KEY_SCOPE: &str = "entity.name.tag.yaml.tide";
+/// A plain value, `string` to the server: a YAML plain scalar.
+pub const VALUE_SCOPE: &str = "string.unquoted.plain.out.yaml.tide";
+/// The text of a block scalar that is no query and no Markdown.
+pub const BLOCK_TEXT_SCOPE: &str = "string.unquoted.block.yaml.tide";
+/// The innermost scope of an enumeration member.
+pub const ENUM_VALUE_SCOPE: &str = "support.constant.enum.tide";
+/// An enumeration member, `enumMember` to the server: the enummember scope
+/// the first grammar had, then [`ENUM_VALUE_SCOPE`] innermost (a scope name of
+/// two scopes).
+pub const ENUM_MEMBER_SCOPE: &str = "variable.other.enummember.tide support.constant.enum.tide";
 
 /// The colon after a key: no semantic token, so a YAML punctuation scope.
 pub const KEY_VALUE_SCOPE: &str = "punctuation.separator.key-value.tide";
@@ -92,24 +130,30 @@ pub fn construct_captures() -> impl Iterator<Item = &'static str> {
 /// The grammar scope of a Tide construct of `capture`: the base scope of the
 /// capture's semantic token type, then the construct's suffix.
 pub fn construct_scope(capture: &str) -> Option<String> {
+    match capture {
+        "tide.property" => return Some(KEY_SCOPE.to_string()),
+        "boolean" | "constant" => return Some(ENUM_MEMBER_SCOPE.to_string()),
+        _ => {}
+    }
     let suffix = SUFFIXES.iter().find(|(c, _)| *c == capture)?.1;
     Some(format!("{}.{suffix}", capture_base_scope(capture)?))
 }
 
 /// A plain (unquoted) YAML value, which the server colours as a string.
 pub fn plain_value_scope() -> String {
-    format!(
-        "{}.unquoted.plain.tide",
-        capture_base_scope("string").unwrap_or("string")
-    )
+    VALUE_SCOPE.to_string()
 }
 
 /// The text of a block scalar that is no query and no Markdown.
 pub fn block_text_scope() -> String {
-    format!(
-        "{}.unquoted.block.tide",
-        capture_base_scope("string").unwrap_or("string")
-    )
+    BLOCK_TEXT_SCOPE.to_string()
+}
+
+/// A quoted value: the quote scope of the grammar (`string.quoted.opentide`)
+/// and the value scope innermost, as the server's `string` is the text between
+/// the quotes and the quotes take its colour too.
+pub fn quoted_value_scope(quoted: &str) -> String {
+    format!("{quoted} {VALUE_SCOPE}")
 }
 
 const KEY: &str = r"[A-Za-z0-9_][A-Za-z0-9_.-]*";

@@ -135,6 +135,26 @@
    "row": "fields: [proc",
    "text": "[proc.name, proc.pname]",
    "type": "string"
+  },
+  {
+   "row": "type: query",
+   "text": "type",
+   "type": "property"
+  },
+  {
+   "row": "type: query",
+   "text": "query",
+   "type": "enumMember"
+  },
+  {
+   "row": "language: kuery",
+   "text": "language",
+   "type": "property"
+  },
+  {
+   "row": "language: kuery",
+   "text": "kuery",
+   "type": "enumMember"
   }
  ],
  "punctuation": [

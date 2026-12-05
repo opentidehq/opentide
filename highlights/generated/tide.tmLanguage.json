@@ -1,12 +1,12 @@
 {
   "name": "opentide opentide-yaml",
-  "opentideHighlightSpec": "0.3.3",
+  "opentideHighlightSpec": "0.3.4",
   "patterns": [
     {
       "begin": "^(configurations)(\\s*)(:)\\s*(?:#.*)?$",
       "beginCaptures": {
         "1": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "3": {
           "name": "punctuation.separator.key-value.tide"
@@ -19,7 +19,7 @@
           "begin": "^(\\s+)(sentinel|microsoft_defender)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -32,7 +32,7 @@
               "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -49,7 +49,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -93,7 +93,7 @@
           "begin": "^(\\s+)(splunk)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -106,7 +106,7 @@
               "begin": "^(\\s+)(query|search)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -123,7 +123,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -167,7 +167,7 @@
           "begin": "^(\\s+)(carbon_black_cloud|graylog)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -180,7 +180,7 @@
               "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -197,7 +197,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -241,7 +241,7 @@
           "begin": "^(\\s+)(sysdig)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -254,7 +254,7 @@
               "begin": "^(\\s+)(condition)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -271,7 +271,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -315,7 +315,7 @@
           "begin": "^(\\s+)(crowdstrike)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -328,7 +328,7 @@
               "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -345,7 +345,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -389,7 +389,7 @@
           "begin": "^(\\s+)(google_secops)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -402,7 +402,7 @@
               "begin": "^(\\s+)(setup|events|outcome|condition|export)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -419,7 +419,7 @@
             {
               "captures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -463,7 +463,7 @@
           "begin": "^(\\s+)(elastic)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -476,7 +476,7 @@
               "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(esql)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -485,7 +485,7 @@
                   "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                 },
                 "7": {
-                  "name": "string.unquoted.plain.tide"
+                  "name": "variable.other.enummember.tide support.constant.enum.tide"
                 },
                 "8": {
                   "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -498,7 +498,7 @@
                   "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -515,7 +515,7 @@
                 {
                   "captures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -559,7 +559,7 @@
               "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(eql)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -568,7 +568,7 @@
                   "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                 },
                 "7": {
-                  "name": "string.unquoted.plain.tide"
+                  "name": "variable.other.enummember.tide support.constant.enum.tide"
                 },
                 "8": {
                   "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -581,7 +581,7 @@
                   "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -598,7 +598,7 @@
                 {
                   "captures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -642,7 +642,7 @@
               "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(query|threshold|new_terms|threat_match)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -651,7 +651,7 @@
                   "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                 },
                 "7": {
-                  "name": "string.unquoted.plain.tide"
+                  "name": "variable.other.enummember.tide support.constant.enum.tide"
                 },
                 "8": {
                   "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -664,7 +664,7 @@
                   "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)((?!(?:kuery|lucene)['\"]?\\s*(?:#.*)?$)[^\\s'\"#]+)(\\6)\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -673,7 +673,7 @@
                       "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                     },
                     "7": {
-                      "name": "string.unquoted.plain.tide"
+                      "name": "string.unquoted.plain.out.yaml.tide"
                     },
                     "8": {
                       "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -691,7 +691,7 @@
                   "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -700,7 +700,7 @@
                       "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                     },
                     "7": {
-                      "name": "string.unquoted.plain.tide"
+                      "name": "variable.other.enummember.tide support.constant.enum.tide"
                     },
                     "8": {
                       "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -713,7 +713,7 @@
                       "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                       "beginCaptures": {
                         "2": {
-                          "name": "variable.other.property.tide"
+                          "name": "entity.name.tag.yaml.tide"
                         },
                         "4": {
                           "name": "punctuation.separator.key-value.tide"
@@ -730,7 +730,7 @@
                     {
                       "captures": {
                         "2": {
-                          "name": "variable.other.property.tide"
+                          "name": "entity.name.tag.yaml.tide"
                         },
                         "4": {
                           "name": "punctuation.separator.key-value.tide"
@@ -774,7 +774,7 @@
                   "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -783,7 +783,7 @@
                       "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                     },
                     "7": {
-                      "name": "string.unquoted.plain.tide"
+                      "name": "variable.other.enummember.tide support.constant.enum.tide"
                     },
                     "8": {
                       "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -796,7 +796,7 @@
                       "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                       "beginCaptures": {
                         "2": {
-                          "name": "variable.other.property.tide"
+                          "name": "entity.name.tag.yaml.tide"
                         },
                         "4": {
                           "name": "punctuation.separator.key-value.tide"
@@ -813,7 +813,7 @@
                     {
                       "captures": {
                         "2": {
-                          "name": "variable.other.property.tide"
+                          "name": "entity.name.tag.yaml.tide"
                         },
                         "4": {
                           "name": "punctuation.separator.key-value.tide"
@@ -857,7 +857,7 @@
                   "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -874,7 +874,7 @@
                 {
                   "captures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -918,7 +918,7 @@
               "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -927,7 +927,7 @@
                   "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                 },
                 "7": {
-                  "name": "string.unquoted.plain.tide"
+                  "name": "variable.other.enummember.tide support.constant.enum.tide"
                 },
                 "8": {
                   "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -940,7 +940,7 @@
                   "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -957,7 +957,7 @@
                 {
                   "captures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1001,7 +1001,7 @@
               "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -1010,7 +1010,7 @@
                   "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
                 },
                 "7": {
-                  "name": "string.unquoted.plain.tide"
+                  "name": "variable.other.enummember.tide support.constant.enum.tide"
                 },
                 "8": {
                   "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
@@ -1023,7 +1023,7 @@
                   "begin": "^(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1040,7 +1040,7 @@
                 {
                   "captures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1089,7 +1089,7 @@
           "begin": "^(\\s+)(exabeam)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -1102,7 +1102,7 @@
               "begin": "^(\\s+)(sequences)(\\s*)(:)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -1117,7 +1117,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1135,7 +1135,7 @@
                   "begin": "^(\\s*)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1163,7 +1163,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1199,7 +1199,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1240,7 +1240,7 @@
           "begin": "^(\\s+)(datadog)(\\s*)(:)\\s*(?:#.*)?$",
           "beginCaptures": {
             "2": {
-              "name": "variable.other.property.tide"
+              "name": "entity.name.tag.yaml.tide"
             },
             "4": {
               "name": "punctuation.separator.key-value.tide"
@@ -1253,7 +1253,7 @@
               "begin": "^(\\s+)(queries)(\\s*)(:)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
-                  "name": "variable.other.property.tide"
+                  "name": "entity.name.tag.yaml.tide"
                 },
                 "4": {
                   "name": "punctuation.separator.key-value.tide"
@@ -1268,7 +1268,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1286,7 +1286,7 @@
                   "begin": "^(\\s*)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "4": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1314,7 +1314,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1350,7 +1350,7 @@
                       "name": "punctuation.definition.list.begin.tide"
                     },
                     "4": {
-                      "name": "variable.other.property.tide"
+                      "name": "entity.name.tag.yaml.tide"
                     },
                     "6": {
                       "name": "punctuation.separator.key-value.tide"
@@ -1401,14 +1401,14 @@
       "begin": "^(\\s*)(description|signature|analysis|sighting|message)(\\s*)(:)(\\s*)[|>][-+0-9]*\\s*(?:#.*)?$",
       "beginCaptures": {
         "2": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "4": {
           "name": "punctuation.separator.key-value.tide"
         }
       },
       "comment": "tide:block-scalar:markdown",
-      "contentName": "string.unquoted.block.tide",
+      "contentName": "string.unquoted.block.yaml.tide",
       "end": "^(?!\\1\\s+\\S|\\s*$)",
       "patterns": [
         {
@@ -1452,7 +1452,7 @@
       "begin": "^(\\s*)(condition|output|search|query)(\\s*)(:)(\\s*)[|>][-+0-9]*\\s*(?:#.*)?$",
       "beginCaptures": {
         "2": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "4": {
           "name": "punctuation.separator.key-value.tide"
@@ -1466,14 +1466,14 @@
       "begin": "^(\\s*)([A-Za-z0-9_][A-Za-z0-9_.-]*)(\\s*)(:)(\\s*)[|>][-+0-9]*\\s*(?:#.*)?$",
       "beginCaptures": {
         "2": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "4": {
           "name": "punctuation.separator.key-value.tide"
         }
       },
       "comment": "tide:block-scalar",
-      "contentName": "string.unquoted.block.tide",
+      "contentName": "string.unquoted.block.yaml.tide",
       "end": "^(?!\\1\\s+\\S|\\s*$)",
       "patterns": []
     },
@@ -1484,14 +1484,14 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         }
       },
       "comment": "tide:block-scalar:markdown:item",
-      "contentName": "string.unquoted.block.tide",
+      "contentName": "string.unquoted.block.yaml.tide",
       "end": "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
       "patterns": [
         {
@@ -1538,7 +1538,7 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
@@ -1555,14 +1555,14 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         }
       },
       "comment": "tide:block-scalar:item",
-      "contentName": "string.unquoted.block.tide",
+      "contentName": "string.unquoted.block.yaml.tide",
       "end": "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
       "patterns": []
     },
@@ -1572,13 +1572,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:alert_severity",
@@ -1590,13 +1590,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:antimalware_scan",
@@ -1608,13 +1608,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:criticality",
@@ -1626,13 +1626,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:direction",
@@ -1644,13 +1644,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:function",
@@ -1662,13 +1662,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:impact",
@@ -1680,13 +1680,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:isolation_type",
@@ -1698,13 +1698,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:keep_alive",
@@ -1716,13 +1716,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:killchain",
@@ -1734,13 +1734,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:leverage",
@@ -1752,13 +1752,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:max_duration",
@@ -1770,13 +1770,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:method",
@@ -1788,13 +1788,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:methodology",
@@ -1806,13 +1806,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:missing_fields_strategy",
@@ -1824,13 +1824,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:mitre_attack",
@@ -1842,13 +1842,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:namespace_type",
@@ -1860,13 +1860,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:run_frequency",
@@ -1878,13 +1878,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:strategy",
@@ -1896,13 +1896,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:surface",
@@ -1914,13 +1914,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:tlp",
@@ -1932,13 +1932,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:treat_as_threat",
@@ -1950,13 +1950,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:enum:viability",
@@ -1968,13 +1968,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:technique",
@@ -1986,7 +1986,7 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.enummember.tide"
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
       "comment": "tide:technique:item",
@@ -1998,13 +1998,13 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "variable.other.property.tide"
+          "name": "entity.name.tag.yaml.tide"
         },
         "6": {
           "name": "punctuation.separator.key-value.tide"
         },
         "8": {
-          "name": "string.unquoted.plain.tide"
+          "name": "string.unquoted.plain.out.yaml.tide"
         }
       },
       "comment": "capture:tide.property",
@@ -2016,7 +2016,7 @@
           "name": "punctuation.definition.list.begin.tide"
         },
         "4": {
-          "name": "string.unquoted.plain.tide"
+          "name": "string.unquoted.plain.out.yaml.tide"
         }
       },
       "comment": "tide:sequence-item",
@@ -2035,12 +2035,12 @@
     {
       "comment": "capture:boolean",
       "match": "(?<![A-Za-z0-9_])(?:true|false)(?![A-Za-z0-9_])",
-      "name": "variable.other.enummember.tide"
+      "name": "variable.other.enummember.tide support.constant.enum.tide"
     },
     {
       "comment": "capture:string",
       "match": "\"(\\\\.|[^\"\\\\])*\"|'(\\\\.|[^'\\\\])*'",
-      "name": "string.quoted.opentide"
+      "name": "string.quoted.opentide string.unquoted.plain.out.yaml.tide"
     },
     {
       "comment": "capture:number",

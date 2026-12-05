@@ -18,8 +18,9 @@ mod markdown;
 mod tide_grammar;
 mod tide_model;
 pub use tide_grammar::{
-    KEY_VALUE_SCOPE, LIST_DASH_SCOPE, LSP_TYPE_SCOPES, block_text_scope, capture_base_scope,
-    construct_captures, construct_scope, plain_value_scope,
+    BLOCK_TEXT_SCOPE, ENUM_MEMBER_SCOPE, ENUM_VALUE_SCOPE, KEY_SCOPE, KEY_VALUE_SCOPE,
+    LIST_DASH_SCOPE, LSP_TYPE_SCOPES, VALUE_SCOPE, block_text_scope, capture_base_scope,
+    construct_captures, construct_scope, plain_value_scope, quoted_value_scope,
 };
 mod tm_extras;
 
@@ -1244,6 +1245,14 @@ fn tm_literal_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_
         .get("number")
         .map(|m| m.tm.as_str())
         .unwrap_or("constant.numeric");
+    // A quoted value of a rule also has the value scope, innermost.
+    let string_scope;
+    let string_tm = if language == LanguageId::TideYaml {
+        string_scope = tide_grammar::quoted_value_scope(string_tm);
+        string_scope.as_str()
+    } else {
+        string_tm
+    };
     if language == LanguageId::Kql {
         // KQL's literals as its lexer reads them: any string may be
         // obfuscated (`h` or `H` right before it), the multi-line ```` ``` ````
@@ -1509,12 +1518,16 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
         .map_or("comment", |m| m.tm.as_str())
         .to_string();
     let plain = tide_grammar::plain_value_scope();
+    let enum_member = tide_grammar::ENUM_MEMBER_SCOPE;
     // A line less indented than the `type` key ends its region; the `query`
     // block scalar ends at a line no more indented than the `query` key.
     let until_dedent = "^(?!\\1|\\s*$)";
     let until_block = "^(?!\\1\\s+\\S|\\s*$)";
+    // The selector's value is an enumeration member to the server, unless it
+    // is none of the field's values (`language: other`): a plain string.
     let region = |selector: &str,
                   values: &str,
+                  value_scope: &str,
                   language: Option<LanguageId>,
                   inner: Vec<serde_json::Value>| {
         let mut patterns = inner;
@@ -1538,7 +1551,7 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
                 "2": { "name": key },
                 "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
                 "6": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
-                "7": { "name": plain },
+                "7": { "name": value_scope },
                 "8": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
             },
             "end": until_dedent,
@@ -1548,12 +1561,15 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
     let languages: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
         .iter()
         .filter(|(selector, _, _)| *selector == "language")
-        .map(|(selector, values, language)| region(selector, values, Some(*language), Vec::new()))
+        .map(|(selector, values, language)| {
+            region(selector, values, enum_member, Some(*language), Vec::new())
+        })
         .collect();
     // `language: <anything else>` after an event `type`: no language, as the server.
     let other_language = region(
         "language",
         r##"(?!(?:kuery|lucene)['"]?\s*(?:#.*)?$)[^\s'"#]+"##,
+        &plain,
         None,
         Vec::new(),
     );
@@ -1568,7 +1584,7 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
             } else {
                 Vec::new()
             };
-            region(selector, values, Some(*language), inner)
+            region(selector, values, enum_member, Some(*language), inner)
         })
         .collect();
     patterns.extend(languages);

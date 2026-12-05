@@ -2,7 +2,7 @@
 
 [meta]
 id = "opentide-highlight"
-version = "0.3.3"
+version = "0.3.4"
 legend = [
   "comment",
   "keyword",
@@ -126,7 +126,7 @@ monaco = "keyword"
 helix = "keyword"
 
 [captures."tide.property"]
-tm = "variable.other.property.tide"
+tm = "entity.name.tag.yaml.tide"
 monaco = "variable"
 helix = "property"
 

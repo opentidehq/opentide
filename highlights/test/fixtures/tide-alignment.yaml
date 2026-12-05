@@ -33,3 +33,9 @@ configurations:
     scheduling:
       interval: 1h
       fields: [proc.name, proc.pname]
+  elastic:
+    schema: platform::elastic::1.0
+    type: query
+    language: kuery
+    query: |
+      process.name: cmd.exe
