@@ -25,6 +25,20 @@ use std::fmt::Debug;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
 use opentide_core::{ByteSpan, Diagnostic, Range};
 
+use crate::known;
+
+/// `assert!` for an oracle `$code`: when the statement is false the oracle fails
+/// with the message, unless the running target has a `[[class]]` row for the
+/// code (`known::fail`), and then it returns, as a tolerated failure goes on.
+macro_rules! check {
+    ($code:literal, $cond:expr, $($arg:tt)+) => {
+        if !$cond {
+            known::fail($code, &format!($($arg)+));
+            return;
+        }
+    };
+}
+
 /// A byte of the text, shown for a failure message: at most 80 characters around
 /// `offset`, so a failure on a megabyte is still one line.
 fn around(text: &str, offset: usize) -> String {
@@ -53,12 +67,15 @@ pub fn lossless(text: &str, tree: &str) {
         .zip(tree.bytes())
         .position(|(a, b)| a != b)
         .unwrap_or_else(|| text.len().min(tree.len()));
-    panic!(
-        "lossless: the tree is not the text ({} bytes against {}); they differ at byte {first}: text `{}`, tree `{}`",
-        text.len(),
-        tree.len(),
-        around(text, first),
-        around(tree, first),
+    known::fail(
+        "lossless",
+        &format!(
+            "lossless: the tree is not the text ({} bytes against {}); they differ at byte {first}: text `{}`, tree `{}`",
+            text.len(),
+            tree.len(),
+            around(text, first),
+            around(tree, first),
+        ),
     );
 }
 
@@ -80,26 +97,31 @@ pub enum Cover {
 pub fn tokens_tile(text: &str, tokens: &[ByteSpan], cover: Cover) {
     let mut end = 0usize;
     for (index, token) in tokens.iter().enumerate() {
-        assert!(
+        check!(
+            "tokens_tile",
             token.start <= token.end,
             "tokens_tile: token {index} {token:?} ends before it starts"
         );
-        assert!(
+        check!(
+            "tokens_tile",
             token.end <= text.len(),
             "tokens_tile: token {index} {token:?} ends past the text ({} bytes)",
             text.len()
         );
-        assert!(
+        check!(
+            "tokens_tile",
             text.is_char_boundary(token.start) && text.is_char_boundary(token.end),
             "tokens_tile: token {index} {token:?} cuts a character, near `{}`",
             around(text, token.start)
         );
-        assert!(
+        check!(
+            "tokens_tile",
             token.start >= end,
             "tokens_tile: token {index} {token:?} starts before the one before it ends (at {end})"
         );
         if cover == Cover::Whole {
-            assert!(
+            check!(
+                "tokens_tile",
                 token.start == end,
                 "tokens_tile: bytes {end}..{} are in no token, near `{}`",
                 token.start,
@@ -109,7 +131,8 @@ pub fn tokens_tile(text: &str, tokens: &[ByteSpan], cover: Cover) {
         end = token.end;
     }
     if cover == Cover::Whole {
-        assert!(
+        check!(
+            "tokens_tile",
             end == text.len(),
             "tokens_tile: bytes {end}..{} are in no token",
             text.len()
@@ -137,14 +160,19 @@ pub fn ranges_valid(text: &str, ranges: &[Range]) {
     for (index, range) in ranges.iter().enumerate() {
         for (name, position) in [("start", range.start), ("end", range.end)] {
             let Some(line) = lines.get(position.line as usize) else {
-                panic!(
-                    "ranges_valid: range {index} {range:?}: its {name} is on line {}, and the text has {} lines",
-                    position.line,
-                    lines.len()
+                known::fail(
+                    "ranges_valid",
+                    &format!(
+                        "ranges_valid: range {index} {range:?}: its {name} is on line {}, and the text has {} lines",
+                        position.line,
+                        lines.len()
+                    ),
                 );
+                return;
             };
             let width = utf16_len(line);
-            assert!(
+            check!(
+                "ranges_valid",
                 position.character as usize <= width,
                 "ranges_valid: range {index} {range:?}: its {name} is at column {} of a line of {width} UTF-16 units: `{}`",
                 position.character,
@@ -160,13 +188,15 @@ pub fn ranges_valid(text: &str, ranges: &[Range]) {
                 }
                 units += ch.len_utf16();
             }
-            assert!(
+            check!(
+                "ranges_valid",
                 on_boundary || units == position.character as usize,
                 "ranges_valid: range {index} {range:?}: its {name} is inside a surrogate pair of `{}`",
                 line.escape_debug()
             );
         }
-        assert!(
+        check!(
+            "ranges_valid",
             (range.start.line, range.start.character) <= (range.end.line, range.end.character),
             "ranges_valid: range {index} {range:?} ends before it starts"
         );
@@ -181,16 +211,19 @@ pub fn ranges_valid(text: &str, ranges: &[Range]) {
 /// On the first span that is not.
 pub fn spans_valid(text: &str, spans: &[ByteSpan]) {
     for (index, span) in spans.iter().enumerate() {
-        assert!(
+        check!(
+            "spans_valid",
             span.start <= span.end,
             "spans_valid: span {index} {span:?} ends before it starts"
         );
-        assert!(
+        check!(
+            "spans_valid",
             span.end <= text.len(),
             "spans_valid: span {index} {span:?} ends past the text ({} bytes)",
             text.len()
         );
-        assert!(
+        check!(
+            "spans_valid",
             text.is_char_boundary(span.start) && text.is_char_boundary(span.end),
             "spans_valid: span {index} {span:?} cuts a character, near `{}`",
             around(text, span.start)
@@ -220,7 +253,8 @@ pub fn sampled(key: &[u8]) -> bool {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
-    z.is_multiple_of(u64::from(SAMPLE))
+    // The empty input has no bytes to hash: it is always one of the sample.
+    key.is_empty() || z.is_multiple_of(u64::from(SAMPLE))
 }
 
 /// The same input gives the same answer: `f` runs twice and the answers are
@@ -239,10 +273,14 @@ pub fn deterministic<T: PartialEq + Debug>(key: &[u8], mut f: impl FnMut() -> T)
     }
     let first = f();
     let second = f();
-    assert!(
-        first == second,
-        "deterministic: the same input gave two answers:\n first: {first:?}\nsecond: {second:?}"
-    );
+    if first != second {
+        known::fail(
+            "deterministic",
+            &format!(
+                "deterministic: the same input gave two answers:\n first: {first:?}\n second: {second:?}"
+            ),
+        );
+    }
     true
 }
 
@@ -271,7 +309,8 @@ pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
         .per_byte
         .saturating_mul(n as u64)
         .saturating_add(budget.fixed);
-    assert!(
+    check!(
+        "linear_work",
         count <= allowed,
         "linear_work: {what}: {count} units of work on {n} bytes, over the {allowed} that {}·n + {} allows",
         budget.per_byte,
@@ -279,19 +318,18 @@ pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
     );
 }
 
-/// What a language target's counters may take. **Measured, not taken from the
-/// guards**: the crates' `tests/*.rs` guards assert shapes (a parse once, no scan,
-/// a ratio of steps for four times the input), not a number for each byte, so each
-/// budget is about twice what a sweep and the replay corpus showed, and a
-/// regression to a quadratic cost fails it at a few kilobytes.
+/// What a language target's counters may take. **Provisional estimates**: the
+/// crates' `tests/*.rs` guards assert shapes (a parse once, no scan, a ratio of
+/// steps for four times the input), not a number for each byte, so these come
+/// from a small sweep and the replay corpus, with a factor of about two for
+/// room. #2792 owns the full n-sweep that replaces them with fitted slopes.
 ///
 /// - KQL, ES|QL: the replay corpus took at most 2 and 1 parses
 ///   (`tests/parse_once.rs`, `tests/entry_points.rs` hold one parse a text).
 /// - EQL: a sweep of 0.1 to 6.4 thousand repeats of `and` chains, `|` stages, an
 ///   `in` list, comments and lines took 0.54 to 3.45 steps a byte. Nesting
 ///   parentheses past the parser's depth limit takes a flat 1.07 million steps
-///   whatever follows, so `fixed` is 2 million, which a text under the limit
-///   never nears.
+///   whatever follows, so `fixed` is 2 million.
 /// - SPL (debug builds): closed subsearches took no nested scan
 ///   (`tests/subsearch_depth.rs`); unclosed `[search ` took 2 a level, 0.25 a byte.
 /// - Scans from the start: none (`tests/linear_ranges.rs`).
@@ -333,7 +371,8 @@ pub mod budgets {
 pub fn idempotent<T: PartialEq + Debug>(f: impl Fn(&T) -> T, x: &T) {
     let once = f(x);
     let twice = f(&once);
-    assert!(
+    check!(
+        "idempotent",
         once == twice,
         "idempotent: applying it again changed the answer:\n  once: {once:?}\n twice: {twice:?}"
     );
@@ -368,7 +407,8 @@ pub fn syntax_errors(language: LanguageId, text: &str) -> Vec<Diagnostic> {
 /// When `text` has a syntax error.
 pub fn reparses(language: LanguageId, text: &str) {
     let errors = syntax_errors(language, text);
-    assert!(
+    check!(
+        "reparses",
         errors.is_empty(),
         "reparses: what was written does not parse as {language:?}: {}\nin `{}`",
         errors[0].message,
@@ -391,12 +431,14 @@ pub fn edits_in_spans(before: &str, edits: &[Edit<'_>], after: &str) {
     let mut rebuilt = String::with_capacity(after.len());
     let mut at = 0usize;
     for (index, (span, with)) in edits.iter().enumerate() {
-        assert!(
+        check!(
+            "edits_in_spans",
             span.start >= at && span.start <= span.end && span.end <= before.len(),
             "edits_in_spans: edit {index} {span:?} is out of order, overlaps or leaves the text ({} bytes)",
             before.len()
         );
-        assert!(
+        check!(
+            "edits_in_spans",
             before.is_char_boundary(span.start) && before.is_char_boundary(span.end),
             "edits_in_spans: edit {index} {span:?} cuts a character, near `{}`",
             around(before, span.start)
@@ -414,10 +456,13 @@ pub fn edits_in_spans(before: &str, edits: &[Edit<'_>], after: &str) {
         .zip(after.bytes())
         .position(|(a, b)| a != b)
         .unwrap_or_else(|| rebuilt.len().min(after.len()));
-    panic!(
-        "edits_in_spans: the text changed outside its edits; at byte {first} the edits give `{}` and the answer `{}`",
-        around(&rebuilt, first),
-        around(after, first)
+    known::fail(
+        "edits_in_spans",
+        &format!(
+            "edits_in_spans: the text changed outside its edits; at byte {first} the edits give `{}` and the answer `{}`",
+            around(&rebuilt, first),
+            around(after, first)
+        ),
     );
 }
 
@@ -434,15 +479,25 @@ pub fn round_trip<X: PartialEq + Debug, T: Debug, E: Debug>(
 ) {
     let rendered = match render(x) {
         Ok(rendered) => rendered,
-        Err(error) => panic!("round_trip: it does not render: {error:?}\n    was: {x:?}"),
+        Err(error) => {
+            known::fail(
+                "round_trip",
+                &format!("round_trip: it does not render: {error:?}\n    was: {x:?}"),
+            );
+            return;
+        }
     };
     match load(&rendered) {
-        Ok(back) => assert!(
+        Ok(back) => check!(
+            "round_trip",
             &back == x,
             "round_trip: it did not come back as it was:\n    was: {x:?}\n rendered: {rendered:?}\n    back: {back:?}"
         ),
-        Err(error) => panic!(
-            "round_trip: what it rendered does not load: {error:?}\n    was: {x:?}\n rendered: {rendered:?}"
+        Err(error) => known::fail(
+            "round_trip",
+            &format!(
+                "round_trip: what it rendered does not load: {error:?}\n    was: {x:?}\n rendered: {rendered:?}"
+            ),
         ),
     }
 }
@@ -473,9 +528,12 @@ pub fn no_secret(planted: &[&str], output: &str) {
     let near = blanked
         .find('\u{2026}')
         .map_or_else(String::new, |where_| around(&blanked, where_));
-    panic!(
-        "no_secret: planted secret {index} ({} bytes) is in the output at byte {at}, near `{near}`",
-        secret.len(),
+    known::fail(
+        "no_secret",
+        &format!(
+            "no_secret: planted secret {index} ({} bytes) is in the output at byte {at}, near `{near}`",
+            secret.len(),
+        ),
     );
 }
 
@@ -491,7 +549,8 @@ pub fn same_codes(a: &[Diagnostic], b: &[Diagnostic]) {
     let mut right: Vec<&str> = b.iter().map(|d| d.code.as_str()).collect();
     left.sort_unstable();
     right.sort_unstable();
-    assert!(
+    check!(
+        "same_codes",
         left == right,
         "same_codes: the two answers differ:\n  left: {left:?}\n right: {right:?}"
     );
@@ -679,6 +738,12 @@ mod tests {
             .filter(|text| sampled(text.as_bytes()) != sampled(text.to_uppercase().as_bytes()))
             .count();
         assert!(changed > 0, "a case flip never changed the choice");
+    }
+
+    #[test]
+    fn the_empty_input_is_always_in_the_sample() {
+        assert!(sampled(b""));
+        assert!(deterministic(b"", || 1));
     }
 
     #[test]

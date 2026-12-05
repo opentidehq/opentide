@@ -55,6 +55,11 @@ pub fn exercise(language: LanguageId, text: &str) {
     let spans: Vec<ByteSpan> = response.tokens.iter().map(|t| t.span).collect();
     oracles::spans_valid(text, &spans);
     oracles::tokens_tile(text, &spans, Cover::Sparse);
+    // A lexer covers every byte: the languages whose crate gives its lexemes
+    // are held to it (`Cover::Whole`).
+    if let Some(lexemes) = lexeme_spans(language, text) {
+        oracles::tokens_tile(text, &lexemes, Cover::Whole);
+    }
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
@@ -147,9 +152,25 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
         LanguageId::Falco => opentide_falco::debug_roundtrip(text).0,
         LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
         LanguageId::Yara => yara_tokens_text(text),
-        // SPL's parser is private: no tree text without a change to the crate.
+        // SPL's parser is private: no tree text without a change to the crate (#2791).
         _ => return None,
     })
+}
+
+/// The lexemes of `text`, trivia included, for the languages whose crate gives
+/// them.
+fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
+    let spans = match language {
+        LanguageId::Kql => opentide_kql::inspect::lex_spans(text),
+        LanguageId::Yaral => opentide_yaral::parse_facts::lex_spans(text),
+        _ => return None,
+    };
+    Some(
+        spans
+            .into_iter()
+            .map(|(start, end, _)| ByteSpan { start, end })
+            .collect(),
+    )
 }
 
 /// The text of YARA's CST: its tokens' spans laid end to end. The CST gives
