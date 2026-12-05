@@ -14,6 +14,16 @@ description = "opentide's fuzz targets as functions over arbitrary::Unstructured
 [lints]
 workspace = true
 
+[features]
+# The `answers` target (#2779) runs the connectors on a paused clock, so a
+# retry's wait costs nothing: tokio's `test-util`. A feature of this crate
+# only: as a feature of a normal dependency of the connectors it would unify
+# into every workspace build (see `changes.py`'s `ANCHORS` comment). On by
+# default, since the replay needs it; a build that does not run the target
+# (`--no-default-features`) leaves it out.
+default = ["paused-clock"]
+paused-clock = ["tokio/test-util"]
+
 [dependencies]
 arbitrary.workspace = true
 arbtest.workspace = true
@@ -48,4 +58,8 @@ toml.workspace = true
 opentide = { path = "../opentide" }
 opentide-cassette.workspace = true
 opentide-connectors.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+jiff.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio-util.workspace = true
+url.workspace = true
