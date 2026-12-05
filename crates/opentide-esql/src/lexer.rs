@@ -18,10 +18,12 @@ use logos::Logos;
 use opentide_parse::{Lexeme, push_lexeme};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
+use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
     CommentReading, comment_end, comment_run, comment_step, lead_width, lemma_ascii_char,
-    lemma_char_end, lemma_char_within, push_reading, white_space_at,
+    lemma_char_end, lemma_char_within, lemma_owes_total, lemma_paid_step, owes, push_reading,
+    white_space_at,
 };
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -1679,6 +1681,7 @@ fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
 )]
 fn tok_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, bool, bool, usize)>)
     ensures
+        old(reads)@ <= final(reads)@,
         r matches Some(t) ==> 0 < t.3 && pos + t.3 <= s.spec_bytes().len() && forall|j: int|
             pos <= j < pos + t.3 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
         final(reads)@ <= old(reads)@ + match r {
@@ -1790,6 +1793,7 @@ fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool, reads: &mut Ghost<int>)
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
         final(reads)@ <= old(reads)@ + 4 * (end - pos) + 4,
@@ -1799,13 +1803,16 @@ fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool, reads: &mut Ghost<int>)
     let mut i = pos;
     while i < n
         invariant_except_break
+            old(reads)@ <= reads@,
             reads@ <= old(reads)@ + 4 * (i - pos),
         invariant
+            old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
         ensures
+            old(reads)@ <= reads@,
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
             reads@ <= old(reads)@ + 4 * (i - pos) + 4,
@@ -1832,6 +1839,7 @@ fn take_spaces(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
         final(reads)@ <= old(reads)@ + 3 * (end - pos) + 3,
@@ -1841,6 +1849,7 @@ fn take_spaces(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
     let mut i = pos;
     while i < n && is_white_space_at(b, i)
         invariant
+            old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= i <= n,
@@ -1873,6 +1882,7 @@ fn source_text_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
         final(reads)@ <= old(reads)@ + 12 * (end - pos) + 12,
@@ -1882,13 +1892,16 @@ fn source_text_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
     let mut i = pos;
     while i < n
         invariant_except_break
+            old(reads)@ <= reads@,
             reads@ <= old(reads)@ + 12 * (i - pos),
         invariant
+            old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
         ensures
+            old(reads)@ <= reads@,
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
             reads@ <= old(reads)@ + 12 * (i - pos) + 12,
@@ -1935,6 +1948,7 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>
         forall|k: int| last <= k < s.spec_bytes().len() ==> #[trigger] s.spec_bytes()[k] != 0x60u8,
         last > 0 ==> s.spec_bytes()[last - 1] == 0x60u8,
     ensures
+        old(reads)@ <= final(reads)@,
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -1964,6 +1978,7 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>
     let mut end: Option<usize> = None;
     while !stopped && i < last
         invariant
+            old(reads)@ <= reads@,
             n == bytes.len(),
             bytes == s.spec_bytes(),
             b@ == bytes,
@@ -2043,7 +2058,7 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>
 /// none follows, and a later `/*` would not close either: without it, `/*`
 /// repeated is read quadratically), what the readings of block comments may
 /// still cost (reading steps), one past the source's last backtick, and, as
-/// ghosts, the bytes the scans have read: `local` by every scan but the
+/// ghosts, the bytes the scans have read: `local`, an `opentide_spec::Work`, by every scan but the
 /// strings' (their memos count their own, `Skip::reads` and `Triple::reads`)
 /// and the block comments' (`block`, with `calls`, the scans started, and
 /// `budget0`, the budget they started with).
@@ -2053,7 +2068,7 @@ struct Scans {
     no_block_close: bool,
     budget: usize,
     last_tick: usize,
-    local: Ghost<int>,
+    local: Ghost<Work>,
     block: Ghost<int>,
     calls: Ghost<int>,
     #[cfg_attr(
@@ -2076,9 +2091,23 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
 
 /// The scans but the strings' and the block comments' have read at most 48
 /// bytes per byte before `pos`, and `n` for the last backtick, of a source of
-/// `n` bytes.
+/// `n` bytes (`opentide_spec::owes`, with the front at `n`: the last backtick's scan).
 spec fn local_ok(m: Scans, n: int, pos: int) -> bool {
-    m.local@ <= 48 * pos + n
+    owes(48, 1, m.local@, pos, n)
+}
+
+/// A token of `start..end` that read at most 48 bytes for each byte of it, and moved
+/// no front, keeps the local scans within bound.
+proof fn lemma_local_step(w0: Work, w1: Work, start: int, end: int, n: int)
+    requires
+        0 <= start < end <= n,
+        owes(48, 1, w0, start, n),
+        w1.front == w0.front,
+        w0.reads <= w1.reads <= w0.reads + 48 * (end - start),
+    ensures
+        owes(48, 1, w1, end, n),
+{
+    lemma_paid_step(48, 1, w0, w1, start, end, n);
 }
 
 /// The block comments have read at most the budget they spent, the bytes
@@ -2111,7 +2140,7 @@ spec fn work_ok(m: Scans, n: int, pos: int) -> bool {
 /// comments' at most `356 n` (`n (n + 12) / 2` up to 700 bytes, `18 n +
 /// 200000` after).
 spec fn total_reads(m: Scans) -> int {
-    m.local@ + m.block@ + m.string_miss.reads@ + m.triple_miss.reads@
+    m.local@.reads + m.block@ + m.string_miss.reads@ + m.triple_miss.reads@
 }
 
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
@@ -2124,6 +2153,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
     ensures
         total_reads(m) <= 410 * n,
 {
+    lemma_owes_total(48, 1, m.local@, n);
     // The block comments: the budget bound, or the product of scans and length.
     if n <= 700 {
         assert(m.block@ <= 356 * n) by (nonlinear_arith)
@@ -2175,7 +2205,7 @@ impl Scans {
             no_block_close: false,
             budget,
             last_tick: last,
-            local: Ghost(len as int),
+            local: Ghost(Work { reads: len as int, front: len as int }),
             block: Ghost(0),
             calls: Ghost(0),
             budget0: Ghost(budget as int),
@@ -2274,12 +2304,18 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
         encode_utf8_valid_utf8(s@);
         is_char_boundary_start_end_of_seq(s.spec_bytes());
     }
-    let spaces = take_spaces(s, pos, &mut scans.local);
+    let ghost w0 = scans.local@;
+    let mut taken: Ghost<int> = Ghost(w0.reads);
+    let spaces = take_spaces(s, pos, &mut taken);
+    scans.local = Ghost(Work { reads: taken@, front: w0.front });
     if spaces > pos {
+        proof {
+            lemma_local_step(w0, scans.local@, pos as int, spaces as int, n as int);
+        }
         return (K::WHITESPACE, spaces - pos);
     }
     // The four bytes the next four checks look at.
-    scans.local = Ghost(scans.local@ + 4);
+    scans.local = Ghost(Work { reads: scans.local@.reads + 4, front: w0.front });
     if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'/' {
         let mut i = pos + 2;
         while i < n && b[i] != b'\r' && b[i] != b'\n'
@@ -2296,11 +2332,17 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
                 lemma_ascii_char(b@, i as int);
             }
         }
-        scans.local = Ghost(scans.local@ + (i - pos) as int);
+        scans.local = Ghost(Work { reads: scans.local@.reads + (i - pos) as int, front: w0.front });
+        proof {
+            lemma_local_step(w0, scans.local@, pos as int, i as int, n as int);
+        }
         return (K::COMMENT, i - pos);
     }
     if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' && !scans.no_block_close {
         if let Some(len) = block_at(s, pos, scans) {
+            proof {
+                lemma_local_step(w0, scans.local@, pos as int, (pos + len) as int, n as int);
+            }
             return (K::COMMENT, len);
         }
     }
@@ -2308,6 +2350,9 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
         // The scan is `string_at`, proved; a string it finds ends where it says.
         let (end, _) = string_at(s, pos, &mut scans.string_miss, &mut scans.triple_miss);
         if let Some(end) = end {
+            proof {
+                lemma_local_step(w0, scans.local@, pos as int, end as int, n as int);
+            }
             return (K::STRING_LIT, end - pos);
         }
     }
@@ -2315,7 +2360,11 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
         // Past a failed string scan, whose memo's `last` is the next byte.
         assert(scans_ok(*scans, s.spec_bytes(), pos as int + 1));
     }
-    text_token(s, pos, mode, scans)
+    let r = text_token(s, pos, mode, scans);
+    proof {
+        lemma_local_step(w0, scans.local@, pos as int, (pos + r.1) as int, n as int);
+    }
+    r
 }
 
 /// The token at `pos` of `s` in `mode` that is no white space, comment or
@@ -2333,32 +2382,40 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usi
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         block_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
-        final(scans).local@ <= old(scans).local@ + 12 * r.1 + 28,
+        old(scans).local@.reads <= final(scans).local@.reads,
+        final(scans).local@.reads <= old(scans).local@.reads + 12 * r.1 + 28,
+        final(scans).local@.front == old(scans).local@.front,
 {
     let b = s.as_bytes();
+    let ghost w0 = scans.local@;
+    let mut taken: Ghost<int> = Ghost(w0.reads);
     let (text_kind, end) = match mode {
         Mode::StartQuery | Mode::StartCommand => (
             K::COMMAND_WORD,
-            take_text(s, pos, b"[]()/|\"", true, &mut scans.local),
+            take_text(s, pos, b"[]()/|\"", true, &mut taken),
         ),
-        Mode::Source => (K::SOURCE_TEXT, source_text_at(s, pos, &mut scans.local)),
+        Mode::Source => (K::SOURCE_TEXT, source_text_at(s, pos, &mut taken)),
         Mode::Policy => (
             K::POLICY_PART,
-            take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false, &mut scans.local),
+            take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false, &mut taken),
         ),
-        Mode::Unknown => (K::UNKNOWN_WORD, take_text(s, pos, b"|\"", true, &mut scans.local)),
-        Mode::Promql => (K::PROMQL_WORD, take_text(s, pos, b"|()\"", true, &mut scans.local)),
+        Mode::Unknown => (K::UNKNOWN_WORD, take_text(s, pos, b"|\"", true, &mut taken)),
+        Mode::Promql => (K::PROMQL_WORD, take_text(s, pos, b"|()\"", true, &mut taken)),
         Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
     };
     if end > pos {
+        scans.local = Ghost(Work { reads: taken@, front: w0.front });
         return (text_kind, end - pos);
     }
     if b[pos] == b'`' {
-        if let Some(end) = quoted_identifier_at(s, pos, scans.last_tick, &mut scans.local) {
+        if let Some(end) = quoted_identifier_at(s, pos, scans.last_tick, &mut taken) {
+            scans.local = Ghost(Work { reads: taken@, front: w0.front });
             return (K::QUOTED_IDENT, end - pos);
         }
     }
-    expression_token(s, pos, matches!(mode, Mode::Names), &mut scans.local)
+    let r = expression_token(s, pos, matches!(mode, Mode::Names), &mut taken);
+    scans.local = Ghost(Work { reads: taken@, front: w0.front });
+    r
 }
 
 /// The expression token at `pos` of `s` (`tok_at`), or a character no token
@@ -2370,6 +2427,7 @@ fn expression_token(s: &str, pos: usize, names: bool, reads: &mut Ghost<int>) ->
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        old(reads)@ <= final(reads)@,
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
         final(reads)@ <= old(reads)@ + 2 * r.1 + 4,
@@ -2390,6 +2448,7 @@ fn expression_token(s: &str, pos: usize, names: bool, reads: &mut Ghost<int>) ->
                     <= b'9') || (b'a' <= b[end] && b[end] <= b'z') || (b'A' <= b[end] && b[end]
                     <= b'Z'))
                     invariant
+                        old(reads)@ <= reads@,
                         n == s.spec_bytes().len(),
                         b@ == s.spec_bytes(),
                         valid_utf8(b@),
