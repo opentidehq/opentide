@@ -159,3 +159,15 @@ path = "fuzz_targets/semantic.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "core"
+path = "fuzz_targets/core.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "catalogs"
+path = "fuzz_targets/catalogs.rs"
+test = false
+doc = false
