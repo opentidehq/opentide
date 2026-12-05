@@ -292,6 +292,7 @@ pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
         ),
 {
     let b = s.as_bytes();
+    let _len = b.len();
     let ghost before = *memo;
     let mut rd = Ghost(memo.reads@);
     let mut end = digits_end(b, start + 1, &mut rd);
@@ -329,6 +330,7 @@ pub(super) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
         ),
 {
     let b = s.as_bytes();
+    let _len = b.len();
     let ghost before = *memo;
     let mut rd = Ghost(memo.reads@);
     let digits = digits_end(b, start + 1, &mut rd);
@@ -539,9 +541,9 @@ fn find_open(b: &[u8], from: usize, to: usize, rd: &mut Ghost<int>) -> (r: bool)
     let mut i = from;
     while i + 1 < to
         invariant
-            from <= i,
+            from <= i <= to,
             to <= b@.len(),
-            i <= to || i == from,
+            rd@ == old(rd)@,
         decreases to - i,
     {
         if b[i] == b'/' && b[i + 1] == b'*' {
@@ -609,11 +611,11 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
     proof {
         if quote == 0x22u8 {
             if before.qd@ > start + 1 {
-                assert(bs[start as int + 1] != 0x22u8);
+                assert(b@[start as int + 1] != 0x22u8);
             }
         } else {
             if before.qs@ > start + 1 {
-                assert(bs[start as int + 1] != 0x27u8);
+                assert(b@[start as int + 1] != 0x27u8);
             }
         }
     }
@@ -621,14 +623,14 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
     let mut last: Option<usize> = None;
     while i < len && b[i] != 13 && b[i] != 10 && !(b[i] == quote && b[i - 1] != b'\\')
         invariant
-            len == bs.len(),
+            len == b@.len(),
             start + 2 <= i <= len,
-            bs[start as int + 1] == quote,
+            b@[start as int + 1] == quote,
             quote == 0x22u8 || quote == 0x27u8,
             match last {
-                None => forall|k: int| start + 2 <= k < i ==> (#[trigger] bs[k]) != quote,
-                Some(e) => start + 3 <= e <= i && bs[e - 1] == quote && forall|k: int|
-                    e <= k < i ==> (#[trigger] bs[k]) != quote,
+                None => forall|k: int| start + 2 <= k < i ==> (#[trigger] b@[k]) != quote,
+                Some(e) => start + 3 <= e <= i && b@[e - 1] == quote && forall|k: int|
+                    e <= k < i ==> (#[trigger] b@[k]) != quote,
             },
         decreases len - i,
     {
@@ -653,8 +655,8 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
     };
     proof {
         // The bytes between the token's end and where the scan stopped hold no quote.
-        assert forall|k: int| end + 1 <= k < ex implies (#[trigger] bs[k]) != quote by {
-            if i < len && bs[i as int] == quote {
+        assert forall|k: int| end + 1 <= k < ex implies (#[trigger] b@[k]) != quote by {
+            if i < len && b@[i as int] == quote {
                 assert(end == i + 1);
             }
         }
@@ -718,7 +720,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             let t = before.tail->Some_0;
             assert(t <= start + 1);
             if t <= start {
-                assert(bs[start as int] != 0x60u8);
+                assert(b@[start as int] != 0x60u8);
             }
         }
     }
@@ -729,7 +731,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
     let mut found: Option<usize> = None;
     while i < limit && found.is_none()
         invariant
-            len == bs.len(),
+            len == b@.len(),
             limit <= len,
             start + 1 <= i <= limit,
             before.last@ <= start,
@@ -739,9 +741,9 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             rd0 <= rd@,
             match found {
                 None => rd@ <= rd0 + 2 * (i - (start + 1)) && match run {
-                    None => forall|k: int| start + 1 <= k < i ==> (#[trigger] bs[k]) != 0x60u8,
-                    Some(re) => start + 2 <= re <= i && bs[re as int - 1] == 0x60u8
-                        && forall|k: int| re <= k < i ==> (#[trigger] bs[k]) != 0x60u8,
+                    None => forall|k: int| start + 1 <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
+                    Some(re) => start + 2 <= re <= i && b@[re as int - 1] == 0x60u8
+                        && forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
                 },
                 Some(e) => rd@ <= rd0 + 2 * (e - (start + 1)) && start + 1 < e && e <= limit,
             },
@@ -757,7 +759,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             proof {
                 // No backtick at or after the tail: a run does not pass it.
                 if (before.tail is Some) && re > limit {
-                    assert(bs[limit as int] == 0x60u8);
+                    assert(b@[limit as int] == 0x60u8);
                 }
             }
             if (re - i) % 2 == 1 {
@@ -771,7 +773,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             i += 1;
             proof {
                 if let Some(re) = run {
-                    assert(forall|k: int| re <= k < i ==> (#[trigger] bs[k]) != 0x60u8);
+                    assert(forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8);
                 }
             }
         }
@@ -851,7 +853,7 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
     proof {
         // The front of the index scans is not past this `[`.
         if before.bracket@ > start {
-            assert(bs[start as int] != 0x5Bu8);
+            assert(b@[start as int] != 0x5Bu8);
         }
     }
     let mut rd = Ghost(memo.reads@);
@@ -861,9 +863,9 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
     let mut done = false;
     while !done
         invariant
-            len == bs.len(),
+            len == b@.len(),
             start + 1 <= i <= len,
-            forall|k: int| start + 1 <= k < i ==> is_ws(#[trigger] bs[k]) || is_digit(bs[k]),
+            forall|k: int| start + 1 <= k < i ==> is_ws(#[trigger] b@[k]) || is_digit(b@[k]),
             rd0 <= rd@,
             rd@ <= rd0 + 3 * (i - (start + 1)) + if done {
                 2int

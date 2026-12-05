@@ -67,12 +67,13 @@ impl Memo {
         ensures
             forall|b: Seq<u8>| #[trigger] scans::memo_wf(r, b),
     {
+        let (double, triple, single) = (Skip::new(), Triple::new(), Skip::new());
         let r = Memo {
             no_block_end: false,
             fuel: None,
-            double: Skip::new(),
-            triple: Triple::new(),
-            single: Skip::new(),
+            double,
+            triple,
+            single,
             last: Ghost(0),
             reads: Ghost(0),
             qd: Ghost(0),
@@ -83,6 +84,9 @@ impl Memo {
         };
         proof {
             assert forall|b: Seq<u8>| #[trigger] scans::memo_wf(r, b) by {
+                assert(memo_ok(double, b, 0x22u8));
+                assert(memo_ok(single, b, 0x27u8));
+                assert(triple_ok(triple, b, 0));
                 assert(scans::fuel_spec(b.len() as int) >= 0);
             }
         }
@@ -1234,6 +1238,7 @@ fn find_block_end(bytes: &[u8], from: usize, rd: &mut Ghost<int>) -> (r: Option<
         invariant
             len == bytes@.len(),
             from <= i,
+            rd@ == old(rd)@,
             forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
         decreases bytes@.len() - i,
     {
@@ -1317,6 +1322,7 @@ fn fallback_end(bytes: &[u8], start: usize, rd: &mut Ghost<int>) -> (r: (Option<
         },
         old(rd)@ <= final(rd)@ <= old(rd)@ + fb_bound(bytes@.len() as int, start as int, r.0),
 {
+    let _len = bytes.len();
     (find_block_end(bytes, start + 2, rd), false)
 }
 
@@ -1413,6 +1419,8 @@ fn comment_scan(
                 0 <= k <= states@.len(),
                 states@.len() <= MAX_STATES,
                 spent + *fuel == *old(fuel),
+                rd@ == rd0 + (pos - (start + 2)) + 1,
+                pos - (start + 2) <= spent,
                 base + states@.len() <= old(steps)@ + spent,
                 // One step per state stepped over this character.
                 steps@ <= base + k + if closed {
