@@ -764,6 +764,69 @@ fn names_are_escaped_where_they_become_markdown() {
     }
 }
 
+/// #2802: a rule page's Metadata table wrote `metadata.author`, the
+/// contributors and `metadata.organisation.name` as live Markdown and HTML:
+/// raw HTML, links, images and comments. They are text, as the names are, in
+/// every flavour; a name with a blank line stays in its heading (#2800).
+#[test]
+fn the_author_the_contributors_and_the_organisation_are_text_on_a_rule_page() {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    const AUTHOR: &str = "`` <img src=x onerror=alert(1)> ``";
+    const CONTRIBUTOR: &str = "<script>alert(2)</script> ![i](javascript:3)";
+    const ORGANISATION: &str = "[docs](javascript:alert(4)) <!-- c -->";
+    const NAME: &str = "`\n\n<img src=x onerror=alert(5)>`";
+    let quoted = opentide_schema::node::double_quoted;
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text
+            .replacen("name: Sentinel KQL Rule", &format!("name: {}", quoted(NAME)), 1)
+            .replacen(
+                "  tlp: clear\n",
+                &format!(
+                    "  tlp: clear\n  author: {}\n  contributors:\n    - {}\n  organisation:\n    uuid: 00000000-0000-4000-8000-0000000000aa\n    name: {}\n",
+                    quoted(AUTHOR),
+                    quoted(CONTRIBUTOR),
+                    quoted(ORGANISATION)
+                ),
+                1,
+            );
+        std::fs::write(&file, text).unwrap();
+    });
+    for flavor in ["generic", "github", "gitlab", "azure-devops"] {
+        let written = render(&workspace, Some(flavor)).unwrap();
+        let mut metadata_rows = 0;
+        for (path, page) in &written {
+            // The pages' own HTML (`<br>`, `<details>`) stays; an attack's
+            // does not, and no link or image goes where an attack says.
+            for event in Parser::new_ext(&without_mermaid(page), Options::ENABLE_TABLES) {
+                // A page's own links hold a slug of a name, which may spell
+                // `onerror`: they go to a page, not to a script.
+                let (kind, text, attacks) = match &event {
+                    Event::Html(text) | Event::InlineHtml(text) => (
+                        "HTML",
+                        text.to_string(),
+                        ["onerror", "<script", "javascript:", "<!-- c"].as_slice(),
+                    ),
+                    Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                        ("a link", dest_url.to_string(), ["javascript:"].as_slice())
+                    }
+                    _ => continue,
+                };
+                assert!(
+                    !attacks.iter().any(|attack| text.contains(attack)),
+                    "{flavor}: {path} holds {kind} from the rule's text: {text:?}\n{page}"
+                );
+            }
+            metadata_rows += page
+                .lines()
+                .filter(|line| line.starts_with("| Author |") && line.contains("onerror"))
+                .count();
+        }
+        assert_eq!(metadata_rows, 1, "{flavor}: the author row, as text");
+    }
+}
+
 /// Azure DevOps: wiki links from the wiki's root, a table of contents on
 /// the index pages, and Mermaid in `::: mermaid` blocks with `graph`.
 #[test]
