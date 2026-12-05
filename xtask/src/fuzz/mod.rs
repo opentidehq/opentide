@@ -2,8 +2,13 @@
 //!
 //! `build` compiles `opentide-fuzz-engine` once, for every target, with the
 //! `fuzz` profile and SanitizerCoverage on the crates under test ([`wrapper`]).
-//! `run` fuzzes one target, `list` names them and `smoke` is CI's check that the
-//! engine still finds what it should.
+//! `run` fuzzes one target on several cores for a time (starting the engine again after a
+//! crash, #2762), `list` names the targets and `smoke` is CI's check that the engine still finds
+//! what it should. `replay` runs a corpus through the uninstrumented replay, `cmin` cuts a corpus
+//! to the smallest input for each edge and `triage` groups crashes by signature and minimises
+//! one of each. The commands that need the target's coverage or a process to survive its crash
+//! (`run`, `cmin`, `triage`) are the engine's own (`opentide-fuzz-engine --help`); these start
+//! it with the folders and defaults of this workspace.
 
 pub mod smoke;
 pub mod wrapper;
@@ -26,14 +31,47 @@ pub enum Cmd {
     /// (OPENTIDE_FUZZ_INSTRUMENT, a comma-separated list of crate names, narrows
     /// them). The binary is written to `target/<host>/fuzz/opentide-fuzz-engine`.
     Build,
-    /// Fuzz one target until the time is up or it crashes
+    /// Fuzz one target for the time given, on `--cores` cores
     ///
-    /// Builds first. The corpus and the crashes go to `--out` (by default
-    /// `target/fuzz-out/<target>`). Exit status: 0 the time ran out, 1 the target
-    /// crashed or timed out (the input is in `<out>/crashes`), 2 the run could not happen.
+    /// Builds first. Each core is an engine process with a folder of its own
+    /// (`<out>/cores/<n>/`); they share new entries. A process that ends on a crash, a
+    /// run past 2 s or memory past 4 GB has its input saved and is started again from the
+    /// on-disk corpus, at most 100 times in a run (`--max-restarts`). The run ends when the
+    /// time is up, or after `--plateau-minutes` with no new corpus entry on any core.
+    ///
+    /// Everything goes to `--out` (by default `target/fuzz-out/<target>`): `corpus/` (the
+    /// cores' merged, which the next run starts from), `crashes/` (one input for each crash
+    /// signature, each with a `<name>.json` that says what failed and where) and the cores'
+    /// scratch folders. The target's `seeds/` and `regressions/` start the corpus, and so do
+    /// the `--seeds` given.
+    ///
+    /// Exit status: 0 the time ran out (or the plateau came) and nothing failed, 1 a crash
+    /// was kept, 2 the run could not happen or the restarts were used up.
     Run(RunArgs),
     /// Print the name of each target the engine links
     List,
+    /// Run saved inputs through the uninstrumented replay (nextest, `<target>_saved`)
+    ///
+    /// The inputs a target keeps in git (`seeds/`, `regressions/`, the language corpora) and
+    /// those of `--dir`, a folder with a folder for each target (what `fuzz run` writes: a
+    /// run's `corpus/` is read, its crashes are not). A failure names the file. By default
+    /// `target/fuzz-out` is read when it exists.
+    Replay(ReplayArgs),
+    /// Keep the smallest input for each edge of a corpus
+    ///
+    /// Runs each input once, gives each edge to the smallest input that covers it and keeps
+    /// those. `--dir` is a folder of inputs (by default `<target>/fuzz-out/<target>/corpus`),
+    /// minimised in place unless `--out` names another. Prints the inputs and edges before
+    /// and after: the edges are counted again on the kept inputs, so none is lost without
+    /// the count saying so. An input that kills the process is left out and named.
+    Cmin(CminArgs),
+    /// Group crash inputs by signature and print one minimised input for each
+    ///
+    /// The inputs are the files of the folder given and of the folders named `crashes` under
+    /// it, at any depth (a run's folder, a downloaded artifact). Each has the signature in
+    /// its `<name>.json`, or, with none, the one a run of it finds. Per signature the
+    /// smallest input is shrunk while it still fails the same way and written to `--out`.
+    Triage(TriageArgs),
     /// The engine's check for CI: `magic` is solved from a fixed seed within 60 s,
     /// and `kql` runs for 30 s without a crash
     Smoke(smoke::SmokeArgs),
@@ -47,12 +85,76 @@ pub struct RunArgs {
     /// How long to fuzz, in minutes
     #[arg(long, default_value_t = 1.0)]
     pub minutes: f64,
+    /// Engine processes, each with its own folder and seed; they share new entries
+    #[arg(long, default_value_t = 1)]
+    pub cores: usize,
     /// The engine's random seed, for a reproducible run
     #[arg(long)]
     pub seed: Option<u64>,
     /// Where the corpus and the crashes go
     #[arg(long, value_name = "DIR")]
     pub out: Option<PathBuf>,
+    /// Stop after this many minutes with no new corpus entry on any core
+    #[arg(long, value_name = "MINUTES")]
+    pub plateau_minutes: Option<f64>,
+    /// The most times an engine process is started again after a crash, all cores together
+    #[arg(long, default_value_t = 100)]
+    pub max_restarts: u32,
+    /// The resident-set cap of an engine process, in megabytes (0: none)
+    #[arg(long, default_value_t = 4096)]
+    pub rss_limit_mb: u64,
+    /// Files and folders that start the corpus, besides the target's seeds and regressions
+    #[arg(long = "seeds", value_name = "PATH")]
+    pub seeds: Vec<PathBuf>,
+}
+
+/// `cargo xtask fuzz replay`'s arguments.
+#[derive(Debug, Args)]
+pub struct ReplayArgs {
+    /// The target to replay
+    #[arg(required_unless_present = "all", conflicts_with = "all")]
+    pub target: Option<String>,
+    /// Replay every target
+    #[arg(long)]
+    pub all: bool,
+    /// A folder with a folder for each target (default: `target/fuzz-out`, when it exists)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+}
+
+/// `cargo xtask fuzz cmin`'s arguments.
+#[derive(Debug, Args)]
+pub struct CminArgs {
+    /// The target
+    pub target: String,
+    /// A folder of inputs (default: `target/fuzz-out/<target>/corpus`)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+    /// Where the kept inputs go (default: minimise `--dir` in place)
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
+}
+
+/// `cargo xtask fuzz triage`'s arguments.
+#[derive(Debug, Args)]
+pub struct TriageArgs {
+    /// The folder of crashes (see the command's help for what is read)
+    pub dir: PathBuf,
+    /// The target of an input with no signature file
+    #[arg(long)]
+    pub target: Option<String>,
+    /// Where the minimised inputs go (default: `target/fuzz-triage`)
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
+    /// Print the crashes as JSON, for a tool
+    #[arg(long)]
+    pub json: bool,
+    /// The most runs to minimise one crash
+    #[arg(long, default_value_t = 2000)]
+    pub max_probes: usize,
+    /// The most seconds to minimise one crash
+    #[arg(long, default_value_t = 60)]
+    pub seconds: u64,
 }
 
 /// Runs a command: its exit code.
@@ -64,6 +166,9 @@ pub fn run(command: &Cmd) -> Result<u8> {
         Cmd::Build => build().map(|_| 0),
         Cmd::Run(args) => run_target(args),
         Cmd::List => list().map(|()| 0),
+        Cmd::Replay(args) => replay(args),
+        Cmd::Cmin(args) => cmin(args),
+        Cmd::Triage(args) => triage(args),
         Cmd::Smoke(args) => smoke::run(args),
     }
 }
@@ -208,7 +313,7 @@ pub fn build() -> Result<PathBuf> {
 fn list() -> Result<()> {
     let binary = build()?;
     let status = Command::new(binary)
-        .arg("--list")
+        .arg("list")
         .status()
         .context("run the engine")?;
     if !status.success() {
@@ -233,7 +338,12 @@ pub fn crashes(out: &Path) -> Result<Vec<PathBuf>> {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|n| n.starts_with('.'));
-        if path.is_file() && !hidden {
+        // `<name>.json` beside `<name>` is the signature of that input, not an input.
+        let sidecar = path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && path.with_extension("").is_file();
+        if path.is_file() && !hidden && !sidecar {
             files.push(path);
         }
     }
@@ -250,7 +360,8 @@ pub struct Outcome {
     pub crashes: Vec<PathBuf>,
 }
 
-/// Runs the engine on `target` for `seconds`, with its output on this one's.
+/// Runs one engine process (`worker`) on `target` for `seconds`, with its output on this one's.
+/// It ends on its first crash: `smoke` wants that. `fuzz run` goes through the supervisor.
 ///
 /// # Errors
 /// When the engine cannot be started.
@@ -263,6 +374,7 @@ pub fn run_engine(
 ) -> Result<Outcome> {
     let mut command = Command::new(binary);
     command
+        .arg("worker")
         .arg(target)
         .args(["--seconds", &seconds.to_string()])
         .arg("--out")
@@ -277,6 +389,46 @@ pub fn run_engine(
     })
 }
 
+/// The folders that start a target's corpus: its `seeds/` and `regressions/` in the harness crate,
+/// the ones that exist.
+fn saved_seeds(root: &Path, target: &str) -> Vec<PathBuf> {
+    ["seeds", "regressions"]
+        .iter()
+        .map(|kind| root.join("crates/opentide-fuzz").join(kind).join(target))
+        .filter(|dir| dir.is_dir())
+        .collect()
+}
+
+/// The engine's `run` arguments for `args`, `out` and the seed folders.
+fn run_arguments(args: &RunArgs, out: &Path, seeds: &[PathBuf]) -> Vec<std::ffi::OsString> {
+    let mut command: Vec<std::ffi::OsString> = vec![
+        "run".into(),
+        (&args.target).into(),
+        "--seconds".into(),
+        seconds(args.minutes).to_string().into(),
+        "--cores".into(),
+        args.cores.to_string().into(),
+        "--max-restarts".into(),
+        args.max_restarts.to_string().into(),
+        "--rss-limit-mb".into(),
+        args.rss_limit_mb.to_string().into(),
+        "--out".into(),
+        out.into(),
+    ];
+    if let Some(seed) = args.seed {
+        command.extend(["--seed".into(), seed.to_string().into()]);
+    }
+    if let Some(plateau) = args.plateau_minutes {
+        command.extend([
+            "--plateau-seconds".into(),
+            seconds(plateau).to_string().into(),
+        ]);
+    }
+    command.push("--".into());
+    command.extend(seeds.iter().map(Into::into));
+    command
+}
+
 fn run_target(args: &RunArgs) -> Result<u8> {
     let workspace = workspace()?;
     let binary = build()?;
@@ -286,33 +438,102 @@ fn run_target(args: &RunArgs) -> Result<u8> {
             .join("fuzz-out")
             .join(&args.target)
     });
-    let outcome = run_engine(
-        &binary,
-        &args.target,
-        seconds(args.minutes),
-        args.seed,
-        &out,
-    )?;
-    Ok(report(&outcome, &out))
+    let mut seeds = saved_seeds(&workspace.root, &args.target);
+    seeds.extend(args.seeds.iter().cloned());
+    let status = Command::new(&binary)
+        .args(run_arguments(args, &out, &seeds))
+        .status()
+        .context("run the engine")?;
+    let found = crashes(&out)?;
+    for file in &found {
+        eprintln!("fuzz: the target failed on {}", file.display());
+    }
+    let exit = run_exit(status.code(), found.len());
+    if exit == 2 {
+        eprintln!("fuzz: the run did not complete ({status})");
+    }
+    Ok(exit)
 }
 
-/// Prints what a run found and returns the exit code.
-fn report(outcome: &Outcome, out: &Path) -> u8 {
-    if !outcome.crashes.is_empty() {
-        for file in &outcome.crashes {
-            eprintln!("fuzz: the target failed on {}", file.display());
-        }
-        return 1;
+/// The folder `fuzz run` writes by default.
+fn default_out(workspace: &Workspace) -> PathBuf {
+    workspace.target_directory.join("fuzz-out")
+}
+
+fn replay(args: &ReplayArgs) -> Result<u8> {
+    let workspace = workspace()?;
+    let dir = args
+        .dir
+        .clone()
+        .or_else(|| Some(default_out(&workspace)).filter(|out| out.is_dir()));
+    let mut command = Command::new(cargo());
+    command
+        .current_dir(&workspace.root)
+        .args(["nextest", "run", "--locked", "-p", "opentide-fuzz"])
+        .args(["-E", "test(/_saved$/)", "--no-fail-fast"]);
+    if let Some(target) = &args.target {
+        command.env(TARGET_VARIABLE, target);
     }
-    match outcome.code {
+    if let Some(dir) = dir {
+        let dir = std::path::absolute(&dir).with_context(|| dir.display().to_string())?;
+        eprintln!("fuzz: replaying the saved inputs and {}", dir.display());
+        command.env("OPENTIDE_FUZZ_CORPUS", dir);
+    }
+    let status = command.status().context("run cargo nextest")?;
+    Ok(u8::from(!status.success()))
+}
+
+/// The variable that limits the replay to one target (`opentide_fuzz::saved::TARGET_VARIABLE`).
+const TARGET_VARIABLE: &str = "OPENTIDE_FUZZ_TARGET";
+
+fn cmin(args: &CminArgs) -> Result<u8> {
+    let workspace = workspace()?;
+    let binary = build()?;
+    let dir = args
+        .dir
+        .clone()
+        .unwrap_or_else(|| default_out(&workspace).join(&args.target).join("corpus"));
+    let mut command = Command::new(binary);
+    command.args(["cmin", &args.target, "--dir"]).arg(&dir);
+    if let Some(out) = &args.out {
+        command.arg("--out").arg(out);
+    }
+    let status = command.status().context("run the engine")?;
+    Ok(u8::from(!status.success()) * 2)
+}
+
+fn triage(args: &TriageArgs) -> Result<u8> {
+    let workspace = workspace()?;
+    let binary = build()?;
+    let out = args
+        .out
+        .clone()
+        .unwrap_or_else(|| workspace.target_directory.join("fuzz-triage"));
+    let mut command = Command::new(binary);
+    command
+        .arg("triage")
+        .arg(&args.dir)
+        .arg("--out")
+        .arg(&out)
+        .args(["--max-probes", &args.max_probes.to_string()])
+        .args(["--seconds", &args.seconds.to_string()]);
+    if let Some(target) = &args.target {
+        command.args(["--target", target]);
+    }
+    if args.json {
+        command.arg("--json");
+    }
+    let status = command.status().context("run the engine")?;
+    Ok(u8::from(!status.success()) * 2)
+}
+
+/// The exit code of `fuzz run` from the engine's status and the crashes kept.
+#[must_use]
+pub fn run_exit(code: Option<i32>, kept: usize) -> u8 {
+    match code {
+        Some(0 | 1) if kept > 0 => 1,
         Some(0) => 0,
-        code => {
-            eprintln!(
-                "fuzz: the engine ended with {code:?} and saved no crash under {}",
-                out.display()
-            );
-            2
-        }
+        _ => 2,
     }
 }
 
@@ -356,28 +577,119 @@ mod tests {
     }
 
     #[test]
-    fn a_run_reports_a_crash_before_its_exit_code() {
-        let out = Path::new("out");
-        let clean = Outcome {
-            code: Some(0),
-            crashes: Vec::new(),
+    fn a_run_exits_with_1_for_a_kept_crash_and_2_when_it_did_not_complete() {
+        assert_eq!(run_exit(Some(0), 0), 0);
+        assert_eq!(run_exit(Some(0), 2), 1, "a crash kept, the time ran out");
+        assert_eq!(run_exit(Some(1), 1), 1);
+        assert_eq!(
+            run_exit(Some(1), 0),
+            2,
+            "a crash status with nothing kept is no finding"
+        );
+        assert_eq!(
+            run_exit(Some(2), 1),
+            2,
+            "the restarts were used up, or the run failed"
+        );
+        assert_eq!(run_exit(None, 1), 2, "killed");
+    }
+
+    #[test]
+    fn the_engine_is_given_the_runs_arguments_and_seeds() {
+        let Cmd::Run(args) = crate::parse_subcommand::<Cmd>(&[
+            "run",
+            "kql",
+            "--minutes",
+            "3",
+            "--cores",
+            "2",
+            "--seed",
+            "9",
+            "--plateau-minutes",
+            "0.5",
+            "--max-restarts",
+            "7",
+            "--rss-limit-mb",
+            "512",
+            "--seeds",
+            "extra",
+        ])
+        .expect("run") else {
+            panic!("not run")
         };
-        assert_eq!(report(&clean, out), 0);
-        let crashed = Outcome {
-            code: Some(55),
-            crashes: vec![PathBuf::from("out/crashes/x")],
-        };
-        assert_eq!(report(&crashed, out), 1);
-        let lost = Outcome {
-            code: Some(55),
-            crashes: Vec::new(),
-        };
-        assert_eq!(report(&lost, out), 2);
-        let killed = Outcome {
-            code: None,
-            crashes: Vec::new(),
-        };
-        assert_eq!(report(&killed, out), 2);
+        let arguments: Vec<String> = run_arguments(
+            &args,
+            Path::new("o"),
+            &[PathBuf::from("s1"), PathBuf::from("s2")],
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert_eq!(
+            arguments,
+            [
+                "run",
+                "kql",
+                "--seconds",
+                "180",
+                "--cores",
+                "2",
+                "--max-restarts",
+                "7",
+                "--rss-limit-mb",
+                "512",
+                "--out",
+                "o",
+                "--seed",
+                "9",
+                "--plateau-seconds",
+                "30",
+                "--",
+                "s1",
+                "s2"
+            ]
+        );
+        assert_eq!(args.seeds, [PathBuf::from("extra")]);
+    }
+
+    #[test]
+    fn a_targets_saved_seeds_are_the_folders_that_exist() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let harness = root.path().join("crates/opentide-fuzz");
+        std::fs::create_dir_all(harness.join("seeds/kql")).expect("make seeds");
+        std::fs::create_dir_all(harness.join("regressions/spl")).expect("make regressions");
+        assert_eq!(saved_seeds(root.path(), "kql"), [harness.join("seeds/kql")]);
+        assert_eq!(
+            saved_seeds(root.path(), "spl"),
+            [harness.join("regressions/spl")]
+        );
+        assert!(saved_seeds(root.path(), "eql").is_empty());
+    }
+
+    #[test]
+    fn the_new_commands_parse() {
+        assert!(matches!(
+            crate::parse_subcommand::<Cmd>(&["replay", "kql"]),
+            Ok(Cmd::Replay(args)) if args.target.as_deref() == Some("kql") && !args.all
+        ));
+        assert!(matches!(
+            crate::parse_subcommand::<Cmd>(&["replay", "--all", "--dir", "d"]),
+            Ok(Cmd::Replay(args)) if args.all && args.dir.is_some()
+        ));
+        assert!(
+            crate::parse_subcommand::<Cmd>(&["replay"]).is_err(),
+            "a target or --all"
+        );
+        assert!(crate::parse_subcommand::<Cmd>(&["replay", "kql", "--all"]).is_err());
+        assert!(matches!(
+            crate::parse_subcommand::<Cmd>(&["cmin", "kql", "--dir", "d", "--out", "o"]),
+            Ok(Cmd::Cmin(args)) if args.out.is_some()
+        ));
+        assert!(matches!(
+            crate::parse_subcommand::<Cmd>(&["triage", "crashes", "--target", "kql", "--json"]),
+            Ok(Cmd::Triage(args)) if args.json && args.target.as_deref() == Some("kql")
+        ));
+        assert!(crate::parse_subcommand::<Cmd>(&["triage"]).is_err());
     }
 
     #[test]
