@@ -956,7 +956,7 @@ fn dataset_reads(
         let Some(path) = files.file_paths.get(&rule.uuid) else {
             continue;
         };
-        let Some(text) = std::fs::read(path)
+        let Some(text) = opentide_workspace::read_bounded(path)
             .ok()
             .and_then(|bytes| crate::queries::decode(&bytes).ok())
         else {
@@ -1259,7 +1259,7 @@ pub fn inflight_shards(cx: &Context<'_>) -> Report {
         let mut shards: indexmap::IndexMap<PathBuf, Output> = indexmap::IndexMap::new();
         let mut invalid = Vec::new();
         for path in changed_object_files(&root, cx) {
-            let text = std::fs::read(&path)
+            let text = opentide_workspace::read_bounded(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))
                 .and_then(|bytes| {
                     crate::queries::decode(&bytes).map_err(|error| error.to_string())

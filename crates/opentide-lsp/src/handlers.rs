@@ -819,6 +819,12 @@ fn did_open(session: &mut Session, params: lsp::DidOpenTextDocumentParams) {
         // Some other YAML (`.github/workflows/ci.yml`).
         return;
     }
+    if let Some(error) = session.refuses_text(item.text.len()) {
+        // Never read: its offsets would not fit the `u32`s every position
+        // is made of (#2713).
+        session.refuse_text(uri, "cannot open", error);
+        return;
+    }
     let path = uri_to_path(uri);
     session.discover_root(&path);
     // A byte-order mark is not text: the editor counts no column for it.
@@ -874,6 +880,20 @@ fn did_change(session: &mut Session, params: lsp::DidChangeTextDocumentParams) {
         .map(|d| std::mem::take(&mut d.text))
         .unwrap_or_default();
     let mut text = apply_content_changes(current, params.content_changes);
+    if let Some(error) = session.refuses_text(text.len()) {
+        // The text was taken out of the document: close it, so nothing is
+        // read from a stale or an oversize buffer (#2713).
+        session.refuse_text(&uri, "cannot apply the change to", error);
+        did_close(
+            session,
+            lsp::DidCloseTextDocumentParams {
+                text_document: lsp::TextDocumentIdentifier {
+                    uri: params.text_document.uri,
+                },
+            },
+        );
+        return;
+    }
     if text.starts_with('\u{feff}') {
         text.drain(..'\u{feff}'.len_utf8());
     }
@@ -3246,6 +3266,86 @@ mod tests {
             range_length: None,
             text: text.into(),
         }
+    }
+
+    fn open_params(uri: &str, text: &str, version: i32) -> lsp::DidOpenTextDocumentParams {
+        lsp::DidOpenTextDocumentParams {
+            text_document: lsp::TextDocumentItem {
+                uri: uri.parse().expect("a uri"),
+                language_id: "kql".into(),
+                version,
+                text: text.into(),
+            },
+        }
+    }
+
+    fn errors(session: &mut Session) -> Vec<String> {
+        session
+            .take_outbox()
+            .into_iter()
+            .filter_map(|message| match message {
+                lsp_server::Message::Notification(n)
+                    if n.method == "window/showMessage" && n.params["type"] == 1 =>
+                {
+                    n.params["message"].as_str().map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The decision is a length: the first refused one is `u32::MAX`.
+    #[test]
+    fn the_session_refuses_a_text_at_the_bound_and_not_below_it() {
+        let session = Session::default();
+        assert!(session.refuses_text(0).is_none());
+        assert!(session.refuses_text(u32::MAX as usize - 1).is_none());
+        assert!(session.refuses_text(u32::MAX as usize).is_some());
+        assert!(session.refuses_text(u32::MAX as usize + 1).is_some());
+    }
+
+    #[test]
+    fn did_open_refuses_a_text_at_the_bound_with_an_error_and_keeps_nothing() {
+        let mut session = Session::default();
+        session.initialized = true;
+        session.text_limit = Some(8);
+        did_open(&mut session, open_params("file:///w/a.kql", "T | take", 1));
+        let shown = errors(&mut session);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(
+            shown[0].contains("cannot open file:///w/a.kql"),
+            "{shown:?}"
+        );
+        assert!(shown[0].contains("too large"), "{shown:?}");
+        assert!(session.docs.is_empty());
+        // One byte under the bound opens.
+        did_open(&mut session, open_params("file:///w/a.kql", "T | tak", 1));
+        assert!(errors(&mut session).is_empty());
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
+    }
+
+    #[test]
+    fn did_change_refuses_a_text_at_the_bound_and_closes_the_document() {
+        let mut session = Session::default();
+        session.initialized = true;
+        session.text_limit = Some(8);
+        did_open(&mut session, open_params("file:///w/a.kql", "T", 1));
+        assert!(session.docs.contains_key("file:///w/a.kql"));
+        let edit = |version: i32, text: &str| lsp::DidChangeTextDocumentParams {
+            text_document: lsp::VersionedTextDocumentIdentifier {
+                uri: "file:///w/a.kql".parse().expect("a uri"),
+                version,
+            },
+            content_changes: vec![whole(text)],
+        };
+        did_change(&mut session, edit(2, "T | tak"));
+        assert!(errors(&mut session).is_empty());
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
+        did_change(&mut session, edit(3, "T | take"));
+        let shown = errors(&mut session);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].contains("cannot apply the change"), "{shown:?}");
+        assert!(!session.docs.contains_key("file:///w/a.kql"));
     }
 
     fn at(text: &str, line: u32, character: u32) -> usize {

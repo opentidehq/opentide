@@ -1004,6 +1004,9 @@ pub(crate) struct Session {
     pub caps: ClientCaps,
     /// `initialize` was answered: logs go to the client.
     pub initialized: bool,
+    /// A lower text bound than the 4 GiB one, which tests set to try the
+    /// edge without a 4 GiB text; `None` in the server (#2713).
+    pub text_limit: Option<u64>,
     /// Bumped by anything that can change an analysis: an edit, a file on
     /// disk, `visibility.toml`, the roots. A cached analysis is current only
     /// for the generation it ran in (#185 P1.3).
@@ -3236,6 +3239,40 @@ impl Session {
 
     pub(crate) fn log_warning(&self, message: &str) {
         self.log(lsp_types::MessageType::WARNING, message);
+    }
+
+    /// Whether a document of `len` bytes is refused: at or past the text
+    /// bound (`opentide_core::text_bound`), which every lexer, parser and
+    /// position kernel the server calls assumes (#2713). Tests lower
+    /// [`text_limit`](Self::text_limit) to try the edge without 4 GiB.
+    pub(crate) fn refuses_text(
+        &self,
+        len: usize,
+    ) -> Option<opentide_core::text_bound::TextTooLarge> {
+        let len = len as u64;
+        match self.text_limit {
+            Some(limit) if len >= limit => Some(opentide_core::text_bound::TextTooLarge { len }),
+            _ => opentide_core::text_bound::check_len(len).err(),
+        }
+    }
+
+    /// Tell the user a document was refused (`window/showMessage`, an error:
+    /// `didOpen` and `didChange` are notifications, with no response to
+    /// carry one).
+    pub(crate) fn refuse_text(
+        &self,
+        uri: &str,
+        what: &str,
+        error: opentide_core::text_bound::TextTooLarge,
+    ) {
+        let message = format!("opentide: {what} {uri}: {error}");
+        self.log_warning(&message);
+        if self.initialized {
+            self.notify::<lsp_types::notification::ShowMessage>(lsp_types::ShowMessageParams {
+                typ: lsp_types::MessageType::ERROR,
+                message,
+            });
+        }
     }
 
     /// Tell the user once per session that a file of theirs is broken; the

@@ -38,9 +38,18 @@ pub fn highlight(language_id: &str, bytes: &[u8]) -> Result<JsValue, JsValue> {
 fn highlight_json(language_id: &str, bytes: &[u8]) -> Result<String, String> {
     let language =
         LanguageId::parse(language_id).ok_or_else(|| format!("unknown language {language_id}"))?;
+    // Before the bytes are read: the engine's offsets are `u32` (#2713).
+    refuse_oversize(bytes.len())?;
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let result = analysis::highlight(language, text);
+    let result = analysis::try_highlight(language, text).map_err(|e| e.to_string())?;
     serde_json::to_string(&result).map_err(|e| e.to_string())
+}
+
+/// The error message for a text of `len` bytes at or past the text bound
+/// (4 GiB less one byte), `Ok` below it: the length is the decision, so a test
+/// tries the edge without a 4 GiB array.
+fn refuse_oversize(len: usize) -> Result<(), String> {
+    opentide::analysis::check_text_len(len as u64).map_err(|e| e.to_string())
 }
 
 /// The engine's version: the crate version every `opentide-*` crate shares.
@@ -119,6 +128,14 @@ mod tests {
                 .unwrap_err()
                 .contains("utf-8"),
         );
+    }
+
+    #[test]
+    fn a_text_at_four_gib_is_an_error_before_it_is_read() {
+        assert!(super::refuse_oversize(u32::MAX as usize - 1).is_ok());
+        let error = super::refuse_oversize(u32::MAX as usize).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+        assert!(error.contains("4294967295"), "{error}");
     }
 
     #[test]

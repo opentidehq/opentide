@@ -101,7 +101,16 @@ impl Run<'_> {
         // read is an error (#1936).
         let stdin = || {
             let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)?;
+            // One byte past the text bound is read, so a longer stream is
+            // refused, never cut short (#2713).
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(
+                    std::io::stdin(),
+                    opentide_core::text_bound::TEXT_LIMIT + 1,
+                ),
+                &mut bytes,
+            )?;
+            opentide_workspace::check_file_len(bytes.len() as u64)?;
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         };
         run(

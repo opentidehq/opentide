@@ -80,7 +80,7 @@ impl Promoted {
     ///
     /// The file cannot be read or written: the message names it.
     pub fn restore(&self) -> Result<Restored, String> {
-        let now = match std::fs::read(&self.path) {
+        let now = match opentide_workspace::read_bounded(&self.path) {
             Ok(now) => now,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Restored::Missing);
@@ -441,7 +441,7 @@ fn plan_file(
     target: &str,
     events: &mut Vec<Event>,
 ) -> Result<Option<(PathBuf, Vec<u8>, Before)>, Stop> {
-    let bytes = std::fs::read(path)
+    let bytes = opentide_workspace::read_bounded(path)
         .map_err(|error| Stop::Failed(format!("{}: {error}", path.display())))?;
     // A file that does not read as YAML fails the run (UC-6.0d).
     let document = node::load_bytes(&bytes).map_err(|error| {
@@ -650,7 +650,7 @@ mod tests {
         let drawn = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
         let after = paths
             .iter()
-            .map(|path| std::fs::read(path).unwrap())
+            .map(|path| opentide_workspace::read_bounded(path).unwrap())
             .collect();
         (outcome.1, drawn, after)
     }
@@ -686,7 +686,7 @@ mod tests {
             opentide_workspace::fs::write_atomically(&path, b"y").unwrap();
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
             assert_eq!(mode, kept, "{kept:o}");
-            assert_eq!(std::fs::read(&path).unwrap(), b"y");
+            assert_eq!(opentide_workspace::read_bounded(&path).unwrap(), b"y");
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         }
     }
@@ -907,12 +907,15 @@ mod tests {
             uuid: None,
         };
         assert_eq!(file.restore(), Ok(Restored::Done));
-        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(
+            opentide_workspace::read_bounded(&path).unwrap(),
+            b"original"
+        );
         // Put back already (a signal's restore, then the run's).
         assert_eq!(file.restore(), Ok(Restored::Done));
         std::fs::write(&path, "edited").unwrap();
         assert_eq!(file.restore(), Ok(Restored::Edited));
-        assert_eq!(std::fs::read(&path).unwrap(), b"edited");
+        assert_eq!(opentide_workspace::read_bounded(&path).unwrap(), b"edited");
         std::fs::remove_file(&path).unwrap();
         assert_eq!(file.restore(), Ok(Restored::Missing));
         assert!(!path.exists());
@@ -959,7 +962,7 @@ mod tests {
         assert_eq!(written[0].path, paths[0]);
         assert_eq!(written[0].original, RULE.as_bytes());
         assert_eq!(
-            std::fs::read(&paths[0]).unwrap(),
+            opentide_workspace::read_bounded(&paths[0]).unwrap(),
             RULE.replace("STAGING", "PRODUCTION").into_bytes()
         );
     }

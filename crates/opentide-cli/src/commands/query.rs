@@ -238,7 +238,7 @@ fn query_text(args: &Args, cx: &Context<'_>) -> Result<Option<String>, Box<Repor
     }
     if let Some(file) = &args.query_file {
         let path = cx.cwd.join(file);
-        return match std::fs::read(&path) {
+        return match opentide_workspace::read_bounded(&path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 Ok(Some(
@@ -2049,6 +2049,50 @@ mod tests {
         let empty = [ok("soc", answered(&["a"], Vec::new()))];
         let (out, _) = text_of(&tables(&Args::default(), &empty, &terminal));
         assert_eq!(out, "soc  0 rows\n\n");
+    }
+
+    #[test]
+    fn a_query_file_of_four_gib_is_a_usage_error() {
+        let scratch = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs::<&str, &str>([]);
+        let terminal = Terminal::plain(crate::mode::Mode::Json);
+        let never = || false;
+        let stdin = || Ok(String::new());
+        let log: crate::logging::Sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cx = Context {
+            repo: None,
+            env: &env,
+            cwd: scratch.path(),
+            proxy: None,
+            terminal: &terminal,
+            interrupted: &never,
+            stdin: &stdin,
+            now: at("2026-10-27T08:00:00Z"),
+            log: &log,
+        };
+        let args = |file: &str| Args {
+            query_file: Some(file.to_owned()),
+            platform: "elastic".into(),
+            ..Args::default()
+        };
+        // A file of 4 GiB less one byte is a usage error, as an unreadable one
+        // is: its length is read before a byte is, so the sparse file here
+        // allocates nothing (#2713).
+        std::fs::File::create(scratch.path().join("big.kql"))
+            .and_then(|file| file.set_len(u64::from(u32::MAX)))
+            .unwrap();
+        let report = query_text(&args("big.kql"), &cx).unwrap_err();
+        let failure = report.outcome.failure.clone().unwrap();
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        assert_eq!(failure.code, code::USAGE_INVALID_VALUE);
+        assert!(
+            failure
+                .message
+                .starts_with("cannot read --query-file big.kql: the text is too large"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(failure.argument.as_deref(), Some("--query-file"));
     }
 
     #[test]

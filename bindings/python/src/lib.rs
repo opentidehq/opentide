@@ -128,6 +128,9 @@ type Token = (usize, usize, usize, usize, String);
 #[pyfunction]
 fn highlight(py: Python<'_>, text: String, language: &str) -> PyResult<Vec<Token>> {
     let language = parse_language(language)?;
+    if let Some(message) = oversize(text.len()) {
+        return Err(PyValueError::new_err(message));
+    }
     Ok(py.detach(|| {
         let lines = LineStarts::new(&text);
         analysis::highlight(language, &text)
@@ -153,6 +156,16 @@ fn describe_code(code: &str) -> Option<&'static str> {
 #[pyfunction]
 fn language_for_path(path: &str) -> Option<&'static str> {
     language_of(path).map(LanguageId::as_str)
+}
+
+/// The `ValueError` message for a text of `len` bytes at or past the text
+/// bound (4 GiB less one byte): the engine's offsets are `u32`, and a longer
+/// text would get wrong spans, not an error (#2713). The length is the
+/// decision, so a test tries the edge without a 4 GiB string.
+fn oversize(len: usize) -> Option<String> {
+    analysis::check_text_len(len as u64)
+        .err()
+        .map(|error| error.to_string())
 }
 
 fn parse_language(name: &str) -> PyResult<LanguageId> {
@@ -247,6 +260,15 @@ mod _native {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_at_four_gib_is_refused_and_below_it_is_not() {
+        assert!(oversize(0).is_none());
+        assert!(oversize(u32::MAX as usize - 1).is_none());
+        let message = oversize(u32::MAX as usize).expect("refused");
+        assert!(message.contains("too large"), "{message}");
+        assert!(oversize(usize::MAX).is_some());
+    }
 
     #[test]
     fn the_cargo_version_reads_as_maturin_writes_it() {
