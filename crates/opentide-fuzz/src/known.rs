@@ -47,7 +47,7 @@ struct ClassFile {
     // The rows of `[[known]]` are read by `saved::parse_known`.
     #[serde(default)]
     #[expect(dead_code, reason = "read by saved::parse_known")]
-    known: Vec<toml::Value>,
+    known: Vec<serde::de::IgnoredAny>,
     #[serde(default)]
     class: Vec<Class>,
 }
