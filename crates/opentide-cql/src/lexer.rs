@@ -512,6 +512,28 @@ pub open spec fn ends_or(r: Option<usize>, stop: int) -> int {
     }
 }
 
+/// Adds `n` bytes read to the ghost count, and, in a test build, to the
+/// runtime count the tests bound (`READS`): every read the proof counts goes
+/// through here, so the two counts are the same.
+#[inline]
+fn add_reads(reads: &mut Ghost<int>, n: usize)
+    ensures
+        final(reads)@ == old(reads)@ + n,
+{
+    count_reads(n);
+    *reads = Ghost(reads@ + n as int);
+}
+
+/// Counts `n` bytes read, in a test build (`READS`). Claims nothing.
+#[verifier::external_body]
+#[inline]
+fn count_reads(n: usize) {
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 /// The end of a string's body from `from`: `string_body`. It reads each byte
 /// up to where it stops once.
 fn string_body_end(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
@@ -532,7 +554,7 @@ fn string_body_end(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<
             old(reads)@ <= reads@ <= old(reads)@ + j - from,
         decreases len - j,
     {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         if b[j] == b'"' {
             return Some(j + 1);
         }
@@ -580,7 +602,7 @@ fn string_end(s: &str, i: usize, memo: &mut Memo, reads: &mut Ghost<int>) -> (r:
     if i >= b.len() {
         return None;
     }
-    *reads = Ghost(reads@ + 1);
+    add_reads(reads, 1);
     if b[i] != b'"' {
         return None;
     }
@@ -624,11 +646,11 @@ fn line_end_of(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: usize)
             old(reads)@ <= reads@ <= old(reads)@ + j - from,
         decreases len - j,
     {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         j += 1;
     }
     // The byte the loop stopped at.
-    *reads = Ghost(reads@ + 1);
+    add_reads(reads, 1);
     j
 }
 
@@ -652,7 +674,7 @@ fn star_slash_at(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<us
             old(reads)@ <= reads@ <= old(reads)@ + 2 * (j - from),
         decreases len - j,
     {
-        *reads = Ghost(reads@ + 2);
+        add_reads(reads, 2);
         if b[j] == b'*' && b[j + 1] == b'/' {
             return Some(j + 2);
         }
@@ -736,7 +758,7 @@ fn comment_at(s: &str, i: usize, memo: &mut Memo, reads: &mut Ghost<int>) -> (r:
     if i >= len || len - i < 2 {
         return None;
     }
-    *reads = Ghost(reads@ + 2);
+    add_reads(reads, 2);
     if b[i] != b'/' {
         return None;
     }
@@ -850,7 +872,7 @@ fn class_close(b: &[u8], i: usize, reads: &mut Ghost<int>) -> (r: (Option<usize>
     let len = b.len();
     let mut start = i + 1;
     if start < len {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         if b[start] == b'^' {
             start += 1;
         }
@@ -863,7 +885,7 @@ fn class_close(b: &[u8], i: usize, reads: &mut Ghost<int>) -> (r: (Option<usize>
     }
     // A `]` right after `[` or `[^` is a member; if no `]` closes the class, it closes it.
     if start < len {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         if b[start] == b']' {
             if let Some(end) = class_body_end(b, start + 1, reads) {
                 return (Some(end), false);
@@ -901,7 +923,7 @@ fn class_body_end(b: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<u
             old(reads)@ <= reads@ <= old(reads)@ + 2 * (j - from),
         decreases len - j,
     {
-        *reads = Ghost(reads@ + 2);
+        add_reads(reads, 2);
         let c = b[j];
         if c == b']' {
             proof {
@@ -1038,13 +1060,13 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo, reads: &mut Ghost<int>) ->
             },
         decreases (len - j) as int + if stopped { 0int } else { 1int },
     {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         let c = bytes[j];
         if c == b'/' || c == b'\r' || c == b'\n' {
             stopped = true;
         } else if c == b'\\' {
             if j + 1 < len {
-                *reads = Ghost(reads@ + 1);
+                add_reads(reads, 1);
             }
             if j + 1 < len && bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
                 j += 2;
@@ -1113,6 +1135,14 @@ fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
 /// kind and end. Trusted: logos's lexer is outside the proof; every token it
 /// matches is non-empty ASCII text, so it ends on a char boundary inside the
 /// source (docs/internal/proofs.md).
+///
+/// Trusted too, for the work bound (#2711): `Punct` is fixed text, no regex,
+/// and its longest token is `<=>`, three bytes, so logos's DFA reads at most
+/// three bytes from `start`, matched or not, and never looks past them; the
+/// caller charges three to `reads` for each call. It is the CQL lexer's only
+/// logos scan, and it is not resumed: where it matches nothing, the driver
+/// reads the one character itself and moves past it (an `ERROR_TOKEN`), so a
+/// failed match costs its three bytes once, paid by that character.
 #[verifier::external_body]
 fn punct_at(s: &str, start: usize) -> (r: Option<(K, usize)>)
     ensures
@@ -1637,7 +1667,7 @@ fn field_width(s: &str, i: usize, reads: &mut Ghost<int>) -> (r: usize)
         r == field_w(s.spec_bytes(), i as int),
         final(reads)@ == old(reads)@ + 2,
 {
-    *reads = Ghost(reads@ + 2);
+    add_reads(reads, 2);
     let bytes = s.as_bytes();
     let lead = bytes[i];
     proof {
@@ -1693,7 +1723,7 @@ fn kept(s: &str, i: usize, keep: Keep, reads: &mut Ghost<int>) -> (r: usize)
         keep is Space && r > 0 ==> r == 1,
         old(reads)@ <= final(reads)@ <= old(reads)@ + 3,
 {
-    *reads = Ghost(reads@ + 1);
+    add_reads(reads, 1);
     let c = s.as_bytes()[i];
     let ascii = match keep {
         Keep::Space => is_space(c),
@@ -1783,7 +1813,7 @@ fn byte_at(s: &str, i: usize, reads: &mut Ghost<int>) -> (r: u8)
         i >= s.spec_bytes().len() ==> r == 0,
         final(reads)@ == old(reads)@ + 1,
 {
-    *reads = Ghost(reads@ + 1);
+    add_reads(reads, 1);
     let b = s.as_bytes();
     if i < b.len() {
         b[i]
@@ -2065,7 +2095,7 @@ fn text_is(s: &str, start: usize, end: usize, word: &str, fold: bool, reads: &mu
             old(reads)@ <= reads@ <= old(reads)@ + at,
         decreases want@.len() - at,
     {
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         let got = bytes[start + at];
         let got = if fold {
             lower(got)
@@ -2309,7 +2339,7 @@ fn scan_word(s: &str, start: usize, flags: Flags, reads: &mut Ghost<int>) -> (r:
         proof {
             read = read + 1;
         }
-        *reads = Ghost(reads@ + 1);
+        add_reads(reads, 1);
         if c == b':' {
             proof {
                 lemma_ascii_at(s, i as int);
@@ -2669,7 +2699,28 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
 {
-    lex_driver(source).out
+    let mut reads: Ghost<int> = Ghost(0);
+    lex_reading(source, &mut reads)
+}
+
+/// The lexemes of `source`, as `lex` returns them: they tile it, and the
+/// bytes every scan of the run read, added to `reads`, are at most `WORK_C`
+/// for each byte of the source (#2711). The whole run is here: the driver
+/// has no post-pass.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the count")
+)]
+fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+        final(reads)@ <= old(reads)@ + WORK_C * source.spec_bytes().len(),
+{
+    let driver = lex_driver(source);
+    proof {
+        *reads = Ghost(reads@ + driver.work(source).reads);
+    }
+    driver.out
 }
 
 /// The driver once it has lexed `source`: its lexemes tile the source, the
@@ -3563,7 +3614,7 @@ impl Driver {
         let ghost l0 = *self;
         // logos reads the punctuation's bytes: three at most, its longest
         // token's (trusted, `punct_at`).
-        self.reads = Ghost(self.reads@ + 3);
+        add_reads(&mut self.reads, 3);
         match punct_at(s, start) {
             Some((kind, end)) => {
                 proof {
@@ -3622,6 +3673,10 @@ impl Driver {
     }
 
     /// A string, tag, number, word, regex or pattern; whether one started at `self.pos`.
+    // rlimit(30): one body proves `spent` for every scan it may run (string,
+    // regex, number, tag, pattern, word, the longest of four in an operand),
+    // each with the opaque `Driver::fronts` revealed and a memo front that may
+    // move, and the solver needs that many case splits in one query.
     #[verifier::rlimit(30)]
     #[expect(clippy::too_many_lines, reason = "the token's scans, and the proof of their reads")]
     fn atom(&mut self, s: &str, was_field: bool) -> (r: bool)
@@ -4248,6 +4303,10 @@ impl Driver {
     }
 
     /// `$name` or `$"quoted name"`, after the `$` (`[FIELD_CHAR*+\-:/]+`); `(` follows.
+    // rlimit(30): three scans (string, word, comment), each of which may move
+    // a memo front (`string`, `block`), and the reads of all three summed
+    // against the revealed `Driver::fronts` across the comment-outruns-name
+    // branch, which pushes two lexemes.
     #[verifier::rlimit(30)]
     #[expect(clippy::collapsible_if, reason = "Verus takes no let-chains")]
     fn saved_query(&mut self, s: &str)
@@ -4356,6 +4415,13 @@ fn closes(kind: K, frame: Frame) -> bool {
 
 } // verus!
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes the scans read on this thread, as the ghost `reads` counts
+    /// them (`add_reads`): a work count, not a wall clock.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The lexer as it was before its proof (#2639), over characters: what the
 /// proved driver is checked against.
 #[cfg(test)]
@@ -4364,124 +4430,24 @@ mod as_before;
 
 #[cfg(test)]
 mod tests {
-    use super::as_before::{char_at, comment_end, skip_while};
+    use super::as_before::{
+        OldMemo, class_end_as_before, comment_end_as_before, regex_body_end_as_before,
+        string_end_as_before,
+    };
     use super::*;
 
-    // The scans the memo guards as they were before their proof (#2639): over
-    // characters, kept to check the byte kernels against.
-    /// Where a scan for a closing delimiter already failed: every later start of the same kind
-    /// fails too (the scan from there walks the same characters), so it is not repeated, which
-    /// would make a source of unterminated openers quadratic.
-    #[derive(Clone, Copy, Debug)]
-    struct OldMemo {
-        /// No `*/` follows a `/*` from here on.
-        block: usize,
-        /// No closing quote follows a `"` from here on.
-        string: usize,
-        /// No `]` follows a `[` from here to the end of the line (`.1`).
-        class: (usize, usize),
-    }
-
-    impl OldMemo {
-        const NONE: Self = Self {
-            block: usize::MAX,
-            string: usize::MAX,
-            class: (usize::MAX, 0),
-        };
-    }
-
-    /// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
-    fn string_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
-        if char_at(s, i) != Some('"') || i >= memo.string {
-            return None;
-        }
-        let mut j = i + 1;
-        let end = loop {
-            match char_at(s, j) {
-                None => break None,
-                Some('"') => break Some(j + 1),
-                Some('\\') => match char_at(s, j + 1) {
-                    Some(c) => j += 1 + c.len_utf8(),
-                    None => break None,
-                },
-                Some(c) => j += c.len_utf8(),
-            }
-        };
-        if end.is_none() {
-            memo.string = i;
-        }
-        end
-    }
-
-    /// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
-    fn comment_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<(K, usize)> {
-        let rest = s.get(i..)?;
-        if rest.starts_with("//") {
-            let end = skip_while(s, i, |c| c != '\r' && c != '\n');
-            Some((K::LINE_COMMENT, end))
-        } else if rest.starts_with("/*") && i < memo.block {
-            let Some(close) = rest.get(2..).and_then(|body| body.find("*/")) else {
-                memo.block = i;
-                return None;
-            };
-            Some((K::BLOCK_COMMENT, i + 2 + close + 2))
-        } else {
-            None
-        }
-    }
-
-    /// The end of the class that starts at the `[` at `i`: `\[\^?\]?([^\]\\\r\n]|\\[^\r\n])*\]`.
-    fn class_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
-        if i >= memo.class.0 && i < memo.class.1 {
-            return None;
-        }
-        let end = class_close_as_before(s, i);
-        if end.is_none() {
-            memo.class = (i, skip_while(s, i, |c| c != '\r' && c != '\n'));
-        }
-        end
-    }
-
-    fn class_close_as_before(s: &str, i: usize) -> Option<usize> {
-        let mut start = i + 1;
-        if char_at(s, start) == Some('^') {
-            start += 1;
-        }
-        // A `]` right after `[` or `[^` is a member; if no `]` closes the class, it closes it.
-        let from_member = (char_at(s, start) == Some(']')).then_some(start + 1);
-        let close = |mut j: usize| loop {
-            match char_at(s, j)? {
-                ']' => return Some(j + 1),
-                '\\' => {
-                    let c = char_at(s, j + 1).filter(|&c| c != '\r' && c != '\n')?;
-                    j += 1 + c.len_utf8();
-                }
-                '\r' | '\n' => return None,
-                c => j += c.len_utf8(),
-            }
-        };
-        from_member.and_then(close).or_else(|| close(start))
-    }
-
-    /// The end of a regex body at `i`: one or more of a character but `/ \ [` and a line break, an
-    /// escape, a class. `None` for an empty body.
-    fn regex_body_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
-        let mut j = i;
-        loop {
-            match char_at(s, j) {
-                None | Some('/' | '\r' | '\n') => break,
-                Some('\\') => match char_at(s, j + 1) {
-                    Some(c) if c != '\r' && c != '\n' => j += 1 + c.len_utf8(),
-                    _ => break,
-                },
-                Some('[') => match class_end_as_before(s, j, memo) {
-                    Some(end) => j = end,
-                    None => break,
-                },
-                Some(c) => j += c.len_utf8(),
-            }
-        }
-        (j > i).then_some(j)
+    /// The end of a line comment at `i`, or of a terminated block comment,
+    /// by the proved kernel (`comment_at`).
+    fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
+        let (line, end) = comment_at(s, i, memo, &mut Ghost::assume_new())?;
+        Some((
+            if line {
+                K::LINE_COMMENT
+            } else {
+                K::BLOCK_COMMENT
+            },
+            end,
+        ))
     }
 
     /// The byte kernels scan as the character scans did, the memo carried
@@ -4674,6 +4640,154 @@ mod tests {
             let n = next() % 24;
             let source: String = (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
             assert_eq!(lex(&source), as_before::lex(&source), "{source:?}");
+        }
+    }
+
+    /// Calls `f` with every source of at most `max` pieces of `alphabet`.
+    fn every_source(alphabet: &[&str], max: usize, mut f: impl FnMut(&str)) {
+        let mut digits: Vec<usize> = Vec::new();
+        loop {
+            let source: String = digits.iter().map(|&d| alphabet[d]).collect();
+            f(&source);
+            // The next sequence: count in base `alphabet.len()`, one piece longer on overflow.
+            let mut k = 0;
+            loop {
+                if k == digits.len() {
+                    if k == max {
+                        return;
+                    }
+                    digits.push(0);
+                    break;
+                }
+                digits[k] += 1;
+                if digits[k] < alphabet.len() {
+                    break;
+                }
+                digits[k] = 0;
+                k += 1;
+            }
+        }
+    }
+
+    /// The proved lexer and the one before #2711 give the same lexemes on
+    /// every source of at most `max` pieces of `alphabet`.
+    fn lexes_as_before(alphabet: &[&str], max: usize) {
+        every_source(alphabet, max, |source| {
+            assert_eq!(lex(source), as_before::lex(source), "{source:?}");
+        });
+    }
+
+    /// #2711's class memo: a class whose `]` first is a member, because no
+    /// other `]` closes it, memoises the rest of its line. The kernels answer
+    /// as the old ones, the memo carried from each start to the next as the
+    /// driver carries it, on every source of six pieces at most.
+    #[test]
+    fn the_class_memo_scans_as_before() {
+        let alphabet = ["[", "]", "^", "\\", "a", "\n", "/", "\u{e9}"];
+        every_source(&alphabet, 6, |source| {
+            let (mut memo, mut old) = (Memo::NONE, OldMemo::NONE);
+            let (mut cmemo, mut cold) = (Memo::NONE, OldMemo::NONE);
+            for i in (0..=source.len()).filter(|&i| source.is_char_boundary(i)) {
+                assert_eq!(
+                    regex_body_end(source, i, &mut memo, &mut Ghost::assume_new()),
+                    regex_body_end_as_before(source, i, &mut old),
+                    "{source:?} {i}"
+                );
+                if source.as_bytes().get(i) == Some(&b'[') {
+                    assert_eq!(
+                        class_end(source.as_bytes(), i, &mut cmemo, &mut Ghost::assume_new()),
+                        class_end_as_before(source, i, &mut cold),
+                        "{source:?} {i}"
+                    );
+                }
+            }
+        });
+    }
+
+    /// #2711's class memo and the regex body scanned on a copy of the memo:
+    /// regexes with classes lex as before.
+    #[test]
+    fn regexes_with_classes_lex_as_before() {
+        lexes_as_before(&["/", "[", "]", "^", "a", "\n", " ", "|"], 6);
+    }
+
+    /// #2711's regex flags, which read the word after them only as far as
+    /// `word_beats` needs: flags, then a word, an index or blanks.
+    #[test]
+    fn regex_flags_lex_as_before() {
+        lexes_as_before(&["/x/", "a", "1", "[", "]", " ", ":", "|"], 6);
+    }
+
+    /// #2711's saved query whose name a comment outruns (`$//`, `$/*`), which
+    /// pushes the comment itself.
+    #[test]
+    fn saved_queries_outrun_by_comments_lex_as_before() {
+        lexes_as_before(&["$", "/", "*", "\n", "a", "\"", " ", "("], 6);
+    }
+
+    /// #2711's `settle`, which reads the operator after an assignment's right
+    /// side once rather than once per frame it pops: nested assignments.
+    #[test]
+    fn assignments_settle_as_before() {
+        lexes_as_before(&["x", ":=", "+", " ", "|", "f(", ")", ",", "[", "]"], 5);
+    }
+
+    /// The bytes the scans read at run time (`READS`, bumped where the ghost
+    /// `reads` is) are at most `WORK_C` a byte on sources made to rescan, as
+    /// `lex_reading` proves: a memo that stopped memoising or a front that
+    /// moved back would read quadratically and fail here at once.
+    #[test]
+    fn the_reads_are_at_most_work_c_a_byte() {
+        let n = 20_000;
+        for (name, source) in [
+            ("characters above U+FFFF", "\u{1F600}".repeat(n)),
+            ("a word of them", "a\u{1F600}".repeat(n / 2)),
+            ("filters on them", "x=\u{1F600} | ".repeat(n / 8)),
+            ("words", "a ".repeat(n)),
+            ("filters", "a=b | ".repeat(n / 6)),
+            (
+                "colons after an assignment",
+                format!("x := {}", "a:".repeat(n)),
+            ),
+            ("blanks after a field", format!("x := a{}", " ".repeat(n))),
+            ("indexes no `]` closes", "a[1".repeat(n / 3)),
+            ("long indexes no `]` closes", format!("a[{}", "1".repeat(n))),
+            ("regex flags and open indexes", "/x/ab[1".repeat(n / 7)),
+            (
+                "regex flags before a word",
+                format!("/x/a{}", "1".repeat(n)),
+            ),
+            (
+                "regex flags before blanks",
+                format!("/x/a{}", " ".repeat(n)),
+            ),
+            ("unterminated strings", "\\\"".repeat(n / 2)),
+            ("unterminated block comments", "/*".repeat(n / 2)),
+            ("regexes with open classes", "/[a".repeat(n / 3)),
+            (
+                "classes with a `]` first",
+                format!("/{}", "[]a".repeat(n / 3)),
+            ),
+            (
+                "classes with a `]` first, then open",
+                "/[]a[b".repeat(n / 6),
+            ),
+            ("saved queries outrun by comments", "$//x\n".repeat(n / 5)),
+            (
+                "saved queries outrun by block comments",
+                "$/*x*/".repeat(n / 6),
+            ),
+            ("nested assignments", "f(x := ".repeat(n / 7)),
+        ] {
+            READS.with(|reads| reads.set(0));
+            let _ = lex(&source);
+            let reads = READS.with(std::cell::Cell::get);
+            let bound = usize::try_from(WORK_C).unwrap() * source.len();
+            assert!(
+                reads >= source.len(),
+                "{name}: {reads} reads, the counter is not live"
+            );
+            assert!(reads <= bound, "{name}: {reads} reads > {bound}");
         }
     }
 

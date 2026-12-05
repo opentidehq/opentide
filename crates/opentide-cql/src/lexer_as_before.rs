@@ -2,12 +2,11 @@
 //! characters, with `str::get` and the scanners as closures. The tests check
 //! the proved driver against it.
 
-use super::{Memo, Punct, comment_at, regex_body_end, string_end};
+use super::Punct;
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
 use rowan::{TextRange, TextSize};
-use vstd::prelude::Ghost;
 
 /// What the grammar accepts next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,17 +198,125 @@ fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
     }
 }
 
+// ---- The memo ------------------------------------------------------------------------------
+
+// The scans the memo guards as they were before their proofs (#2639, #2711):
+// over characters, with the class memo as it was (#2711 memoises a class whose
+// `]` first is a member for want of another `]`). The driver below runs on
+// them, so it shares no scan with the proved lexer but the scanner's.
+/// Where a scan for a closing delimiter already failed: every later start of the same kind
+/// fails too (the scan from there walks the same characters), so it is not repeated, which
+/// would make a source of unterminated openers quadratic.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OldMemo {
+    /// No `*/` follows a `/*` from here on.
+    block: usize,
+    /// No closing quote follows a `"` from here on.
+    string: usize,
+    /// No `]` follows a `[` from here to the end of the line (`.1`).
+    class: (usize, usize),
+}
+
+impl OldMemo {
+    pub(super) const NONE: Self = Self {
+        block: usize::MAX,
+        string: usize::MAX,
+        class: (usize::MAX, 0),
+    };
+}
+
+/// The end of a string at `i`: `"([^"\\]|\\.)*"`; unterminated is no token.
+pub(super) fn string_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+    if char_at(s, i) != Some('"') || i >= memo.string {
+        return None;
+    }
+    let mut j = i + 1;
+    let end = loop {
+        match char_at(s, j) {
+            None => break None,
+            Some('"') => break Some(j + 1),
+            Some('\\') => match char_at(s, j + 1) {
+                Some(c) => j += 1 + c.len_utf8(),
+                None => break None,
+            },
+            Some(c) => j += c.len_utf8(),
+        }
+    };
+    if end.is_none() {
+        memo.string = i;
+    }
+    end
+}
+
 /// The end of a line comment at `i`, or of a terminated block comment (they do not nest).
-pub(super) fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
-    let (line, end) = comment_at(s, i, memo, &mut Ghost::assume_new())?;
-    Some((
-        if line {
-            K::LINE_COMMENT
-        } else {
-            K::BLOCK_COMMENT
-        },
-        end,
-    ))
+pub(super) fn comment_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<(K, usize)> {
+    let rest = s.get(i..)?;
+    if rest.starts_with("//") {
+        let end = skip_while(s, i, |c| c != '\r' && c != '\n');
+        Some((K::LINE_COMMENT, end))
+    } else if rest.starts_with("/*") && i < memo.block {
+        let Some(close) = rest.get(2..).and_then(|body| body.find("*/")) else {
+            memo.block = i;
+            return None;
+        };
+        Some((K::BLOCK_COMMENT, i + 2 + close + 2))
+    } else {
+        None
+    }
+}
+
+/// The end of the class that starts at the `[` at `i`: `\[\^?\]?([^\]\\\r\n]|\\[^\r\n])*\]`.
+pub(super) fn class_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+    if i >= memo.class.0 && i < memo.class.1 {
+        return None;
+    }
+    let end = class_close_as_before(s, i);
+    if end.is_none() {
+        memo.class = (i, skip_while(s, i, |c| c != '\r' && c != '\n'));
+    }
+    end
+}
+
+fn class_close_as_before(s: &str, i: usize) -> Option<usize> {
+    let mut start = i + 1;
+    if char_at(s, start) == Some('^') {
+        start += 1;
+    }
+    // A `]` right after `[` or `[^` is a member; if no `]` closes the class, it closes it.
+    let from_member = (char_at(s, start) == Some(']')).then_some(start + 1);
+    let close = |mut j: usize| loop {
+        match char_at(s, j)? {
+            ']' => return Some(j + 1),
+            '\\' => {
+                let c = char_at(s, j + 1).filter(|&c| c != '\r' && c != '\n')?;
+                j += 1 + c.len_utf8();
+            }
+            '\r' | '\n' => return None,
+            c => j += c.len_utf8(),
+        }
+    };
+    from_member.and_then(close).or_else(|| close(start))
+}
+
+/// The end of a regex body at `i`: one or more of a character but `/ \ [` and a line break, an
+/// escape, a class. `None` for an empty body.
+pub(super) fn regex_body_end_as_before(s: &str, i: usize, memo: &mut OldMemo) -> Option<usize> {
+    let mut j = i;
+    loop {
+        match char_at(s, j) {
+            None | Some('/' | '\r' | '\n') => break,
+            Some('\\') => match char_at(s, j + 1) {
+                Some(c) if c != '\r' && c != '\n' => j += 1 + c.len_utf8(),
+                _ => break,
+            },
+            Some('[') => match class_end_as_before(s, j, memo) {
+                Some(end) => j = end,
+                None => break,
+            },
+            Some(c) => j += c.len_utf8(),
+        }
+    }
+    (j > i).then_some(j)
 }
 
 // ---- The scanner ---------------------------------------------------------------------------
@@ -401,7 +508,7 @@ pub(super) fn lex(source: &str) -> Vec<Lexeme> {
         calls_ok: true,
         field_calls: false,
         call_ret: Mode::Step,
-        memo: Memo::NONE,
+        memo: OldMemo::NONE,
     };
     driver.run();
     driver.out
@@ -423,7 +530,7 @@ struct Driver<'s> {
     field_calls: bool,
     /// The mode after the call whose name was just read.
     call_ret: Mode,
-    memo: Memo,
+    memo: OldMemo,
 }
 
 fn range(start: usize, end: usize) -> TextRange {
@@ -449,7 +556,7 @@ impl Driver<'_> {
         let start = self.pos;
         let (kind, end) = if char_at(self.src, start).is_some_and(is_space) {
             (K::WHITESPACE, skip_while(self.src, start, is_space))
-        } else if let Some(comment) = comment_end(self.src, start, &mut self.memo) {
+        } else if let Some(comment) = comment_end_as_before(self.src, start, &mut self.memo) {
             comment
         } else {
             return false;
@@ -619,41 +726,40 @@ impl Driver<'_> {
             return false;
         }
         let step_like = matches!(self.mode, Mode::Step | Mode::Guard | Mode::Value);
-        let (kind, end) =
-            if let Some(end) = string_end(s, start, &mut self.memo, &mut Ghost::assume_new()) {
-                (K::STRING_TOKEN, end)
-            } else if c == '/' && step_like {
-                return self.regex();
-            } else if matches!(self.mode, Mode::Cmp) {
-                match number_end(s, start) {
-                    Some(end) => (K::NUMBER_TOKEN, end),
-                    None => return false,
-                }
-            } else if matches!(self.mode, Mode::Operand { .. }) {
-                // The longest of number, tag, pattern, word; a tie goes to the first listed.
-                let found = [
-                    (K::NUMBER_TOKEN, number_end(s, start)),
-                    (K::TAG_TOKEN, tag_end(s, start)),
-                    (K::PATTERN, expr_pattern_end(s, start)),
-                    (K::WORD, word_end(s, start)),
-                ]
-                .into_iter()
-                .filter_map(|(kind, end)| end.map(|end| (kind, end)))
-                .fold(None::<(K, usize)>, |best, found| match best {
-                    Some(best) if best.1 >= found.1 => Some(best),
-                    _ => Some(found),
-                });
-                match found {
-                    Some(found) => found,
-                    None => return false,
-                }
-            } else if let Some(end) = tag_end(s, start) {
-                (K::TAG_TOKEN, end)
-            } else if let Some(end) = word_end(s, start) {
-                (K::WORD, end)
-            } else {
-                return false;
-            };
+        let (kind, end) = if let Some(end) = string_end_as_before(s, start, &mut self.memo) {
+            (K::STRING_TOKEN, end)
+        } else if c == '/' && step_like {
+            return self.regex();
+        } else if matches!(self.mode, Mode::Cmp) {
+            match number_end(s, start) {
+                Some(end) => (K::NUMBER_TOKEN, end),
+                None => return false,
+            }
+        } else if matches!(self.mode, Mode::Operand { .. }) {
+            // The longest of number, tag, pattern, word; a tie goes to the first listed.
+            let found = [
+                (K::NUMBER_TOKEN, number_end(s, start)),
+                (K::TAG_TOKEN, tag_end(s, start)),
+                (K::PATTERN, expr_pattern_end(s, start)),
+                (K::WORD, word_end(s, start)),
+            ]
+            .into_iter()
+            .filter_map(|(kind, end)| end.map(|end| (kind, end)))
+            .fold(None::<(K, usize)>, |best, found| match best {
+                Some(best) if best.1 >= found.1 => Some(best),
+                _ => Some(found),
+            });
+            match found {
+                Some(found) => found,
+                None => return false,
+            }
+        } else if let Some(end) = tag_end(s, start) {
+            (K::TAG_TOKEN, end)
+        } else if let Some(end) = word_end(s, start) {
+            (K::WORD, end)
+        } else {
+            return false;
+        };
         let text = s.get(start..end).unwrap_or("");
         let stepwise = matches!(self.mode, Mode::Step | Mode::AfterAssign);
         let calls_ok = self.calls_ok;
@@ -689,7 +795,7 @@ impl Driver<'_> {
         let s = self.src;
         let open = self.pos;
         self.push(K::SLASH, open + 1);
-        if let Some(body) = regex_body_end(s, open + 1, &mut self.memo, &mut Ghost::assume_new()) {
+        if let Some(body) = regex_body_end_as_before(s, open + 1, &mut self.memo) {
             self.push(K::REGEX_PATTERN_TOKEN, body);
             if char_at(s, body) == Some('/') {
                 self.push(K::SLASH, body + 1);
@@ -881,7 +987,7 @@ impl Driver<'_> {
     /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
     fn parameter(&mut self) {
         let (s, start) = (self.src, self.pos);
-        let end = string_end(s, start, &mut self.memo, &mut Ghost::assume_new())
+        let end = string_end_as_before(s, start, &mut self.memo)
             .map(|end| (K::STRING_TOKEN, end))
             .or_else(|| {
                 let end = skip_while(s, start, |c| is_field_char(c) || c == '-');
@@ -897,7 +1003,7 @@ impl Driver<'_> {
     /// `$name` or `$"quoted name"`, after the `$` (`[FIELD_CHAR*+\-:/]+`); `(` follows.
     fn saved_query(&mut self) {
         let (s, start) = (self.src, self.pos);
-        let (kind, end) = match string_end(s, start, &mut self.memo, &mut Ghost::assume_new()) {
+        let (kind, end) = match string_end_as_before(s, start, &mut self.memo) {
             Some(end) => (K::STRING_TOKEN, end),
             None => (
                 K::SAVED_QUERY_NAME_TOKEN,
@@ -908,7 +1014,7 @@ impl Driver<'_> {
         };
         // A comment that starts here and is longer than the name wins (`$/*x ... */`): the
         // longest token does, in tree-sitter.
-        let comment = comment_end(s, start, &mut self.memo).is_some_and(|(_, c)| c > end);
+        let comment = comment_end_as_before(s, start, &mut self.memo).is_some_and(|(_, c)| c > end);
         if end > start && !comment {
             self.push(kind, end);
             self.prev.saved_name = true;
