@@ -147,8 +147,8 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   In a libtest thread the same loop exited 101 and left only an unfinished `.tmp` write, which
   is why that test has no harness (`harness = false`). A target that starts threads of its own
   could let one of them take the signal; the handler then runs there and ends the process, and
-  the loop's thread is not the one that must finish. #2762's several cores run one loop per
-  process, not per thread, for the same reason.
+  the loop's thread is not the one that must finish. A run on several cores (#2762) should be one
+  loop per process, not per thread, for the same reason.
 - Only Linux fuzzes. A contributor on macOS or Windows runs `cargo xtask fuzz` in a container, or
   replays the saved inputs under nextest (#2760), which runs everywhere.
 - A change to LibAFL's version is a change of this crate's `Cargo.toml` and a re-read of the
