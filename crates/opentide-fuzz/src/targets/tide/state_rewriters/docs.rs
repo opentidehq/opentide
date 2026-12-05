@@ -19,11 +19,6 @@
 //! as a link, an image or HTML, and in a cell or a code span as the one it
 //! is; a diagram has as many lines whatever its labels say; a page does
 //! not turn a name into markup, and an export is JSON.
-//!
-//! Three faults are open (`known.toml`): `markdown_text_blank_line` (#2800),
-//! `code_span_break` (#2801) and `table_cell_metadata` (#2802). A check that
-//! meets one fails through `known::fail` with that code, so a random run
-//! goes on past it; the known inputs run strict and fail.
 
 use arbitrary::Unstructured;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
@@ -47,7 +42,6 @@ use opentide_workspace::{Options as WorkspaceOptions, RootOptions, Workspace};
 use pulldown_cmark::{CodeBlockKind, Event, Options as CmarkOptions, Parser, Tag, TagEnd};
 
 use crate::input::text;
-use crate::known;
 
 /// The most a text of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
@@ -267,20 +261,10 @@ fn helpers(text: &str) {
     if text.len() > MAX_TEXT {
         return;
     }
-    let broken = text.contains(['\n', '\r']);
     // A name written as Markdown is text: no link, no image, no HTML.
     let name = markdown_text(text);
     if let Some(markup) = events(&name).iter().find(|event| is_markup(event)) {
-        let message = format!("markdown_text({text:?}) = {name:?} reads as {markup:?}");
-        // A backtick pair across a blank line is #2800.
-        if text.contains('`') && broken {
-            known::fail(
-                "markdown_text_blank_line",
-                &format!("markdown_text_blank_line: {message}"),
-            );
-        } else {
-            panic!("{message}");
-        }
+        panic!("markdown_text({text:?}) = {name:?} reads as {markup:?}");
     }
     // A cell is one cell of one row, however its text is written.
     for cell in [table_cell(text), table_cell(&name)] {
@@ -304,18 +288,12 @@ fn helpers(text: &str) {
             "{cell:?} (of {text:?}) is not one cell of one row"
         );
     }
-    // A code span is one code span, and holds the text it was given. A text
-    // with a line break is #2801 for `code_span`; `inline_code` collapses it.
-    for (span, open) in [(code_span(text), broken), (inline_code(text), false)] {
+    // A code span is one code span, and holds the text it was given.
+    for span in [code_span(text), inline_code(text)] {
         if span.is_empty() {
             continue;
         }
-        let Some(problem) = code_span_problem(&span, text) else {
-            continue;
-        };
-        if open {
-            known::fail("code_span_break", &format!("code_span_break: {problem}"));
-        } else {
+        if let Some(problem) = code_span_problem(&span, text) {
             panic!("{problem}");
         }
     }
@@ -766,29 +744,9 @@ fn no_markup_from_a_name(path: &str, page: &str, names: &Names) {
                     &names.signal
                 ]
             );
-            match culprit(names, text) {
-                Some(code) => {
-                    known::fail(code, &format!("{code}: {message}"));
-                    return;
-                }
-                None => panic!("{message}"),
-            }
+            panic!("{message}");
         }
     }
-}
-
-/// The open fault a page's markup comes from, when it does: the text it
-/// holds is in the rule's author or its organisation's name (#2802: written
-/// through `table_cell` alone), or in a name that has a backtick and a line
-/// break (#2800). Anything else is a fault nobody knows.
-fn culprit(names: &Names, markup: &str) -> Option<&'static str> {
-    if names.author.contains(markup) || names.org.contains(markup) {
-        return Some("table_cell_metadata");
-    }
-    [&names.rule, &names.threat, &names.objective, &names.signal]
-        .iter()
-        .any(|name| name.contains('`') && name.contains(['\n', '\r']) && name.contains(markup))
-        .then_some("markdown_text_blank_line")
 }
 
 const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
