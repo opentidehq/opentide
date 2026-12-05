@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
+use opentide_fuzz::known::{self, Scope};
 use opentide_fuzz::saved::{self, Input, Known};
 use opentide_fuzz::{Target, all, find, random};
 
@@ -50,7 +51,12 @@ struct Outcome {
 /// Replays `inputs` and the rows of `known` that name `target`.
 fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
     let mut outcome = Outcome::default();
+    let regressions = saved::crate_dir().join("regressions");
     for input in inputs {
+        // The seeds and the corpora run tolerantly, like the random inputs: a
+        // fault class `known.toml` lists does not fail them. A regression
+        // reproduces a bug that was fixed: it is strict.
+        let _scope = Scope::enter(target.name, input.path.starts_with(&regressions));
         let started = Instant::now();
         let panicked = attempt(target, &input.bytes);
         let took = started.elapsed();
@@ -69,6 +75,8 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         let path = row.path();
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("known.toml: {}: {error}", path.display()));
+        // A known input is strict: it must still fail, tolerated class or not.
+        let _scope = Scope::enter(target.name, true);
         if attempt(target, &bytes).is_none() {
             outcome.mended.push(format!(
                 "{} (issue #{}) no longer fails: move it to regressions/{}/ and remove its \
@@ -182,6 +190,40 @@ fn known_toml_names_real_targets_and_inputs() {
     }
 }
 
+/// A `[[class]]` row is a promise that some known input reproduces it: with
+/// the input replayed strictly, a target named by the row fails with a message
+/// that contains the row's code. The fix removes the input and the class
+/// together; a class left behind tolerates a fault nothing shows any more.
+/// Whether a known input of `class`'s target, replayed strictly, fails with a
+/// message that contains the class's code.
+fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
+    rows.iter()
+        .filter(|row| row.target == class.target)
+        .any(|row| {
+            let bytes = std::fs::read(row.path()).unwrap_or_default();
+            let _scope = Scope::enter(target.name, true);
+            attempt(target, &bytes).is_some_and(|message| message.contains(&class.code))
+        })
+}
+
+#[test]
+fn every_class_row_has_a_known_input_that_reproduces_it() {
+    let known_rows = saved::known();
+    for class in known::classes() {
+        let target = find(&class.target)
+            .unwrap_or_else(|| panic!("known.toml: class {class:?}: no such target"));
+        assert!(class.issue > 0, "{class:?}: an issue number");
+        assert!(!class.reason.trim().is_empty(), "{class:?}: a reason");
+        assert!(
+            reproduced(target, class, &known_rows),
+            "known.toml: class {class:?} has no [[known]] input of {} that fails with `{}`: \
+             add the input, or remove the class if its bug is fixed",
+            class.target,
+            class.code
+        );
+    }
+}
+
 /// The replay's own checks, on a target that fails on purpose: a saved input
 /// that fails names its file, a known input is expected to fail, and one
 /// that passes is reported.
@@ -213,6 +255,89 @@ mod mechanics {
             path: Path::new("/saved").join(name),
             bytes: bytes.to_vec(),
         }
+    }
+
+    fn class(code: &str) -> known::Class {
+        known::Class {
+            target: "picky".into(),
+            code: code.into(),
+            issue: 1,
+            reason: "a test".into(),
+        }
+    }
+
+    fn known_row(dir: &Path, name: &str, bytes: &[u8]) -> Known {
+        std::fs::write(dir.join(name), bytes).unwrap_or_else(|e| panic!("a scratch file: {e}"));
+        Known {
+            target: "picky".into(),
+            input: dir.join(name),
+            issue: 1,
+        }
+    }
+
+    #[test]
+    fn a_class_needs_a_known_input_that_fails_with_its_code() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let fails = known_row(dir.path(), "fails", b"bad one");
+        let passes = known_row(dir.path(), "passes", b"fine");
+        // The class is reproduced by the input that fails with its code ...
+        assert!(reproduced(
+            &PICKY,
+            &class("a bad input"),
+            std::slice::from_ref(&fails)
+        ));
+        // ... not by one that fails with another message, nor by one that passes,
+        // nor with no known input at all.
+        assert!(!reproduced(&PICKY, &class("a different code"), &[fails]));
+        assert!(!reproduced(&PICKY, &class("a bad input"), &[passes]));
+        assert!(!reproduced(&PICKY, &class("a bad input"), &[]));
+    }
+
+    #[test]
+    fn a_known_input_is_strict_and_a_seed_is_tolerant_but_a_regression_is_strict() {
+        // `picky` fails with `fail`-less asserts, so what this holds is the scope
+        // each kind of input runs under: seeds tolerant, regressions strict.
+        fn scope_of(path: &str) -> (bool, bool) {
+            use std::cell::Cell;
+            thread_local! { static SEEN: Cell<Option<bool>> = const { Cell::new(None) }; }
+            fn seen(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+                // A class for the target would be tolerated only when not strict.
+                let rows = [known::Class {
+                    target: "seen".into(),
+                    code: "c".into(),
+                    issue: 1,
+                    reason: "r".into(),
+                }];
+                SEEN.set(Some(known::tolerated_here_in(&rows, "c")));
+                Ok(())
+            }
+            let target = Target {
+                name: "seen",
+                format: 1,
+                run: seen,
+            };
+            let _ = replay(
+                &target,
+                &[Input {
+                    path: path.into(),
+                    bytes: vec![],
+                }],
+                &[],
+            );
+            (SEEN.get() == Some(true), SEEN.get().is_some())
+        }
+        let regressions = saved::crate_dir().join("regressions/kql/a");
+        let seeds = saved::crate_dir().join("seeds/kql/a");
+        assert_eq!(
+            scope_of(&seeds.to_string_lossy()),
+            (true, true),
+            "a seed is tolerant"
+        );
+        assert_eq!(
+            scope_of(&regressions.to_string_lossy()),
+            (false, true),
+            "a regression is strict"
+        );
     }
 
     #[test]

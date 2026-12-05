@@ -71,8 +71,7 @@ pub struct Reply {
     /// What the wire does.
     pub outcome: Outcome,
     /// Echo the request's headers and body in the body (an API that says back
-    /// what it was sent: the credential must not come out of an error), but
-    /// for the headers [`Wire::new`] leaves out.
+    /// what it was sent: the credential must not come out of an error).
     pub echo: bool,
 }
 
@@ -152,20 +151,17 @@ struct State {
     seen: Seen,
     /// The sign-in endpoints answer a good token.
     sign_in: bool,
-    /// Request headers an echo leaves out.
-    unechoed: &'static [&'static str],
 }
 
 impl Wire {
     /// A wire that answers by *mode*; *sign_in* answers a token request with a
     /// token.
-    pub fn new(mode: Mode, sign_in: bool, unechoed: &'static [&'static str]) -> Self {
+    pub fn new(mode: Mode, sign_in: bool) -> Self {
         Self {
             state: Arc::new(Mutex::new(State {
                 mode,
                 seen: Seen::default(),
                 sign_in,
-                unechoed,
             })),
         }
     }
@@ -230,7 +226,6 @@ impl Wire {
             ));
         }
         let sign_in = state.sign_in;
-        let unechoed = state.unechoed;
         match &mut state.mode {
             Mode::Paged(paged) if !(signing_in && sign_in) => Ok(page(paged, &url)),
             Mode::Paged(_) => Ok(response(404, &[], b"{}".to_vec(), &url, false)),
@@ -255,9 +250,6 @@ impl Wire {
                         if echo {
                             let mut said = String::new();
                             for (name, value) in request.headers() {
-                                if unechoed.contains(&name.as_str()) {
-                                    continue;
-                                }
                                 said.push_str(name.as_str());
                                 said.push_str(": ");
                                 said.push_str(&String::from_utf8_lossy(value.as_bytes()));

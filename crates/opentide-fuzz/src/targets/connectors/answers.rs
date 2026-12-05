@@ -502,14 +502,7 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         .unwrap_or_else(|error| panic!("{platform}: the fixture setup: {error}"));
 
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    // Datadog's key headers are not masked: #2793. Its echo leaves them out
-    // until that is fixed; the rest of an echo still reaches its errors.
-    let unechoed: &[&str] = if platform == PlatformId::Datadog {
-        &["dd-api-key", "dd-application-key"]
-    } else {
-        &[]
-    };
-    let wire = Wire::new(mode, sign_in, unechoed);
+    let wire = Wire::new(mode, sign_in);
     let _installed = transport::install(Arc::new(wire.clone()));
     let settings = match task {
         Task::Deploy => opentide_connectors::deploy_http_settings(platform.as_str()),

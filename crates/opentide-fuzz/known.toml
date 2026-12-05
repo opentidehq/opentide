@@ -1,0 +1,11 @@
+
+[[known]]
+target = "answers"
+input = "known/answers/datadog-echoes-keys"
+issue = 2793
+
+[[class]]
+target = "answers"
+code = "no_secret"
+issue = 2793
+reason = "Datadog's DD-API-KEY and DD-APPLICATION-KEY are not masked when a tenant echoes the request"

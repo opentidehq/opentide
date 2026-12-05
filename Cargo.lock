@@ -3549,8 +3549,12 @@ dependencies = [
  "opentide-datadog",
  "opentide-eql",
  "opentide-esql",
+ "opentide-exabeam",
+ "opentide-falco",
  "opentide-kql",
+ "opentide-kuery",
  "opentide-lsp",
+ "opentide-lucene",
  "opentide-parse",
  "opentide-schema",
  "opentide-spl",
@@ -3563,6 +3567,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "url",
+ "yara-x-parser",
 ]
 
 [[package]]
