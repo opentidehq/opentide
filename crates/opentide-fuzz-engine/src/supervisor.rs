@@ -57,6 +57,8 @@ pub struct Options {
     pub chunk: usize,
     /// Inputs a pruned round runs before every counter is observed again.
     pub recheck_execs: u64,
+    /// Entries one comparison site may log between clears (0: no bound).
+    pub cmp_per_site: u8,
 }
 
 /// Why a run ended.
@@ -166,7 +168,8 @@ fn worker_command(
         .arg(dir)
         .args(["--rss-limit-mb", &options.rss_limit_mb.to_string()])
         .args(["--prune-chunk", &options.chunk.to_string()])
-        .args(["--recheck-execs", &options.recheck_execs.to_string()]);
+        .args(["--recheck-execs", &options.recheck_execs.to_string()])
+        .args(["--cmp-per-site", &options.cmp_per_site.to_string()]);
     if !options.prune {
         command.arg("--no-prune");
     }

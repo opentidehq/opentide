@@ -180,6 +180,18 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   crashes under a folder by signature and shrinks one of each (chunk deletion, an `ddmin`) through
   `probe` children. `replay` runs the `<target>_saved` tests of #2760 over a run's corpus
   (`$OPENTIDE_FUZZ_CORPUS`, now reading a run's `<target>/corpus/`).
+- **Pruning the map** (`--no-prune` turns it off). The cost of an input is in proportion to the
+  counters observed (the review of #2796 measured 0.67 ns each, and `kql` carries the counters of
+  every target). A worker therefore runs in rounds: a scan round loads the corpus over every counter,
+  cut into pieces of 256; the round that fuzzes observes only the pieces some input touched;
+  after 100,000 inputs the next scan looks at every counter again, so code that became reachable is
+  not ignored for good. The corpus is on disk, so each round loads it again. Measurements are in the
+  pull request.
+- **The comparison log is bounded per site** (#2811; `--cmp-per-site`, 4). LLVM's hooks name no call
+  site, so a site is stood in for by what repeats at one: the constant of a constant comparison
+  (a `switch` logs every case at every call; a hot `x == CONST` logs one constant with a new `x`
+  each time) or the operand pair of any other; each gets 4 entries between clears. The worker prints
+  how full the log was.
 - **Coverage is not deterministic.** The same 598 `kql` inputs covered 6,296, 6,298 and 6,302 edges in
   three fresh processes (a `HashMap`'s order, a thread's timing), so `cmin` reports the count of the
   kept inputs in the pass that chose them (equal to the first pass's, by construction) and the count

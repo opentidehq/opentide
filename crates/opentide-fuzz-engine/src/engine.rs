@@ -78,6 +78,8 @@ pub struct Options {
     pub chunk: usize,
     /// How many inputs a pruned round runs before the counters are looked at again.
     pub recheck_execs: u64,
+    /// The entries one comparison site may put in the comparison log (0: no bound).
+    pub cmp_per_site: u8,
 }
 
 /// The pieces counters are pruned in, unless told otherwise.
@@ -103,6 +105,7 @@ impl Options {
             prune: true,
             chunk: DEFAULT_CHUNK,
             recheck_execs: DEFAULT_RECHECK_EXECS,
+            cmp_per_site: hooks::DEFAULT_PER_SITE,
         }
     }
 }
@@ -457,6 +460,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         timeout: EXEC_TIMEOUT,
     })
     .context("start the monitor")?;
+    hooks::set_per_site(options.cmp_per_site);
     let began = Instant::now();
     let all = regions();
     if !options.prune {

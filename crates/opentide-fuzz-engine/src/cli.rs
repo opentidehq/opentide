@@ -88,6 +88,9 @@ pub struct RunArgs {
     /// Inputs a pruned round runs before every counter is observed again
     #[arg(long, default_value_t = engine::DEFAULT_RECHECK_EXECS)]
     pub recheck_execs: u64,
+    /// Entries one comparison site may put in the comparison log between clears (0: no bound)
+    #[arg(long, default_value_t = hooks::DEFAULT_PER_SITE)]
+    pub cmp_per_site: u8,
     /// Files and folders that start the corpus (`<out>/corpus` from an earlier run does too)
     pub seeds: Vec<PathBuf>,
 }
@@ -124,6 +127,9 @@ pub struct WorkerArgs {
     /// Inputs a pruned round runs before every counter is observed again
     #[arg(long, default_value_t = engine::DEFAULT_RECHECK_EXECS)]
     pub recheck_execs: u64,
+    /// Entries one comparison site may put in the comparison log between clears (0: no bound)
+    #[arg(long, default_value_t = hooks::DEFAULT_PER_SITE)]
+    pub cmp_per_site: u8,
     /// Files and folders that start the corpus (random bytes by default)
     pub seeds: Vec<PathBuf>,
 }
@@ -271,6 +277,7 @@ fn supervise(args: &RunArgs) -> ExitCode {
         prune: !args.no_prune,
         chunk: args.prune_chunk,
         recheck_execs: args.recheck_execs,
+        cmp_per_site: args.cmp_per_site,
     };
     match supervisor::run(&options) {
         Ok(report) => {
@@ -303,6 +310,7 @@ fn work(args: &WorkerArgs) -> ExitCode {
     options.prune = !args.no_prune;
     options.chunk = args.prune_chunk;
     options.recheck_execs = args.recheck_execs;
+    options.cmp_per_site = args.cmp_per_site;
     if !args.quiet {
         eprintln!(
             "edges instrumented: {} in {} regions; dictionary of {} tokens",
@@ -440,7 +448,8 @@ fn trace(args: &TraceArgs) -> ExitCode {
     }
 }
 
-/// The two lines `cargo xtask fuzz` reads back.
+/// The lines `cargo xtask fuzz` reads back.
+#[expect(clippy::cast_precision_loss, reason = "an average for the log")]
 fn print_report(report: &Report) {
     eprintln!(
         "start: edges {} of {} counters",
@@ -456,6 +465,14 @@ fn print_report(report: &Report) {
         report.end_edges,
         report.observed
     );
+    let (clears, entries, overflowed) = hooks::fill();
+    if clears > 0 {
+        eprintln!(
+            "cmplog: {clears} logs, {:.0} entries on average, {overflowed} past the {} the log holds",
+            entries as f64 / clears as f64,
+            hooks::LOG_CAPACITY
+        );
+    }
 }
 
 #[cfg(test)]
