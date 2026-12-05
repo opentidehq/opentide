@@ -1,0 +1,103 @@
+//! opentide's fuzz targets as plain functions (#2759, #2760).
+//!
+//! A [`Target`] is a name, an input [`format`](Target::format) and a function
+//! over [`arbitrary::Unstructured`]: it reads what it needs from the bytes
+//! and runs the code under test, and a panic is the failure. Nothing here
+//! knows how the bytes are produced, so three drivers run the same function:
+//! nextest replays every saved input and runs [arbtest](random) on each
+//! (`tests/replay.rs`), cargo-fuzz's wrappers in `fuzz/` hand it libFuzzer's
+//! bytes, and the engine of #2761 hands it its own.
+//!
+//! [`all`] lists every target, [`find`] looks one up by name. The targets are
+//! grouped by what they exercise in [`targets`]; [`saved`] finds the inputs
+//! kept for a target, and [`random`] runs one on seeded random bytes.
+//! `README.md` says how to add a target.
+
+use std::sync::OnceLock;
+
+use arbitrary::Unstructured;
+
+pub mod input;
+pub mod random;
+pub mod saved;
+pub mod targets;
+
+/// One fuzz target.
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    /// The target's name: its directories (`seeds/<name>/`,
+    /// `regressions/<name>/`), its replay tests (`<name>_saved`,
+    /// `<name>_random`) and its cargo-fuzz binary. Lower case, no spaces.
+    pub name: &'static str,
+    /// The version of how `run` reads its bytes. A change to that (a field
+    /// moved, a byte's meaning changed) bumps it, and converts the target's
+    /// saved inputs in the same change: bytes saved under another format
+    /// would exercise something else.
+    pub format: u32,
+    /// Reads its input from the bytes and runs the code under test. A panic
+    /// is a failure; the `Err` of an input too short or malformed for the
+    /// target is not.
+    pub run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>,
+}
+
+/// Every target, the areas' in [`targets`] concatenated, in a fixed order.
+pub fn all() -> &'static [Target] {
+    static ALL: OnceLock<Vec<Target>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        [
+            targets::lang::TARGETS,
+            targets::tide::TARGETS,
+            targets::lsp::TARGETS,
+            targets::cli::TARGETS,
+            targets::connectors::TARGETS,
+            targets::core::TARGETS,
+        ]
+        .concat()
+    })
+}
+
+/// The target called `name`.
+pub fn find(name: &str) -> Option<&'static Target> {
+    all().iter().find(|target| target.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_are_unique_and_plain() {
+        let mut names: Vec<&str> = all().iter().map(|target| target.name).collect();
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count, "a name is used twice");
+        for name in names {
+            assert!(
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                "{name:?}: a name is lower case letters, digits and `_`"
+            );
+        }
+    }
+
+    #[test]
+    fn every_target_starts_at_format_one_or_later() {
+        assert!(all().iter().all(|target| target.format >= 1));
+    }
+
+    #[test]
+    fn find_returns_the_target_by_name() {
+        let target = find("kql").expect("the kql target");
+        assert_eq!(target.name, "kql");
+        assert!(find("no-such-target").is_none());
+    }
+
+    #[test]
+    fn today_s_twenty_targets_are_all_there() {
+        let names: Vec<&str> = all().iter().map(|target| target.name).collect();
+        assert_eq!(names.len(), 20, "{names:?}");
+    }
+}

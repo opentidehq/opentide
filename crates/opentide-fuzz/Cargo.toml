@@ -1,0 +1,44 @@
+[package]
+name = "opentide-fuzz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+# The fuzz targets as plain functions and their replay (#2760): never shipped.
+publish = false
+description = "opentide's fuzz targets as functions over arbitrary::Unstructured, replayed on stable under nextest"
+
+[lints]
+workspace = true
+
+[dependencies]
+arbitrary.workspace = true
+arbtest.workspace = true
+# The harness reaches the crates under test directly: the facade
+# (`opentide`) exports what a user needs, and a target needs the internals
+# (`opentide_parse::repairs`, `opentide_analysis::tide`, the CLI's `serve`
+# server). Tooling is the top layer, so it may (xtask/layers.toml).
+# `queries`: the `semantic` target runs validate's queries check.
+opentide-analysis = { workspace = true, features = ["queries"] }
+# `terminal`: the command line as a user runs it (the workspace entry turns the defaults off).
+opentide-cli = { workspace = true, features = ["terminal"] }
+opentide-compile.workspace = true
+opentide-core.workspace = true
+opentide-lsp.workspace = true
+opentide-parse.workspace = true
+opentide-schema.workspace = true
+opentide-workspace.workspace = true
+serde.workspace = true
+toml.workspace = true
+# Declared now, so a later issue adds targets without touching this file
+# (#2779: the connectors' answers through a fake transport).
+opentide = { path = "../opentide" }
+opentide-cassette.workspace = true
+opentide-connectors.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[dev-dependencies]
+tempfile.workspace = true

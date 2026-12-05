@@ -579,7 +579,7 @@ jobs:
       # A compiler warning fails the build.
       - env:
           RUSTFLAGS: "-Dwarnings"
-        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty
+        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-wasm --exclude opentide-node --allow-dirty
       # No oracle reference ships. opentide-cli carries opentide's package data
       # (its explain pages), as the wheel does: scanned as a product.
       - name: license scan (no oracle references)
@@ -587,7 +587,7 @@ jobs:
           set -euo pipefail
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
-          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-wasm bindings/node bindings/python
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-wasm bindings/node bindings/python
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

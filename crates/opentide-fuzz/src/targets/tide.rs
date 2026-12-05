@@ -1,93 +1,56 @@
-//! What each fuzz target does with its input (#182). The same function runs
-//! the saved crashes in `fuzz/regressions/` on stable Rust
-//! (`crates/opentide-analysis/tests/fuzz_regressions.rs` keeps a copy of
-//! the loop), so a fixed crash stays fixed without nightly.
+//! Tide: object files and the workspaces around them: the editor requests on
+//! a Tide YAML file, the YAML node tree and its models (UC-1.2), the
+//! configuration TOML, and the semantic layer a rule file goes through (#1946).
 
-use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
+use arbitrary::Unstructured;
+use opentide_analysis::LanguageId;
 
-/// Everything an editor asks of a document: analysis, hover, completion and
-/// signature help at a few offsets, and for Tide its index, outline, links,
-/// lens and inlay hints. A panic or a run past the fuzzer's `-timeout` is
-/// the failure, and so is a parse whose events took a repair
-/// (`opentide_parse::repairs`): a grammar's bug, which `build` survives,
-/// and so is a scalar map or an assembled injection that took one
-/// (`opentide_analysis::tide::repairs`): a decoder's bug.
-pub fn exercise(language: LanguageId, text: &str) {
-    let path = match language {
-        LanguageId::TideYaml => "/w/objects/rules/fuzz.yaml",
-        _ => "/w/fuzz.query",
-    };
-    let host = MemoryWorkspace {
-        files: vec![(path.to_string(), text.to_string())],
-    };
-    let repairs = opentide_parse::repairs();
-    let mended = opentide_analysis::tide::repairs();
-    let response = opentide_analysis::analyze(
-        &host,
-        AnalyzeRequest {
-            uri: path.to_string(),
-            language,
-            text: text.to_string(),
-        },
-    );
-    // Every range the client gets must lie in the text.
-    let lines = text.split('\n').count() as u32;
-    for d in &response.diagnostics {
-        assert!(d.range.start.line < lines.max(1), "{d:?}");
-    }
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
-        let _ = opentide_analysis::hover(&host, language, text, offset);
-        let _ = opentide_analysis::completions(&host, language, text, offset);
-        let _ = opentide_analysis::signature_help(&host, language, text, offset);
-    }
-    if language == LanguageId::TideYaml {
-        let index: Vec<_> = opentide_analysis::tide::index_object(path, text).into_iter().collect();
-        let _ = opentide_analysis::tide::outline(text);
-        let _ = opentide_analysis::tide::document_links(text, &index);
-        let _ = opentide_analysis::tide::reference_lens(text, &index);
-        let _ = opentide_analysis::tide::inlay_hints(text, &index);
-    }
-    assert_eq!(opentide_parse::repairs(), repairs, "{language:?}: a parse took a repair");
-    assert_eq!(
-        opentide_analysis::tide::repairs(),
-        mended,
-        "{language:?}: a scalar map took a repair"
-    );
+use super::lang::exercise;
+use crate::Target;
+use crate::input::{rest, text};
+
+/// The Tide targets.
+pub const TARGETS: &[Target] = &[
+    Target {
+        name: "tide",
+        format: 1,
+        run: tide,
+    },
+    Target {
+        name: "from_node",
+        format: 1,
+        run: from_node_target,
+    },
+    Target {
+        name: "config",
+        format: 1,
+        run: config,
+    },
+    Target {
+        name: "semantic",
+        format: 1,
+        run: semantic_target,
+    },
+];
+
+fn tide(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    exercise(LanguageId::TideYaml, text(u));
+    Ok(())
 }
 
-/// Run a session of LSP messages against the host: each `\0`-separated
-/// chunk of `data` is one message body, framed with its length, after an
-/// `initialize` and before `shutdown` and `exit`. A handler that panics is
-/// a failure even though the host would answer `-32603`: the fuzzer's panic
-/// hook aborts first.
-pub fn session(data: &[u8]) {
-    let mut input = Vec::new();
-    let mut frame = |body: &[u8]| {
-        input.extend(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
-        input.extend(body);
-    };
-    frame(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"capabilities":{}}}"#);
-    frame(br#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
-    for body in data.split(|b| *b == 0) {
-        if !body.is_empty() {
-            frame(body);
-        }
-    }
-    frame(br#"{"jsonrpc":"2.0","id":999999,"method":"shutdown"}"#);
-    frame(br#"{"jsonrpc":"2.0","method":"exit"}"#);
-    let mut output = Vec::new();
-    let _ = opentide_lsp::serve(std::io::Cursor::new(input), &mut output);
+fn from_node_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    from_node(rest(u));
+    Ok(())
 }
 
-/// The bytes a client sends, unframed: `data` is the whole input stream of
-/// a session, headers included. `session` frames every body correctly; this
-/// one reaches the header reader (`Content-Length`, `Content-Type`, line
-/// endings, short and oversized bodies). A panic, or a read that does not
-/// end, is the failure; an error return (a broken header ends the session)
-/// is not.
-pub fn framing(data: &[u8]) {
-    let _ = opentide_lsp::serve(std::io::Cursor::new(data), std::io::sink());
+fn config(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    configuration(rest(u));
+    Ok(())
+}
+
+fn semantic_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    semantic(rest(u));
+    Ok(())
 }
 
 /// The configuration files the schemas in `crates/testdata/config/schemas`
@@ -115,7 +78,7 @@ macro_rules! schema {
     ($name:literal) => {
         (
             $name,
-            include_str!(concat!("../../crates/testdata/config/schemas/", $name)),
+            include_str!(concat!("../../../testdata/config/schemas/", $name)),
         )
     };
 }
@@ -123,7 +86,7 @@ macro_rules! schema {
 /// opentide's configuration schemas, as the language server builds them
 /// ([`opentide_analysis::ConfigurationSchemas`]): the copies the engine's
 /// tests use.
-const SCHEMAS: &[(&str, &str)] = &[
+pub const SCHEMAS: &[(&str, &str)] = &[
     schema!("deployment.schema.json"),
     schema!("documentation.schema.json"),
     schema!("paths.schema.json"),
@@ -141,7 +104,7 @@ const SCHEMAS: &[(&str, &str)] = &[
     schema!("visibility.schema.json"),
 ];
 
-const ROUTER: &str = include_str!("../../crates/testdata/config/schemas/configurations.router.json");
+const ROUTER: &str = include_str!("../../../testdata/config/schemas/configurations.router.json");
 
 /// The schemas, read once per process: hover and completion walk them.
 pub fn schemas() -> &'static opentide_analysis::ConfigurationSchemas {
@@ -227,83 +190,12 @@ pub fn configuration(data: &[u8]) {
     }
 }
 
-/// The `opentide` command line (UC-3.3, #825): `\0`-separated arguments
-/// through the whole clap tree, hoisting, the output modes and the usage
-/// errors. The run catches its own panics and reports them as a crash
-/// (`error[internal]`), so that report is the failure here. Nothing reaches
-/// the filesystem but `--repo`'s existence check: no workspace, no home.
-pub fn cli(data: &[u8]) {
-    let argv: Vec<String> = data
-        .split(|b| *b == 0)
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect();
-    let (code, stdout, stderr) = run_cli(&argv);
-    assert!(
-        !stderr.contains("error[internal]"),
-        "{argv:?} crashed: {stderr}"
-    );
-    assert!(matches!(code, 0..=2), "{argv:?} exited {code}");
-    // A JSON-mode run prints one document or nothing on stdout.
-    if argv.iter().any(|arg| arg == "--json") && !stdout.is_empty() && !stdout.starts_with(' ') {
-        assert!(stdout.ends_with('\n'), "{argv:?}: {stdout}");
-    }
-}
-
-/// The folder the fuzzed command lines run in: a line such as `generate docs`
-/// writes files where it runs, and never in the source tree (#931).
-fn cli_scratch() -> std::path::PathBuf {
-    static SCRATCH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    SCRATCH
-        .get_or_init(|| {
-            let dir =
-                std::env::temp_dir().join(format!("opentide-fuzz-cli-{}", std::process::id()));
-            let _ = std::fs::create_dir_all(&dir);
-            dir
-        })
-        .clone()
-}
-
-/// Runs `opentide` in-process on `argv` in [`cli_scratch`]: exit code,
-/// stdout, stderr.
-pub fn run_cli(argv: &[String]) -> (i32, String, String) {
-    use std::sync::{Arc, Mutex};
-    #[derive(Clone, Default)]
-    struct Buffer(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Buffer {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if let Ok(mut buffer) = self.0.lock() {
-                buffer.extend_from_slice(bytes);
-            }
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let err = Buffer::default();
-    let host = opentide_cli::Host {
-        version: "0.0.0".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(err.clone())),
-        cwd: Some(cli_scratch()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let env = opentide_cli::env::Env::default();
-    let mut out = Vec::new();
-    let code = opentide_cli::run(argv, &env, &host, &mut out, &mut err.clone());
-    let stderr = err.0.lock().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    (code, String::from_utf8_lossy(&out).into_owned(), stderr)
-}
-
 /// A Tide object from arbitrary bytes (`from_node`, UC-1.2): read them as the
 /// oracle reads an object file, convert the tree into every model (the
 /// samples, and the object models of UC-1.3: both rule revisions with their
 /// platform blocks (UC-1.4), the threat vector and the detection objective), and check what comes out. An error's span lies in the document; a value that
 /// converts is written back ([`opentide_schema::node::to_yaml`]) and reads
-/// back equal. `crates/opentide-schema/tests/fuzz_regressions.rs` keeps a
-/// copy of this function for the saved inputs.
+/// back equal.
 pub fn from_node(data: &[u8]) {
     use opentide_schema::node;
     use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
@@ -340,86 +232,14 @@ where
                 assert!(!error.message.is_empty(), "{error:?}");
                 if let Some(span) = &error.span {
                     assert!(span.line >= 1 && span.line <= lines + 1, "{error:?}");
-                    assert!(span.column >= 1 && span.end_column >= span.column, "{error:?}");
+                    assert!(
+                        span.column >= 1 && span.end_column >= span.column,
+                        "{error:?}"
+                    );
                 }
             }
         }
     }
-}
-
-/// `opentide serve`'s message reader (UC-3.8, #830): the input is what a
-/// client sends on stdin, read as the host reads it (one message a line),
-/// and the session is served to its end with runs that run nothing. A panic,
-/// an answer that is not one JSON-RPC message on one line, a `-32603`
-/// (the loop caught a failure of its own) or a session that does not end
-/// is the failure.
-pub fn serve(data: &[u8]) {
-    for line in serve_session(data) {
-        assert!(!line.contains('\n'), "{line}");
-        assert!(
-            line.starts_with("{\"jsonrpc\":\"2.0\","),
-            "not a JSON-RPC message: {line}"
-        );
-        assert!(
-            !line.contains("\"code\":-32603"),
-            "an internal error: {line}"
-        );
-    }
-}
-
-/// Serves `data` as a session's input with [`NoRuns`]; every message written.
-pub fn serve_session(data: &[u8]) -> Vec<String> {
-    use opentide_cli::serve::{Server, Writer};
-    use std::sync::{Arc, Mutex};
-    let written = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&written);
-    let write: Writer = Box::new(move |line: &str| {
-        if let Ok(mut lines) = sink.lock() {
-            lines.push(line.to_owned());
-        }
-        Ok(())
-    });
-    let server = Server::new(write, Arc::new(NoRuns), "0.0.0");
-    opentide_cli::serve::read_lines(data, &server);
-    assert!(server.serve(&|| false), "the session did not end");
-    drop(server);
-    written
-        .lock()
-        .map(|lines| lines.clone())
-        .unwrap_or_default()
-}
-
-/// A runner that runs nothing: each run answers `{"ok": true}`.
-pub struct NoRuns;
-
-impl opentide_cli::serve::Runner for NoRuns {
-    fn plan(&self, request: &opentide_cli::serve::RunRequest) -> opentide_cli::serve::Plan {
-        let words: Vec<String> = request.argv.iter().take(1).cloned().collect();
-        opentide_cli::serve::Plan {
-            refused: opentide_cli::serve::runner::refusal(&words),
-            keep: opentide_cli::serve::runner::keeps_workspace(&words, &request.argv),
-            words,
-            rust: None,
-        }
-    }
-
-    fn run(
-        &self,
-        _: &opentide_cli::serve::RunRequest,
-        plan: &opentide_cli::serve::Plan,
-        job: &std::sync::Arc<opentide_cli::serve::Job>,
-        _: opentide_cli::serve::EventSink,
-    ) -> opentide_cli::serve::RunOutcome {
-        job.finish();
-        match &plan.refused {
-            Some(message) => opentide_cli::serve::runner::usage(&plan.words, message),
-            None => opentide_cli::serve::runner::document(&plan.words, "{\"ok\": true}", 0),
-        }
-    }
-
-    fn interrupt(&self) {}
-
-    fn invalidate(&self, _: &[String]) {}
 }
 
 /// The largest input [`semantic`] reads: a rule file of a few kilobytes is
@@ -534,8 +354,6 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
 /// run's compile of each platform block, `Json::from_node` on the way. A
 /// panic is the failure, and so is a dry run that ends in an exit code the
 /// command does not have or a validation issue without a code.
-/// `crates/opentide-cli/tests/semantic_fuzz_regressions.rs` keeps a copy of
-/// this function for the seeds and the saved inputs.
 pub fn semantic(data: &[u8]) {
     let Some(run) = semantic_run(data) else {
         return;

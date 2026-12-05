@@ -43,7 +43,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 | `tests/from_node_table.rs` | `tests/oracle/from_node_cases.toml` against the retired Python models (`from_node_table.json`, from `from_node_table.py`); the Rust results are the insta snapshot |
 | `src/objects/table.rs` (a unit test: rules read under `cfg(test)`; no disk reads) | `tests/oracle/objects_cases.toml` and every object file of `tests/fixtures/tide_corpus` and the VS Code fixture against the retired Python models (`objects_table.json`, from `objects_table.py`); the Rust results are the insta snapshot |
 | `tests/objects_table_files.rs` | The table holds every corpus object file as it is on disk; each `[[difference]]` has its CHANGELOG.md entry |
-| `tests/round_trip_property.rs`, `tests/from_node_api.rs`, `tests/fuzz_regressions.rs` | proptest round trip, the API, and the `from_node` fuzz target's seeds and saved crashes |
+| `tests/round_trip_property.rs`, `tests/from_node_api.rs` | proptest round trip and the API. The `from_node` fuzz target's seeds and saved crashes are replayed by `crates/opentide-fuzz` (`from_node_saved`) |
 | `tests/roundtrip.rs` | YAML → struct → YAML byte for byte; optional, defaulted, alias, closure, pins |
 | `tests/json_schema.rs` | The derived schema (insta snapshot) and its `tide.*` keys |
 | `tests/adr.rs` | ADR 0001's key table matches `keys::ALL` |

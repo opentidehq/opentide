@@ -291,10 +291,12 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   instruction and allocation budgets in `tests/bench/instructions.toml`:
   `cargo xtask throughput --record --language <id>` (#1581). Its corpus figures are in the range of
   the other languages', and a callgrind of the warm loop shows no setup repeated per call.
-- [ ] **Fuzzing.** `fuzz/fuzz_targets/<id>.rs` (`exercise` in `fuzz/src/lib.rs`), its `[[bin]]` in
-  `fuzz/Cargo.toml`, the target in `.github/workflows/engine-fuzz.yml`'s matrix and in
-  `scripts/engine/fuzz.sh`, its seeds row in `fuzz/README.md`; crashes it finds go in
-  `crates/opentide-analysis/tests/fuzz_regressions.rs`.
+- [ ] **Fuzzing.** The target in `crates/opentide-fuzz/src/targets/lang.rs` (the `language!` list,
+  which runs `exercise`) and its two lines in `crates/opentide-fuzz/tests/replay.rs`'s `target!`
+  (`crates/opentide-fuzz/README.md`); the cargo-fuzz wrapper until #2765: `fuzz/fuzz_targets/<id>.rs`,
+  its `[[bin]]` in `fuzz/Cargo.toml`, the target in `.github/workflows/engine-fuzz.yml`'s matrix and
+  in `scripts/engine/fuzz.sh`, its seeds row in `fuzz/README.md`; a crash it finds is saved in
+  `crates/opentide-fuzz/regressions/<id>/`.
 - [ ] **The command line.** `crates/opentide-cli/tests/validate_query.rs` checks a query file of
   the language offline. A platform that gains an offline check changes `validate`'s and
   `validate query`'s output: the cases in `tests/golden/cases.toml` and their reviewed snapshots,

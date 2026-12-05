@@ -12,6 +12,16 @@ description: How strong the verifier is — Rust line coverage per crate with it
 Coverage says which code the tests run; mutation testing says whether they would notice that code
 changing. The parity dashboard said how far each command had come against the Python oracle.
 
+## Fuzz targets
+
+The fuzz targets are functions in [`crates/opentide-fuzz`](https://github.com/opentidehq/opentide/blob/development/crates/opentide-fuzz/README.md)
+(epic [#2759](https://github.com/opentidehq/opentide/issues/2759)). `cargo nextest run` replays every
+saved input of every target (the language corpora, hand-written seeds and the regressions fuzzing
+found) and runs two seconds of seeded random inputs for each, so a bug fuzzing found stays fixed on
+every pull request. The README lists the targets, how to add one, how to replay with
+`OPENTIDE_FUZZ_TARGET` and `OPENTIDE_FUZZ_CORPUS`, `known.toml` and each target's `FORMAT`.
+coverage.yml sets `ARBTEST_BUDGET_MS=0`: coverage does not move with random inputs.
+
 ## Coverage gates
 
 | | |
