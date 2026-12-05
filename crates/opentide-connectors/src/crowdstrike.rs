@@ -355,7 +355,7 @@ impl<'a> Session<'a> {
                     let builder = cx
                         .http
                         .request(method.clone(), url)
-                        .header("Authorization", format!("Bearer {}", token.expose()))
+                        .secret_header("Authorization", format!("Bearer {}", token.expose()))
                         .header("Content-Type", "application/json")
                         .header("accept", "application/json");
                     match body {
