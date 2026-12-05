@@ -37,23 +37,25 @@ fn the_lints_do_not_read_a_macro_out_of_a_comments_closing_run() {
     );
 }
 
-/// Comments of every closing-run length around and against terms and macros: the codes
-/// are those of the query read with the comment taken out, wherever the lexer put the
-/// comment's end.
+/// A comment's closing run takes in the backtick that would open a macro, whatever its
+/// length: `{run}c{run}` + `` `m *foo* `` is the comment (closed by `run + 1` backticks), then
+/// the words `m` and `*foo*`, the same as the comment closed by `run + 1` backticks and a blank
+/// before them. The old scan ended the comment after three and read the next backtick as a
+/// macro's, which hid `m *foo*` and its wildcard.
 #[test]
 fn a_comments_closing_run_never_leaks_into_the_next_term() {
     for run in 3..=8 {
         let tick = "`".repeat(run);
-        for (before, after) in [
-            ("", "index=a *foo*"),
-            ("", "*foo*"),
-            ("index=a ", "*foo*"),
-            ("", "user=x | stats count"),
-        ] {
-            let comment = format!("{tick}c{tick}");
-            let glued = format!("{before}{comment}{after}");
-            let spaced = format!("{before}{comment} {after}");
+        for tail in ["m *foo*", "m index=a *foo*", "m user=* *foo*"] {
+            let glued = format!("{tick}c{tick}`{tail}");
+            let spaced = format!("{tick}c{tick}` {tail}");
             assert_eq!(codes(&glued), codes(&spaced), "{glued:?}");
         }
+        // Not vacuous: the wildcard is a finding in both.
+        let glued = format!("{tick}c{tick}`m *foo*");
+        assert!(
+            codes(&glued).contains(&"spl_wildcard".to_owned()),
+            "{glued:?}"
+        );
     }
 }
