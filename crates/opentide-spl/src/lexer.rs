@@ -1257,14 +1257,37 @@ proof fn lemma_compound_same(b: Seq<u8>, i: int, p: int)
     }
 }
 
-/// The compound scan from `start`: `compound_ref`, as `(found, end, clear)`,
+/// How far a scan that stops at the byte `i` (which is not a `"`) has read: up to four bytes.
+fn read_four(len: usize, i: usize) -> (r: usize)
+    requires
+        i <= len,
+    ensures
+        r == if i + 4 < len {
+            i + 4
+        } else {
+            len as int
+        },
+{
+    if len - i > 4 {
+        i + 4
+    } else {
+        len
+    }
+}
+
+/// The compound scan from `start`: `compound_ref`, as `(found, end, clear, reach)`,
 /// with `end` where the value ends and `clear` its first quoted unit (or the
-/// end), both char boundaries inside the source.
+/// end), both char boundaries inside the source, and `reach` how far the scan has read
+/// (`unit_reach` at `end`: a part that does not close is read to where it fails).
 #[expect(
     clippy::many_single_char_names,
     reason = "the names of the reference scan it is proved against"
 )]
-fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop whose invariants and the reads of each exit are the proof"
+)]
+fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
     requires
         start <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), start as int),
@@ -1274,6 +1297,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
         r.2 == clear_of(compound_ref(s.spec_bytes(), start as int)),
         start <= r.2 <= r.1 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.1 as int),
+        r.3 == unit_reach(s.spec_bytes(), r.1 as int),
 {
     let b = s.as_bytes();
     let len = b.len();
@@ -1282,6 +1306,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
         encode_utf8_valid_utf8(s@);
     }
     let (mut i, mut prev, mut found, mut first) = (start, false, false, None::<usize>);
+    let reach: usize;
     loop
         invariant
             len == bs.len(),
@@ -1298,33 +1323,54 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
             start <= i <= len,
             is_char_boundary(bs, i as int),
             first matches Some(q) ==> start <= q <= i,
+            reach == unit_reach(bs, i as int),
         decreases len - i,
     {
         if i >= len {
+            reach = len;
             break;
         }
         let c = b[i];
         let (width, quoted) = if c == b'"' {
             let mut j = i + 1;
-            while j < len && b[j] != b'"'
+            loop
                 invariant
                     len == bs.len(),
                     b@ == bs,
                     i < j <= len,
-                    part_close(bs, j as int) == part_close(bs, i + 1),
+                    part_stop(bs, j as int) == part_stop(bs, i as int + 1),
+                ensures
+                    i < j <= len,
+                    part_stop(bs, j as int) == part_stop(bs, i as int + 1),
+                    part_stop(bs, j as int) == j as int,
                 decreases len - j,
             {
+                if j >= len || b[j] == b'"' {
+                    break;
+                }
                 if b[j] == b'\\' {
                     if j + 1 < len && b[j + 1] != b'\n' {
                         j += 2;
                     } else {
-                        j = len;
+                        break;
                     }
                 } else {
                     j += 1;
                 }
             }
-            if j >= len {
+            proof {
+                // The walk stopped at `j`: where it closes or fails.
+                lemma_part_stop(bs, i as int + 1);
+            }
+            if j >= len || b[j] != b'"' {
+                // The part does not close: the scan has read it up to where it failed.
+                reach = if j >= len {
+                    len
+                } else if len - j > 2 {
+                    j + 2
+                } else {
+                    len
+                };
                 break;
             }
             proof {
@@ -1339,9 +1385,11 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
                 }
                 (1 + lead_width_of(b[i + 1]), true)
             } else {
+                reach = read_four(len, i);
                 break;
             }
         } else if c == b'|' || c == b'[' || c == b']' || c == b'`' || is_white_space_at(b, i) {
+            reach = read_four(len, i);
             break;
         } else {
             proof {
@@ -1362,7 +1410,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize))
         Some(q) => q,
         None => i,
     };
-    (found, i, clear)
+    (found, i, clear, reach)
 }
 
 /// How many bytes the UTF-8 character whose lead byte is `c` takes.
@@ -1381,11 +1429,20 @@ fn lead_width_of(c: u8) -> (r: usize)
     }
 }
 
-/// Where no compound value starts: from no char boundary in `lo..hi`.
+/// Where no compound value starts: from no char boundary in `lo..hi`, and the scans' work: the
+/// bytes they have read (`reads`), where they have read to (`front`), where the last compound found
+/// ended (`hit`), and the last start at a `"` whose part does not close (`fail_at`, `-1`: none) and
+/// where that scan stopped reading (`fail_end`), and how many scans were made (`scans`).
 #[derive(Clone, Copy)]
 struct NoCompound {
     lo: usize,
     hi: usize,
+    reads: Ghost<int>,
+    front: Ghost<int>,
+    hit: Ghost<int>,
+    fail_at: Ghost<int>,
+    fail_end: Ghost<int>,
+    scans: Ghost<int>,
 }
 
 /// No compound scan from a char boundary in `lo..hi` finds one.
@@ -1395,9 +1452,33 @@ spec fn none_from(b: Seq<u8>, lo: int, hi: int) -> bool {
         lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
 }
 
-/// What the memo says of the source is true.
+/// What the memo says of the source is true, and its counts are in step: the scans have read at
+/// most `front` and `hi` and `hit` and the end of the last failed part and ten for each scan, and
+/// every start they can still make is tame (`tame_from`).
 spec fn compound_ok(m: NoCompound, b: Seq<u8>) -> bool {
-    m.lo <= m.hi <= b.len() && none_from(b, m.lo as int, m.hi as int)
+    &&& m.lo <= m.hi <= b.len() && none_from(b, m.lo as int, m.hi as int)
+    &&& 0 <= m.front@ <= b.len()
+    &&& 0 <= m.hit@ <= b.len()
+    &&& 0 <= m.fail_end@ <= b.len()
+    &&& 0 <= m.scans@
+    &&& m.fail_at@ >= 0 ==> opener_fail(b, m.fail_at@) && m.fail_end@ == part_reach(b, m.fail_at@)
+    &&& m.fail_at@ >= 0 ==> m.fail_at@ < m.hi
+    &&& m.fail_at@ < 0 ==> m.fail_end@ == 0
+    &&& m.scans@ <= (if m.hi > m.hit@ {
+        m.hi as int
+    } else {
+        m.hit@
+    })
+    &&& 0 <= m.reads@ <= m.front@ + m.hi + m.hit@ + m.fail_end@ + 10 * m.scans@
+    &&& tame_from(b, m.front@, m.hi as int, m.hit@)
+}
+
+/// The next scan starts at or past the memo's start, the last compound's end and the last failed
+/// part's start, and the scans are no more than the bytes lexed.
+spec fn compound_pos(m: NoCompound, pos: int) -> bool {
+    &&& m.lo <= pos
+    &&& m.hit@ <= pos
+    &&& m.fail_at@ <= pos
 }
 
 impl NoCompound {
@@ -1405,11 +1486,27 @@ impl NoCompound {
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>| #[trigger] compound_ok(r, b),
+            compound_pos(r, 0),
+            r.reads@ == 0,
+            r.hi == 0,
+            r.hit@ == 0,
+            r.fail_end@ == 0,
+            r.scans@ == 0,
     {
-        let r = NoCompound { lo: 0, hi: 0 };
+        let r = NoCompound {
+            lo: 0,
+            hi: 0,
+            reads: Ghost(0),
+            front: Ghost(0),
+            hit: Ghost(0),
+            fail_at: Ghost(-1),
+            fail_end: Ghost(0),
+            scans: Ghost(0),
+        };
         proof {
             assert forall|b: Seq<u8>| #[trigger] compound_ok(r, b) by {
                 reveal(none_from);
+                reveal(tame_from);
             }
         }
         r
@@ -1418,52 +1515,126 @@ impl NoCompound {
 
 /// The compound value at `pos` of `s`, the text of `compound_len`: its length
 /// when the scan from `pos` finds one (`compound_ref`), and the bytes read. A
-/// scan that finds none records the starts before its first quoted unit, and
+/// scan that finds none records the starts up to its first quoted unit, that unit's
+/// start included (a scan from there is the same scan, `lemma_compound_same`), and
 /// a later start among them is not scanned: the memo skips only starts that
-/// find none, so the answer is the scan's whatever the memo holds. A position
-/// that is no char boundary is an empty text (`tail`), which holds none.
+/// find none, so the answer is the scan's whatever the memo holds.
+///
+/// The bytes read are counted in `reads`, which are at most the growth of `front`,
+/// `hi`, `hit` and `fail_end` and ten for each scan (`compound_ok`, `lemma_compound_cost`): a
+/// scan reads the units up to its first quoted unit, which no later start reads again (the
+/// memo covers them), and past it only that unit (an escape of five bytes at most, or a part
+/// to its closing quote, which no start that no backslash precedes lies inside: the closing
+/// quote is the next step of any walk through it, `lemma_tail`), and what it stops at (four bytes, or
+/// a part that does not close, read to where it fails, once, `lemma_no_guarded_quote`). The start
+/// is one no backslash precedes: the caller's token before it is white space, a comment or
+/// the operator, none of which ends in one.
 fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>, usize))
     requires
         compound_ok(*old(memo), s.spec_bytes()),
+        compound_pos(*old(memo), pos as int),
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        guarded(s.spec_bytes(), pos as int),
     ensures
         compound_ok(*final(memo), s.spec_bytes()),
-        r.0 matches Some(n) ==> pos + n <= s.spec_bytes().len() && is_char_boundary(
+        r.0 matches Some(n) ==> pos + n <= s.spec_bytes().len() && compound_ref(
             s.spec_bytes(),
             pos as int,
-        ) && compound_ref(s.spec_bytes(), pos as int).0 && n == compound_ref(
-            s.spec_bytes(),
+        ).0 && n == compound_ref(s.spec_bytes(), pos as int).1 - pos
+            && is_char_boundary(s.spec_bytes(), pos + n) && compound_pos(
+            *final(memo),
+            pos as int + n,
+        ),
+        r.0 is None ==> !compound_ref(s.spec_bytes(), pos as int).0 && compound_pos(
+            *final(memo),
             pos as int,
-        ).1 - pos && is_char_boundary(s.spec_bytes(), pos + n),
-        r.0 is None ==> !(pos <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            pos as int,
-        ) && compound_ref(s.spec_bytes(), pos as int).0),
+        ),
+        final(memo).reads@ == old(memo).reads@ + r.1 as int,
 {
     let b = s.as_bytes();
-    if pos > b.len() || !s.is_char_boundary(pos) {
-        return (None, 0);
-    }
     if memo.lo <= pos && pos < memo.hi {
         proof {
             reveal(none_from);
         }
         return (None, 0);
     }
-    let (found, end, clear) = compound_scan(s, pos);
-    if found {
-        return (Some(end - pos), end - pos);
-    }
+    let (found, end, clear, reach) = compound_scan(s, pos);
     proof {
         encode_utf8_valid_utf8(s@);
+        lemma_cr_basic(b@, pos as int);
+        lemma_compound_cost(
+            b@,
+            pos as int,
+            memo.front@,
+            memo.hi as int,
+            memo.hit@,
+            memo.fail_at@,
+            memo.fail_end@,
+            memo.scans@,
+            memo.reads@,
+        );
+        lemma_tame_step(
+            b@,
+            pos as int,
+            memo.front@,
+            memo.hi as int,
+            memo.hit@,
+            if memo.front@ > reach as int {
+                memo.front@
+            } else {
+                reach as int
+            },
+            if found {
+                memo.hi as int
+            } else if clear < b.len() {
+                clear as int + 1
+            } else {
+                b.len() as int
+            },
+            if found {
+                end as int
+            } else {
+                memo.hit@
+            },
+        );
+        if opener_fail(b@, pos as int) {
+            lemma_opener_scan(b@, pos as int);
+        }
+    }
+    memo.reads = Ghost(memo.reads@ + (reach - pos) as int);
+    memo.front = Ghost(if memo.front@ > reach as int {
+        memo.front@
+    } else {
+        reach as int
+    });
+    memo.scans = Ghost(memo.scans@ + 1);
+    if found {
+        memo.hit = Ghost(end as int);
+        return (Some(end - pos), reach - pos);
+    }
+    if clear < b.len() {
+        memo.hi = clear + 1;
+    } else {
+        memo.hi = b.len();
+    }
+    memo.lo = pos;
+    proof {
         reveal(none_from);
         assert forall|p: int|
-            pos <= p < clear && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
+            pos <= p < memo.hi && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
             lemma_compound_same(b@, pos as int, p);
         }
     }
-    memo.lo = pos;
-    memo.hi = clear;
-    (None, end - pos)
+    if end == pos && b[pos] == b'"' {
+        // The scan stopped at once, at a part that does not close.
+        proof {
+            lemma_run_stop(b@, pos as int, false, false, None);
+        }
+        memo.fail_at = Ghost(pos as int);
+        memo.fail_end = Ghost(reach as int);
+    }
+    (None, reach - pos)
 }
 
 } // verus!
@@ -1753,6 +1924,8 @@ fn operator_follows(rest: &str) -> bool {
 thread_local! {
     /// The bytes the compound scans read on this thread (a work count, not a wall clock).
     static COMPOUND_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The compound scans the guard in `search_token` refused.
+    static COMPOUND_REFUSALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The bytes the string scans read on this thread.
     static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The bytes the dynamic name and token name scans read on this thread.
@@ -2283,6 +2456,14 @@ fn count_compound_reads(n: usize) {
     COMPOUND_READS.with(|reads| reads.set(reads.get() + n));
     #[cfg(not(test))]
     let _ = n;
+}
+
+/// Counts, in a test build, a compound scan the guard refused (`search_token`): the tests hold
+/// that there is none, which is why the guard changes no lexing.
+#[verifier::external_body]
+fn count_compound_refusal() {
+    #[cfg(test)]
+    COMPOUND_REFUSALS.with(|n| n.set(n.get() + 1));
 }
 
 /// Counts the bytes a dynamic name or token name scan read, in a test build: `n` of them and the one
@@ -4340,6 +4521,7 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.quote_miss.double.last@ <= pos
     &&& m.quote_miss.single.last@ <= pos
     &&& compound_ok(m.no_compound, b)
+    &&& compound_pos(m.no_compound, pos)
     &&& run_ok(m.words, b)
     &&& runs_ok(m, b, pos)
     &&& words_ok(m, pos)
@@ -4637,15 +4819,24 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
             return (K::PREFIX_FIELD, end - pos);
         }
     }
+    // The scan is `compound_at`, proved, with its memo. `after_equals` means the token before it is
+    // the operator and what lies between is white space or a comment: none ends in a backslash, so
+    // the test of the byte before `pos` never fails, and the proof of the scan's reads has the
+    // fact (`guarded`).
     if ctx.after_equals && ctx.not_search {
-        // The scan is `compound_at`, proved, with its memo.
-        let (found, scanned) = compound_at(s, pos, &mut scans.no_compound);
-        count_compound_reads(scanned);
-        if let Some(len) = found {
-            proof {
-                lemma_compound_end(s.spec_bytes(), pos as int);
+        if pos == 0 || b[pos - 1] != b'\\' {
+            let (found, scanned) = compound_at(s, pos, &mut scans.no_compound);
+            count_compound_reads(scanned);
+            if let Some(len) = found {
+                proof {
+                    lemma_compound_end(s.spec_bytes(), pos as int);
+                }
+                return (K::STRING_TOKEN, len);
             }
-            return (K::STRING_TOKEN, len);
+        } else {
+            // The test builds count the refusals: none ever happens (the tests hold it), so the
+            // guard changes no output.
+            count_compound_refusal();
         }
     }
     if let Some(end) = string_end(s, pos, true, scans) {
@@ -4859,7 +5050,10 @@ fn next_token(
 /// growth), and the memos' ends, four of at most `n` each. The tick scans'
 /// are at most eighteen: fourteen for each byte lexed (a token reads at most three bytes a byte it
 /// returns, and eleven more), three for the text once for a comment that never closes (it reads
-/// three bytes at each position it looks at), and one for the macro gap's end.
+/// three bytes at each position it looks at), and one for the macro gap's end. The compound
+/// scans' are at most fourteen: the four furthest ends the memo and the scans have reached
+/// (`front`, `hi`, `hit` and `fail_end`) and ten for each scan, which are at most `n`
+/// (`compound_ok`, `lemma_compound_cost`).
 proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
     requires
         n == b.len(),
@@ -4872,9 +5066,10 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
         m.raw@ <= 14 * n + m.part.hi,
         m.part.hi <= n,
         m.logos@ <= 5 * n,
+        compound_ok(m.no_compound, b),
     ensures
         m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ + nm.dynr@
-            + nm.tnr@ <= 75 * n,
+            + nm.tnr@ + m.no_compound.reads@ <= 89 * n,
 {
     reveal(dyn_memo_ok);
     reveal(name_memo_ok);
@@ -4882,10 +5077,9 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most seventy-five for each byte of the
-/// source (`lemma_reads_total`), every scan family but one excepted: the compound scan
-/// (`compound_scan`, whose starts strictly inside an earlier scan's quoted unit are prevented only
-/// by the token structure). The dynamic names' and token names' scans are in it (`Names`).
+/// scans read are counted in `reads`, at most eighty-nine for each byte of the
+/// source (`lemma_reads_total`), the compound scan's included (`compound_scan`, failed parts and
+/// all, `compound_ok`). The dynamic names' and token names' scans are in it (`Names`).
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(unused_variables, reason = "ghost: only the proof reads the count")
@@ -4893,7 +5087,7 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 75 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 89 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -4944,7 +5138,7 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
         lemma_reads_total(scans, names, source.spec_bytes(), n as int);
         *reads = Ghost(
             reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@
-                + names.dynr@ + names.tnr@,
+                + names.dynr@ + names.tnr@ + scans.no_compound.reads@,
         );
     }
     out
@@ -4957,6 +5151,894 @@ pub fn lex(source: &str) -> (r: Vec<Lexeme>)
 {
     let mut reads: Ghost<int> = Ghost(0);
     lex_reading(source, &mut reads)
+}
+
+/// Where the quoted part read from `j` (after its opening `"`) stops: its closing quote, or where it
+/// fails (a backslash before a line feed or the end, or the end of the text). `part_close` is
+/// `Some` of it exactly when it is a closing quote (`lemma_part_stop`).
+pub open spec fn part_stop(b: Seq<u8>, j: int) -> int
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        j
+    } else if b[j] == 0x22u8 {
+        j
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+            part_stop(b, j + 2)
+        } else {
+            j
+        }
+    } else {
+        part_stop(b, j + 1)
+    }
+}
+
+/// `part_stop` is at or after `j`, inside the text, and `part_close` is the closing quote there.
+proof fn lemma_part_stop(b: Seq<u8>, j: int)
+    requires
+        0 <= j <= b.len(),
+    ensures
+        j <= part_stop(b, j) <= b.len(),
+        part_close(b, j) == (if part_stop(b, j) < b.len() && b[part_stop(b, j)] == 0x22u8 {
+            Some(part_stop(b, j))
+        } else {
+            None::<int>
+        }),
+    decreases b.len() - j,
+{
+    if j < b.len() && b[j] != 0x22u8 {
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+                lemma_part_stop(b, j + 2);
+            }
+        } else {
+            lemma_part_stop(b, j + 1);
+        }
+    }
+}
+
+/// The offsets the walk of a quoted part from `j` steps at: `s` is one when the walk reaches it
+/// (a backslash takes the byte after it, so that byte is not one; the walk ends at the first `"`
+/// it steps at, which is a step too).
+pub open spec fn step_start(b: Seq<u8>, j: int, s: int) -> bool
+    decreases b.len() - j,
+{
+    if j == s {
+        true
+    } else if j < 0 || j >= b.len() || j > s {
+        false
+    } else if b[j] == 0x22u8 {
+        false
+    } else if b[j] == 0x5Cu8 {
+        j + 1 < b.len() && b[j + 1] != 0x0Au8 && step_start(b, j + 2, s)
+    } else {
+        step_start(b, j + 1, s)
+    }
+}
+
+/// Every offset of the walk from `j` that no backslash precedes is a step of it: a byte is the
+/// second of an escape pair only when the byte before it is a backslash. (A walk that closes, or
+/// that fails, stops at `part_stop`.)
+proof fn lemma_steps_cover(b: Seq<u8>, j: int, s: int)
+    requires
+        0 <= j <= s <= part_stop(b, j),
+        j <= b.len(),
+        s == j || b[s - 1] != 0x5Cu8,
+    ensures
+        step_start(b, j, s),
+    decreases b.len() - j,
+{
+    if s != j {
+        if b[j] == 0x5Cu8 {
+            lemma_steps_cover(b, j + 2, s);
+        } else {
+            lemma_steps_cover(b, j + 1, s);
+        }
+    }
+}
+
+/// A step before the end of the walk is no `"` and is inside the text.
+proof fn lemma_step_not_quote(b: Seq<u8>, j: int, s: int)
+    requires
+        0 <= j,
+        step_start(b, j, s),
+        s < part_stop(b, j),
+    ensures
+        s < b.len(),
+        b[s] != 0x22u8,
+    decreases b.len() - j,
+{
+    if s != j {
+        if b[j] == 0x5Cu8 {
+            lemma_step_not_quote(b, j + 2, s);
+        } else {
+            lemma_step_not_quote(b, j + 1, s);
+        }
+    }
+}
+
+/// The walks from two steps of one walk stop at the same place.
+proof fn lemma_step_stop(b: Seq<u8>, j: int, s: int)
+    requires
+        0 <= j,
+        step_start(b, j, s),
+    ensures
+        part_stop(b, j) == part_stop(b, s),
+    decreases b.len() - j,
+{
+    if s != j {
+        if b[j] == 0x5Cu8 {
+            lemma_step_stop(b, j + 2, s);
+        } else {
+            lemma_step_stop(b, j + 1, s);
+        }
+    }
+}
+
+/// A step of a step of a walk is a step of it.
+proof fn lemma_step_trans(b: Seq<u8>, j: int, i: int, s: int)
+    requires
+        0 <= j,
+        step_start(b, j, i),
+        step_start(b, i, s),
+    ensures
+        step_start(b, j, s),
+    decreases b.len() - j,
+{
+    if j != i {
+        if b[j] == 0x5Cu8 {
+            lemma_step_trans(b, j + 2, i, s);
+        } else {
+            lemma_step_trans(b, j + 1, i, s);
+        }
+    }
+}
+
+/// A run of bytes that are neither `"` nor `\` is stepped over one byte at a time.
+proof fn lemma_plain_run(b: Seq<u8>, k: int, e: int)
+    requires
+        0 <= k <= e <= b.len(),
+        forall|m: int| k <= m < e ==> b[m] != 0x22u8 && b[m] != 0x5Cu8,
+    ensures
+        step_start(b, k, e),
+    decreases e - k,
+{
+    if k < e {
+        lemma_plain_run(b, k + 1, e);
+    }
+}
+
+/// No `"` or `\` byte lies inside a character: its continuation bytes are not ASCII.
+proof fn lemma_no_special_inside(b: Seq<u8>, i: int, k: int)
+    requires
+        valid_utf8(b),
+        0 <= i < k < i + lead_width(b[i]),
+        k < b.len(),
+        is_char_boundary(b, i),
+    ensures
+        b[k] != 0x22u8,
+        b[k] != 0x5Cu8,
+{
+    if b[k] < 0x80u8 {
+        lemma_ascii_char(b, k);
+        lemma_char_within(b, i, k);
+    }
+}
+
+/// A unit read at a step of a walk before its end, whose scan the walk's steps follow: the unit
+/// ends at a step of the walk, at or before its end, on a char boundary. A unit is a quoted part
+/// only at a `"`, which is no step before the walk's end, so the unit is a character or an escape.
+proof fn lemma_unit_step(b: Seq<u8>, j: int, i: int, l: int, q: bool)
+    requires
+        valid_utf8(b),
+        0 <= j,
+        step_start(b, j, i),
+        is_char_boundary(b, i),
+        i < part_stop(b, j),
+        unit_at(b, i) == Some((l, q)),
+    ensures
+        l >= 1,
+        step_start(b, j, i + l),
+        i + l <= part_stop(b, j),
+        is_char_boundary(b, i + l),
+        i + l <= b.len(),
+        q ==> b[i] == 0x5Cu8,
+{
+    lemma_step_not_quote(b, j, i);
+    lemma_step_stop(b, j, i);
+    if b[i] == 0x5Cu8 {
+        lemma_ascii_char(b, i);
+        lemma_char_end(b, i + 1);
+        let w = lead_width(b[i + 1]);
+        assert forall|m: int| i + 2 <= m < i + 1 + w implies b[m] != 0x22u8 && b[m] != 0x5Cu8 by {
+            lemma_no_special_inside(b, i + 1, m);
+        }
+        lemma_plain_run(b, i + 2, i + 1 + w);
+        assert(i + 1 < b.len() && b[i + 1] != 0x0Au8);
+        reveal_with_fuel(step_start, 2);
+        assert(step_start(b, i, i + 2));
+        lemma_step_trans(b, i, i + 2, i + 1 + w);
+        lemma_step_trans(b, j, i, i + 1 + w);
+        lemma_step_stop(b, i, i + 1 + w);
+        lemma_part_stop(b, i + 1 + w);
+    } else {
+        lemma_char_end(b, i);
+        let w = lead_width(b[i]);
+        assert forall|m: int| i + 1 <= m < i + w implies b[m] != 0x22u8 && b[m] != 0x5Cu8 by {
+            lemma_no_special_inside(b, i, m);
+        }
+        lemma_plain_run(b, i + 1, i + w);
+        lemma_step_trans(b, j, i, i + w);
+        lemma_step_stop(b, i, i + w);
+        lemma_part_stop(b, i + w);
+    }
+}
+
+/// The bytes a compound scan reads, past where it stops at `i`: the part that does not close when
+/// `i` is a `"` (to where it fails, that byte and the one it looks at after a backslash
+/// included), or four bytes (white space is read from up to three, a stop is one) otherwise.
+pub open spec fn part_reach(b: Seq<u8>, i: int) -> int {
+    let e = part_stop(b, i + 1);
+    if e >= b.len() {
+        b.len() as int
+    } else if e + 2 < b.len() {
+        e + 2
+    } else {
+        b.len() as int
+    }
+}
+
+/// How far a compound scan that stops at `i` has read: `part_reach` at a `"`, else four bytes.
+pub open spec fn unit_reach(b: Seq<u8>, i: int) -> int {
+    if 0 <= i < b.len() && b[i] == 0x22u8 {
+        part_reach(b, i)
+    } else if i + 4 < b.len() {
+        i + 4
+    } else {
+        b.len() as int
+    }
+}
+
+/// A unit of a compound value that `unit_at` finds at a char boundary ends on one, inside the text.
+proof fn lemma_unit_valid(b: Seq<u8>, i: int, l: int, q: bool)
+    requires
+        valid_utf8(b),
+        0 <= i < b.len(),
+        is_char_boundary(b, i),
+        unit_at(b, i) == Some((l, q)),
+    ensures
+        l >= 1,
+        i + l <= b.len(),
+        is_char_boundary(b, i + l),
+{
+    if b[i] == 0x22u8 {
+        lemma_part_stop(b, i + 1);
+        lemma_ascii_char(b, part_stop(b, i + 1));
+    } else if b[i] == 0x5Cu8 {
+        lemma_ascii_char(b, i);
+        lemma_char_end(b, i + 1);
+    } else {
+        lemma_char_end(b, i);
+    }
+}
+
+/// A compound scan from a char boundary ends on one, inside the text, at a unit that is none.
+proof fn lemma_run_stop(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>)
+    requires
+        valid_utf8(b),
+        0 <= i <= b.len(),
+        is_char_boundary(b, i),
+    ensures
+        ({
+            let r = compound_run(b, i, prev, found, first);
+            i <= r.1 <= b.len() && is_char_boundary(b, r.1) && unit_at(b, r.1) is None
+        }),
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => {},
+        Some((l, q)) => {
+            lemma_unit_valid(b, i, l, q);
+            lemma_run_stop(
+                b,
+                i + l,
+                q,
+                found || prev,
+                if first is None && q {
+                    Some(i)
+                } else {
+                    first
+                },
+            );
+        },
+    }
+}
+
+/// A first quoted unit already found stays; one the scan finds is at or after where it was, and
+/// before where it ends.
+proof fn lemma_run_first(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>)
+    ensures
+        ({
+            let r = compound_run(b, i, prev, found, first);
+            (first is Some ==> r.2 == first) && (first is None ==> (r.2 is Some ==> i <= r.2->Some_0
+                < r.1))
+        }),
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => {},
+        Some((l, q)) => if l > 0 && i + l <= b.len() {
+            let f2 = if first is None && q {
+                Some(i)
+            } else {
+                first
+            };
+            lemma_run_first(b, i + l, q, found || prev, f2);
+            lemma_run_grows(b, i + l, q, found || prev, f2);
+        },
+    }
+}
+
+/// The states a scan can be in once it has met a quoted unit: either a unit followed it (a
+/// compound), or the quoted unit is the one just read.
+spec fn miss_state(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>) -> bool {
+    match first {
+        None => true,
+        Some(cc) => found || (prev && match unit_at(b, cc) {
+            Some((l, q)) => q && i == cc + l,
+            None => false,
+        }),
+    }
+}
+
+/// A scan that finds no compound ends where its first quoted unit does: that unit is its last.
+proof fn lemma_run_miss(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>)
+    requires
+        miss_state(b, i, prev, found, first),
+    ensures
+        ({
+            let r = compound_run(b, i, prev, found, first);
+            (!r.0 && r.2 is Some) ==> (match unit_at(b, r.2->Some_0) {
+                Some((l, q)) => q && r.1 == r.2->Some_0 + l,
+                None => false,
+            })
+        }),
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => {},
+        Some((l, q)) => if l > 0 && i + l <= b.len() {
+            lemma_run_miss(
+                b,
+                i + l,
+                q,
+                found || prev,
+                if first is None && q {
+                    Some(i)
+                } else {
+                    first
+                },
+            );
+        },
+    }
+}
+
+/// Where the walk of a quoted part stops at an offset that is not a closing quote: the end of the
+/// text, or a backslash that takes no byte.
+proof fn lemma_stop_at(b: Seq<u8>, e: int)
+    requires
+        0 <= e <= b.len(),
+        part_stop(b, e) == e,
+    ensures
+        e == b.len() || b[e] == 0x22u8 || (b[e] == 0x5Cu8 && !(e + 1 < b.len() && b[e + 1]
+            != 0x0Au8)),
+{
+    if e < b.len() && b[e] != 0x22u8 {
+        if b[e] == 0x5Cu8 {
+            if e + 1 < b.len() && b[e + 1] != 0x0Au8 {
+                lemma_part_stop(b, e + 2);
+            }
+        } else {
+            lemma_part_stop(b, e + 1);
+        }
+    }
+}
+
+/// A compound scan that starts at a step of a quoted part's walk reads units that end at steps of
+/// it, up to the walk's end `e` (a `"` where the part closes, or where it fails): it stops at a
+/// step before `e` or at `e`, where only a part that does not close stops it, or it goes on past
+/// `e`, over the part that closes there. Its first quoted unit before `e` is an escape.
+proof fn lemma_run_walk(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, first: Option<int>)
+    requires
+        valid_utf8(b),
+        0 <= j0 <= b.len(),
+        step_start(b, j0, i),
+        is_char_boundary(b, i),
+        i <= part_stop(b, j0),
+    ensures
+        ({
+            let r = compound_run(b, i, prev, found, first);
+            let e = part_stop(b, j0);
+            &&& i <= r.1
+            &&& (r.1 > e ==> e < b.len() && b[e] == 0x22u8 && part_close(b, e + 1) is Some && r.2 is Some)
+            &&& (r.1 <= e ==> step_start(b, j0, r.1))
+            &&& (r.1 == e ==> e >= b.len() || b[e] != 0x22u8 || part_close(b, e + 1) is None)
+            &&& (first is Some ==> r.2 == first)
+            &&& (first is None ==> (r.2 is Some ==> (r.2->Some_0 <= e && (r.2->Some_0 < e ==> (b[r.2->Some_0]
+                == 0x5Cu8 && match unit_at(b, r.2->Some_0) {
+                Some((l, q)) => r.2->Some_0 + l <= e,
+                None => false,
+            })))))
+        }),
+    decreases b.len() - i,
+{
+    let e = part_stop(b, j0);
+    lemma_run_first(b, i, prev, found, first);
+    match unit_at(b, i) {
+        None => {
+            if i == e && i < b.len() && b[i] == 0x22u8 {
+                lemma_part_stop(b, i + 1);
+            }
+        },
+        Some((l, q)) => {
+            lemma_unit_valid(b, i, l, q);
+            let f2 = if first is None && q {
+                Some(i)
+            } else {
+                first
+            };
+            lemma_run_grows(b, i + l, q, found || prev, f2);
+            if i < e {
+                lemma_unit_step(b, j0, i, l, q);
+                lemma_run_walk(b, j0, i + l, q, found || prev, f2);
+                lemma_run_first(b, i + l, q, found || prev, f2);
+            } else {
+                lemma_step_stop(b, j0, i);
+                lemma_stop_at(b, i);
+                lemma_part_stop(b, i + 1);
+                lemma_run_first(b, i + l, q, found || prev, f2);
+            }
+        },
+    }
+}
+
+/// A compound scan that ends past the walk's end `e`, from a step of the walk, is at `e` in some
+/// state: it read the units up to `e`, and the part that closes there.
+proof fn lemma_run_cross(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, first: Option<int>) -> (st: (
+    bool,
+    bool,
+    Option<int>,
+))
+    requires
+        valid_utf8(b),
+        0 <= j0 <= b.len(),
+        step_start(b, j0, i),
+        is_char_boundary(b, i),
+        i <= part_stop(b, j0),
+        compound_run(b, i, prev, found, first).1 > part_stop(b, j0),
+    ensures
+        compound_run(b, i, prev, found, first) == compound_run(b, part_stop(b, j0), st.0, st.1, st.2),
+    decreases b.len() - i,
+{
+    let e = part_stop(b, j0);
+    if i == e {
+        (prev, found, first)
+    } else {
+        match unit_at(b, i) {
+            None => {
+                (prev, found, first)
+            },
+            Some((l, q)) => {
+                lemma_unit_valid(b, i, l, q);
+                lemma_unit_step(b, j0, i, l, q);
+                let f2 = if first is None && q {
+                    Some(i)
+                } else {
+                    first
+                };
+                lemma_run_cross(b, j0, i + l, q, found || prev, f2)
+            },
+        }
+    }
+}
+
+/// How far the compound scan from `p` has read when it stops: `unit_reach` at its end.
+pub open spec fn cr_reach(b: Seq<u8>, p: int) -> int {
+    unit_reach(b, compound_ref(b, p).1)
+}
+
+/// Where the tail of the compound scan from `p` starts: its end when it finds a compound, else its
+/// first quoted unit (or its end). A later start at or after it is not one the scan covered.
+pub open spec fn cr_tail(b: Seq<u8>, p: int) -> int {
+    if compound_ref(b, p).0 {
+        compound_ref(b, p).1
+    } else {
+        clear_of(compound_ref(b, p))
+    }
+}
+
+/// The scan from `p` reads little past what was read to `f`: its tail starts within ten bytes of
+/// `f`, or it reads at most ten bytes past its tail's start.
+pub open spec fn tame(b: Seq<u8>, p: int, f: int) -> bool {
+    cr_tail(b, p) + 10 >= f || cr_reach(b, p) <= cr_tail(b, p) + 10
+}
+
+/// A `"` at `p` opens a part that does not close.
+pub open spec fn opener_fail(b: Seq<u8>, p: int) -> bool {
+    0 <= p < b.len() && b[p] == 0x22u8 && part_close(b, p + 1) is None
+}
+
+/// No backslash comes before `p`.
+pub open spec fn guarded(b: Seq<u8>, p: int) -> bool {
+    p == 0 || (0 < p <= b.len() && b[p - 1] != 0x5Cu8)
+}
+
+/// A scan that stops at `i` has read from `i` up to `unit_reach`, inside the text.
+proof fn lemma_unit_reach_bounds(b: Seq<u8>, i: int)
+    requires
+        0 <= i <= b.len(),
+    ensures
+        i <= unit_reach(b, i) <= b.len(),
+        i < b.len() && b[i] == 0x22u8 ==> i < unit_reach(b, i),
+{
+    if i < b.len() && b[i] == 0x22u8 {
+        lemma_part_stop(b, i + 1);
+    }
+}
+
+/// The scan from a char boundary `p` ends and has its tail at or after `p`, the tail at or before
+/// the end, and reads from `p` to inside the text.
+proof fn lemma_cr_basic(b: Seq<u8>, p: int)
+    requires
+        valid_utf8(b),
+        0 <= p <= b.len(),
+        is_char_boundary(b, p),
+    ensures
+        p <= cr_tail(b, p) <= compound_ref(b, p).1 <= cr_reach(b, p) <= b.len(),
+        compound_ref(b, p).1 > p || !compound_ref(b, p).0,
+{
+    lemma_run_stop(b, p, false, false, None);
+    lemma_run_first(b, p, false, false, None);
+    lemma_run_grows(b, p, false, false, None);
+    lemma_unit_reach_bounds(b, compound_ref(b, p).1);
+}
+
+/// A scan from a step of a walk, before it goes past the walk's end `e`, has its tail within five
+/// bytes of its end (an escape is five bytes at most), and past it, at `e` or after it, at `e`
+/// when it finds no compound (its first quoted unit is the part at `e`, which it reads).
+proof fn lemma_tail5(b: Seq<u8>, j0: int, p: int)
+    requires
+        valid_utf8(b),
+        0 <= j0 <= b.len(),
+        step_start(b, j0, p),
+        is_char_boundary(b, p),
+        p <= part_stop(b, j0),
+    ensures
+        ({
+            let r = compound_ref(b, p);
+            let e = part_stop(b, j0);
+            &&& (r.1 <= e ==> cr_tail(b, p) + 5 >= r.1)
+            &&& (r.1 > e ==> cr_tail(b, p) >= e && (!r.0 ==> cr_tail(b, p) == e))
+        }),
+{
+    lemma_part_stop(b, j0);
+    lemma_run_walk(b, j0, p, false, false, None);
+    lemma_run_first(b, p, false, false, None);
+    lemma_run_miss(b, p, false, false, None);
+    lemma_cr_basic(b, p);
+    let r = compound_ref(b, p);
+    if !r.0 {
+        match r.2 {
+            Some(c) => {
+                match unit_at(b, c) {
+                    Some((l, q)) => {
+                        if c < part_stop(b, j0) {
+                            if b[c] == 0x5Cu8 {
+                            }
+                        }
+                    },
+                    None => {},
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+/// The walk from the offset where a walk stops stops there too.
+proof fn lemma_stop_fixed(b: Seq<u8>, j: int)
+    requires
+        0 <= j <= b.len(),
+    ensures
+        part_stop(b, part_stop(b, j)) == part_stop(b, j),
+    decreases b.len() - j,
+{
+    if j < b.len() && b[j] != 0x22u8 {
+        if b[j] == 0x5Cu8 {
+            if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+                lemma_stop_fixed(b, j + 2);
+            }
+        } else {
+            lemma_stop_fixed(b, j + 1);
+        }
+    }
+}
+
+/// A scan starting inside the tail of another (the other's end, or, for one that finds none, past
+/// its first quoted unit) that no backslash precedes and that opens no part that fails reads
+/// little past where the other read to: it is `tame`. The part of the other's end that fails is
+/// walked step by step, so a start inside it reads units to the first stop; a start inside the
+/// quoted unit (the only one of a scan that finds none) reads the units of that part to the quote
+/// that closes it, and the part after it (an escape is five bytes, and a `""` that closes at the
+/// failing part's opening quote is two).
+proof fn lemma_tail(b: Seq<u8>, p0: int, p: int)
+    requires
+        valid_utf8(b),
+        0 <= p0 < b.len(),
+        is_char_boundary(b, p0),
+        0 <= p < b.len(),
+        is_char_boundary(b, p),
+        guarded(b, p),
+        !opener_fail(b, p),
+        (if compound_ref(b, p0).0 {
+            compound_ref(b, p0).1 <= p
+        } else {
+            clear_of(compound_ref(b, p0)) < p
+        }),
+        p < cr_reach(b, p0),
+    ensures
+        tame(b, p, cr_reach(b, p0)),
+{
+    let r = compound_ref(b, p0);
+    let e = r.1;
+    lemma_cr_basic(b, p0);
+    lemma_cr_basic(b, p);
+    lemma_run_stop(b, p0, false, false, None);
+    if p >= e {
+        if e >= b.len() || b[e] != 0x22u8 {
+        } else {
+            // The scan stops at a part that does not close, and `p` is inside it.
+            assert(part_close(b, e + 1) is None);
+            lemma_part_stop(b, e + 1);
+            let e2 = part_stop(b, e + 1);
+            assert(p > e);
+            lemma_stop_fixed(b, e + 1);
+            lemma_stop_at(b, e2);
+            assert(p <= e2);
+            lemma_steps_cover(b, e + 1, p);
+            lemma_run_walk(b, e + 1, p, false, false, None);
+            lemma_tail5(b, e + 1, p);
+            let q = compound_ref(b, p);
+            if q.1 < e2 {
+                lemma_step_not_quote(b, e + 1, q.1);
+            }
+        }
+    } else {
+        lemma_run_miss(b, p0, false, false, None);
+        lemma_run_first(b, p0, false, false, None);
+        let c = clear_of(r);
+        assert(r.2 is Some);
+        assert(c < p < e);
+        if b[c] == 0x5Cu8 {
+            lemma_ascii_char(b, c);
+            if p > c + 1 {
+                lemma_char_within(b, c + 1, p);
+            }
+        } else {
+            assert(b[c] == 0x22u8);
+            lemma_part_stop(b, c + 1);
+            let ee = part_stop(b, c + 1);
+            assert(e == ee + 1);
+            lemma_steps_cover(b, c + 1, p);
+            lemma_run_walk(b, c + 1, p, false, false, None);
+            lemma_tail5(b, c + 1, p);
+            let q = compound_ref(b, p);
+            if q.1 < ee {
+                lemma_step_not_quote(b, c + 1, q.1);
+            }
+            if q.1 > ee && e < b.len() && b[e] == 0x22u8 {
+                // The part that closes at `ee` closes at once, at the opening quote of the part
+                // the scan stopped at, and the scan goes on in that part's walk.
+                assert(part_close(b, e + 1) is None);
+                let st = lemma_run_cross(b, c + 1, p, false, false, None);
+                lemma_ascii_char(b, ee);
+                assert(part_close(b, ee + 1) == Some(ee + 1));
+                lemma_unit_valid(b, ee, 2, true);
+                lemma_part_stop(b, e + 1);
+                lemma_ascii_char(b, e);
+                let e2 = part_stop(b, e + 1);
+                lemma_run_walk(b, e + 1, e + 1, true, st.1 || st.0, if st.2 is None {
+                    Some(ee)
+                } else {
+                    st.2
+                });
+                lemma_run_miss(b, p, false, false, None);
+                if q.1 < e2 {
+                    lemma_step_not_quote(b, e + 1, q.1);
+                }
+            }
+        }
+    }
+}
+
+/// A `"` that no backslash precedes is a step of a walk, so it ends the walk: none lies after the
+/// opening quote of a part that does not close, up to where the part fails. Two such parts that
+/// fail from starts no backslash precedes are disjoint.
+proof fn lemma_no_guarded_quote(b: Seq<u8>, q: int, k: int)
+    requires
+        0 <= q,
+        opener_fail(b, q),
+        q < k <= part_stop(b, q + 1),
+        k < b.len(),
+        guarded(b, k),
+    ensures
+        b[k] != 0x22u8,
+{
+    lemma_part_stop(b, q + 1);
+    lemma_steps_cover(b, q + 1, k);
+    if k < part_stop(b, q + 1) {
+        lemma_step_not_quote(b, q + 1, k);
+    }
+}
+
+/// A scan from a `"` whose part does not close stops at once and reads the part.
+proof fn lemma_opener_scan(b: Seq<u8>, p: int)
+    requires
+        opener_fail(b, p),
+    ensures
+        compound_ref(b, p) == (false, p, None::<int>),
+        cr_reach(b, p) == part_reach(b, p),
+{
+}
+
+/// The starts after a scan that every later scan not skipped reads little past: for each char
+/// boundary `p` from where a scan can start (`hi`, `hit`) up to where the scans have read
+/// (`front`) that no backslash precedes and that opens no part that fails, the scan from `p`
+/// is `tame`.
+#[verifier::opaque]
+spec fn tame_from(b: Seq<u8>, front: int, hi: int, hit: int) -> bool {
+    forall|p: int|
+        (if hi > hit {
+            hi
+        } else {
+            hit
+        }) <= p < front && p < b.len() && is_char_boundary(b, p) && guarded(b, p) && !opener_fail(
+            b,
+            p,
+        ) ==> #[trigger] tame(b, p, front)
+}
+
+/// The scan from `p0` leaves the starts after it tame: the scans have now read to `front2`, no
+/// start is before `hi2` or `hit2`, and from each start `lemma_tail` covers, or the old facts do.
+proof fn lemma_tame_step(
+    b: Seq<u8>,
+    p0: int,
+    front: int,
+    hi: int,
+    hit: int,
+    front2: int,
+    hi2: int,
+    hit2: int,
+)
+    requires
+        valid_utf8(b),
+        0 <= p0 < b.len(),
+        is_char_boundary(b, p0),
+        tame_from(b, front, hi, hit),
+        hi <= p0,
+        hit <= p0,
+        front2 == (if front > cr_reach(b, p0) {
+            front
+        } else {
+            cr_reach(b, p0)
+        }),
+        compound_ref(b, p0).0 ==> hi2 == hi && hit2 == compound_ref(b, p0).1,
+        !compound_ref(b, p0).0 ==> hi2 == (if clear_of(compound_ref(b, p0)) + 1 < b.len() {
+            clear_of(compound_ref(b, p0)) + 1
+        } else {
+            b.len() as int
+        }) && hit2 == hit,
+    ensures
+        tame_from(b, front2, hi2, hit2),
+{
+    lemma_cr_basic(b, p0);
+    reveal(tame_from);
+    assert forall|p: int|
+        (if hi2 > hit2 {
+            hi2
+        } else {
+            hit2
+        }) <= p < front2 && p < b.len() && is_char_boundary(b, p) && guarded(b, p)
+            && !opener_fail(b, p) implies #[trigger] tame(b, p, front2) by {
+        if cr_reach(b, p0) <= front {
+            assert(hi <= hi2 && hit <= hit2);
+            assert(tame(b, p, front));
+        } else {
+            lemma_tail(b, p0, p);
+        }
+    }
+}
+
+/// What a scan from `p0` costs, against what the scans so far have read: its reads, from `p0` to
+/// `cr_reach`, are paid by the growth of `front` (what it reads past it, and ten for each scan),
+/// of `hi` (a scan that finds none: the units from `p0` to its first quoted unit, which no later
+/// start rereads) or `hit` (one that finds a compound: the compound), and of `fail_end` (a scan
+/// that starts at a `"` whose part fails reads the part, and no start no backslash precedes lies
+/// in the part of an earlier one: `lemma_no_guarded_quote`).
+proof fn lemma_compound_cost(
+    b: Seq<u8>,
+    p: int,
+    front: int,
+    hi: int,
+    hit: int,
+    fail_at: int,
+    fail_end: int,
+    cnt: int,
+    reads: int,
+)
+    requires
+        valid_utf8(b),
+        0 <= p < b.len(),
+        is_char_boundary(b, p),
+        guarded(b, p),
+        hi <= p,
+        hit <= p,
+        fail_at < p,
+        0 <= front <= b.len(),
+        fail_at >= 0 ==> opener_fail(b, fail_at) && fail_end == part_reach(b, fail_at),
+        fail_at < 0 ==> fail_end == 0,
+        reads <= front + hi + hit + fail_end + 10 * cnt,
+        tame_from(b, front, hi, hit),
+    ensures
+        ({
+            let r = compound_ref(b, p);
+            let reach = cr_reach(b, p);
+            let front2 = if front > reach {
+                front
+            } else {
+                reach
+            };
+            let hi2 = if r.0 {
+                hi
+            } else if clear_of(r) + 1 < b.len() {
+                clear_of(r) + 1
+            } else {
+                b.len() as int
+            };
+            let hit2 = if r.0 {
+                r.1
+            } else {
+                hit
+            };
+            let fail_end2 = if opener_fail(b, p) {
+                reach
+            } else {
+                fail_end
+            };
+            reads + (reach - p) <= front2 + hi2 + hit2 + fail_end2 + 10 * (cnt + 1)
+        }),
+{
+    lemma_cr_basic(b, p);
+    let r = compound_ref(b, p);
+    let reach = cr_reach(b, p);
+    if opener_fail(b, p) {
+        // The scan stops at once, at a part that does not close: it reads that part.
+        lemma_part_stop(b, p + 1);
+        if fail_at >= 0 {
+            lemma_part_stop(b, fail_at + 1);
+            if p <= part_stop(b, fail_at + 1) {
+                lemma_no_guarded_quote(b, fail_at, p);
+            }
+        }
+        assert(r == (false, p, None::<int>));
+    } else {
+        reveal(tame_from);
+        if p < front {
+            assert(tame(b, p, front));
+        }
+        assert(tame(b, p, front));
+    }
 }
 
 } // verus!
@@ -5537,7 +6619,8 @@ mod tests {
                 let mut kept = NoCompound::new();
                 for (at, _) in source.char_indices() {
                     let (reference, scanned, clear) = compound_len(source.split_at(at).1);
-                    let (found, end, first) = compound_scan(&source, at);
+                    let (found, end, first, reach) = compound_scan(&source, at);
+                    assert!(end <= reach && reach <= source.len(), "{source:?} at {at}");
                     assert_eq!(
                         (found.then_some(end - at), end - at, first - at),
                         (reference, scanned, clear),
@@ -5641,6 +6724,90 @@ mod tests {
         }
     }
 
+    /// The guard on a compound scan's start (`search_token`: no backslash before it) never
+    /// refuses a scan the lexer made before it: the only difference between the lexer with and
+    /// without the guard is such a refusal, so none happening is the proof that the guard changes
+    /// no lexing. The refusals are counted (`count_compound_refusal`); every text of up to six
+    /// characters of the alphabets below, and long random texts of fragments, lex with none.
+    #[test]
+    fn the_guard_on_a_compound_start_never_refuses_a_scan() {
+        let alphabets: [&[char]; 3] = [
+            &['\\', '=', '"', '\'', ' ', '`', '|', 'a'],
+            &['\\', '=', '"', '<', '!', '\n', '[', 'a'],
+            &['\\', '=', '"', '\'', '\t', '`', '/', '*'],
+        ];
+        COMPOUND_REFUSALS.with(|n| n.set(0));
+        for alphabet in alphabets {
+            for len in 1..=6_u32 {
+                for n in 0..alphabet.len().pow(len) {
+                    let source: String = (0..len)
+                        .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                        .collect();
+                    for head in [
+                        "",
+                        "| inputlookup x=",
+                        "index=a b=",
+                        "| eval y=if(c=",
+                        "x=`c` ",
+                    ] {
+                        let text = format!("{head}{source}");
+                        let _ = lex(&text);
+                        assert_eq!(COMPOUND_REFUSALS.with(std::cell::Cell::get), 0, "{text:?}");
+                    }
+                }
+            }
+        }
+        let fragments = [
+            "\\",
+            "=",
+            "\"",
+            "'",
+            " ",
+            "`c`",
+            "``",
+            "|",
+            "a",
+            "x=",
+            "!=",
+            ">=",
+            "<",
+            "\n",
+            "\\\"",
+            "\\\\",
+            "\"b\"",
+            "'b'",
+            " /* ",
+            "index=",
+            "| eval ",
+            "| where ",
+            "| search ",
+            "(",
+            ")",
+            ",",
+            "é",
+            "\u{3000}",
+            "[",
+            "]",
+            "== ",
+            "q\"",
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..3_000 {
+            let count = 1 + usize::try_from(next() % 400).unwrap_or(1);
+            let text: String = (0..count)
+                .map(|_| fragments[usize::try_from(next() % fragments.len() as u64).unwrap_or(0)])
+                .collect();
+            let _ = lex(&text);
+            assert_eq!(COMPOUND_REFUSALS.with(std::cell::Cell::get), 0, "{text:?}");
+        }
+    }
+
     /// `a=` repeated, then a quoted part: no compound starts from the first `=`, and none
     /// from any `=` after it before the quoted part, so the scan is not repeated (it was from
     /// each `=`: quadratic before #2639).
@@ -5668,9 +6835,10 @@ mod tests {
     /// A compound scan can start strictly inside a quoted unit that an earlier scan read, because a
     /// string token of one quote kind can end inside a unit of the other (`x='a"b' z=q"`: the scan
     /// from after `x=` reads `'a` and the unit `"b' z=q"`, the `'a"b'` string ends at the `"` unit's
-    /// body, and the `=` of `z=` starts a second scan inside it). The proof has no fact that rules
-    /// this out (it does not happen only for the reason #2748's premise gave, which is false), so the
-    /// scan's reads are held here to four bytes of the source's on chains of those shapes: both
+    /// body, and the `=` of `z=` starts a second scan inside it). The proof bounds those reads whatever
+    /// the shape (`lemma_compound_cost`: the guard on the start, `lemma_tail`); this holds the true
+    /// count, failed parts included, mirrored by `count_compound_reads`, to four bytes of the
+    /// source's on chains of those shapes as a runtime check of it: both
     /// quote kinds ending inside units of the other, with escapes, with and without a closing
     /// quote at the end, and each at 1 000, 10 000 and 20 000 repeats.
     #[test]
