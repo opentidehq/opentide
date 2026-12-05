@@ -60,6 +60,16 @@ const ENV_NAMES: &[&str] = &[
     "TERM",
 ];
 
+/// Variables named like secrets, which the command line must never print the
+/// value of (it holds them in its redactor).
+const CREDENTIAL_NAMES: &[&str] = &[
+    "OPENTIDE_API_TOKEN",
+    "OPENTIDE_GITLAB_TOKEN",
+    "AZURE_CLIENT_SECRET",
+    "SPLUNK_PASSWORD",
+    "MY_API_KEY",
+];
+
 /// What a drawn variable is set to: switches, numbers, a path in the
 /// workspace, one outside it, and values no variable means.
 const ENV_VALUES: &[&str] = &[
@@ -98,7 +108,16 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let value = *u.choose(ENV_VALUES)?;
         env.push((name.to_owned(), value.to_owned()));
     }
-    run_checked(&argv_of(rest(u)), env, workspace);
+    // Up to two credentials, in variables named like secrets, with generated
+    // values: nothing the run prints may hold one.
+    let mut planted = Vec::new();
+    for _ in 0..u.int_in_range(0..=2)? {
+        let name = *u.choose(CREDENTIAL_NAMES)?;
+        let value = redact::secret(u)?;
+        env.push((name.to_owned(), value.clone()));
+        planted.push(value);
+    }
+    run_checked(&argv_of(rest(u)), env, workspace, &planted);
     Ok(())
 }
 
@@ -132,7 +151,7 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// which reads the process's stdin until it closes: nextest gives a test
 /// `/dev/null`, and so does the fuzzer, but a shell's open pipe never ends.
 pub fn cli(data: &[u8]) {
-    run_checked(&argv_of(data), Vec::new(), false);
+    run_checked(&argv_of(data), Vec::new(), false, &[]);
 }
 
 /// `data` as arguments: `\0`-separated, each read lossily.
@@ -144,13 +163,19 @@ fn argv_of(data: &[u8]) -> Vec<String> {
 
 /// Runs `argv` with the variables `env` adds to the isolation ones, in a
 /// folder that holds the corpus workspace when `workspace`, and checks the run.
-fn run_checked(argv: &[String], env: Vec<(String, String)>, workspace: bool) {
+fn run_checked(argv: &[String], env: Vec<(String, String)>, workspace: bool, planted: &[String]) {
+    if names_a_proxy(argv) {
+        return;
+    }
     let (code, stdout, stderr) = run_cli_in(argv, env, workspace);
     assert!(
         !stderr.contains("error[internal]"),
         "{argv:?} crashed: {stderr}"
     );
     assert!(matches!(code, 0..=2), "{argv:?} exited {code}");
+    let planted: Vec<&str> = planted.iter().map(String::as_str).collect();
+    crate::oracles::no_secret(&planted, &stdout);
+    crate::oracles::no_secret(&planted, &stderr);
     // `--json` prints one document: stdout is exactly one JSON value, with
     // nothing before or after, whatever the exit code.
     // (After `--` it is an argument, not the option.)
@@ -177,18 +202,47 @@ fn json_one_document(argv: &[String], code: i32, stdout: &str) {
     }
 }
 
-/// The variables an in-process run holds to stay below its scratch folder:
-/// no search for a repository goes above the temporary directory (a
-/// `setup hooks` line would otherwise find a checkout above `TMPDIR` and
-/// install a hook into it), and git reads no configuration of the host's.
-fn isolation() -> [(String, String); 3] {
+/// A local port nothing listens on: where every proxy variable of an
+/// in-process run points, so a request the command line makes (`doctor`
+/// asks PyPI, `setup skills discover` asks GitHub, a tenant call) is a refused
+/// connection on this machine and never an answer from outside it.
+pub const DEAD_PROXY: &str = "http://127.0.0.1:1";
+
+/// The variables an in-process run holds to stay below its scratch folder
+/// and on this machine: no search for a repository goes above the temporary
+/// directory (a `setup hooks` line would otherwise find a checkout above
+/// `TMPDIR` and install a hook into it), git reads no configuration of the
+/// host's, and every request goes through [`DEAD_PROXY`] (`NO_PROXY` empty,
+/// so no host is sent direct).
+pub fn isolation() -> Vec<(String, String)> {
     let temp = std::env::temp_dir();
     let ceiling = canonical(&temp);
-    [
+    let mut pairs = vec![
         ("GIT_CEILING_DIRECTORIES".to_owned(), ceiling),
         ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
         ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
-    ]
+        ("NO_PROXY".to_owned(), String::new()),
+        ("no_proxy".to_owned(), String::new()),
+    ];
+    for name in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        pairs.push((name.to_owned(), DEAD_PROXY.to_owned()));
+    }
+    pairs
+}
+
+/// Whether `argv` names a proxy of its own (`--proxy`): the one option that
+/// could point a run outside the machine, so a run with it is not made.
+fn names_a_proxy(argv: &[String]) -> bool {
+    argv.iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--proxy" || arg.starts_with("--proxy="))
 }
 
 /// `path`, canonical (macOS's `/var` is `/private/var`), as text.
@@ -356,4 +410,121 @@ impl opentide_cli::serve::Runner for NoRuns {
     fn interrupt(&self) {}
 
     fn invalidate(&self, _: &[String]) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Runs `argv` with every proxy variable at a listener of this test, which
+    /// closes each connection at once, and returns what the run printed and
+    /// how many connections reached it: the run went to the proxy it was
+    /// given, nowhere else, and got no answer.
+    fn through_a_listener(argv: &[&str], workspace: bool) -> (String, usize) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let proxy = format!("http://{}", listener.local_addr().expect("its address"));
+        let connections = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&connections);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = std::sync::Arc::clone(&stop);
+        listener.set_nonblocking(true).expect("non-blocking");
+        let acceptor = std::thread::spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        drop(stream);
+                    }
+                    Err(_) => std::thread::yield_now(),
+                }
+            }
+        });
+        let env = [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ]
+        .into_iter()
+        .map(|name| (name.to_owned(), proxy.clone()))
+        .collect();
+        let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+        let (_, stdout, _) = run_cli_in(&argv, env, workspace);
+        stop.store(true, Ordering::SeqCst);
+        let _joined = acceptor.join();
+        (stdout, connections.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn isolation_points_every_proxy_at_a_refused_port_and_no_host_goes_direct() {
+        let pairs = isolation();
+        let value = |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            assert_eq!(value(name), Some(DEAD_PROXY), "{name}");
+        }
+        assert_eq!(value("NO_PROXY"), Some(""));
+        assert_eq!(value("no_proxy"), Some(""));
+        // Nothing listens there.
+        assert!(
+            std::net::TcpStream::connect_timeout(
+                &"127.0.0.1:1".parse().expect("an address"),
+                Duration::from_millis(500)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_run_that_names_its_own_proxy_is_not_made() {
+        assert!(names_a_proxy(&[
+            "--proxy".into(),
+            "http://example.org".into()
+        ]));
+        assert!(names_a_proxy(&[
+            "doctor".into(),
+            "--proxy=http://example.org".into()
+        ]));
+        assert!(!names_a_proxy(&["--".into(), "--proxy".into()]));
+        assert!(!names_a_proxy(&["doctor".into()]));
+    }
+
+    /// `doctor` asks PyPI, and `setup skills discover` asks GitHub: both
+    /// through the proxy variables, so both end on this machine.
+    #[test]
+    fn the_commands_that_ask_the_network_go_to_the_proxy_they_are_given() {
+        let (stdout, connections) = through_a_listener(&["--json", "doctor"], false);
+        assert!(connections > 0, "doctor never reached the proxy: {stdout}");
+        assert!(
+            !stdout.contains("is available;") || stdout.contains("0.0.0"),
+            "{stdout}"
+        );
+        let (stdout, connections) =
+            through_a_listener(&["--json", "setup", "skills", "discover"], false);
+        assert!(
+            connections > 0,
+            "discover never reached the proxy: {stdout}"
+        );
+        assert!(
+            !stdout.contains("\"manifest_source\":\"remote\""),
+            "{stdout}"
+        );
+    }
 }

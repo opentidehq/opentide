@@ -179,6 +179,8 @@ fn uri(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
 /// from the rest), run on a copy of the corpus workspace.
 pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let mode = u.arbitrary::<u8>()?;
+    // A credential in a variable named like a secret: no answer may hold it.
+    let mut credential = "mcp-planted-S3cretT0ken".to_owned();
     let mut operations: Vec<Operation> = Vec::new();
     if mode & 1 == 1 {
         let script = String::from_utf8_lossy(rest(u)).into_owned();
@@ -188,6 +190,7 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             }
         }
     } else {
+        credential = super::redact::secret(u)?;
         for _ in 0..u.int_in_range(1..=MAX_OPERATIONS)? {
             if u.ratio(3, 4)? {
                 let name = if u.ratio(1, 16)? {
@@ -201,7 +204,7 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             }
         }
     }
-    exercise(&operations);
+    exercise(&operations, &credential);
     Ok(())
 }
 
@@ -230,7 +233,7 @@ pub fn parse_line(line: &str) -> Option<Operation> {
 
 /// Runs `operations` on a server over a copy of the corpus workspace, and
 /// checks each answer.
-pub fn exercise(operations: &[Operation]) {
+pub fn exercise(operations: &[Operation], credential: &str) {
     let Ok(scratch) = tempfile::tempdir() else {
         return;
     };
@@ -240,16 +243,29 @@ pub fn exercise(operations: &[Operation]) {
     let env = opentide_cli::env::Env::from_pairs([
         ("OPENTIDE_REPO_ROOT", shown.clone()),
         ("OPENTIDE_TIDE_WORKSPACE", shown),
+        ("OPENTIDE_API_TOKEN", credential.to_owned()),
     ]);
     let server = Server::new(env, Some(ws), None, "1.0.0", None);
     for operation in operations {
         match operation {
             Operation::Call(name, arguments) => {
-                check_call(name, arguments, &server.call(name, arguments));
+                let answer = server.call(name, arguments);
+                check_call(name, arguments, &answer);
+                no_credential(credential, &answer);
             }
-            Operation::Read(uri) => check_read(uri, &server.read(uri)),
+            Operation::Read(uri) => {
+                let answer = server.read(uri);
+                check_read(uri, &answer);
+                no_credential(credential, &answer);
+            }
         }
     }
+}
+
+/// The credential the server was given is in no answer.
+fn no_credential(credential: &str, answer: &Answer) {
+    let (Answer::Result(value) | Answer::Error(value)) = answer;
+    crate::oracles::no_secret(&[credential], &value.to_string());
 }
 
 /// An error is never the JSON-RPC internal one.
@@ -294,15 +310,20 @@ fn reaches_no_tenant(what: &str, name: &str, arguments: &Map<String, Value>, res
     if !asks || result["isError"] == true {
         return;
     }
-    // Not an error: it must be an answer that did not reach the tenant (a
-    // platform without the check, an unknown rule).
-    let text = result.to_string();
+    // Not an error: it must be an answer that did not reach the tenant, of
+    // a typed shape (a platform without the check says `supported: false`;
+    // a dry run says so), and never a deploy or a query result.
+    let payload = result.get("structuredContent").unwrap_or(result);
+    let typed = payload["supported"] == false
+        || payload["dry_run"] == true
+        || payload["error"].is_string()
+        || payload["error"].is_object();
     assert!(
-        text.contains("supported") || text.contains("error") || text.contains("dry_run"),
-        "{what}: reached a tenant without credentials: {result}"
+        typed,
+        "{what}: reached a tenant without credentials, or answered untyped: {result}"
     );
-    assert!(
-        !text.contains("\"deployed\":true") && !text.contains("\\\"deployed\\\": true"),
+    assert_ne!(
+        payload["deployed"], true,
         "{what}: deployed without credentials: {result}"
     );
 }

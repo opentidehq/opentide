@@ -13,36 +13,355 @@ use opentide_cli::json::Json;
 use serde_json::Value;
 
 use crate::input::rest;
-use crate::oracles;
+use crate::{known, oracles};
 
 /// The template an MCP host's file is merged with.
 const TEMPLATE: &str = r#"{"servers":{"opentide":{"type":"stdio","command":"opentide","args":["mcp","start"],"env":{"OPENTIDE_REPO_ROOT":"/ws"}}}}"#;
 
-/// The target. The first byte picks the operation (0 `merge`, 1
-/// `merge_keeping_entries`, 2 `edit`, 3 a drawn configuration through both
-/// merges), and for 0 to 2 the rest is the file, `\0`, and the template (a
-/// JSON object; none: the MCP one).
+/// The target. The first byte picks the operation (low two bits: 0 `merge`,
+/// 1 `merge_keeping_entries`, 2 `edit`, 3 a drawn configuration through both
+/// merges) and, for 0 to 2, where the file comes from (the next two bits:
+/// 0 the rest of the input, a raw file, `\0`, and the template, a JSON
+/// object, none: the MCP one; 1 to 3 a document written from the draws,
+/// with comments, trailing commas, a byte-order mark and line endings, and one
+/// in eight with a byte of it changed).
 pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let op = u.arbitrary::<u8>()? % 4;
+    let byte = u.arbitrary::<u8>()?;
+    let op = byte % 4;
     if op == 3 {
         return drawn(u);
     }
-    let bytes = rest(u);
-    let (text, template) = match bytes.iter().position(|b| *b == 0) {
-        Some(at) => (&bytes[..at], &bytes[at + 1..]),
-        None => (bytes, TEMPLATE.as_bytes()),
+    let (text, template) = if (byte / 4) % 4 == 0 {
+        let bytes = rest(u);
+        let (text, template) = match bytes.iter().position(|b| *b == 0) {
+            Some(at) => (&bytes[..at], &bytes[at + 1..]),
+            None => (bytes, TEMPLATE.as_bytes()),
+        };
+        let template = String::from_utf8_lossy(template).into_owned();
+        (
+            String::from_utf8_lossy(text).into_owned(),
+            Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null)),
+        )
+    } else {
+        let value = value(u, 0)?;
+        let mut text = render(u, &value)?;
+        if u.ratio(1, 8)? {
+            mutate(u, &mut text)?;
+        }
+        let template = match u.int_in_range(0..=2)? {
+            0 => Json::parse(TEMPLATE).unwrap_or(Json::Null),
+            1 => Json::parse(r#"{"recommendations":["a.b","c.d"],"x":{"y":1}}"#)
+                .unwrap_or(Json::Null),
+            _ => Json::parse(&to_json(&value).to_string()).unwrap_or(Json::Null),
+        };
+        (text, template)
     };
-    let text = String::from_utf8_lossy(text).into_owned();
-    let template = String::from_utf8_lossy(template).into_owned();
-    let template =
-        Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null));
-    let _read = jsonc::parse(&text);
+    reference(&text);
+    round_trips(&text);
     match op {
         0 => merged(&text, &template, false),
         1 => merged(&text, &template, true),
         _ => edited(&text),
     }
     Ok(())
+}
+
+/// Keys the documents use: the ones setup merges, and others.
+const KEYS: &[&str] = &[
+    "servers",
+    "opentide",
+    "recommendations",
+    "env",
+    "command",
+    "args",
+    "x",
+    "a b",
+    "é\u{1f600}",
+    "with \"quote\"",
+    "// not a comment",
+    "/* nor this */",
+];
+
+/// A value, of depth at most 3: objects, arrays, strings (some that hold what
+/// looks like a comment or an escape), numbers, booleans and null.
+fn value(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Gen> {
+    let top = if depth >= 3 { 5 } else { 7 };
+    Ok(match u.int_in_range(0..=top)? {
+        0 => Gen::Null,
+        1 => Gen::Bool(u.arbitrary()?),
+        2 => Gen::Number(
+            (*u.choose(&["0", "-1", "7", "1.5", "1e3", "-0.25E-2", "123456789012"])?).to_owned(),
+        ),
+        3..=5 => Gen::Str(
+            (*u.choose(&[
+                "",
+                "text",
+                "a // b",
+                "a /* b */ c",
+                "back\\slash",
+                "quote\\\"",
+                "\\u00e9\\n",
+                "é😀",
+                "tab\\t",
+            ])?)
+            .to_owned(),
+        ),
+        6 => Gen::Array({
+            let len = u.int_in_range(0..=3)?;
+            (0..len)
+                .map(|_| value(u, depth + 1))
+                .collect::<arbitrary::Result<_>>()?
+        }),
+        _ => Gen::Object({
+            let len = u.int_in_range(0..=4)?;
+            let mut members: Vec<(String, Gen)> = Vec::new();
+            for _ in 0..len {
+                let key = (*u.choose(KEYS)?).to_owned();
+                if members.iter().all(|(k, _)| *k != key) {
+                    members.push((key, value(u, depth + 1)?));
+                }
+            }
+            members
+        }),
+    })
+}
+
+/// A generated value: strings are kept as they are written in the file (JSON
+/// escapes included), numbers as text.
+#[derive(Clone, Debug)]
+enum Gen {
+    Null,
+    Bool(bool),
+    Number(String),
+    Str(String),
+    Array(Vec<Gen>),
+    Object(Vec<(String, Gen)>),
+}
+
+/// The value as `serde_json` reads it.
+fn to_json(value: &Gen) -> Value {
+    match value {
+        Gen::Null => Value::Null,
+        Gen::Bool(b) => Value::Bool(*b),
+        Gen::Number(n) => serde_json::from_str(n).unwrap_or(Value::Null),
+        Gen::Str(s) => serde_json::from_str(&format!("\"{s}\"")).unwrap_or(Value::Null),
+        Gen::Array(items) => Value::Array(items.iter().map(to_json).collect()),
+        Gen::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(k, v)| (key_text(k), to_json(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// A key as it is written between quotes, decoded.
+fn key_text(key: &str) -> String {
+    serde_json::from_str(&format!("\"{}\"", escape_key(key))).unwrap_or_default()
+}
+
+fn escape_key(key: &str) -> String {
+    key.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// What may stand between two tokens: nothing, space, a line break, a comment.
+fn pad(u: &mut Unstructured<'_>, newline: &str) -> arbitrary::Result<String> {
+    Ok(match u.int_in_range(0..=9)? {
+        0..=3 => String::new(),
+        4 | 5 => " ".to_owned(),
+        6 => newline.to_owned(),
+        7 => format!(" // c{}{newline}", u.int_in_range(0..=9)?),
+        8 => format!("/* c{} */", u.int_in_range(0..=9)?),
+        _ => format!("{newline}  /* a{newline}   b */{newline}"),
+    })
+}
+
+/// The document of `value`, written with drawn padding, comments, trailing
+/// commas, line endings and a byte-order mark.
+fn render(u: &mut Unstructured<'_>, value: &Gen) -> arbitrary::Result<String> {
+    let newline = if u.arbitrary()? { "\r\n" } else { "\n" };
+    let bom = if u.ratio(1, 4)? { "\u{feff}" } else { "" };
+    let mut out = String::from(bom);
+    out.push_str(&pad(u, newline)?);
+    write_value(u, value, newline, &mut out)?;
+    out.push_str(&pad(u, newline)?);
+    Ok(out)
+}
+
+fn write_value(
+    u: &mut Unstructured<'_>,
+    value: &Gen,
+    newline: &str,
+    out: &mut String,
+) -> arbitrary::Result<()> {
+    match value {
+        Gen::Null => out.push_str("null"),
+        Gen::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Gen::Number(n) => out.push_str(n),
+        Gen::Str(s) => out.push_str(&format!("\"{s}\"")),
+        Gen::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                out.push_str(&pad(u, newline)?);
+                write_value(u, item, newline, out)?;
+                out.push_str(&pad(u, newline)?);
+                if index + 1 < items.len() || u.ratio(1, 4)? {
+                    out.push(',');
+                }
+            }
+            out.push(']');
+        }
+        Gen::Object(members) => {
+            out.push('{');
+            for (index, (key, item)) in members.iter().enumerate() {
+                out.push_str(&pad(u, newline)?);
+                out.push_str(&format!("\"{}\":", escape_key(key)));
+                out.push_str(&pad(u, newline)?);
+                write_value(u, item, newline, out)?;
+                out.push_str(&pad(u, newline)?);
+                if index + 1 < members.len() || u.ratio(1, 4)? {
+                    out.push(',');
+                }
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// One byte of `text` deleted, replaced or inserted, so that most of the
+/// mutated documents are close to valid.
+fn mutate(u: &mut Unstructured<'_>, text: &mut String) -> arbitrary::Result<()> {
+    let mut bytes = std::mem::take(text).into_bytes();
+    if !bytes.is_empty() {
+        let at = u.int_in_range(0..=bytes.len() - 1)?;
+        const SPECIAL: &[u8] = b"{}[],:\"/*\\\n\r \0";
+        let byte = *u.choose(SPECIAL)?;
+        match u.int_in_range(0..=2)? {
+            0 => {
+                bytes.remove(at);
+            }
+            1 => bytes[at] = byte,
+            _ => bytes.insert(at, byte),
+        }
+    }
+    *text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(())
+}
+
+/// An independent reader of JSON with comments: comments and trailing commas
+/// stripped by a scan of its own, then `serde_json`. `None` when the text is
+/// not that.
+fn model(text: &str) -> Option<Value> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let chars: Vec<char> = body.chars().collect();
+    let mut stripped = String::new();
+    let mut at = 0;
+    let mut in_string = false;
+    while at < chars.len() {
+        let c = chars[at];
+        if in_string {
+            stripped.push(c);
+            if c == '\\' {
+                at += 1;
+                if let Some(next) = chars.get(at) {
+                    stripped.push(*next);
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+            at += 1;
+            continue;
+        }
+        match (c, chars.get(at + 1)) {
+            ('"', _) => {
+                in_string = true;
+                stripped.push(c);
+                at += 1;
+            }
+            ('/', Some('/')) => {
+                while at < chars.len() && chars[at] != '\n' {
+                    at += 1;
+                }
+            }
+            ('/', Some('*')) => {
+                at += 2;
+                loop {
+                    if at + 1 >= chars.len() {
+                        return None;
+                    }
+                    if chars[at] == '*' && chars[at + 1] == '/' {
+                        at += 2;
+                        break;
+                    }
+                    at += 1;
+                }
+                // A comment is whitespace, never the end of a token.
+                stripped.push(' ');
+            }
+            _ => {
+                stripped.push(c);
+                at += 1;
+            }
+        }
+    }
+    // A comma before a closing bracket (and only whitespace) is dropped.
+    let chars: Vec<char> = stripped.chars().collect();
+    let mut out = String::new();
+    let mut in_string = false;
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                at += 1;
+                if let Some(next) = chars.get(at) {
+                    out.push(*next);
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c == ',' {
+            let next = chars[at + 1..].iter().find(|c| !c.is_whitespace());
+            if !matches!(next, Some('}' | ']')) {
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+        at += 1;
+    }
+    serde_json::from_str(&out).ok()
+}
+
+/// `jsonc::parse` reads what the independent reader reads, to the same
+/// value, and refuses what it refuses.
+fn reference(text: &str) {
+    let theirs = jsonc::parse(text);
+    let ours = model(text);
+    let same = match (&theirs, &ours) {
+        (Ok(a), Some(b)) => a == b,
+        (Err(_), None) => true,
+        _ => false,
+    };
+    if !same {
+        let shown: String = text.chars().take(300).collect();
+        known::fail(
+            "jsonc_reference",
+            &format!("jsonc::parse says {theirs:?} where the reference reads {ours:?}: {shown:?}"),
+        );
+    }
+}
+
+/// A document merged with nothing is the document: the tree keeps every byte.
+fn round_trips(text: &str) {
+    if let Ok(out) = jsonc::merge(text, &Json::Object(opentide_cli::json::Object::new())) {
+        assert_eq!(out, text, "merging nothing changed the bytes");
+    }
 }
 
 fn merge_of(text: &str, template: &Json, keeping: bool) -> Result<String, jsonc::MergeError> {
