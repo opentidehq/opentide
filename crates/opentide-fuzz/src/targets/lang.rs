@@ -96,13 +96,6 @@ pub const STACKS: [Option<&str>; 6] = [
     Some("nine"),
 ];
 
-/// Dialects the language targets do not draw until their bug is fixed: Lucene's
-/// Carbon Black dialect places a finding by a scan of the text from its start
-/// (#2794), which fails the `scans_from_the_start` budget on almost every
-/// random input, so no `known.toml` row could hold it. `query_at` still reads
-/// it. Remove the row of this list with the fix.
-const QUARANTINED: [(LanguageId, &str); 1] = [(LanguageId::Lucene, "carbon_black_cloud")];
-
 const PROFILES: [Profile; 3] = [Profile::File, Profile::Search, Profile::Rule];
 
 /// Reads the setting from the front of the input: [`SETTING_BYTES`] bytes,
@@ -115,11 +108,7 @@ pub fn draw(u: &mut Unstructured<'_>, language: LanguageId) -> Setting {
             .copied()
             .unwrap_or(0)
     };
-    let all: Vec<&str> = platforms(language)
-        .iter()
-        .copied()
-        .filter(|p| !QUARANTINED.contains(&(language, *p)))
-        .collect();
+    let all = platforms(language);
     let platform = all.get(byte() as usize % all.len().max(1)).copied();
     let profile = PROFILES.get(byte() as usize % PROFILES.len()).copied();
     let stack = STACKS.get(byte() as usize % STACKS.len()).copied();
@@ -191,12 +180,14 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     let spans: Vec<ByteSpan> = response.tokens.iter().map(|t| t.span).collect();
     oracles::spans_valid(text, &spans);
     oracles::tokens_tile(text, &spans, Cover::Sparse);
+    // A lexer covers every byte: the languages whose crate gives its lexemes
+    // are held to it (`Cover::Whole`).
+    if let Some(lexemes) = lexeme_spans(language, text) {
+        oracles::tokens_tile(text, &lexemes, Cover::Whole);
+    }
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
-    // The same text, the same findings: asked a second time on one input in
-    // sixteen, from a host with no state of the first answer's.
-    oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     // The same text read as the drawn setting says: the findings and tokens
     // are as right as the default's.
     if let Some(engine) = opentide_analysis::engines::engine(language) {
@@ -214,7 +205,9 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     }
     // Twelve offsets, drawn from the text, in windows of two (six requests
     // each, as the default's and as the setting's): a window's work is held
-    // to the budget of one analysis and twelve requests.
+    // to the budget of one analysis and twelve requests. The work is read
+    // before the answer is asked for a second time, so that an input run
+    // twice carries no more counts than the others.
     let mut work = work;
     for window in offsets(language, text, &response.tokens, 12).chunks(2) {
         for &offset in window {
@@ -223,6 +216,20 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         work.check(language, text.len());
         work = Work::read(language);
     }
+    // A token's range is its span's place in the text. (After the work is
+    // checked: building the line table counts as a table built, and a scan per
+    // token would be quadratic.)
+    let lines = opentide_core::LineIndex::new(text);
+    for token in &response.tokens {
+        assert_eq!(
+            token.range,
+            lines.range(token.span),
+            "{language:?}: a token's range is not its span's: {token:?}"
+        );
+    }
+    // The same text, the same findings: asked a second time on one input in
+    // sixteen, from a host with no state of the first answer's.
+    oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     requests::whole(language, text, setting);
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
@@ -286,8 +293,44 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
             opentide_eql::syntax::SyntaxNode::new_root(opentide_eql::parser::parse(text).green)
                 .to_string()
         }
+        LanguageId::Kuery => opentide_kuery::debug_roundtrip(text).0,
+        LanguageId::Lucene => opentide_lucene::debug_roundtrip(text).0,
+        LanguageId::Falco => opentide_falco::debug_roundtrip(text).0,
+        LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
+        LanguageId::Yara => yara_tokens_text(text),
+        // SPL's parser is private: no tree text without a change to the crate (#2791).
         _ => return None,
     })
+}
+
+/// The lexemes of `text`, trivia included, for the languages whose crate gives
+/// them.
+fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
+    let spans = match language {
+        LanguageId::Kql => opentide_kql::inspect::lex_spans(text),
+        LanguageId::Yaral => opentide_yaral::parse_facts::lex_spans(text),
+        _ => return None,
+    };
+    Some(
+        spans
+            .into_iter()
+            .map(|(start, end, _)| ByteSpan { start, end })
+            .collect(),
+    )
+}
+
+/// The text of YARA's CST: its tokens' spans laid end to end. The CST gives
+/// token events with spans, not a printable tree, so a gap or an overlap in the
+/// spans shows as a difference from the source.
+fn yara_tokens_text(text: &str) -> String {
+    use yara_x_parser::cst::{CST, Event};
+    let mut out = String::with_capacity(text.len());
+    for event in CST::from(text).iter() {
+        if let Event::Token { span, .. } = event {
+            out.push_str(text.get(span.start()..span.end()).unwrap_or("\u{fffd}"));
+        }
+    }
+    out
 }
 
 /// The work counters a language's engine keeps, read before and after one

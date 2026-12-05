@@ -121,7 +121,12 @@ pub fn run(target: &Target) {
 /// # Panics
 /// When the target does.
 pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
+    // Random inputs run tolerantly: a fault class `known.toml` lists does not
+    // stop a run that is looking for others (`known::Scope`).
+    let _scope = crate::known::Scope::enter(target.name, false);
+    let ran = std::cell::Cell::new(0u64);
     let property = |u: &mut arbitrary::Unstructured<'_>| {
+        ran.set(ran.get() + 1);
         // An input the target cannot read (`Err`) is not a failure.
         let _ = (target.run)(u);
         Ok(())
@@ -131,7 +136,15 @@ pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
         Mode::Reproduce(seed) => {
             report_seed(target, seed, || arbtest::arbtest(property).seed(seed).run());
         }
-        Mode::Search => arbtest::arbtest(property).budget(budget).run(),
+        Mode::Search => {
+            arbtest::arbtest(property).budget(budget).run();
+            // What the run covered, for a log that says a 5-minute run was one.
+            eprintln!(
+                "{}: {} random inputs in {budget:?} (arbtest's own seeds)",
+                target.name,
+                ran.get()
+            );
+        }
         Mode::Fixed(base) => {
             for index in 0..FIXED_INPUTS {
                 let seed = seed_at(base, index);

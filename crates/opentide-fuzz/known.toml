@@ -1,1 +1,12 @@
 
+
+[[known]]
+target = "lucene"
+input = "known/lucene/carbon-black-scans-from-the-start"
+issue = 2794
+
+[[class]]
+target = "lucene"
+code = "linear_work"
+issue = 2794
+reason = "the Carbon Black dialect places a finding by a scan of the text from its start"
