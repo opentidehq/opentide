@@ -136,6 +136,7 @@ fn a_run_past_its_time_is_a_timeout_and_the_worker_goes_on() {
 
 /// A timeout with the work on a thread of the target's own (#2838): the save is whole, once per
 /// signature, and nothing half-written is left, run again and again.
+#[expect(clippy::expect_used, reason = "a test helper")]
 fn thread_timeout(target: &str, seed: &str) {
     let out = tempfile::tempdir().expect("a temporary directory");
     let dir = out.path().join("run");
@@ -164,12 +165,11 @@ fn thread_timeout(target: &str, seed: &str) {
         .expect("cores")
         .flatten()
     {
-        for entry in std::fs::read_dir(core.path().join("crashes"))
+        let left = std::fs::read_dir(core.path().join("crashes"))
             .expect("crashes")
             .flatten()
-        {
-            panic!("a save left in the worker's folder: {:?}", entry.path());
-        }
+            .count();
+        assert_eq!(left, 0, "a save left in a worker's folder");
     }
     for entry in std::fs::read_dir(dir.join("crashes"))
         .expect("crashes")
