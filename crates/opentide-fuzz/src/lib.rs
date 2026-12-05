@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 
+pub mod generate;
 pub mod input;
 pub mod oracles;
 pub mod random;

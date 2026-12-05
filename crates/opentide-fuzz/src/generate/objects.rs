@@ -1,0 +1,519 @@
+//! Tide objects from the models: a rule, a threat vector, a detection
+//! objective.
+//!
+//! [`rule`], [`threat`] and [`objective`] build a value that reads through
+//! the models without a finding; [`finish`] breaks one field of about one in
+//! five ([`fault`](super::fault)) and writes the result as YAML.
+//! [`object`] draws the kind too. A rule carries a block for any of the 14
+//! platforms ([`pools`](super::pools): the blocks of the repository's
+//! fixtures), with the block's own `status` and `enabled` varied.
+
+use opentide_core::json::Json;
+
+use super::fault::{self, Fault};
+use super::{Draw, pools, render};
+
+/// What an object is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectKind {
+    /// `rule::1.0`.
+    RuleV1_0,
+    /// `rule::1.1`.
+    RuleV1_1,
+    /// `threat::1.0`.
+    ThreatV1_0,
+    /// `objective::1.0`.
+    ObjectiveV1_0,
+}
+
+impl ObjectKind {
+    /// Every kind, newest rule last.
+    pub const ALL: [ObjectKind; 4] = [
+        ObjectKind::RuleV1_0,
+        ObjectKind::RuleV1_1,
+        ObjectKind::ThreatV1_0,
+        ObjectKind::ObjectiveV1_0,
+    ];
+
+    /// The family `metadata.schema` names (`rule`, `threat`, `objective`).
+    pub fn family(self) -> &'static str {
+        match self {
+            ObjectKind::RuleV1_0 | ObjectKind::RuleV1_1 => "rule",
+            ObjectKind::ThreatV1_0 => "threat",
+            ObjectKind::ObjectiveV1_0 => "objective",
+        }
+    }
+
+    /// The revision's identifier (`rule::1.1`).
+    pub fn schema(self) -> &'static str {
+        match self {
+            ObjectKind::RuleV1_0 => "rule::1.0",
+            ObjectKind::RuleV1_1 => "rule::1.1",
+            ObjectKind::ThreatV1_0 => "threat::1.0",
+            ObjectKind::ObjectiveV1_0 => "objective::1.0",
+        }
+    }
+}
+
+/// A generated object.
+#[derive(Debug, Clone)]
+pub struct Object {
+    /// Its kind.
+    pub kind: ObjectKind,
+    /// The tree, after the fault.
+    pub value: Json,
+    /// The field that was broken; `None` for a valid object.
+    pub fault: Option<Fault>,
+    /// The YAML text.
+    pub text: String,
+}
+
+/// The rate of faults: one object in `FAULT_ONE_IN` has a field wrong.
+pub const FAULT_ONE_IN: u8 = 5;
+
+const TECHNIQUES: &[&str] = &[
+    "T1059",
+    "T1059.001",
+    "T1003.001",
+    "T1566.001",
+    "T1078",
+    "T1021.001",
+    "T1047",
+    "T1053.005",
+    "T1105",
+    "T1486",
+    "T1218.011",
+];
+
+const STATUSES: &[&str] = &[
+    "DESIGN",
+    "DEVELOPMENT",
+    "IMPROVING",
+    "STAGING",
+    "ACCEPTANCE",
+    "PRODUCTION",
+    "DISABLED",
+];
+
+const SEVERITIES: &[&str] = &["Informational", "Low", "Medium", "High", "Critical"];
+
+fn pick_name(draw: &mut Draw<'_, '_>, field: &str, fallback: &'static str) -> String {
+    let names = pools::vocabulary(field);
+    if names.is_empty() {
+        fallback.to_owned()
+    } else {
+        draw.pick_ref(names).clone()
+    }
+}
+
+fn strings(draw: &mut Draw<'_, '_>, max: usize, one: impl Fn(&mut Draw<'_, '_>) -> String) -> Json {
+    let count = draw.count(max);
+    Json::Array((0..count).map(|_| Json::Str(one(draw))).collect())
+}
+
+fn metadata(draw: &mut Draw<'_, '_>, schema: &str, rule: bool, reviewed: bool) -> Json {
+    let created = draw.date();
+    let modified = if draw.flip() {
+        created.clone()
+    } else {
+        // A later or equal date: the same year, a later month.
+        let later = draw.date();
+        if later > created {
+            later
+        } else {
+            created.clone()
+        }
+    };
+    let mut meta = Json::object([
+        ("uuid", Json::Str(draw.uuid())),
+        ("schema", Json::str(schema)),
+        (
+            "version",
+            if draw.chance(1, 4) {
+                Json::Str(format!("{}.{}", draw.range(1, 9), draw.range(0, 9)))
+            } else {
+                Json::Int(draw.range(1, 40))
+            },
+        ),
+        ("created", Json::Str(created)),
+        ("modified", Json::Str(modified)),
+        ("tlp", Json::Str(pick_name(draw, "tlp", "clear"))),
+    ]);
+    if let Json::Object(map) = &mut meta {
+        if rule {
+            if draw.flip() {
+                map.insert("author".to_owned(), Json::Str(draw.name()));
+            }
+            if draw.chance(1, 3) {
+                let names = strings(draw, 3, |d| d.name());
+                map.insert("contributors".to_owned(), names);
+            }
+            if draw.chance(1, 3) {
+                map.insert(
+                    "organisation".to_owned(),
+                    Json::object([
+                        ("uuid", Json::Str(draw.uuid())),
+                        ("name", Json::Str(draw.name())),
+                    ]),
+                );
+            }
+        }
+        if reviewed && draw.flip() {
+            map.insert("reviewed".to_owned(), Json::Str(draw.date()));
+        }
+    }
+    meta
+}
+
+fn references(draw: &mut Draw<'_, '_>) -> Json {
+    let mut map = Json::object::<String>([]);
+    if let Json::Object(m) = &mut map {
+        if draw.flip() {
+            let count = 1 + draw.below(3);
+            let public = (0..count)
+                .map(|i| ((i + 1).to_string(), Json::Str(draw.url())))
+                .collect::<Vec<_>>();
+            m.insert("public".to_owned(), Json::object(public));
+        }
+        if draw.chance(1, 3) {
+            m.insert(
+                "internal".to_owned(),
+                Json::object([(draw.word().to_owned(), Json::Str(draw.url()))]),
+            );
+        }
+        if draw.chance(1, 3) {
+            m.insert("reports".to_owned(), strings(draw, 2, |d| d.url()));
+        }
+    }
+    map
+}
+
+fn response(draw: &mut Draw<'_, '_>) -> Json {
+    let mut map = Json::object([(
+        "alert_severity",
+        Json::Str(pick_name(draw, "alert_severity", "High")),
+    )]);
+    if let Json::Object(m) = &mut map {
+        if draw.chance(1, 3) {
+            m.insert("playbook".to_owned(), Json::Str(draw.url()));
+        }
+        if draw.chance(1, 3) {
+            m.insert("responders".to_owned(), Json::Str(draw.word().to_owned()));
+        }
+        if draw.chance(1, 2) {
+            let mut procedure = Json::object([("analysis", Json::Str(draw.paragraph()))]);
+            if let Json::Object(p) = &mut procedure {
+                if draw.flip() {
+                    p.insert("containment".to_owned(), Json::Str(draw.text()));
+                }
+                if draw.flip() {
+                    let count = 1 + draw.below(2);
+                    let searches = (0..count)
+                        .map(|_| {
+                            Json::object([
+                                ("purpose", Json::Str(draw.text())),
+                                ("system", Json::str("sentinel")),
+                                ("query", Json::Str(format!("{}\n", draw.word()))),
+                            ])
+                        })
+                        .collect();
+                    p.insert("searches".to_owned(), Json::Array(searches));
+                }
+            }
+            m.insert("procedure".to_owned(), procedure);
+        }
+    }
+    map
+}
+
+/// A platform block for `platform`, drawn from the pool, with its `enabled`
+/// and `status` varied.
+fn block(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
+    let blocks = pools::blocks_of(platform);
+    let mut block = if blocks.is_empty() {
+        Json::object([("enabled", Json::Bool(true))])
+    } else {
+        draw.pick_ref(blocks).clone()
+    };
+    if let Json::Object(map) = &mut block {
+        if map.contains_key("status") && draw.chance(1, 2) {
+            map.insert("status".to_owned(), Json::str(draw.pick(STATUSES)));
+        }
+        if map.contains_key("enabled") && draw.chance(1, 5) {
+            map.insert("enabled".to_owned(), Json::Bool(false));
+        }
+    }
+    block
+}
+
+/// A rule of revision `1.0` (`reviewed` false) or `1.1`: a block for each of
+/// up to four platforms, drawn from the 14.
+pub fn rule(draw: &mut Draw<'_, '_>, newest: bool) -> Json {
+    let schema = if newest { "rule::1.1" } else { "rule::1.0" };
+    let mut rule = Json::object([
+        ("name", Json::Str(draw.name())),
+        ("metadata", metadata(draw, schema, true, newest)),
+        ("description", Json::Str(draw.paragraph())),
+    ]);
+    let platforms: Vec<&str> = opentide_schema::platforms::PLATFORMS
+        .iter()
+        .map(|platform| platform.id)
+        .collect();
+    let mut configurations = Json::object::<String>([]);
+    let count = draw.below(5);
+    if let Json::Object(blocks) = &mut configurations {
+        for _ in 0..count {
+            let platform = draw.pick(&platforms);
+            let one = block(draw, platform);
+            blocks.insert(platform.to_owned(), one);
+        }
+    }
+    if let Json::Object(map) = &mut rule {
+        if draw.flip() {
+            map.insert("status".to_owned(), Json::str(draw.pick(STATUSES)));
+        }
+        if draw.flip() {
+            map.insert("severity".to_owned(), Json::str(draw.pick(SEVERITIES)));
+        }
+        if draw.flip() {
+            let techniques = strings(draw, 3, |d| d.pick(TECHNIQUES).to_owned());
+            map.insert("techniques".to_owned(), techniques);
+        }
+        if draw.chance(1, 5) {
+            map.insert(
+                "platforms".to_owned(),
+                Json::object([("legacy", Json::object([("key", Json::str("value"))]))]),
+            );
+        }
+        if draw.flip() {
+            map.insert("references".to_owned(), references(draw));
+        }
+        if draw.chance(1, 3) {
+            map.insert("detection_model".to_owned(), Json::Str(draw.uuid()));
+        }
+        if draw.flip() {
+            map.insert("response".to_owned(), response(draw));
+        }
+        map.insert("configurations".to_owned(), configurations);
+    }
+    rule
+}
+
+/// A threat vector.
+pub fn threat(draw: &mut Draw<'_, '_>) -> Json {
+    let mut body = Json::object([
+        ("description", Json::Str(draw.paragraph())),
+        ("severity", Json::Str(pick_name(draw, "severity", "High"))),
+        (
+            "impact",
+            Json::Array(vec![Json::Str(pick_name(draw, "impact", "Data Breach"))]),
+        ),
+        (
+            "leverage",
+            Json::Array(vec![Json::Str(pick_name(draw, "leverage", "High"))]),
+        ),
+        ("viability", Json::Str(pick_name(draw, "viability", "High"))),
+        ("terrain", Json::Str(draw.text())),
+        (
+            "surface",
+            Json::Array(vec![Json::str(draw.pick(&[
+                "OS::Windows::Desktop",
+                "OS::Windows::Server",
+                "OS::Linux::Server",
+            ]))]),
+        ),
+        (
+            "mitre_attack",
+            Json::Array(vec![Json::str(draw.pick(TECHNIQUES))]),
+        ),
+    ]);
+    if let Json::Object(map) = &mut body {
+        if draw.flip() {
+            map.insert(
+                "actors".to_owned(),
+                Json::Array(vec![Json::object([
+                    ("name", Json::str("att&ck::G0006")),
+                    ("sighting", Json::Str(draw.text())),
+                    ("references", strings(draw, 2, |d| d.url())),
+                ])]),
+            );
+        }
+        if draw.flip() {
+            map.insert(
+                "killchain".to_owned(),
+                Json::Str(pick_name(draw, "killchain", "Exploitation")),
+            );
+        }
+        if draw.chance(1, 3) {
+            map.insert(
+                "chaining".to_owned(),
+                Json::Array(vec![Json::object([
+                    ("relation", Json::str("preceded_by")),
+                    ("vector", Json::Str(draw.uuid())),
+                ])]),
+            );
+        }
+        if draw.chance(1, 3) {
+            map.insert(
+                "cve".to_owned(),
+                Json::Array(vec![Json::Str(format!(
+                    "CVE-{}-{:04}",
+                    draw.range(2015, 2026),
+                    draw.range(1, 9999)
+                ))]),
+            );
+        }
+    }
+    let mut threat = Json::object([
+        ("name", Json::Str(draw.name())),
+        (
+            "criticality",
+            Json::Str(pick_name(draw, "criticality", "High")),
+        ),
+        ("metadata", metadata(draw, "threat::1.0", false, false)),
+        ("threat", body),
+    ]);
+    if let Json::Object(map) = &mut threat
+        && draw.flip()
+    {
+        map.insert("references".to_owned(), references(draw));
+    }
+    threat
+}
+
+fn signal(draw: &mut Draw<'_, '_>) -> Json {
+    let mut signal = Json::object([
+        ("name", Json::Str(draw.name())),
+        ("uuid", Json::Str(draw.uuid())),
+        ("description", Json::Str(draw.text())),
+        ("severity", Json::str(draw.pick(&["Low", "Medium", "High"]))),
+        (
+            "methodology",
+            Json::Str(pick_name(draw, "detection.methodology", "analytics")),
+        ),
+        ("entities", Json::Array(vec![Json::str("Host::Process")])),
+        (
+            "data",
+            Json::object([
+                ("availability", Json::str("Complete")),
+                ("requirements", Json::Str(draw.text())),
+            ]),
+        ),
+    ]);
+    if let Json::Object(map) = &mut signal {
+        if draw.flip() {
+            map.insert("effort".to_owned(), Json::Int(draw.range(1, 5)));
+        }
+        if draw.chance(1, 3) {
+            map.insert("parent".to_owned(), Json::Str(draw.uuid()));
+        }
+        if draw.chance(1, 3) {
+            map.insert(
+                "examples".to_owned(),
+                Json::Array(vec![Json::object([
+                    ("description", Json::Str(draw.text())),
+                    ("link", Json::Str(draw.url())),
+                    ("language", Json::str("kql")),
+                    ("query", Json::Str(draw.text())),
+                ])]),
+            );
+        }
+    }
+    signal
+}
+
+/// A detection objective with one to three signals.
+pub fn objective(draw: &mut Draw<'_, '_>) -> Json {
+    let count = 1 + draw.below(3);
+    let signals = (0..count).map(|_| signal(draw)).collect();
+    let mut body = Json::object([
+        ("priority", Json::str(draw.pick(&["Low", "Medium", "High"]))),
+        ("type", Json::str("Threat")),
+        ("description", Json::Str(draw.paragraph())),
+        (
+            "composition",
+            Json::object([
+                ("strategy", Json::str("synergetic")),
+                ("description", Json::Str(draw.text())),
+            ]),
+        ),
+        ("signals", Json::Array(signals)),
+    ]);
+    if let Json::Object(map) = &mut body {
+        if draw.flip() {
+            map.insert("investment".to_owned(), Json::str("Medium"));
+        }
+        if draw.flip() {
+            map.insert(
+                "threats".to_owned(),
+                Json::Array(vec![Json::Str(draw.uuid())]),
+            );
+        }
+        if draw.flip() {
+            map.insert(
+                "mitre_attack".to_owned(),
+                Json::Array(vec![Json::str(draw.pick(TECHNIQUES))]),
+            );
+        }
+    }
+    let mut objective = Json::object([
+        ("name", Json::Str(draw.name())),
+        ("metadata", metadata(draw, "objective::1.0", false, false)),
+        ("objective", body),
+    ]);
+    if let Json::Object(map) = &mut objective
+        && draw.flip()
+    {
+        map.insert("references".to_owned(), references(draw));
+    }
+    objective
+}
+
+/// The valid value of `kind`.
+pub fn valid(draw: &mut Draw<'_, '_>, kind: ObjectKind) -> Json {
+    match kind {
+        ObjectKind::RuleV1_0 => rule(draw, false),
+        ObjectKind::RuleV1_1 => rule(draw, true),
+        ObjectKind::ThreatV1_0 => threat(draw),
+        ObjectKind::ObjectiveV1_0 => objective(draw),
+    }
+}
+
+/// Breaks one field of one value in [`FAULT_ONE_IN`] and writes it as YAML.
+pub fn finish(draw: &mut Draw<'_, '_>, kind: ObjectKind, mut value: Json) -> Object {
+    let fault = if draw.chance(1, FAULT_ONE_IN) {
+        fault::inject(draw, &mut value)
+    } else {
+        None
+    };
+    let text = render::yaml(draw, &value);
+    Object {
+        kind,
+        value,
+        fault,
+        text,
+    }
+}
+
+/// `value` written as YAML with no field broken.
+pub fn finish_without_fault(draw: &mut Draw<'_, '_>, kind: ObjectKind, value: Json) -> Object {
+    let text = render::yaml(draw, &value);
+    Object {
+        kind,
+        value,
+        fault: None,
+        text,
+    }
+}
+
+/// An object of `kind`, valid or with one field wrong.
+pub fn of_kind(draw: &mut Draw<'_, '_>, kind: ObjectKind) -> Object {
+    let value = valid(draw, kind);
+    finish(draw, kind, value)
+}
+
+/// An object of any kind.
+pub fn object(draw: &mut Draw<'_, '_>) -> Object {
+    let kind = draw.pick(&ObjectKind::ALL);
+    of_kind(draw, kind)
+}
