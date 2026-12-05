@@ -1,0 +1,249 @@
+//! The dictionary of a language target (#2762): the tokens the engine's `TokenInsert` and
+//! `TokenReplace` mutations put into an input.
+//!
+//! A byte-level mutation rarely writes `summarize` or `mv-expand` by chance, and a query with one
+//! of them is what reaches the code behind it. The tokens are read from the engines' compiled-in
+//! tables, so that a language that gains a keyword gains the token with it: the keywords and
+//! punctuation of its highlight table (`crates/opentide-highlight/src/keywords/<lang>.rs`, the
+//! words its lexer is held to) and the function names of its catalog
+//! (`data/catalogs/<lang>/functions.toml`), for the languages that have one.
+//!
+//! What the tables leave out is a short list here: the boolean words and comparison words some
+//! languages' lexers know that no highlight capture of their own names.
+//!
+//! Only the language targets have one: a target named for a query language
+//! (`opentide_core::LanguageId::QUERY_LANGUAGES`). Every other target's is empty.
+
+use std::collections::BTreeSet;
+
+use opentide_core::LanguageId;
+
+/// The query language a target of this name fuzzes, when it is one.
+pub fn language(target: &str) -> Option<LanguageId> {
+    LanguageId::QUERY_LANGUAGES
+        .iter()
+        .copied()
+        .find(|language| language.as_str() == target)
+}
+
+/// Words a language knows that its highlight table does not list: the boolean operators of the
+/// languages whose lexer reads them as words (`tm_extras` colours them from its own pattern),
+/// comparison words and the literals a query is made of.
+fn extra(language: LanguageId) -> &'static [&'static str] {
+    match language {
+        LanguageId::Kql => &[
+            "and",
+            "or",
+            "not",
+            "has",
+            "contains",
+            "startswith",
+            "endswith",
+            "in",
+            "!in",
+            "between",
+            "=~",
+            "!~",
+        ],
+        LanguageId::Spl => &[
+            "AND",
+            "OR",
+            "NOT",
+            "and",
+            "or",
+            "not",
+            "index=",
+            "earliest=",
+            "latest=",
+        ],
+        LanguageId::Esql => &[
+            "and",
+            "or",
+            "not",
+            "like",
+            "rlike",
+            "in",
+            "is null",
+            "is not null",
+        ],
+        LanguageId::Eql => &[
+            "like", "regex", "in~", "like~", "regex~", "true", "false", "null",
+        ],
+        LanguageId::Kuery => &["and", "or", "not", "AND", "OR", "NOT"],
+        LanguageId::Lucene => &["AND", "OR", "NOT", "&&", "||", "!", "+", "-"],
+        LanguageId::Falco => &[
+            "contains",
+            "icontains",
+            "startswith",
+            "endswith",
+            "in",
+            "pmatch",
+            "exists",
+            "glob",
+            "bcontains",
+            "iglob",
+            "intersects",
+        ],
+        LanguageId::Cql => &["and", "or", "not", "in"],
+        LanguageId::Datadog => &["AND", "OR", "NOT", "-"],
+        LanguageId::Yara => &[
+            "true",
+            "false",
+            "filesize",
+            "entrypoint",
+            "uint8",
+            "uint32",
+            "all of them",
+        ],
+        LanguageId::Yaral => &["true", "false", "$e", "$e.metadata.event_type"],
+        _ => &[],
+    }
+}
+
+/// The tokens of a language: its keywords and punctuation, its function names and what
+/// [`extra`] adds, each once and none empty, sorted.
+pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
+    let mut tokens: BTreeSet<&str> = BTreeSet::new();
+    tokens.extend(extra(language).iter().copied());
+    if let Some(table) = opentide_highlight::keywords(language) {
+        tokens.extend(table.iter().map(|(token, _)| *token));
+    }
+    tokens.extend(opentide_highlight::function_names(language).iter().copied());
+    tokens
+        .into_iter()
+        .filter(|token| !token.is_empty())
+        .map(|token| token.as_bytes().to_vec())
+        .collect()
+}
+
+/// The dictionary of the target called `target`: the tokens of its language, none for a target
+/// that is not one.
+pub fn tokens(target: &str) -> Vec<Vec<u8>> {
+    language(target).map(language_tokens).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A language and words its dictionary must hold: the keywords any query in it is made of.
+    const MAIN: &[(&str, &[&str])] = &[
+        (
+            "kql",
+            &[
+                "where",
+                "summarize",
+                "project",
+                "extend",
+                "join",
+                "union",
+                "let",
+                "and",
+                "or",
+                "ago",
+            ],
+        ),
+        (
+            "spl",
+            &[
+                "search", "stats", "eval", "where", "table", "rename", "by", "|",
+            ],
+        ),
+        (
+            "esql",
+            &[
+                "from", "where", "stats", "eval", "keep", "limit", "sort", "and", "or", "not",
+            ],
+        ),
+        (
+            "eql",
+            &[
+                "sequence", "where", "and", "or", "not", "by", "maxspan", "until",
+            ],
+        ),
+        ("kuery", &["and", "or", "not", ":"]),
+        ("lucene", &["AND", "OR", "NOT", ":", "TO"]),
+        (
+            "falco",
+            &["and", "or", "not", "in", "contains", "startswith"],
+        ),
+        ("cql", &["and", "or", "not", "in", "|", "groupBy"]),
+        ("datadog", &["AND", "OR", "NOT", ":", "TO"]),
+        (
+            "exabeam",
+            &["AND", "OR", "NOT", "SELECT", "WHERE", "GROUP-BY"],
+        ),
+        (
+            "yara",
+            &["rule", "condition", "strings", "meta", "and", "or", "not"],
+        ),
+        (
+            "yaral",
+            &[
+                "rule",
+                "events",
+                "match",
+                "condition",
+                "meta",
+                "and",
+                "or",
+                "not",
+            ],
+        ),
+    ];
+
+    #[test]
+    fn every_query_language_has_a_dictionary_with_its_main_keywords() {
+        assert_eq!(
+            MAIN.len(),
+            LanguageId::QUERY_LANGUAGES.len(),
+            "a language is not listed here"
+        );
+        for (target, words) in MAIN {
+            let dictionary = tokens(target);
+            assert!(!dictionary.is_empty(), "{target} has no dictionary");
+            for word in *words {
+                assert!(
+                    dictionary.iter().any(|token| token == word.as_bytes()),
+                    "{target}'s dictionary lacks {word}: {} tokens",
+                    dictionary.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dictionary_has_each_token_once_and_none_empty() {
+        for language in LanguageId::QUERY_LANGUAGES {
+            let dictionary = language_tokens(*language);
+            let set: BTreeSet<&Vec<u8>> = dictionary.iter().collect();
+            assert_eq!(set.len(), dictionary.len(), "{language} repeats a token");
+            assert!(dictionary.iter().all(|token| !token.is_empty()));
+        }
+    }
+
+    #[test]
+    fn the_catalogs_function_names_are_in_the_dictionary() {
+        for (target, function) in [
+            ("kql", "array_length"),
+            ("esql", "mv_count"),
+            ("cql", "groupBy"),
+        ] {
+            assert!(
+                tokens(target)
+                    .iter()
+                    .any(|token| token == function.as_bytes()),
+                "{target} lacks {function}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_targets_have_no_dictionary() {
+        for target in ["magic", "tide", "config", "cli", "serve", "nope", ""] {
+            assert!(tokens(target).is_empty(), "{target}");
+        }
+        assert_eq!(language("kql"), Some(LanguageId::Kql));
+        assert_eq!(language("tide"), None);
+    }
+}

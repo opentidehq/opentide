@@ -4,11 +4,18 @@
 //! region, `MaxMapFeedback`). A crash or a run past two seconds is an objective. The
 //! mutations are CmpLog's input-to-state replacement, then havoc. The corpus is kept
 //! under `--out`. The loop stops at the first objective: the in-process executor writes
-//! the input to `<out>/crashes` and ends the process (#2762 restarts it).
+//! the input to `<out>/crashes` and ends the process; `supervisor` relaunches it from the
+//! on-disk corpus (#2762).
+//!
+//! The mutations add the language's dictionary (`TokenInsert`, `TokenReplace`), and the
+//! stages a `SyncFromDiskStage` over the other cores' corpora. `guard` gives each failure
+//! a signature and enforces the time and memory limits.
 
+use crate::guard::{self, EXEC_TIMEOUT};
 use crate::hooks::{self, GlobalCmpLog};
 use anyhow::{Context, Result, anyhow};
 use arbitrary::Unstructured;
+use libafl::HasMetadata;
 use libafl::HasNamedMetadata;
 use libafl::corpus::{Corpus, InMemoryOnDiskCorpus, OnDiskCorpus};
 use libafl::events::SimpleEventManager;
@@ -19,28 +26,30 @@ use libafl::fuzzer::{Fuzzer, StdFuzzer};
 use libafl::generators::RandBytesGenerator;
 use libafl::inputs::{BytesInput, HasTargetBytes};
 use libafl::monitors::SimpleMonitor;
-use libafl::mutators::{HavocScheduledMutator, I2SRandReplace, havoc_mutations::havoc_mutations};
+use libafl::mutators::{
+    HavocScheduledMutator, I2SRandReplace, Tokens, havoc_mutations::havoc_mutations,
+    tokens_mutations,
+};
 use libafl::observers::{CanTrack, HitcountsIterableMapObserver, MultiMapObserver, StdCmpObserver};
 use libafl::schedulers::QueueScheduler;
-use libafl::stages::{ShadowTracingStage, StdMutationalStage};
+use libafl::stages::{ShadowTracingStage, StdMutationalStage, SyncFromDiskStage};
 use libafl::state::{HasCorpus, HasExecutions, StdState};
 use libafl_bolts::ownedref::{OwnedMutSlice, OwnedRefMut};
 use libafl_bolts::rands::StdRand;
-use libafl_bolts::tuples::tuple_list;
+use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU8;
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
 pub type RunFn = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
 
-/// A run longer than this is a timeout, and an objective like a crash.
-pub const EXEC_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// The one counter a build with no instrumented module is given, so that the loop
-/// still has a map to observe: a target (or a test) may bump it.
-pub static STAND_IN: AtomicU8 = AtomicU8::new(0);
+/// The counters a build with no instrumented module is given, so that the loop still has a map
+/// to observe: a target (or a test) may bump them. 256, one for each byte value, so that the
+/// planted targets' inputs have edges of their own.
+pub static STAND_IN: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 
 /// What to run.
 pub struct Options {
@@ -52,8 +61,35 @@ pub struct Options {
     pub seed: Option<u64>,
     /// Where `corpus/` and `crashes/` go.
     pub out: PathBuf,
-    /// Files whose contents start the corpus; with none, random bytes do.
+    /// Files and folders whose contents start the corpus; with none (and no corpus left by
+    /// an earlier run in `out`), random bytes do.
     pub seeds: Vec<PathBuf>,
+    /// The other cores' corpus folders, whose new entries this run takes in.
+    pub sync: Vec<PathBuf>,
+    /// The dictionary: what `TokenInsert` and `TokenReplace` put into inputs.
+    pub tokens: Vec<Vec<u8>>,
+    /// The target's name, for the signature of a failure.
+    pub name: String,
+    /// The resident-set cap in megabytes (0: none).
+    pub rss_limit_mb: u64,
+}
+
+impl Options {
+    /// The options of a run of `run` for `duration` into `out`, with the defaults of the rest.
+    #[must_use]
+    pub fn new(run: RunFn, duration: Duration, out: PathBuf) -> Self {
+        Self {
+            run,
+            duration,
+            seed: None,
+            out,
+            seeds: Vec::new(),
+            sync: Vec::new(),
+            tokens: Vec::new(),
+            name: String::from("target"),
+            rss_limit_mb: guard::DEFAULT_RSS_LIMIT_MB,
+        }
+    }
 }
 
 /// What a run did.
@@ -83,10 +119,10 @@ impl Report {
 }
 
 /// The counter regions as maps, or the stand-in when nothing is instrumented.
-fn maps() -> Vec<OwnedMutSlice<'static, u8>> {
+pub fn maps() -> Vec<OwnedMutSlice<'static, u8>> {
     let mut regions = hooks::regions().snapshot();
     if regions.is_empty() {
-        regions.push((STAND_IN.as_ptr() as usize, 1));
+        regions.push((STAND_IN.as_ptr() as usize, STAND_IN.len()));
     }
     regions
         .into_iter()
@@ -117,15 +153,87 @@ fn covered<S: HasNamedMetadata>(state: &S) -> usize {
         })
 }
 
+/// How often the stage that takes in the other cores' entries looks.
+const SYNC_EVERY: Duration = Duration::from_secs(3);
+
+/// How often the loop writes `stats.json`.
+const STATS_EVERY: Duration = Duration::from_millis(250);
+
+/// What `<out>/stats.json` holds: the figures of the run so far, for the supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stats {
+    /// Inputs run.
+    pub executions: u64,
+    /// Milliseconds the loop has run.
+    pub elapsed_ms: u64,
+    /// Inputs kept.
+    pub corpus: usize,
+    /// Edges covered.
+    pub edges: usize,
+}
+
+/// Writes `<out>/stats.json`, atomically; a failure only costs the figures.
+fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
+    out: &Path,
+    state: &S,
+    elapsed: Duration,
+) {
+    let figures = Stats {
+        executions: *state.executions(),
+        elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        corpus: state.corpus().count(),
+        edges: covered(state),
+    };
+    if let Ok(text) = serde_json::to_string(&figures) {
+        let partial = out.join("stats.partial");
+        if std::fs::write(&partial, text).is_ok() {
+            let _ = std::fs::rename(&partial, out.join("stats.json"));
+        }
+    }
+}
+
+/// Reads `<out>/stats.json`.
+#[must_use]
+pub fn read_stats(out: &Path) -> Option<Stats> {
+    serde_json::from_slice(&std::fs::read(out.join("stats.json")).ok()?).ok()
+}
+
+/// The folders and files the corpus starts from: what an earlier process left in `out`'s corpus
+/// folder, then the seeds that exist.
+fn initial_inputs(options: &Options) -> Vec<PathBuf> {
+    let own = options.out.join("corpus");
+    let mut initial = Vec::new();
+    let has_entries = std::fs::read_dir(&own).is_ok_and(|mut entries| {
+        entries.any(|entry| {
+            entry.is_ok_and(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        })
+    });
+    if has_entries {
+        initial.push(own);
+    }
+    initial.extend(options.seeds.iter().filter(|path| path.exists()).cloned());
+    initial
+}
+
 /// Fuzzes `options.run` until `options.duration` has passed.
 ///
 /// # Errors
 /// When the corpus directories cannot be made or LibAFL refuses a step.
 pub fn fuzz(options: &Options) -> Result<Report> {
     let run = options.run;
+    guard::install(guard::Config {
+        target: options.name.clone(),
+        sink: guard::Sink::Beside(options.out.join("crashes")),
+        rss_limit_mb: options.rss_limit_mb,
+        timeout: EXEC_TIMEOUT,
+    })
+    .context("start the monitor")?;
     let mut harness = |input: &BytesInput| {
         let bytes = input.target_bytes();
-        let _ = run(&mut Unstructured::new(bytes.to_slice()));
+        let bytes = bytes.to_slice();
+        guard::enter(bytes);
+        let _ = run(&mut Unstructured::new(bytes));
+        guard::leave();
         ExitKind::Ok
     };
 
@@ -141,8 +249,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut objective = feedback_or_fast!(CrashFeedback::new(), TimeoutFeedback::new());
 
     let lib = |error: libafl::Error| anyhow!("{error}");
-    let corpus = InMemoryOnDiskCorpus::new(options.out.join("corpus")).map_err(lib)?;
-    let solutions = OnDiskCorpus::new(options.out.join("crashes")).map_err(lib)?;
+    let corpus = InMemoryOnDiskCorpus::no_meta(options.out.join("corpus")).map_err(lib)?;
+    let solutions = OnDiskCorpus::no_meta(options.out.join("crashes")).map_err(lib)?;
     let seed = options.seed.unwrap_or_else(current_nanos);
     let mut state = StdState::new(
         StdRand::with_seed(seed),
@@ -160,14 +268,24 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         .fuzzer(&mut fuzzer)
         .state(&mut state)
         .event_mgr(&mut manager)
-        .timeout(EXEC_TIMEOUT)
+        // The monitor of `guard` ends a run at `EXEC_TIMEOUT` with its signature; this is the
+        // backstop for a run it cannot reach.
+        .timeout(EXEC_TIMEOUT + Duration::from_secs(1))
         .build()
         .map_err(lib)?;
     let cmplog = StdCmpObserver::new("cmplog", OwnedRefMut::Owned(Box::new(GlobalCmpLog)), true);
     let mut executor = ShadowExecutor::new(executor, tuple_list!(cmplog));
 
+    if !options.tokens.is_empty() {
+        state.add_metadata(Tokens::from(options.tokens.iter()));
+    }
+
+    // What an earlier process left in the corpus folder starts this one (LibAFL keeps a counter
+    // for a name it saves again, and writes it once, so loading from the folder it saves to
+    // makes no copies), then the seeds that are there.
+    let initial = initial_inputs(options);
     // Forced: an input that finds no new edge still starts a corpus, and the scheduler needs one.
-    if options.seeds.is_empty() {
+    if initial.is_empty() {
         state
             .generate_initial_inputs_forced(
                 &mut fuzzer,
@@ -179,7 +297,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             .map_err(lib)?;
     } else {
         state
-            .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &options.seeds)
+            .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &initial)
             .context("load the seeds")
             .map_err(|error| anyhow!("{error:#}"))?;
     }
@@ -188,16 +306,26 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let replace = StdMutationalStage::new(HavocScheduledMutator::new(tuple_list!(
         I2SRandReplace::new()
     )));
-    let havoc = StdMutationalStage::new(HavocScheduledMutator::new(havoc_mutations()));
-    let mut stages = tuple_list!(ShadowTracingStage::new(), replace, havoc);
+    // Dictionary tokens join the havoc mutations; with an empty dictionary they skip.
+    let havoc = StdMutationalStage::new(HavocScheduledMutator::new(
+        havoc_mutations().merge(tokens_mutations()),
+    ));
+    let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
+    let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = Instant::now();
+    let mut written = None::<Instant>;
     while started.elapsed() < options.duration {
+        if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
+            write_stats(&options.out, &state, started.elapsed());
+            written = Some(Instant::now());
+        }
         // One corpus entry through every stage, then the clock: the run ends within the
         // time the slowest entry takes, not a batch of them.
         fuzzer
             .fuzz_one(&mut stages, &mut executor, &mut state, &mut manager)
             .map_err(lib)?;
     }
+    write_stats(&options.out, &state, started.elapsed());
     Ok(Report {
         instrumented,
         executions: *state.executions(),
@@ -218,7 +346,7 @@ mod tests {
     fn bump(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let times: u8 = input.arbitrary()?;
         for _ in 0..times % 16 {
-            STAND_IN.fetch_add(1, Relaxed);
+            STAND_IN[0].fetch_add(1, Relaxed);
         }
         Ok(())
     }
@@ -227,11 +355,8 @@ mod tests {
     fn the_loop_runs_for_its_time_on_the_stand_in_map_and_learns() {
         let out = tempfile::tempdir().expect("a temporary directory");
         let options = Options {
-            run: bump,
-            duration: Duration::from_secs(1),
             seed: Some(7),
-            out: out.path().to_path_buf(),
-            seeds: Vec::new(),
+            ..Options::new(bump, Duration::from_secs(1), out.path().to_path_buf())
         };
         let report = fuzz(&options).expect("the loop runs");
         assert_eq!(

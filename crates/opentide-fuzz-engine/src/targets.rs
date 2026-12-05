@@ -1,24 +1,107 @@
-//! The targets the engine can run, by name: `opentide_fuzz::all()`.
+//! The targets the engine can run, by name: `opentide_fuzz::all()`, and the planted ones.
 //!
-//! The harness crate holds them, instrumented as the engine's crate cannot be (its
+//! The harness crate holds the targets, instrumented as the engine's crate cannot be (its
 //! hooks would call themselves), including the built-in `magic` that `cargo xtask fuzz
-//! smoke` solves.
+//! smoke` solves. The `plant-*` targets are the engine's own, for its tests of what happens when
+//! a target fails: they are not listed, and a name finds them.
 
-use crate::engine::RunFn;
+use crate::engine::{RunFn, STAND_IN};
+use arbitrary::Unstructured;
+use std::sync::atomic::Ordering::Relaxed;
 
-/// Every target's name and function.
+/// The planted targets: a name and a function.
+const PLANTED: &[(&str, RunFn)] = &[
+    ("plant-panic", plant_panic),
+    ("plant-hang", plant_hang),
+    ("plant-memory", plant_memory),
+    ("plant-bytes", plant_bytes),
+];
+
+/// The byte that sets off the planted failures.
+pub const TRIGGER: u8 = 7;
+
+/// Counts each byte value the input holds on the stand-in map, so that an input's edges are
+/// its distinct bytes: what `cmin`'s test measures.
+fn count_bytes(bytes: &[u8]) {
+    for byte in bytes {
+        STAND_IN[usize::from(*byte)].fetch_add(1, Relaxed);
+    }
+}
+
+/// Panics when the input starts with [`TRIGGER`]; the message has the input's length in it, as
+/// a real one has what varies, so that every such input has the one signature.
+fn plant_panic(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    assert!(
+        bytes.first() != Some(&TRIGGER),
+        "planted panic on {} bytes",
+        bytes.len()
+    );
+    Ok(())
+}
+
+/// Never returns when the input starts with [`TRIGGER`].
+fn plant_hang(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    if bytes.first() == Some(&TRIGGER) {
+        loop {
+            std::hint::spin_loop();
+        }
+    }
+    Ok(())
+}
+
+/// Holds more and more memory when the input starts with [`TRIGGER`].
+fn plant_memory(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    if bytes.first() == Some(&TRIGGER) {
+        let mut held: Vec<Vec<u8>> = Vec::new();
+        loop {
+            // Written to, so that the pages are resident.
+            held.push(vec![1; 16 << 20]);
+            std::hint::black_box(&held);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    Ok(())
+}
+
+/// Counts the input's bytes and fails never.
+fn plant_bytes(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    Ok(())
+}
+
+/// Every listed target's name.
 #[must_use]
-pub fn all() -> Vec<(&'static str, RunFn)> {
+pub fn listed() -> Vec<&'static str> {
     opentide_fuzz::all()
         .iter()
-        .map(|target| (target.name, target.run))
+        .map(|target| target.name)
         .collect()
 }
 
-/// The target called `name`.
+/// The target called `name`, a planted one included.
 #[must_use]
 pub fn find(name: &str) -> Option<RunFn> {
-    opentide_fuzz::find(name).map(|target| target.run)
+    opentide_fuzz::find(name)
+        .map(|target| target.run)
+        .or_else(|| {
+            PLANTED
+                .iter()
+                .find(|(planted, _)| *planted == name)
+                .map(|(_, run)| *run)
+        })
+}
+
+/// The dictionary of `name`: the tokens its mutations insert; empty for a target with none.
+#[must_use]
+pub fn dictionary(name: &str) -> Vec<Vec<u8>> {
+    opentide_fuzz::dictionary::tokens(name)
 }
 
 #[cfg(test)]
@@ -29,7 +112,29 @@ mod tests {
     fn targets_are_found_by_name() {
         assert!(find("magic").is_some());
         assert!(find("kql").is_some());
+        assert!(find("plant-panic").is_some());
         assert!(find("nope").is_none());
-        assert_eq!(all().len(), opentide_fuzz::all().len());
+        assert_eq!(listed().len(), opentide_fuzz::all().len());
+        assert!(!listed().iter().any(|name| name.starts_with("plant-")));
+    }
+
+    #[test]
+    fn the_dictionary_is_the_languages_and_nothing_for_other_targets() {
+        assert!(dictionary("kql").iter().any(|token| token == b"summarize"));
+        assert!(dictionary("magic").is_empty());
+        assert!(dictionary("nope").is_empty());
+    }
+
+    #[test]
+    fn the_planted_panic_names_the_trigger_only() {
+        assert!(plant_panic(&mut Unstructured::new(&[1, 2, 3])).is_ok());
+        assert!(plant_panic(&mut Unstructured::new(&[])).is_ok());
+        assert!(plant_bytes(&mut Unstructured::new(&[TRIGGER])).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "planted panic on 3 bytes")]
+    fn the_planted_panic_panics_on_the_trigger() {
+        let _ = plant_panic(&mut Unstructured::new(&[TRIGGER, 1, 2]));
     }
 }

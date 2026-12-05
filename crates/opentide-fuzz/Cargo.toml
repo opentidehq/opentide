@@ -27,6 +27,8 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
 opentide-core.workspace = true
+# `keywords` and `function_names`: the dictionaries of #2762 are read from the engines' tables.
+opentide-highlight.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true
 opentide-schema.workspace = true

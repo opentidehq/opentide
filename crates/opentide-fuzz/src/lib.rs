@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 
+pub mod dictionary;
 pub mod input;
 pub mod random;
 pub mod saved;
