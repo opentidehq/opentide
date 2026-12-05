@@ -241,9 +241,7 @@ where
                     let again = node::load(yaml).map_err(|e| format!("reads back: {e:?}"))?;
                     from_document::<T>(&again).map_err(|e| format!("converts: {e:?}"))
                 },
-                |value: &T| {
-                    node::to_yaml(value).unwrap_or_else(|e| format!("<does not write: {e:?}>"))
-                },
+                |value: &T| node::to_yaml(value).map_err(|e| format!("does not write: {e:?}")),
                 &value,
             );
         }

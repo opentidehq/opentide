@@ -233,9 +233,7 @@ fn migrate(family: &str, selection: &Selection, object: &TideObject) {
             let read = revisions::read(&document, family).map_err(|e| format!("selects: {e}"))?;
             read.result.map_err(|e| format!("converts: {e:?}"))
         },
-        |object: &TideObject| {
-            node::to_yaml(object).unwrap_or_else(|e| format!("<does not write: {e:?}>"))
-        },
+        |object: &TideObject| node::to_yaml(object).map_err(|e| format!("does not write: {e:?}")),
         &moved,
     );
     let from = selection.revision().identifier;
