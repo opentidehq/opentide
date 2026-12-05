@@ -1685,16 +1685,20 @@ static LOAD_RERUNS: AtomicU64 = AtomicU64::new(0);
 /// then does an agreement show that the catalogs have arrived.
 static SAW_CATALOG: AtomicBool = AtomicBool::new(false);
 
-/// Whether a disagreement is only what the race of #2839 produced: the codes
-/// of [`LOAD_CODES`] and no answer.
+/// Whether a disagreement is only what the race of #2839 produced: a code of
+/// [`LOAD_CODES`], with at most the catalog-dependent codes beside it (a
+/// document that fails to parse has none of its schema findings), and no
+/// answer.
 // remove with #2839
 fn load_race(difference: &Difference) -> bool {
     !difference.answers
-        && !difference.codes.is_empty()
         && difference
             .codes
             .iter()
-            .all(|code| LOAD_CODES.contains(&code.as_str()))
+            .any(|code| LOAD_CODES.contains(&code.as_str()))
+        && difference.codes.iter().all(|code| {
+            LOAD_CODES.contains(&code.as_str()) || CATALOG_CODES.contains(&code.as_str())
+        })
 }
 
 /// Runs `plan` and panics when the server that was told every change
@@ -1978,6 +1982,18 @@ mod tests {
         assert!(load_race(&yaml));
         let other = difference(&views("duplicate_id"), &empty, base).expect("a difference");
         assert!(!load_race(&other));
+        // A document that fails to parse has none of its schema findings: the
+        // catalog codes beside a load code are the same difference.
+        let mut mixed = views("yaml_parse");
+        mixed.0.insert(
+            "file:///ws/b.yaml".to_string(),
+            vec![json!({ "code": "schema_validation" })],
+        );
+        let both = difference(&mixed, &empty, base).expect("a difference");
+        assert!(load_race(&both));
+        let catalog_only =
+            difference(&views("schema_validation"), &empty, base).expect("a difference");
+        assert!(!load_race(&catalog_only));
         let mut kept = views("nested_object_file");
         kept.1.insert("k".to_string(), json!(1));
         let with_answer = difference(&kept, &empty, base).expect("a difference");
