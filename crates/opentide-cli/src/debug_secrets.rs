@@ -88,4 +88,8 @@ fn a_redactor_prints_how_many_secrets_it_masks_not_the_secrets() {
     let text = both(&redactor);
     assert_clean("Redactor", &text);
     assert!(text.contains("1 masked"), "{text}");
+    assert!(
+        !text.contains("prod-tenant"),
+        "printed an identifier: {text}"
+    );
 }
