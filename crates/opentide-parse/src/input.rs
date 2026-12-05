@@ -40,6 +40,13 @@ pub struct Lexeme {
 // bound has a generic associated type, `Slice<'a>`, which stops the
 // verifier), so `lex` is generic over `StrToken`, declared below, and this
 // impl is where logos is reached: trusted, docs/internal/proofs.md.
+impl<'s, T> sealed::Sealed<'s> for T
+where
+    T: logos::Logos<'s, Source = str>,
+    T::Extras: Default,
+{
+}
+
 impl<'s, T> StrToken<'s> for T
 where
     T: logos::Logos<'s, Source = str>,
@@ -99,6 +106,19 @@ pub struct Input<'s> {
     pub(crate) lexemes: Vec<Lexeme>,
     pub(crate) significant: Vec<usize>,
     pub(crate) grammar: Grammar,
+}
+
+/// The seal on [`StrToken`]: only logos tokens implement it.
+mod sealed {
+    use vstd::prelude::*;
+
+    verus! {
+
+    /// Implemented for every logos token over a `str` source, and nothing
+    /// else.
+    pub trait Sealed<'s> {}
+
+    } // verus!
 }
 
 verus! {
@@ -531,9 +551,28 @@ pub fn set_kind(lexemes: &mut Vec<Lexeme>, i: usize, kind: SyntaxKind)
 
 /// A logos token over a `str` source, as [`lex`] drives it: every type
 /// `logos::Logos<'s, Source = str>` with `Default` extras is one (the impl
-/// outside `verus!`, trusted). Its methods claim nothing to the proof:
-/// [`LogosTokens`], the `TokenStream` over them, states what logos promises.
-pub trait StrToken<'s>: Sized {
+/// outside `verus!`, trusted), and nothing else is: the trait is sealed, so
+/// `LogosTokens`' trusted contract is logos's and no other type's. Its
+/// methods claim nothing to the proof: `LogosTokens`, the `TokenStream` over
+/// them, states what logos promises.
+///
+/// ```compile_fail,E0277
+/// // Not a logos token: the seal refuses it.
+/// struct Mine;
+/// impl<'s> opentide_parse::StrToken<'s> for Mine {
+///     type Error = ();
+///     type Lexer = ();
+///     fn start(_: &'s str) {}
+///     fn next(_: &mut ()) -> Option<Result<Self, ()>> {
+///         None
+///     }
+///     fn end(_: &()) -> usize {
+///         0
+///     }
+///     fn resume(_: &mut (), _: &'s str, _: usize) {}
+/// }
+/// ```
+pub trait StrToken<'s>: Sized + sealed::Sealed<'s> {
     /// logos's error.
     type Error;
 
@@ -558,7 +597,7 @@ pub trait StrToken<'s>: Sized {
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]
 #[verifier::reject_recursive_types(F)]
-pub struct LogosTokens<'s, T: StrToken<'s>, F> {
+pub(crate) struct LogosTokens<'s, T: StrToken<'s>, F> {
     source: &'s str,
     lexer: T::Lexer,
     /// The token `next_token` read last, for `kind`.
@@ -674,10 +713,13 @@ pub fn lex_bom<'s, T: StrToken<'s>>(
 pub struct ExGrammar(Grammar);
 
 impl<'s> Input<'s> {
-    /// The input of `source`'s `lexemes`, which tile it (`tiled`): in source
-    /// order, contiguous, from 0 to `source.len()`, each non-empty and on a
-    /// char boundary. A proved precondition: every lexer's tiling is proved
-    /// (docs/internal/proofs.md); debug builds check it again.
+    /// The input of `source`'s `lexemes`, which must tile it (`tiled`): in
+    /// source order, contiguous, from 0 to `source.len()`, each non-empty and
+    /// on a char boundary. A precondition Verus proves at every verified
+    /// caller: the parsers whose lexers are proved (docs/internal/proofs.md).
+    /// Lucene's and Exabeam's parsers, and tests, call it outside the proofs:
+    /// debug builds check the tiling, and a release build given lexemes that
+    /// do not tile the source builds a tree that misses bytes.
     #[verifier::external_body]
     pub fn new(source: &'s str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Self
         requires

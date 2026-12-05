@@ -324,6 +324,22 @@ mod tests {
             "\u{feff}\u{1}\u{2}a",
             "\u{feff}-a +b =c",
             "\u{feff}web-* waiting\\ un*",
+            "\u{feff}?a",
+            "\u{feff}~a",
+            "\u{feff}^2",
+            "\u{feff},a",
+            "\u{feff}<1",
+            "\u{feff}<=1",
+            "\u{feff}>1",
+            "\u{feff}>=1",
+            "\u{feff}!a",
+            "\u{feff}(a)",
+            "\u{feff})",
+            "\u{feff}{a}",
+            "\u{feff}}",
+            "\u{feff}[a TO b]",
+            "\u{feff}:a",
+            "\u{feff}*",
         ];
         for text in texts {
             let now: Vec<_> = lex(text).into_iter().map(|l| (l.kind, l.range)).collect();

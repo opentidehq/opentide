@@ -67,8 +67,7 @@ pub mod walk;
 
 pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, describe_expected};
 pub use input::{
-    Grammar, Input, Lexeme, LogosTokens, StrToken, TokenStream, lex, lex_bom, lex_tokens,
-    push_lexeme, set_kind,
+    Grammar, Input, Lexeme, StrToken, TokenStream, lex, lex_bom, lex_tokens, push_lexeme, set_kind,
 };
 #[cfg(verus_keep_ghost)]
 pub use input::{
