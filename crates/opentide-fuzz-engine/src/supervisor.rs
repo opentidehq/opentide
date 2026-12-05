@@ -163,7 +163,7 @@ fn worker_command(
     command
         .arg("worker")
         .arg(&options.target)
-        .args(["--seconds", &seconds.to_string(), "--quiet"])
+        .args(["--seconds", &seconds.to_string()])
         .arg("--out")
         .arg(dir)
         .args(["--rss-limit-mb", &options.rss_limit_mb.to_string()])
