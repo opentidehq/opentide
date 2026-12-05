@@ -254,4 +254,43 @@ mod tests {
         assert!(out.path().join("corpus").is_dir());
         assert!(out.path().join("crashes").is_dir());
     }
+
+    /// The 2 s timeout objective ends the process, as a crash does, so the loop cannot run it in
+    /// this test's process: the test runs itself again, as a child that sets
+    /// `OPENTIDE_ENGINE_TIMEOUT_CHILD`, and looks at what the child left.
+    #[test]
+    fn a_run_past_the_timeout_is_saved_as_an_objective_and_ends_the_process() {
+        fn sleeper(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+            std::thread::sleep(EXEC_TIMEOUT * 3);
+            Ok(())
+        }
+        const CHILD: &str = "OPENTIDE_ENGINE_TIMEOUT_CHILD";
+        let me =
+            "engine::tests::a_run_past_the_timeout_is_saved_as_an_objective_and_ends_the_process";
+        if let Some(out) = std::env::var_os(CHILD) {
+            let _ = fuzz(&Options {
+                run: sleeper,
+                duration: Duration::from_secs(30),
+                seed: Some(1),
+                out: PathBuf::from(out),
+                seeds: Vec::new(),
+            });
+            // Not reached: the handler ends the process after saving the input.
+            std::process::exit(0);
+        }
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let status = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", me, "--nocapture", "--test-threads=1"])
+            .env(CHILD, out.path())
+            .status()
+            .expect("run the child");
+        assert!(
+            !status.success(),
+            "the child ended on the timeout: {status:?}"
+        );
+        let saved = std::fs::read_dir(out.path().join("crashes"))
+            .expect("crashes")
+            .count();
+        assert!(saved >= 1, "the timed-out input is saved as an objective");
+    }
 }

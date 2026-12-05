@@ -156,7 +156,11 @@ fn main() -> ExitCode {
     // passes the compiler first, so the variable is read before any parsing.
     if std::env::var_os(xtask::fuzz::wrapper::WRAPPER_VAR).is_some() {
         let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        return xtask::fuzz::wrapper::main(&arguments);
+        // Only a compiler call (`rustc` first): a variable left exported in a shell leaves
+        // the other commands alone.
+        if xtask::fuzz::wrapper::is_compiler_call(&arguments) {
+            return xtask::fuzz::wrapper::main(&arguments);
+        }
     }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let [verb, rest @ ..] = raw.as_slice()
