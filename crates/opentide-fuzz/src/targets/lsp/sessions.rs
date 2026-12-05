@@ -194,8 +194,11 @@ fn supplied_uri(base: &Path, number: usize) -> String {
 /// What the client does, one step.
 #[derive(Clone, Debug)]
 pub enum Op {
+    /// A buffer opened: the file's text on disk, or `text` when it has none
+    /// (an unsaved new file).
     Open {
         file: usize,
+        text: String,
     },
     Close {
         file: usize,
@@ -312,7 +315,10 @@ impl Op {
     fn draw(u: &mut Unstructured<'_>) -> arbitrary::Result<Self> {
         let file = u.int_in_range(0..=FILES.len() - 1)?;
         Ok(match u.int_in_range(0..=99)? {
-            0..=11 => Self::Open { file },
+            0..=11 => Self::Open {
+                file,
+                text: file_text(u, file)?,
+            },
             12..=17 => Self::Close { file },
             18..=41 => {
                 let snippet = if u.arbitrary::<bool>()? {
@@ -554,17 +560,14 @@ impl Model {
         }
     }
 
-    fn apply(&mut self, u: &mut Unstructured<'_>, op: &Op) -> arbitrary::Result<()> {
+    fn apply(&mut self, op: &Op) {
         match op {
-            Op::Open { file } => {
+            Op::Open { file, text } => {
                 let file = *file;
                 if self.open.contains_key(&file) {
-                    return Ok(());
+                    return;
                 }
-                let text = match self.disk[file].clone() {
-                    Some(text) => text,
-                    None => file_text(u, file)?,
-                };
+                let text = self.disk[file].clone().unwrap_or_else(|| text.clone());
                 self.open.insert(file, (text.clone(), 1));
                 self.open_notification(file, &text, 1);
             }
@@ -625,7 +628,6 @@ impl Model {
                 }
             },
         }
-        Ok(())
     }
 
     /// The operations that change the disk.
@@ -635,6 +637,7 @@ impl Model {
                 let Some((text, _)) = self.open.get(file).cloned() else {
                     return;
                 };
+                let created = self.disk[*file].is_none();
                 self.disk[*file] = Some(text.clone());
                 let uri = self.uri(*file);
                 let effect = Effect::Write(self.path(*file), text);
@@ -645,7 +648,7 @@ impl Model {
                 );
                 // The write is applied with the save; the watcher reports it
                 // after.
-                self.watched(&[(*file, 2)], Vec::new());
+                self.watched(&[(*file, if created { 1 } else { 2 })], Vec::new());
             }
             Op::Write { file, text } => {
                 let created = self.disk[*file].is_none();
@@ -869,7 +872,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
 
 /// The messages of `plan` over `base`, the model left at the end, and the
 /// final pulls: `initialize` to `exit`.
-fn build(u: &mut Unstructured<'_>, plan: &Plan, base: &Path) -> arbitrary::Result<Model> {
+fn build(plan: &Plan, base: &Path) -> Model {
     let root = plan.workspace.then(|| base.to_path_buf());
     let mut model = Model {
         base: base.to_path_buf(),
@@ -894,9 +897,9 @@ fn build(u: &mut Unstructured<'_>, plan: &Plan, base: &Path) -> arbitrary::Resul
     });
     model.notify("initialized", json!({}), Vec::new());
     for op in &plan.ops {
-        model.apply(u, op)?;
+        model.apply(op);
     }
-    Ok(model)
+    model
 }
 
 /// The pulls a pull client ends with, and the end of the session.
@@ -1376,19 +1379,49 @@ pub enum Mode {
 /// kept server's client sees what a fresh server's does not.
 pub fn session(u: &mut Unstructured<'_>, mode: Mode) -> arbitrary::Result<()> {
     let plan = Plan::draw(u)?;
-    check(u, &plan, mode)
+    check(&plan, mode);
+    Ok(())
 }
 
-fn check(u: &mut Unstructured<'_>, plan: &Plan, mode: Mode) -> arbitrary::Result<()> {
+/// How many times a disagreement is run again before it is reported.
+const ATTEMPTS: usize = 3;
+
+/// Runs `plan` and panics when the server that was told every change
+/// disagrees with a fresh one. The first server of a process can analyse a
+/// document before the generated field catalogs of the Tide schemas arrive
+/// (#2164: the differential test waits on a debug-only request, which a fuzz
+/// build does not have), and a fresh one after: a plan that disagrees is run
+/// again, whole and on a new disk, and reported when it disagrees every time.
+/// A stale cache disagrees on every run of the plan; a race, once.
+fn check(plan: &Plan, mode: Mode) {
+    let mut found = None;
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        found = attempt_of(plan, mode);
+        if found.is_none() {
+            return;
+        }
+    }
+    if let Some(difference) = found {
+        panic!(
+            "{mode:?}: the server that was told every change disagrees with a fresh one on the \
+             same files, {ATTEMPTS} times of {ATTEMPTS}:\n{difference}plan: {plan:#?}"
+        );
+    }
+}
+
+/// One run of `plan` on a disk of its own: what differs between the client of
+/// the server that was told every change and the client of a fresh server.
+fn attempt_of(plan: &Plan, mode: Mode) -> Option<String> {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Ok(scratch) = tempfile::tempdir() else {
-        return Ok(());
-    };
+    let scratch = tempfile::tempdir().ok()?;
     let base = scratch.path().join("ws");
     prepare(&base, plan);
-    let mut model = build(u, plan, &base)?;
+    let mut model = build(plan, &base);
     finish(&mut model);
     let run = match mode {
         Mode::Batch => run_batch(&model),
@@ -1397,13 +1430,7 @@ fn check(u: &mut Unstructured<'_>, plan: &Plan, mode: Mode) -> arbitrary::Result
     let open: BTreeSet<String> = model.texts().into_keys().collect();
     let kept = run.seen.view(plan.init.pull, &open, plan.workspace);
     let fresh = fresh_view(&model, &open);
-    if let Some(difference) = difference(&kept, &fresh, &base) {
-        panic!(
-            "{mode:?}: the server that was told every change disagrees with a fresh one on the \
-             same files:\n{difference}plan: {plan:#?}"
-        );
-    }
-    Ok(())
+    difference(&kept, &fresh, &base)
 }
 
 #[cfg(test)]
@@ -1531,5 +1558,19 @@ mod tests {
                 "{target}: no supplied workspace"
             );
         }
+    }
+
+    #[test]
+    fn two_views_that_differ_are_told_apart() {
+        let base = Path::new("/ws");
+        let finding = json!({ "code": "yaml_parse", "range": { "start": { "line": 3 } } });
+        let kept = BTreeMap::from([("file:///ws/a.yaml".to_string(), vec![finding])]);
+        let fresh = BTreeMap::new();
+        let text = difference(&kept, &fresh, base).expect("a difference");
+        assert!(
+            text.contains("a.yaml") && text.contains("yaml_parse@3"),
+            "{text}"
+        );
+        assert_eq!(difference(&kept, &kept, base), None);
     }
 }
