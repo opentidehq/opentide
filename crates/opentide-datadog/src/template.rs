@@ -669,11 +669,7 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
 /// search for the line's end serves every tag on the line (`line`); and a search for a `{{{{/`
 /// that finds none is not made again (`raw`): none starts at or after where it began, so none
 /// starts at or after a later tag.
-#[expect(
-    clippy::too_many_lines,
-    clippy::collapsible_if,
-    reason = "the loop invariant is the proof (#2645); Verus reads no `if let` chain"
-)]
+#[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
 #[verifier::rlimit(200)]
 fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     ensures
@@ -702,7 +698,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     let mut main: Ghost<int> = Ghost(0);
     let mut run: Ghost<int> = Ghost(0);
     let mut line: Ghost<int> = Ghost(0);
-    let mut raw_reads: Ghost<int> = Ghost(0);
+    let ghost mut raw_reads: int = 0;
     // Past the last opener's braces: no backslash run reaches back past it.
     let ghost mut lo: int = 0;
     let mut scan: Ghost<int> = Ghost(0);
@@ -729,7 +725,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                 0
             },
             dead ==> (dead_from <= at && forall|j: int| dead_from <= j ==> !raw_close_at(b, j)),
-            raw_reads@ <= if dead {
+            raw_reads <= if dead {
                 5 * len + 5
             } else {
                 0
@@ -741,6 +737,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     {
         let ghost main_before_open = main@;
         let found = find_open(bytes, at, &mut main);
+        #[expect(clippy::manual_let_else, reason = "Verus reads no `let ... else`")]
         let open = match found {
             Some(open) => open,
             None => {
@@ -810,7 +807,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                 } else {
                     0
                 } + (newline - body_start) + 1);
-            }
+            };
         }
         let line_end = newline;
         proof {
@@ -864,18 +861,15 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                         },
                         None => {
                             dead = true;
-                            raw_reads = Ghost(scan@);
                             proof {
                                 dead_from = searched_from;
-                            }
+                                raw_reads = scan@;
+                            };
                         },
                     }
                     scan = Ghost(0);
                 }
             }
-        }
-        proof {
-            // The reads of this tag are at most 32 for each byte `at` moved on.
         }
     }
     proof {
@@ -888,7 +882,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
         }
         lemma_sorted_disjoint_from_neighbours(s);
     }
-    let ghost total = main@ + run@ + line@ + raw_reads@;
+    let ghost total = main@ + run@ + line@ + raw_reads;
     (out, Ghost(total))
 }
 
