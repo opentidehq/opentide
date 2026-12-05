@@ -23,7 +23,7 @@ pub use requests::offsets;
 /// published rules are 789 KB), and a replay holds each input to 30 s on a
 /// slow runner. The extra requests, the whole-document ones, the language
 /// server's session and the rewrites cost far more than the analysis: such a
-/// text gets them on [`SAMPLED_LINES`] of its lines.
+/// text gets them on a sample of its lines (`SAMPLED_LINES`).
 pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
 
 /// How many lines of a text over [`EXTRA_MAX_INPUT`] get the extras
