@@ -176,8 +176,9 @@ fn thread_timeout(target: &str, seed: &str) {
         .flatten()
     {
         let name = entry.file_name().to_string_lossy().into_owned();
+        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
         assert!(
-            !name.ends_with(".tmp") && !name.ends_with(".partial"),
+            !matches!(extension, Some("tmp" | "partial")),
             "an unfinished save: {name}"
         );
     }

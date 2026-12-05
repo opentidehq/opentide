@@ -176,6 +176,17 @@ pub fn extra_flags(call: &Call, policy: &Policy) -> Vec<&'static str> {
     flags
 }
 
+/// Whether `arguments` are a compiler call from cargo: the first is the compiler's own path
+/// (`rustc`, which cargo passes first). A shell that exports [`WRAPPER_VAR`] must not turn
+/// every `cargo xtask <command>` into a bare compiler wrapper.
+#[must_use]
+pub fn is_compiler_call(arguments: &[OsString]) -> bool {
+    arguments
+        .first()
+        .and_then(|first| std::path::Path::new(first).file_stem())
+        .is_some_and(|stem| stem == "rustc")
+}
+
 /// Runs as the wrapper: `arguments` are cargo's, `rustc` first. The compiler's own
 /// exit status is this process's.
 #[must_use]
@@ -372,6 +383,23 @@ mod tests {
             ..policy("")
         };
         assert!(!blind.is_member());
+    }
+
+    #[test]
+    fn only_a_call_that_starts_with_rustc_is_a_wrapper_call() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(is_compiler_call(&args(&[
+            "/root/.rustup/toolchains/t/bin/rustc",
+            "-vV"
+        ])));
+        assert!(is_compiler_call(&args(&["rustc"])));
+        assert!(
+            is_compiler_call(&args(&["C:\\rust\\rustc.exe", "--crate-name", "x"])) || cfg!(unix)
+        );
+        // An exported variable with the xtask command line: `cargo xtask fuzz list`.
+        assert!(!is_compiler_call(&args(&["fuzz", "list"])));
+        assert!(!is_compiler_call(&args(&["check-layers"])));
+        assert!(!is_compiler_call(&[]));
     }
 
     #[test]

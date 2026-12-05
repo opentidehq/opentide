@@ -279,9 +279,12 @@ impl Anchors {
     }
 }
 
-/// `## Title`.
+/// `## Title`, on one line: a line break in the text (a name written as a
+/// YAML block scalar can hold one) would end the heading, and what follows
+/// would be a paragraph.
 pub fn heading(level: usize, text: &str) -> String {
-    format!("{} {text}\n", "#".repeat(level.max(1)))
+    let line = markdown_lines(text).collect::<Vec<_>>().join(" ");
+    format!("{} {line}\n", "#".repeat(level.max(1)))
 }
 
 /// A paragraph: the text, trimmed.

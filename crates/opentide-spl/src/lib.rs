@@ -49,6 +49,25 @@ mod parens;
 
 pub use opentide_highlight::AnalyzeResult;
 
+/// The byte offset of the first token of `source` that is not white space or a
+/// ```` ``` ```` comment: where its first command (or its first search term)
+/// starts. `source.len()` when it has none.
+#[must_use]
+pub fn code_start(source: &str) -> usize {
+    let (root, _) = parser::parse(source);
+    root.descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .find(|token| {
+            !matches!(
+                token.kind(),
+                syntax::SyntaxKind::WHITESPACE | syntax::SyntaxKind::COMMENT
+            )
+        })
+        .map_or(source.len(), |token| {
+            usize::from(token.text_range().start())
+        })
+}
+
 /// Analyzes `source`: syntax errors, the catalog checks, and highlighting,
 /// on the pure-Rust parser (`parser.rs`, the walk of `check.rs`).
 pub fn analyze(source: &str) -> AnalyzeResult {

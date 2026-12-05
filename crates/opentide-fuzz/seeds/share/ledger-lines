@@ -1,0 +1,6 @@
+{"object_uuid":"a","integration":"misp","target":"t","state":"old"}
+not json
+
+[1]
+{"object_uuid":"a","integration":"misp","target":"t","state":"new"}
+ÿş{"object_uuid":"b"}

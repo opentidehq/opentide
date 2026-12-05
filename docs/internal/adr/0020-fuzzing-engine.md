@@ -132,10 +132,27 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   `OPENTIDE_FUZZ_INSTRUMENT` does it: each set builds in a directory of its own
   (`target/fuzz-instrument/<names>-<hash>`), because cargo's fingerprint does not see the
   variable. A per-target set or a smaller map is for #2762 and #2766 (#2810).
-- **The comparison log keeps no per-site count.** A wide `switch` logs every case at every call,
-  so 16,384 entries can fill within a few thousand lexer steps and later comparisons of a long
-  input are dropped; `libafl_targets` keys by site and bounds each site's entries. `magic`
-  does not show it and the parsers may feel it (#2811).
+- **The comparison log fills on the parsers and keeps no per-site count.** It holds the first
+  16,384 comparisons of a run and drops the rest. Measured on the CmpLog runs of 60 s each
+  (seed 1, rustc 1.99.1): `kql` filled it on 250 of 250 runs and dropped 138,000 comparisons a
+  run on average; `spl` on 549 of 550 (35,000 dropped); `yara` on 60 of 1,000 (360). So for
+  `kql` and `spl` input-to-state replacement sees the first part of each run's comparisons only.
+  `libafl_targets` keys by site and bounds each site's entries, so a loop's comparisons do not
+  crowd out the rest. `magic` does not show it, and what it costs the parsers' coverage is not
+  measured (#2811).
+- **Exit statuses.** A timeout ends the process with 55 (LibAFL's handler, after the save); a
+  panic aborts (the `fuzz` profile has `panic = "abort"`) and the process dies of SIGABRT, 134 in a
+  shell, with the input saved first. Both are intended, and `xtask` reads the saved inputs, not the
+  status, to tell a finding from a failed run.
+- **The loop must run on the process's main thread.** LibAFL's handler saves the input and ends
+  the process from the thread that takes SIGALRM. On the main thread, as in the engine's `main`,
+  a timeout leaves exit status 55 and one complete input file with its metadata, every time
+  (`src/timeout_test.rs`: 10 of 10 under nextest's `ci` profile, 15 of 15 on a pinned, loaded CPU).
+  In a libtest thread the same loop exited 101 and left only an unfinished `.tmp` write, which
+  is why that test has no harness (`harness = false`). A target that starts threads of its own
+  (the connectors' tokio runtime, `serve`, the language server's sessions) can let one of them
+  take the signal, and a timeout there may leave a half-written save (#2838). A run on several cores (#2762) should be one
+  loop per process, not per thread, for the same reason.
 - Only Linux fuzzes. A contributor on macOS or Windows runs `cargo xtask fuzz` in a container, or
   replays the saved inputs under nextest (#2760), which runs everywhere.
 - A change to LibAFL's version is a change of this crate's `Cargo.toml` and a re-read of the

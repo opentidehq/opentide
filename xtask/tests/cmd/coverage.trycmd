@@ -37,7 +37,62 @@ $ xtask coverage gate --metadata metadata.json --policy policy.toml
 error: the following required arguments were not provided:
   --report <FILE>
 
-Usage: cargo xtask coverage gate --report <FILE> --metadata <FILE> --policy <FILE>
+Usage: cargo xtask coverage gate --metadata <FILE> --policy <FILE> --report <FILE>
+
+For more information, try '--help'.
+
+$ xtask coverage gate --metadata metadata.json --policy fuzz-policy.toml --fuzz reach-fell-one.json --previous reach-before.json
+## Fuzz reach per crate
+
+| Crate | Lines reached | Reach | Floor | Previous | Result |
+|-------|--------------:|------:|------:|---------:|--------|
+| `core` | 49 / 100 | 49.00% | 40% | 50.00% | pass, fell within the ratchet |
+| `schema` | 24 / 50 | 48.00% | 20% | 50.00% | pass, fell within the ratchet |
+
+Crates that fell since the previous run (the ratchet allows 2 points):
+
+- `core`: 50.00% to 49.00%
+- `schema`: 50.00% to 48.00%
+
+Every crate meets its floor and the ratchet.
+
+$ xtask coverage gate --metadata metadata.json --policy fuzz-policy.toml --fuzz reach-fell-four.json --previous reach-before.json
+? 1
+## Fuzz reach per crate
+
+| Crate | Lines reached | Reach | Floor | Previous | Result |
+|-------|--------------:|------:|------:|---------:|--------|
+| `core` | 46 / 100 | 46.00% | 40% | 50.00% | **fail** |
+| `schema` | 25 / 50 | 50.00% | 20% | 50.00% | pass |
+
+Crates that fell since the previous run (the ratchet allows 2 points):
+
+- `core`: 50.00% to 46.00%
+
+error: `core` fell from 50.00% to 46.00%, more than the ratchet's 2 points
+
+$ xtask coverage gate --metadata metadata.json --policy fuzz-policy.toml --fuzz reach-below-floor.json
+? 1
+## Fuzz reach per crate
+
+| Crate | Lines reached | Reach | Floor | Previous | Result |
+|-------|--------------:|------:|------:|---------:|--------|
+| `core` | 39 / 100 | 39.00% | 40% |  | **fail** |
+| `schema` | 25 / 50 | 50.00% | 20% |  | pass |
+
+No previous reach.json: the ratchet was not checked.
+
+error: `core` reaches 39.00% of its lines, below its floor of 40%
+
+$ xtask coverage gate --metadata metadata.json --policy policy.toml --fuzz reach-before.json
+? 2
+xtask coverage: policy.toml has no [fuzz] table to gate reach with
+
+$ xtask coverage gate --metadata metadata.json --policy fuzz-policy.toml --fuzz reach-before.json --report passing.json
+? 2
+error: the argument '--fuzz <FILE>' cannot be used with '--report <FILE>'
+
+Usage: cargo xtask coverage gate --metadata <FILE> --policy <FILE> --fuzz <FILE>
 
 For more information, try '--help'.
 
