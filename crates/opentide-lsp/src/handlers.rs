@@ -2989,44 +2989,63 @@ fn handle_inlay(
     )
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
 fn handle_selection_range(
     session: &mut Session,
     params: lsp::SelectionRangeParams,
 ) -> Option<Vec<lsp::SelectionRange>> {
     let doc = session.docs.get(params.text_document.uri.as_str())?;
-    let lines: Vec<&str> = doc.text.lines().collect();
+    Some(
+        params
+            .positions
+            .iter()
+            .map(|p| selection_range_at(&doc.text, *p))
+            .collect(),
+    )
+}
+
+/// The selection chain at `position`: the line, then the indented block that
+/// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
+/// at every position: the text is split on `\n` as LSP counts lines, so a
+/// text that ends in a line break has a last, empty line, and a caret there
+/// is answered by that empty range alone (nothing on earlier lines contains
+/// it). A position past the end of its line, or of the text, is clamped to
+/// it. A parent equal to its child is left out.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
+)]
+fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRange {
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
     let width = |line: usize| {
         lines
             .get(line)
             .map_or(0, |l| l.encode_utf16().count() as u32)
     };
-    Some(
-        params
-            .positions
-            .iter()
-            .map(|p| {
-                let line = p.line as usize;
-                let (parent_start, parent_end) = enclosing_block(&lines, line);
-                lsp::SelectionRange {
-                    range: lsp::Range::new(
-                        lsp::Position::new(p.line, 0),
-                        lsp::Position::new(p.line, width(line)),
-                    ),
-                    parent: Some(Box::new(lsp::SelectionRange {
-                        range: lsp::Range::new(
-                            lsp::Position::new(parent_start, 0),
-                            lsp::Position::new(parent_end, width(parent_end as usize)),
-                        ),
-                        parent: None,
-                    })),
-                }
+    let line = (position.line as usize).min(lines.len() - 1);
+    let range = lsp::Range::new(
+        lsp::Position::new(line as u32, 0),
+        lsp::Position::new(line as u32, width(line)),
+    );
+    let (block_start, block_end) = enclosing_block(&lines, line);
+    // `enclosing_block` ends at its last non-blank line, which can precede a
+    // blank `line`: the parent still has to reach it.
+    let block_end = block_end.max(line as u32);
+    let block = lsp::Range::new(
+        lsp::Position::new(block_start, 0),
+        lsp::Position::new(block_end, width(block_end as usize)),
+    );
+    lsp::SelectionRange {
+        range,
+        parent: (block != range).then(|| {
+            Box::new(lsp::SelectionRange {
+                range: block,
+                parent: None,
             })
-            .collect(),
-    )
+        }),
+    }
 }
 
 #[expect(
@@ -3244,6 +3263,69 @@ mod tests {
     /// A pull the server cannot answer is `ServerCancelled` (-32802) with
     /// `data.retriggerRequest`: a client that reads either asks again, and
     /// keeps nothing.
+    fn contains(outer: lsp::Range, inner: lsp::Range) -> bool {
+        outer.start <= inner.start && inner.end <= outer.end
+    }
+
+    /// Every parent contains its child, and the innermost range holds the
+    /// position when the position lies within the text.
+    fn assert_nested(text: &str, p: lsp::Position) {
+        let chain = selection_range_at(text, p);
+        let mut child = chain.range;
+        let mut parent = chain.parent.as_deref();
+        while let Some(up) = parent {
+            assert!(
+                contains(up.range, child),
+                "{text:?} at {p:?}: {:?} does not contain {child:?}",
+                up.range
+            );
+            child = up.range;
+            parent = up.parent.as_deref();
+        }
+    }
+
+    #[test]
+    fn selection_range_at_the_end_of_a_text_ending_in_a_line_break() {
+        let end = selection_range_at("\n", lsp::Position::new(1, 0));
+        assert_eq!(
+            end.range,
+            lsp::Range::new(lsp::Position::new(1, 0), lsp::Position::new(1, 0))
+        );
+        assert!(end.parent.is_none(), "nothing before it contains it");
+        let rule = "rule a { condition: true }\n";
+        let end = selection_range_at(rule, lsp::Position::new(1, 0));
+        assert_eq!(end.range.start, lsp::Position::new(1, 0));
+        assert!(end.parent.is_none());
+        // The line before still answers its own line and block.
+        let line = selection_range_at(rule, lsp::Position::new(0, 3));
+        assert_eq!(line.range.end, lsp::Position::new(0, 26));
+    }
+
+    #[test]
+    fn selection_ranges_nest_at_every_position() {
+        let texts = [
+            "",
+            "\n",
+            "\n\n",
+            "T\n",
+            "T",
+            "a\r\nb\r\n",
+            "a\r\n",
+            "\r\n",
+            "name: \u{1F600}x\n  child: \u{1F600}\n\n  other\nlast\n",
+            "metadata:\n  uuid: a\n\n  schema: b\nname: x",
+            "rule a { condition: true }\n",
+        ];
+        for text in texts {
+            let lines = text.split('\n').count() as u32;
+            for line in 0..lines + 2 {
+                for character in 0..40 {
+                    assert_nested(text, lsp::Position::new(line, character));
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_cancelled_pull_names_the_code_and_asks_to_be_retriggered() {
         let response = server_cancelled(lsp_server::RequestId::from(7), "not yet".to_string());
