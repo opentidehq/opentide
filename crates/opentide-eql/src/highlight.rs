@@ -802,6 +802,44 @@ mod tests {
         out
     }
 
+    /// What the pre-scan makes of each kind of token: `(`, `)`, `not`, `-` and `+` count outside a
+    /// leaf node, and a token inside one (a tree the parser does not build, but the guard is for)
+    /// is only another token; a comment moves nothing.
+    #[test]
+    fn a_depth_token_is_read_by_its_kind_outside_a_leaf() {
+        let kinds = [K::L_PAREN, K::R_PAREN, K::NOT_KW, K::MINUS, K::PLUS];
+        let mut builder = rowan::GreenNodeBuilder::new();
+        builder.start_node(K::EVENT_QUERY.raw());
+        for kind in kinds {
+            builder.token(kind.raw(), "x");
+        }
+        builder.token(K::LINE_COMMENT.raw(), "// c");
+        builder.token(K::BLOCK_COMMENT.raw(), "/* c */");
+        builder.token(K::WORD.raw(), "w");
+        builder.start_node(K::IDENTIFIER.raw());
+        for kind in kinds {
+            builder.token(kind.raw(), "x");
+        }
+        builder.finish_node();
+        builder.finish_node();
+        let root = SyntaxNode::new_root(builder.finish());
+        let classes: Vec<DepthToken> = visible_tokens(&root)
+            .map(|token| depth_class(&token))
+            .collect();
+        assert_eq!(classes.len(), 13);
+        assert!(matches!(classes[0], DepthToken::Open));
+        assert!(matches!(classes[1], DepthToken::Close));
+        for class in &classes[2..5] {
+            assert!(matches!(class, DepthToken::Prefix));
+        }
+        assert!(matches!(classes[5], DepthToken::Comment));
+        assert!(matches!(classes[6], DepthToken::Comment));
+        assert!(matches!(classes[7], DepthToken::Other));
+        for class in &classes[8..] {
+            assert!(matches!(class, DepthToken::Other));
+        }
+    }
+
     /// The tree's tokens pass the scan's checks, so it reads them all; and a source with no
     /// more `(`, `n`, `-` and `+` bytes than the limit has no token past it (the bound
     /// `finish` proves, held here to the scan).

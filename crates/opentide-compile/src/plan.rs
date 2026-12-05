@@ -2985,6 +2985,111 @@ mod tests {
         );
     }
 
+    /// The folder walk keeps `.yaml` and `.yml` files and nothing else: not
+    /// another extension, not a name without one.
+    #[test]
+    fn the_walk_lists_yaml_and_yml_files_only() {
+        let fs = opentide_workspace::MemoryFs::new();
+        for name in ["a.yaml", "b.yml", "c.txt", "d", "e.yaml.bak"] {
+            fs.write(format!("/ws/rules/{name}"), "name: x\n");
+        }
+        let rules = Path::new("/ws/rules");
+        let scope = local_scope(&fs, rules, "objects/rules");
+        assert_eq!(scope.files, [rules.join("a.yaml"), rules.join("b.yml")]);
+        assert!(scope.nested.is_empty());
+    }
+
+    fn statuses() -> Statuses {
+        Statuses(
+            vec![
+                ("STAGING".to_owned(), Preview),
+                ("RETIRED".to_owned(), Deletion),
+            ],
+            None,
+        )
+    }
+
+    /// `known` (the state's id) is read only for a change that creates or
+    /// updates on a tenant of a platform whose ids the state keeps; a change
+    /// that retires a rule, or one on a platform without ids or a tenant,
+    /// never reads it.
+    #[test]
+    fn the_state_is_asked_only_for_a_create_or_update_on_a_tenant() {
+        use std::cell::Cell;
+        let asked = Cell::new(0);
+        let known = || {
+            asked.set(asked.get() + 1);
+            Some("42".to_owned())
+        };
+        let statuses = statuses();
+        // Ids are kept (SentinelOne), a tenant, a live status: the id is read.
+        assert_eq!(
+            action(&statuses, "sentinel_one", true, "STAGING", &known),
+            "update"
+        );
+        assert_eq!(asked.replace(0), 1);
+        // No tenant: nothing to look up, so a create.
+        assert_eq!(
+            action(&statuses, "sentinel_one", false, "STAGING", &known),
+            "create"
+        );
+        assert_eq!(asked.replace(0), 0);
+        // Sentinel keeps no ids: an upsert, whatever the state holds.
+        assert_eq!(
+            action(&statuses, "sentinel", true, "STAGING", &known),
+            "upsert"
+        );
+        assert_eq!(asked.replace(0), 0);
+        assert_eq!(
+            action(&statuses, "sentinel", false, "STAGING", &known),
+            "upsert"
+        );
+        assert_eq!(asked.replace(0), 0);
+        // A retiring status deletes without reading the state.
+        assert_eq!(
+            action(&statuses, "sentinel_one", true, "RETIRED", &known),
+            "delete"
+        );
+        assert_eq!(asked.replace(0), 0);
+        assert_eq!(
+            action(&statuses, "sentinel", true, "RETIRED", &known),
+            "delete"
+        );
+        assert_eq!(asked.replace(0), 0);
+    }
+
+    /// The words of a plan's "not sent" line, one per reason (#1653).
+    #[test]
+    fn an_unrouted_rule_says_why_no_tenant_takes_it() {
+        let tenant =
+            |yaml: &str| Tenant::from_config(&ConfigTenant::from_json(&json(yaml)).unwrap());
+        let preview = tenant("{name: p, strategies: [preview]}");
+        let manual = tenant("{name: m, manual: true}");
+        let plain = json("{status: X}");
+        let listed = json("{status: X, tenants: [other]}");
+        let reason = |tenants: &[Tenant], block: &Json| {
+            unrouted_reason("splunk", tenants, block, "X", Release, &[Release], false)
+        };
+        assert_eq!(
+            reason(std::slice::from_ref(&preview), &plain),
+            "not sent: no splunk tenant takes its status X (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(&[], &listed),
+            "not sent: no splunk tenant takes its status X (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(std::slice::from_ref(&manual), &listed),
+            "not sent: its tenants list names no splunk tenant that takes its status X \
+             (RELEASE strategy)"
+        );
+        assert_eq!(
+            reason(std::slice::from_ref(&manual), &plain),
+            "not sent: the splunk tenants that take its status X (RELEASE strategy) are \
+             manual, and its tenants list does not name them"
+        );
+    }
+
     #[test]
     fn plan_messages_count_each_action() {
         let change = |action: &'static str, fails: bool| Change {

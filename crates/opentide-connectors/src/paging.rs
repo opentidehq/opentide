@@ -659,6 +659,28 @@ impl NextLinks {
 mod tests {
     use super::*;
 
+    /// `Debug` shows each pager's counters, not an empty string.
+    #[test]
+    fn the_pagers_print_their_counters() {
+        assert_eq!(
+            format!("{:?}", Followed::new(FIRST.to_owned(), 3)),
+            "Followed { pages: 1, limit: 3, .. }"
+        );
+        assert_eq!(
+            format!("{:?}", Pages::new(4)),
+            "Pages { taken: 0, limit: 4 }"
+        );
+        assert_eq!(
+            format!("{:?}", Rows::new(7)),
+            "Rows { wanted: 7, held: 0, .. }"
+        );
+        assert_eq!(format!("{:?}", Seen::new()), "Seen { .. }");
+        assert_eq!(
+            format!("{:?}", Unique::<u8>::new()),
+            "Unique { items: [], .. }"
+        );
+    }
+
     const FIRST: &str = "https://management.azure.com/rules?api-version=1";
 
     #[test]

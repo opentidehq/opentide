@@ -724,6 +724,15 @@ impl Pacer {
 mod tests {
     use super::*;
 
+    /// `Debug` names the limit and the window of a pacer, and the count of a
+    /// key's calls: what a log line or an assertion shows.
+    #[test]
+    fn a_pacer_and_its_counts_print_their_limits() {
+        let pacer = Pacer::with_clock(5, at(60), Arc::new(Manual::default()));
+        assert_eq!(format!("{pacer:?}"), "Pacer { limit: 5, window: 60s, .. }");
+        assert_eq!(format!("{:?}", Calls::new()), "Calls { counted: 0, .. }");
+    }
+
     fn at(seconds: u64) -> Duration {
         Duration::from_secs(seconds)
     }

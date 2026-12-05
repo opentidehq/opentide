@@ -781,6 +781,39 @@ mod tests {
         scalar_at(source, key.scalar?, key.column)
     }
 
+    /// A plain scalar whose last byte is source byte 0 ends after it, at 1: the end is the last
+    /// mapped byte plus one, which a `-` would underflow.
+    #[test]
+    fn a_plain_scalar_at_the_start_of_the_source_ends_after_its_last_byte() {
+        let scalar = plain_scalar("x\n", 0, 0).unwrap();
+        assert_eq!(scalar.text(), "x");
+        assert_eq!(scalar.end(), 1);
+        let later = plain_scalar("ab\n", 0, 0).unwrap();
+        assert_eq!((later.text(), later.end()), ("ab", 2));
+    }
+
+    /// A quoted scalar keeps the source text of each escape it decodes, in order: what tells
+    /// where an escape stops, since the decoded character maps onto its first bytes.
+    #[test]
+    fn a_double_quoted_scalar_keeps_the_span_of_each_escape() {
+        let source = "q: \"a\\tb\\x41c\"\n";
+        let scalar = value_at(source, "q").unwrap();
+        assert_eq!(scalar.text(), "a\tbAc");
+        let tab = source.find("\\t").unwrap();
+        let hex = source.find("\\x").unwrap();
+        assert_eq!(
+            scalar.escapes(),
+            [ByteSpan::new(tab, tab + 2), ByteSpan::new(hex, hex + 4)]
+        );
+        // Text bytes read back to the end of the escape that made them.
+        assert_eq!(scalar.host_end(1), Some(tab + 2));
+        assert_eq!(scalar.host_end(3), Some(hex + 4));
+        assert_eq!(scalar.host_end(4), Some(hex + 5));
+        // No escape, none kept.
+        assert!(value_at("q: \"abc\"\n", "q").unwrap().escapes().is_empty());
+        assert!(value_at("q: abc\n", "q").unwrap().escapes().is_empty());
+    }
+
     #[test]
     fn scalars_decode_as_yaml_loads_them() {
         for (source, path, expected) in CASES {

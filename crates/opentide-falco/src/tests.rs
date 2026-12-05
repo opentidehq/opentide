@@ -953,3 +953,71 @@ fn list_expansion_is_cores_resolve_list() {
         }
     }
 }
+
+/// `evt.num` starts at 1: `evt_num_invariant` decides each comparison it can
+/// (tautology `Some(true)`, unsatisfiable `Some(false)`) and says nothing
+/// (`None`) otherwise, for every operator and for `in`.
+#[test]
+fn evt_num_invariant_decides_each_operator() {
+    let invariant = |text: &str| match crate::lower::parse_plain(text).unwrap() {
+        expr::Expr::Binary {
+            left, op, right, ..
+        } => evt_num_invariant(&left, &op, &right),
+        other => panic!("{text}: not a comparison: {other:?}"),
+    };
+    for (text, want) in [
+        ("evt.num = 0", Some(false)),
+        ("evt.num == 0", Some(false)),
+        ("evt.num = 1", None),
+        ("evt.num != 0", Some(true)),
+        ("evt.num != 1", None),
+        ("evt.num < 1", Some(false)),
+        ("evt.num < 2", None),
+        ("evt.num <= 0", Some(false)),
+        ("evt.num <= 1", None),
+        ("evt.num > 0", Some(true)),
+        ("evt.num > 1", None),
+        ("evt.num >= 1", Some(true)),
+        ("evt.num >= 2", None),
+        // `in` is false for every event when each listed value's `=` is.
+        ("evt.num in (0)", Some(false)),
+        ("evt.num in (0, 0)", Some(false)),
+        ("evt.num in (0, 1)", None),
+        ("evt.num in (x)", None),
+        // Not a number, another operator, another field.
+        ("evt.num = x", None),
+        ("evt.num contains 0", None),
+        ("evt.type = 0", None),
+        ("evt.type in (0)", None),
+    ] {
+        assert_eq!(invariant(text), want, "{text}");
+    }
+}
+
+/// `check_position_names`: the macros a condition uses in check position, in
+/// order, after the context's lists are expanded; `None` for text that does
+/// not parse.
+#[test]
+fn check_position_names_are_the_macros_in_order() {
+    let mut ctx = Context::default();
+    ctx.lists.insert(
+        "shells".to_owned(),
+        vec!["sh".to_owned(), "bash".to_owned()],
+    );
+    assert_eq!(
+        check_position_names(
+            "spawned_process and not proc.name in (shells) and m2 or (m3)",
+            &ctx
+        ),
+        Some(vec![
+            "spawned_process".to_owned(),
+            "m2".to_owned(),
+            "m3".to_owned()
+        ])
+    );
+    assert_eq!(
+        check_position_names("proc.name = x", &ctx),
+        Some(Vec::new())
+    );
+    assert_eq!(check_position_names("m2 and (", &ctx), None);
+}

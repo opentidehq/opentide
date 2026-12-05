@@ -911,6 +911,34 @@ mod tests {
         index_of(&borrowed)
     }
 
+    /// A signal is found after every object of every family: with two
+    /// signals, the second resolves through its own owner, not the first's or
+    /// an object's.
+    #[test]
+    fn a_signal_resolves_through_its_own_owner() {
+        let mut index = index_from(&[
+            objective("o1", "t1"),
+            objective("o2", "t2"),
+            threat("t1", "T1059"),
+            threat("t2", "T1003"),
+        ]);
+        for (uuid, owner) in [("s0", "o2"), ("s1", "o1")] {
+            index.signals.insert(
+                uuid.to_owned(),
+                opentide_workspace::index::Signal {
+                    uuid: uuid.to_owned(),
+                    owner: owner.to_owned(),
+                    node: opentide_schema::node::load("{}\n")
+                        .unwrap()
+                        .root_ref()
+                        .unwrap(),
+                },
+            );
+        }
+        assert_eq!(techniques(&index, "s0").unwrap(), ["T1003"]);
+        assert_eq!(techniques(&index, "s1").unwrap(), ["T1059"]);
+    }
+
     /// #2593: an objective whose `threats` lists itself twice is entered
     /// once, not 2^65 times. The walk runs on its own thread, so the old
     /// one fails here after ten seconds instead of running for ever.

@@ -418,6 +418,16 @@ pub(crate) fn claim(stem: &str, id: &str, written: &mut Names) -> Option<String>
 mod tests {
     use super::*;
 
+    /// `Debug` lists the names a run holds, in the order they were claimed.
+    #[test]
+    fn the_names_a_run_holds_print_as_a_list() {
+        assert_eq!(format!("{:?}", Names::new()), "[]");
+        assert_eq!(
+            format!("{:?}", taken(&["beta", "alpha"])),
+            r#"["beta", "alpha"]"#
+        );
+    }
+
     /// A run that holds the lowercase `names`.
     fn taken(names: &[&str]) -> Names {
         let mut taken = Names::new();
