@@ -35,7 +35,10 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
-| `connectors`, `core` | none yet | |
+| `connectors` | `extract` | An op byte, then a generated listing (Sentinel, Defender, Elastic: keys and strings from the platforms' own) through the import plans, the renderers, `sanitize_filename` and `rule_yaml`: every file stem is one safe path component, no two files of a run share a name, every file's YAML reads back, and a document written as YAML reads back as itself |
+| `connectors` | `share` | MISP's `decode`, the sharing ledger (any bytes load, save and load as the same ledger; put records come back), `share/document::load` (a body written as YAML loads as itself) and the vulnerability service's `parse_payload` and `parse_epss`; no failure repeats the body or the key |
+| `connectors` | `credentials` | `credentials::resolve`, `Tenant::from_setup` and `entra::source`, Google SecOps credentials (a key as JSON or a path, ADC), `tls::read_bundle`, `proxy::parse`, and `opentide_compile::git` on a repository of two commits with the CI platforms' variables, a GitHub event file and any rev spec: errors are typed and no planted secret is in a message |
+| `core` | none yet | |
 
 ## Oracles
 
