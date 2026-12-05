@@ -248,6 +248,10 @@ impl Known {
 struct KnownFile {
     #[serde(default)]
     known: Vec<Known>,
+    /// The `[[class]]` rows: `known::parse_classes` reads them.
+    #[serde(default)]
+    #[expect(dead_code, reason = "read by known::parse_classes")]
+    class: Vec<toml::Value>,
 }
 
 /// Reads the rows of a `known.toml`.
