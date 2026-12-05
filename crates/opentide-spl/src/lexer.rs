@@ -2787,22 +2787,74 @@ proof fn lemma_no_tick_in_run(b: Seq<u8>, i: int)
     }
 }
 
+/// Where a quoted part of the raw text is known to fail: `lo..hi`, every `"` in it that
+/// opens a part has none that closes (`lo > hi`: nothing known, `hi` is then `0`).
+#[derive(Clone, Copy)]
+struct PartMemo {
+    lo: usize,
+    hi: usize,
+}
+
+impl PartMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.lo > r.hi,
+            r.hi == 0,
+    {
+        PartMemo { lo: 1, hi: 0 }
+    }
+}
+
+/// What the part memo says of the source is true: from each `"` in `lo..hi` the part does
+/// not close (`part_close`).
+spec fn part_memo_ok(b: Seq<u8>, m: PartMemo) -> bool {
+    &&& m.lo > m.hi ==> m.hi == 0
+    &&& m.lo <= m.hi ==> {
+        &&& m.hi <= b.len()
+        &&& forall|k: int|
+            m.lo <= k < m.hi && #[trigger] b[k] == 0x22u8 ==> part_close(b, k + 1) is None
+    }
+}
+
 /// Where the raw text of a directive from `pos` ends (`term_text_len_up_to`):
 /// characters that are not white space up to `)`, with quoted parts allowed to
 /// hold anything and an unquoted `|` ending it; it stops once the length is
-/// more than `cap`.
+/// more than `cap` (`usize::MAX` for every caller but the test of the reference
+/// scan). A quoted part that does not close ends the text before its `"`.
+///
+/// The bytes it reads are counted in `reads`: four for a character (its byte and
+/// the two after it, for white space), the quoted parts it takes whole, and a part
+/// that does not close, from its `"` to where the scan stopped: five bytes to a byte
+/// of the text, four more (the read at the character it stops at), and the growth
+/// of the part memo's end. The memo makes the failure known to every start in it: a
+/// part that fails at `f` fails from each `"` it stepped over as an escaped byte
+/// (`\"`), which a later directive's text (`TERM(\"a ` repeated) reaches, so that
+/// the part is read to its end once. A start is at or past the memo's
+/// (`old(part).lo <= pos`).
 #[expect(
     clippy::many_single_char_names,
     reason = "byte-scan names, as the reference scans it is held to"
 )]
-fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (end: usize)
+fn term_text_end(
+    s: &str,
+    pos: usize,
+    cap: usize,
+    part: &mut PartMemo,
+    reads: &mut Ghost<int>,
+) -> (end: usize)
     requires
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
+        part_memo_ok(s.spec_bytes(), *old(part)),
+        old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
-        final(reads)@ <= old(reads)@ + 5 * (end - pos) + 4,
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        old(part).hi <= final(part).hi <= s.spec_bytes().len(),
+        final(part).lo <= final(part).hi ==> final(part).lo <= end,
+        final(reads)@ <= old(reads)@ + 5 * (end - pos) + 4 + (final(part).hi - old(part).hi),
 {
     let b = s.as_bytes();
     let n = b.len();
@@ -2815,9 +2867,13 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
             b@ == s.spec_bytes(),
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
+            *part == *old(part),
+            part_memo_ok(s.spec_bytes(), *old(part)),
+            old(part).lo <= old(part).hi ==> old(part).lo <= pos,
         ensures
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
+            *part == *old(part),
             reads@ <= old(reads)@ + 5 * (i - pos) + 4,
         decreases n - i,
     {
@@ -2828,14 +2884,34 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
             break;
         }
         if c == b'"' {
+            if part.lo <= i && i < part.hi {
+                // The part does not close, as an earlier scan found.
+                proof {
+                    assert(b@[i as int] == 0x22u8);
+                }
+                return i;
+            }
+            proof {
+                // The part memo's end is at or before this start.
+                assert(old(part).hi <= i);
+            }
             let mut j = i + 1;
             loop
                 invariant
+                    reads@ <= old(reads)@ + 5 * (i - pos) + 4,
                     n == s.spec_bytes().len(),
                     b@ == s.spec_bytes(),
                     pos <= i < j <= n,
+                    b@[i as int] == 0x22u8,
                     is_char_boundary(s.spec_bytes(), i as int),
-                    reads@ <= old(reads)@ + 5 * (i - pos) + 4,
+                    part_close(b@, j as int) == part_close(b@, i as int + 1),
+                    forall|k: int|
+                        i < k < j && b@[k] == 0x22u8 ==> #[trigger] part_close(b@, k + 1)
+                            == part_close(b@, i as int + 1),
+                    *part == *old(part),
+                    part_memo_ok(s.spec_bytes(), *old(part)),
+                    old(part).lo <= old(part).hi ==> old(part).lo <= pos,
+                    old(part).hi <= i,
                 ensures
                     j < n,
                     b@[j as int] == 0x22u8,
@@ -2843,7 +2919,9 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
                 decreases n - j,
             {
                 if j >= n {
-                    count_term_tail_reads(n - i);
+                    count_term_tail_reads(j - i);
+                    record_part_failure(s, i, j, part);
+                    *reads = Ghost(reads@ + (j - i - 1));
                     return i;
                 }
                 if b[j] == b'"' {
@@ -2854,6 +2932,8 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
                         j += 2;
                     } else {
                         count_term_tail_reads(j + 1 - i);
+                        record_part_failure(s, i, j, part);
+                        *reads = Ghost(reads@ + (j - i - 1));
                         return i;
                     }
                 } else {
@@ -2863,11 +2943,7 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
             proof {
                 lemma_after_ascii(s, j as int);
             }
-            // The quoted part, read to its closing quote, is taken whole. A part
-            // that does not close is read to the end of the text or to the line
-            // break after a backslash and not counted (`return i` above: its
-            // reads are bounded only by the token structure, which the proof
-            // does not have: #2737).
+            // The quoted part, read to its closing quote, is taken whole.
             *reads = Ghost(reads@ + (j + 1 - i));
             i = j + 1;
         } else {
@@ -2881,6 +2957,40 @@ fn term_text_end(s: &str, pos: usize, cap: usize, reads: &mut Ghost<int>) -> (en
         }
     }
     i
+}
+
+/// The part at the `"` at `i` of `s` does not close, and the scan stopped at `f`: it fails from
+/// every `"` in `i..f`, each of which it took as an escaped byte or opened itself.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the source")
+)]
+fn record_part_failure(s: &str, i: usize, f: usize, part: &mut PartMemo)
+    requires
+        i < f <= s.spec_bytes().len(),
+        s.spec_bytes()[i as int] == 0x22u8,
+        part_close(s.spec_bytes(), i as int + 1) is None,
+        forall|k: int|
+            i < k < f && s.spec_bytes()[k] == 0x22u8 ==> #[trigger] part_close(s.spec_bytes(), k + 1)
+                is None,
+        old(part).hi <= i,
+    ensures
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        final(part).lo == i,
+        final(part).hi == f,
+{
+    part.lo = i;
+    part.hi = f;
+    proof {
+        assert forall|k: int|
+            i <= k < f && #[trigger] s.spec_bytes()[k] == 0x22u8 implies part_close(
+            s.spec_bytes(),
+            k + 1,
+        ) is None by {
+            if k == i {
+            }
+        }
+    };
 }
 
 /// The end of the call word at `pos` (`callword_len`): letters and `_`, then
@@ -3624,6 +3734,7 @@ fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
     clippy::too_many_lines,
     reason = "one scan of a word, with the proof of its memo's reads"
 )]
+#[verifier::rlimit(100)]
 fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost<int>) -> (r: (
     K,
     usize,
@@ -3816,6 +3927,7 @@ struct Scans {
     wdone: Ghost<int>,
     raw: Ghost<int>,
     logos: Ghost<int>,
+    part: PartMemo,
 }
 
 /// The run scans' memos are true of the source, and each start the scans make
@@ -3871,6 +3983,8 @@ spec fn ticks_same(a: Scans, b: Scans) -> bool {
     &&& a.tick.gap_hi == b.tick.gap_hi
     &&& a.ticks@ == b.ticks@
     &&& a.raw@ == b.raw@
+    &&& a.part.lo == b.part.lo
+    &&& a.part.hi == b.part.hi
 }
 
 /// What the tick scans may still read beyond the bytes lexed: the text, once,
@@ -3894,6 +4008,14 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& run_ok(m.words, b)
     &&& runs_ok(m, b, pos)
     &&& words_ok(m, pos)
+    &&& part_memo_ok(b, m.part)
+}
+
+/// The part memo starts at or before the token at `pos`, where the raw text's scan of a quoted part
+/// starts at or after (the one thing `scans_ok` does not hold of it: the scans of a token that is
+/// not raw text do not touch it, and the raw-text branch moves it as far as the text it scans).
+spec fn part_floor(m: Scans, pos: int) -> bool {
+    m.part.lo <= m.part.hi ==> m.part.lo <= pos
 }
 
 /// The word run's cursors and start are at or before the token at `pos`, and the
@@ -3918,6 +4040,8 @@ impl Scans {
             run_reads(r.words) == 0,
             r.raw@ == 0,
             r.logos@ == 0,
+            r.part.hi == 0,
+            forall|pos: int| #[trigger] part_floor(r, pos),
     {
         let r = Scans {
             quote_miss: QuoteMemo::new(),
@@ -3933,6 +4057,7 @@ impl Scans {
             wdone: Ghost(0),
             raw: Ghost(0),
             logos: Ghost(0),
+            part: PartMemo::new(),
         };
         proof {
             assert forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0) by {
@@ -4130,12 +4255,17 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
 /// text is no longer due once the branch decides (`clear_raw`), unless a macro
 /// wins. The bytes the text takes are counted in `raw`: at most five to a byte
 /// of it and four more, none for a quoted part that does not close.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scans' memos and counts it moves, borrowed one by one so that the others stay known"
+)]
 fn raw_branch(
     s: &str,
     pos: usize,
     macro_len: usize,
     modes: &mut Modes<'_>,
     call: &mut RunMemo,
+    part: &mut PartMemo,
     runs: &mut Ghost<int>,
     raw: &mut Ghost<int>,
 ) -> (r: Option<usize>)
@@ -4144,8 +4274,20 @@ fn raw_branch(
         is_char_boundary(s.spec_bytes(), pos as int),
         run_memo_ok(s.spec_bytes(), 5, *old(call)),
         old(call).lo <= old(call).hi ==> old(call).lo <= pos,
+        part_memo_ok(s.spec_bytes(), *old(part)),
+        old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
         run_memo_ok(s.spec_bytes(), 5, *final(call)),
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        old(part).hi <= final(part).hi <= s.spec_bytes().len(),
+        final(part).lo <= final(part).hi ==> final(part).lo <= pos + (match r {
+            Some(len) => len as int,
+            None => if macro_len > 1 {
+                macro_len as int
+            } else {
+                1int
+            },
+        }),
         r matches Some(len) ==> 0 < len <= s.spec_bytes().len() - pos && is_char_boundary(
             s.spec_bytes(),
             (pos + len) as int,
@@ -4158,7 +4300,7 @@ fn raw_branch(
         final(raw)@ <= old(raw)@ + (match r {
             Some(len) => 5 * len + 4,
             None => 5 * macro_len + 9,
-        }),
+        }) + (final(part).hi - old(part).hi),
 {
     let b = s.as_bytes();
     let call_len = match callword_end(s, pos, call, runs) {
@@ -4169,7 +4311,7 @@ fn raw_branch(
         clear_raw(modes);
         return None;
     }
-    let len = term_text_end(s, pos, usize::MAX, raw) - pos;
+    let len = term_text_end(s, pos, usize::MAX, part, raw) - pos;
     if macro_len > 0 && macro_len >= len {
         return None;
     }
@@ -4192,17 +4334,20 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        part_floor(*old(scans), pos as int),
     ensures
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        part_floor(*final(scans), (pos + r.1) as int),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + r.1
             + 3,
         final(scans).ticks@ <= old(scans).ticks@ + 11 + 3 * r.1 + (tick_slack(
             *final(scans),
             s.spec_bytes().len() as int,
         ) - tick_slack(*old(scans), s.spec_bytes().len() as int)),
-        final(scans).raw@ <= old(scans).raw@ + 5 * r.1 + 9,
+        final(scans).raw@ <= old(scans).raw@ + 5 * r.1 + 9 + (final(scans).part.hi
+            - old(scans).part.hi),
         final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 {
     let b = s.as_bytes();
@@ -4228,6 +4373,7 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
                 macro_len,
                 modes,
                 &mut scans.call,
+                &mut scans.part,
                 &mut scans.runs,
                 &mut scans.raw,
             ) {
@@ -4243,6 +4389,7 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
             0,
             modes,
             &mut scans.call,
+            &mut scans.part,
             &mut scans.runs,
             &mut scans.raw,
         ) {
@@ -4279,21 +4426,21 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
         m.ticks@ <= 14 * n + tick_slack(m, n),
         run_ok(m.words, b),
         m.wdone@ <= 14 * m.words.lo,
-        m.raw@ <= 14 * n,
+        m.raw@ <= 14 * n + m.part.hi,
+        m.part.hi <= n,
         m.logos@ <= 5 * n,
     ensures
-        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ <= 63 * n,
+        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ <= 64 * n,
 {
     lemma_run_reads(m.words, b);
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most sixty-three for each byte of the
+/// scans read are counted in `reads`, at most sixty-four for each byte of the
 /// source (`lemma_reads_total`), every scan family but two excepted: the compound scan
 /// (`compound_scan`, whose starts strictly inside an earlier scan's quoted unit are prevented only
 /// by the token structure) and the name runs that logos's `Dynamic` and `TokenName` read before
-/// they fail (`expr_at`), and a quoted part of the raw text that does not close
-/// (`term_text_end`), whose reads are held by tests only (docs/internal/proofs.md).
+/// they fail (`expr_at`), whose reads are held by tests only (docs/internal/proofs.md).
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(unused_variables, reason = "ghost: only the proof reads the count")
@@ -4301,7 +4448,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 63 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 64 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -4321,8 +4468,9 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             scans_ok(scans, source.spec_bytes(), pos as int),
             scans.runs@ <= 8 * pos + hisum(scans),
             scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
-            scans.raw@ <= 14 * pos,
+            scans.raw@ <= 14 * pos + scans.part.hi,
             scans.logos@ <= 5 * pos,
+            part_floor(scans, pos as int),
             out@.len() == spans.len(),
             forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
             tiles(spans, source.spec_bytes(), pos as int),
@@ -4702,7 +4850,13 @@ mod tests {
                     );
                     for cap in [0, 1, 2, usize::MAX] {
                         assert_eq!(
-                            term_text_end(&source, at, cap, &mut Ghost::assume_new()) - at,
+                            term_text_end(
+                                &source,
+                                at,
+                                cap,
+                                &mut PartMemo::new(),
+                                &mut Ghost::assume_new()
+                            ) - at,
                             term_text_len_up_to(rest, cap),
                             "{source:?} at {at}, cap {cap}"
                         );
@@ -5138,17 +5292,25 @@ mod tests {
         assert_eq!(hash, EXPECTED, "{hash:#x}");
     }
 
-    /// A quoted part of a directive's raw text that does not close is read to where it stops,
-    /// and the proof does not count it (`term_text_end`: only the token structure keeps a later
-    /// directive from reading the same tail again). This holds the count at the shapes that
-    /// could: directives repeated whose quoted part is cut by a line break after a backslash,
-    /// runs to the end of the text, or is escaped.
+    /// A quoted part of a directive's raw text that does not close is read to where it stops, once:
+    /// outside a quote a backslash is an ordinary character, so in `TERM(\"a ` the text is `\`, the
+    /// `"` opens a part that no later quote closes (each is `\"`), and every later directive of the
+    /// same shape starts inside that tail (it was read again from each: quadratic, 1.8 billion reads
+    /// for 20 000 directives). The part memo makes the failure known to every `"` the scan stepped
+    /// over. The test-only `TERM_TAIL_READS` counts the bytes the scans read, and this holds it to
+    /// four to a byte of the source on directives repeated whose part is escaped to the end of the
+    /// text, cut by a line break after a backslash, or closes.
     #[test]
     fn an_unclosed_quoted_part_in_raw_text_is_read_once() {
         for (head, unit, tail) in [
             ("", "TERM(\"a\\\n", ""),
             ("", "TERM(\"\\\" ", ""),
             ("", "TERM(\\\"a ", "\"x"),
+            ("", "TERM(\\\"a ", ""),
+            ("", "CASE(x\\\"a ", ""),
+            ("| search ", "TERM(\\\"a ", ""),
+            ("| where a=", "TERM(\\\"a ", ""),
+            ("", "TERM(\\\"\\\"a\\\" ", ""),
             ("", "TERM(a\"", ""),
             ("", "TERM(\"b TERM(\\\"b ", ""),
             ("| search ", "CASE(\"x\\\n", ""),
