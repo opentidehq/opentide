@@ -213,7 +213,7 @@ pub fn fingerprint(bytes: &[u8]) -> u64 {
 /// Whether `key` is one of the inputs in [`SAMPLE`] that [`deterministic`] runs.
 #[must_use]
 pub fn sampled(key: &[u8]) -> bool {
-    fingerprint(key) % u64::from(SAMPLE) == 0
+    fingerprint(key).is_multiple_of(u64::from(SAMPLE))
 }
 
 /// The same input gives the same answer: `f` runs twice and the answers are
@@ -479,6 +479,14 @@ mod tests {
 
     use super::*;
 
+    /// An input that [`sampled`] picks (`true`) or leaves (`false`).
+    fn key_where(picked: bool) -> [u8; 4] {
+        (0u32..4096)
+            .map(u32::to_le_bytes)
+            .find(|key| sampled(key) == picked)
+            .unwrap_or_default()
+    }
+
     fn span(start: usize, end: usize) -> ByteSpan {
         ByteSpan { start, end }
     }
@@ -632,20 +640,14 @@ mod tests {
         // FNV's spread is even enough: 256 expected.
         assert!((128..=384).contains(&ran), "{ran} of 4096");
         // A function of the input: the same one every time.
-        let key = (0u32..)
-            .map(|n| n.to_le_bytes())
-            .find(|key| sampled(key))
-            .unwrap_or_default();
+        let key = key_where(true);
         assert!(deterministic(&key, || 1));
         assert!(deterministic(&key, || 1));
     }
 
     #[test]
     fn deterministic_does_not_call_f_on_the_other_inputs() {
-        let key = (0u32..)
-            .map(|n| n.to_le_bytes())
-            .find(|key| !sampled(key))
-            .unwrap_or_default();
+        let key = key_where(false);
         let mut calls = 0;
         assert!(!deterministic(&key, || {
             calls += 1;
@@ -657,10 +659,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "deterministic: the same input gave two answers")]
     fn deterministic_fires_on_a_function_with_a_memory() {
-        let key = (0u32..)
-            .map(|n| n.to_le_bytes())
-            .find(|key| sampled(key))
-            .unwrap_or_default();
+        let key = key_where(true);
         let mut calls = 0;
         deterministic(&key, || {
             calls += 1;
