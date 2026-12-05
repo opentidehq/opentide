@@ -3556,6 +3556,7 @@ dependencies = [
  "opentide-workspace",
  "opentide-yaral",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml",
