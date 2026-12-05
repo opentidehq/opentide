@@ -84,8 +84,10 @@ cargo mutants --in-place --cap-lints false -p opentide-workspace --in-diff /tmp/
   a mutant on a 4-core runner). Without both flags, cargo-mutants copies the tree and builds the
   workspace from nothing.
 - **Leave the checkout alone while it runs.** Each file is restored after its mutant. A run that is
-  interrupted (Ctrl-C, a killed container) can leave one mutated: check `git status` and
-  `git grep -n 'changed by cargo-mutants'` before you commit.
+  interrupted (Ctrl-C, a killed container, an outer `timeout`) can leave one mutated: check
+  `git status` and `git grep -n 'changed by cargo-mutants'` before you commit.
+- **A broad `-F` finds more than the issue lists.** Survivors outside your rows but in your files are
+  worth killing in the same PR (as "found while fixing, not filed"); otherwise the nightly files them.
 - `-F/--re` and `-E/--exclude-re` match the name `--list` prints (`file:line:col: replace X with
   Y in function`); `-f/--file` and `-e/--exclude` match file globs. `--shard k/n` splits a run.
 - `mutants.out/` (gitignored) holds `missed.txt`, `caught.txt`, `timeout.txt`, `unviable.txt`,
