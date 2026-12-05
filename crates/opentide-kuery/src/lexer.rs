@@ -1,6 +1,7 @@
 //! Kibana KQL's lexer: logos, with the words and quoted strings scanned by
 //! a loop.
 
+use crate::scan::{quote_end, word_end};
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
@@ -15,6 +16,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 /// The lexer: the grammar's `word` is a run of characters other than
 /// whitespace and `\():<>"{}`, or Kibana's escapes; whitespace includes NBSP.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
+#[logos(extras = Memo)]
 enum Token {
     #[regex(r"[ \t\r\n\u{00A0}]+")]
     Whitespace,
@@ -45,8 +47,22 @@ enum Token {
     RBrace,
 }
 
+/// What the quote scan remembers of the text it read (`scan::memo_ok`): as
+/// counts of bytes left to the end, where a failed scan started and where it
+/// stopped. A scan from a quote inside that range fails without reading, so an
+/// unclosed quote is read once, never from each later one (#2711).
+#[derive(Clone, Copy, Debug, Default)]
+struct Memo {
+    from: usize,
+    stop: usize,
+    /// The bytes the quote scans read, in all (the tests hold them to the proved bound).
+    reads: usize,
+}
+
 /// The length of the word unit at the start of `rest` (one character, or
-/// one of Kibana's escapes), or 0 when none starts there.
+/// one of Kibana's escapes), or 0 when none starts there. The characters'
+/// reading of what `scan::word_end` reads in bytes: the tests hold the two equal.
+#[cfg(test)]
 fn word_unit(rest: &str) -> usize {
     let mut chars = rest.chars();
     let Some(c) = chars.next() else { return 0 };
@@ -90,40 +106,33 @@ fn word_unit(rest: &str) -> usize {
 
 /// A word is a run of units. Scanned by a loop: a repeated regex group
 /// makes logos recurse once per unit and overflows the stack on a long run
-/// of escapes (`\:` x 3000).
+/// of escapes (`\:` x 3000). The scan is `scan::word_end`, proved to read at
+/// most two bytes for each one it takes, and six more where it stops.
 fn word(lex: &mut logos::Lexer<'_, Token>) {
     // The first unit is already matched; take the longest run after it.
-    let mut taken = 0;
-    loop {
-        // `taken` adds up whole units: characters, or escapes of them.
-        let n = word_unit(crate::cut(lex.remainder(), taken, lex.remainder().len()));
-        if n == 0 {
-            break;
-        }
-        taken += n;
-    }
-    lex.bump(taken);
+    let m = lex.span().end;
+    let (end, _) = word_end(lex.source(), m);
+    lex.bump(end - m);
 }
 
 /// The rest of a quoted string after its `"`: any character but `"` and
 /// `\\`, or `\\` and one character but a newline, then `"`. Unclosed, the
-/// `"` alone is an error. Scanned by a loop for the reason of [`word`].
+/// `"` alone is an error. Scanned by a loop for the reason of [`word`]: the
+/// proved `scan::quote_end`, which reads an unclosed string's body once.
 fn quoted(lex: &mut logos::Lexer<'_, Token>) -> bool {
-    let mut chars = lex.remainder().char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => {
-                lex.bump(i + 1);
-                return true;
-            }
-            '\\' => match chars.next() {
-                Some((_, '\n')) | None => return false,
-                Some(_) => {}
-            },
-            _ => {}
+    let m = lex.span().end;
+    let scanned = quote_end(lex.source(), m, lex.extras.from, lex.extras.stop);
+    debug_assert!(scanned.read <= lex.source().len());
+    lex.extras.reads += scanned.read;
+    lex.extras.from = scanned.from;
+    lex.extras.stop = scanned.stop;
+    match scanned.end {
+        Some(end) => {
+            lex.bump(end - m);
+            true
         }
+        None => false,
     }
-    false
 }
 
 verus! {
@@ -264,5 +273,113 @@ mod tests {
         assert_eq!(masked("f:a or", false), K::OrKw);
         assert_eq!(masked("f:a or)", true), K::Word);
         assert_eq!(masked("f:a or ", true), K::OrKw);
+    }
+
+    /// The end of the run of word units from `m`, by characters.
+    fn word_end_by_chars(text: &str, m: usize) -> usize {
+        let mut end = m;
+        loop {
+            let n = word_unit(text.get(end..).unwrap_or_default());
+            if n == 0 {
+                return end;
+            }
+            end += n;
+        }
+    }
+
+    /// Every string of up to five of these characters, with each of its char
+    /// boundaries as a start.
+    fn small_strings(alphabet: &[&str], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..max {
+            layer = layer
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |a| format!("{s}{a}")))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn the_byte_scan_of_a_word_takes_what_the_character_scan_took() {
+        let alphabet = [
+            "a", "\\", "u", "1", "n", "o", "t", "N", "d", ":", "é", "\u{a0}", " ", "\"", "*", "(",
+        ];
+        for text in small_strings(&alphabet, 5) {
+            for m in (0..=text.len()).filter(|m| text.is_char_boundary(*m)) {
+                let (end, _) = crate::scan::word_end(&text, m);
+                assert_eq!(end, word_end_by_chars(&text, m), "{text:?} from {m}");
+            }
+        }
+    }
+
+    /// The scan of a quoted string's body from `m` with no memo.
+    fn quote_end_plain(text: &str, m: usize) -> Option<usize> {
+        let mut chars = text.get(m..).unwrap_or_default().char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => return Some(m + i + 1),
+                '\\' => match chars.next() {
+                    Some((_, '\n')) | None => return None,
+                    Some(_) => {}
+                },
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_memo_answers_as_the_scan_without_it_does() {
+        let alphabet = ["\"", "\\", "\n", "a", "é"];
+        for text in small_strings(&alphabet, 7) {
+            // A lexer that scans from each quote in turn, with one memo.
+            let (mut from, mut stop) = (0, 0);
+            for m in (1..=text.len()).filter(|m| text.as_bytes()[m - 1] == b'"') {
+                let scanned = crate::scan::quote_end(&text, m, from, stop);
+                (from, stop) = (scanned.from, scanned.stop);
+                assert_eq!(scanned.end, quote_end_plain(&text, m), "{text:?} from {m}");
+            }
+        }
+    }
+
+    /// The quote scans' reads over a whole lex of `source`: at most one per byte.
+    fn assert_bounded_quote_reads(source: &str) {
+        let mut lexer = Token::lexer(source);
+        while lexer.next().is_some() {}
+        assert!(
+            lexer.extras.reads <= source.len(),
+            "{} reads of {source:?}",
+            lexer.extras.reads
+        );
+    }
+
+    #[test]
+    fn the_quote_scans_read_each_byte_once_in_all() {
+        let alphabet = ["\"", "\\", "\n", "a", "é", " ", "\\\""];
+        for text in small_strings(&alphabet, 7) {
+            assert_bounded_quote_reads(&text);
+        }
+    }
+
+    #[test]
+    fn hostile_queries_lex_in_linear_time() {
+        let n = 300_000;
+        for source in [
+            "\"".repeat(n),
+            format!("\"{}", "\\\"".repeat(n)),
+            format!("\"{}", "\\\n\"".repeat(n)),
+            "\\:".repeat(n),
+            "a\\u12 ".repeat(n),
+            format!("{}\"", "x".repeat(n)),
+            "\\and".repeat(n),
+        ] {
+            assert_bounded_quote_reads(&source);
+            let lexemes = lex(&source, true);
+            let last = lexemes.last().map(|l| usize::from(l.range.end()));
+            assert_eq!(last, Some(source.len()));
+        }
     }
 }

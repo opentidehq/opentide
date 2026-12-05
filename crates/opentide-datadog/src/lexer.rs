@@ -10,6 +10,7 @@
 //! that repeats a group recurses once per repetition, and every token class must hold a
 //! million characters on a 1 MB stack (`tests/parser_depth.rs`).
 
+use crate::scan::{escape_end, phrase_end, word_end};
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::rowan;
@@ -77,45 +78,21 @@ enum Piece {
 }
 
 /// The rest of a word after its first character: every character up to whitespace or a
-/// character a term cannot hold unescaped.
+/// character a term cannot hold unescaped. The scan is `scan::word_end`, proved to read at
+/// most the bytes it takes and one more.
 fn word(lex: &mut logos::Lexer<'_, Piece>) {
-    let end = lex
-        .remainder()
-        .find(|c: char| {
-            matches!(
-                c,
-                ' ' | '\t'
-                    | '\r'
-                    | '\n'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '"'
-                    | ':'
-                    | '\\'
-                    | '!'
-                    | '~'
-                    | '^'
-                    | '<'
-                    | '>'
-                    | '*'
-                    | '?'
-                    | ','
-            )
-        })
-        .unwrap_or(lex.remainder().len());
-    lex.bump(end);
+    let m = lex.span().end;
+    let (end, _) = word_end(lex.source(), m);
+    lex.bump(end - m);
 }
 
 /// A backslash takes the one character after it, whatever it is (a space, a line break, a
 /// quote). A backslash at the end of the text takes nothing: an error.
 fn escape(lex: &mut logos::Lexer<'_, Piece>) -> bool {
-    match lex.remainder().chars().next() {
-        Some(c) => {
-            lex.bump(c.len_utf8());
+    let m = lex.span().end;
+    match escape_end(lex.source(), m).0 {
+        Some(end) => {
+            lex.bump(end - m);
             true
         }
         None => false,
@@ -124,24 +101,12 @@ fn escape(lex: &mut logos::Lexer<'_, Piece>) -> bool {
 
 /// The rest of a phrase after its opening quote: a backslash escapes the character after it.
 /// With no closing quote the phrase runs to the end of the text, so an unclosed quote is read
-/// once, never rescanned from each later quote.
+/// once, never rescanned from each later quote. The scan is `scan::phrase_end`, proved.
 fn phrase(lex: &mut logos::Lexer<'_, Piece>) -> bool {
-    let rest = lex.remainder().as_bytes();
-    let mut i = 0;
-    while let Some(&b) = rest.get(i) {
-        match b {
-            b'"' => {
-                lex.bump(i + 1);
-                return true;
-            }
-            // The escaped character may be several bytes: its continuation bytes are never a
-            // quote, so stepping over its first byte is enough.
-            b'\\' => i += 2,
-            _ => i += 1,
-        }
-    }
-    lex.bump(rest.len());
-    false
+    let m = lex.span().end;
+    let (closed, end, _) = phrase_end(lex.source(), m);
+    lex.bump(end - m);
+    closed
 }
 
 verus! {
@@ -416,6 +381,78 @@ mod tests {
         }
         for no in ["", "a1", "1.", "1x", "1E", ".5", "1e5", "10.0.0.0/8"] {
             assert!(!is_number(no), "{no}");
+        }
+    }
+
+    /// Every string of up to `max` of these characters.
+    fn small_strings(alphabet: &[&str], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..max {
+            layer = layer
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |a| format!("{s}{a}")))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn the_byte_scans_take_what_the_character_scans_took() {
+        let alphabet = ["a", "\\", "\"", " ", ":", "*", "é", "\u{3000}", "("];
+        for text in small_strings(&alphabet, 6) {
+            for m in (0..=text.len()).filter(|m| text.is_char_boundary(*m)) {
+                let rest = text.get(m..).unwrap_or_default();
+                // A word: up to the first character a term cannot hold.
+                let stop = rest
+                    .find(|c: char| " \t\r\n()[]{}\":\\!~^<>*?,".contains(c))
+                    .unwrap_or(rest.len());
+                assert_eq!(word_end(&text, m).0, m + stop, "{text:?} word from {m}");
+                // The character after a backslash.
+                let escaped = rest.chars().next().map(|c| m + c.len_utf8());
+                assert_eq!(escape_end(&text, m).0, escaped, "{text:?} escape from {m}");
+                // A phrase: to the closing quote, a backslash taking a character.
+                let mut chars = rest.char_indices();
+                let mut phrase = (false, text.len());
+                while let Some((i, c)) = chars.next() {
+                    if c == '"' {
+                        phrase = (true, m + i + 1);
+                        break;
+                    }
+                    if c == '\\' {
+                        chars.next();
+                    }
+                }
+                let (closed, end, _) = phrase_end(&text, m);
+                assert_eq!((closed, end), phrase, "{text:?} phrase from {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_one_blank_token() {
+        assert_eq!(
+            kinds("\u{feff}a"),
+            vec![(K::WHITESPACE, "\u{feff}"), (K::WORD, "a")]
+        );
+        assert_eq!(kinds("a\u{feff}"), vec![(K::WORD, "a\u{feff}")]);
+    }
+
+    #[test]
+    fn hostile_queries_lex_in_linear_time() {
+        let n = 300_000;
+        for source in [
+            "\"".repeat(n),
+            format!("\"{}", "\\\"".repeat(n)),
+            "\\:".repeat(n),
+            format!("{}\\", "x".repeat(n)),
+            "a\\ ".repeat(n),
+            "\u{feff}".repeat(n),
+        ] {
+            let lexemes = lex(&source);
+            let last = lexemes.last().map(|l| usize::from(l.range.end()));
+            assert_eq!(last, Some(source.len()));
         }
     }
 }
