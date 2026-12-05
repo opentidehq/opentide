@@ -130,15 +130,17 @@ fn random_inputs(name: &str) {
 
 /// Two tests for a target: `<target>_saved` and `<target>_random`.
 macro_rules! target {
-    ($($name:ident: $saved:ident, $random:ident;)*) => {
+    ($($(#[$meta:meta])* $name:ident: $saved:ident, $random:ident;)*) => {
         /// Every target the macro was given.
-        const LISTED: &[&str] = &[$(stringify!($name)),*];
+        const LISTED: &[&str] = &[$($(#[$meta])* stringify!($name)),*];
         $(
+            $(#[$meta])*
             #[test]
             fn $saved() {
                 saved_inputs(stringify!($name));
             }
 
+            $(#[$meta])*
             #[test]
             fn $random() {
                 random_inputs(stringify!($name));
@@ -172,6 +174,9 @@ target! {
     framing: framing_saved, framing_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    // Needs tokio's paused clock: the feature that turns it on.
+    #[cfg(feature = "paused-clock")]
+    answers: answers_saved, answers_random;
     extract: extract_saved, extract_random;
     share: share_saved, share_random;
     credentials: credentials_saved, credentials_random;
@@ -191,21 +196,39 @@ fn every_target_has_its_two_replay_tests() {
 #[test]
 fn known_toml_names_real_targets_and_inputs() {
     for row in saved::known() {
+        if row.target == "answers" && !cfg!(feature = "paused-clock") {
+            continue;
+        }
         assert!(find(&row.target).is_some(), "{row:?}: no such target");
         assert!(row.path().is_file(), "{row:?}: no such file");
         assert!(row.issue > 0, "{row:?}: an issue number");
     }
 }
 
+/// Whether *message* is a failure of class *code*: `known::fail` writes the
+/// code in `[brackets]` first, and a code that another code starts with is not
+/// the same class.
+fn carries(message: &str, code: &str) -> bool {
+    message.contains(&format!("[{code}] "))
+}
+
+#[test]
+fn a_class_code_is_matched_whole() {
+    assert!(carries("[no_secret] x", "no_secret"));
+    assert!(!carries("[no_secret_datadog] x", "no_secret"));
+    assert!(!carries("[no_secret] x", "no_secret_datadog"));
+}
+
 /// Whether a known input of `class`'s target, replayed strictly, fails with a
-/// message that contains the class's code.
+/// message that carries the class's code in `[brackets]`, as `known::fail`
+/// writes it: a code that another code starts with does not match.
 fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
     rows.iter()
         .filter(|row| row.target == class.target)
         .any(|row| {
             let bytes = std::fs::read(row.path()).unwrap_or_default();
             let _scope = Scope::enter(target.name, true);
-            attempt(target, &bytes).is_some_and(|message| message.contains(&class.code))
+            attempt(target, &bytes).is_some_and(|message| carries(&message, &class.code))
         })
 }
 
@@ -217,6 +240,9 @@ fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
 fn every_class_row_has_a_known_input_that_reproduces_it() {
     let known_rows = saved::known();
     for class in known::classes() {
+        if class.target == "answers" && !cfg!(feature = "paused-clock") {
+            continue;
+        }
         let target = find(&class.target)
             .unwrap_or_else(|| panic!("known.toml: class {class:?}: no such target"));
         assert!(class.issue > 0, "{class:?}: an issue number");
@@ -242,7 +268,8 @@ mod mechanics {
     fn picky(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         assert!(
             !opentide_fuzz::input::rest(u).starts_with(b"bad"),
-            "a bad input"
+            // As `known::fail` writes a failure of a class.
+            "[a bad input] a bad input"
         );
         Ok(())
     }
