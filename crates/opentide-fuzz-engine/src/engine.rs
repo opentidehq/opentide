@@ -153,6 +153,12 @@ fn covered<S: HasNamedMetadata>(state: &S) -> usize {
         })
 }
 
+/// Whether `error` is a file that was there when listed and gone when read: another core's
+/// corpus is written while this one syncs from it.
+fn is_vanished_file(error: &libafl::Error) -> bool {
+    matches!(error, libafl::Error::OsError(io, _, _) if io.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// How often the stage that takes in the other cores' entries looks.
 const SYNC_EVERY: Duration = Duration::from_secs(3);
 
@@ -314,6 +320,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = Instant::now();
     let mut written = None::<Instant>;
+    let mut vanished = 0u32;
     while started.elapsed() < options.duration {
         if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
             write_stats(&options.out, &state, started.elapsed());
@@ -321,19 +328,35 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         }
         // One corpus entry through every stage, then the clock: the run ends within the
         // time the slowest entry takes, not a batch of them.
-        fuzzer
-            .fuzz_one(&mut stages, &mut executor, &mut state, &mut manager)
-            .map_err(lib)?;
+        match fuzzer.fuzz_one(&mut stages, &mut executor, &mut state, &mut manager) {
+            Ok(_) => vanished = 0,
+            // The sync stage lists another core's corpus while that core writes into it: a
+            // file it listed is renamed before it is read. The stage goes on at its next turn.
+            Err(error) if is_vanished_file(&error) && !options.sync.is_empty() && vanished < 50 => {
+                vanished += 1;
+            }
+            Err(error) => return Err(lib(error)),
+        }
     }
     write_stats(&options.out, &state, started.elapsed());
-    Ok(Report {
+    Ok(report(&state, instrumented, start_edges, started.elapsed()))
+}
+
+/// What a run did, from its state at the end.
+fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
+    state: &S,
+    instrumented: usize,
+    start_edges: usize,
+    elapsed: Duration,
+) -> Report {
+    Report {
         instrumented,
         executions: *state.executions(),
         corpus: state.corpus().count(),
         start_edges,
-        end_edges: covered(&state),
-        elapsed: started.elapsed(),
-    })
+        end_edges: covered(state),
+        elapsed,
+    }
 }
 
 /// LibAFL's in-process executor is a process-wide singleton: two loops at once, as threads of
@@ -346,6 +369,15 @@ pub(crate) static ONE_LOOP_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::n
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn only_a_missing_file_is_a_vanished_one() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(is_vanished_file(&libafl::Error::os_error(missing, "read")));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!is_vanished_file(&libafl::Error::os_error(denied, "read")));
+        assert!(!is_vanished_file(&libafl::Error::unknown("x")));
+    }
 
     /// Bumps the stand-in counter as often as the first byte says: a different hit-count
     /// bucket is new coverage to `MaxMapFeedback`.
