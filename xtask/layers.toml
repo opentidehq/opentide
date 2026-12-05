@@ -150,9 +150,14 @@ may_depend_on = ["opentide"]
 # facade re-exports only the part of the model crate its own API names.
 also_may_depend_on = { opentide-native = ["opentide-schema"] }
 
+# The fuzzing engine (ADR 0020, #2761) is a binary that links the harness crate
+# (`opentide-fuzz`, the tier below it once #2760 lands) and no other workspace
+# crate; `cargo xtask fuzz` builds and runs it as a program, so xtask does not
+# depend on it and it sits under xtask.
 [[layer]]
 name = "tooling"
 tiers = [
     ["xtask-verus"],
+    ["opentide-fuzz-engine"],
     ["xtask"],
 ]

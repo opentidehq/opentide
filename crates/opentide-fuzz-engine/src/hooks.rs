@@ -1,0 +1,469 @@
+//! SanitizerCoverage's runtime, in Rust.
+//!
+//! A crate built with `-Cpasses=sancov-module` and the inline 8-bit counters and
+//! compare tracing calls the `__sanitizer_cov_*` functions this module exports. The
+//! engine is not instrumented (`xtask/src/fuzz/wrapper.rs` leaves it out), so a hook
+//! never calls itself. Nothing here links C: this replaces what `libafl_targets`
+//! would compile.
+//!
+//! Two things come out of the hooks:
+//!
+//! - the counter regions ([`regions`]): each instrumented module hands over the byte
+//!   array its edges count into, which the engine's map observer reads;
+//! - the comparison log ([`GlobalCmpLog`]): the operands of each comparison the target
+//!   made, which CmpLog's input-to-state mutation reads.
+
+use libafl::Error;
+use libafl::observers::cmp::{CmpMap, CmpValues};
+use libafl_bolts::HasLen;
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
+
+/// How many comparisons one execution logs; the rest are dropped.
+pub const LOG_CAPACITY: usize = 1 << 14;
+
+/// The bit of an entry's width byte that says the left operand is a compile-time
+/// constant (`__sanitizer_cov_trace_const_cmp*`, the switch's cases).
+const CONSTANT: u8 = 0x10;
+
+/// The operands of up to `N` comparisons, written from the hooks.
+///
+/// Writers race on the position counter only; each entry belongs to one writer. The
+/// engine reads after the target returns, on the thread that ran it.
+pub struct CmpLog<const N: usize> {
+    next: AtomicUsize,
+    left: [AtomicU64; N],
+    right: [AtomicU64; N],
+    /// The operands' width in bytes (1, 2, 4 or 8), with [`CONSTANT`] set for a constant.
+    width: [AtomicU8; N],
+}
+
+/// One logged comparison.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Entry {
+    /// The left operand.
+    pub left: u64,
+    /// The right operand.
+    pub right: u64,
+    /// The operands' width in bytes: 1, 2, 4 or 8.
+    pub width: u8,
+    /// Whether the left operand is a constant.
+    pub left_is_constant: bool,
+}
+
+impl<const N: usize> CmpLog<N> {
+    /// An empty log.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            next: AtomicUsize::new(0),
+            left: [const { AtomicU64::new(0) }; N],
+            right: [const { AtomicU64::new(0) }; N],
+            width: [const { AtomicU8::new(0) }; N],
+        }
+    }
+
+    /// Records a comparison of `width` bytes. Equal operands teach the mutator
+    /// nothing (the branch is already taken) and a width that is not 1, 2, 4 or 8 is
+    /// not one LLVM emits; both are dropped, as are entries past the capacity.
+    #[inline]
+    pub fn record(&self, left: u64, right: u64, width: u8, left_is_constant: bool) {
+        if left == right || !matches!(width, 1 | 2 | 4 | 8) {
+            return;
+        }
+        let at = self.next.fetch_add(1, Relaxed);
+        if at < N {
+            self.left[at].store(left, Relaxed);
+            self.right[at].store(right, Relaxed);
+            let flag = if left_is_constant { CONSTANT } else { 0 };
+            self.width[at].store(width | flag, Relaxed);
+        }
+    }
+
+    /// How many entries the log holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.next.load(Relaxed).min(N)
+    }
+
+    /// The `index`th entry, or `None` past the end.
+    #[must_use]
+    pub fn entry(&self, index: usize) -> Option<Entry> {
+        if index >= self.len() {
+            return None;
+        }
+        let packed = self.width[index].load(Relaxed);
+        Some(Entry {
+            left: self.left[index].load(Relaxed),
+            right: self.right[index].load(Relaxed),
+            width: packed & !CONSTANT,
+            left_is_constant: packed & CONSTANT != 0,
+        })
+    }
+
+    /// Empties the log for the next execution.
+    pub fn clear(&self) {
+        self.next.store(0, Relaxed);
+    }
+}
+
+impl<const N: usize> Default for CmpLog<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Entry {
+    /// The entry as LibAFL's mutators read it: the operands cut to their width.
+    #[must_use]
+    pub fn values(self) -> CmpValues {
+        let konst = self.left_is_constant;
+        // The casts below keep the low `width` bytes: that is the operand's value.
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the operand is `width` bytes wide"
+        )]
+        match self.width {
+            1 => CmpValues::U8((self.left as u8, self.right as u8, konst)),
+            2 => CmpValues::U16((self.left as u16, self.right as u16, konst)),
+            4 => CmpValues::U32((self.left as u32, self.right as u32, konst)),
+            _ => CmpValues::U64((self.left, self.right, konst)),
+        }
+    }
+}
+
+/// The log the hooks write to.
+static LOG: CmpLog<LOG_CAPACITY> = CmpLog::new();
+
+/// The process-wide comparison log as a [`CmpMap`], for `StdCmpObserver`.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct GlobalCmpLog;
+
+impl HasLen for GlobalCmpLog {
+    fn len(&self) -> usize {
+        LOG.len()
+    }
+}
+
+impl CmpMap for GlobalCmpLog {
+    fn len(&self) -> usize {
+        LOG.len()
+    }
+
+    fn executions_for(&self, _index: usize) -> usize {
+        1
+    }
+
+    fn usable_executions_for(&self, _index: usize) -> usize {
+        1
+    }
+
+    fn values_of(&self, index: usize, _execution: usize) -> Option<CmpValues> {
+        LOG.entry(index).map(Entry::values)
+    }
+
+    fn reset(&mut self) -> Result<(), Error> {
+        LOG.clear();
+        Ok(())
+    }
+}
+
+/// The counter regions the instrumented modules registered, as sorted,
+/// non-overlapping `(address, length)` pairs.
+///
+/// A linker that merges every module's counters into one section gives each
+/// module's constructor the same bounds, so the same region arrives once per module;
+/// regions that overlap or touch are merged so no counter is read twice.
+#[derive(Debug, Default)]
+pub struct Regions(Mutex<Vec<(usize, usize)>>);
+
+impl Regions {
+    /// No regions.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    /// Adds `length` counters from `start`, merged with what it overlaps or touches.
+    pub fn add(&self, start: usize, length: usize) {
+        if length == 0 {
+            return;
+        }
+        let end = start.saturating_add(length);
+        let mut regions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut low, mut high) = (start, end);
+        regions.retain(|&(at, len)| {
+            let to = at + len;
+            let joins = at <= high && low <= to;
+            if joins {
+                low = low.min(at);
+                high = high.max(to);
+            }
+            !joins
+        });
+        let position = regions.partition_point(|&(at, _)| at < low);
+        regions.insert(position, (low, high - low));
+    }
+
+    /// The regions so far, by address.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<(usize, usize)> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How many counters the regions hold in all.
+    #[must_use]
+    pub fn counters(&self) -> usize {
+        self.snapshot().iter().map(|&(_, length)| length).sum()
+    }
+}
+
+static REGIONS: Regions = Regions::new();
+
+/// The counter regions the instrumented code registered in this process.
+#[must_use]
+pub fn regions() -> &'static Regions {
+    &REGIONS
+}
+
+/// Called once per instrumented module, before `main`, with its counters' bounds.
+// SAFETY: a `no_mangle` symbol cannot clash with another: nothing else in the process defines a
+// `__sanitizer_cov_*` name (no libFuzzer, no `libafl_targets`), and the signature is LLVM's.
+#[unsafe(no_mangle)]
+#[expect(
+    unsafe_code,
+    reason = "the symbol SanitizerCoverage's instrumented code calls: `no_mangle` is an unsafe attribute"
+)]
+pub extern "C" fn __sanitizer_cov_8bit_counters_init(start: *mut u8, stop: *mut u8) {
+    let (start, stop) = (start as usize, stop as usize);
+    if stop > start {
+        REGIONS.add(start, stop - start);
+    }
+}
+
+macro_rules! cmp_hook {
+    ($($name:ident($ty:ty, $width:expr, $constant:expr);)*) => {$(
+        // SAFETY: a `no_mangle` symbol cannot clash with another: nothing else in the process defines a
+        // `__sanitizer_cov_*` name (no libFuzzer, no `libafl_targets`), and the signature is LLVM's.
+        #[unsafe(no_mangle)]
+        #[expect(unsafe_code, reason = "the symbol SanitizerCoverage's instrumented code calls: `no_mangle` is an unsafe attribute")]
+        pub extern "C" fn $name(left: $ty, right: $ty) {
+            LOG.record(u64::from(left), u64::from(right), $width, $constant);
+        }
+    )*};
+}
+
+cmp_hook! {
+    __sanitizer_cov_trace_cmp1(u8, 1, false);
+    __sanitizer_cov_trace_cmp2(u16, 2, false);
+    __sanitizer_cov_trace_cmp4(u32, 4, false);
+    __sanitizer_cov_trace_cmp8(u64, 8, false);
+    __sanitizer_cov_trace_const_cmp1(u8, 1, true);
+    __sanitizer_cov_trace_const_cmp2(u16, 2, true);
+    __sanitizer_cov_trace_const_cmp4(u32, 4, true);
+    __sanitizer_cov_trace_const_cmp8(u64, 8, true);
+}
+
+/// A `switch`: `cases` is `[case count, bit width, case values...]`, laid out by LLVM.
+// SAFETY: a `no_mangle` symbol cannot clash with another: nothing else in the process defines a
+// `__sanitizer_cov_*` name (no libFuzzer, no `libafl_targets`), and the signature is LLVM's.
+#[unsafe(no_mangle)]
+#[expect(
+    unsafe_code,
+    reason = "the symbol SanitizerCoverage's instrumented code calls: `no_mangle` is an unsafe attribute"
+)]
+pub extern "C" fn __sanitizer_cov_trace_switch(value: u64, cases: *const u64) {
+    if cases.is_null() {
+        return;
+    }
+    #[expect(unsafe_code, reason = "reads the count LLVM wrote at the table's head")]
+    // SAFETY: LLVM passes a table that starts with the number of case values.
+    let count = unsafe { cases.read() };
+    let Ok(count) = usize::try_from(count) else {
+        return;
+    };
+    #[expect(
+        unsafe_code,
+        reason = "views the whole table LLVM laid out, once its length is known"
+    )]
+    // SAFETY: the table holds the count, the bit width and `count` case values.
+    let table = unsafe { std::slice::from_raw_parts(cases, count.saturating_add(2)) };
+    record_switch(value, table);
+}
+
+/// The log of one switch: each case value against the switched value.
+fn record_switch(value: u64, table: &[u64]) {
+    let [_, bits, cases @ ..] = table else {
+        return;
+    };
+    let Ok(width) = u8::try_from(bits / 8) else {
+        return;
+    };
+    for &case in cases {
+        LOG.record(case, value, width, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_keeps_what_it_is_given_in_order() {
+        let log = CmpLog::<4>::new();
+        log.record(1, 2, 4, false);
+        log.record(0x1122, 0x3344, 2, true);
+        assert_eq!(log.len(), 2);
+        assert_eq!(
+            log.entry(0),
+            Some(Entry {
+                left: 1,
+                right: 2,
+                width: 4,
+                left_is_constant: false
+            })
+        );
+        assert_eq!(
+            log.entry(1),
+            Some(Entry {
+                left: 0x1122,
+                right: 0x3344,
+                width: 2,
+                left_is_constant: true
+            })
+        );
+        assert_eq!(log.entry(2), None);
+    }
+
+    #[test]
+    fn equal_operands_and_odd_widths_are_dropped() {
+        let log = CmpLog::<4>::new();
+        log.record(7, 7, 4, false);
+        log.record(1, 2, 3, false);
+        log.record(1, 2, 0, false);
+        assert_eq!(log.len(), 0);
+    }
+
+    #[test]
+    fn a_full_log_drops_the_rest_and_a_clear_empties_it() {
+        let log = CmpLog::<2>::new();
+        for n in 0..5 {
+            log.record(n, n + 100, 8, false);
+        }
+        assert_eq!(log.len(), 2);
+        assert_eq!(log.entry(1).map(|e| e.left), Some(1));
+        assert_eq!(log.entry(2), None);
+        log.clear();
+        assert_eq!(log.len(), 0);
+        log.record(9, 10, 1, false);
+        assert_eq!(log.entry(0).map(|e| e.left), Some(9));
+    }
+
+    #[test]
+    fn an_entry_reads_as_the_mutators_value_of_its_width() {
+        let entry = |width, left_is_constant| Entry {
+            left: 0x1_0000_0001_0001,
+            right: 0x2_0000_0002_0002,
+            width,
+            left_is_constant,
+        };
+        assert_eq!(entry(1, false).values(), CmpValues::U8((1, 2, false)));
+        assert_eq!(entry(2, true).values(), CmpValues::U16((1, 2, true)));
+        assert_eq!(
+            entry(4, false).values(),
+            CmpValues::U32((0x1_0001, 0x2_0002, false))
+        );
+        assert_eq!(
+            entry(8, true).values(),
+            CmpValues::U64((0x1_0000_0001_0001, 0x2_0000_0002_0002, true))
+        );
+    }
+
+    #[test]
+    fn regions_merge_when_they_overlap_touch_or_repeat() {
+        let regions = Regions::new();
+        regions.add(100, 10);
+        regions.add(100, 10); // the same region again, as one module's constructor after another's
+        assert_eq!(regions.snapshot(), [(100, 10)]);
+        regions.add(105, 10); // overlaps the end
+        assert_eq!(regions.snapshot(), [(100, 15)]);
+        regions.add(115, 5); // touches the end
+        assert_eq!(regions.snapshot(), [(100, 20)]);
+        regions.add(10, 5); // apart, and before
+        assert_eq!(regions.snapshot(), [(10, 5), (100, 20)]);
+        regions.add(0, 1000); // swallows both
+        assert_eq!(regions.snapshot(), [(0, 1000)]);
+        assert_eq!(regions.counters(), 1000);
+    }
+
+    #[test]
+    fn an_empty_region_is_ignored() {
+        let regions = Regions::new();
+        regions.add(100, 0);
+        assert!(regions.snapshot().is_empty());
+    }
+
+    #[test]
+    fn a_switch_logs_each_case_against_the_value() {
+        // Serialised through the one process-wide log the hooks write to.
+        static GUARD: Mutex<()> = Mutex::new(());
+        let _guard = GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        LOG.clear();
+        let table: [u64; 5] = [3, 32, 10, 20, 30];
+        __sanitizer_cov_trace_switch(20, table.as_ptr());
+        // 20 equals the second case: that comparison taught nothing and is dropped.
+        assert_eq!(LOG.len(), 2);
+        assert_eq!(
+            LOG.entry(0)
+                .map(|e| (e.left, e.right, e.width, e.left_is_constant)),
+            Some((10, 20, 4, true))
+        );
+        assert_eq!(LOG.entry(1).map(|e| e.left), Some(30));
+        // The hooks, and the CmpMap view of what they logged.
+        LOG.clear();
+        __sanitizer_cov_trace_cmp4(1, 2);
+        __sanitizer_cov_trace_const_cmp8(3, 4);
+        __sanitizer_cov_trace_cmp1(5, 6);
+        __sanitizer_cov_trace_cmp2(7, 8);
+        __sanitizer_cov_trace_const_cmp1(9, 10);
+        __sanitizer_cov_trace_const_cmp2(11, 12);
+        __sanitizer_cov_trace_const_cmp4(13, 14);
+        __sanitizer_cov_trace_cmp8(15, 16);
+        let mut map = GlobalCmpLog;
+        assert_eq!(CmpMap::len(&map), 8);
+        assert_eq!(HasLen::len(&map), 8);
+        assert_eq!(map.executions_for(0), 1);
+        assert_eq!(map.usable_executions_for(0), 1);
+        assert_eq!(map.values_of(0, 0), Some(CmpValues::U32((1, 2, false))));
+        assert_eq!(map.values_of(1, 0), Some(CmpValues::U64((3, 4, true))));
+        assert_eq!(map.values_of(8, 0), None);
+        map.reset().expect("reset never fails");
+        assert_eq!(CmpMap::len(&map), 0);
+    }
+
+    #[test]
+    fn a_degenerate_switch_logs_nothing() {
+        __sanitizer_cov_trace_switch(1, std::ptr::null());
+        record_switch(1, &[]);
+        record_switch(1, &[0]);
+        record_switch(1, &[1, 1 << 40, 5]);
+    }
+
+    #[test]
+    fn counters_init_registers_the_bounds() {
+        let mut counters = [0_u8; 16];
+        let range = counters.as_mut_ptr_range();
+        __sanitizer_cov_8bit_counters_init(range.start, range.end);
+        __sanitizer_cov_8bit_counters_init(range.end, range.start); // reversed: ignored
+        let start = range.start as usize;
+        assert!(
+            regions()
+                .snapshot()
+                .iter()
+                .any(|&(at, len)| at <= start && start + 16 <= at + len)
+        );
+    }
+}
