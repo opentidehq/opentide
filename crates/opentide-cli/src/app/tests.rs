@@ -1261,6 +1261,51 @@ fn framework_mcp_mode_never_writes_stdout_and_error_comes_first() {
     );
 }
 
+/// Human mode reports a run as an error on stderr only when it both carries a
+/// failure and exits non-zero; either alone prints as a success on stdout.
+#[test]
+fn framework_emit_prints_an_error_only_for_a_failure_that_exits_non_zero() {
+    let outcome = |status, exit_code, failure| Outcome {
+        command: "x".into(),
+        status,
+        message: "the message".into(),
+        data: Object::new(),
+        exit_code,
+        summary: Object::new(),
+        next_actions: Vec::new(),
+        failure,
+    };
+    let human = [("OPENTIDE_OUTPUT", "human")];
+    let emitted = |outcome: Outcome| {
+        ran("x", &human, false, move |run, out, err| {
+            Ok(run.emit(&outcome, &["a line".into()], out, err)?)
+        })
+    };
+    // A failure with a non-zero exit: an error on stderr, nothing on stdout.
+    let failed = emitted(outcome(
+        Status::Failed,
+        ExitCode::Failure,
+        Some(Failure::new("boom", "the message".to_owned())),
+    ));
+    assert_eq!(failed.code, 1);
+    assert_eq!(failed.stdout, "");
+    assert!(failed.stderr.contains("the message"), "{}", failed.stderr);
+    // A failure recorded on a run that exits 0: a success, on stdout.
+    let quiet = emitted(outcome(
+        Status::Completed,
+        ExitCode::Success,
+        Some(Failure::new("boom", "the message".to_owned())),
+    ));
+    assert_eq!(quiet.code, 0);
+    assert!(quiet.stdout.contains("a line"), "{}", quiet.stdout);
+    assert_eq!(quiet.stderr, "");
+    // A non-zero exit without a failure: the lines and outcome on stdout.
+    let issues = emitted(outcome(Status::Completed, ExitCode::Failure, None));
+    assert_eq!(issues.code, 1);
+    assert!(issues.stdout.contains("a line"), "{}", issues.stdout);
+    assert_eq!(issues.stderr, "");
+}
+
 #[test]
 fn framework_colour_follows_term_and_the_forcing_variables() {
     // TERM=DUMB in any case: no SGR, even in human mode on a terminal.
