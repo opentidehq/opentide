@@ -362,14 +362,38 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
     format!("{}{new_text}{}", &text[..start], &text[end..])
 }
 
-/// Whether `text` assigns `logsources` as a static array (`logsources = [..]`),
-/// as opposed to writing `[[logsources]]` tables: the shape #2795 is about.
+/// Whether `text` assigns `logsources` as a static array (`logsources = [..]`)
+/// at the top level, as opposed to writing `[[logsources]]` tables: the shape
+/// #2795 is about. Top-level keys come before the first table header, so the
+/// scan stops at a line that starts one, and it skips what a multi-line
+/// string (`"""` or `'''`) holds.
 fn has_static_logsources(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.trim_start()
+    let mut open: Option<&str> = None;
+    for line in text.lines() {
+        if let Some(quote) = open {
+            if line.contains(quote) {
+                open = None;
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            return false;
+        }
+        if trimmed
             .strip_prefix("logsources")
             .is_some_and(|rest| rest.trim_start().starts_with('='))
-    })
+        {
+            return true;
+        }
+        // A multi-line string opened here and not closed on the line.
+        for quote in ["\"\"\"", "'''"] {
+            if line.matches(quote).count() % 2 == 1 {
+                open = Some(quote);
+            }
+        }
+    }
+    false
 }
 
 fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
@@ -782,6 +806,18 @@ mod tests {
         assert!(!has_static_logsources("[[logsources]]\nname = \"A\"\n"));
         assert!(!has_static_logsources("other_logsources = []\n"));
         assert!(!has_static_logsources(""));
+        // Only a top-level key: not under another table, not in a string.
+        assert!(!has_static_logsources("[x]\nlogsources = []\n"));
+        assert!(!has_static_logsources(
+            "a = \"\"\"\nlogsources = []\n\"\"\"\n"
+        ));
+        assert!(!has_static_logsources(
+            "a = \'\'\'\nlogsources = []\n\'\'\'\n"
+        ));
+        assert!(has_static_logsources(
+            "a = \"\"\"\nx\n\"\"\"\nlogsources = []\n"
+        ));
+        assert!(has_static_logsources("a = 1\nlogsources = []\n[x]\n"));
     }
 
     /// Outside that shape the edit still parses, so the strict panic is not

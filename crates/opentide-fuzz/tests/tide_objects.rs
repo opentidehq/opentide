@@ -12,7 +12,7 @@ use opentide_fuzz::targets::tide::objects::{
 
 fn run(name: &str, data: &[u8]) {
     let target = opentide_fuzz::find(name).expect("a target");
-    let _ = (target.run)(&mut Unstructured::new(data));
+    let _ = target.call(&mut Unstructured::new(data));
 }
 
 #[test]
