@@ -13,6 +13,16 @@ mod table;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{Grammar, Input, Parse, Parser, build};
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting (groups, subsearches) deeper than this is one error: the floor
 /// of `crates/opentide-analysis/tests/deep_queries.rs`, which tree-sitter
@@ -39,7 +49,7 @@ pub(super) enum Context {
 
 /// Parses `source`: the lossless tree and its errors.
 pub fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
     pipeline(&mut p, Context::Query);

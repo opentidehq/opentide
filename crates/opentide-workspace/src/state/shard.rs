@@ -1851,11 +1851,21 @@ proof fn lemma_kept_all(r: Model)
 
 /// Every platform of `r` is one of `m`'s with the same entries: it stores
 /// ids, has a tenant, and each tenant and id of it is one `m` accepts.
+///
+/// It requires only the conjuncts of `loadable(m)` and `rendered(m, r)` its
+/// proof uses: given both whole, the solver instantiated their ordering and
+/// uniqueness quantifiers for 96 s of the crate's 127 s (#2718). The same
+/// holds for `lemma_rendered_lists`.
 proof fn lemma_rendered_rows(m: Model, r: Model, k: int)
     requires
-        loadable(m),
-        rendered(m, r),
+        none_empty(m),
+        forall|i: int| 0 <= i < m.len() ==> stores_spec(#[trigger] m[i].0),
+        forall|i: int, j: int|
+            0 <= i < m.len() && 0 <= j < (#[trigger] m[i]).1.len() ==> tenant_ok(
+                (#[trigger] m[i].1[j]).0,
+            ) && id_ok(m[i].0, m[i].1[j].1),
         0 <= k < r.len(),
+        has_match(m, r[k]),
     ensures
         stores_spec(r[k].0),
         r[k].1.len() > 0,
@@ -1975,7 +1985,8 @@ proof fn lemma_rendered_stored(m: Model, r: Model, p: Seq<char>, t: Seq<char>)
 /// What `render` writes lists the shard's platforms.
 proof fn lemma_rendered_lists(m: Model, r: Model, p: Seq<char>)
     requires
-        rendered(m, r),
+        forall|i: int| 0 <= i < m.len() ==> has_match(r, #[trigger] m[i]),
+        forall|k: int| 0 <= k < r.len() ==> has_match(m, #[trigger] r[k]),
     ensures
         lists(r, p) == lists(m, p),
 {

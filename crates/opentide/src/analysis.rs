@@ -13,7 +13,8 @@
 
 pub use opentide_analysis::{
     Diagnostic, HighlightResult, HighlightToken, LanguageId, LineStarts, QueryPosition,
-    QueryRequest, QueryRequestError, Range, Severity, codes, validate_position,
+    QueryRequest, QueryRequestError, Range, Severity, TextTooLarge, check_text_len, codes,
+    validate_position,
 };
 
 /// The analysis engine's version: the lockstep version every `opentide-*` crate
@@ -87,6 +88,23 @@ pub fn analyze_query_at(request: &QueryRequest, position: QueryPosition) -> Vec<
 #[must_use]
 pub fn highlight(language: LanguageId, text: &str) -> HighlightResult {
     opentide_analysis::highlight(language, text)
+}
+
+/// [`highlight`], refusing a text of 4 GiB or more (`u32::MAX` bytes: the engine's
+/// offsets are `u32`, and a longer text would get wrong spans, not an error)
+/// with [`TextTooLarge`]. The Python and WebAssembly hosts call this and raise.
+///
+/// ```
+/// use opentide::analysis::{LanguageId, try_highlight};
+///
+/// assert!(try_highlight(LanguageId::Kql, "T | take 1").is_ok());
+/// ```
+///
+/// # Errors
+///
+/// `text` is `u32::MAX` bytes or more.
+pub fn try_highlight(language: LanguageId, text: &str) -> Result<HighlightResult, TextTooLarge> {
+    opentide_analysis::try_highlight(language, text)
 }
 
 /// The highlight legend: the HighlightSpec capture names, in the order a

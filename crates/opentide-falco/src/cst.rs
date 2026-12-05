@@ -24,6 +24,16 @@ use rowan::{NodeOrToken, TextRange, TextSize};
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use vstd::prelude::*;
+
+verus! {
+
+/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+fn input(source: &str, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source), grammar)
+}
+
+} // verus!
 
 /// Nesting deeper than this is one error. libsinsp's own limit is 100
 /// frames of its descent ([`LIBSINSP_MAX_DEPTH`], a [`Refusal`]); the floor
@@ -188,7 +198,7 @@ pub(crate) fn parse_plain(source: &str) -> Parsed {
 /// formatter reads an output's `%` token (`parse_field_or_transformer`,
 /// partially): what follows it is left unread, plain tokens of the root.
 pub(crate) fn parse_operand(source: &str) -> Parsed {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = P::new(&input, false);
     let m = p.start();
     // `parse_field_or_transformer`'s own frame.
@@ -216,7 +226,7 @@ pub(crate) fn parse_operand(source: &str) -> Parsed {
 fn parse_with(source: &str, fragments: bool) -> Parsed {
     #[cfg(test)]
     TREE_PARSES.set(TREE_PARSES.get() + 1);
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, GRAMMAR);
     let mut p = P::new(&input, fragments);
     source_file(&mut p);
     let refusal = p.refusal.take();
