@@ -585,7 +585,9 @@ impl RootChecks {
 
     /// Whether `change` names an open buffer whose text is the file's on
     /// disk, and no watcher reported the file since: a workspace loaded
-    /// meanwhile read the same bytes either way.
+    /// meanwhile read the same bytes either way, if it read the file at all
+    /// (`loaded_knows`: a file made after the load listed its folder is one
+    /// it never saw, #2839).
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn is_unchanged_buffer(&self, change: &Change) -> bool {
         !self.reported.contains(&change.path)
@@ -650,7 +652,9 @@ impl RootChecks {
         if let Some(mut workspace) = self.prefetched(root) {
             let mut changes: Vec<Change> = changes
                 .into_iter()
-                .filter(|change| !self.is_unchanged_buffer(change))
+                .filter(|change| {
+                    !self.is_unchanged_buffer(change) || !loaded_knows(&workspace, change)
+                })
                 .collect();
             if self.unwatched {
                 changes.extend(self.changed_since_read(&workspace, root));
@@ -913,6 +917,19 @@ impl RootChecks {
         let workspace = self.workspace.as_ref()?;
         self.catalog.for_workspace(workspace)
     }
+}
+
+/// Whether the workspace `change`'s file is one of: an object it parsed, or a
+/// nested file it listed. A file it did not list was made after its load read
+/// the folder, whatever text the disk or a buffer now holds.
+#[cfg(not(any(target_family = "wasm", fuzzing)))]
+fn loaded_knows(workspace: &Workspace, change: &Change) -> bool {
+    let index = workspace.index();
+    index
+        .sources
+        .iter()
+        .any(|source| source.path == change.path)
+        || index.nested.iter().any(|nested| nested.path == change.path)
 }
 
 impl RootChecks {
@@ -2258,6 +2275,45 @@ mod tests {
         let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
         let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
         assert_eq!(*found, *fresh);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2839: a file made after the load listed its folder, opened as a
+    /// buffer with the text the disk now holds, is a file the load did not
+    /// see: the buffer equals the disk, but the workspace never listed the
+    /// file, so it is not "unchanged" and is handed to the workspace.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_nested_file_made_after_the_load_and_opened_as_it_is_on_disk_is_seen() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let rule = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/a.yaml"), &rule).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Made after the load listed `objects/rules`, and opened as it is.
+        let nested = root.join("objects/rules/team/c.yaml");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, &rule).unwrap();
+        let buffers = Buffers {
+            files: [(nested.clone(), rule)].into(),
+            stubs: Vec::new(),
+        };
+        let kept_has = kept
+            .workspace(&root, buffers)
+            .is_some_and(|workspace| workspace.index().nested.iter().any(|n| n.path == nested));
+        assert!(kept_has, "the kept workspace lists the nested file");
         let _ = std::fs::remove_dir_all(&root);
     }
 
