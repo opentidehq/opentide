@@ -28,8 +28,10 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `tide` | `from_node` | Bytes read as an object file, converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
 | `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
 | `tide` | `semantic` | A rule file in a template workspace that enables every platform, through `validate` and the dry run for `PREVIEW` and `RELEASE`. Over 16 KiB it is skipped |
-| `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
-| `lsp` | `framing` | The bytes as a client's raw stream, headers included |
+| `lsp` | `protocol` | A drawn `initialize` (as `session`'s), then `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
+| `lsp` | `framing` | The bytes as a client's raw stream, headers included, after a framed `initialize` when the draw asks for one |
+| `lsp` | `session` | A drawn client (workspace or none, UTF-8 positions, push or pull, watching, supplied workspace) and a drawn sequence of typed operations (open, edit a range, save, rename, files changed, `opentide/didChangeWorkspace`, cancel, every advertised request) as one batch through `serve`. A server told every change must agree with a fresh one on the final files; every range lies in its document; no `-32603` |
+| `lsp` | `message_session` | The same session, one message at a time through `MessageSession::handle` (the WASM host's entry), each disk change just before its message |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
 | `connectors`, `core` | none yet | |

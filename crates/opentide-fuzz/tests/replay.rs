@@ -69,7 +69,11 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         let path = row.path();
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("known.toml: {}: {error}", path.display()));
-        if attempt(target, &bytes).is_none() {
+        // A finding the lsp sessions look past is not looked past here.
+        opentide_fuzz::targets::lsp::strict(true);
+        let mended = attempt(target, &bytes).is_none();
+        opentide_fuzz::targets::lsp::strict(false);
+        if mended {
             outcome.mended.push(format!(
                 "{} (issue #{}) no longer fails: move it to regressions/{}/ and remove its \
                  row from known.toml",
@@ -157,6 +161,8 @@ target! {
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
+    session: session_saved, session_random;
+    message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
 }

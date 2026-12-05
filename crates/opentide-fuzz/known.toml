@@ -1,0 +1,10 @@
+
+[[known]]
+target = "session"
+input = "known/session/yaml-parse-past-the-end"
+issue = 2797
+
+[[known]]
+target = "message_session"
+input = "known/message_session/yaml-parse-past-the-end"
+issue = 2797
