@@ -784,6 +784,20 @@ mod tests {
         assert_eq!(waited, Duration::from_millis(7_000 + 2_500 + 120_000));
     }
 
+    /// Only a 429, and a 503 when the caller allows it, is resent: any other
+    /// answer, a gateway's 502 included, is the answer, even from a call
+    /// that may be repeated (the retry policy calls a 502 transient, but
+    /// this client does not resend it).
+    #[tokio::test(start_paused = true)]
+    async fn a_repeatable_call_is_not_resent_after_a_502() {
+        for status in [408, 502, 504] {
+            let (outcome, sent, waited) = run(vec![reply(status, None, "{}")], true).await;
+            assert_eq!(outcome.unwrap().answer.status, status);
+            assert_eq!(sent, 1, "{status}");
+            assert_eq!(waited, Duration::ZERO, "{status}");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_create_is_not_resent_after_a_503() {
         let (outcome, sent, waited) = run(vec![reply(503, None, "{}")], false).await;

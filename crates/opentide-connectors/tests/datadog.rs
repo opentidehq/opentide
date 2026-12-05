@@ -22,6 +22,7 @@ use opentide_connectors::datadog::{
     self, Action, Datadog, RuleDeploy, RuleOutcome, Session, StateChange, check_rule, deploy_rule,
 };
 use opentide_connectors::pace::Clock;
+use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path};
@@ -104,10 +105,26 @@ struct Stand {
 impl Stand {
     async fn start() -> Self {
         let server = MockServer::start().await;
+        let uri = server.uri();
+        Self::at(server, &uri)
+    }
+
+    /// A tenant whose API address nothing listens on: every connection is
+    /// refused. (The stand-in server is up but never asked.)
+    async fn unreachable() -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let server = MockServer::start().await;
+        Self::at(server, &format!("http://127.0.0.1:{port}"))
+    }
+
+    fn at(server: MockServer, uri: &str) -> Self {
         let setup = format!(
             "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
-             app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
-            server.uri()
+             app_key = \"$DD_APP_KEY\"\napi_url = \"{uri}/\"\n",
         );
         let tenant = Self::tenant(&setup);
         let http = HttpClient::new(&tenant.label, &tenant.http, &Self::env(), None).unwrap();
@@ -739,6 +756,131 @@ async fn a_gateway_failure_of_a_read_is_retried_on_the_shared_policy() {
         stand.slept(),
         [Duration::from_millis(500), Duration::from_secs(1)]
     );
+}
+
+/// A `GET` answered `502` on every send is sent four times (the first and
+/// three resends) and the last answer is the caller's to judge: the reply,
+/// not a rate-limit failure, since no send was rate limited.
+#[tokio::test]
+async fn a_read_answered_502_every_time_gives_the_last_answer_after_four_sends() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(502))
+        .expect(4)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 502);
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(2)
+        ]
+    );
+}
+
+/// Only a gateway's answer (502 to 504) is resent: a `408` is the caller's
+/// to judge at once, though the retry policy calls it transient.
+#[tokio::test]
+async fn a_read_answered_408_is_not_sent_again() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(408))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 408);
+    assert!(stand.slept().is_empty());
+}
+
+/// A write that got a gateway's answer reached the tenant: it is not sent
+/// again, and the answer comes back as it is.
+#[tokio::test]
+async fn a_write_answered_502_is_not_sent_again() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(502))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let reply = stand
+        .session()
+        .request(
+            &Method::POST,
+            RULES,
+            Some(&Json::Object(opentide_core::json::Object::default())),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.answer.status, 502);
+    assert!(stand.slept().is_empty());
+}
+
+/// A read whose connection was never made is sent again, up to three
+/// times, after the backoff; the failure is the last one.
+#[tokio::test]
+async fn a_read_that_cannot_connect_is_sent_again_after_the_backoff() {
+    let stand = Stand::unreachable().await;
+    let failure = stand
+        .session()
+        .request(&Method::GET, RULES, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            datadog::Failure::NoAnswer(ConnectorError::Unreachable { .. })
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(
+        stand.slept(),
+        [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(2)
+        ]
+    );
+}
+
+/// A write whose connection was never made is not sent again here: the
+/// failure comes back at once and nothing waits.
+#[tokio::test]
+async fn a_write_that_cannot_connect_is_not_sent_again() {
+    let stand = Stand::unreachable().await;
+    let failure = stand
+        .session()
+        .request(
+            &Method::POST,
+            RULES,
+            Some(&Json::Object(opentide_core::json::Object::default())),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            datadog::Failure::NoAnswer(ConnectorError::Unreachable { .. })
+        ),
+        "{failure:?}"
+    );
+    assert!(stand.slept().is_empty());
 }
 
 #[tokio::test]

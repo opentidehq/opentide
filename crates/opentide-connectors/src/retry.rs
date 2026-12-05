@@ -829,6 +829,28 @@ pub fn retry_after_nanos(value: &str, now: jiff::Timestamp) -> Option<u128> {
 mod tests {
     use super::*;
 
+    /// The statuses that say a request may succeed if sent again: a timeout,
+    /// a rate limit and the gateway's three; not a plain server error.
+    #[test]
+    fn exactly_five_statuses_are_transient() {
+        for status in 100..600 {
+            assert_eq!(
+                RetryPolicy::is_transient(StatusCode::from_u16(status).unwrap()),
+                matches!(status, 408 | 429 | 502 | 503 | 504),
+                "{status}"
+            );
+        }
+    }
+
+    /// `Debug` shows a send loop's budget and what it has used.
+    #[test]
+    fn the_send_loop_prints_its_budget() {
+        assert_eq!(
+            format!("{:?}", RetryPolicy::standard().resends(true)),
+            "Resends { max_retries: 3, retried: 0, idempotent: true, .. }"
+        );
+    }
+
     fn now() -> jiff::Timestamp {
         "2026-11-11T12:00:00Z".parse().unwrap()
     }
