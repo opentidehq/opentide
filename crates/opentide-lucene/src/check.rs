@@ -6,7 +6,7 @@ use crate::highlight::capture;
 use crate::syntax::{self, SyntaxKind as K};
 use crate::tree::{self, Node, Tree, walk_once};
 use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
-use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes, position_to_offset};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 
 #[expect(
@@ -103,12 +103,13 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         diagnostics.push(d);
     }
     // The checks ran on the joined text, where every newline is a space:
-    // move their ranges back onto the source's lines (same byte offsets).
+    // move their ranges back onto the source's lines (same byte offsets), through the
+    // joined text's line table: `position_to_offset` would scan it per finding (#2794).
     if !std::ptr::eq(text, source) {
         let source_lines = LineIndex::new(source);
         for d in &mut diagnostics {
-            let start = position_to_offset(text, d.range.start);
-            let end = position_to_offset(text, d.range.end);
+            let start = lines.offset(d.range.start);
+            let end = lines.offset(d.range.end);
             d.range = source_lines.range(ByteSpan::new(start, end));
         }
     }
