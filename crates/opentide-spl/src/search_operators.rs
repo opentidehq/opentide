@@ -414,8 +414,8 @@ fn is_field(source: &str, at: usize, end: usize) -> bool {
 /// (ADR 0014 §5). The two were copies of one rule.
 pub(crate) use super::scan::skip_hidden;
 
-/// This module's own copy of [`skip_hidden`], as it was: what the tests hold
-/// the shared rule to.
+/// This module's own copy of [`skip_hidden`] (with the comment rule of #2828): what the tests
+/// hold the shared rule to.
 #[cfg(test)]
 pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
@@ -423,11 +423,15 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
         return None;
     }
     if bytes[i..end].starts_with(b"```") {
-        let close = bytes[i + 3..end]
-            .windows(3)
-            .position(|run| run == b"```")
-            .map_or(end, |at| i + 3 + at + 3);
-        return Some(close);
+        // A comment ends after the whole run of backticks that closes it (as the lexer lexes
+        // it); one that never closes is no comment, and its first backtick is a macro's.
+        if let Some(at) = bytes[i + 3..end].windows(3).position(|run| run == b"```") {
+            let mut close = i + 3 + at + 3;
+            while close < end && bytes[close] == b'`' {
+                close += 1;
+            }
+            return Some(close);
+        }
     }
     match bytes[i] {
         b'"' | b'\'' => {

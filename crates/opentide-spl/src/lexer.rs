@@ -6164,6 +6164,30 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked} comments compared");
+        // A comment that never closes is no comment to the lexer: it lexes the backticks
+        // one by one (the last of a run may open a macro) and the text after them as any
+        // other. `skip_comment` finds none either, and leaves them to the macro scan (it
+        // used to hide the rest of the text).
+        let mut unclosed = 0;
+        for open in 3..=8 {
+            for tail in ["", "abc *foo*", " x", "a`b", "`m`", "``", "x ``"] {
+                let text = format!("{}{tail}", "`".repeat(open));
+                if scan_tick(&text).is_some() {
+                    continue;
+                }
+                assert_eq!(
+                    crate::scan::skip_comment(&text, 0, text.len()),
+                    None,
+                    "{text:?}"
+                );
+                assert!(
+                    kinds(&text).iter().all(|(kind, _)| *kind != K::COMMENT),
+                    "{text:?}"
+                );
+                unclosed += 1;
+            }
+        }
+        assert!(unclosed >= 15, "{unclosed} unclosed comments compared");
         // The tree agrees: the macro glued to a four-backtick close is no macro.
         let tokens = kinds("```note````m` x");
         assert_eq!(tokens[0], (K::COMMENT, "```note````"), "{tokens:?}");
