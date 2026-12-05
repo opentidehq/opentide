@@ -34,6 +34,25 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
 | `connectors`, `core` | none yet | |
 
+## Oracles
+
+A panic finds crashes; `src/oracles.rs` states what a right answer is (#2767). Each oracle panics with
+what it saw and returns when the statement holds, and each has a unit test that hands it a crafted bad
+answer.
+
+| Oracle | Statement | Used by |
+|--------|-----------|---------|
+| `lossless(text, tree)` | the tree prints back the input | the language targets whose crate gives its tree (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog) |
+| `tokens_tile(text, spans, cover)` | sorted, in bounds, on characters, no overlap; no gap with `Cover::Whole` | every language target (highlight tokens, `Sparse`) |
+| `ranges_valid(text, ranges)`, `spans_valid` | both ends in the text, start <= end, on characters in UTF-8 and UTF-16 | every language target: diagnostics and tokens |
+| `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
+| `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
+| `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
+| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (#2774 on) |
+
+Counters are thread-local: a target reads them on the thread that did the work. The envelope check
+stays in `serve`.
+
 ## Replaying
 
 ```bash
