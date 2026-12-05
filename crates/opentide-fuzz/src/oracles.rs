@@ -360,10 +360,15 @@ pub mod budgets {
         per_byte: 0,
         fixed: 0,
     };
-    /// The same for a Tide YAML file: the editor requests convert the offsets
-    /// the target asks at (`position_to_offset` always scans), a constant
-    /// number of scans whatever the text's size (16 on 166 bytes, 16 on 4537,
-    /// #2774), so a bound of work in the requests, not in the text.
+    /// The same for a Tide YAML file only (`targets::lang::Work::check` picks it
+    /// for `LanguageId::TideYaml`). The Tide target asks `analyze` and then
+    /// hover, completion and signature help at four offsets: each of the twelve
+    /// requests converts its offset with `position_to_offset`, which always
+    /// scans the text from its start (it has no table of its own). Measured
+    /// under #2774: 12 to 16 scans on inputs of 166 to 4537 bytes, the same
+    /// count whatever the size, so the work is a constant number of linear
+    /// scans, not one scan a finding. 32 is that constant with room; a count
+    /// that grows with the text still fails (`per_byte` is 0).
     pub const TIDE_SCANS: Budget = Budget {
         per_byte: 0,
         fixed: 32,
