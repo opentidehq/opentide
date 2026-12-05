@@ -879,6 +879,6 @@ fn hostile_openers_lex_in_linear_time() {
     for source in sources {
         let lexemes = crate::lexer::lex(&source);
         let end = lexemes.last().map_or(0, |l| usize::from(l.range.end()));
-        assert_eq!(end, source.len(), "{:?}", &source[..source.len().min(12)]);
+        assert_eq!(end, source.len(), "{:?}", source.get(..12));
     }
 }

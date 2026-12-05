@@ -682,6 +682,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
 /// most two bytes for each byte past `start`, which is the front it moves.
 #[expect(
     clippy::many_single_char_names,
+    clippy::too_many_lines,
     reason = "the loop invariants are the proof (#2711)"
 )]
 pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
@@ -790,7 +791,11 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
     }
     // No odd run: `i` reached the limit, which is the source's end unless a scan found that
     // no backtick follows.
-    let r: Option<usize> = run.map(|re| re - 1);
+    #[expect(clippy::manual_map, reason = "Verus reads a match, not a closure")]
+    let r: Option<usize> = match run {
+        Some(re) => Some(re - 1),
+        None => None,
+    };
     let ghost end: int = match r {
         Some(e) => e as int,
         None => start as int + 1,
