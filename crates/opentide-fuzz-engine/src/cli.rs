@@ -9,9 +9,10 @@ use std::time::Duration;
 
 /// Fuzz one target until the time is up or it crashes.
 ///
-/// Exit status: 0 the time ran out, 2 a usage error or the engine failed; a crash or a
-/// timeout of the target ends the process with the status LibAFL's in-process handler
-/// gives (55) after saving the input to `<out>/crashes`.
+/// Exit status: 0 the time ran out, 2 a usage error or the engine failed. A crash or a
+/// timeout of the target ends the process after LibAFL's in-process handler has saved the
+/// input to `<out>/crashes`; a panic ends it with SIGABRT (134), as the `fuzz` profile
+/// aborts on panic.
 #[derive(Parser, Debug)]
 #[command(name = "opentide-fuzz-engine")]
 pub struct Args {
@@ -144,6 +145,9 @@ mod tests {
 
     #[test]
     fn a_short_run_ends_with_success_and_a_failing_one_with_a_status_of_2() {
+        let _one = crate::engine::ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let dir = out.path().join("run");
         let dir = dir.to_str().expect("a UTF-8 path");
@@ -171,6 +175,9 @@ mod tests {
 
     #[test]
     fn seeds_start_the_corpus() {
+        let _one = crate::engine::ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let seed = out.path().join("seed");
         std::fs::write(&seed, b"seed input bytes").expect("write the seed");

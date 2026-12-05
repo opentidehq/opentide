@@ -330,6 +330,8 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # (the hooks and the wrapper's flags are rustc's: a new release can break them).
     "fuzz": (
         "crates/opentide-fuzz-engine/*",
+        # The targets and seeds the smoke test runs (`magic`, `kql`) and `all()`.
+        "crates/opentide-fuzz/*",
         "xtask/src/fuzz/*",
         "rust-toolchain.toml",
     ),

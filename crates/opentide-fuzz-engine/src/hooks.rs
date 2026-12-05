@@ -22,6 +22,10 @@ use std::sync::{Mutex, PoisonError};
 /// How many comparisons one execution logs; the rest are dropped.
 pub const LOG_CAPACITY: usize = 1 << 14;
 
+/// The most case values a switch table may claim: the words of `count + 2` entries must fit
+/// in `isize::MAX` bytes, the bound `slice::from_raw_parts` states.
+const MAX_CASES: usize = isize::MAX as usize / size_of::<u64>() - 2;
+
 /// The bit of an entry's width byte that says the left operand is a compile-time
 /// constant (`__sanitizer_cov_trace_const_cmp*`, the switch's cases).
 const CONSTANT: u8 = 0x10;
@@ -282,15 +286,18 @@ pub extern "C" fn __sanitizer_cov_trace_switch(value: u64, cases: *const u64) {
     #[expect(unsafe_code, reason = "reads the count LLVM wrote at the table's head")]
     // SAFETY: LLVM passes a table that starts with the number of case values.
     let count = unsafe { cases.read() };
-    let Ok(count) = usize::try_from(count) else {
+    // A count past what one allocation can hold is not LLVM's: `from_raw_parts` would be
+    // undefined behaviour before anything is read.
+    let Some(count) = usize::try_from(count).ok().filter(|&n| n <= MAX_CASES) else {
         return;
     };
     #[expect(
         unsafe_code,
         reason = "views the whole table LLVM laid out, once its length is known"
     )]
-    // SAFETY: the table holds the count, the bit width and `count` case values.
-    let table = unsafe { std::slice::from_raw_parts(cases, count.saturating_add(2)) };
+    // SAFETY: the table holds the count, the bit width and `count` case values, and `count + 2`
+    // words fit in `isize::MAX` bytes: the guard above refuses any count past `MAX_CASES`.
+    let table = unsafe { std::slice::from_raw_parts(cases, count + 2) };
     record_switch(value, table);
 }
 
@@ -450,11 +457,18 @@ mod tests {
         record_switch(1, &[]);
         record_switch(1, &[0]);
         record_switch(1, &[1, 1 << 40, 5]);
+        // A count no allocation could hold is refused before the slice is built.
+        let hostile: [u64; 3] = [u64::MAX, 32, 1];
+        __sanitizer_cov_trace_switch(1, hostile.as_ptr());
+        let past: [u64; 3] = [MAX_CASES as u64 + 1, 32, 1];
+        __sanitizer_cov_trace_switch(1, past.as_ptr());
     }
 
     #[test]
     fn counters_init_registers_the_bounds() {
-        let mut counters = [0_u8; 16];
+        // Leaked: the process-wide registry keeps the address, and a later `maps()` in the same
+        // process (the loop's tests, under `cargo test`) must not read a dead stack frame.
+        let counters: &'static mut [u8] = Box::leak(vec![0_u8; 16].into_boxed_slice());
         let range = counters.as_mut_ptr_range();
         __sanitizer_cov_8bit_counters_init(range.start, range.end);
         __sanitizer_cov_8bit_counters_init(range.end, range.start); // reversed: ignored

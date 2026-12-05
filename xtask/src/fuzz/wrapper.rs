@@ -94,15 +94,21 @@ impl Call {
     }
 }
 
-/// The names `OPENTIDE_FUZZ_INSTRUMENT` lists, as rustc spells them. An empty value
-/// narrows nothing, as an unset one.
+/// The names `OPENTIDE_FUZZ_INSTRUMENT` lists, as rustc spells them, sorted and without
+/// repeats. An empty value narrows nothing, as an unset one; `none` instruments no crate.
 #[must_use]
 pub fn parse_instrument(value: Option<&str>) -> Option<Vec<String>> {
-    let names: Vec<String> = value?
+    let value = value?.trim();
+    if value == "none" {
+        return Some(Vec::new());
+    }
+    let mut names: Vec<String> = value
         .split(',')
         .map(|name| name.trim().replace('-', "_"))
         .filter(|name| !name.is_empty())
         .collect();
+    names.sort();
+    names.dedup();
     (!names.is_empty()).then_some(names)
 }
 
@@ -307,6 +313,21 @@ mod tests {
         assert_eq!(
             extra_flags(&call(&lsp), &only(&names)),
             ["--cfg", "fuzzing"]
+        );
+    }
+
+    #[test]
+    fn none_instruments_no_crate_and_the_list_is_a_set() {
+        let none = parse_instrument(Some("none")).expect("an explicit none");
+        assert!(none.is_empty());
+        assert!(!instrumented(&call(KQL_TARGET), Some(&none)));
+        assert_eq!(
+            extra_flags(&call(KQL_TARGET), &only(&none)),
+            ["--cfg", "fuzzing"]
+        );
+        assert_eq!(
+            parse_instrument(Some("opentide-spl,opentide_kql,opentide-spl")),
+            Some(vec!["opentide_kql".to_string(), "opentide_spl".to_string()])
         );
     }
 
