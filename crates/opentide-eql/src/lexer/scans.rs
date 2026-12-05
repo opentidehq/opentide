@@ -540,7 +540,7 @@ fn find_open(b: &[u8], from: usize, to: usize, rd: &mut Ghost<int>) -> (r: bool)
 {
     let _len = b.len();
     let mut i = from;
-    while i + 1 < to
+    while to - i >= 2
         invariant
             from <= i <= to,
             to <= b@.len(),
