@@ -166,10 +166,13 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
 }
 
 /// Whether a word continues after a `'` string that ends at `e`: the next
-/// character is not a space or one of `"()[]|=<>!,` and a backtick. A
-/// character class of Unicode, which `word_continues` reads and the proof
-/// does not model.
-pub uninterp spec fn continues(b: Seq<u8>, e: int) -> bool;
+/// character is not a space or one of `"()[]|=<>!,` and a backtick. That is
+/// `stops_word` not holding at `e`: white space is read from the character's
+/// UTF-8 bytes (`opentide_spec::white_space_at`, which a test holds to
+/// `char::is_whitespace` for every `char`), and the other characters are ASCII.
+pub open spec fn continues(b: Seq<u8>, e: int) -> bool {
+    !stops_word(b, e)
+}
 
 /// The reference string scan at the quote at `at`, without a memo: the end of
 /// the string, or none when it never closes or, in a search, a word continues
@@ -185,17 +188,13 @@ pub open spec fn string_ref(b: Seq<u8>, quote: u8, in_search: bool, at: int) -> 
     }
 }
 
-/// Whether a word continues after the string that ends at `end` of `s`.
-/// Trusted: `str::chars` and `char::is_whitespace` are outside the proof
-/// (docs/internal/proofs.md).
-#[verifier::external_body]
+/// Whether a word continues after the string that ends at `end` of `s`: no
+/// stop byte and no white space starts there (`word_stops`).
 fn word_continues(s: &str, end: usize) -> (r: bool)
     ensures
         r == continues(s.spec_bytes(), end as int),
 {
-    s.get(end..).and_then(|rest| rest.chars().next()).is_some_and(|c| {
-        !c.is_whitespace() && !"\"()[]|=<>!,`".contains(c)
-    })
+    !word_stops(s.as_bytes(), end)
 }
 
 /// A scan from `i` ends inside the source: after a `quote` it reads, or where
