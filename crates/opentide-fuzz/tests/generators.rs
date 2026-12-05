@@ -193,3 +193,39 @@ fn a_faulted_configuration_is_usually_found() {
         "{shown} of {faulted} faults are found"
     );
 }
+
+/// A valid rule is also valid for the whole of `validate`: the models, the
+/// platform checks, the compile check and the query engines, in a workspace
+/// that enables every platform. A block the pool holds can fail a check the
+/// models do not make (a query that a platform's engine refuses once the
+/// rule's other fields are drawn), so the bar is a share, not all.
+#[test]
+fn most_valid_rules_pass_the_whole_of_validate() {
+    use opentide_fuzz::targets::tide::semantic_run_in;
+    let (mut total, mut clean) = (0, 0);
+    let mut first = None;
+    for seed in 0..120 {
+        let data = bytes(seed + 40_000, 600);
+        let mut u = Unstructured::new(&data);
+        let mut draw = Draw::new(&mut u);
+        let kind = if seed % 2 == 0 {
+            ObjectKind::RuleV1_1
+        } else {
+            ObjectKind::RuleV1_0
+        };
+        let value = objects::valid(&mut draw, kind);
+        let rule = objects::finish_without_fault(&mut draw, kind, value);
+        let (validation, _) = semantic_run_in(rule.text.as_bytes(), None).unwrap();
+        total += 1;
+        if validation.report.issues.is_empty() {
+            clean += 1;
+        } else if first.is_none() {
+            first = Some(format!("{:?}\n{}", validation.report.issues, rule.text));
+        }
+    }
+    assert!(
+        f64::from(clean) / f64::from(total) > 0.8,
+        "{clean} of {total} valid rules are clean; the first that is not:\n{}",
+        first.unwrap_or_default()
+    );
+}

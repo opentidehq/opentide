@@ -154,6 +154,9 @@ target! {
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;
+    revisions: revisions_saved, revisions_random;
+    config_resolve: config_resolve_saved, config_resolve_random;
+    vocabularies: vocabularies_saved, vocabularies_random;
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;

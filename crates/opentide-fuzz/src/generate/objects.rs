@@ -7,6 +7,11 @@
 //! [`object`] draws the kind too. A rule carries a block for any of the 14
 //! platforms ([`pools`](super::pools): the blocks of the repository's
 //! fixtures), with the block's own `status` and `enabled` varied.
+//!
+//! The fields that name another object (a rule's `detection_model`, a threat's
+//! `chaining`, an objective's `threats`, a signal's `parent`) are left out:
+//! only a workspace that holds the object resolves them, and a valid object
+//! here is one `validate` accepts alone. #2775 draws them over a workspace.
 
 use opentide_core::json::Json;
 
@@ -288,9 +293,6 @@ pub fn rule(draw: &mut Draw<'_, '_>, newest: bool) -> Json {
         if draw.flip() {
             map.insert("references".to_owned(), references(draw));
         }
-        if draw.chance(1, 3) {
-            map.insert("detection_model".to_owned(), Json::Str(draw.uuid()));
-        }
         if draw.flip() {
             map.insert("response".to_owned(), response(draw));
         }
@@ -346,15 +348,6 @@ pub fn threat(draw: &mut Draw<'_, '_>) -> Json {
         }
         if draw.chance(1, 3) {
             map.insert(
-                "chaining".to_owned(),
-                Json::Array(vec![Json::object([
-                    ("relation", Json::str("preceded_by")),
-                    ("vector", Json::Str(draw.uuid())),
-                ])]),
-            );
-        }
-        if draw.chance(1, 3) {
-            map.insert(
                 "cve".to_owned(),
                 Json::Array(vec![Json::Str(format!(
                     "CVE-{}-{:04}",
@@ -405,9 +398,6 @@ fn signal(draw: &mut Draw<'_, '_>) -> Json {
             map.insert("effort".to_owned(), Json::Int(draw.range(1, 5)));
         }
         if draw.chance(1, 3) {
-            map.insert("parent".to_owned(), Json::Str(draw.uuid()));
-        }
-        if draw.chance(1, 3) {
             map.insert(
                 "examples".to_owned(),
                 Json::Array(vec![Json::object([
@@ -442,12 +432,6 @@ pub fn objective(draw: &mut Draw<'_, '_>) -> Json {
     if let Json::Object(map) = &mut body {
         if draw.flip() {
             map.insert("investment".to_owned(), Json::str("Medium"));
-        }
-        if draw.flip() {
-            map.insert(
-                "threats".to_owned(),
-                Json::Array(vec![Json::Str(draw.uuid())]),
-            );
         }
         if draw.flip() {
             map.insert(

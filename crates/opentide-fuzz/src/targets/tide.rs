@@ -5,21 +5,25 @@
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
+pub mod objects;
+
 use super::lang::exercise;
 use crate::Target;
 use crate::input::{rest, text};
 use crate::oracles;
 
-/// The Tide targets.
+/// The Tide targets of the older kind; [`objects::TARGETS`] are the rest.
+/// `tide`, `from_node` and `semantic` read a mode byte first
+/// ([`objects::mode`]): format 2.
 pub const TARGETS: &[Target] = &[
     Target {
         name: "tide",
-        format: 1,
+        format: 2,
         run: tide,
     },
     Target {
         name: "from_node",
-        format: 1,
+        format: 2,
         run: from_node_target,
     },
     Target {
@@ -29,18 +33,26 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "semantic",
-        format: 1,
+        format: 2,
         run: semantic_target,
     },
 ];
 
 fn tide(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    exercise(LanguageId::TideYaml, text(u));
+    // Raw: the text up to the first invalid byte. Generated: an object.
+    match objects::mode(u) {
+        objects::Mode::Raw => exercise(LanguageId::TideYaml, text(u)),
+        objects::Mode::Generated => {
+            let object = objects::objects_from(u);
+            exercise(LanguageId::TideYaml, &object.text);
+        }
+    }
     Ok(())
 }
 
 fn from_node_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    from_node(rest(u));
+    let (bytes, _) = objects::object_input(u);
+    from_node(&bytes);
     Ok(())
 }
 
@@ -50,7 +62,10 @@ fn config(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 }
 
 fn semantic_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    semantic(rest(u));
+    match objects::mode(u) {
+        objects::Mode::Raw => semantic(rest(u)),
+        objects::Mode::Generated => objects::semantic_generated(u),
+    }
     Ok(())
 }
 
@@ -268,6 +283,16 @@ pub fn semantic_platforms() -> impl Iterator<Item = &'static str> {
 
 /// The template workspace in memory, `rule` its one rule file.
 pub fn semantic_workspace(rule: &[u8]) -> Option<opentide_workspace::Workspace> {
+    semantic_workspace_in(rule, None)
+}
+
+/// The workspace of [`semantic_workspace`] with `config`'s files written
+/// under `.opentide/configurations/` (a platform it has no file for stays
+/// enabled without a tenant).
+pub fn semantic_workspace_in(
+    rule: &[u8],
+    config: Option<&crate::generate::config::Config>,
+) -> Option<opentide_workspace::Workspace> {
     use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -275,9 +300,19 @@ pub fn semantic_workspace(rule: &[u8]) -> Option<opentide_workspace::Workspace> 
     fs.create_dir("/ws/.opentide/configurations/platforms");
     fs.create_dir("/ws/objects/rules");
     for platform in semantic_platforms() {
+        let own = format!("platforms/{platform}.toml");
+        if config.is_some_and(|config| config.text(&own).is_some()) {
+            continue;
+        }
         fs.write(
             format!("/ws/.opentide/configurations/platforms/{platform}.toml"),
             "[platform]\nenabled = true\n",
+        );
+    }
+    for file in config.iter().flat_map(|config| &config.files) {
+        fs.write(
+            format!("/ws/.opentide/configurations/{}", file.path),
+            file.text.as_str(),
         );
     }
     fs.write(SEMANTIC_RULE, rule);
@@ -312,6 +347,26 @@ pub struct SemanticRun {
     reason = "the template's configuration is fixed: a failure to read it is the harness's bug"
 )]
 pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
+    let (validation, dry_run) = semantic_run_in(data, None)?;
+    // The template's configuration is fixed, not fuzzed: a failure to read it
+    // is the harness's bug, so it panics rather than skip every input.
+    Some(SemanticRun {
+        validation,
+        dry_run: dry_run.expect("the template workspace's configuration reads"),
+    })
+}
+
+/// [`semantic_run`] over the workspace `config` writes (`None`: the
+/// template's own). A generated configuration can be one the dry run cannot
+/// read (one field of it is wrong): the validation still ran, and the dry
+/// run is `None`.
+pub fn semantic_run_in(
+    data: &[u8],
+    config: Option<&crate::generate::config::Config>,
+) -> Option<(
+    opentide_workspace::validate::Validation,
+    Option<opentide_compile::dry_run::Outcome>,
+)> {
     use opentide_compile::dry_run::{self, Request};
     use opentide_compile::plan::Scope;
     use opentide_compile::validate::Compilers;
@@ -329,19 +384,18 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
     {
         let _ = opentide_core::json::Json::from_node(root).to_compact();
     }
-    let workspace = semantic_workspace(data)?;
+    let workspace = semantic_workspace_in(data, config)?;
     let validation = workspace.validate(&ValidateOptions {
         query_check: Some(&opentide_analysis::queries::EngineQueries),
         compile_check: Some(&Compilers),
         ..ValidateOptions::default()
     });
-    // The template's configuration is fixed, not fuzzed: a failure to read it
-    // is the harness's bug, so it panics rather than skip every input.
-    let owned = opentide_compile::Owned::new(
+    let Ok(owned) = opentide_compile::Owned::new(
         VOCABULARIES.get_or_init(Vocabularies::bundled),
         &workspace.configuration().resolved,
-    )
-    .expect("the template workspace's configuration reads");
+    ) else {
+        return Some((validation, None));
+    };
     let request = Request {
         strategies: vec!["PREVIEW".to_owned(), "RELEASE".to_owned()],
         all: true,
@@ -354,10 +408,7 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
         };
     // Every variable a tenant names is set: nothing stops before the compile.
     let dry_run = dry_run::run(&workspace, &owned, &request, &changed, &|_| true);
-    Some(SemanticRun {
-        validation,
-        dry_run,
-    })
+    Some((validation, Some(dry_run)))
 }
 
 /// The semantic layer (#1946): a rule file from arbitrary bytes in a template
@@ -367,17 +418,50 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
 /// panic is the failure, and so is a dry run that ends in an exit code the
 /// command does not have or a validation issue without a code.
 pub fn semantic(data: &[u8]) {
-    let Some(run) = semantic_run(data) else {
+    let Some((validation, dry_run)) = semantic_run_in(data, None) else {
         return;
     };
-    let outcome = &run.dry_run;
+    semantic_check(data, &validation, dry_run.as_ref());
+}
+
+/// What a `validate` and a dry run of the rule file `data` must hold (#2774):
+/// every issue has a code and a line inside the file, the dry run ends in an
+/// exit code the command has, and its payload is JSON that reads back.
+pub fn semantic_check(
+    data: &[u8],
+    validation: &opentide_workspace::validate::Validation,
+    dry_run: Option<&opentide_compile::dry_run::Outcome>,
+) {
+    use opentide_core::json::Json;
+    // An upper bound on the file's lines (`\r\n` counts twice here).
+    let lines = data.split(|b| matches!(b, b'\r' | b'\n')).count() + 1;
+    let rule = std::path::Path::new(SEMANTIC_RULE);
+    for issue in validation
+        .report
+        .issues
+        .iter()
+        .chain(&validation.report.warnings)
+    {
+        assert!(!issue.code.is_empty(), "{issue:?}");
+        if issue.file_path.as_deref() == Some(rule) {
+            assert!(
+                issue.line.is_none_or(|line| line >= 1 && line <= lines)
+                    && issue.yaml_line.is_none_or(|line| line < lines),
+                "{issue:?}: outside the {lines} lines of the rule"
+            );
+        }
+    }
+    let Some(outcome) = dry_run else {
+        return;
+    };
     assert!(
         matches!(outcome.exit_code, 0..=2),
         "exit {}",
         outcome.exit_code
     );
-    let _ = opentide_core::json::Json::Object(outcome.payload.clone()).to_compact();
-    for issue in &run.validation.report.issues {
-        assert!(!issue.code.is_empty(), "{issue:?}");
-    }
+    let payload = Json::Object(outcome.payload.clone()).to_compact();
+    assert!(
+        Json::parse(&payload).is_ok(),
+        "the dry run's payload is not JSON: {payload}"
+    );
 }

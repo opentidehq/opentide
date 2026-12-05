@@ -306,6 +306,14 @@ pub mod budgets {
         per_byte: 0,
         fixed: 0,
     };
+    /// The same for a Tide YAML file: the editor requests convert the offsets
+    /// the target asks at (`position_to_offset` always scans), a constant
+    /// number of scans whatever the text's size (16 on 166 bytes, 16 on 4537,
+    /// #2774), so a bound of work in the requests, not in the text.
+    pub const TIDE_SCANS: Budget = Budget {
+        per_byte: 0,
+        fixed: 32,
+    };
     /// `opentide_spl::nested_scans` (debug builds): each level of a subsearch is
     /// scanned a bounded number of times (`tests/subsearch_depth.rs`).
     pub const SPL_NESTED: Budget = Budget {

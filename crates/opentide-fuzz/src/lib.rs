@@ -49,6 +49,7 @@ pub fn all() -> &'static [Target] {
         [
             targets::lang::TARGETS,
             targets::tide::TARGETS,
+            targets::tide::objects::TARGETS,
             targets::lsp::TARGETS,
             targets::cli::TARGETS,
             targets::connectors::TARGETS,
@@ -98,8 +99,8 @@ mod tests {
     }
 
     #[test]
-    fn today_s_twenty_targets_are_all_there() {
+    fn every_target_is_listed() {
         let names: Vec<&str> = all().iter().map(|target| target.name).collect();
-        assert_eq!(names.len(), 20, "{names:?}");
+        assert_eq!(names.len(), 23, "{names:?}");
     }
 }

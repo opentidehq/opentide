@@ -111,7 +111,10 @@ impl<'u, 'a> Draw<'u, 'a> {
 
     /// `true` with probability `numerator / denominator`.
     pub fn chance(&mut self, numerator: u8, denominator: u8) -> bool {
-        denominator != 0 && self.u.ratio(numerator, denominator).unwrap_or(false)
+        let denominator = usize::from(denominator);
+        // Counted from the top, so that no bytes left is `false`.
+        denominator != 0
+            && self.below(denominator) >= denominator.saturating_sub(usize::from(numerator))
     }
 
     /// A fair coin.

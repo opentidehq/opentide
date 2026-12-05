@@ -129,21 +129,16 @@ impl Yaml<'_, '_, '_> {
     }
 
     fn string(&mut self, text: &str, indent: usize) -> String {
-        if literal_safe(text) && self.draw.chance(3, 4) {
-            let pad = " ".repeat(indent + 2);
-            if self.draw.chance(1, 8) {
-                // `|-` strips the one line feed: write it without.
-                return self.literal_strip(text, &pad);
+        let pad = " ".repeat(indent + 2);
+        if self.draw.chance(3, 4) {
+            // A literal block holds a text of several lines exactly: `|`
+            // keeps its closing line feed, `|-` is for a text with none.
+            if literal_safe(text) {
+                return Self::literal("|", text.strip_suffix('\n').unwrap_or(text), &pad);
             }
-            let mut out = String::from("|");
-            for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
-                out.push('\n');
-                if !line.is_empty() {
-                    out.push_str(&pad);
-                    out.push_str(line);
-                }
+            if text.contains('\n') && literal_safe(&format!("{text}\n")) {
+                return Self::literal("|-", text, &pad);
             }
-            return out;
         }
         match self.draw.below(4) {
             0 if plain_safe(text) => text.to_owned(),
@@ -156,10 +151,8 @@ impl Yaml<'_, '_, '_> {
         }
     }
 
-    fn literal_strip(&mut self, text: &str, pad: &str) -> String {
-        // `|-`: the text without its closing line feed.
-        let mut out = String::from("|-");
-        let body = text.strip_suffix('\n').unwrap_or(text);
+    fn literal(header: &str, body: &str, pad: &str) -> String {
+        let mut out = String::from(header);
         for line in body.split('\n') {
             out.push('\n');
             if !line.is_empty() {
