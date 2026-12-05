@@ -404,7 +404,7 @@ pub enum CiPlatform {
 }
 
 /// `opentide`: the root and its options.
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "opentide",
     about = "Spec-driven development for agentic detection engineering",
@@ -472,6 +472,25 @@ pub struct Cli {
     pub show_completion: bool,
     #[command(subcommand)]
     pub command: Option<RootCommand>,
+}
+
+impl std::fmt::Debug for Cli {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cli")
+            .field("repo", &self.repo)
+            .field("data", &self.data)
+            .field("debug", &self.debug)
+            .field("quiet", &self.quiet)
+            .field("verbose", &self.verbose)
+            .field("no_color", &self.no_color)
+            .field("json_output", &self.json_output)
+            .field("proxy", &crate::redact::proxy_shown(self.proxy.as_deref()))
+            .field("version", &self.version)
+            .field("install_completion", &self.install_completion)
+            .field("show_completion", &self.show_completion)
+            .field("command", &self.command)
+            .finish()
+    }
 }
 
 /// `opentide extract`.
