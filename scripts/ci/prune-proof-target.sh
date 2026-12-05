@@ -15,7 +15,7 @@ set -euo pipefail
 target="${1:?usage: prune-proof-target.sh <target directory>}"
 [[ -d "${target}" ]] || exit 0
 
-rm -rf "${target}/cargo-timings" "${target}/verus/cargo-timings"
+find "${target}" -type d -name cargo-timings -prune -exec rm -rf {} +
 find "${target}" -type d -name incremental -prune -exec rm -rf {} +
 find "${target}" \( \
     -name 'opentide-*' -o -name 'opentide_*' -o -name 'libopentide_*' \

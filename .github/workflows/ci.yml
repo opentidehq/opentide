@@ -1836,7 +1836,10 @@ jobs:
         with:
           path: target
           key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: ${{ steps.pin.outputs.key }}-target-
+          # A pull request may start from an older lock file's build; a push
+          # builds a new lock file's from scratch, so the cache it saves holds
+          # no third-party crate the lock file has dropped.
+          restore-keys: ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
       # The driver builds with the workspace's toolchain; it runs `cargo
       # verus` with Verus's.
       - name: Set up Rust

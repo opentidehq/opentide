@@ -120,25 +120,41 @@ pub fn judge(budgets: &Budgets, name: &str, seconds: f64) -> Verdict {
 
 /// The report of the crates proved: each one's time, slowest first, with its
 /// verdict when `budgets` is given; and whether every crate is within its
-/// limit. A crate the timing report does not hold is an error: the report
-/// is not this run's.
+/// limit.
+///
+/// Cargo leaves out of its report a crate it found fresh: its sources and
+/// everything below it unchanged since its last proof, so nothing was proved
+/// again. Without `budgets` (a local run) such a crate is listed as fresh.
+/// With them it is an error: CI's proof job prunes every workspace crate from
+/// its cache (scripts/ci/prune-proof-target.sh), so each one it is asked to
+/// prove is rebuilt, and a crate missing from the report means the report is
+/// not this run's.
 pub fn report(
     times: &BTreeMap<String, f64>,
     proved: &[&str],
     budgets: Option<&Budgets>,
 ) -> Result<(String, bool)> {
     let mut rows: Vec<(&str, f64)> = Vec::with_capacity(proved.len());
+    let mut fresh: Vec<&str> = Vec::new();
     for &name in proved {
-        let seconds = times
-            .get(name)
-            .copied()
-            .with_context(|| format!("{name} is not in the timing report"))?;
-        rows.push((name, seconds));
+        match times.get(name) {
+            Some(&seconds) => rows.push((name, seconds)),
+            None if budgets.is_none() => fresh.push(name),
+            None => bail!(
+                "{name} is not in the timing report: a budgeted run proves every crate it \
+                 names (clear the target's workspace crates first)"
+            ),
+        }
     }
     rows.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
     let mut out = String::new();
     let mut passed = true;
-    let width = rows.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    let width = rows
+        .iter()
+        .map(|(name, _)| name.len())
+        .chain(fresh.iter().map(|name| name.len()))
+        .max()
+        .unwrap_or(0);
     for (name, seconds) in rows {
         let note = match budgets.map(|b| (judge(b, name, seconds), b.budget.get(name))) {
             None => String::new(),
@@ -153,6 +169,12 @@ pub fn report(
             Some((_, _)) => "  no budget: record one (--record)".to_owned(),
         };
         let _ = writeln!(out, "  {name:<width$}  {seconds:>7.1} s{note}");
+    }
+    for name in fresh {
+        let _ = writeln!(
+            out,
+            "  {name:<width$}  fresh: unchanged since its last proof, not proved again"
+        );
     }
     Ok((out, passed))
 }
@@ -275,7 +297,11 @@ const CONCURRENCY_DATA = [];
                 .1
         );
         assert!(report(&times, &["opentide-core"], None).unwrap().1);
-        assert!(report(&times, &["opentide-cli"], None).is_err());
+        // A crate cargo found fresh: listed as such locally, an error when
+        // budgeted (CI prunes every workspace crate, so it must be rebuilt).
+        let (table, within) = report(&times, &["opentide-cli"], None).unwrap();
+        assert!(within && table.contains("opentide-cli") && table.contains("fresh"));
+        assert!(report(&times, &["opentide-cli"], Some(&budgets)).is_err());
     }
 
     #[test]
