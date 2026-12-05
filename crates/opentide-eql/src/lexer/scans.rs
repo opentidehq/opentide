@@ -29,11 +29,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-/// The simulation of a nested comment may do this many steps for each byte of the source.
-pub(super) const FUEL_PER_BYTE: usize = 6;
-
 /// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
-/// comments: [`FUEL_PER_BYTE`] steps for each byte and 4096 more, saturating.
+/// comments: 6 steps for each byte and 4096 more, saturating.
 pub(crate) open spec fn fuel_spec(n: int) -> int {
     if 6 * n + 4096 <= usize::MAX {
         6 * n + 4096
@@ -640,10 +637,10 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         }
         i += 1;
     }
-    let ex = if i < len {
-        i + 1
+    let ghost ex: int = if i < len {
+        i as int + 1
     } else {
-        len
+        len as int
     };
     let r = if i < len && b[i] == quote {
         Some(i + 1)
@@ -663,12 +660,12 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         }
         lemma_mono(before, bs, end);
     }
-    let ghost reads = ex - (start + 2);
+    let ghost reads = ex - (start as int + 2);
     memo.reads = Ghost(memo.reads@ + reads);
     if quote == b'"' {
-        memo.qd = Ghost(ex as int);
+        memo.qd = Ghost(ex);
     } else {
-        memo.qs = Ghost(ex as int);
+        memo.qs = Ghost(ex);
     }
     memo.last = Ghost(end);
     r
@@ -683,6 +680,10 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
 /// reaches the end of the source without a close records, once, that no backtick follows the
 /// last run (`tail`), so no later scan reads those bytes: the one scan paid for them reads at
 /// most two bytes for each byte past `start`, which is the front it moves.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the loop invariants are the proof (#2711)"
+)]
 pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -776,7 +777,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
                 if let Some(re) = run {
                     assert(forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8);
                 }
-            }
+            };
         }
     }
     if let Some(e) = found {
@@ -789,10 +790,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
     }
     // No odd run: `i` reached the limit, which is the source's end unless a scan found that
     // no backtick follows.
-    let r: Option<usize> = match run {
-        Some(re) => Some(re - 1),
-        None => None,
-    };
+    let r: Option<usize> = run.map(|re| re - 1);
     let ghost end: int = match r {
         Some(e) => e as int,
         None => start as int + 1,
@@ -916,6 +914,10 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
 /// every later `/*` is not scanned (`no_block_end`); a comment's reads are the first `*/`'s
 /// search, the search for an inner `/*`, and the simulation's, which spends the source's fuel
 /// (`spent`).
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_assignments, reason = "ghost: only the proof reads the count")
+)]
 pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u8))
     requires
         memo_wf(*old(memo), s.spec_bytes()),
