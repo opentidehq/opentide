@@ -37,6 +37,12 @@ fn framing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// hook aborts first, and a replay, which has no such hook, looks for the
 /// answer.
 pub fn session(data: &[u8]) {
+    let (_, output) = run_session(data);
+    no_internal_error(&output);
+}
+
+/// [`session`]'s run: what `serve` returned and everything it wrote.
+pub fn run_session(data: &[u8]) -> (std::io::Result<()>, Vec<u8>) {
     let mut input = Vec::new();
     let mut frame = |body: &[u8]| {
         input.extend(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
@@ -52,8 +58,8 @@ pub fn session(data: &[u8]) {
     frame(br#"{"jsonrpc":"2.0","id":999999,"method":"shutdown"}"#);
     frame(br#"{"jsonrpc":"2.0","method":"exit"}"#);
     let mut output = Vec::new();
-    let _ = opentide_lsp::serve(std::io::Cursor::new(input), &mut output);
-    no_internal_error(&output);
+    let result = opentide_lsp::serve(std::io::Cursor::new(input), &mut output);
+    (result, output)
 }
 
 /// A handler that panicked was answered `-32603`: no input may cause one.

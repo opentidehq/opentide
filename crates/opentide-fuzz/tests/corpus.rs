@@ -1,7 +1,7 @@
 //! What the replay reads: the language corpora without their metadata line,
 //! and the schemas the `config` target compiles in.
 
-use opentide_fuzz::saved::{self, crate_dir, files, without_first_line};
+use opentide_fuzz::saved::{self, crate_dir, files, with_lf_line_ends, without_first_line};
 use opentide_fuzz::targets::{lang, tide};
 
 /// A language corpus file, `crates/testdata/corpus/<lang>/…`, starts with
@@ -23,7 +23,7 @@ fn no_corpus_seed_reaches_a_target_with_its_metadata_line() {
         );
         let inputs = saved::inputs(target.name, None, &[]);
         for path in on_disk {
-            let text = std::fs::read(&path).unwrap();
+            let text = with_lf_line_ends(&std::fs::read(&path).unwrap());
             let tag_end = text.iter().position(|b| *b == b'\n').unwrap();
             let tag = &text[..tag_end];
             assert!(
@@ -62,7 +62,7 @@ fn the_external_conformance_sets_are_replayed_whole() {
                 .unwrap_or_else(|| panic!("{}: not replayed", path.display()));
             assert_eq!(
                 input.bytes,
-                std::fs::read(&path).unwrap(),
+                with_lf_line_ends(&std::fs::read(&path).unwrap()),
                 "{}",
                 path.display()
             );
@@ -150,4 +150,25 @@ fn the_configuration_files_keep_their_order() {
     assert_eq!(tide::CONFIGURATION_FILES.len(), 16);
     assert_eq!(tide::CONFIGURATION_FILES[0], "paths.toml");
     assert_eq!(tide::CONFIGURATION_FILES[15], "platforms/other.toml");
+}
+
+/// How many seeds each target that has them keeps: deleting a folder, or
+/// renaming it, must not leave the replay green with nothing in it.
+#[test]
+fn the_seeds_of_each_target_are_all_there() {
+    for (target, at_least) in [
+        ("from_node", 100),
+        ("config", 10),
+        ("cli", 10),
+        ("semantic", 6),
+        ("serve", 5),
+        ("framing", 3),
+        ("protocol", 3),
+    ] {
+        let found = files(&crate_dir().join("seeds").join(target)).len();
+        assert!(
+            found >= at_least,
+            "seeds/{target}/: {found}, at least {at_least}"
+        );
+    }
 }

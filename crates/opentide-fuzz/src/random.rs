@@ -1,21 +1,27 @@
 //! A target on random bytes, for a time budget: [arbtest] drives it.
 //!
-//! Under `CI` the seeds are fixed by the target's name, so the pull request
-//! gate runs the same inputs on every run; elsewhere arbtest searches with
-//! fresh ones. A failure prints its seed, and `ARBTEST_SEED` runs just that
+//! Under `CI` the seeds are fixed by the target's name and their number is
+//! fixed too, so the pull request gate runs the same inputs on every run;
+//! elsewhere arbtest searches with fresh ones for the time budget. A failure prints its seed, and `ARBTEST_SEED` runs just that
 //! input again. `ARBTEST_BUDGET_MS` sets the budget (2000 by default) and `0`
 //! skips the run: test coverage must not move with random inputs.
 //!
-//! arbtest's `seed` runs one input, so the fixed mode is a loop of seeds
-//! derived from the name: the budget decides how many of the sequence run,
-//! never which.
+//! arbtest's `seed` runs one input, so the fixed mode is a loop over seeds
+//! derived from the name, [`FIXED_INPUTS`] of them: the same inputs on every
+//! runner, whatever its speed. Only a budget of `0` changes it (no run).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::Target;
 
 /// The budget when `ARBTEST_BUDGET_MS` is not set.
 pub const DEFAULT_BUDGET: Duration = Duration::from_millis(2000);
+
+/// How many inputs a fixed run (`CI`) takes: a count, not a time, so the same
+/// inputs run on every runner, slow or fast, and the gate passes or fails the
+/// same code the same way. About two seconds for the slowest target on a
+/// CI runner; the rest take less.
+pub const FIXED_INPUTS: u64 = 400;
 
 /// The size of the first input, in bytes, and the largest. The sizes grow by
 /// a quarter every third input, as arbtest's do. Larger than a rule file
@@ -30,8 +36,7 @@ pub enum Mode {
     Skip,
     /// One input: `ARBTEST_SEED` names it.
     Reproduce(u64),
-    /// The seeds that follow from this base, one after the other, until the
-    /// budget is spent (`CI`).
+    /// The first [`FIXED_INPUTS`] seeds that follow from this base (`CI`).
     Fixed(u64),
     /// arbtest's own search, with random seeds.
     Search,
@@ -128,18 +133,14 @@ pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
         }
         Mode::Search => arbtest::arbtest(property).budget(budget).run(),
         Mode::Fixed(base) => {
-            let started = Instant::now();
-            let mut index = 0;
-            // At least one input, however short the budget.
-            loop {
+            for index in 0..FIXED_INPUTS {
                 let seed = seed_at(base, index);
                 report_seed(target, seed, || arbtest::arbtest(property).seed(seed).run());
-                index += 1;
-                if started.elapsed() >= budget {
-                    break;
-                }
             }
-            eprintln!("{}: {index} random inputs from seed {base:#x}", target.name);
+            eprintln!(
+                "{}: {FIXED_INPUTS} random inputs from seed {base:#x}",
+                target.name
+            );
         }
     }
 }
@@ -277,11 +278,10 @@ mod tests {
             Duration::from_secs(1),
         );
         assert_eq!(COUNT.load(std::sync::atomic::Ordering::SeqCst), 1);
-        // A budget of nothing still runs one input of the sequence.
+        // A fixed run takes its count of inputs whatever the budget.
         run_mode(&probe, Mode::Fixed(7), Duration::ZERO);
-        assert_eq!(COUNT.load(std::sync::atomic::Ordering::SeqCst), 2);
-        run_mode(&probe, Mode::Fixed(7), Duration::from_millis(20));
-        assert!(COUNT.load(std::sync::atomic::Ordering::SeqCst) > 3);
+        let ran = COUNT.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(ran, 1 + usize::try_from(FIXED_INPUTS).unwrap());
         let before = COUNT.load(std::sync::atomic::Ordering::SeqCst);
         run_mode(&probe, Mode::Search, Duration::from_millis(20));
         assert!(COUNT.load(std::sync::atomic::Ordering::SeqCst) > before);
