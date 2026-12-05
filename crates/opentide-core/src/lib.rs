@@ -4048,4 +4048,23 @@ x😀é
         assert_eq!(at(0, 2), 2);
         assert_eq!(crate::scans_from_the_start(), before + 2);
     }
+
+    /// An information finding is `Information`, not the warning it is built from.
+    #[test]
+    fn an_information_diagnostic_has_information_severity() {
+        let origin = crate::Position {
+            line: 0,
+            character: 0,
+        };
+        let range = crate::Range {
+            start: origin,
+            end: origin,
+        };
+        let info = crate::Diagnostic::information("code", "message", range);
+        assert_eq!(info.severity, crate::Severity::Information);
+        assert_eq!(info.code, "code");
+        assert_eq!(info.message, "message");
+        let warning = crate::Diagnostic::warning("code", "message", range);
+        assert_ne!(warning.severity, crate::Severity::Information);
+    }
 }
