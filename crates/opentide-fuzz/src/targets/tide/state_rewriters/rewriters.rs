@@ -32,7 +32,6 @@ use opentide_connectors::splunk::spl_search;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
-use crate::known;
 use crate::oracles;
 
 /// The limits a rewriter is given: none, one, a few, many, and the largest.
@@ -101,7 +100,8 @@ impl Kind {
     /// (read from the query with its strings and comments blanked), one
     /// stage on a line of its own with the limit plus one. The rule of each:
     /// KQL gives none to a query that ends in `take` or `limit`, CQL to one
-    /// with a `head(` or `tail(` stage, ES|QL and PowerQuery to one with a
+    /// with a top-level `head(` or `tail(` stage (and no second pipe to one
+    /// that ends in a pipe), ES|QL and PowerQuery to one with a
     /// `limit` stage.
     fn expected(self, query: &str, limit: usize) -> String {
         let n = limit.saturating_add(1);
@@ -115,10 +115,10 @@ impl Kind {
                 ends_in_stage(&blank, &["take", "limit"]),
                 format!("\n| take {n}"),
             ),
-            Self::Cql => (
-                any_stage(&blank, &["head", "tail"], true),
-                format!("\n| head(limit={n})"),
-            ),
+            Self::Cql => {
+                let pipe = if cql_trailing_pipe(&blank) { "" } else { "| " };
+                (cql_limited(&blank), format!("\n{pipe}head(limit={n})"))
+            }
             Self::Esql => (
                 any_stage(&blank, &["limit"], false),
                 format!("\n| LIMIT {n}"),
@@ -134,6 +134,46 @@ impl Kind {
             format!("{text}{stage}")
         }
     }
+}
+
+/// The top-level steps of a CQL pipeline: the text split at the pipes that
+/// are not inside brackets (`text` has its strings and comments blanked).
+fn cql_steps(text: &str) -> Vec<&str> {
+    let mut steps = Vec::new();
+    let (mut depth, mut from) = (0_i32, 0);
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            '|' if depth == 0 => {
+                steps.extend(text.get(from..at));
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    steps.extend(text.get(from..));
+    steps
+}
+
+/// A top-level step is a `head(` or `tail(` call, the name right before the
+/// bracket.
+fn cql_limited(text: &str) -> bool {
+    cql_steps(text).iter().any(|step| {
+        let step = step.trim_start();
+        ["head", "tail"].iter().any(|word| {
+            step.get(..word.len())
+                .zip(step.get(word.len()..))
+                .is_some_and(|(name, after)| {
+                    name.eq_ignore_ascii_case(word) && after.starts_with('(')
+                })
+        })
+    })
+}
+
+/// The last thing in the text is a pipe.
+fn cql_trailing_pipe(text: &str) -> bool {
+    text.trim_end().ends_with('|')
 }
 
 /// A stage (the text after a pipe) that starts with one of `words`, in any
@@ -178,6 +218,33 @@ fn ends_in_stage(text: &str, words: &[&str]) -> bool {
         })
 }
 
+/// Every bracket of `text` closes the one before it, in order.
+fn nested(text: &str) -> bool {
+    let mut open = Vec::new();
+    for c in text.chars() {
+        match c {
+            '(' | '[' | '{' => open.push(c),
+            ')' => {
+                if open.pop() != Some('(') {
+                    return false;
+                }
+            }
+            ']' => {
+                if open.pop() != Some('[') {
+                    return false;
+                }
+            }
+            '}' => {
+                if open.pop() != Some('{') {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    open.is_empty()
+}
+
 /// `query` through the dialect's rewriter: the answer is the query and one
 /// limit stage, or the query as it is when it has one; it parses when the
 /// query did, and writing it again changes nothing.
@@ -192,11 +259,6 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     {
         return;
     }
-    // A CQL query that ends in a pipe is not finished: the engine lets a
-    // trailing pipe by and rejects the pipe the limit adds after it (#2845).
-    if kind == Kind::Cql && query.trim_end().ends_with('|') {
-        return;
-    }
     let once = rewrite(query, limit);
     // What the engine reads: its own text, or for a dialect with no engine
     // here one with no string or comment to hide a stage in.
@@ -206,7 +268,13 @@ fn limited(query: &str, limit: usize, kind: Kind) {
         && query.matches("/*").count() == query.matches("*/").count();
     let well_formed = match language {
         Some(language) => balanced && oracles::syntax_errors(language, query).is_empty(),
-        None => !query.contains(['\'', '"', '`', '/', '#']),
+        None => {
+            !query.contains(['\'', '"', '`', '/', '#'])
+                && query
+                    .chars()
+                    .all(|c| c.is_ascii_graphic() || c.is_ascii_whitespace())
+                && nested(query)
+        }
     };
     if let Some(language) = language
         && well_formed
@@ -221,27 +289,10 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     let block_comment = kind == Kind::Kql && query.contains("/*");
     if well_formed && !control && !block_comment {
         let expected = kind.expected(query, limit);
-        if once != expected {
-            // `cql_with_limit` reads the raw text, so a `| head(` in a string
-            // or a comment suppresses the limit (#2813): the rewrite is the
-            // query alone where the model has the stage. The class is that
-            // shape and no other.
-            let text = query.trim();
-            let stage_in_text = any_stage(text, &["head", "tail"], true);
-            let stage_in_code = any_stage(&mask_query(text, false), &["head", "tail"], true);
-            if kind == Kind::Cql && once == text && stage_in_text && !stage_in_code {
-                known::fail(
-                    "cql_limit_in_string",
-                    &format!(
-                        "cql_limit_in_string: the limit of {query:?} is suppressed by a stage in a string or comment"
-                    ),
-                );
-                return;
-            }
-            panic!(
-                "{kind:?}: the rewrite of {query:?} is {once:?}, not the query and one limit stage {expected:?}"
-            );
-        }
+        assert_eq!(
+            once, expected,
+            "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
+        );
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.

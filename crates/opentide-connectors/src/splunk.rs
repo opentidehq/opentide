@@ -353,9 +353,21 @@ fn flag(text: &str) -> Option<bool> {
 
 /// *query* as Splunk runs it: a query that does not start with a command
 /// searches (`spl_search`).
+///
+/// The first command is read from the query's code, past any leading
+/// ``` comment ``` (`opentide_spl::code_start`, from the lexer): `|`, or
+/// `search` followed by any white space. A query that opens with a comment
+/// before its `|` is left as written, with the comment in place.
 pub fn spl_search(query: &str) -> String {
     let text = query.trim();
-    if text.starts_with('|') || text.to_lowercase().starts_with("search ") {
+    let code = text.get(opentide_spl::code_start(text)..).unwrap_or(text);
+    let first_is_search = code
+        .get(..6)
+        .is_some_and(|word| word.eq_ignore_ascii_case("search"))
+        && code
+            .get(6..)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    if code.starts_with('|') || first_is_search {
         return text.to_owned();
     }
     format!("search {text}")
@@ -1519,6 +1531,20 @@ mod tests {
         assert_eq!(spl_search(" index=main "), "search index=main");
         assert_eq!(spl_search("| tstats count"), "| tstats count");
         assert_eq!(spl_search("SEARCH x"), "SEARCH x");
+        // `search` then a line break or a tab is the command, not a term.
+        assert_eq!(spl_search("search\nindex=x"), "search\nindex=x");
+        assert_eq!(spl_search("search\tindex=x"), "search\tindex=x");
+        assert_eq!(spl_search("searching"), "search searching");
+        // A comment ahead of the command is not the first token (#2813).
+        assert_eq!(
+            spl_search("```header```\n| tstats count"),
+            "```header```\n| tstats count"
+        );
+        assert_eq!(
+            spl_search("```c``` search\nindex=x"),
+            "```c``` search\nindex=x"
+        );
+        assert_eq!(spl_search("```c``` index=x"), "search ```c``` index=x");
     }
 
     #[test]
