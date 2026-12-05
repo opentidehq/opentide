@@ -2353,7 +2353,9 @@ proof fn lemma_run_end_from(b: Seq<u8>, class: u8, i: int, j: int)
 }
 
 /// Where the run of ASCII bytes `class` takes from `i` ends (`class_takes`).
-/// It reads one byte per byte of the run, and the byte that ends it (`reads`).
+/// It reads one byte per byte of the run, and the byte that ends it (`reads`): the count is
+/// exact (`==` in the loop's invariant), which is what makes a caller's bound real, since the
+/// callers' own `ensures` are `<=` and would not catch a read that went uncounted.
 #[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
 #[expect(
     clippy::many_single_char_names,
@@ -3010,6 +3012,7 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo, reads: &mut Ghost<int>
         }
         break;
     }
+    count_word_reads(i - pos);
     if seen {
         Ok(i)
     } else {
