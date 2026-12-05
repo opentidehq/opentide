@@ -67,3 +67,34 @@ fn lucene_9_refuses_what_only_the_last_operator_makes_too_complex_or_too_large()
     assert_eq!(check("(.{1,1001})?", Stack::Es8), Verdict::TooLarge);
     assert_eq!(check("(.{1,1001})?", Stack::Es9), Verdict::Ok);
 }
+
+/// Lucene 9 refuses a `{n,}` or `{n,m}` whose expansion would pass the 10,000-state limit before
+/// building it: one state per repetition of a one-state operand, so 10,000 is allowed and 10,001
+/// is not. (Found by the review of #2727, not filed.)
+#[test]
+fn lucene_9_refuses_a_repeat_by_the_size_of_its_expansion() {
+    assert_eq!(check(".{10000,}", Stack::Es8), Verdict::Ok);
+    assert_eq!(check(".{10001,}", Stack::Es8), Verdict::TooComplex);
+    assert_eq!(check(".{1,10000}", Stack::Es8), Verdict::TooLarge);
+    assert_eq!(check(".{1,10001}", Stack::Es8), Verdict::TooComplex);
+    // Lucene 10 builds one NFA and has no such guard.
+    assert_eq!(check(".{10001,}", Stack::Es9), Verdict::Ok);
+    assert_eq!(check(".{1,10001}", Stack::Es9), Verdict::Ok);
+}
+
+/// An unclosed group is reported where it opens: the position of its own `(`, the innermost.
+#[test]
+fn an_unclosed_group_names_the_position_of_its_open_parenthesis() {
+    for (body, position) in [("x(ab", 1), ("x(a(b", 3), ("(a)(b", 3), ("a|(b", 2)] {
+        for stack in [Stack::Es8, Stack::Es9] {
+            let Verdict::Invalid { message, .. } = check(body, stack) else {
+                panic!("{body} is not invalid");
+            };
+            assert_eq!(
+                message,
+                format!("the group opened at position {position} is never closed"),
+                "{body}"
+            );
+        }
+    }
+}
