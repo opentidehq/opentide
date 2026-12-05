@@ -95,7 +95,9 @@ verified = [
   # `falco`: the list expansion (#2608); `suggest`: the bag distance below
   # the edit distance, and the total tie order (#2609);
   # `mask`: known secrets and whole-word identifiers masked out of text (every
-  # covered byte, overlaps included; no secret left; whole words only).
+  # covered byte, overlaps included; no secret left; whole words only);
+  # `text_bound`: a text is within the 4 GiB bound exactly when its length is
+  # under `u32::MAX`, the precondition the lexers' and position proofs state (#2713).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).

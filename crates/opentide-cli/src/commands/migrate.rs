@@ -139,7 +139,7 @@ fn scope_indexes<'a>(
 /// A file's bytes parsed as a document, keeping repeated keys; the error is
 /// the reason it is unreadable.
 fn read_document(path: &Path) -> (Option<char>, Result<node::Document, String>) {
-    let bytes = std::fs::read(path);
+    let bytes = opentide_workspace::read_bounded(path);
     let bom = bytes
         .as_ref()
         .is_ok_and(|bytes| bytes.starts_with("\u{feff}".as_bytes()))
@@ -658,7 +658,7 @@ objective:
             "{reason}"
         );
         assert_eq!(data(&report, "changed_files"), &Json::Array(Vec::new()));
-        let on_disk = std::fs::read(dir.path().join("objects/o.yaml")).unwrap();
+        let on_disk = opentide_workspace::read_bounded(dir.path().join("objects/o.yaml")).unwrap();
         assert_eq!(on_disk, text.as_bytes());
     }
 

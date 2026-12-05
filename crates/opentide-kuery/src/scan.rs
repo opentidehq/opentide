@@ -20,10 +20,6 @@
 //! Each scanner's reads over a whole lex are bounded by [`lemma_total`]: at most
 //! `7 * len` bytes in all.
 
-use crate::syntax::SyntaxKind as K;
-use opentide_parse::Lexeme;
-#[cfg(verus_keep_ghost)]
-use opentide_parse::{lexeme_span, tiled};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::lemma_ascii_char;
 use vstd::prelude::*;
@@ -563,74 +559,6 @@ pub proof fn lemma_total(
     ensures
         word_reads + quote_reads <= 7 * len,
 {
-}
-
-// The mask pass changes a lexeme's kind and never its range: the lexemes that
-// tile the source (`opentide_parse::lex`'s do, `lex_tokens`) still do. What
-// kinds it gives, and where, only choose between kinds: the tiling holds
-// whatever the adapters answer.
-
-/// The lexeme `l` as a word: the same range. Trusted: rowan's
-/// `TextRange` is outside the proof (docs/internal/proofs.md).
-#[verifier::external_body]
-fn as_word(l: &Lexeme) -> (r: Lexeme)
-    ensures
-        lexeme_span(r) == lexeme_span(*l),
-{
-    Lexeme { kind: K::Word.raw(), range: l.range }
-}
-
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verifier::external_body]
-fn copied(l: &Lexeme) -> (r: Lexeme)
-    ensures
-        r == *l,
-{
-    *l
-}
-
-/// Whether `l` is a keyword candidate that ends the query or sits directly
-/// before `)` or `}`, which Kibana reads as value text. Trusted to return:
-/// the tiling holds whatever it answers.
-#[verifier::external_body]
-fn is_masked(source: &str, l: &Lexeme) -> bool {
-    let keyword = [K::OrKw, K::AndKw, K::NotKw].map(K::raw).contains(&l.kind);
-    let next = source.as_bytes().get(usize::from(l.range.end())).copied();
-    keyword && matches!(next, None | Some(b')' | b'}'))
-}
-
-/// A keyword candidate that ends the query or sits directly before `)` or `}`
-/// stays a word. The lexemes keep their ranges, so they still tile `source`.
-pub fn mask_keywords(source: &str, lexemes: &mut Vec<Lexeme>)
-    requires
-        tiled(old(lexemes)@, source.spec_bytes()),
-    ensures
-        tiled(final(lexemes)@, source.spec_bytes()),
-{
-    let n = lexemes.len();
-    let mut i = 0;
-    while i < n
-        invariant
-            n == lexemes@.len(),
-            i <= n,
-            forall|k: int|
-                0 <= k < n ==> lexeme_span(#[trigger] lexemes@[k]) == lexeme_span(
-                    old(lexemes)@[k],
-                ),
-        decreases n - i,
-    {
-        let l = copied(&lexemes[i]);
-        if is_masked(source, &l) {
-            let word = as_word(&l);
-            lexemes.set(i, word);
-        }
-        i += 1;
-    }
-    proof {
-        assert(final(lexemes)@.map_values(|l: Lexeme| lexeme_span(l)) =~= old(
-            lexemes,
-        )@.map_values(|l: Lexeme| lexeme_span(l)));
-    };
 }
 
 } // verus!

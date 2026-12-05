@@ -2717,6 +2717,7 @@ pub mod mask;
 pub mod node;
 pub mod suggest;
 pub mod text;
+pub mod text_bound;
 pub mod tree;
 pub mod yara;
 

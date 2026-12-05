@@ -418,7 +418,7 @@ pub fn source_view(
             ..Source::default()
         };
     };
-    let code = match std::fs::read(path)
+    let code = match opentide_workspace::read_bounded(path)
         .map_err(|error| error.to_string())
         .and_then(|bytes| crate::queries::decode(&bytes).map_err(|error| error.to_string()))
     {

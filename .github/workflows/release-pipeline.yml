@@ -579,7 +579,7 @@ jobs:
       # A compiler warning fails the build.
       - env:
           RUSTFLAGS: "-Dwarnings"
-        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty
+        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty
       # No oracle reference ships. opentide-cli carries opentide's package data
       # (its explain pages), as the wheel does: scanned as a product.
       - name: license scan (no oracle references)
