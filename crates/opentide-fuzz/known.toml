@@ -1,0 +1,12 @@
+
+
+[[known]]
+target = "jsonc"
+input = "known/jsonc/missing-comma"
+issue = 2841
+
+[[class]]
+target = "jsonc"
+code = "jsonc_reference"
+issue = 2841
+reason = "jsonc::parse reads a missing comma between two values as valid"

@@ -382,7 +382,9 @@ fn reference(text: &str) {
         let shown: String = text.chars().take(300).collect();
         known::fail(
             "jsonc_reference",
-            &format!("jsonc::parse says {theirs:?} where the reference reads {ours:?}: {shown:?}"),
+            &format!(
+                "jsonc_reference: jsonc::parse says {theirs:?} where the reference reads {ours:?}: {shown:?}"
+            ),
         );
     }
 }
