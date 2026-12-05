@@ -1,7 +1,7 @@
 //! The 4 GiB text bound, decided once (#2713, #843).
 //!
 //! A text a lexer, a parser or a position kernel reads must be shorter than
-//! `u32::MAX` bytes ([`opentide_spec::text_within_bound`]): then every byte
+//! `u32::MAX` bytes (`opentide_spec::text_within_bound`): then every byte
 //! offset into it, every rowan `TextSize` and every LSP `u32` line, column
 //! or offset computed from it is exact. A longer text would get clamped
 //! offsets, so wrong spans without an error. Every edge text enters by
