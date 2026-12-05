@@ -17,7 +17,8 @@
 //! tests of each check, and any other caller, are strict.
 
 use std::cell::{Cell, RefCell};
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 
@@ -153,6 +154,51 @@ pub fn fail(code: &str, message: &str) {
     fail_in(classes(), code, message);
 }
 
+/// How many failures each (target, code) has had tolerated in this process.
+fn tolerated_counts() -> &'static Mutex<BTreeMap<(String, String), u64>> {
+    static COUNTS: OnceLock<Mutex<BTreeMap<(String, String), u64>>> = OnceLock::new();
+    COUNTS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Counts one tolerated failure and returns how many there have been. A count
+/// is a log, never a verdict: it decides nothing a target does.
+fn count(target: &str, code: &str) -> u64 {
+    let mut counts = tolerated_counts()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let n = counts
+        .entry((target.to_owned(), code.to_owned()))
+        .or_insert(0);
+    *n += 1;
+    *n
+}
+
+/// How many failures of `code` of `target` were tolerated so far.
+#[must_use]
+pub fn tolerated_count(target: &str, code: &str) -> u64 {
+    tolerated_counts()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(target.to_owned(), code.to_owned()))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Prints, for each class of `target` that hid a failure, how many it hid: the
+/// summary at the end of a random run or a replay, so a log shows how often a
+/// class row stood between a run and its fault. Prints nothing when none did.
+pub fn report(target: &str) {
+    for class in classes().iter().filter(|class| class.target == target) {
+        let n = tolerated_count(target, &class.code);
+        if n > 0 {
+            eprintln!(
+                "{target}: {n} `{}` failures tolerated (known, issue #{}): {}",
+                class.code, class.issue, class.reason
+            );
+        }
+    }
+}
+
 /// [`fail`] against `rows`.
 ///
 /// # Panics
@@ -160,7 +206,10 @@ pub fn fail(code: &str, message: &str) {
 pub fn fail_in(rows: &[Class], code: &str, message: &str) {
     if tolerated_here_in(rows, code) {
         let target = current().map_or("", |(target, _)| target);
-        eprintln!("{target}: tolerated a known `{code}` failure: {message}");
+        // The first of each class is shown whole; [`report`] counts the rest.
+        if count(target, code) == 1 {
+            eprintln!("{target}: tolerated a known `{code}` failure: {message}");
+        }
         return;
     }
     panic!("{message}");
@@ -264,8 +313,11 @@ reason = "the tree drops a byte"
     fn fail_returns_on_a_tolerated_class_and_panics_on_the_others() {
         let rows = parse_classes(TEXT).unwrap_or_default();
         let _kql = Scope::enter("kql", false);
-        // The class: returns (and says so on stderr).
+        // The class: returns (and says so on stderr), and is counted.
+        let before = tolerated_count("kql", "lossless");
         fail_in(&rows, "lossless", "the tree dropped a byte");
+        fail_in(&rows, "lossless", "and again");
+        assert_eq!(tolerated_count("kql", "lossless"), before + 2);
         // Another code, another target's class, or a strict scope: panics.
         let panics = |code: &str| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

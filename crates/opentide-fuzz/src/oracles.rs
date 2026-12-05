@@ -79,7 +79,9 @@ pub fn lossless(text: &str, tree: &str) {
     );
 }
 
-/// Whether tokens must cover every byte, or only keep their order.
+/// Whether tokens must cover every byte, or only keep their order. `Whole` has
+/// a caller for KQL's and YARA-L's lexemes only; the other lexers that promise
+/// it are #2804's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     /// Highlight tokens: only the parts of the text that mean something have
@@ -346,7 +348,9 @@ pub mod budgets {
         per_byte: 0,
         fixed: 2,
     };
-    /// `opentide_eql::steps`.
+    /// `opentide_eql::steps`. The flat 2 million is slack that lets a quadratic
+    /// cost through below about 1,400 bytes: the deep-nesting cost it covers
+    /// and its replacement by a fitted bound are #2792's.
     pub const EQL_STEPS: Budget = Budget {
         per_byte: 8,
         fixed: 2_000_000,

@@ -110,6 +110,7 @@ fn saved_inputs(name: &str) {
     );
     let outcome = replay(target, &inputs, &known);
     eprintln!("{name}: {} saved inputs", outcome.ran);
+    known::report(name);
     assert!(
         outcome.failed.is_empty() && outcome.mended.is_empty(),
         "{name}: {} of {} saved inputs failed:\n{}\n{}",
