@@ -658,7 +658,11 @@ mod tests {
                 // A key the variants describe differently has no one row.
                 let (true, Some(Some(text))) = (
                     key.chars().all(|c| c.is_alphanumeric() || c == '_'),
-                    described.iter().next().copied().filter(|_| described.len() == 1),
+                    described
+                        .iter()
+                        .next()
+                        .copied()
+                        .filter(|_| described.len() == 1),
                 ) else {
                     continue;
                 };
@@ -702,7 +706,10 @@ mod tests {
         matching_checkout(dir.path(), &ids);
         let mut out = String::new();
         assert!(run(dir.path(), false, &mut out).unwrap(), "{out}");
-        assert!(out.contains("spec rows match their model field descriptions"), "{out}");
+        assert!(
+            out.contains("spec rows match their model field descriptions"),
+            "{out}"
+        );
     }
 
     #[test]

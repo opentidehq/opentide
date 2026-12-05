@@ -445,8 +445,8 @@ macro_rules! blob {
 #[cfg(test)]
 mod tests {
     use super::{
-        DatasetError, HEADER_LEN, Kind, MAGIC, MAX_RESERVE, VERSION, decode, inflate, raw_len, text,
-        value,
+        DatasetError, HEADER_LEN, Kind, MAGIC, MAX_RESERVE, VERSION, decode, inflate, raw_len,
+        text, value,
     };
 
     /// A blob of `kind` stating `len` raw bytes, around a zstd frame of `bytes`.
