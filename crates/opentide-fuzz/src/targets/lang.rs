@@ -17,6 +17,14 @@ mod requests;
 pub mod server;
 pub use requests::offsets;
 
+/// Past this many bytes of text a language target keeps to what it asked before
+/// the editor requests were added (the analysis, four offsets, the work
+/// budgets): the corpora hold files of hundreds of kilobytes (Datadog's
+/// published rules are 789 KB), and a replay holds each input to 30 s on a
+/// slow runner. The extra requests, the whole-document ones, the language
+/// server's session and the rewrites cost far more than the analysis.
+pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
+
 /// The bytes at the front of a language target's input that pick its
 /// [`Setting`]: the platform (its dialect), the profile and the ES|QL stack,
 /// one byte each. A missing byte is 0, and 0 is each choice's default.
@@ -189,8 +197,13 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
+    // The work of the analysis in the default dialect, which the document API
+    // reads: checked under no platform (Carbon Black's Lucene is tolerated only
+    // where it was drawn: #2794).
+    work.check(language, text.len(), "");
     // The same text read as the drawn setting says: the findings and tokens
     // are as right as the default's.
+    let work = Work::read(language);
     if let Some(engine) = opentide_analysis::engines::engine(language) {
         let found = engine.analyze_for(text, &setting.engine());
         let ranges: Vec<Range> = found
@@ -204,18 +217,28 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         oracles::spans_valid(text, &spans);
         oracles::tokens_tile(text, &spans, Cover::Sparse);
     }
-    // Twelve offsets, drawn from the text, in windows of two (six requests
-    // each, as the default's and as the setting's): a window's work is held
-    // to the budget of one analysis and twelve requests. The work is read
-    // before the answer is asked for a second time, so that an input run
-    // twice carries no more counts than the others.
-    let mut work = work;
-    for window in offsets(text, &response.tokens, 12).chunks(2) {
+    work.check(language, text.len(), setting.platform);
+    // Twelve offsets, drawn from the text, in windows of two: each window asks
+    // the document API (the default dialect) and then the engine (the drawn
+    // setting), and holds each to the work budget of one analysis and twelve
+    // requests under the platform it ran with.
+    for window in offsets(
+        text,
+        &response.tokens,
+        if text.len() <= EXTRA_MAX_INPUT { 12 } else { 4 },
+    )
+    .chunks(2)
+    {
+        let work = Work::read(language);
         for &offset in window {
-            requests::positional(&host, language, text, offset, setting);
+            requests::positional_document(&host, language, text, offset);
+        }
+        work.check(language, text.len(), "");
+        let work = Work::read(language);
+        for &offset in window {
+            requests::positional_engine(language, text, offset, setting);
         }
         work.check(language, text.len(), setting.platform);
-        work = Work::read(language);
     }
     // A token's range is its span's place in the text. (After the work is
     // checked: building the line table counts as a table built, and a scan per
@@ -231,12 +254,15 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
-    let work = Work::read(language);
-    requests::whole(language, text);
-    work.check(language, text.len(), setting.platform);
+    let small = text.len() <= EXTRA_MAX_INPUT;
+    if small {
+        let work = Work::read(language);
+        requests::whole(language, text);
+        work.check(language, text.len(), setting.platform);
+    }
     // The host's own dispatch, over a session: after the work is checked, as
     // the host converts the client's positions by a scan of the text.
-    if language != LanguageId::TideYaml {
+    if small && language != LanguageId::TideYaml {
         let offsets = offsets(text, &response.tokens, 3);
         server::drive(language, text, &offsets);
     }
@@ -249,7 +275,9 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
         let _ = opentide_analysis::tide::reference_lens(text, &index);
         let _ = opentide_analysis::tide::inlay_hints(text, &index);
     }
-    metamorphic::exercise(language, text, setting);
+    if small {
+        metamorphic::exercise(language, text, setting);
+    }
     assert_eq!(
         opentide_parse::repairs(),
         repairs,

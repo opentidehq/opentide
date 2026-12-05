@@ -52,6 +52,7 @@ struct Outcome {
 fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
     let mut outcome = Outcome::default();
     let regressions = saved::crate_dir().join("regressions");
+    let mut slowest: Option<(Duration, &std::path::Path)> = None;
     for input in inputs {
         // The seeds and the corpora run tolerantly, like the random inputs: a
         // fault class `known.toml` lists does not fail them. A regression
@@ -61,6 +62,9 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         let panicked = attempt(target, &input.bytes);
         let took = started.elapsed();
         outcome.ran += 1;
+        if slowest.is_none_or(|(longest, _)| took > longest) {
+            slowest = Some((took, input.path.as_path()));
+        }
         if let Some(message) = panicked {
             outcome
                 .failed
@@ -70,6 +74,14 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
                 .failed
                 .push(format!("{}: took {took:?}", input.path.display()));
         }
+    }
+    // The slowest saved input, for a log that shows how near the limit one is.
+    if let Some((took, path)) = slowest {
+        eprintln!(
+            "{}: slowest saved input {took:?}: {}",
+            target.name,
+            path.display()
+        );
     }
     for row in known.iter().filter(|row| row.target == target.name) {
         let path = row.path();

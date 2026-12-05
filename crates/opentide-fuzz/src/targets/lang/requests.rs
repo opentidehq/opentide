@@ -63,19 +63,22 @@ pub fn offsets(text: &str, tokens: &[HighlightToken], count: usize) -> Vec<usize
         .collect()
 }
 
-/// Hover, completion and signature help at `offset`: through the document
-/// API, and through the engine under the drawn setting, which reaches the
-/// dialects the document API (no platform of its own) does not.
-pub fn positional(
+/// Hover, completion and signature help at `offset` through the document API,
+/// which has no platform of its own: the default dialect.
+pub fn positional_document(
     host: &MemoryWorkspace,
     language: LanguageId,
     text: &str,
     offset: usize,
-    setting: &Setting,
 ) {
     let _ = opentide_analysis::hover(host, language, text, offset);
     let _ = opentide_analysis::completions(host, language, text, offset);
     let _ = opentide_analysis::signature_help(host, language, text, offset);
+}
+
+/// The same three through the engine under the drawn setting, which reaches
+/// the dialects the document API does not.
+pub fn positional_engine(language: LanguageId, text: &str, offset: usize, setting: &Setting) {
     if let Some(engine) = opentide_analysis::engines::engine(language) {
         let setting = setting.engine();
         let _ = engine.hover(text, offset, &setting);
@@ -140,14 +143,25 @@ fn semantic_tokens(language: LanguageId, text: &str) {
             );
         }
     }
+    // The highlight tokens come sorted by start: each start is looked up by
+    // bisection, not by a scan of them all.
+    let by_start: Vec<(u32, u32)> = highlight
+        .tokens
+        .iter()
+        .map(|t| (t.range.start.line, t.range.start.character))
+        .collect();
+    let sorted = by_start.windows(2).all(|pair| pair[0] <= pair[1]);
     for (start, length) in starts.iter().zip(&lengths) {
-        let token = highlight
-            .tokens
-            .iter()
-            .find(|t| t.range.start == *start)
-            .unwrap_or_else(|| {
-                panic!("semantic tokens: a token at {start:?} is no highlight token")
-            });
+        let key = (start.line, start.character);
+        let token = if sorted {
+            by_start
+                .binary_search(&key)
+                .ok()
+                .and_then(|at| highlight.tokens.get(at))
+        } else {
+            highlight.tokens.iter().find(|t| t.range.start == *start)
+        }
+        .unwrap_or_else(|| panic!("semantic tokens: a token at {start:?} is no highlight token"));
         if token.range.end.line == start.line {
             let want = token
                 .range
