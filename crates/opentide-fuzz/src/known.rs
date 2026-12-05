@@ -3,7 +3,7 @@
 //!
 //! A `[[known]]` row is one input that fails; the replay expects it to. A
 //! `[[class]]` row is the class of fault such an input shows, named by the code
-//! of the oracle or diagnostic that fires. While the bug is open, a target's
+//! of the check or diagnostic that fires. While the bug is open, a target's
 //! random runs and its saved seeds would fail on it again and again, so an
 //! oracle asks [`tolerated`] before it fails: a class row says "this target, this
 //! code, is known" and the run goes on. The known inputs stay strict, so the

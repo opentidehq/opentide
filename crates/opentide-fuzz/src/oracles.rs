@@ -27,7 +27,7 @@ use opentide_core::{ByteSpan, Diagnostic, Range};
 
 use crate::known;
 
-/// `assert!` for an oracle `$code`: when the statement is false the oracle fails
+/// `assert!` for an `$code` check: when the statement is false it fails
 /// with the message, unless the running target has a `[[class]]` row for the
 /// code (`known::fail`), and then it returns, as a tolerated failure goes on.
 macro_rules! check {
