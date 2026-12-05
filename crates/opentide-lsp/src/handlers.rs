@@ -11,9 +11,9 @@ use lsp_server::{ErrorCode, Request, Response};
 use lsp_types as lsp;
 use lsp_types::notification::Notification as _;
 use opentide_analysis::{
-    VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl, completions,
-    configuration_completions, configuration_hover, declare_dataset, hover, signature_help,
-    workspace_index,
+    DatasetDeclaration, VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl,
+    completions, configuration_completions, configuration_hover, declare_dataset, hover,
+    signature_help, workspace_index,
 };
 use opentide_core::{ByteSpan, LanguageId, LineIndex, Position, Range, span_to_range};
 use opentide_highlight::encode_lsp_semantic_tokens;
@@ -611,6 +611,10 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
             && edit
                 .and_then(|e| e.resource_operations.as_ref())
                 .is_some_and(|ops| ops.contains(&lsp::ResourceOperationKind::Rename)),
+        disabled_code_actions: text
+            .and_then(|t| t.code_action.as_ref())
+            .and_then(|c| c.disabled_support)
+            .unwrap_or(false),
         code_description: publish
             .and_then(|p| p.code_description_support)
             .unwrap_or(false),
@@ -2631,7 +2635,27 @@ fn declare_actions(
         if !seen.insert((platform, name.clone())) {
             continue;
         }
-        let edit = declare_dataset(existing.as_deref(), platform, &name);
+        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+            DatasetDeclaration::Edit(edit) => edit,
+            // Declared already (the diagnostic is stale): nothing to add.
+            DatasetDeclaration::AlreadyDeclared => continue,
+            // The file cannot be edited safely (#2795): say why, where the
+            // client shows a disabled action; otherwise offer nothing.
+            DatasetDeclaration::Refused(reason) => {
+                if session.caps.disabled_code_actions {
+                    actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
+                        title: format!(
+                            "Add a [[logsources]] entry declaring '{name}' to visibility.toml"
+                        ),
+                        kind: Some(lsp::CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![finding.diagnostic.clone()]),
+                        disabled: Some(lsp::CodeActionDisabled { reason }),
+                        ..Default::default()
+                    }));
+                }
+                continue;
+            }
+        };
         let text_edit = lsp::TextEdit {
             range: lsp_range(edit.range),
             new_text: edit.new_text,
