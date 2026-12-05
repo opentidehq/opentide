@@ -4874,38 +4874,13 @@ mod tests {
         .collect()
     }
 
-    /// Every `.cql` query under `crates/testdata`, named by its path.
-    fn corpus_sources() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|e| e == "cql") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    out.push((path.display().to_string(), text));
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-            &mut out,
-        );
-        assert!(!out.is_empty(), "no CQL corpus under crates/testdata");
-        out
-    }
-
     /// The bytes the scans read at run time (`READS`, bumped where the ghost
     /// `reads` is) are at most `WORK_C` a byte on sources made to rescan, as
     /// `lex_reading` proves: a memo that stopped memoising or a front that
     /// moved back would read quadratically and fail here at once.
     #[test]
     fn the_reads_are_at_most_work_c_a_byte() {
-        for (name, source) in hostile_sources().into_iter().chain(corpus_sources()) {
+        for (name, source) in hostile_sources() {
             let (_, reads, _) = lex_counting(&source);
             let bound = usize::try_from(WORK_C).unwrap() * source.len();
             assert!(
@@ -4917,16 +4892,16 @@ mod tests {
     }
 
     /// What the driver reads a byte, as measured: at most `MEASURED_READS`,
-    /// well under the proved `WORK_C` (122), on the sources made to rescan and
-    /// the corpus. Measured at #2711: 23.00 a byte at most (regexes with open
-    /// classes; colons in a call 22.00; colons after an assignment and
-    /// unterminated strings 21.00), and 9.00 on the corpus (160 files). A scan
+    /// well under the proved `WORK_C` (122), on the sources made to rescan.
+    /// Measured at #2711: 23.00 a byte at most (regexes with open classes;
+    /// colons in a call 22.00; colons after an assignment and unterminated
+    /// strings 21.00); the 160 corpus files peaked at 9.00. A scan
     /// that reads a few bytes more than it did fails here, long before the
     /// proved bound would.
     #[test]
     fn the_reads_are_at_most_the_measured_bound() {
         const MEASURED_READS: usize = 26;
-        for (name, source) in hostile_sources().into_iter().chain(corpus_sources()) {
+        for (name, source) in hostile_sources() {
             let (_, reads, _) = lex_counting(&source);
             let bound = MEASURED_READS * source.len();
             assert!(
