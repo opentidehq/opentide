@@ -276,7 +276,7 @@ stable to about 0.01%) and reproduced the two largest on the recording host with
 their budget in three counted pushes running. Each step was read from the `throughput-counts`
 artifact of every push to `development` from 2026-12-04. The verification PRs rewrote the lexers'
 scans in code Verus proves, and the counts fell with them; the allocator calls fell with them
-too (kql, spl, cql, datadog, yara). One count rose by more than 1%, and it is accepted.
+too (kql, spl, cql, datadog, yara). One language's counts rose, ES|QL's, three of them by more than 1% against the old budgets, and the rise is accepted.
 
 | Count | Change | Push | Verdict |
 |---|---|---|---|
@@ -287,4 +287,4 @@ too (kql, spl, cql, datadog, yara). One count rose by more than 1%, and it is ac
 | datadog `parse_*`/`analyze_*` | -1.7% to -1.8%, then -2.0% to -2.8% | #2740 (`opentide_parse::lex`), #2733 (the Kibana KQL, Datadog and Lucene lexers) | Gain |
 | spl `parse_*`/`analyze_*` | -1.9%, then -1.8% | #2745 (backticks), #2749 (the raw-text branch) | Gain |
 | kuery `parse_*`/`analyze_*` | -3.0% (`parse_corpus`) | #2733 | Gain |
-| esql `parse_*`/`analyze_*` | +0.7% to +2.1% | #2731 (a work bound for every ES\|QL lexer scan) | Intended: `Scans::new` finds the last backtick of a source once, and `quoted_identifier_at` stops there, which removes a quadratic case for a linear bound. Callgrind: +53.7k (`parse_corpus`) and +16.5k (`parse_external`) instructions, 5.4 to 5.8 per source byte, the same absolute rise in `analyze_*`, and no allocator call more |
+| esql `parse_*`/`analyze_*` | +0.7% to +2.1% | #2731 (a work bound for every ES\|QL lexer scan) | Intended: `Scans::new` finds the last backtick of a source once, and `quoted_identifier_at` stops there, which removes a quadratic case for a linear bound. Counted at #2731 against its parent: +53.7k instructions in `parse_corpus` and `analyze_corpus` alike, +16.5k in `parse_external` and `analyze_external` (5.4 to 5.8 per source byte), and no allocator call more. The record, made at a later push, sets the esql budgets +0.5% to +2.0% over the old ones |
