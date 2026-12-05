@@ -2269,7 +2269,9 @@ fn count_expr_extra_reads(s: &str, pos: usize) {
 }
 
 /// Counts `n` bytes read by the scan of a raw-text quoted part that does not
-/// close, in a test build.
+/// close, in a test build: a runtime guard that duplicates the proved count (the
+/// part memo's growth in `Scans::raw`), so that disabling the memo fails a test
+/// at once, not only the proof.
 #[verifier::external_body]
 fn count_term_tail_reads(n: usize) {
     #[cfg(test)]
@@ -4254,7 +4256,8 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
 /// bytes (none: `0`) takes the place of the text when it is no shorter. The raw
 /// text is no longer due once the branch decides (`clear_raw`), unless a macro
 /// wins. The bytes the text takes are counted in `raw`: at most five to a byte
-/// of it and four more, none for a quoted part that does not close.
+/// of it, four more, and, for a quoted part that does not close, the growth of the
+/// part memo's end.
 #[expect(
     clippy::too_many_arguments,
     reason = "the scans' memos and counts it moves, borrowed one by one so that the others stay known"
@@ -5292,12 +5295,52 @@ mod tests {
         assert_eq!(hash, EXPECTED, "{hash:#x}");
     }
 
+    /// The part memo is sound: one memo carried across the increasing starts of a text gives each
+    /// start the text the reference scan gives. The scan over every short text elsewhere uses a
+    /// fresh memo for each call, so only the whole-lexer tests would reach a hit; here the shapes
+    /// that make one (a part that never closes, `\"` after it, a line break after a backslash) are
+    /// every text of up to six characters, and a few long ones repeated.
+    #[test]
+    fn the_part_memo_carried_across_starts_gives_the_reference_text() {
+        let alphabet = ['\\', '"', 'a', ' ', ')', '\n'];
+        let mut sources: Vec<String> = Vec::new();
+        for len in 1..=6_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                sources.push(
+                    (0..len)
+                        .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                        .collect(),
+                );
+            }
+        }
+        for unit in [
+            "TERM(\\\"a ",
+            "CASE(x\\\"a ",
+            "\"a\\\n",
+            "\\\"\\\"a\\\" ",
+            "(a\"b\\\"c ",
+        ] {
+            sources.push(unit.repeat(8));
+            sources.push(format!("{}\"x", unit.repeat(5)));
+        }
+        for source in &sources {
+            let mut part = PartMemo::new();
+            for (at, _) in source.char_indices() {
+                assert_eq!(
+                    term_text_end(source, at, usize::MAX, &mut part, &mut Ghost::assume_new()) - at,
+                    term_text_len_up_to(source.split_at(at).1, usize::MAX),
+                    "{source:?} at {at}, with the memo"
+                );
+            }
+        }
+    }
+
     /// A quoted part of a directive's raw text that does not close is read to where it stops, once:
     /// outside a quote a backslash is an ordinary character, so in `TERM(\"a ` the text is `\`, the
     /// `"` opens a part that no later quote closes (each is `\"`), and every later directive of the
     /// same shape starts inside that tail (it was read again from each: quadratic, 1.8 billion reads
     /// for 20 000 directives). The part memo makes the failure known to every `"` the scan stepped
-    /// over. The test-only `TERM_TAIL_READS` counts the bytes the scans read, and this holds it to
+    /// over. The test-only `TERM_TAIL_READS` (a runtime guard that duplicates the proved count) counts the bytes the scans read, and this holds it to
     /// four to a byte of the source on directives repeated whose part is escaped to the end of the
     /// text, cut by a line break after a backslash, or closes.
     #[test]
