@@ -2796,6 +2796,31 @@ mod tests {
     }
 
     #[test]
+    fn merge_counts_the_lookups_it_makes_besides_the_diagnostics_it_reads() {
+        // `merge` adds the diagnostics it reads (the findings and the ECS ones) and then the
+        // index lookups it made for them: the count only goes up, by more than the diagnostics.
+        let range = |i: u32| {
+            Range::new(
+                opentide_core::Position::new(0, i * 4),
+                opentide_core::Position::new(0, i * 4 + 3),
+            )
+        };
+        let mut found = vec![Diagnostic::warning("field_comparison", "f", range(0))];
+        let ecs = vec![
+            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "t", range(1)),
+            Diagnostic::error(codes::ECS_TYPE_MISMATCH, "u", range(2)),
+        ];
+        let before = merge_steps();
+        merge(&mut found, ecs);
+        assert_eq!(found.len(), 3);
+        let counted = merge_steps() - before;
+        assert!(
+            counted > 3,
+            "{counted} steps counted for 3 diagnostics: the lookups were not added"
+        );
+    }
+
+    #[test]
     fn declared_fields_are_mapped_with_their_type() {
         // The only test in this crate that installs datasets.
         datasets::install(Some(
