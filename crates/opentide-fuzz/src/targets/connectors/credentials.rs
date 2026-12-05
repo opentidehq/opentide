@@ -198,7 +198,7 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         return Ok(());
     };
     let key_file = dir.path().join("key.json");
-    let key = Json::Object(object(
+    let mut members = object(
         u,
         2,
         &[
@@ -213,7 +213,21 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             "quota_project_id",
             "project_id",
         ],
-    )?);
+    )?;
+    // The private parts are unique markers, so a match is a leak and not a
+    // generated word that the message happens to hold.
+    for name in ["private_key", "client_secret", "refresh_token"] {
+        if members
+            .get(name)
+            .is_some_and(|value| value.as_str().is_some())
+        {
+            members.insert(
+                name.to_owned(),
+                Json::Str(format!("PLANTED-{name}-0xC0FFEE")),
+            );
+        }
+    }
+    let key = Json::Object(members);
     let key_text = if u.arbitrary::<bool>()? {
         key.to_compact()
     } else {
