@@ -36,20 +36,31 @@ pub fn highlight(language_id: &str, bytes: &[u8]) -> Result<JsValue, JsValue> {
 /// [`highlight`]'s result as JSON text, or its error message: the part
 /// native tests reach (js-sys runs only on wasm32).
 fn highlight_json(language_id: &str, bytes: &[u8]) -> Result<String, String> {
+    highlight_json_within(language_id, bytes, u64::MAX)
+}
+
+/// [`highlight_json`] with a lower text bound `limit`, which a test passes to
+/// try the edge without a 4 GiB array (#2713); `highlight` passes `u64::MAX`,
+/// so the facade's check is the one that decides.
+fn highlight_json_within(language_id: &str, bytes: &[u8], limit: u64) -> Result<String, String> {
     let language =
         LanguageId::parse(language_id).ok_or_else(|| format!("unknown language {language_id}"))?;
     // Before the bytes are read: the engine's offsets are `u32` (#2713).
-    refuse_oversize(bytes.len())?;
+    refuse_oversize(bytes.len(), limit)?;
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     let result = analysis::try_highlight(language, text).map_err(|e| e.to_string())?;
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
 /// The error message for a text of `len` bytes at or past the text bound
-/// (4 GiB less one byte), `Ok` below it: the length is the decision, so a test
-/// tries the edge without a 4 GiB array.
-fn refuse_oversize(len: usize) -> Result<(), String> {
-    opentide::analysis::check_text_len(len as u64).map_err(|e| e.to_string())
+/// (4 GiB less one byte) or `limit`, `Ok` below both: the length is the
+/// decision, so a test tries the edge without a 4 GiB array.
+fn refuse_oversize(len: usize, limit: u64) -> Result<(), String> {
+    opentide::analysis::check_text_len(len as u64).map_err(|e| e.to_string())?;
+    if (len as u64) >= limit {
+        return Err(opentide::analysis::TextTooLarge { len: len as u64 }.to_string());
+    }
+    Ok(())
 }
 
 /// The engine's version: the crate version every `opentide-*` crate shares.
@@ -132,10 +143,21 @@ mod tests {
 
     #[test]
     fn a_text_at_four_gib_is_an_error_before_it_is_read() {
-        assert!(super::refuse_oversize(u32::MAX as usize - 1).is_ok());
-        let error = super::refuse_oversize(u32::MAX as usize).unwrap_err();
+        assert!(super::refuse_oversize(u32::MAX as usize - 1, u64::MAX).is_ok());
+        let error = super::refuse_oversize(u32::MAX as usize, u64::MAX).unwrap_err();
         assert!(error.contains("too large"), "{error}");
         assert!(error.contains("4294967295"), "{error}");
+    }
+
+    #[test]
+    fn highlight_json_refuses_bytes_at_the_limit_before_decoding_them() {
+        let text = b"T | take";
+        assert!(super::highlight_json_within("kql", text, 9).is_ok());
+        let error = super::highlight_json_within("kql", text, 8).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+        // Refused before the bytes are read as UTF-8.
+        let error = super::highlight_json_within("kql", &[0xff; 8], 8).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
     }
 
     #[test]

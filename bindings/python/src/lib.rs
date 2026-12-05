@@ -128,20 +128,8 @@ type Token = (usize, usize, usize, usize, String);
 #[pyfunction]
 fn highlight(py: Python<'_>, text: String, language: &str) -> PyResult<Vec<Token>> {
     let language = parse_language(language)?;
-    if let Some(message) = oversize(text.len()) {
-        return Err(PyValueError::new_err(message));
-    }
-    Ok(py.detach(|| {
-        let lines = LineStarts::new(&text);
-        analysis::highlight(language, &text)
-            .tokens
-            .into_iter()
-            .map(|token| {
-                let (line, column, end_line, end_column) = lines.convert(&text, token.range);
-                (line, column, end_line, end_column, token.capture)
-            })
-            .collect()
-    }))
+    py.detach(|| highlight_tokens(language, &text, u64::MAX))
+        .map_err(PyValueError::new_err)
 }
 
 /// One sentence on what a diagnostic code means, or `None` for a code the
@@ -160,12 +148,35 @@ fn language_for_path(path: &str) -> Option<&'static str> {
 
 /// The `ValueError` message for a text of `len` bytes at or past the text
 /// bound (4 GiB less one byte): the engine's offsets are `u32`, and a longer
-/// text would get wrong spans, not an error (#2713). The length is the
-/// decision, so a test tries the edge without a 4 GiB string.
-fn oversize(len: usize) -> Option<String> {
-    analysis::check_text_len(len as u64)
-        .err()
-        .map(|error| error.to_string())
+/// text would get wrong spans, not an error (#2713). `limit` is a lower bound
+/// a test passes to try the edge without a 4 GiB string; `highlight` passes
+/// `u64::MAX`, so the facade's check is the one that decides.
+fn oversize(len: usize, limit: u64) -> Option<String> {
+    let refused = analysis::check_text_len(len as u64).err();
+    if refused.is_none() && (len as u64) < limit {
+        return None;
+    }
+    Some(
+        refused
+            .unwrap_or(analysis::TextTooLarge { len: len as u64 })
+            .to_string(),
+    )
+}
+
+/// [`highlight`]'s tokens, or the message of the `ValueError` it raises.
+fn highlight_tokens(language: LanguageId, text: &str, limit: u64) -> Result<Vec<Token>, String> {
+    if let Some(message) = oversize(text.len(), limit) {
+        return Err(message);
+    }
+    let lines = LineStarts::new(text);
+    Ok(analysis::highlight(language, text)
+        .tokens
+        .into_iter()
+        .map(|token| {
+            let (line, column, end_line, end_column) = lines.convert(text, token.range);
+            (line, column, end_line, end_column, token.capture)
+        })
+        .collect())
 }
 
 fn parse_language(name: &str) -> PyResult<LanguageId> {
@@ -263,11 +274,21 @@ mod tests {
 
     #[test]
     fn a_text_at_four_gib_is_refused_and_below_it_is_not() {
-        assert!(oversize(0).is_none());
-        assert!(oversize(u32::MAX as usize - 1).is_none());
-        let message = oversize(u32::MAX as usize).expect("refused");
+        // The facade's check alone decides with no lower limit.
+        assert!(oversize(0, u64::MAX).is_none());
+        assert!(oversize(u32::MAX as usize - 1, u64::MAX).is_none());
+        let message = oversize(u32::MAX as usize, u64::MAX).expect("refused");
         assert!(message.contains("too large"), "{message}");
-        assert!(oversize(usize::MAX).is_some());
+        assert!(oversize(usize::MAX, u64::MAX).is_some());
+    }
+
+    #[test]
+    fn highlight_refuses_a_text_at_the_limit_and_keeps_the_tokens_below_it() {
+        let text = "T | take";
+        let tokens = highlight_tokens(LanguageId::Kql, text, text.len() as u64 + 1).unwrap();
+        assert!(!tokens.is_empty());
+        let message = highlight_tokens(LanguageId::Kql, text, text.len() as u64).unwrap_err();
+        assert!(message.contains("too large"), "{message}");
     }
 
     #[test]

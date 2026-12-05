@@ -218,16 +218,34 @@ pub struct OsFs;
 /// The file cannot be read, or its text is too large (`InvalidData`, whose
 /// source is [`opentide_core::text_bound::TextTooLarge`]).
 pub fn read_bounded(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    read_bounded_within(path, opentide_core::text_bound::TEXT_LIMIT)
+}
+
+/// [`read_bounded`] with a lower bound `limit` (a file of `limit` bytes or
+/// more is refused): what a test passes to try the edge with a small file,
+/// where a 4 GiB one would reserve disk on some filesystems (#2713).
+fn read_bounded_within(path: impl AsRef<Path>, limit: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let file = std::fs::File::open(path.as_ref())?;
     let length = file.metadata()?.len();
-    check_file_len(length)?;
-    let mut bytes = Vec::new();
-    let limit = opentide_core::text_bound::TEXT_LIMIT;
+    check_within(length, limit)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
     // One byte past the bound is read, so a file that grew is seen.
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    check_file_len(bytes.len() as u64)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    check_within(bytes.len() as u64, limit)?;
     Ok(bytes)
+}
+
+/// [`check_file_len`], and `len` under `limit`.
+fn check_within(len: u64, limit: u64) -> io::Result<()> {
+    check_file_len(len)?;
+    if len >= limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            opentide_core::text_bound::TextTooLarge { len },
+        ));
+    }
+    Ok(())
 }
 
 /// `Ok` for a file of `len` bytes within the text bound, `InvalidData`
@@ -1106,6 +1124,20 @@ mod tests {
         path
     }
 
+    #[test]
+    fn a_file_at_the_limit_is_refused_and_below_it_is_read_on_every_platform() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("a.kql");
+        std::fs::write(&path, b"12345678").expect("written");
+        let error = read_bounded_within(&path, 8).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert_eq!(read_bounded_within(&path, 9).expect("read"), b"12345678");
+    }
+
+    /// Unix only: a sparse file costs no disk there, where NTFS may reserve
+    /// the 4 GiB (the test above holds the same decision on every platform).
+    #[cfg(unix)]
     #[test]
     fn a_file_of_four_gib_is_refused_before_it_is_read() {
         let dir = tempfile::tempdir().expect("a directory");

@@ -872,6 +872,21 @@ fn did_change(session: &mut Session, params: lsp::DidChangeTextDocumentParams) {
             None => return,
         },
     };
+    if known.is_none()
+        && params
+            .content_changes
+            .first()
+            .is_none_or(|c| c.range.is_some())
+    {
+        // An edit of a range in a text the server does not hold (refused as
+        // too large, #2713, or never opened) has no text to apply to: it is
+        // not applied to an empty one. The next full-text change or `didOpen`
+        // gives the server the document again.
+        session.log_warning(&format!(
+            "ignoring an incremental change of {uri}: the server does not hold the document"
+        ));
+        return;
+    }
     // The document's text is edited in place, not copied (#1943): it is
     // replaced below whatever the edits are.
     let current = session
@@ -2600,7 +2615,7 @@ fn declare_actions(
     let existing = r
         .visibility
         .clone()
-        .or_else(|| std::fs::read_to_string(&file).ok());
+        .or_else(|| crate::session::read_text(&file).ok());
     if existing.is_none() && !session.caps.create_files {
         return Vec::new();
     }
@@ -3346,6 +3361,20 @@ mod tests {
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert!(shown[0].contains("cannot apply the change"), "{shown:?}");
         assert!(!session.docs.contains_key("file:///w/a.kql"));
+        // The client still has the document open, and sends a ranged edit
+        // of it: not applied to an empty text, which would be a wrong one.
+        let ranged = lsp::DidChangeTextDocumentParams {
+            text_document: lsp::VersionedTextDocumentIdentifier {
+                uri: "file:///w/a.kql".parse().expect("a uri"),
+                version: 4,
+            },
+            content_changes: vec![change(0, 0, 0, 0, "x")],
+        };
+        did_change(&mut session, ranged);
+        assert!(!session.docs.contains_key("file:///w/a.kql"));
+        // A full text under the bound gives the server the document again.
+        did_change(&mut session, edit(5, "T | tak"));
+        assert_eq!(session.docs["file:///w/a.kql"].text, "T | tak");
     }
 
     fn at(text: &str, line: u32, character: u32) -> usize {

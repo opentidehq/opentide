@@ -2051,6 +2051,9 @@ mod tests {
         assert_eq!(out, "soc  0 rows\n\n");
     }
 
+    /// Unix only: a sparse file costs no disk there, where NTFS may reserve
+    /// the 4 GiB (`opentide_workspace`'s tests hold the decision everywhere).
+    #[cfg(unix)]
     #[test]
     fn a_query_file_of_four_gib_is_a_usage_error() {
         let scratch = tempfile::tempdir().unwrap();

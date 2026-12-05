@@ -270,7 +270,7 @@ impl Root {
         if self.visibility.is_some() {
             return false;
         }
-        let text = std::fs::read_to_string(self.visibility_path()).ok();
+        let text = read_text(self.visibility_path()).ok();
         self.disk_visibility
             .replace(Some(text.clone()))
             .is_some_and(|seen| seen != text)
@@ -782,7 +782,7 @@ impl DiskObjects {
     /// link to (a [`path_key`]) when it is one; `None` for a file that cannot
     /// be read.
     fn on_disk(path: &str) -> Option<(String, Option<String>)> {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = read_text(path).ok()?;
         let text = opentide_core::strip_bom(&text).to_string();
         let link = std::fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.file_type().is_symlink())
@@ -994,6 +994,21 @@ struct Watched {
     serial: u32,
 }
 
+/// The text of the file at `path`, or why it is not text: unreadable, not
+/// UTF-8, or at or past the text bound (`opentide_core::text_bound`, #2713),
+/// which is refused before it is read and noted on stderr (never a panic).
+/// Every disk read of a document the server analyses goes through this.
+pub(crate) fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let path = path.as_ref();
+    let bytes = opentide_workspace::read_bounded(path).inspect_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            eprintln!("opentide-lsp: cannot read {}: {error}", path.display());
+        }
+    })?;
+    String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 #[derive(Default)]
 pub(crate) struct Session {
     pub docs: HashMap<String, Document>,
@@ -1005,7 +1020,8 @@ pub(crate) struct Session {
     /// `initialize` was answered: logs go to the client.
     pub initialized: bool,
     /// A lower text bound than the 4 GiB one, which tests set to try the
-    /// edge without a 4 GiB text; `None` in the server (#2713).
+    /// edge without a 4 GiB text (#2713); not in the server's build.
+    #[cfg(test)]
     pub text_limit: Option<u64>,
     /// Bumped by anything that can change an analysis: an edit, a file on
     /// disk, `visibility.toml`, the roots. A cached analysis is current only
@@ -1486,7 +1502,7 @@ impl Session {
         let text = r
             .visibility
             .clone()
-            .or_else(|| std::fs::read_to_string(r.visibility_path()).ok())
+            .or_else(|| read_text(r.visibility_path()).ok())
             .or_else(|| {
                 self.supplied
                     .files
@@ -2635,7 +2651,7 @@ impl Session {
             .collect();
         let read = |file: &Path| -> Option<String> {
             let key = path_key(&file.display().to_string());
-            std::fs::read(file)
+            opentide_workspace::read_bounded(file)
                 .ok()
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .or_else(|| {
@@ -2873,7 +2889,7 @@ impl Session {
         if let Some(doc) = self.open_at(&path_key(&path)) {
             return Some((path, doc.text.clone()));
         }
-        std::fs::read_to_string(&path).ok().map(|text| (path, text))
+        read_text(&path).ok().map(|text| (path, text))
     }
 
     /// The language of a document, or `None` for a document this server does
@@ -3250,10 +3266,11 @@ impl Session {
         len: usize,
     ) -> Option<opentide_core::text_bound::TextTooLarge> {
         let len = len as u64;
-        match self.text_limit {
-            Some(limit) if len >= limit => Some(opentide_core::text_bound::TextTooLarge { len }),
-            _ => opentide_core::text_bound::check_len(len).err(),
+        #[cfg(test)]
+        if self.text_limit.is_some_and(|limit| len >= limit) {
+            return Some(opentide_core::text_bound::TextTooLarge { len });
         }
+        opentide_core::text_bound::check_len(len).err()
     }
 
     /// Tell the user a document was refused (`window/showMessage`, an error:

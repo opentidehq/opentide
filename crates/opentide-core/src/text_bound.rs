@@ -10,10 +10,11 @@
 //! `highlight`) asks [`check_len`] or [`check_text`] and refuses a text at
 //! or past the bound with [`TextTooLarge`], its usual error, never truncating.
 //!
-//! Proved with Verus (`cargo xtask verify`): [`check_len`] returns `Ok`
-//! exactly when `opentide_spec::text_within_bound(len)`, for every length,
-//! and [`check_text`] says it of the byte length of the text's chars, so a
-//! caller that holds the `Ok` meets the proved callers' precondition.
+//! Proved with Verus (`cargo xtask verify`): [`fits`] is exactly
+//! `opentide_spec::text_within_bound(len)`, for every length. [`check_len`]
+//! and [`check_text`] are outside `verus!`: each is `fits` and an `Ok` or an
+//! error, which the tests hold, so a caller that holds the `Ok` meets the
+//! proved callers' precondition.
 
 use std::fmt;
 

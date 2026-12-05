@@ -99,20 +99,7 @@ impl Run<'_> {
         let interrupted = || interrupt.requested();
         // Read as `--query-file` is: bytes, decoded leniently; only a failed
         // read is an error (#1936).
-        let stdin = || {
-            let mut bytes = Vec::new();
-            // One byte past the text bound is read, so a longer stream is
-            // refused, never cut short (#2713).
-            std::io::Read::read_to_end(
-                &mut std::io::Read::take(
-                    std::io::stdin(),
-                    opentide_core::text_bound::TEXT_LIMIT + 1,
-                ),
-                &mut bytes,
-            )?;
-            opentide_workspace::check_file_len(bytes.len() as u64)?;
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
-        };
+        let stdin = || read_bounded_text(std::io::stdin(), opentide_core::text_bound::TEXT_LIMIT);
         run(
             &parsed,
             &Context {
@@ -221,5 +208,45 @@ impl Run<'_> {
                 Some(Inflight::Prune(_)) => generate::inflight_prune(&cx),
             },
         }
+    }
+}
+
+/// The text `reader` holds, read as `--query-file` is (bytes, decoded
+/// leniently), refused when it is `limit` bytes or more (#2713). One byte past
+/// `limit` is read, so a longer stream is refused, never cut short, and an
+/// endless one ends. The server passes the text bound; a test passes less.
+fn read_bounded_text(reader: impl std::io::Read, limit: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let len = bytes.len() as u64;
+    opentide_workspace::check_file_len(len)?;
+    if len >= limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            opentide_core::text_bound::TextTooLarge { len },
+        ));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod stdin_bound_tests {
+    use super::read_bounded_text;
+
+    #[test]
+    fn a_stream_at_the_limit_is_refused_and_below_it_is_read() {
+        assert_eq!(read_bounded_text(&b"1234567"[..], 8).unwrap(), "1234567");
+        let error = read_bounded_text(&b"12345678"[..], 8).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+    }
+
+    #[test]
+    fn an_endless_stream_ends_at_the_limit() {
+        let error = read_bounded_text(std::io::repeat(b'a'), 8).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 }
