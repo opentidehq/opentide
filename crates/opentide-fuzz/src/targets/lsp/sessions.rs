@@ -40,7 +40,7 @@ use opentide_core::{ByteSpan, Range, span_to_range};
 use opentide_lsp::MessageSession;
 use serde_json::{Value, json};
 
-use crate::oracles;
+use crate::{known, oracles};
 
 /// The files the operations use, each with the language id a client reports
 /// for it. Under `objects/` a YAML file is a Tide object.
@@ -71,31 +71,6 @@ const SNIPPETS: &[&str] = &[
     "[",
     "\r\n",
 ];
-
-/// Findings not fixed yet, as the diagnostic codes whose ranges are not
-/// checked, with the issue that tracks each. `known.toml` holds the inputs
-/// that show them: those run [`strict`], where nothing is tolerated, and must
-/// fail; every other run, the random ones and a fuzzer's, goes on past them to
-/// look for the next. The fix removes its row here in the same change.
-const KNOWN: &[(&str, u32)] = &[
-    // The range of a parse error at the end of a text with no newline starts
-    // one line past the text.
-    ("yaml_parse", 2797),
-];
-
-thread_local! {
-    static STRICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether `KNOWN` findings fail the runs of this thread (the replay of a
-/// `known.toml` input asks for it) or are looked past (every other run).
-pub fn strict(on: bool) {
-    STRICT.set(on);
-}
-
-fn tolerated(code: &str) -> bool {
-    !STRICT.get() && KNOWN.iter().any(|(known, _)| *known == code)
-}
 
 /// The server's state is partly process-wide (a workspace's declared datasets,
 /// the catalogs): two sessions of one test binary at once, as `cargo test`
@@ -1011,16 +986,16 @@ impl Seen {
     }
 }
 
-/// Every `(uri, range)` in a server's answer. A range belongs to the document
-/// of the nearest enclosing `uri` (or `targetUri`), else to `uri`.
-fn ranges(value: &Value, uri: &str, found: &mut Vec<(String, Range)>) {
+/// A range of a server's answer: its document, and the code of the
+/// diagnostic it belongs to, when it is one.
+type Found = (String, Range, Option<String>);
+
+/// Every range in a server's answer. A range belongs to the document of the
+/// nearest enclosing `uri` (or `targetUri`), else to `uri`.
+fn ranges(value: &Value, uri: &str, code: Option<&str>, found: &mut Vec<Found>) {
     match value {
         Value::Object(map) => {
-            if let Some(code) = map.get("code").and_then(Value::as_str)
-                && tolerated(code)
-            {
-                return;
-            }
+            let code = map.get("code").and_then(Value::as_str).or(code);
             let uri = map
                 .get("uri")
                 .or_else(|| map.get("targetUri"))
@@ -1035,28 +1010,28 @@ fn ranges(value: &Value, uri: &str, found: &mut Vec<(String, Range)>) {
                     | "targetSelectionRange"
                     | "originSelectionRange" => {
                         if let Ok(range) = serde_json::from_value::<Range>(item.clone()) {
-                            found.push((uri.clone(), range));
+                            found.push((uri.clone(), range, code.map(str::to_owned)));
                         }
                         // A selection range's parent is a range too.
                         if key == "range" || key == "selectionRange" {
-                            ranges(item, &uri, found);
+                            ranges(item, &uri, code, found);
                         }
                     }
                     // `{ uri: [edits] }`: the keys are documents.
                     "changes" => {
                         if let Some(by_uri) = item.as_object() {
                             for (key, edits) in by_uri {
-                                ranges(edits, key, found);
+                                ranges(edits, key, code, found);
                             }
                         }
                     }
-                    _ => ranges(item, &uri, found),
+                    _ => ranges(item, &uri, code, found),
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                ranges(item, uri, found);
+                ranges(item, uri, code, found);
             }
         }
         _ => {}
@@ -1067,8 +1042,8 @@ fn ranges(value: &Value, uri: &str, found: &mut Vec<(String, Range)>) {
 /// `texts`. A failure names what `what` was, and the document's text.
 fn check_ranges(what: &str, value: &Value, uri: &str, texts: &BTreeMap<String, String>) {
     let mut found = Vec::new();
-    ranges(value, uri, &mut found);
-    for (uri, range) in found {
+    ranges(value, uri, None, &mut found);
+    for (uri, range, code) in found {
         if let Some(text) = texts.get(&uri) {
             let checked = std::panic::catch_unwind(|| oracles::ranges_valid(text, &[range]));
             if let Err(payload) = checked {
@@ -1077,7 +1052,13 @@ fn check_ranges(what: &str, value: &Value, uri: &str, texts: &BTreeMap<String, S
                     .map(String::as_str)
                     .or_else(|| payload.downcast_ref::<&str>().copied())
                     .unwrap_or("a panic with no message");
-                panic!("{what}: {reason}\n  document {uri}: {text:?}\n  answer: {value}");
+                // A class `known.toml` names (the code of the diagnostic) is
+                // looked past in a random run.
+                known::fail(
+                    code.as_deref().unwrap_or("ranges_valid"),
+                    &format!("{what}: {reason}\n  document {uri}: {text:?}\n  answer: {value}"),
+                );
+                return;
             }
         }
     }

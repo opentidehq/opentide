@@ -8,3 +8,15 @@ issue = 2797
 target = "message_session"
 input = "known/message_session/yaml-parse-past-the-end"
 issue = 2797
+
+[[class]]
+target = "session"
+code = "yaml_parse"
+issue = 2797
+reason = "a yaml_parse range starts one line past a text with no trailing newline"
+
+[[class]]
+target = "message_session"
+code = "yaml_parse"
+issue = 2797
+reason = "a yaml_parse range starts one line past a text with no trailing newline"

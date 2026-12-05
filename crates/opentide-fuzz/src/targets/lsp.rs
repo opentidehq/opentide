@@ -7,7 +7,6 @@ use crate::Target;
 use crate::input::rest;
 
 mod sessions;
-pub use sessions::strict;
 use sessions::{Init, Mode};
 
 /// The LSP host's targets.
