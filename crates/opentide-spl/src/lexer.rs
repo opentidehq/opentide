@@ -2156,7 +2156,7 @@ fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
 /// source's spans are, and `Lexer::bump` asserts it; docs/internal/proofs.md).
 /// Words and call words do not come here: `word_token` reads them; nor does a
 /// backtick: `scan_tick_at` reads it. What is left is white space (`space_tail`
-/// reads its run and the byte after it), the operators (a lookahead of one
+/// reads its run and the character after it, up to four bytes), the operators (a lookahead of one
 /// byte: `=` or `==`, `=>`, `=<`; `<`, `<=`, `<>`; `!=`, `!~`) and the single-byte
 /// tokens, so the bytes it reads are at most the token's and four more
 /// (`reads`): the one claim of docs/internal/proofs.md for this adapter.
@@ -2167,6 +2167,7 @@ fn search_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(Search,
             s.spec_bytes(),
             pos + t.1,
         ),
+        old(reads)@ <= final(reads)@,
         final(reads)@ <= old(reads)@ + (match r {
             Some(t) => t.1 as int,
             None => 0int,
@@ -2197,16 +2198,26 @@ fn expr_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, usize)
             s.spec_bytes(),
             pos + t.1,
         ),
+        old(reads)@ <= final(reads)@,
         final(reads)@ <= old(reads)@ + (match r {
             Some(t) => t.1 as int,
             None => 0int,
         }) + 4,
 {
     let _ = reads;
-    #[cfg(test)]
-    count_expr_extra_reads(s, pos);
     let mut lexer = Expr::lexer(s.get(pos..).unwrap_or(""));
-    match lexer.next() {
+    let token = lexer.next();
+    #[cfg(test)]
+    count_expr_extra_reads(
+        s,
+        pos,
+        if matches!(token, Some(Ok(_))) {
+            lexer.span().end
+        } else {
+            0
+        },
+    );
+    match token {
         Some(Ok(token)) => Some((expr_kind(token), lexer.span().end)),
         _ => None,
     }
@@ -2234,26 +2245,28 @@ fn count_compound_reads(n: usize) {
     let _ = n;
 }
 
-/// Counts, in a test build, the bytes the name runs that `Dynamic` and `TokenName` read past
-/// their token (`expr_at`) take at `pos` of `s`.
+/// Counts, in a test build, the bytes that `Dynamic` and `TokenName` read past the token `expr_at`
+/// returns, `token_len` bytes long (none: `0`), at `pos` of `s`: how far the name runs reach, by
+/// the row of docs/internal/proofs.md, from `pos` less the token. `Dynamic` reads `[A-Za-z0-9_]*`
+/// from the start, which a number or a name cut short of it (`1aaaa{b`) reads past its token, and,
+/// after a `{`, `[A-Za-z_][A-Za-z0-9_.]*`; `TokenName` reads, after a `$`, `[A-Za-z_][A-Za-z0-9_.:]*`.
 #[cfg(test)]
-fn count_expr_extra_reads(s: &str, pos: usize) {
+fn count_expr_extra_reads(s: &str, pos: usize, token_len: usize) {
     let b = s.as_bytes();
     let name = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    let mut i = pos;
-    while i < b.len() && name(b[i]) {
-        i += 1;
+    let mut reach = pos;
+    while reach < b.len() && name(b[reach]) {
+        reach += 1;
     }
-    let mut extra = 0;
-    if b.get(i) == Some(&b'{') {
-        let mut j = i + 1;
+    if b.get(reach) == Some(&b'{') {
+        let mut j = reach + 1;
         if b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
             j += 1;
             while j < b.len() && (name(b[j]) || b[j] == b'.') {
                 j += 1;
             }
         }
-        extra += j - i;
+        reach = j;
     }
     if b.get(pos) == Some(&b'$') {
         let mut j = pos + 1;
@@ -2263,8 +2276,9 @@ fn count_expr_extra_reads(s: &str, pos: usize) {
                 j += 1;
             }
         }
-        extra += j - pos;
+        reach = reach.max(j);
     }
+    let extra = reach.saturating_sub(pos + token_len);
     EXPR_EXTRA_READS.with(|reads| reads.set(reads.get() + extra));
 }
 
@@ -4132,6 +4146,9 @@ fn tick_token(s: &str, pos: usize, tick: Option<(bool, usize)>) -> (r: (K, usize
 
 /// A token inside an expression's parentheses.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+// The proof of the expression dispatch, with the memos of every scan it calls, takes more than the
+// default budget (the counts of the run, tick, word and logos scans made it longer).
+#[verifier::rlimit(100)]
 fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: (K, usize))
     requires
         pos < s.spec_bytes().len(),
@@ -5385,39 +5402,54 @@ mod tests {
     /// The name runs that logos's `Dynamic` and `TokenName` read before they fail (`expr_at`) are
     /// not counted by the proof: a name token takes the whole run, so a start inside it is a
     /// number cut before a `.` or a name cut at a `:`, and the run is read again only a constant
-    /// number of times. The test-only `EXPR_EXTRA_READS` counts the run read at each start of an
-    /// expression and holds it to four bytes of the source's, on the shapes that read a long run
-    /// from many starts if any does.
+    /// number of times. The test-only `EXPR_EXTRA_READS` counts what each start reads past its
+    /// token (how far the run reaches from the start, less the token) and holds it to four bytes
+    /// of the source's, on the shapes that read a long run from many starts if any does: a run
+    /// after a `{` or a `$` that is a thousand units long (`long`: the counter must see most of it,
+    /// so that the shape is not vacuous), and the same with the closing `}` or `$` that makes the
+    /// run the token, where nothing is read past it.
     #[test]
     fn the_name_runs_logos_reads_past_a_token_are_read_a_constant_number_of_times() {
-        for (unit, tail) in [
-            ("1.", "1"),
-            ("a.", "a"),
-            ("a:", "a"),
-            ("${", ""),
-            ("a{", ""),
-            ("a{b.", ""),
-            ("a{b.", "}"),
-            ("$a.b", ""),
-            ("$a:b.", "$"),
-            ("1a", ""),
-            ("a_", "a"),
-            ("$", ""),
+        for (head, unit, tail, long) in [
+            ("", "1.", "1", false),
+            ("", "a.", "a", false),
+            ("", "a:", "a", false),
+            ("", "${", "", false),
+            ("", "a{", "", false),
+            ("", "a{b.", "", false),
+            ("", "a{b.", "}", false),
+            ("", "$a.b", "", false),
+            ("", "$a:b.", "$", false),
+            ("", "1a", "", false),
+            ("", "a_", "a", false),
+            ("", "$", "", false),
+            ("a{", "b.", "", true),
+            ("a{", "b.", "}", false),
+            ("{", "b.", "", true),
+            ("a{", "_1", "", true),
+            ("$", "a.", "", true),
+            ("$", "a.", "$", false),
+            ("$a", ":a", "", true),
+            ("1", "a", "{b.c", true),
         ] {
             for repeats in [1_000_usize, 10_000, 20_000] {
-                let source = format!("| eval x=f({}{tail}", unit.repeat(repeats));
+                let source = format!("| eval x=f({head}{}{tail}", unit.repeat(repeats));
                 EXPR_EXTRA_READS.with(|n| n.set(0));
                 let started = std::time::Instant::now();
                 let lexemes = lex(&source);
                 let reads = EXPR_EXTRA_READS.with(std::cell::Cell::get);
                 assert!(
                     reads <= 4 * source.len(),
-                    "{unit:?} x {repeats}: {reads} reads, {} bytes",
+                    "{head}{unit:?} x {repeats}: {reads} reads, {} bytes",
                     source.len()
                 );
                 assert!(
+                    !long || reads >= repeats,
+                    "{head}{unit:?} x {repeats}: {reads} reads, the run is not read"
+                );
+                assert!(
                     started.elapsed().as_secs() < 10,
-                    "{unit:?} x {repeats}: {:?}",
+                    "{head}{unit:?} x {repeats}: {:?}",
                     started.elapsed()
                 );
                 assert_eq!(
