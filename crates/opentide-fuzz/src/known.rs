@@ -16,7 +16,7 @@
 //! runs open a tolerant one. With no scope open nothing is tolerated: the
 //! tests of each check, and any other caller, are strict.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -30,8 +30,9 @@ use crate::saved::crate_dir;
 pub struct Class {
     /// The target that shows it.
     pub target: String,
-    /// What fires: the name of a check (`lossless`, `ranges_valid`) or a
-    /// diagnostic code. A panic message that contains it is the class.
+    /// What fires: the name of a check (`lossless`, `ranges_valid`), the code a
+    /// target passes to `known::fail`. A panic message that contains it is the
+    /// class.
     pub code: String,
     /// The issue that tracks the bug.
     pub issue: u64,
@@ -72,32 +73,41 @@ pub fn classes() -> &'static [Class] {
 }
 
 thread_local! {
-    /// The target the thread is running, and whether it is strict.
-    static SCOPE: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
+    /// The scopes open on this thread, innermost last, each with its id.
+    static SCOPES: RefCell<Vec<(u64, &'static str, bool)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
 }
 
 /// While it lives, this thread runs `target`, strictly or not. Dropping it
-/// restores the scope before.
+/// closes it, whatever order scopes are dropped in: the thread's scope is the
+/// innermost one still open.
 #[must_use = "the scope ends when it is dropped"]
-pub struct Scope(Option<(&'static str, bool)>);
+pub struct Scope(u64);
 
 impl Scope {
     /// Runs `target` from here on; with `strict`, nothing is tolerated.
     pub fn enter(target: &'static str, strict: bool) -> Self {
-        Self(SCOPE.replace(Some((target, strict))))
+        let id = NEXT_ID.replace(NEXT_ID.get() + 1);
+        SCOPES.with_borrow_mut(|scopes| scopes.push((id, target, strict)));
+        Self(id)
     }
 }
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        SCOPE.set(self.0);
+        SCOPES.with_borrow_mut(|scopes| scopes.retain(|(id, ..)| *id != self.0));
     }
+}
+
+/// The innermost open scope: the target and whether it is strict.
+fn current() -> Option<(&'static str, bool)> {
+    SCOPES.with_borrow(|scopes| scopes.last().map(|(_, target, strict)| (*target, *strict)))
 }
 
 /// Whether this thread's scope is strict. Outside any scope: not (the
 /// scope's absence is for [`tolerated_here`] to refuse).
 fn strict() -> bool {
-    SCOPE.get().is_some_and(|(_, strict)| strict)
+    current().is_some_and(|(_, strict)| strict)
 }
 
 /// Whether a failure with `code` of `target` is a known class to tolerate: a
@@ -126,19 +136,31 @@ pub fn tolerated_here(code: &str) -> bool {
 /// [`tolerated_here`] against `rows`.
 #[must_use]
 pub fn tolerated_here_in(rows: &[Class], code: &str) -> bool {
-    SCOPE
-        .get()
-        .is_some_and(|(target, _)| tolerated_in(rows, target, code))
+    current().is_some_and(|(target, _)| tolerated_in(rows, target, code))
 }
 
 /// Fails with `message` unless `code` is a tolerated class of the running
 /// target: what an oracle calls where it would `panic!`. The caller returns
 /// after it, as a tolerated failure goes on.
 ///
+/// A tolerated failure leaves a line on stderr, so a log shows how often a
+/// class row hides its fault (the row hides every failure of its code, not
+/// only the known input's).
+///
 /// # Panics
 /// Unless the class is tolerated.
 pub fn fail(code: &str, message: &str) {
-    if tolerated_here(code) {
+    fail_in(classes(), code, message);
+}
+
+/// [`fail`] against `rows`.
+///
+/// # Panics
+/// Unless the class is tolerated.
+pub fn fail_in(rows: &[Class], code: &str, message: &str) {
+    if tolerated_here_in(rows, code) {
+        let target = current().map_or("", |(target, _)| target);
+        eprintln!("{target}: tolerated a known `{code}` failure: {message}");
         return;
     }
     panic!("{message}");
@@ -213,8 +235,47 @@ reason = "the tree drops a byte"
             }
             assert!(!strict());
         }
-        assert!(SCOPE.get().is_none());
+        assert!(current().is_none());
         assert!(!tolerated_here("lossless"));
+    }
+
+    #[test]
+    fn scopes_close_in_any_order() {
+        let a = Scope::enter("kql", false);
+        let b = Scope::enter("spl", true);
+        drop(a);
+        assert_eq!(
+            current(),
+            Some(("spl", true)),
+            "the inner one is still open"
+        );
+        drop(b);
+        assert_eq!(current(), None);
+        let outer = Scope::enter("kql", false);
+        {
+            let _inner = Scope::enter("spl", true);
+        }
+        assert_eq!(current(), Some(("kql", false)));
+        drop(outer);
+        assert_eq!(current(), None);
+    }
+
+    #[test]
+    fn fail_returns_on_a_tolerated_class_and_panics_on_the_others() {
+        let rows = parse_classes(TEXT).unwrap_or_default();
+        let _kql = Scope::enter("kql", false);
+        // The class: returns (and says so on stderr).
+        fail_in(&rows, "lossless", "the tree dropped a byte");
+        // Another code, another target's class, or a strict scope: panics.
+        let panics = |code: &str| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                fail_in(&rows, code, "boom");
+            }))
+            .is_err()
+        };
+        assert!(panics("ranges_valid"));
+        let _strict = Scope::enter("kql", true);
+        assert!(panics("lossless"));
     }
 
     #[test]
@@ -226,7 +287,7 @@ reason = "the tree drops a byte"
     #[test]
     fn the_scopes_of_two_threads_do_not_meet() {
         let _strict = Scope::enter("kql", true);
-        let other = std::thread::spawn(|| (strict(), SCOPE.get().is_none()))
+        let other = std::thread::spawn(|| (strict(), current().is_none()))
             .join()
             .unwrap_or_default();
         assert_eq!(other, (false, true));
