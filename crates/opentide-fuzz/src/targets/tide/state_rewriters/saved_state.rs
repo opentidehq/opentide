@@ -28,7 +28,7 @@ use opentide_workspace::state::migrate::{self, Binding};
 use opentide_workspace::state::shard::{Shard, state_dir};
 use serde_json::{Map, Value, json};
 
-use crate::input::text;
+use crate::input::{rest, text};
 use crate::oracles;
 
 /// The rule's UUID in every input that does not choose its own.
@@ -49,10 +49,11 @@ const MAX_TEXT: usize = 16 * 1024;
 pub(super) fn state(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let mode = u.arbitrary::<u8>()? % 5;
     match mode {
-        0 => shard(text(u)),
+        // The bytes as they are: a BOM, CRLF and what is no UTF-8 reach the reader.
+        0 => shard(rest(u)),
         1 => {
             let file = shard_file(u)?;
-            shard(&file);
+            shard(file.as_bytes());
         }
         2 => migration(text(u)),
         3 => {
@@ -73,7 +74,7 @@ fn shard_path() -> std::path::PathBuf {
 
 /// Loads `file` as the shard of [`UUID`], both ways ([`Shard::from_file`] and
 /// [`Shard::load`]), and when it loads, checks that it renders to itself.
-fn shard(file: &str) {
+fn shard(file: &[u8]) {
     if file.len() > MAX_TEXT {
         return;
     }
@@ -89,7 +90,14 @@ fn shard(file: &str) {
         loaded.as_ref().map(|shard| &shard.platforms).ok(),
         "from_file and load read the same file differently"
     );
-    let _ = Shard::from_file(&fs, &path, None);
+    // A file that loads for its name loads without one.
+    let nameless = Shard::from_file(&fs, &path, None);
+    if from_file.is_ok() {
+        assert!(
+            nameless.is_ok(),
+            "loads for its name and not without: {nameless:?}"
+        );
+    }
     let Ok(shard) = from_file else {
         return;
     };
@@ -128,10 +136,9 @@ fn renders_to_itself(shard: &Shard) {
         "a render ends in one line break: {rendered:?}"
     );
     oracles::idempotent(
-        |text: &String| {
-            reads(text)
-                .map(|shard| shard.render().unwrap_or_default())
-                .unwrap_or_default()
+        |text: &String| match reads(text).map(|shard| shard.render()) {
+            Ok(Ok(again)) => again,
+            other => panic!("a render does not read and render again: {other:?}"),
         },
         &rendered,
     );
@@ -470,7 +477,9 @@ mod tests {
 
     #[test]
     fn a_shard_that_is_not_json_is_refused() {
-        shard("not json");
-        shard("{}");
+        shard(b"not json");
+        shard(b"{}");
+        shard(b"\xef\xbb\xbf{}");
+        shard(b"{\"a\": \xff}");
     }
 }

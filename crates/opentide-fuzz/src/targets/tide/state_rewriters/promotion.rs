@@ -152,6 +152,8 @@ fn promoted_values(
 
 /// Promotes `statuses` to `target` in `text` and checks what came out.
 fn promote(target: &str, statuses: &[String], text: &str) {
+    // A byte order mark is the host's to strip (`document.source()` is the
+    // text without it), so a text that starts with one is not a source.
     if text.len() > MAX_TEXT || text.starts_with('\u{feff}') {
         return;
     }
@@ -163,6 +165,25 @@ fn promote(target: &str, statuses: &[String], text: &str) {
     match result {
         Ok(Some(promoted)) => {
             assert_ne!(promoted, text, "a promotion that writes the text it read");
+            // Every line that is not a status line is as it was, with its
+            // comment and its line ending: the promotion cuts the status
+            // values and nothing else (a block scalar status takes its lines
+            // with it, and the check stops there).
+            let (before, now): (Vec<&str>, Vec<&str>) = (
+                text.split_inclusive('\n').collect(),
+                promoted.split_inclusive('\n').collect(),
+            );
+            let block_status = text.lines().any(|line| {
+                line.contains("status") && line.trim_end().ends_with(['|', '>', '-', '+'])
+            });
+            if before.len() == now.len() && !block_status {
+                for (was, is) in before.iter().zip(&now) {
+                    assert!(
+                        was == is || was.contains("status"),
+                        "a line that is no status line changed: {was:?} became {is:?}"
+                    );
+                }
+            }
             let after = node::load(&promoted).unwrap_or_else(|error| {
                 panic!("the promoted text does not read: {error}\n{promoted:?}")
             });

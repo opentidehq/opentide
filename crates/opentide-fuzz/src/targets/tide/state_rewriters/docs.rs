@@ -777,12 +777,36 @@ fn named_pages(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 }
 
 fn check_pages(names: &Names, flavor: &str) {
-    if let Ok(written) = render_all(names, flavor) {
-        for (path, page) in &written {
-            no_markup_from_a_name(path, page, names);
+    use std::sync::atomic::Ordering::Relaxed;
+    let result = render_all(names, flavor);
+    let (rendered, skipped) = match &result {
+        Ok(_) => (RENDERED.fetch_add(1, Relaxed) + 1, SKIPPED.load(Relaxed)),
+        Err(_) => (RENDERED.load(Relaxed), SKIPPED.fetch_add(1, Relaxed) + 1),
+    };
+    // A name that does not make a workspace is not a fault, but a target
+    // that skips most of them checks little: the count is said at each power
+    // of two of the workspaces tried.
+    let tried = rendered + skipped;
+    if tried.is_power_of_two() && tried >= 64 {
+        eprintln!("docs: {rendered} of {tried} workspaces rendered, {skipped} skipped");
+    }
+    match result {
+        Ok(written) => {
+            for (path, page) in &written {
+                no_markup_from_a_name(path, page, names);
+            }
+        }
+        Err(why) => {
+            if skipped == 1 {
+                eprintln!("docs: a workspace that does not render is skipped: {why}");
+            }
         }
     }
 }
+
+/// How many workspaces `check_pages` rendered and skipped in this process.
+static RENDERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {

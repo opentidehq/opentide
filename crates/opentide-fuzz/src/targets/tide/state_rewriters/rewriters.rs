@@ -32,6 +32,7 @@ use opentide_connectors::splunk::spl_search;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
+use crate::known;
 use crate::oracles;
 
 /// The limits a rewriter is given: none, one, a few, many, and the largest.
@@ -47,16 +48,16 @@ pub(super) fn rewriters(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let mode = u.arbitrary::<u8>()? % 10;
     let limit = LIMITS[usize::from(u.arbitrary::<u8>()?) % LIMITS.len()];
     match mode {
-        0 => limited(text(u), limit, kql_with_limit, Some(LanguageId::Kql)),
-        1 => limited(text(u), limit, cql_with_limit, Some(LanguageId::Cql)),
-        2 => limited(text(u), limit, esql_with_limit, Some(LanguageId::Esql)),
-        3 => limited(text(u), limit, powerquery_with_limit, None),
+        0 => limited(text(u), limit, Kind::Kql),
+        1 => limited(text(u), limit, Kind::Cql),
+        2 => limited(text(u), limit, Kind::Esql),
+        3 => limited(text(u), limit, Kind::PowerQuery),
         4 => splunk(text(u)),
         5 => mask(text(u)),
         6 => telemetry(text(u)),
         7 => {
-            let (query, rewrite, language) = pipeline(u)?;
-            limited(&query, limit, rewrite, language);
+            let (query, kind) = pipeline(u)?;
+            limited(&query, limit, kind);
         }
         8 => compile(u)?,
         _ => compile_text(text(u)),
@@ -66,17 +67,134 @@ pub(super) fn rewriters(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 
 // ---- The limit rewriters ----
 
-/// `query` through `rewrite`: the answer parses when the query did, and
-/// writing it again adds no limit.
-fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<LanguageId>) {
-    // A text with no code (blank, or only comments) is no query, and one that
-    // ends in a pipe is not finished:
-    // the CQL engine lets a trailing pipe by, and a limit after it is a
-    // second pipe (the audit of `cql_with_limit` is #2813).
+/// The four dialects with a limit rewriter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Kql,
+    Cql,
+    Esql,
+    PowerQuery,
+}
+
+impl Kind {
+    fn rewrite(self) -> Rewriter {
+        match self {
+            Self::Kql => kql_with_limit,
+            Self::Cql => cql_with_limit,
+            Self::Esql => esql_with_limit,
+            Self::PowerQuery => powerquery_with_limit,
+        }
+    }
+
+    /// The engine that reads the dialect here, if there is one.
+    fn language(self) -> Option<LanguageId> {
+        match self {
+            Self::Kql => Some(LanguageId::Kql),
+            Self::Cql => Some(LanguageId::Cql),
+            Self::Esql => Some(LanguageId::Esql),
+            Self::PowerQuery => None,
+        }
+    }
+
+    /// What the rewriter is documented to write: the query as the rewriter
+    /// trims it, and, unless it has the limit stage its dialect looks for
+    /// (read from the query with its strings and comments blanked), one
+    /// stage on a line of its own with the limit plus one. The rule of each:
+    /// KQL gives none to a query that ends in `take` or `limit`, CQL to one
+    /// with a `head(` or `tail(` stage, ES|QL and PowerQuery to one with a
+    /// `limit` stage.
+    fn expected(self, query: &str, limit: usize) -> String {
+        let n = limit.saturating_add(1);
+        let text = match self {
+            Self::Kql => query.trim_end().trim_end_matches(';').trim_end(),
+            _ => query.trim(),
+        };
+        let blank = mask_query(text, false);
+        let (has, stage) = match self {
+            Self::Kql => (
+                ends_in_stage(&blank, &["take", "limit"]),
+                format!("\n| take {n}"),
+            ),
+            Self::Cql => (
+                any_stage(&blank, &["head", "tail"], true),
+                format!("\n| head(limit={n})"),
+            ),
+            Self::Esql => (
+                any_stage(&blank, &["limit"], false),
+                format!("\n| LIMIT {n}"),
+            ),
+            Self::PowerQuery => (
+                any_stage(&blank, &["limit"], false),
+                format!("\n| limit {n}"),
+            ),
+        };
+        if has {
+            text.to_owned()
+        } else {
+            format!("{text}{stage}")
+        }
+    }
+}
+
+/// A stage (the text after a pipe) that starts with one of `words`, in any
+/// case, and then a call `(` or white space and a number.
+fn is_stage(stage: &str, words: &[&str], call: bool) -> bool {
+    let stage = stage.trim_start();
+    words.iter().any(|word| {
+        let Some((head, after)) = stage.get(..word.len()).zip(stage.get(word.len()..)) else {
+            return false;
+        };
+        if !head.eq_ignore_ascii_case(word) {
+            return false;
+        }
+        let tail = after.trim_start();
+        if call {
+            tail.starts_with('(')
+        } else {
+            after.len() > tail.len() && tail.starts_with(|c: char| c.is_ascii_digit())
+        }
+    })
+}
+
+/// A stage of `words` after any pipe of `text`.
+fn any_stage(text: &str, words: &[&str], call: bool) -> bool {
+    text.split('|')
+        .skip(1)
+        .any(|stage| is_stage(stage, words, call))
+}
+
+/// The last stage of `text` is `take N` or `limit N` and nothing follows.
+fn ends_in_stage(text: &str, words: &[&str]) -> bool {
+    let text = text.trim_end();
+    text.contains('|')
+        && text.rsplit('|').next().is_some_and(|stage| {
+            is_stage(stage, words, false)
+                && stage
+                    .trim_start()
+                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_ascii_digit())
+        })
+}
+
+/// `query` through the dialect's rewriter: the answer is the query and one
+/// limit stage, or the query as it is when it has one; it parses when the
+/// query did, and writing it again changes nothing.
+fn limited(query: &str, limit: usize, kind: Kind) {
+    let rewrite = kind.rewrite();
+    let language = kind.language();
+    // A text with no code (blank, or only comments) is no query. The digits
+    // a stage's number is read from are ASCII ones.
     if query.len() > MAX_TEXT
         || mask_query(query, true).trim().is_empty()
-        || query.trim_end().ends_with('|')
+        || query.chars().any(|c| c.is_numeric() && !c.is_ascii_digit())
     {
+        return;
+    }
+    // A CQL query that ends in a pipe is not finished: the engine lets a
+    // trailing pipe by and rejects the pipe the limit adds after it (#2845).
+    if kind == Kind::Cql && query.trim_end().ends_with('|') {
         return;
     }
     let once = rewrite(query, limit);
@@ -95,21 +213,38 @@ fn limited(query: &str, limit: usize, rewrite: Rewriter, language: Option<Langua
     {
         oracles::reparses(language, &once);
     }
-    // The limit appears: the query's own stage, or the one written. (Only
-    // for a text the engine reads: what a lexer cannot read has no stages.)
+    // The limit appears once: the query and one stage, or the query alone
+    // when it has the dialect's own. A control command is left as written
+    // (#2809), so it has no stage to expect; KQL has no block comment, where
+    // the rewriter's blanking and the mask's differ.
     let control = query.trim_start().starts_with('.');
-    if well_formed && !control {
-        let stage = ["take", "limit", "head", "tail"]
-            .iter()
-            .any(|word| query.to_lowercase().contains(word));
-        assert!(
-            stage || once.contains(&limit.saturating_add(1).to_string()),
-            "no limit in {once:?} for {query:?}"
-        );
+    let block_comment = kind == Kind::Kql && query.contains("/*");
+    if well_formed && !control && !block_comment {
+        let expected = kind.expected(query, limit);
+        if once != expected {
+            // `cql_with_limit` reads the raw text, so a `| head(` in a string
+            // or a comment suppresses the limit (#2813): the rewrite is the
+            // query alone where the model has the stage. The class is that
+            // shape and no other.
+            let text = query.trim();
+            let stage_in_text = any_stage(text, &["head", "tail"], true);
+            let stage_in_code = any_stage(&mask_query(text, false), &["head", "tail"], true);
+            if kind == Kind::Cql && once == text && stage_in_text && !stage_in_code {
+                known::fail(
+                    "cql_limit_in_string",
+                    &format!(
+                        "cql_limit_in_string: the limit of {query:?} is suppressed by a stage in a string or comment"
+                    ),
+                );
+                return;
+            }
+            panic!(
+                "{kind:?}: the rewrite of {query:?} is {once:?}, not the query and one limit stage {expected:?}"
+            );
+        }
     }
-    // The limit appears once: a query that has one is not given another. A
-    // text that is no query (an unclosed string swallows what follows it)
-    // has no stages to read.
+    // Writing it again changes nothing. A text that is no query (an unclosed
+    // string swallows what follows it) has no stages to read.
     if well_formed {
         oracles::idempotent(|text: &String| rewrite(text, limit), &once);
     }
@@ -207,8 +342,7 @@ fn telemetry(query: &str) {
 
 /// What a generated query's pieces are drawn from, by dialect.
 struct Dialect {
-    language: Option<LanguageId>,
-    rewrite: Rewriter,
+    kind: Kind,
     /// How a query starts.
     heads: &'static [&'static str],
     /// A stage, which may be the limit's own kind.
@@ -229,8 +363,7 @@ const COMMON_TAILS: &[&str] = &[
 ];
 
 const KQL: Dialect = Dialect {
-    language: Some(LanguageId::Kql),
-    rewrite: kql_with_limit,
+    kind: Kind::Kql,
     heads: &["Event", "SecurityEvent", "DeviceProcessEvents"],
     stages: &[
         "| where EventID == 4688",
@@ -246,8 +379,7 @@ const KQL: Dialect = Dialect {
 };
 
 const CQL: Dialect = Dialect {
-    language: Some(LanguageId::Cql),
-    rewrite: cql_with_limit,
+    kind: Kind::Cql,
     heads: &[
         "#event_simpleName=ProcessRollup2",
         "*",
@@ -265,8 +397,7 @@ const CQL: Dialect = Dialect {
 };
 
 const ESQL: Dialect = Dialect {
-    language: Some(LanguageId::Esql),
-    rewrite: esql_with_limit,
+    kind: Kind::Esql,
     heads: &["FROM logs-*", "FROM idx METADATA _id", "ROW a = 1"],
     stages: &[
         "| WHERE process.name == \"| LIMIT 5\"",
@@ -281,8 +412,7 @@ const ESQL: Dialect = Dialect {
 };
 
 const POWERQUERY: Dialect = Dialect {
-    language: None,
-    rewrite: powerquery_with_limit,
+    kind: Kind::PowerQuery,
     heads: &[
         "event.type = 'Process Creation'",
         "src.process.name contains 'x'",
@@ -298,8 +428,8 @@ const POWERQUERY: Dialect = Dialect {
 };
 
 /// A query of a dialect from the bytes: a head, a few stages and a tail; and
-/// the rewriter and language of that dialect.
-fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Rewriter, Option<LanguageId>)> {
+/// the dialect.
+fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Kind)> {
     let dialect = *u.choose(&[&KQL, &CQL, &ESQL, &POWERQUERY])?;
     let mut query = (*u.choose(dialect.heads)?).to_owned();
     for _ in 0..u.int_in_range(0..=4)? {
@@ -307,7 +437,7 @@ fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Rewriter, Op
         query.push_str(u.choose(dialect.stages)?);
     }
     query.push_str(u.choose(dialect.tails)?);
-    Ok((query, dialect.rewrite, dialect.language))
+    Ok((query, dialect.kind))
 }
 
 // ---- compile_kql_query ----
@@ -426,13 +556,8 @@ mod tests {
 
     #[test]
     fn a_limit_is_added_once() {
-        limited(
-            "Event | where A == 1",
-            10,
-            kql_with_limit,
-            Some(LanguageId::Kql),
-        );
-        limited("Event | take 5;", 10, kql_with_limit, Some(LanguageId::Kql));
+        limited("Event | where A == 1", 10, Kind::Kql);
+        limited("Event | take 5;", 10, Kind::Kql);
     }
 
     #[test]
