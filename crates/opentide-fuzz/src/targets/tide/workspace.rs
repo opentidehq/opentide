@@ -1180,8 +1180,39 @@ pub fn index_check(draw: &mut Draw<'_, '_>, generated: &Generated, reach: &mut R
             kept == loaded,
             "index_lint: after {changes:?} the editor's findings differ from a full load's:\n   kept: {kept:?}\n   fresh: {loaded:?}"
         );
+        // And what `validate` reports.
+        let (kept, loaded) = (issues(&workspace), issues(&fresh));
+        check!(
+            "index_validate",
+            kept == loaded,
+            "index_validate: after {changes:?} validate's findings differ from a full load's:\n   only kept: {:?}\n   only fresh: {:?}",
+            kept.iter().filter(|key| !loaded.contains(key)).collect::<Vec<_>>(),
+            loaded.iter().filter(|key| !kept.contains(key)).collect::<Vec<_>>()
+        );
     }
     overlay_check(draw, &fs, &workspace, reach);
+}
+
+/// What `validate` reports on a workspace: each finding's code, file, line and
+/// field, sorted.
+fn issues(workspace: &Workspace) -> Vec<(String, Option<PathBuf>, Option<usize>, Vec<String>)> {
+    let validation = workspace.validate(&ValidateOptions::default());
+    let mut keys: Vec<_> = validation
+        .report
+        .issues
+        .iter()
+        .chain(&validation.report.warnings)
+        .map(|issue| {
+            (
+                issue.code.clone(),
+                issue.file_path.clone(),
+                issue.yaml_line,
+                issue.field_path.clone(),
+            )
+        })
+        .collect();
+    keys.sort();
+    keys
 }
 
 /// Puts new documents in an index the way the in-flight preview does

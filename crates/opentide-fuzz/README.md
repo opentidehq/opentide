@@ -31,6 +31,9 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `tide` | `revisions` | An object file through `revisions::dispatch::{select, read}` (they agree), `load_keeping_repeated_keys` (it loses no entry), and, when it reads, `migration::{path, chain}` and `migrate_to`: a migrated object validates (written and read back it is the same) and migrating twice changes nothing |
 | `tide` | `config_resolve` | Configuration folders: `configuration::{toml::parse, resolve, merge_layers, checks}`, `parse_lint_config` and `merge_sharing`. Every finding names a key of the document it is about, the merge keeps every layer's keys |
 | `tide` | `vocabularies` | `Vocabulary::{parse, from_file}` and `version::parse_version`: a version reads back from what it prints, a valid vocabulary reads with every key at its versions |
+| `tide` | `lint` | A generated workspace (objects with their references drawn over the whole set, a configuration folder, a `lint.toml`, files that are not objects) in a `MemoryFs`: the editor's lint findings (`Workspace::editor_lint`, `lint_file`) are the command line's (`lint`) of the codes the editor keeps, for every file at once and one at a time; every finding has a code and a place in its file; `analyze_blocks`, `block_diagnostics` and `block_diagnostics_parsed` agree and place their findings in the text |
+| `tide` | `fix` | The same workspaces through `validate --fix` (`fix::{safe_edits, plan}`, `FixPlan::{diff, write}`, `unified_diff`, `WriteFs::replace`): edits stay inside their spans and nothing else changes, the result parses, the diff applies, a plan is not written over a file that changed, `--dry-run` writes nothing, and fixing twice changes nothing; `lint --fix` renames files and changes no byte, and a second run has nothing left to fix |
+| `tide` | `index` | The same workspaces edited: files written, deleted and renamed, `paths.toml` pointed elsewhere or broken. After each edit the workspace invalidated in place (`Workspace::invalidate`) is the one a full load makes (`assemble`), it reads only the files the edit names, and its editor findings are a full load's; documents put in an index (`Index::{overlay, reindex_signals, refresh_references}`) give the index a full load makes |
 | `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
 | `lsp` | `framing` | The bytes as a client's raw stream, headers included |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
@@ -51,7 +54,7 @@ answer.
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
 | `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
 | `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
-| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (`round_trip`: `from_node`, `revisions`; `idempotent`: `revisions`; #2774) |
+| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (`round_trip`: `from_node`, `revisions`; `idempotent`: `revisions`, `fix`; `edits_in_spans`: `fix`; `same_codes`: `lint`; #2774, #2775) |
 
 Counters are thread-local: a target reads them on the thread that did the work. The envelope check
 stays in `serve`.
@@ -66,6 +69,7 @@ folders from an `Unstructured`, through `Draw`:
 | `generate::objects` | a rule (`rule::1.0`, `rule::1.1`) with a block for up to four of the 14 platforms, a threat vector, a detection objective; `valid` builds one that reads without a finding, `finish` breaks one field of one in five and writes the YAML |
 | `generate::config` | a configuration folder: `deployment.toml` (statuses, strategies, promotion, responders), `sharing.toml` (MISP connectors), a file for up to four platforms with tenants (`strategies`, `manual`, a `setup` of `$NAME` and `${NAME}` references, an Elastic stack's `url`, `space` and `version`) and modifiers; one folder in five has a field wrong; `lint` draws a `lint.toml` apart |
 | `generate::vocab` | a vocabulary document and the versions its keys name |
+| `generate::workspace` | a workspace in memory (`ROOT`, `/ws`): up to four rules, three threats and three objectives with the fields that name another object drawn over the whole set (`detection_model`, `chaining`, an objective's `threats`, a signal's `parent`: mostly objects that exist, some a UUID nothing holds, some in another case), a UUID used twice now and then, vocabulary words in a spelling a safe fix corrects, schedules the engine advises against, file names lint expects or not, a byte-order mark or `\r\n`, files that are not objects, a configuration folder, a `lint.toml` and a `paths.toml`; `linked`, `valid_file_text` and `Names` draw one object over a workspace, for a target that edits one file at a time |
 | `generate::fault` | `inject`: one field made wrong (removed, another type, `null`, empty, an unknown name, out of range, an unknown key, repeated) |
 | `generate::render` | a JSON tree as YAML (every scalar style) and TOML |
 | `generate::pools` | the platform blocks of the repository's own fixtures (valid for the models), by platform, and the bundled vocabularies' names |
@@ -73,6 +77,8 @@ folders from an `Unstructured`, through `Draw`:
 `tests/generators.rs` holds them to their word: every valid object reads without a finding through its
 revision, every valid folder resolves without one, about one in five has a fault, and the models find
 most faults. A generator that drifts from the models fails there, not in a target.
+
+The `lint`, `fix` and `index` targets read no mode byte: every byte is a choice of `generate::workspace`. Their seeds are named for the check they reach (`filename-mismatch`, `planned-two-files`, `overlay-new`, ...): `every_seed_reaches_what_its_name_says` holds each to its name, and `the_spread_reaches_every_check` fails when a check is reached by no input of a fixed spread (a check that returns early on every input). `cargo test -p opentide-fuzz --lib -- --ignored write_seeds` writes the seeds again after a change to the generators.
 
 A target that takes generated input reads a **mode byte** first: `0` (or no byte) is raw, the rest as the
 target always read it; any other value draws from the generators. See `targets::tide::objects::mode`.
@@ -124,7 +130,7 @@ issue = 1234
 
 The input is **expected to fail**: `<target>_saved` runs it apart from the others and fails when it
 passes (with the file, the issue and what to do). The fix moves the input to `regressions/<target>/`,
-removes the row and adds a unit test that names the fault. The file is empty today.
+removes the row and adds a unit test that names the fault. `fix` has one today (`known/fix/lint-fix-converge`, #2844).
 
 ### A fault class tolerated until its bug is fixed
 
