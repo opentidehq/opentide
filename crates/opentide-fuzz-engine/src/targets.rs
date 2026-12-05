@@ -15,6 +15,8 @@ const PLANTED: &[(&str, RunFn)] = &[
     ("plant-hang", plant_hang),
     ("plant-memory", plant_memory),
     ("plant-bytes", plant_bytes),
+    ("plant-thread-hang", plant_thread_hang),
+    ("plant-thread-spin", plant_thread_spin),
 ];
 
 /// The byte that sets off the planted failures.
@@ -65,6 +67,34 @@ fn plant_memory(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             std::hint::black_box(&held);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+    Ok(())
+}
+
+/// Sleeps in a thread of its own while the main thread waits for it, when the input starts with
+/// [`TRIGGER`]: a target that runs its work on a runtime's thread (#2838).
+fn plant_thread_hang(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    if bytes.first() == Some(&TRIGGER) {
+        let worker = std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_secs(60)));
+        let _ = worker.join();
+    }
+    Ok(())
+}
+
+/// Spins in a thread of its own while the main thread sleeps, when the input starts with
+/// [`TRIGGER`]: the thread, not the main one, is what a timer's signal may find running (#2838).
+fn plant_thread_spin(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    if bytes.first() == Some(&TRIGGER) {
+        std::thread::spawn(|| {
+            loop {
+                std::hint::spin_loop();
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_secs(60));
     }
     Ok(())
 }

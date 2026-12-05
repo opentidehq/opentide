@@ -134,6 +134,69 @@ fn a_run_past_its_time_is_a_timeout_and_the_worker_goes_on() {
     assert_eq!(kept["signature"], "timeout");
 }
 
+/// A timeout with the work on a thread of the target's own (#2838): the save is whole, once per
+/// signature, and nothing half-written is left, run again and again.
+fn thread_timeout(target: &str, seed: &str) {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let dir = out.path().join("run");
+    let output = engine(&[
+        "run",
+        target,
+        "--seconds",
+        "9",
+        "--seed",
+        seed,
+        "--out",
+        dir.to_str().expect("UTF-8"),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(restarts(&stderr) >= 1, "{stderr}");
+    let (inputs, sidecars) = crashes(&dir);
+    assert_eq!((inputs.len(), sidecars.len()), (1, 1), "{inputs:?}");
+    assert_eq!(signature(&sidecars[0])["signature"], "timeout");
+    assert_eq!(
+        std::fs::read(&inputs[0]).expect("the input").first(),
+        Some(&7)
+    );
+    // No unfinished save anywhere in the run's folders.
+    for core in std::fs::read_dir(dir.join("cores"))
+        .expect("cores")
+        .flatten()
+    {
+        for entry in std::fs::read_dir(core.path().join("crashes"))
+            .expect("crashes")
+            .flatten()
+        {
+            panic!("a save left in the worker's folder: {:?}", entry.path());
+        }
+    }
+    for entry in std::fs::read_dir(dir.join("crashes"))
+        .expect("crashes")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.ends_with(".tmp") && !name.ends_with(".partial"),
+            "an unfinished save: {name}"
+        );
+    }
+}
+
+#[test]
+fn a_timeout_with_the_work_on_a_sleeping_thread_is_saved_whole() {
+    for seed in ["1", "2", "3"] {
+        thread_timeout("plant-thread-hang", seed);
+    }
+}
+
+#[test]
+fn a_timeout_with_the_work_on_a_spinning_thread_is_saved_whole() {
+    for seed in ["4", "5", "6"] {
+        thread_timeout("plant-thread-spin", seed);
+    }
+}
+
 #[test]
 fn memory_past_the_cap_is_out_of_memory_and_the_worker_goes_on() {
     let out = tempfile::tempdir().expect("a temporary directory");
