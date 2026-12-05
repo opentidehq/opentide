@@ -372,6 +372,7 @@ fn insert_missing_commas(text: &str) -> String {
     let mut after_value = false;
     let mut in_literal = false;
     let mut previous = ' ';
+    let mut literal = String::new();
     for c in text.chars() {
         if in_string {
             out.push(c);
@@ -383,6 +384,7 @@ fn insert_missing_commas(text: &str) -> String {
                 in_string = false;
                 after_value = true;
                 previous = c;
+                literal.clear();
             }
             continue;
         }
@@ -390,9 +392,13 @@ fn insert_missing_commas(text: &str) -> String {
             // A sign that does not follow an exponent marker starts a number
             // of its own (`-0.25-2` is two).
             let sign = matches!(c, '+' | '-') && !matches!(previous, 'e' | 'E');
-            if after_value && (!in_literal || sign) {
+            // A number ends after a leading zero (`025` is `0` and `25`).
+            let after_zero = c.is_ascii_digit() && matches!(literal.as_str(), "0" | "-0");
+            if after_value && (!in_literal || sign || after_zero) {
                 out.push(',');
+                literal.clear();
             }
+            literal.push(c);
             in_literal = true;
             after_value = true;
             previous = c;
@@ -401,6 +407,7 @@ fn insert_missing_commas(text: &str) -> String {
         }
         previous = c;
         in_literal = false;
+        literal.clear();
         match c {
             '"' => {
                 if after_value {
@@ -677,6 +684,13 @@ mod tests {
             explain("[-0.25-2]", &value("[-0.25,-2]")),
             ["jsonc_missing_comma"]
         );
+        // A number ends after a leading zero: `025E-2` is `0` and `25E-2`.
+        assert_eq!(explain("[025]", &value("[0,25]")), ["jsonc_missing_comma"]);
+        assert_eq!(
+            explain("[-025E-2,]", &value("[-0.0,0.25]")),
+            ["jsonc_missing_comma"]
+        );
+        assert!(explain("[0.25]", &value("[0.25]")).is_empty());
         // An exponent's sign is part of its number.
         assert!(explain("[1e-2]", &value("[1e-2]")).is_empty());
         assert_eq!(
