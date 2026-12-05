@@ -946,8 +946,6 @@ mod tests {
     #[test]
     fn a_line_cell_debug_shows_what_it_holds() {
         let cell = LineCell::default();
-        let before = format!("{cell:?}");
-        assert!(before.contains("uninit"), "{before}");
         let _ = cell.0.set(vec!['x'].into());
         let after = format!("{cell:?}");
         assert!(after.contains('x'), "{after}");

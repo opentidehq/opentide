@@ -75,6 +75,12 @@ impl Tree {
         }
     }
 
+    /// How many nodes the tree holds.
+    #[cfg(test)]
+    fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// The bytes the node buffers hold.
     #[cfg(test)]
     fn capacity_bytes(&self) -> usize {
@@ -1572,26 +1578,16 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
 
     #[test]
     fn a_grafted_anchor_stays_one_node_when_the_copy_is_grafted_again() {
-        let node_count = |built: &NodeRef| {
-            let text = format!("{:?}", built.tree());
-            text.split("nodes: ")
-                .nth(1)
-                .unwrap()
-                .split(',')
-                .next()
-                .unwrap()
-                .to_owned()
-        };
         let loaded = load("a: &x 1\nb: *x\nc: &y text\nd: *y\n").unwrap();
         let mut first = Builder::new();
         first.graft(loaded.root_node().unwrap());
         let first = first.finish().unwrap();
         // The map, four keys and two shared values.
-        assert_eq!(node_count(&first), "7");
+        assert_eq!(first.tree().node_count(), 7);
         let mut second = Builder::new();
         second.graft(first.node());
         let second = second.finish().unwrap();
-        assert_eq!(node_count(&second), "7");
+        assert_eq!(second.tree().node_count(), 7);
     }
 
     #[test]
@@ -1606,6 +1602,6 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         twice.seq().graft(copy.node()).graft(copy.node()).end();
         let twice = twice.finish().unwrap();
         // The sequence and one scalar each: nothing is memoised that no alias shared.
-        assert!(format!("{:?}", twice.tree()).starts_with("Tree { nodes: 3,"));
+        assert_eq!(twice.tree().node_count(), 3);
     }
 }
