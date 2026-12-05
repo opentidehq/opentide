@@ -1513,6 +1513,69 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
     assert_eq!(edits[0]["range"]["start"]["character"], 0);
 }
 
+/// The declare quick fix for a `visibility.toml` it cannot edit safely (#2795):
+/// `logsources` holds an entry that is not a table. With `disabledSupport` the
+/// action is listed disabled, with the reason and no edit; without it, nothing
+/// is offered. A name that is declared already gets no action either.
+#[test]
+fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
+    let visibility = "logsources = [{ name = \"NTANetAnalytics\", system = \"sentinel\" }, 1]\n";
+    let declare_actions = |disabled_support: bool,
+                           query: &str,
+                           file: &str|
+     -> Vec<serde_json::Value> {
+        let scratch = Scratch::new("declare-refused");
+        let root = &scratch.0;
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        std::fs::write(root.join(".opentide/configurations/visibility.toml"), file).unwrap();
+        let uri = file_uri(&root.join("hunt.kql"));
+        let mut lsp = Lsp::spawn();
+        lsp.request(
+            "initialize",
+            json!({
+                "capabilities": { "textDocument": { "codeAction": { "disabledSupport": disabled_support } } },
+                "rootUri": file_uri(root)
+            }),
+        );
+        published_codes(&mut lsp, &uri, "kql", query);
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("visibility.toml"))
+            })
+            .cloned()
+            .collect()
+    };
+
+    // Refused, and the client shows disabled actions: the reason, no edit.
+    let actions = declare_actions(true, "NTAIpDetails | take 1", visibility);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert!(actions[0]["edit"].is_null(), "{}", actions[0]);
+    let reason = actions[0]["disabled"]["reason"].as_str().unwrap();
+    assert!(reason.contains("logsources"), "{reason}");
+
+    // Refused, and the client does not: no action.
+    assert!(declare_actions(false, "NTAIpDetails | take 1", visibility).is_empty());
+
+    // Declared already: nothing to add, with or without the capability.
+    let declared = "[[logsources]]\nname = \"NTAIpDetails\"\nsystem = \"sentinel\"\n";
+    for support in [true, false] {
+        assert!(declare_actions(support, "NTAIpDetails | take 1", declared).is_empty());
+    }
+}
+
 #[test]
 fn an_undeclared_splunk_sourcetype_has_a_code_action_that_adds_it() {
     let scratch = Scratch::new("declare-index");

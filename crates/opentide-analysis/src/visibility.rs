@@ -80,7 +80,7 @@ pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> Datase
         }
     }
     let eol = newline_of(text);
-    let title = format!("Add a [[logsources]] entry declaring '{name}' to visibility.toml");
+    let mut title = format!("Add a [[logsources]] entry declaring '{name}' to visibility.toml");
     let edit = match document.get("logsources") {
         None | Some(toml_edit::Item::None | toml_edit::Item::ArrayOfTables(_)) => {
             Ok(append_table(text, eol, platform, name))
@@ -91,6 +91,8 @@ pub fn declare_dataset(toml: Option<&str>, platform: &str, name: &str) -> Datase
                 quote(name),
                 quote(platform),
             );
+            // An inline table of the array, not a `[[logsources]]` table.
+            title = format!("Add '{name}' to logsources in visibility.toml");
             insert_into_array(text, array, &entry, eol)
         }
         Some(other) => Err(format!(
@@ -206,6 +208,8 @@ fn insert_into_array(
         (true, None) => {
             let at = line_end(last.end);
             let rest = slice(text, last.end, at);
+            // Whitespace alone before the line break is not kept: no trailing space.
+            let rest = if rest.trim().is_empty() { "" } else { rest };
             (
                 last.end,
                 at,
@@ -460,6 +464,13 @@ FlowType_s = { type = "string" }
             applied,
             "logsources = [\n\t{ name = \"A_CL\", system = \"sentinel\" }, # only\n\t{ name = \"B_CL\", description = \"\", system = \"sentinel\" }\n]\n"
         );
+        // Spaces before the line break are not kept, so no line ends in one.
+        let text = "logsources = [\n  { name = \"A_CL\", system = \"sentinel\" }  \n]\n";
+        let applied = declared(text, "sentinel", "B_CL");
+        assert!(applied.lines().all(|l| l == l.trim_end()), "{applied:?}");
+        // An inline table of an array is not called a `[[logsources]]` entry.
+        let edit = edit_of(Some("logsources = []\n"), "sentinel", "B_CL");
+        assert_eq!(edit.title, "Add 'B_CL' to logsources in visibility.toml");
         // An empty array spread over lines, with a comment.
         let text = "logsources = [\n  # fill in\n]\n";
         let applied = declared(text, "sentinel", "A_CL");
@@ -552,14 +563,15 @@ FlowType_s = { type = "string" }
             let names = proptest::collection::vec("[A-Za-z][A-Za-z0-9_]{0,6}", 0..4);
             (
                 names,
-                0..4u8,
+                0..5u8,
                 any::<bool>(),
                 any::<bool>(),
                 any::<bool>(),
                 any::<bool>(),
                 prop_oneof![Just("\n"), Just("\r\n")],
+                prop_oneof![Just("  "), Just("\t"), Just("")],
             )
-                .prop_map(|(names, shape, comma, comments, tail, extra, eol)| {
+                .prop_map(|(names, shape, comma, comments, tail, extra, eol, indent)| {
                     let entry = |n: &String| format!("{{ name = \"{n}\", system = \"sentinel\" }}");
                     let note = if comments { " # note" } else { "" };
                     let mut out = String::new();
@@ -579,7 +591,19 @@ FlowType_s = { type = "string" }
                         2 => {
                             out.push_str(&format!("logsources = [{note}{eol}"));
                             for n in &names {
-                                out.push_str(&format!("  {},{note}{eol}", entry(n)));
+                                out.push_str(&format!("{indent}{},{note}{eol}", entry(n)));
+                            }
+                            out.push(']');
+                        }
+                        3 => {
+                            // One per line, no trailing comma, `]` alone.
+                            out.push_str(&format!("logsources = [{eol}"));
+                            let items: Vec<_> =
+                                names.iter().map(|n| format!("{indent}{}", entry(n))).collect();
+                            out.push_str(&items.join(&format!(",{note}{eol}")));
+                            if !items.is_empty() {
+                                out.push_str(note);
+                                out.push_str(eol);
                             }
                             out.push(']');
                         }
@@ -591,7 +615,7 @@ FlowType_s = { type = "string" }
                             }
                         }
                     }
-                    if extra && shape != 3 {
+                    if extra && shape != 4 {
                         out.push_str(&format!("{eol}{eol}[extra]{eol}k = 1"));
                     }
                     if tail {
@@ -607,14 +631,16 @@ FlowType_s = { type = "string" }
             #[test]
             fn the_edited_file_parses_and_declares_the_name(
                 text in visibility(),
-                name in "[A-Za-z][A-Za-z0-9_]{0,6}",
+                // `from_visibility` trims a name and skips a blank one; a name from a query has no
+                // surrounding space, so it starts non-blank and is compared trimmed.
+                name in "[A-Za-z0-9_é😀][A-Za-z0-9_é😀 \"'\\\\-]{0,5}",
             ) {
                 match declare_dataset(Some(&text), "sentinel", &name) {
                     DatasetDeclaration::Edit(edit) => {
                         let applied = apply(&text, &edit);
                         let d = DeclaredDatasets::from_visibility(&applied)
                             .map_err(|e| TestCaseError::fail(format!("{e}\n{applied:?}")))?;
-                        prop_assert!(d.names("sentinel").contains(&name), "{:?}", applied);
+                        prop_assert!(d.names("sentinel").iter().any(|n| n == name.trim()), "{:?}", applied);
                     }
                     DatasetDeclaration::AlreadyDeclared => {
                         let d = DeclaredDatasets::from_visibility(&text).unwrap();
