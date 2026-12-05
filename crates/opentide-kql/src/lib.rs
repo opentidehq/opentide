@@ -1584,7 +1584,8 @@ pub struct Exclusion {
 #[derive(Debug, Clone)]
 pub enum LetValue {
     Bool(bool),
-    /// A `long`; written from the integer, never from caller text (#2799).
+    /// A `long`, written `long(5)`; from the integer, never from caller text
+    /// (#2799).
     Long(i64),
     /// A `real`; written from the float, never from caller text (#2799).
     Real(f64),
@@ -1622,8 +1623,9 @@ fn quoted(value: &str, open: char, close: char) -> String {
     out
 }
 
-/// A `let` name that is no plain identifier (`[A-Za-z_][A-Za-z0-9_]*`):
-/// written as it came it could end the statement and carry another (#2799).
+/// A `let` name that is no plain identifier (`[A-Za-z_][A-Za-z0-9_]*`), or is
+/// a keyword (`where`, `and`, `by`, `null`...): written as it came a name could
+/// end the statement and carry another (#2799), and a keyword is no name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetNameError(pub String);
 
@@ -1635,14 +1637,23 @@ impl std::fmt::Display for LetNameError {
 
 impl std::error::Error for LetNameError {}
 
-/// *name* when it is a plain identifier.
+/// *name* when it is a plain identifier the lexer reads as a name: one word
+/// token that is no keyword, so that the table of keywords is the lexer's own.
 fn kql_name(name: &str) -> Result<&str, LetNameError> {
     let plain = name
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if plain {
+    let lexemes = lexer::lex_kql(name);
+    let keyword = match lexemes.as_slice() {
+        [only] => {
+            let kind = SyntaxKind::from_raw(only.kind);
+            kind.is_word() && kind != SyntaxKind::IDENT
+        }
+        _ => false,
+    };
+    if plain && !keyword {
         Ok(name)
     } else {
         Err(LetNameError(name.to_owned()))
@@ -1680,10 +1691,9 @@ pub fn compile_kql_query(
                 let formatted = match value {
                     LetValue::Bool(true) => "true".to_string(),
                     LetValue::Bool(false) => "false".to_string(),
-                    // `-9223372036854775808` alone is a negated literal too large
-                    // for a long.
-                    LetValue::Long(i64::MIN) => "long(-9223372036854775808)".to_owned(),
-                    LetValue::Long(n) => n.to_string(),
+                    // `long(..)`: a bare `5` is an `int`, and `-9223372036854775808`
+                    // alone is a negated literal too large for a long.
+                    LetValue::Long(n) => format!("long({n})"),
                     LetValue::Real(x) => kql_real(*x),
                     LetValue::String(s) => kql_string(s),
                 };
@@ -3518,7 +3528,7 @@ mod tests {
         )
         .expect("identifiers");
         assert!(compiled.contains("let flag = false;"));
-        assert!(compiled.contains("let n = 7;"));
+        assert!(compiled.contains("let n = long(7);"));
         assert!(compiled.contains("let shared = \"ok\";"));
         assert!(!compiled.contains("FOREIGN_TAIL"), "{compiled}");
         assert!(!compiled.contains("let keep"), "{compiled}");
@@ -3772,14 +3782,24 @@ mod tests {
             lets: vec![("a b".to_owned(), LetValue::Long(1))],
         };
         assert_eq!(compile_kql_query("T", &[other], "t").as_deref(), Ok("T"));
-        for name in ["x", "_x", "X_1", "limit", "a2b"] {
+        // The lexer's keywords are no names; its own names are.
+        for name in [
+            "where", "and", "by", "null", "let", "true", "in", "contains",
+        ] {
+            assert_eq!(
+                compile(name, LetValue::Long(1)),
+                Err(LetNameError(name.to_owned())),
+                "{name:?}"
+            );
+        }
+        for name in ["x", "_x", "X_1", "a2b", "Where", "wherex", "string"] {
             let out = compile(name, LetValue::Long(-5)).unwrap();
-            assert_eq!(out, format!("let {name} = -5;\nT\n| where A != 1"));
+            assert_eq!(out, format!("let {name} = long(-5);\nT\n| where A != 1"));
             assert_eq!(inspect::parse_error_count(&out), 0, "{out}");
         }
         for (value, text) in [
-            (LetValue::Long(0), "0"),
-            (LetValue::Long(i64::MAX), "9223372036854775807"),
+            (LetValue::Long(0), "long(0)"),
+            (LetValue::Long(i64::MAX), "long(9223372036854775807)"),
             (LetValue::Long(i64::MIN), "long(-9223372036854775808)"),
             (LetValue::Real(1.0), "1.0"),
             (LetValue::Real(-1.5e-7), "-1.5e-7"),

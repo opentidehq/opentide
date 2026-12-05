@@ -927,9 +927,12 @@ pub use opentide_schema::objects::platform::microsoft_defender::required_columns
 
 /// *query* with `| take limit+1` on a line of its own, unless it already
 /// ends in `take` or `limit` (`query.runner.kql_with_limit`), or is a
-/// control command (`.show tables`), which has no rows to limit: the engine's
-/// parser reads a stage after one as an error (#2798). A control command is
-/// the one the parse tree holds, not a text that starts with a dot.
+/// control command (`.show tables`): the engine's parser reads a stage after
+/// one as an error (#2798). A control command is the one the parse tree holds,
+/// not a text that starts with a dot. It is left as written, a command with
+/// stages of its own (`.show tables | where ...`) too: that has rows, and the
+/// tenant's own row cap, not this limit, bounds them. A text that does not
+/// parse as a command (`print 1; .show tables`) is limited as any query.
 pub fn kql_with_limit(query: &str, limit: usize) -> String {
     static TAIL: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim_end().trim_end_matches(';').trim_end();
@@ -1525,6 +1528,12 @@ mod tests {
                 "{sent:?}"
             );
         }
+        // No command by its tree (a command follows no query): limited as any
+        // query, as before, though the engine reads the result as an error.
+        assert_eq!(
+            kql_with_limit("print 1; .show tables", 10),
+            "print 1; .show tables\n| take 11"
+        );
     }
 
     #[test]

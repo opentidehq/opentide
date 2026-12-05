@@ -914,7 +914,11 @@ pub use yara::{RenameRefused, definition, folding, format, references, rename};
 
 pub fn compiled_kql(text: &str, tenant: &str) -> String {
     // No exclusion, so no `let` name to refuse: the text is the compiled form.
-    opentide_kql::compile_kql_query(text, &[], tenant).unwrap_or_else(|_| text.to_owned())
+    // A caller that passes exclusions must handle the error, not take this
+    // fallback: it would return the query without its exclusions.
+    let compiled = opentide_kql::compile_kql_query(text, &[], tenant);
+    debug_assert!(compiled.is_ok(), "no exclusion, no `let` name to refuse");
+    compiled.unwrap_or_else(|_| text.to_owned())
 }
 
 pub fn compiled_spl(text: &str) -> String {
