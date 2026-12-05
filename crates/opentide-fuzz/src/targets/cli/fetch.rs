@@ -304,11 +304,33 @@ fn client(
     let reply = |id: &str, member: &str| {
         server.receive(format!("{{\"jsonrpc\":\"2.0\",\"id\":\"{id}\",{member}}}").as_bytes());
     };
+    let mut idle = Duration::ZERO;
     loop {
-        let line = match lines.recv_timeout(HANG) {
-            Ok(line) => line,
+        // A held reply is sent once the server has written nothing for a
+        // moment: the run waits for it, so nothing else comes.
+        let wait = if held.is_empty() {
+            HANG
+        } else {
+            Duration::from_millis(300)
+        };
+        let line = match lines.recv_timeout(wait) {
+            Ok(line) => {
+                idle = Duration::ZERO;
+                line
+            }
+            Err(RecvTimeoutError::Timeout) if !held.is_empty() => {
+                while let Some(held_reply) = held.pop() {
+                    if let Some((held_id, member)) = held_reply.split_once('\0') {
+                        reply(held_id, member);
+                    }
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Timeout) => {
-                panic!("the session hung: nothing written for {HANG:?}")
+                idle += wait;
+                // Close the input first: the server would wait on for ever.
+                server.close_input();
+                panic!("the session hung: nothing written for {idle:?}");
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
@@ -355,7 +377,9 @@ fn client(
             {
                 reply(held_id, member);
             }
-        } else if message.get("id").is_some_and(Value::is_i64) && message.get("method").is_none() {
+        } else if message["id"].as_i64().is_some_and(|id| id >= 2)
+            && message.get("method").is_none()
+        {
             answered += 1;
             if answered >= runs {
                 server.close_input();
