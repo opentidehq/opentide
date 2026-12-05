@@ -3110,6 +3110,7 @@ version = "1.2.0"
 dependencies = [
  "arbitrary",
  "arbtest",
+ "jiff 0.2.41",
  "opentide",
  "opentide-analysis",
  "opentide-cassette",
@@ -3133,9 +3134,12 @@ dependencies = [
  "opentide-workspace",
  "opentide-yaral",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "toml",
+ "url",
  "yara-x-parser",
 ]
 
