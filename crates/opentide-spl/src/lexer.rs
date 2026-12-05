@@ -33,6 +33,7 @@ use vstd::utf8::{
 };
 
 /// What a backtick starts.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tick {
     /// A comment between runs of three or more backticks.
@@ -45,7 +46,9 @@ enum Tick {
 /// with a backtick. A comment is three or more backticks, a body with no
 /// run of three, and a closing run; a macro is a name (`[A-Za-z0-9_]+`),
 /// optional arguments in parentheses that may hold anything but a backtick,
-/// and a closing backtick.
+/// and a closing backtick. The scan as it was before it was proved (#2735), kept as the
+/// tests' reference for [`scan_tick_at`].
+#[cfg(test)]
 fn scan_tick(s: &str) -> Option<(Tick, usize)> {
     let bytes = s.as_bytes();
     let run = bytes.iter().take_while(|&&b| b == b'`').count();
@@ -79,13 +82,6 @@ fn scan_tick(s: &str) -> Option<(Tick, usize)> {
         }
         _ => None,
     }
-}
-
-fn backtick<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) -> Option<Tick> {
-    let start = lex.span().start;
-    let (tick, len) = scan_tick(lex.source().get(start..)?)?;
-    lex.bump(len - 1);
-    Some(tick)
 }
 
 /// The dotted segments of a name (`a.b.c`): a callback, because logos'
@@ -833,8 +829,6 @@ fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 enum Search {
     #[regex(r"\s", space_tail)]
     Whitespace,
-    #[token("`", backtick)]
-    Backtick(Tick),
     #[regex(r#"[^\s"()\[\]|=<>!,`]"#, word_tail)]
     Word,
     #[regex(r"[A-Za-z_]+\(\)", priority = 5)]
@@ -881,8 +875,6 @@ enum Search {
 enum Expr {
     #[regex(r"\s", space_tail)]
     Whitespace,
-    #[token("`", backtick)]
-    Backtick(Tick),
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
     Ident,
     #[regex(r"[0-9]+(\.[0-9]+)?")]
@@ -1709,7 +1701,8 @@ thread_local! {
     static STRING_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The bytes the word and template scans read on this thread: logos's search words, the
     /// searches inside a word for a `'`, a `+` or a `*`, and the `foreach` template scans.
-    static WORD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static EXPR_EXTRA_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TERM_TAIL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `source[from..]`, or the empty text when `from` is not a char boundary of the source (a
@@ -1988,8 +1981,6 @@ fn starts_with_sign(word: &str) -> bool {
 fn search_kind(token: Search, text: &str) -> K {
     match token {
         Search::Whitespace => K::WHITESPACE,
-        Search::Backtick(Tick::Comment) => K::COMMENT,
-        Search::Backtick(Tick::Macro) => K::MACRO_TOKEN,
         Search::Word => classify(text),
         Search::CallWord => K::CALL_WORD,
         Search::Pipe => K::PIPE,
@@ -2015,8 +2006,6 @@ fn search_kind(token: Search, text: &str) -> K {
 fn expr_kind(token: Expr) -> K {
     match token {
         Expr::Whitespace => K::WHITESPACE,
-        Expr::Backtick(Tick::Comment) => K::COMMENT,
-        Expr::Backtick(Tick::Macro) => K::MACRO_TOKEN,
         Expr::Ident => K::IDENT,
         Expr::Number => K::NUMBER_TOKEN,
         Expr::Dynamic => K::DYNAMIC_NAME,
@@ -2165,37 +2154,70 @@ fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
 /// match (`Search`): the token and its length. Trusted: logos is outside the
 /// proof; it ends every token after its start on a char boundary (a `str`
 /// source's spans are, and `Lexer::bump` asserts it; docs/internal/proofs.md).
-/// Words and call words do not come here: `word_token` reads them.
+/// Words and call words do not come here: `word_token` reads them; nor does a
+/// backtick: `scan_tick_at` reads it. What is left is white space (`space_tail`
+/// reads its run and the character after it, up to four bytes), the operators (a lookahead of one
+/// byte: `=` or `==`, `=>`, `=<`; `<`, `<=`, `<>`; `!=`, `!~`) and the single-byte
+/// tokens, so the bytes it reads are at most the token's and four more
+/// (`reads`): the one claim of docs/internal/proofs.md for this adapter.
 #[verifier::external_body]
-fn search_at(s: &str, pos: usize) -> (r: Option<(Search, usize)>)
+fn search_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(Search, usize)>)
     ensures
         r matches Some(t) ==> 0 < t.1 && pos + t.1 <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             pos + t.1,
         ),
+        old(reads)@ <= final(reads)@,
+        final(reads)@ <= old(reads)@ + (match r {
+            Some(t) => t.1 as int,
+            None => 0int,
+        }) + 4,
 {
+    let _ = reads;
     let mut lexer = Search::lexer(s.get(pos..).unwrap_or(""));
     match lexer.next() {
-        Some(Ok(token)) => {
-            count_word_reads(lexer.span().end);
-            Some((token, lexer.span().end))
-        },
+        Some(Ok(token)) => Some((token, lexer.span().end)),
         _ => None,
     }
 }
 
 /// The expression token at `pos` of `s`, logos's longest match (`Expr`): its
-/// kind and length. Trusted, as `search_at`.
+/// kind and length. Trusted, as `search_at`. The bytes it reads (`reads`) are at
+/// most the token's and four more, except for the name runs that `Dynamic` and
+/// `TokenName` read before they fail and the longest match falls back to a
+/// shorter token: from the start, the run `[A-Za-z0-9_]*` and, after a `{`,
+/// `[A-Za-z_][A-Za-z0-9_.]*`; after a `$`, `[A-Za-z_][A-Za-z0-9_.:]*`. Those
+/// bytes are not counted: they are read again only by a start inside the run,
+/// which the token structure prevents (a name token takes the whole run, its
+/// dotted tail included) and the proof does not have (docs/internal/proofs.md;
+/// the test-only `EXPR_EXTRA_READS` counts them).
 #[verifier::external_body]
-fn expr_at(s: &str, pos: usize) -> (r: Option<(K, usize)>)
+fn expr_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, usize)>)
     ensures
         r matches Some(t) ==> 0 < t.1 && pos + t.1 <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             pos + t.1,
         ),
+        old(reads)@ <= final(reads)@,
+        final(reads)@ <= old(reads)@ + (match r {
+            Some(t) => t.1 as int,
+            None => 0int,
+        }) + 4,
 {
+    let _ = reads;
     let mut lexer = Expr::lexer(s.get(pos..).unwrap_or(""));
-    match lexer.next() {
+    let token = lexer.next();
+    #[cfg(test)]
+    count_expr_extra_reads(
+        s,
+        pos,
+        if matches!(token, Some(Ok(_))) {
+            lexer.span().end
+        } else {
+            0
+        },
+    );
+    match token {
         Some(Ok(token)) => Some((expr_kind(token), lexer.span().end)),
         _ => None,
     }
@@ -2223,11 +2245,51 @@ fn count_compound_reads(n: usize) {
     let _ = n;
 }
 
-/// Counts `n` bytes read by a word or template scan, in a test build.
+/// Counts, in a test build, the bytes that `Dynamic` and `TokenName` read past the token `expr_at`
+/// returns, `token_len` bytes long (none: `0`), at `pos` of `s`: how far the name runs reach, by
+/// the row of docs/internal/proofs.md, from `pos` less the token. `Dynamic` reads `[A-Za-z0-9_]*`
+/// from the start, which a number or a name cut short of it (`1aaaa{b`) reads past its token, and,
+/// after a `{`, `[A-Za-z_][A-Za-z0-9_.]*`; `TokenName` reads, after a `$`, `[A-Za-z_][A-Za-z0-9_.:]*`.
+#[cfg(test)]
+fn count_expr_extra_reads(s: &str, pos: usize, token_len: usize) {
+    let b = s.as_bytes();
+    let name = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut reach = pos;
+    while reach < b.len() && name(b[reach]) {
+        reach += 1;
+    }
+    if b.get(reach) == Some(&b'{') {
+        let mut j = reach + 1;
+        if b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+            j += 1;
+            while j < b.len() && (name(b[j]) || b[j] == b'.') {
+                j += 1;
+            }
+        }
+        reach = j;
+    }
+    if b.get(pos) == Some(&b'$') {
+        let mut j = pos + 1;
+        if b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+            j += 1;
+            while j < b.len() && (name(b[j]) || b[j] == b'.' || b[j] == b':') {
+                j += 1;
+            }
+        }
+        reach = reach.max(j);
+    }
+    let extra = reach.saturating_sub(pos + token_len);
+    EXPR_EXTRA_READS.with(|reads| reads.set(reads.get() + extra));
+}
+
+/// Counts `n` bytes read by the scan of a raw-text quoted part that does not
+/// close, in a test build: a runtime guard that duplicates the proved count (the
+/// part memo's growth in `Scans::raw`), so that disabling the memo fails a test
+/// at once, not only the proof.
 #[verifier::external_body]
-fn count_word_reads(n: usize) {
+fn count_term_tail_reads(n: usize) {
     #[cfg(test)]
-    WORD_READS.with(|reads| reads.set(reads.get() + n));
+    TERM_TAIL_READS.with(|reads| reads.set(reads.get() + n));
     #[cfg(not(test))]
     let _ = n;
 }
@@ -2502,46 +2564,145 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo, reads: &mut Gho
     end
 }
 
+/// What the tick scans know: where no run of three backticks starts at or after
+/// (`triple`, `usize::MAX`: nothing known), and a scan of a macro that failed
+/// and read `gap_lo..gap_hi`, none of whose bytes after the first is a
+/// backtick (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
+#[derive(Clone, Copy)]
+struct TickMemo {
+    triple: usize,
+    gap_lo: usize,
+    gap_hi: usize,
+}
+
+impl TickMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.triple == usize::MAX,
+            r.gap_lo > r.gap_hi,
+            r.gap_hi == 0,
+    {
+        TickMemo { triple: usize::MAX, gap_lo: 1, gap_hi: 0 }
+    }
+}
+
+/// What a scan that sets the memo's `triple` may read: the text, once (three bytes a position).
+pub open spec fn trip_cost(old_triple: usize, new_triple: usize, n: int) -> int {
+    if old_triple == usize::MAX && new_triple != usize::MAX {
+        3 * n
+    } else {
+        0int
+    }
+}
+
+/// Whether three backticks start at `p`.
+pub open spec fn triple_at(b: Seq<u8>, p: int) -> bool {
+    0 <= p && p + 2 < b.len() && b[p] == 0x60u8 && b[p + 1] == 0x60u8 && b[p + 2] == 0x60u8
+}
+
+/// What the tick memo says of the source is true.
+spec fn tick_memo_ok(b: Seq<u8>, m: TickMemo) -> bool {
+    &&& m.triple != usize::MAX ==> forall|p: int| p >= m.triple ==> !#[trigger] triple_at(b, p)
+    &&& m.gap_lo > m.gap_hi ==> m.gap_hi == 0
+    &&& m.gap_lo <= m.gap_hi ==> {
+        &&& m.gap_hi <= b.len()
+        &&& forall|k: int| m.gap_lo < k < m.gap_hi ==> #[trigger] b[k] != 0x60u8
+    }
+}
+
 /// The comment or macro at the backtick at `pos` (`scan_tick`): whether it is
 /// a comment, and its end. A comment is three or more backticks, a body with
 /// no run of three, and a closing run; a macro is a name, optional arguments
 /// in parentheses that may hold anything but a backtick, and a backtick.
-fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
+///
+/// The bytes it reads (`reads`) are at most three for each byte of the comment or
+/// macro (the search for a closing run reads three at each position) and eleven
+/// more, and two memos keep the others amortised: a comment scan that finds no
+/// closing run reads to the end of the text, once (`triple`: later starts know
+/// there is none), and a macro scan that fails reads no further than the next
+/// backtick, so the scan of the next start (a backtick, at or past it) reads
+/// bytes this one did not (`gap_lo..gap_hi`). A start is past the memo's
+/// (`old(memo).gap_lo < pos`) and, where the memo knows no run of three, within
+/// three bytes of it (`old(memo).triple <= pos + 3`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan, comment and macro, with the proof of its memos' reads"
+)]
+fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) -> (r: Option<(
+    bool,
+    usize,
+)>)
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
+        tick_memo_ok(s.spec_bytes(), *old(memo)),
+        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
     ensures
+        tick_memo_ok(s.spec_bytes(), *final(memo)),
         r matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             t.1 as int,
         ),
+        final(memo).triple != usize::MAX ==> final(memo).triple <= pos + 3,
+        final(memo).gap_lo <= final(memo).gap_hi ==> final(memo).gap_lo <= pos,
+        old(memo).gap_hi <= final(memo).gap_hi,
+        final(memo).gap_hi <= s.spec_bytes().len(),
+        old(memo).triple != usize::MAX ==> final(memo).triple == old(memo).triple,
+        final(reads)@ <= old(reads)@ + 11 + (match r {
+            Some(t) => 3 * (t.1 - pos),
+            None => 0int,
+        }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
 {
     let b = s.as_bytes();
     let n = b.len();
     let mut run = pos;
-    while run < n && b[run] == b'`'
+    while run < n && run - pos < 6 && b[run] == b'`'
         invariant
+            *memo == *old(memo),
+            tick_memo_ok(s.spec_bytes(), *old(memo)),
+            old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+            old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= run <= n,
+            run - pos <= 6,
             forall|k: int| pos <= k < run ==> b@[k] == 0x60u8,
+            reads@ == old(reads)@ + (run - pos),
         decreases n - run,
     {
         run += 1;
+        *reads = Ghost(reads@ + 1);
     }
+    *reads = Ghost(reads@ + 1);
     if run - pos >= 3 {
+        if memo.triple <= pos + 3 {
+            return None;
+        }
         let mut j = pos + 3;
         while j < n && n - j >= 3
             invariant
+                *memo == *old(memo),
+                tick_memo_ok(s.spec_bytes(), *old(memo)),
+                old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+                old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
                 n == s.spec_bytes().len(),
                 b@ == s.spec_bytes(),
-                pos + 3 <= j,
+                pos + 3 <= j <= n,
+                forall|p: int| pos + 3 <= p < j ==> !#[trigger] triple_at(b@, p),
+                reads@ <= old(reads)@ + 1 + (run - pos) + 3 * (j - pos - 3),
+                run - pos <= 6,
             decreases n - j,
         {
             if b[j] == b'`' && b[j + 1] == b'`' && b[j + 2] == b'`' {
                 let mut end = j;
                 while end < n && b[end] == b'`'
                     invariant
+                        *memo == *old(memo),
+                        tick_memo_ok(s.spec_bytes(), *old(memo)),
+                        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+                        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
                         n == s.spec_bytes().len(),
                         b@ == s.spec_bytes(),
                         j <= end <= n,
@@ -2550,13 +2711,24 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
                 {
                     end += 1;
                 }
+                *reads = Ghost(reads@ + 3 + (end - j) + 1);
                 proof {
                     lemma_after_ascii(s, end - 1);
                 }
                 return Some((true, end));
             }
             j += 1;
+            *reads = Ghost(reads@ + 3);
         }
+        proof {
+            assert forall|p: int| p >= pos + 3 implies !#[trigger] triple_at(b@, p) by {
+                if p < j {
+                } else {
+                    assert(p + 2 >= n);
+                }
+            }
+        }
+        memo.triple = pos + 3;
         return None;
     }
     if run - pos != 1 {
@@ -2565,8 +2737,18 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
     proof {
         lemma_after_ascii(s, pos as int);
     }
-    let after = run_of(s, pos + 1, 0, &mut Ghost(0));
+    proof {
+        // The memo's gap is before this backtick.
+        if memo.gap_lo <= memo.gap_hi {
+            assert(b@[pos as int] == 0x60u8);
+        }
+        lemma_no_tick_in_run(b@, pos as int + 1);
+    }
+    let after = run_of(s, pos + 1, 0, reads);
     if after == pos + 1 || after >= n {
+        // A failed macro: nothing after the first backtick up to `after` is one.
+        memo.gap_lo = pos;
+        memo.gap_hi = after;
         return None;
     }
     if b[after] == b'`' {
@@ -2576,19 +2758,30 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
         return Some((false, after + 1));
     }
     if b[after] != b'(' {
+        memo.gap_lo = pos;
+        memo.gap_hi = after;
         return None;
     }
     let mut close = after;
     while close < n && b[close] != b'`'
         invariant
+            *memo == *old(memo),
+            tick_memo_ok(s.spec_bytes(), *old(memo)),
+            old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
+            old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             after <= close <= n,
+            forall|k: int| after <= k < close ==> b@[k] != 0x60u8,
+            reads@ <= old(reads)@ + 1 + (run - pos) + (after - pos) + (close - after),
         decreases n - close,
     {
         close += 1;
+        *reads = Ghost(reads@ + 1);
     }
     if close >= n || close <= after + 1 || b[close - 1] != b')' {
+        memo.gap_lo = pos;
+        memo.gap_hi = close;
         return None;
     }
     proof {
@@ -2597,51 +2790,154 @@ fn scan_tick_at(s: &str, pos: usize) -> (r: Option<(bool, usize)>)
     Some((false, close + 1))
 }
 
+/// A run of name bytes holds no backtick.
+proof fn lemma_no_tick_in_run(b: Seq<u8>, i: int)
+    requires
+        0 <= i,
+    ensures
+        forall|k: int| i <= k < run_end(b, 0, i) ==> #[trigger] b[k] != 0x60u8,
+    decreases b.len() - i,
+{
+    if i < b.len() && class_takes(0, b[i]) {
+        lemma_no_tick_in_run(b, i + 1);
+    }
+}
+
+/// Where a quoted part of the raw text is known to fail: `lo..hi`, every `"` in it that
+/// opens a part has none that closes (`lo > hi`: nothing known, `hi` is then `0`).
+#[derive(Clone, Copy)]
+struct PartMemo {
+    lo: usize,
+    hi: usize,
+}
+
+impl PartMemo {
+    /// The memo that knows nothing.
+    const fn new() -> (r: Self)
+        ensures
+            r.lo > r.hi,
+            r.hi == 0,
+    {
+        PartMemo { lo: 1, hi: 0 }
+    }
+}
+
+/// What the part memo says of the source is true: from each `"` in `lo..hi` the part does
+/// not close (`part_close`).
+spec fn part_memo_ok(b: Seq<u8>, m: PartMemo) -> bool {
+    &&& m.lo > m.hi ==> m.hi == 0
+    &&& m.lo <= m.hi ==> {
+        &&& m.hi <= b.len()
+        &&& forall|k: int|
+            m.lo <= k < m.hi && #[trigger] b[k] == 0x22u8 ==> part_close(b, k + 1) is None
+    }
+}
+
 /// Where the raw text of a directive from `pos` ends (`term_text_len_up_to`):
 /// characters that are not white space up to `)`, with quoted parts allowed to
 /// hold anything and an unquoted `|` ending it; it stops once the length is
-/// more than `cap`.
+/// more than `cap` (`usize::MAX` for every caller but the test of the reference
+/// scan). A quoted part that does not close ends the text before its `"`.
+///
+/// The bytes it reads are counted in `reads`: four for a character (its byte and
+/// the two after it, for white space), the quoted parts it takes whole, and a part
+/// that does not close, from its `"` to where the scan stopped: five bytes to a byte
+/// of the text, four more (the read at the character it stops at), and the growth
+/// of the part memo's end. The memo makes the failure known to every start in it: a
+/// part that fails at `f` fails from each `"` it stepped over as an escaped byte
+/// (`\"`), which a later directive's text (`TERM(\"a ` repeated) reaches, so that
+/// the part is read to its end once. A start is at or past the memo's
+/// (`old(part).lo <= pos`).
 #[expect(
     clippy::many_single_char_names,
     reason = "byte-scan names, as the reference scans it is held to"
 )]
-fn term_text_end(s: &str, pos: usize, cap: usize) -> (end: usize)
+fn term_text_end(
+    s: &str,
+    pos: usize,
+    cap: usize,
+    part: &mut PartMemo,
+    reads: &mut Ghost<int>,
+) -> (end: usize)
     requires
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
+        part_memo_ok(s.spec_bytes(), *old(part)),
+        old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        old(part).hi <= final(part).hi <= s.spec_bytes().len(),
+        final(part).lo <= final(part).hi ==> final(part).lo <= end,
+        final(reads)@ <= old(reads)@ + 5 * (end - pos) + 4 + (final(part).hi - old(part).hi),
 {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = pos;
     while i < n && i - pos <= cap
+        invariant_except_break
+            reads@ <= old(reads)@ + 5 * (i - pos),
         invariant
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
+            *part == *old(part),
+            part_memo_ok(s.spec_bytes(), *old(part)),
+            old(part).lo <= old(part).hi ==> old(part).lo <= pos,
+        ensures
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+            *part == *old(part),
+            reads@ <= old(reads)@ + 5 * (i - pos) + 4,
         decreases n - i,
     {
+        // A character is looked at (its byte and the two after it, for white space).
+        *reads = Ghost(reads@ + 4);
         let c = b[i];
         if c == b')' || c == b'|' {
             break;
         }
         if c == b'"' {
+            if part.lo <= i && i < part.hi {
+                // The part does not close, as an earlier scan found.
+                proof {
+                    assert(b@[i as int] == 0x22u8);
+                }
+                return i;
+            }
+            proof {
+                // The part memo's end is at or before this start.
+                assert(old(part).hi <= i);
+            }
             let mut j = i + 1;
             loop
                 invariant
+                    reads@ <= old(reads)@ + 5 * (i - pos) + 4,
                     n == s.spec_bytes().len(),
                     b@ == s.spec_bytes(),
                     pos <= i < j <= n,
+                    b@[i as int] == 0x22u8,
                     is_char_boundary(s.spec_bytes(), i as int),
+                    part_close(b@, j as int) == part_close(b@, i as int + 1),
+                    forall|k: int|
+                        i < k < j && b@[k] == 0x22u8 ==> #[trigger] part_close(b@, k + 1)
+                            == part_close(b@, i as int + 1),
+                    *part == *old(part),
+                    part_memo_ok(s.spec_bytes(), *old(part)),
+                    old(part).lo <= old(part).hi ==> old(part).lo <= pos,
+                    old(part).hi <= i,
                 ensures
                     j < n,
                     b@[j as int] == 0x22u8,
+                    reads@ <= old(reads)@ + 5 * (i - pos) + 4,
                 decreases n - j,
             {
                 if j >= n {
+                    count_term_tail_reads(j - i);
+                    record_part_failure(s, i, j, part);
+                    *reads = Ghost(reads@ + (j - i - 1));
                     return i;
                 }
                 if b[j] == b'"' {
@@ -2651,6 +2947,9 @@ fn term_text_end(s: &str, pos: usize, cap: usize) -> (end: usize)
                     if j + 1 < n && b[j + 1] != b'\n' {
                         j += 2;
                     } else {
+                        count_term_tail_reads(j + 1 - i);
+                        record_part_failure(s, i, j, part);
+                        *reads = Ghost(reads@ + (j - i - 1));
                         return i;
                     }
                 } else {
@@ -2660,6 +2959,8 @@ fn term_text_end(s: &str, pos: usize, cap: usize) -> (end: usize)
             proof {
                 lemma_after_ascii(s, j as int);
             }
+            // The quoted part, read to its closing quote, is taken whole.
+            *reads = Ghost(reads@ + (j + 1 - i));
             i = j + 1;
         } else {
             if is_white_space_at(b, i) {
@@ -2672,6 +2973,40 @@ fn term_text_end(s: &str, pos: usize, cap: usize) -> (end: usize)
         }
     }
     i
+}
+
+/// The part at the `"` at `i` of `s` does not close, and the scan stopped at `f`: it fails from
+/// every `"` in `i..f`, each of which it took as an escaped byte or opened itself.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the source")
+)]
+fn record_part_failure(s: &str, i: usize, f: usize, part: &mut PartMemo)
+    requires
+        i < f <= s.spec_bytes().len(),
+        s.spec_bytes()[i as int] == 0x22u8,
+        part_close(s.spec_bytes(), i as int + 1) is None,
+        forall|k: int|
+            i < k < f && s.spec_bytes()[k] == 0x22u8 ==> #[trigger] part_close(s.spec_bytes(), k + 1)
+                is None,
+        old(part).hi <= i,
+    ensures
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        final(part).lo == i,
+        final(part).hi == f,
+{
+    part.lo = i;
+    part.hi = f;
+    proof {
+        assert forall|k: int|
+            i <= k < f && #[trigger] s.spec_bytes()[k] == 0x22u8 implies part_close(
+            s.spec_bytes(),
+            k + 1,
+        ) is None by {
+            if k == i {
+            }
+        }
+    };
 }
 
 /// The end of the call word at `pos` (`callword_len`): letters and `_`, then
@@ -2881,7 +3216,6 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo, reads: &mut Ghost<int>
         }
         break;
     }
-    count_word_reads(i - pos);
     if seen {
         Ok(i)
     } else {
@@ -3205,15 +3539,31 @@ proof fn lemma_first_hit(b: Seq<u8>, kind: u8, p: int, end: int)
 struct Cursor {
     from: usize,
     at: usize,
+    /// The bytes the cursor's scans have read in this run.
+    cr: Ghost<int>,
 }
 
-/// What a cursor says of the source is true, inside the run `lo..end`.
+/// What a cursor says of the source is true, inside the run `lo..end`, and the
+/// bytes it has read in the run are at most the run's up to where it found
+/// (one more than it: the byte that hit).
 spec fn cursor_ok(c: Cursor, b: Seq<u8>, kind: u8, lo: int, end: int) -> bool {
-    c.from <= c.at ==> lo <= c.from && c.at <= end && c.at == first_hit(b, kind, c.from as int, end)
+    &&& c.from <= c.at ==> lo <= c.from && c.at <= end && c.at == first_hit(
+        b,
+        kind,
+        c.from as int,
+        end,
+    ) && c.cr@ <= c.at - lo + 1
+    &&& c.from > c.at ==> c.cr@ == 0
 }
 
 /// The cursor that knows nothing.
-const UNKNOWN: Cursor = Cursor { from: 1, at: 0 };
+fn unknown() -> (c: Cursor)
+    ensures
+        c.from > c.at,
+        c.cr@ == 0,
+{
+    Cursor { from: 1, at: 0, cr: Ghost(0) }
+}
 
 /// The run of word bytes the last search word read, `lo..end`, so that a word
 /// cut inside it does not read it again (a word of a command that takes names
@@ -3228,11 +3578,26 @@ struct WordRun {
     plus: Cursor,
     star: Cursor,
     other: Cursor,
+    /// The bytes the scan of the run has read (three to a byte it took,
+    /// which is what `word_stops` looks at, and three more).
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "ghost: only the proof reads the count")
+    )]
+    scan: Ghost<int>,
+}
+
+/// The bytes the run's scans have read: its own and its cursors'.
+spec fn run_reads(r: WordRun) -> int {
+    r.scan@ + r.quote.cr@ + r.plus.cr@ + r.star.cr@ + r.other.cr@
 }
 
 /// What the word memo says of the source is true.
 spec fn run_ok(r: WordRun, b: Seq<u8>) -> bool {
     &&& r.lo <= r.end <= b.len()
+    &&& r.lo < r.end ==> r.scan@ <= 3 * (r.end - r.lo) + 3
+    &&& r.lo >= r.end ==> r.scan@ == 0 && r.quote.cr@ == 0 && r.plus.cr@ == 0 && r.star.cr@ == 0
+        && r.other.cr@ == 0
     &&& r.lo < r.end ==> word_end(b, r.lo as int) == r.end
     &&& cursor_ok(r.quote, b, 0, r.lo as int, r.end as int)
     &&& cursor_ok(r.plus, b, 1, r.lo as int, r.end as int)
@@ -3240,13 +3605,44 @@ spec fn run_ok(r: WordRun, b: Seq<u8>) -> bool {
     &&& cursor_ok(r.other, b, 3, r.lo as int, r.end as int)
 }
 
+/// A run's scans, if the run is not empty, have read at most fourteen bytes for
+/// each byte of it: six for the scan, two for each of four cursors.
+proof fn lemma_run_reads(r: WordRun, b: Seq<u8>)
+    requires
+        run_ok(r, b),
+    ensures
+        run_reads(r) <= 14 * (r.end - r.lo),
+{
+}
+
+/// The cursors of a run start at or before the token at `pos`, which is
+/// where a new scan of one starts at or after.
+spec fn cursors_before(r: WordRun, pos: int) -> bool {
+    &&& r.quote.from <= r.quote.at ==> r.quote.from <= pos
+    &&& r.plus.from <= r.plus.at ==> r.plus.from <= pos
+    &&& r.star.from <= r.star.at ==> r.star.from <= pos
+    &&& r.other.from <= r.other.at ==> r.other.from <= pos
+}
+
 impl WordRun {
     /// The memo that says nothing.
     fn new() -> (r: Self)
         ensures
             forall|b: Seq<u8>| #[trigger] run_ok(r, b),
+            r.lo == 0,
+            r.end == 0,
+            run_reads(r) == 0,
+            forall|pos: int| #[trigger] cursors_before(r, pos),
     {
-        WordRun { lo: 0, end: 0, quote: UNKNOWN, plus: UNKNOWN, star: UNKNOWN, other: UNKNOWN }
+        WordRun {
+            lo: 0,
+            end: 0,
+            quote: unknown(),
+            plus: unknown(),
+            star: unknown(),
+            other: unknown(),
+            scan: Ghost(0),
+        }
     }
 }
 
@@ -3264,10 +3660,12 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, lo: Ghost<int>, end: usize)
     requires
         cursor_ok(*old(c), s.spec_bytes(), kind, lo@, end as int),
         lo@ <= p <= end <= s.spec_bytes().len(),
+        old(c).from <= old(c).at ==> old(c).from <= p,
     ensures
         cursor_ok(*final(c), s.spec_bytes(), kind, lo@, end as int),
         r == first_hit(s.spec_bytes(), kind, p as int, end as int),
         p <= r <= end,
+        final(c).from <= final(c).at ==> final(c).from <= p,
 {
     if c.from <= p && p <= c.at {
         proof {
@@ -3286,7 +3684,9 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, lo: Ghost<int>, end: usize)
     {
         k += 1;
     }
-    count_word_reads(k - p);
+    // A start outside the cursor's is past its end, so the bytes read are the
+    // run's from `p` to the hit and no more of them than the run holds.
+    c.cr = Ghost(c.cr@ + (k - p) + 1);
     c.from = p;
     c.at = k;
     k
@@ -3346,23 +3746,42 @@ fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
 /// ends where it does, and the cursors find the next `'`, `+`, `*` and byte
 /// that is no letter without reading again what they read, so a run of words
 /// cut inside it is read once.
-fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (r: (K, usize))
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan of a word, with the proof of its memo's reads"
+)]
+#[verifier::rlimit(100)]
+fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost<int>) -> (r: (
+    K,
+    usize,
+))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         !stops_word(s.spec_bytes(), pos as int),
         run_ok(*old(run), s.spec_bytes()),
+        cursors_before(*old(run), pos as int),
+        old(run).lo <= pos,
+        old(done)@ <= 14 * old(run).lo,
     ensures
         run_ok(*final(run), s.spec_bytes()),
         r.1 == word_len_ref(s.spec_bytes(), pos as int, ctx),
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
+        cursors_before(*final(run), (pos + r.1) as int),
+        final(run).lo <= pos,
+        final(done)@ <= 14 * final(run).lo,
 {
     let b = s.as_bytes();
     let n = b.len();
     let ghost bs = b@;
     if !(run.lo <= pos && pos < run.end) {
-        // A new run: read it to its end once.
+        // A new run: read it to its end once. The runs before it end at or
+        // before `pos`, and their scans' reads are `done`.
+        proof {
+            lemma_run_reads(*run, bs);
+        }
+        *done = Ghost(done@ + run_reads(*run));
         let mut e = pos;
         while !word_stops(b, e)
             invariant
@@ -3370,13 +3789,21 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (r: (K, usize
                 bs == s.spec_bytes(),
                 n == bs.len(),
                 pos <= e <= n,
+                e == pos ==> !stops_word(bs, pos as int),
                 word_end(bs, e as int) == word_end(bs, pos as int),
             decreases n - e,
         {
             e += 1;
         }
-        count_word_reads(e - pos);
-        *run = WordRun { lo: pos, end: e, quote: UNKNOWN, plus: UNKNOWN, star: UNKNOWN, other: UNKNOWN };
+        *run = WordRun {
+            lo: pos,
+            end: e,
+            quote: unknown(),
+            plus: unknown(),
+            star: unknown(),
+            other: unknown(),
+            scan: Ghost(3 * (e - pos) + 3),
+        };
     }
     proof {
         lemma_word_end(bs, run.lo as int);
@@ -3511,6 +3938,12 @@ struct Scans {
     prefix: RunMemo,
     call: RunMemo,
     runs: Ghost<int>,
+    tick: TickMemo,
+    ticks: Ghost<int>,
+    wdone: Ghost<int>,
+    raw: Ghost<int>,
+    logos: Ghost<int>,
+    part: PartMemo,
 }
 
 /// The run scans' memos are true of the source, and each start the scans make
@@ -3532,6 +3965,9 @@ spec fn runs_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.probe.hi <= b.len()
     &&& m.prefix.hi <= b.len()
     &&& m.call.hi <= b.len()
+    &&& tick_memo_ok(b, m.tick)
+    &&& m.tick.triple != usize::MAX ==> m.tick.triple <= pos + 3
+    &&& m.tick.gap_lo <= m.tick.gap_hi ==> m.tick.gap_lo < pos
 }
 
 /// The ends of the run scans' memos, which bound what they have read.
@@ -3550,6 +3986,31 @@ spec fn runs_same(a: Scans, b: Scans) -> bool {
     &&& a.call.lo == b.call.lo
     &&& a.call.hi == b.call.hi
     &&& a.runs@ == b.runs@
+    &&& a.tick.triple == b.tick.triple
+    &&& a.tick.gap_lo == b.tick.gap_lo
+    &&& a.tick.gap_hi == b.tick.gap_hi
+    &&& a.ticks@ == b.ticks@
+}
+
+/// The tick scans' memo and count, and the raw-text count, are those of `a`.
+spec fn ticks_same(a: Scans, b: Scans) -> bool {
+    &&& a.tick.triple == b.tick.triple
+    &&& a.tick.gap_lo == b.tick.gap_lo
+    &&& a.tick.gap_hi == b.tick.gap_hi
+    &&& a.ticks@ == b.ticks@
+    &&& a.raw@ == b.raw@
+    &&& a.part.lo == b.part.lo
+    &&& a.part.hi == b.part.hi
+}
+
+/// What the tick scans may still read beyond the bytes lexed: the text, once,
+/// when a comment scan found no closing run, and the macro gap's end.
+spec fn tick_slack(m: Scans, n: int) -> int {
+    m.tick.gap_hi + if m.tick.triple != usize::MAX {
+        3 * n
+    } else {
+        0int
+    }
 }
 
 /// The scans' memos are true of the source, and the next string scan of each
@@ -3562,6 +4023,23 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& compound_ok(m.no_compound, b)
     &&& run_ok(m.words, b)
     &&& runs_ok(m, b, pos)
+    &&& words_ok(m, pos)
+    &&& part_memo_ok(b, m.part)
+}
+
+/// The part memo starts at or before the token at `pos`, where the raw text's scan of a quoted part
+/// starts at or after (the one thing `scans_ok` does not hold of it: the scans of a token that is
+/// not raw text do not touch it, and the raw-text branch moves it as far as the text it scans).
+spec fn part_floor(m: Scans, pos: int) -> bool {
+    m.part.lo <= m.part.hi ==> m.part.lo <= pos
+}
+
+/// The word run's cursors and start are at or before the token at `pos`, and the
+/// reads of the runs before it are at most fourteen to a byte of them.
+spec fn words_ok(m: Scans, pos: int) -> bool {
+    &&& cursors_before(m.words, pos)
+    &&& m.words.lo <= pos
+    &&& m.wdone@ <= 14 * m.words.lo
 }
 
 impl Scans {
@@ -3571,6 +4049,15 @@ impl Scans {
             forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0),
             r.runs@ == 0,
             hisum(r) == 0,
+            r.ticks@ == 0,
+            r.tick.gap_hi == 0,
+            r.tick.triple == usize::MAX,
+            r.wdone@ == 0,
+            run_reads(r.words) == 0,
+            r.raw@ == 0,
+            r.logos@ == 0,
+            r.part.hi == 0,
+            forall|pos: int| #[trigger] part_floor(r, pos),
     {
         let r = Scans {
             quote_miss: QuoteMemo::new(),
@@ -3581,6 +4068,12 @@ impl Scans {
             prefix: RunMemo::new(),
             call: RunMemo::new(),
             runs: Ghost(0),
+            tick: TickMemo::new(),
+            ticks: Ghost(0),
+            wdone: Ghost(0),
+            raw: Ghost(0),
+            logos: Ghost(0),
+            part: PartMemo::new(),
         };
         proof {
             assert forall|b: Seq<u8>| #[trigger] scans_ok(r, b, 0) by {
@@ -3605,6 +4098,9 @@ fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Op
         r is None ==> forall|p: int| p > pos ==> #[trigger] scans_ok(*final(scans), s.spec_bytes(), p),
         runs_same(*old(scans), *final(scans)),
         runs_ok(*final(scans), s.spec_bytes(), pos as int),
+        words_ok(*final(scans), pos as int),
+        ticks_same(*old(scans), *final(scans)),
+        final(scans).logos@ == old(scans).logos@,
 {
     let b = s.as_bytes();
     if b[pos] != b'"' && b[pos] != b'\'' {
@@ -3615,8 +4111,44 @@ fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Op
     end
 }
 
+/// The token at the backtick at `pos`, whose scan `tick` is: the comment or
+/// macro, or the backtick alone when none starts there (logos never reads a
+/// backtick).
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the source")
+)]
+fn tick_token(s: &str, pos: usize, tick: Option<(bool, usize)>) -> (r: (K, usize))
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        s.spec_bytes()[pos as int] == 0x60u8,
+        tick matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            t.1 as int,
+        ),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        tick matches Some(t) ==> r.1 == t.1 - pos,
+{
+    match tick {
+        Some((true, end)) => (K::COMMENT, end - pos),
+        Some((false, end)) => (K::MACRO_TOKEN, end - pos),
+        None => {
+            proof {
+                lemma_after_ascii(s, pos as int);
+            }
+            (K::ERROR_TOKEN, 1)
+        },
+    }
+}
+
 /// A token inside an expression's parentheses.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+// The proof of the expression dispatch, with the memos of every scan it calls, takes more than the
+// default budget (the counts of the run, tick, word and logos scans made it longer).
+#[verifier::rlimit(100)]
 fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: (K, usize))
     requires
         pos < s.spec_bytes().len(),
@@ -3628,6 +4160,8 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 2,
+        ticks_same(*old(scans), *final(scans)),
+        final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 {
     proof {
         lemma_step(s, pos as int);
@@ -3638,7 +4172,7 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
     proof {
         assert(scans_ok(*scans, s.spec_bytes(), pos + 1));
     }
-    match expr_at(s, pos) {
+    match expr_at(s, pos, &mut scans.logos) {
         Some((kind, len)) => {
             if let Some(t) = template_at(
                 s,
@@ -3659,6 +4193,9 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans) -> (r: 
 
 /// A token in a search or a list.
 #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+// The proof of the whole search dispatch, with the memos of every scan it calls, takes more than
+// the default budget (the word state made it longer); `opentide-core`'s `mask.rs` does the same.
+#[verifier::rlimit(100)]
 fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Scans) -> (r: (
     K,
     usize,
@@ -3673,6 +4210,8 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + 1,
+        ticks_same(*old(scans), *final(scans)),
+        final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 {
     let b = s.as_bytes();
     let n = b.len();
@@ -3719,63 +4258,161 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
     }
     if !word_stops(b, pos) {
         // A word, or a call word: read without logos, with the word memo.
-        return word_token(s, pos, ctx, &mut scans.words);
+        return word_token(s, pos, ctx, &mut scans.words, &mut scans.wdone);
     }
-    match search_at(s, pos) {
+    match search_at(s, pos, &mut scans.logos) {
         Some((token, len)) => (search_kind_at(token, s, pos, pos + len), len),
         None => (K::ERROR_TOKEN, first_char),
     }
 }
 
-/// Whether a comment, or a macro no longer than the raw text, takes the place
-/// of the raw text of a directive at `pos` (`TERM(`m(1)` x`).
-fn tick_wins(s: &str, pos: usize) -> bool
+/// The raw text of a directive at `pos`, when it is one: its length. A call
+/// word is not text (`CASE(Admin()`: the call word is longer than the text,
+/// which ends at the `)` of its `()`), so it is looked for first, through its
+/// memo, and the text is not read where there is one. A macro of `macro_len`
+/// bytes (none: `0`) takes the place of the text when it is no shorter. The raw
+/// text is no longer due once the branch decides (`clear_raw`), unless a macro
+/// wins. The bytes the text takes are counted in `raw`: at most five to a byte
+/// of it, four more, and, for a quoted part that does not close, the growth of the
+/// part memo's end.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scans' memos and counts it moves, borrowed one by one so that the others stay known"
+)]
+fn raw_branch(
+    s: &str,
+    pos: usize,
+    macro_len: usize,
+    modes: &mut Modes<'_>,
+    call: &mut RunMemo,
+    part: &mut PartMemo,
+    runs: &mut Ghost<int>,
+    raw: &mut Ghost<int>,
+) -> (r: Option<usize>)
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
+        run_memo_ok(s.spec_bytes(), 5, *old(call)),
+        old(call).lo <= old(call).hi ==> old(call).lo <= pos,
+        part_memo_ok(s.spec_bytes(), *old(part)),
+        old(part).lo <= old(part).hi ==> old(part).lo <= pos,
+    ensures
+        run_memo_ok(s.spec_bytes(), 5, *final(call)),
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        old(part).hi <= final(part).hi <= s.spec_bytes().len(),
+        final(part).lo <= final(part).hi ==> final(part).lo <= pos + (match r {
+            Some(len) => len as int,
+            None => if macro_len > 1 {
+                macro_len as int
+            } else {
+                1int
+            },
+        }),
+        r matches Some(len) ==> 0 < len <= s.spec_bytes().len() - pos && is_char_boundary(
+            s.spec_bytes(),
+            (pos + len) as int,
+        ) && len > macro_len,
+        final(call).lo <= final(call).hi,
+        final(call).lo <= pos,
+        old(call).hi <= final(call).hi,
+        final(call).hi <= s.spec_bytes().len(),
+        final(runs)@ <= old(runs)@ + (final(call).hi - old(call).hi) + 1,
+        final(raw)@ <= old(raw)@ + (match r {
+            Some(len) => 5 * len + 4,
+            None => 5 * macro_len + 9,
+        }) + (final(part).hi - old(part).hi),
 {
-    match scan_tick_at(s, pos) {
-        Some((true, _)) => true,
-        Some((false, end)) => end - pos >= term_text_end(s, pos, end - pos) - pos,
-        None => false,
+    let b = s.as_bytes();
+    let call_len = match callword_end(s, pos, call, runs) {
+        Some(end) => end - pos,
+        None => 0,
+    };
+    if call_len > 0 {
+        clear_raw(modes);
+        return None;
+    }
+    let len = term_text_end(s, pos, usize::MAX, part, raw) - pos;
+    if macro_len > 0 && macro_len >= len {
+        return None;
+    }
+    clear_raw(modes);
+    // `CASE((x)`: a lone `(` or `[` is the token, not the text.
+    let lone = len == 1 && (b[pos] == b'(' || b[pos] == b'[' || (b[pos] == b']' && nested(modes)));
+    if len > 0 && !lone {
+        Some(len)
+    } else {
+        None
     }
 }
 
 /// The next token at `pos`: its kind and length. Every token is at least one
 /// byte long and ends on a char boundary inside the source, whatever the stage
 /// tracker says, and the scans' memos stay true.
+#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> (r: (K, usize))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        part_floor(*old(scans), pos as int),
     ensures
         0 < r.1 <= s.spec_bytes().len() - pos,
         is_char_boundary(s.spec_bytes(), pos + r.1),
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        part_floor(*final(scans), (pos + r.1) as int),
         final(scans).runs@ <= old(scans).runs@ + (hisum(*final(scans)) - hisum(*old(scans))) + r.1
             + 3,
+        final(scans).ticks@ <= old(scans).ticks@ + 11 + 3 * r.1 + (tick_slack(
+            *final(scans),
+            s.spec_bytes().len() as int,
+        ) - tick_slack(*old(scans), s.spec_bytes().len() as int)),
+        final(scans).raw@ <= old(scans).raw@ + 5 * r.1 + 9 + (final(scans).part.hi
+            - old(scans).part.hi),
+        final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 {
     let b = s.as_bytes();
     proof {
         lemma_step(s, pos as int);
     }
     let first_char = lead_width_of(b[pos]);
-    // A comment, or a macro no longer than the text, takes the place of the
-    // raw text of a directive.
-    if raw_due(modes) && !is_white_space_at(b, pos) && !tick_wins(s, pos) {
-        clear_raw(modes);
-        let len = term_text_end(s, pos, usize::MAX) - pos;
-        // `CASE(Admin()`: the call word `Admin()` is longer than the text.
-        let call = match callword_end(s, pos, &mut scans.call, &mut scans.runs) {
-            Some(end) => end - pos,
-            None => 0,
-        };
-        // `CASE((x)`: a lone `(` or `[` is the token, not the text.
-        let lone = len == 1 && (b[pos] == b'(' || b[pos] == b'[' || (b[pos] == b']' && nested(
+    if b[pos] == b'`' {
+        // A backtick starts a comment or a macro, or is a token of its own: none
+        // of the scanners below reads one (the tracker's flags are not needed).
+        let tick = scan_tick_at(s, pos, &mut scans.tick, &mut scans.ticks);
+        let comment = matches!(tick, Some((true, _)));
+        // A comment, or a macro no longer than the text, takes the place of the
+        // raw text of a directive.
+        if raw_due(modes) && !comment {
+            let macro_len = match tick {
+                Some((false, end)) => end - pos,
+                _ => 0,
+            };
+            if let Some(len) = raw_branch(
+                s,
+                pos,
+                macro_len,
+                modes,
+                &mut scans.call,
+                &mut scans.part,
+                &mut scans.runs,
+                &mut scans.raw,
+            ) {
+                return (K::TERM_TEXT_TOKEN, len);
+            }
+        }
+        return tick_token(s, pos, tick);
+    }
+    if raw_due(modes) && !is_white_space_at(b, pos) {
+        if let Some(len) = raw_branch(
+            s,
+            pos,
+            0,
             modes,
-        )));
-        if len > 0 && call <= len && !lone {
+            &mut scans.call,
+            &mut scans.part,
+            &mut scans.runs,
+            &mut scans.raw,
+        ) {
             return (K::TERM_TEXT_TOKEN, len);
         }
     }
@@ -3797,20 +4434,33 @@ fn next_token(s: &str, pos: usize, modes: &mut Modes<'_>, scans: &mut Scans) -> 
 
 /// The bytes the run scans have read are at most twelve for each byte of the
 /// source: eight for each byte lexed (what a token reads beyond its memos'
-/// growth), and the memos' ends, four of at most `n` each.
+/// growth), and the memos' ends, four of at most `n` each. The tick scans'
+/// are at most eighteen: fourteen for each byte lexed (a token reads at most three bytes a byte it
+/// returns, and eleven more), three for the text once for a comment that never closes (it reads
+/// three bytes at each position it looks at), and one for the macro gap's end.
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
     requires
         n == b.len(),
         runs_ok(m, b, n),
         m.runs@ <= 8 * n + hisum(m),
+        m.ticks@ <= 14 * n + tick_slack(m, n),
+        run_ok(m.words, b),
+        m.wdone@ <= 14 * m.words.lo,
+        m.raw@ <= 14 * n + m.part.hi,
+        m.part.hi <= n,
+        m.logos@ <= 5 * n,
     ensures
-        m.runs@ <= 12 * n,
+        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ <= 64 * n,
 {
+    lemma_run_reads(m.words, b);
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its run
-/// scans read are counted in `reads`, at most twelve for each byte of the
-/// source (`lemma_reads_total`).
+/// scans read are counted in `reads`, at most sixty-four for each byte of the
+/// source (`lemma_reads_total`), every scan family but two excepted: the compound scan
+/// (`compound_scan`, whose starts strictly inside an earlier scan's quoted unit are prevented only
+/// by the token structure) and the name runs that logos's `Dynamic` and `TokenName` read before
+/// they fail (`expr_at`), whose reads are held by tests only (docs/internal/proofs.md).
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(unused_variables, reason = "ghost: only the proof reads the count")
@@ -3818,7 +4468,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
 fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 12 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 64 * source.spec_bytes().len(),
 {
     let n = text_len(source);
     let mut modes = new_modes(source);
@@ -3837,6 +4487,10 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
             is_char_boundary(source.spec_bytes(), pos as int),
             scans_ok(scans, source.spec_bytes(), pos as int),
             scans.runs@ <= 8 * pos + hisum(scans),
+            scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
+            scans.raw@ <= 14 * pos + scans.part.hi,
+            scans.logos@ <= 5 * pos,
+            part_floor(scans, pos as int),
             out@.len() == spans.len(),
             forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
             tiles(spans, source.spec_bytes(), pos as int),
@@ -3861,7 +4515,9 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     proof {
         assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
         lemma_reads_total(scans, source.spec_bytes(), n as int);
-        *reads = Ghost(reads@ + scans.runs@);
+        *reads = Ghost(
+            reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@,
+        );
     }
     out
 }
@@ -4196,17 +4852,31 @@ mod tests {
                 let mut kept_probe = RunMemo::new();
                 let mut kept_prefix = RunMemo::new();
                 let mut kept_call = RunMemo::new();
+                let mut kept_tick = TickMemo::new();
                 for (at, _) in source.char_indices() {
                     let rest = source.split_at(at).1;
                     let tick = scan_tick(rest).map(|(t, l)| (t == Tick::Comment, l));
                     assert_eq!(
-                        scan_tick_at(&source, at).map(|(c, e)| (c, e - at)),
+                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new())
+                            .map(|(c, e)| (c, e - at)),
                         tick,
                         "{source:?} at {at}"
                     );
+                    assert_eq!(
+                        scan_tick_at(&source, at, &mut kept_tick, &mut Ghost::assume_new())
+                            .map(|(c, e)| (c, e - at)),
+                        tick,
+                        "{source:?} at {at}, with the memo"
+                    );
                     for cap in [0, 1, 2, usize::MAX] {
                         assert_eq!(
-                            term_text_end(&source, at, cap) - at,
+                            term_text_end(
+                                &source,
+                                at,
+                                cap,
+                                &mut PartMemo::new(),
+                                &mut Ghost::assume_new()
+                            ) - at,
                             term_text_len_up_to(rest, cap),
                             "{source:?} at {at}, cap {cap}"
                         );
@@ -4294,10 +4964,10 @@ mod tests {
                         let reference = search_lexed(token, slice, end, ctx);
                         let proved = |run: &mut WordRun| {
                             if word_stops(source.as_bytes(), at) {
-                                search_at(&source, at)
+                                search_at(&source, at, &mut Ghost::assume_new())
                                     .map(|(t, l)| (search_kind_at(t, &source, at, at + l), l))
                             } else {
-                                Some(word_token(&source, at, flat, run))
+                                Some(word_token(&source, at, flat, run, &mut Ghost::assume_new()))
                             }
                         };
                         assert_eq!(
@@ -4343,6 +5013,70 @@ mod tests {
                         "{source:?} at {at}"
                     );
                 }
+            }
+        }
+    }
+
+    /// The tick scan with its memos is the scan as it was, at every start of every text over
+    /// the characters that make comments and macros (`` ` ``, `(`, `)`, a name, a space, `"`),
+    /// runs of backticks of every length up to the longest the text holds included.
+    #[test]
+    fn the_tick_scan_is_the_reference_with_and_without_its_memo() {
+        let alphabet = ['`', '(', ')', 'a', ' ', '"'];
+        for len in 1..=9_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let mut kept = TickMemo::new();
+                for (at, _) in source.match_indices('`') {
+                    let reference =
+                        scan_tick(source.split_at(at).1).map(|(t, l)| (t == Tick::Comment, l));
+                    let alone =
+                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new());
+                    let with_memo = scan_tick_at(&source, at, &mut kept, &mut Ghost::assume_new());
+                    assert_eq!(
+                        alone.map(|(c, e)| (c, e - at)),
+                        reference,
+                        "{source:?} at {at}"
+                    );
+                    assert_eq!(
+                        with_memo.map(|(c, e)| (c, e - at)),
+                        reference,
+                        "{source:?} at {at}, with the memo"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Backticks that start nothing are read once, not from each start: a comment that never
+    /// closes (the scan to the end of the text was repeated from each run of three), a macro
+    /// whose arguments never close (`` `a( `` repeated) and a name run with no backtick after.
+    #[test]
+    fn backticks_that_open_nothing_are_read_once() {
+        for (head, unit, tail) in [
+            ("", "``` a `` b ", ""),
+            ("", "`a(", ""),
+            ("", "`a(b", "`"),
+            ("", "`a", ""),
+            ("| eval x=", "`a(", ""),
+            ("| eval x=", "```` ``", ""),
+            ("| foreach ", "`a(x ", ""),
+        ] {
+            for repeats in [1_000_usize, 10_000, 20_000] {
+                let source = format!("{head}{}{tail}", unit.repeat(repeats));
+                let started = std::time::Instant::now();
+                let lexemes = lex(&source);
+                assert!(
+                    started.elapsed().as_secs() < 10,
+                    "{head}{unit:?} x {repeats}: {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
             }
         }
     }
@@ -4464,15 +5198,8 @@ mod tests {
         ] {
             for pairs in [1_000_usize, 10_000, 20_000] {
                 let source = format!("{head}{}{tail}", unit.repeat(pairs));
-                WORD_READS.with(|n| n.set(0));
                 let started = std::time::Instant::now();
                 let lexemes = lex(&source);
-                let reads = WORD_READS.with(std::cell::Cell::get);
-                assert!(
-                    reads <= 4 * source.len(),
-                    "{head}{pairs}: {reads} reads, {} bytes",
-                    source.len()
-                );
                 assert!(
                     started.elapsed().as_secs() < 10,
                     "{head}{pairs}: {:?}",
@@ -4533,5 +5260,249 @@ mod tests {
         let source = "| rename é😀'x' as y | fields + \u{70f}+é";
         let text: String = kinds(source).iter().map(|(_, text)| *text).collect();
         assert_eq!(text, source.replace(' ', ""));
+    }
+
+    /// The lexemes of every short text with backticks in it, behind each mode that reads them
+    /// differently (a search, an expression, a directive's raw text, a nested search, a list,
+    /// an open string), are the lexemes the lexer gave when logos read backticks through its
+    /// own callback, before `tick_token` took them over (#2735): a hash of every lexeme's kind
+    /// and range, FNV-1a over 449 000 texts. It was computed with the lexer of the commit
+    /// before that change (`fe7f290fc`, #2734); a change that reads backticks in another
+    /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
+    /// what the lexer returns is the only reason to compute it again.
+    #[test]
+    fn backticks_lex_as_they_did_when_logos_read_them() {
+        const EXPECTED: u64 = 0x67be_c909_99ff_4197;
+        const PREFIXES: [&str; 12] = [
+            "",
+            "| eval x=",
+            "| where ",
+            "| foreach f [eval y=",
+            "| fields ",
+            "x TERM(",
+            "| stats count(",
+            "| rex field=a ",
+            "| tstats count where ",
+            "| eval x=\"",
+            "`m( ",
+            "``` ",
+        ];
+        let alphabet = ['`', '(', ')', 'a', ' ', '"', '|', 'é'];
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for len in 1..=5_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for prefix in PREFIXES {
+                    for lexeme in lex(&format!("{prefix}{source}")) {
+                        feed(u64::from(lexeme.kind.0));
+                        feed(u64::from(u32::from(lexeme.range.start())));
+                        feed(u64::from(u32::from(lexeme.range.end())));
+                    }
+                    feed(u64::MAX);
+                }
+            }
+        }
+        assert_eq!(hash, EXPECTED, "{hash:#x}");
+    }
+
+    /// The part memo is sound: one memo carried across the increasing starts of a text gives each
+    /// start the text the reference scan gives. The scan over every short text elsewhere uses a
+    /// fresh memo for each call, so only the whole-lexer tests would reach a hit; here the shapes
+    /// that make one (a part that never closes, `\"` after it, a line break after a backslash) are
+    /// every text of up to six characters, and a few long ones repeated.
+    #[test]
+    fn the_part_memo_carried_across_starts_gives_the_reference_text() {
+        let alphabet = ['\\', '"', 'a', ' ', ')', '\n'];
+        let mut sources: Vec<String> = Vec::new();
+        for len in 1..=6_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                sources.push(
+                    (0..len)
+                        .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                        .collect(),
+                );
+            }
+        }
+        for unit in [
+            "TERM(\\\"a ",
+            "CASE(x\\\"a ",
+            "\"a\\\n",
+            "\\\"\\\"a\\\" ",
+            "(a\"b\\\"c ",
+        ] {
+            sources.push(unit.repeat(8));
+            sources.push(format!("{}\"x", unit.repeat(5)));
+        }
+        for source in &sources {
+            let mut part = PartMemo::new();
+            for (at, _) in source.char_indices() {
+                assert_eq!(
+                    term_text_end(source, at, usize::MAX, &mut part, &mut Ghost::assume_new()) - at,
+                    term_text_len_up_to(source.split_at(at).1, usize::MAX),
+                    "{source:?} at {at}, with the memo"
+                );
+            }
+        }
+    }
+
+    /// A quoted part of a directive's raw text that does not close is read to where it stops, once:
+    /// outside a quote a backslash is an ordinary character, so in `TERM(\"a ` the text is `\`, the
+    /// `"` opens a part that no later quote closes (each is `\"`), and every later directive of the
+    /// same shape starts inside that tail (it was read again from each: quadratic, 1.8 billion reads
+    /// for 20 000 directives). The part memo makes the failure known to every `"` the scan stepped
+    /// over. The test-only `TERM_TAIL_READS` (a runtime guard that duplicates the proved count) counts the bytes the scans read, and this holds it to
+    /// four to a byte of the source on directives repeated whose part is escaped to the end of the
+    /// text, cut by a line break after a backslash, or closes.
+    #[test]
+    fn an_unclosed_quoted_part_in_raw_text_is_read_once() {
+        for (head, unit, tail) in [
+            ("", "TERM(\"a\\\n", ""),
+            ("", "TERM(\"\\\" ", ""),
+            ("", "TERM(\\\"a ", "\"x"),
+            ("", "TERM(\\\"a ", ""),
+            ("", "CASE(x\\\"a ", ""),
+            ("| search ", "TERM(\\\"a ", ""),
+            ("| where a=", "TERM(\\\"a ", ""),
+            ("", "TERM(\\\"\\\"a\\\" ", ""),
+            ("", "TERM(a\"", ""),
+            ("", "TERM(\"b TERM(\\\"b ", ""),
+            ("| search ", "CASE(\"x\\\n", ""),
+        ] {
+            for repeats in [1_000_usize, 10_000, 20_000] {
+                let source = format!("{head}{}{tail}", unit.repeat(repeats));
+                TERM_TAIL_READS.with(|n| n.set(0));
+                let started = std::time::Instant::now();
+                let lexemes = lex(&source);
+                let reads = TERM_TAIL_READS.with(std::cell::Cell::get);
+                assert!(
+                    reads <= 4 * source.len(),
+                    "{unit:?} x {repeats}: {reads} reads, {} bytes",
+                    source.len()
+                );
+                assert!(
+                    started.elapsed().as_secs() < 10,
+                    "{unit:?} x {repeats}: {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
+            }
+        }
+    }
+
+    /// The name runs that logos's `Dynamic` and `TokenName` read before they fail (`expr_at`) are
+    /// not counted by the proof: a name token takes the whole run, so a start inside it is a
+    /// number cut before a `.` or a name cut at a `:`, and the run is read again only a constant
+    /// number of times. The test-only `EXPR_EXTRA_READS` counts what each start reads past its
+    /// token (how far the run reaches from the start, less the token) and holds it to four bytes
+    /// of the source's, on the shapes that read a long run from many starts if any does: a run
+    /// after a `{` or a `$` that is a thousand units long (`long`: the counter must see most of it,
+    /// so that the shape is not vacuous), and the same with the closing `}` or `$` that makes the
+    /// run the token, where nothing is read past it.
+    #[test]
+    fn the_name_runs_logos_reads_past_a_token_are_read_a_constant_number_of_times() {
+        for (head, unit, tail, long) in [
+            ("", "1.", "1", false),
+            ("", "a.", "a", false),
+            ("", "a:", "a", false),
+            ("", "${", "", false),
+            ("", "a{", "", false),
+            ("", "a{b.", "", false),
+            ("", "a{b.", "}", false),
+            ("", "$a.b", "", false),
+            ("", "$a:b.", "$", false),
+            ("", "1a", "", false),
+            ("", "a_", "a", false),
+            ("", "$", "", false),
+            ("a{", "b.", "", true),
+            ("a{", "b.", "}", false),
+            ("{", "b.", "", true),
+            ("a{", "_1", "", true),
+            ("$", "a.", "", true),
+            ("$", "a.", "$", false),
+            ("$a", ":a", "", true),
+            ("1", "a", "{b.c", true),
+        ] {
+            for repeats in [1_000_usize, 10_000, 20_000] {
+                let source = format!("| eval x=f({head}{}{tail}", unit.repeat(repeats));
+                EXPR_EXTRA_READS.with(|n| n.set(0));
+                let started = std::time::Instant::now();
+                let lexemes = lex(&source);
+                let reads = EXPR_EXTRA_READS.with(std::cell::Cell::get);
+                assert!(
+                    reads <= 4 * source.len(),
+                    "{head}{unit:?} x {repeats}: {reads} reads, {} bytes",
+                    source.len()
+                );
+                assert!(
+                    !long || reads >= repeats,
+                    "{head}{unit:?} x {repeats}: {reads} reads, the run is not read"
+                );
+                assert!(
+                    started.elapsed().as_secs() < 10,
+                    "{head}{unit:?} x {repeats}: {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
+            }
+        }
+    }
+
+    /// The lexemes of every short text behind each directive that takes raw text (`TERM(`,
+    /// `CASE(`, in a search, after `where`, after `=`), over the characters that end the text,
+    /// start a quoted part, a call word, a comment or a macro, are the lexemes the lexer gave
+    /// when it read the raw text before looking for a call word and decided a macro's
+    /// win with a capped scan of the text (#2737): a hash of every lexeme's kind and range,
+    /// FNV-1a. It was computed with the lexer of the commit before that change (`7a6b4eecf`);
+    /// a change of the order of the raw-text checks changes it, and a deliberate change of what
+    /// the lexer returns is the only reason to compute it again.
+    #[test]
+    fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
+        const EXPECTED: u64 = 0x0457_86b3_3096_449e;
+        const PREFIXES: [&str; 8] = [
+            "TERM(",
+            "CASE(",
+            "x TERM(",
+            "| search CASE(",
+            "| where a=TERM(",
+            "TERM( ",
+            "| stats count(",
+            "TERM(`m(1)` ",
+        ];
+        let alphabet = ['`', '(', ')', 'a', '_', ' ', '"', '|', '\\', '[', ']', '\n'];
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for len in 1..=5_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for prefix in PREFIXES {
+                    for lexeme in lex(&format!("{prefix}{source}")) {
+                        feed(u64::from(lexeme.kind.0));
+                        feed(u64::from(u32::from(lexeme.range.start())));
+                        feed(u64::from(u32::from(lexeme.range.end())));
+                    }
+                    feed(u64::MAX);
+                }
+            }
+        }
+        assert_eq!(hash, EXPECTED, "{hash:#x}");
     }
 }

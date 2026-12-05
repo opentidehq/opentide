@@ -638,6 +638,108 @@ mod tests {
         assert!(out.contains("only 2 spec rows matched"), "{out}");
     }
 
+    /// The spec pages of platforms `ids` under `specs/platforms/`, their rows the model fields
+    /// described exactly as the model does: every row on each page, or with `total`, the first
+    /// `total` rows shared out over the pages, so a run counts exactly that many. No drift.
+    fn matching_checkout(root: &Path, ids: &[&str], total: Option<usize>) {
+        let models = models().unwrap();
+        let mut rows: Vec<String> = Vec::new();
+        for (name, variants) in &models {
+            if name == PLATFORM_BASE || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let keys: BTreeSet<&String> = variants.iter().flat_map(|v| v.keys()).collect();
+            for key in keys {
+                let described: BTreeSet<Option<&String>> = variants
+                    .iter()
+                    .filter_map(|v| v.get(key))
+                    .map(Option::as_ref)
+                    .collect();
+                // A key the variants describe differently has no one row.
+                let (true, Some(Some(text))) = (
+                    key.chars().all(|c| c.is_alphanumeric() || c == '_'),
+                    described
+                        .iter()
+                        .next()
+                        .copied()
+                        .filter(|_| described.len() == 1),
+                ) else {
+                    continue;
+                };
+                let cell = text.replace('\n', " ").replace('|', "\\|");
+                rows.push(format!(
+                    "### `x` ({name})\n\n| Key | Description |\n|-----|-------------|\n| `{key}` | {cell} |\n\n"
+                ));
+            }
+        }
+        if let Some(total) = total {
+            assert!(rows.len() >= total, "{} rows", rows.len());
+            rows.truncate(total);
+        }
+        fs::create_dir_all(root.join("specs/platforms")).unwrap();
+        for (at, id) in ids.iter().enumerate() {
+            let page: String = rows
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| total.is_none() || i % ids.len() == at)
+                .map(|(_, row)| row.as_str())
+                .collect();
+            let file = format!("specs/platforms/{}-1.0.md", id.replace('_', "-"));
+            fs::write(root.join(file), page).unwrap();
+        }
+    }
+
+    /// The floor is a count that may be met: exactly `MIN_CHECKED` matched rows passes, one
+    /// fewer fails.
+    #[test]
+    fn the_floor_of_matched_rows_is_inclusive() {
+        let ids: Vec<&str> = opentide_schema::platforms::PLATFORMS
+            .iter()
+            .map(|platform| platform.id)
+            .collect();
+        for (total, passes) in [(MIN_CHECKED, true), (MIN_CHECKED - 1, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            matching_checkout(dir.path(), &ids, Some(total));
+            let mut out = String::new();
+            assert_eq!(run(dir.path(), false, &mut out).unwrap(), passes, "{out}");
+            assert_eq!(
+                out.contains(&format!("only {total} spec rows matched")),
+                !passes,
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_platform_without_a_spec_fails_the_run_however_well_the_rest_match() {
+        let ids: Vec<&str> = opentide_schema::platforms::PLATFORMS
+            .iter()
+            .map(|platform| platform.id)
+            .collect();
+        let (last, rest) = ids.split_last().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        matching_checkout(dir.path(), rest, None);
+        let mut out = String::new();
+        assert!(!run(dir.path(), false, &mut out).unwrap(), "{out}");
+        assert!(
+            out.contains(&format!("error: platform `{last}` has no spec")),
+            "{out}"
+        );
+        // Everything else matched: the missing spec alone failed it.
+        assert!(!out.contains("drift:"), "{out}");
+        assert!(!out.contains("only "), "{out}");
+
+        let dir = tempfile::tempdir().unwrap();
+        matching_checkout(dir.path(), &ids, None);
+        let mut out = String::new();
+        assert!(run(dir.path(), false, &mut out).unwrap(), "{out}");
+        assert!(
+            out.contains("spec rows match their model field descriptions"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn the_rust_models_name_every_spec_model_they_hold() {
         let models = models().unwrap();

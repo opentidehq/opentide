@@ -591,6 +591,69 @@ fn a_grammar_reads_token_ranges_ahead_and_the_source() {
     let _ = build(&input, p.finish());
 }
 
+/// The text of the token ahead, for a language's contextual keywords: trivia is
+/// skipped, `""` past the last token and once the parser has stalled.
+#[test]
+fn nth_text_reads_the_words_ahead_and_is_empty_past_them_and_once_stalled() {
+    let source = "ab (cd";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    assert_eq!(p.nth_text(0), "ab");
+    assert_eq!(p.current_text(), "ab");
+    assert_eq!(p.nth_text(1), "(", "trivia is skipped");
+    assert_eq!(p.nth_text(2), "cd");
+    assert_eq!(p.nth_text(3), "", "past the last token");
+    p.bump();
+    assert_eq!(p.current_text(), "(");
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::with_fuel(&input, 3);
+    for _ in 0..10 {
+        let _ = p.at(WORD);
+    }
+    assert!(p.stalled());
+    assert_eq!(p.nth_text(0), "");
+    assert_eq!(p.nth_text(1), "");
+}
+
+/// `bump_as` consumes nothing at the end of the input: no token event is
+/// recorded for a token that is not there.
+#[test]
+fn bump_as_at_the_end_of_input_records_no_token() {
+    let source = "a";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    p.bump_as(WORD);
+    assert!(p.at_eof());
+    p.bump_as(WORD);
+    p.bump_as(L);
+    let tokens = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Token { .. }))
+            .count()
+    };
+    assert_eq!(tokens(&p.finish()), 1);
+}
+
+/// A parser prints its events and its open nodes (and not the rest of its state).
+#[test]
+fn a_parser_debug_prints_its_recorder() {
+    let source = "a";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    let m = p.start();
+    p.bump();
+    m.complete(&mut p, ROOT);
+    let printed = format!("{p:?}");
+    assert!(printed.contains("rec: Recorder { events: ["), "{printed}");
+    assert!(printed.contains("Token { kind:"), "{printed}");
+    assert!(printed.contains("frames: ["), "{printed}");
+    assert!(
+        printed.contains("Recorder {") && printed.contains(".. }"),
+        "{printed}"
+    );
+}
+
 #[test]
 fn nth_range_is_none_once_the_parser_has_stalled() {
     let source = "a b";

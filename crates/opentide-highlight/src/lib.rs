@@ -1788,6 +1788,30 @@ pub fn generated_artifacts_stale_for(
 
 #[cfg(test)]
 mod tests {
+    /// The encoding reserves its five `u32` per token up front, so pushing never
+    /// reallocates: filtered to nothing, the buffer still holds the room.
+    #[test]
+    fn the_encoding_reserves_five_values_per_token() {
+        use opentide_core::{ByteSpan, Position, Range};
+        let tokens: Vec<super::HighlightToken> = (0u8..7)
+            .map(|i| super::HighlightToken {
+                span: ByteSpan::new(usize::from(i), usize::from(i) + 1),
+                range: Range::new(
+                    Position::new(0, u32::from(i)),
+                    Position::new(0, u32::from(i) + 1),
+                ),
+                capture: String::from("keyword"),
+                token_type: 3,
+            })
+            .collect();
+        let none = super::encode_semantic_tokens_with(&tokens, |_| false, |t| t.token_type);
+        assert!(none.is_empty());
+        assert!(none.capacity() >= 7 * 5, "capacity {}", none.capacity());
+        let all = super::encode_semantic_tokens_with(&tokens, |_| true, |t| t.token_type);
+        assert_eq!(all.len(), 7 * 5);
+        assert_eq!(&all[..10], [0, 0, 1, 3, 0, 0, 1, 1, 3, 0]);
+    }
+
     /// A place past the bundled table is no list, not a panic.
     #[test]
     fn a_place_past_the_bundled_table_reads_as_no_choices() {

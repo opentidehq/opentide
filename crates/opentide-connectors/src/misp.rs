@@ -892,6 +892,24 @@ fn flag(value: Option<&Json>) -> bool {
 mod tests {
     use super::*;
 
+    /// An event address that is no path segment is refused with the reason
+    /// the transport gives, kept as the detail (not part of the reason the
+    /// command reports) so the log says which address it was.
+    #[test]
+    fn an_unsendable_address_is_rejected_with_the_segment_error_as_detail() {
+        let refused = unsendable(seg("..").unwrap_err());
+        assert_eq!(refused.kind, Kind::Rejected);
+        assert_eq!(refused.reason, "remote_rejected");
+        assert_eq!(refused.status, None);
+        assert_eq!(
+            refused.detail.as_deref(),
+            Some(
+                "\"..\" cannot be one segment of a request's path: an empty name, `.` or `..` \
+                 would ask for another path"
+            )
+        );
+    }
+
     fn json(text: &str) -> Json {
         serde_json::from_str(text).unwrap()
     }

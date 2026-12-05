@@ -2796,6 +2796,32 @@ mod tests {
     }
 
     #[test]
+    fn merge_counts_the_lookups_it_makes_besides_the_diagnostics_it_reads() {
+        // `merge` adds the diagnostics it reads (the findings and the ECS ones) and then the
+        // index lookups it made for them: the count only goes up, by more than the diagnostics.
+        let range = |i: u32| {
+            Range::new(
+                opentide_core::Position::new(0, i * 4),
+                opentide_core::Position::new(0, i * 4 + 3),
+            )
+        };
+        // The engine's hint at a range, then an ECS error at the same one: the merge reads the hint.
+        let mut hint = Diagnostic::warning("field_comparison", "f", range(0));
+        hint.severity = Severity::Hint;
+        let mut found = vec![hint];
+        let ecs = vec![Diagnostic::error(codes::ECS_TYPE_MISMATCH, "t", range(0))];
+        let read = found.len() + ecs.len();
+        let before = merge_steps();
+        merge(&mut found, ecs);
+        assert_eq!(found.len(), 1, "the error replaced the hint");
+        let counted = merge_steps() - before;
+        assert!(
+            counted > read,
+            "{counted} steps counted for {read} diagnostics: the lookups were not added"
+        );
+    }
+
+    #[test]
     fn declared_fields_are_mapped_with_their_type() {
         // The only test in this crate that installs datasets.
         datasets::install(Some(

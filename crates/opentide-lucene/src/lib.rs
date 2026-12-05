@@ -26,6 +26,7 @@ mod highlight;
 mod lexer;
 mod parser;
 pub mod regexp;
+mod scan;
 mod syntax;
 #[cfg(test)]
 mod tests;

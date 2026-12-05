@@ -2622,6 +2622,38 @@ mod plan_tests {
         }
     }
 
+    /// An installed plan serves only a walk of its own text, range and rule:
+    /// the same text at another address, another range, or another rule scans
+    /// for itself (and a narrower range finds its own stages, not the plan's).
+    #[test]
+    fn an_installed_plan_serves_only_its_own_text_range_and_rule() {
+        let source = SAMPLES[1];
+        let scans = |text: &str, range: (usize, usize), rule: HiddenRule| {
+            let before = top_levels();
+            let events = record(text, Order::StageFirst, |s, o, e, st| {
+                walk_pipelines(s, range, rule, o, e, st);
+            });
+            (top_levels() - before, events)
+        };
+        let whole = (0, source.len());
+        let narrow = (0, source.find(" | table").unwrap_or(source.len()));
+        assert!(narrow.1 < whole.1);
+        let fresh_narrow = scans(source, narrow, HiddenRule::Scan).1;
+
+        let _scope = plan_scope(source);
+        // Its own text, range and rule: the installed plan, no scan.
+        assert_eq!(scans(source, whole, HiddenRule::Scan).0, 0);
+        // The same text and rule over a narrower range: a scan of its own.
+        let (n, events) = scans(source, narrow, HiddenRule::Scan);
+        assert!(n > 0, "the plan of another range was used");
+        assert_eq!(events, fresh_narrow);
+        // The same text and range under another rule.
+        assert!(scans(source, whole, HiddenRule::Own).0 > 0);
+        // The same bytes at another address.
+        let copy = source.to_owned();
+        assert!(scans(&copy, whole, HiddenRule::Scan).0 > 0);
+    }
+
     /// An analysis scans its pipelines once, for every walk that reads them
     /// (perf, CIM, declared datasets and the search operators share one
     /// rule): the search operators' copy of the rule scanned them a second

@@ -75,6 +75,12 @@ impl Tree {
         }
     }
 
+    /// How many nodes the tree holds.
+    #[cfg(test)]
+    fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// The bytes the node buffers hold.
     #[cfg(test)]
     fn capacity_bytes(&self) -> usize {
@@ -1479,5 +1485,123 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
     fn handles_cross_threads() {
         fn needs<T: Send + Sync>() {}
         needs::<NodeRef>();
+    }
+
+    #[test]
+    fn a_datetime_scalar_reads_back_as_a_datetime() {
+        let mut builder = Builder::new();
+        builder.scalar(Scalar::Datetime("1979-05-27T07:32:00Z"));
+        let built = builder.finish().unwrap();
+        assert_eq!(
+            built.node().value(),
+            Value::Datetime("1979-05-27T07:32:00Z")
+        );
+    }
+
+    #[test]
+    fn a_grafted_boolean_keeps_its_value() {
+        for flag in [true, false] {
+            let mut source = Builder::new();
+            source.scalar(Scalar::Bool(flag));
+            let source = source.finish().unwrap();
+            let mut copy = Builder::new();
+            copy.graft(source.node());
+            let copy = copy.finish().unwrap();
+            assert_eq!(copy.node().value(), Value::Bool(flag));
+        }
+    }
+
+    #[test]
+    fn a_repeated_float_key_is_a_duplicate_not_a_complex_key() {
+        for text in ["1.5: a\n1.5: b\n", ".nan: a\n.nan: b\n"] {
+            let error = load(text).unwrap_err();
+            assert_eq!(
+                error.kind,
+                crate::node::LoadErrorKind::DuplicateKey,
+                "{text}"
+            );
+        }
+        // Different floats are different keys.
+        assert!(load("1.5: a\n2.5: b\n").is_ok());
+    }
+
+    #[test]
+    fn a_document_from_a_built_tree_keeps_its_nodes_root_and_expansion_bound() {
+        let loaded = load("a: &x [1, 2]\nb: *x\n").unwrap();
+        let mut builder = Builder::new();
+        builder.map().scalar(Scalar::Str("k"));
+        builder.graft(loaded.root_node().unwrap().get("b").unwrap());
+        builder.end();
+        let built = builder.finish().unwrap();
+        let bound = built.node().expansion_bound();
+        // The bound is more than the records written: it counts the graft's tree too.
+        assert!(bound > 4, "{bound}");
+
+        let document = crate::node::Document::from_tree("k: [1, 2]\n", &built);
+        let root = document.root_node().unwrap();
+        assert_eq!(root.expansion_bound(), bound);
+        assert_eq!(root.get("k").unwrap().items().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_tree_debug_names_its_node_count_and_root() {
+        let document = load("a: 1\n").unwrap();
+        let text = format!("{:?}", document.root_ref().unwrap().tree());
+        assert!(text.starts_with("Tree { nodes: 3, root: Some("), "{text}");
+        assert!(text.ends_with(", .. }"), "{text}");
+    }
+
+    #[test]
+    fn a_repeated_scalar_key_is_reported_as_the_key_it_is() {
+        for (text, key) in [
+            ("~: a\n~: b\n", "null"),
+            ("true: a\ntrue: b\n", "true"),
+            ("false: a\nfalse: b\n", "false"),
+            ("7: a\n7: b\n", "7"),
+        ] {
+            let error = load(text).unwrap_err();
+            assert_eq!(
+                error.kind,
+                crate::node::LoadErrorKind::DuplicateKey,
+                "{text}"
+            );
+            assert!(
+                error
+                    .problem
+                    .contains(&format!("the key '{key}' is repeated")),
+                "{}",
+                error.problem
+            );
+        }
+        assert!(load("true: a\nfalse: b\n~: c\n").is_ok());
+    }
+
+    #[test]
+    fn a_grafted_anchor_stays_one_node_when_the_copy_is_grafted_again() {
+        let loaded = load("a: &x 1\nb: *x\nc: &y text\nd: *y\n").unwrap();
+        let mut first = Builder::new();
+        first.graft(loaded.root_node().unwrap());
+        let first = first.finish().unwrap();
+        // The map, four keys and two shared values.
+        assert_eq!(first.tree().node_count(), 7);
+        let mut second = Builder::new();
+        second.graft(first.node());
+        let second = second.finish().unwrap();
+        assert_eq!(second.tree().node_count(), 7);
+    }
+
+    #[test]
+    fn a_copied_scalar_no_alias_shares_is_copied_again_each_time() {
+        let mut plain = Builder::new();
+        plain.scalar(Scalar::Int(1));
+        let plain = plain.finish().unwrap();
+        let mut copy = Builder::new();
+        copy.graft(plain.node());
+        let copy = copy.finish().unwrap();
+        let mut twice = Builder::new();
+        twice.seq().graft(copy.node()).graft(copy.node()).end();
+        let twice = twice.finish().unwrap();
+        // The sequence and one scalar each: nothing is memoised that no alias shared.
+        assert_eq!(twice.tree().node_count(), 3);
     }
 }

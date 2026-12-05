@@ -1184,6 +1184,33 @@ mod tests {
         assert_eq!(found.len(), 5);
     }
 
+    /// The tenant's HTTP settings carry the timeout asked for and the
+    /// connectors' retries, not the library's defaults.
+    #[test]
+    fn the_tenant_is_reached_with_the_timeout_asked_for_and_the_standard_retries() {
+        let settings = http_settings(Duration::from_secs(7));
+        assert_eq!(settings.timeout, Duration::from_secs(7));
+        assert_eq!(settings.retry, RetryPolicy::standard());
+    }
+
+    /// A listing whose rows all came with the first page is not read again:
+    /// the rows read equal the server's total, so there is no next page.
+    #[test]
+    fn a_listing_read_to_its_total_asks_for_no_more() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = crate::runtime::block_on(read_pages(5, |start| {
+            asked.borrow_mut().push(start);
+            let page: Vec<Json> = (start..2)
+                .map(|pid| Json::Int(i64::try_from(pid).unwrap()))
+                .collect();
+            async move { Ok((2, page)) }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(*asked.borrow(), [0]);
+    }
+
     /// A server whose pages overlap repeats rows across pages: each process
     /// is held once by its `process_guid` (#2659), and the positions read
     /// still advance past the repeats.
