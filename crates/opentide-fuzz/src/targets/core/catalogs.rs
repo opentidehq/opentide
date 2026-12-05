@@ -17,7 +17,7 @@ use opentide_analysis::{
     check_visibility, declare_dataset, enter_catalog, install_catalog,
 };
 use opentide_core::datasets::{DatasetKind, Declaration, DeclaredDatasets, glob_matches};
-use opentide_core::json::Json;
+use opentide_core::json::{Json, TomlTable};
 use opentide_core::{Range, position_to_offset};
 
 use crate::targets::lang::exercise;
@@ -178,37 +178,44 @@ fn source(u: &mut Unstructured<'_>) -> Result<Source> {
     })
 }
 
+/// A table of the strings it is given, in the order given.
+fn table<const N: usize>(members: [(&str, Json); N]) -> Json {
+    Json::object(members)
+}
+
 /// A `visibility.toml` that declares `sources`.
 fn visibility_file(sources: &[Source]) -> String {
     let mut array = Vec::new();
     for source in sources {
-        let mut table = toml::Table::new();
-        table.insert("system".into(), source.system.clone().into());
+        let mut members: Vec<(String, Json)> = vec![("system".into(), Json::str(&source.system))];
         if let Some(name) = &source.name {
-            table.insert("name".into(), name.clone().into());
+            members.push(("name".into(), Json::str(name)));
         }
         if let Some(description) = &source.description {
-            table.insert("description".into(), description.clone().into());
+            members.push(("description".into(), Json::str(description)));
         }
+        // Tables come last: TOML writes a table after the plain values.
         if !source.columns.is_empty() {
-            let mut columns = toml::Table::new();
-            for (key, type_name, description) in &source.columns {
-                let mut column = toml::Table::new();
+            let columns = source.columns.iter().map(|(key, type_name, description)| {
+                let mut column = Vec::new();
                 if let Some(type_name) = type_name {
-                    column.insert("type".into(), type_name.clone().into());
+                    column.push(("type", Json::str(type_name)));
                 }
                 if let Some(description) = description {
-                    column.insert("description".into(), description.clone().into());
+                    column.push(("description", Json::str(description)));
                 }
-                columns.insert(key.clone(), column.into());
-            }
-            table.insert("columns".into(), columns.into());
+                (key.clone(), Json::object(column))
+            });
+            members.push(("columns".into(), Json::object(columns)));
         }
-        array.push(toml::Value::Table(table));
+        array.push(Json::object(members));
     }
-    let mut file = toml::Table::new();
-    file.insert("logsources".into(), array.into());
-    toml::to_string(&file).expect("a table of strings is TOML")
+    toml_text(&table([("logsources", Json::Array(array))]))
+}
+
+/// `json`, a table, as TOML text.
+fn toml_text(json: &Json) -> String {
+    toml::to_string(json).expect("a table of strings is TOML")
 }
 
 fn trimmed(text: &str) -> Option<String> {
@@ -355,6 +362,16 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
     format!("{}{new_text}{}", &text[..start], &text[end..])
 }
 
+/// Whether `text` assigns `logsources` as a static array (`logsources = [..]`),
+/// as opposed to writing `[[logsources]]` tables: the shape #2795 is about.
+fn has_static_logsources(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix("logsources")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    })
+}
+
 fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
     let platform = match u.int_in_range(0..=5)? {
         0 => string(u)?,
@@ -391,19 +408,23 @@ fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
     let after = applied(base, edit.range, &edit.new_text);
     assert!(after.starts_with(base) || edit.range.start != edit.range.end);
 
-    // A file that was TOML, and read as declaring its sources, still is, and
-    // declares the name too.
-    // The edit to a file with a static `logsources` array makes it invalid
-    // (#2795, the class `declare_dataset_toml`).
-    if toml::from_str::<toml::Table>(base).is_err() {
+    // A file that was TOML is still, and declares the name too.
+    if toml::from_str::<TomlTable>(base).is_err() {
         return Ok(());
     }
     let Ok(now_declared) = DeclaredDatasets::from_visibility(&after) else {
-        crate::known::fail(
-            "declare_dataset_toml",
-            &format!("declare_dataset_toml: the edit makes the file not TOML\n{base:?}\n{after:?}"),
-        );
-        return Ok(());
+        let message = format!("the edit makes the file not TOML\n{base:?}\n{after:?}");
+        if has_static_logsources(base) {
+            // #2795: the edit to a file with a static `logsources` array. The
+            // comparison below needs a file that parses, so this input stops.
+            crate::known::fail(
+                "declare_dataset_toml",
+                &format!("declare_dataset_toml: {message}"),
+            );
+            return Ok(());
+        }
+        // Any other file: a new finding, which no class row covers.
+        panic!("declare_dataset_valid: {message}");
     };
     let was = DeclaredDatasets::from_visibility(base).expect("it was TOML");
     let declares = DatasetKind::of_system(&platform).is_some() && trimmed(&name).is_some();
@@ -442,15 +463,16 @@ fn tenants(u: &mut Unstructured<'_>) -> Result<()> {
     if u.arbitrary::<bool>()? {
         let text = text(u);
         let read = elastic_tenants(text);
-        match toml::from_str::<toml::Table>(text) {
+        match toml::from_str::<TomlTable>(text) {
             Err(_) => assert!(read.is_empty(), "not TOML, and tenants: {text:?}"),
             Ok(table) => {
                 let named = table
-                    .get("tenants")
-                    .and_then(toml::Value::as_array)
+                    .0
+                    .member("tenants")
+                    .and_then(Json::as_array)
                     .map_or(0, |all| {
                         all.iter()
-                            .filter(|t| t.get("name").is_some_and(toml::Value::is_str))
+                            .filter(|t| t.get("name").is_some_and(|name| name.as_str().is_some()))
                             .count()
                     });
                 assert_eq!(read.len(), named, "{text:?}");
@@ -467,18 +489,13 @@ fn tenants(u: &mut Unstructured<'_>) -> Result<()> {
     }
     let mut all = Vec::new();
     for (name, version) in &model {
-        let mut tenant = toml::Table::new();
-        tenant.insert("name".into(), name.clone().into());
+        let mut tenant = vec![("name", Json::str(name))];
         if let Some(version) = version {
-            let mut setup = toml::Table::new();
-            setup.insert("version".into(), version.clone().into());
-            tenant.insert("setup".into(), setup.into());
+            tenant.push(("setup", table([("version", Json::str(version))])));
         }
-        all.push(toml::Value::Table(tenant));
+        all.push(Json::object(tenant));
     }
-    let mut file = toml::Table::new();
-    file.insert("tenants".into(), all.into());
-    let file = toml::to_string(&file).expect("a table of strings is TOML");
+    let file = toml_text(&table([("tenants", Json::Array(all))]));
     let read: Vec<_> = elastic_tenants(&file)
         .into_iter()
         .map(|t| (t.name, t.version))
@@ -749,4 +766,34 @@ fn installed(u: &mut Unstructured<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The class #2795 covers is a static `logsources` array, and nothing else.
+    #[test]
+    fn the_known_class_is_gated_on_a_static_logsources_array() {
+        assert!(has_static_logsources("logsources = []\n"));
+        assert!(has_static_logsources(
+            "# c\n  logsources=[{name = \"A\"}]\n"
+        ));
+        assert!(!has_static_logsources("[[logsources]]\nname = \"A\"\n"));
+        assert!(!has_static_logsources("other_logsources = []\n"));
+        assert!(!has_static_logsources(""));
+    }
+
+    /// Outside that shape the edit still parses, so the strict panic is not
+    /// reachable for what the generators write.
+    #[test]
+    fn an_edit_to_array_of_tables_parses() {
+        let base = "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n";
+        let edit = declare_dataset(Some(base), "splunk", "x\ny");
+        let after = applied(base, edit.range, &edit.new_text);
+        assert!(
+            DeclaredDatasets::from_visibility(&after).is_ok(),
+            "{after:?}"
+        );
+    }
 }

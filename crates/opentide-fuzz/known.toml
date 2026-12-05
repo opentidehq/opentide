@@ -8,4 +8,4 @@ issue = 2795
 target = "catalogs"
 code = "declare_dataset_toml"
 issue = 2795
-reason = "declare_dataset on a visibility.toml with a static `logsources = []` writes a file that is not TOML; the rest of the target's checks go on"
+reason = "declare_dataset on a visibility.toml with a static `logsources = []` writes a file that is not TOML; only the comparison of sources after the edit is skipped for such an input"
