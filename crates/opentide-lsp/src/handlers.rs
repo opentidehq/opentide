@@ -3005,37 +3005,30 @@ fn handle_selection_range(
 
 /// The selection chain at `position`: the line, then the indented block that
 /// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
-/// at every position: the text is split on `\n` as LSP counts lines, so a
-/// text that ends in a line break has a last, empty line, and a caret there
-/// is answered by that empty range alone (nothing on earlier lines contains
-/// it). A position past the end of its line, or of the text, is clamped to
-/// it. A parent equal to its child is left out.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
+/// at every position. Lines are the server's own (`opentide_core`'s proved
+/// position model, which every other answer uses): they end at `\n`, and a
+/// `\r` is a column of its line, so a text that ends in a line break has a
+/// last, empty line, and a caret there is answered by that empty range alone
+/// (nothing on earlier lines contains it). A position past the end of the
+/// text is clamped to its last line. A parent equal to its child is left out.
 fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRange {
-    let lines: Vec<&str> = text
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .collect();
-    let width = |line: usize| {
-        lines
-            .get(line)
-            .map_or(0, |l| l.encode_utf16().count() as u32)
-    };
+    let lines: Vec<&str> = text.split('\n').collect();
+    // The byte span of each line, `\n` excluded.
+    let mut spans = Vec::with_capacity(lines.len());
+    let mut start = 0;
+    for line in &lines {
+        spans.push(ByteSpan::new(start, start + line.len()));
+        start += line.len() + 1;
+    }
     let line = (position.line as usize).min(lines.len() - 1);
-    let range = lsp::Range::new(
-        lsp::Position::new(line as u32, 0),
-        lsp::Position::new(line as u32, width(line)),
-    );
+    let range = span_range(text, spans[line]);
     let (block_start, block_end) = enclosing_block(&lines, line);
     // `enclosing_block` ends at its last non-blank line, which can precede a
     // blank `line`: the parent still has to reach it.
-    let block_end = block_end.max(line as u32);
-    let block = lsp::Range::new(
-        lsp::Position::new(block_start, 0),
-        lsp::Position::new(block_end, width(block_end as usize)),
+    let block_end = (block_end as usize).max(line);
+    let block = span_range(
+        text,
+        ByteSpan::new(spans[block_start as usize].start, spans[block_end].end),
     );
     lsp::SelectionRange {
         range,
@@ -3260,9 +3253,6 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 mod tests {
     use super::*;
 
-    /// A pull the server cannot answer is `ServerCancelled` (-32802) with
-    /// `data.retriggerRequest`: a client that reads either asks again, and
-    /// keeps nothing.
     fn contains(outer: lsp::Range, inner: lsp::Range) -> bool {
         outer.start <= inner.start && inner.end <= outer.end
     }
@@ -3310,6 +3300,8 @@ mod tests {
             "T\n",
             "T",
             "a\r\nb\r\n",
+            "a\rb",
+            "a\r",
             "a\r\n",
             "\r\n",
             "name: \u{1F600}x\n  child: \u{1F600}\n\n  other\nlast\n",
@@ -3326,6 +3318,9 @@ mod tests {
         }
     }
 
+    /// A pull the server cannot answer is `ServerCancelled` (-32802) with
+    /// `data.retriggerRequest`: a client that reads either asks again, and
+    /// keeps nothing.
     #[test]
     fn a_cancelled_pull_names_the_code_and_asks_to_be_retriggered() {
         let response = server_cancelled(lsp_server::RequestId::from(7), "not yet".to_string());
