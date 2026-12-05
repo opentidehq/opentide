@@ -60,3 +60,43 @@ lines = 88
 [[ghost]]
 crate = "opentide-spec"
 reason = "only Verus ghost code, which a normal build erases: no line to measure"
+
+# Fuzz reach (#2763, epic #2759): `cargo xtask coverage gate --fuzz reach.json
+# [--previous old.json]` holds the lines the replay of opentide-fuzz's saved
+# inputs reaches (`cargo xtask coverage fuzz`, run by the nightly) to these.
+#
+# - `ratchet`: a crate's reach may fall at most this many points below the
+#   previous reach.json.
+# - `floor`: each crate's reach in percent of its lines, the first measured
+#   value (2026-12-05, seeds and regressions only, no grown corpus) rounded
+#   down. A floor only rises: raise it in the change that raises the reach.
+#   That is a review rule, not a check: nothing compares this table with the
+#   base branch, so a change that lowers a floor is a change to refuse.
+#   opentide-connectors and opentide-schema-derive measured 0% and have none.
+[fuzz]
+ratchet = 2
+
+[fuzz.floor]
+opentide-analysis = 34
+opentide-cli = 5
+opentide-compile = 21
+opentide-core = 56
+opentide-cql = 60
+opentide-datadog = 41
+opentide-dataset = 67
+opentide-ecs = 34
+opentide-eql = 51
+opentide-esql = 40
+opentide-exabeam = 56
+opentide-falco = 60
+opentide-highlight = 9
+opentide-kql = 45
+opentide-kuery = 64
+opentide-lsp = 30
+opentide-lucene = 54
+opentide-parse = 65
+opentide-schema = 28
+opentide-spl = 54
+opentide-workspace = 20
+opentide-yara = 63
+opentide-yaral = 48

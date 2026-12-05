@@ -110,6 +110,7 @@ fn saved_inputs(name: &str) {
     );
     let outcome = replay(target, &inputs, &known);
     eprintln!("{name}: {} saved inputs", outcome.ran);
+    known::report(name);
     assert!(
         outcome.failed.is_empty() && outcome.mended.is_empty(),
         "{name}: {} of {} saved inputs failed:\n{}\n{}",
@@ -192,10 +193,6 @@ fn known_toml_names_real_targets_and_inputs() {
     }
 }
 
-/// A `[[class]]` row is a promise that some known input reproduces it: with
-/// the input replayed strictly, a target named by the row fails with a message
-/// that contains the row's code. The fix removes the input and the class
-/// together; a class left behind tolerates a fault nothing shows any more.
 /// Whether a known input of `class`'s target, replayed strictly, fails with a
 /// message that contains the class's code.
 fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
@@ -208,6 +205,10 @@ fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
         })
 }
 
+/// A `[[class]]` row is a promise that some known input reproduces it: with
+/// the input replayed strictly, the target fails with a message that contains
+/// the row's code. The fix removes the input and the class together; a class
+/// left behind tolerates a fault nothing shows any more.
 #[test]
 fn every_class_row_has_a_known_input_that_reproduces_it() {
     let known_rows = saved::known();

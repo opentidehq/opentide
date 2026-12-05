@@ -79,7 +79,9 @@ pub fn lossless(text: &str, tree: &str) {
     );
 }
 
-/// Whether tokens must cover every byte, or only keep their order.
+/// Whether tokens must cover every byte, or only keep their order. `Whole` has
+/// a caller for KQL's and YARA-L's lexemes only; the other lexers that promise
+/// it are #2804's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     /// Highlight tokens: only the parts of the text that mean something have
@@ -346,7 +348,9 @@ pub mod budgets {
         per_byte: 0,
         fixed: 2,
     };
-    /// `opentide_eql::steps`.
+    /// `opentide_eql::steps`. The flat 2 million is slack that lets a quadratic
+    /// cost through below about 1,400 bytes: the deep-nesting cost it covers
+    /// and its replacement by a fitted bound are #2792's.
     pub const EQL_STEPS: Budget = Budget {
         per_byte: 8,
         fixed: 2_000_000,
@@ -529,8 +533,12 @@ pub fn no_secret(planted: &[&str], output: &str) {
     // first, then window and escape, so no part of one is printed whole,
     // cut or escaped.
     let at = output.find(secret).unwrap_or_default();
+    // Longest first: a secret that another one starts with is blanked whole,
+    // not left as the tail after the shorter one.
+    let mut longest_first: Vec<&str> = planted.iter().copied().filter(|s| s.len() >= 4).collect();
+    longest_first.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let mut blanked = output.to_string();
-    for planted in planted.iter().filter(|s| s.len() >= 4) {
+    for planted in longest_first {
         blanked = blanked.replace(planted, "\u{2026}");
     }
     let near = blanked
@@ -729,7 +737,7 @@ mod tests {
         let ran = (0u32..4096)
             .filter(|n| deterministic(format!("Event | where Id == {n}").as_bytes(), || 1))
             .count();
-        // FNV's spread is even enough: 256 expected.
+        // The mixed hash spreads evenly: 256 expected.
         assert!((128..=384).contains(&ran), "{ran} of 4096");
         // A function of the input: the same one every time.
         let key = key_where(true);
@@ -936,6 +944,17 @@ mod tests {
         // Not whole, and not the 40 bytes a window would have cut from it.
         assert!(
             !message.contains(secret.get(..12).unwrap_or(secret)),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn no_secret_blanks_a_secret_another_planted_one_starts_with() {
+        let output = "out: tok_abcd_EXTRA_PART_99 end";
+        let message = panic_message(|| no_secret(&["tok_abcd", "tok_abcd_EXTRA_PART_99"], output));
+        assert!(message.contains("no_secret: planted secret"), "{message}");
+        assert!(
+            !message.contains("EXTRA_PART") && !message.contains("tok_abcd"),
             "{message}"
         );
     }
