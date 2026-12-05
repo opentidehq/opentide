@@ -4,9 +4,10 @@
 
 ## Versions
 
-`[meta].version` is `0.3.3` (every generated grammar carries it, so a grammar change bumps the patch too) (0.3.0 added the embedded query regions in the Tide grammar, #171; 0.3.3 the Elastic ones, #1809). Policy:
+`[meta].version` is `0.3.4` (every generated grammar carries it, so a grammar change bumps the patch too) (0.3.0 added the embedded query regions in the Tide grammar, #171; 0.3.3 the Elastic ones, #1809; 0.3.4 the YAML scopes, #1809). Policy:
 
 - Renaming or removing a capture is a **major** break. Editors and the highlight zip key off the name. Do not rename.
+- Changing a capture's `tm` scope is a change consumers keyed on scopes see, so it bumps the version and needs a Breaking note in the changelog.
 - Adding a capture is a **minor**. Bump the patch or minor in `[meta].version` when you add one (`markdown.*` and `macro` were the 0.2.0 additions). Appending to `legend` is the compatible direction. Inserting in the middle changes semantic-token type indexes, which is a break for clients that cached the legend. Append.
 
 Every legend string has a `[captures."<name>"]` table with `tm`, `monaco`, and `helix`. Dotted names are quoted TOML keys (`[captures."operator.pipe"]`).
