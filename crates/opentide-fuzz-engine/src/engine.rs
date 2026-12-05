@@ -323,6 +323,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let mut harness = |input: &BytesInput| {
         let bytes = input.target_bytes();
         let bytes = bytes.to_slice();
+        hooks::clear_log();
         guard::enter(bytes);
         let _ = run(&mut Unstructured::new(bytes));
         guard::leave();

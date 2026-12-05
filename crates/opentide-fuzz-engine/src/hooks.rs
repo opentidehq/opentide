@@ -215,6 +215,12 @@ static CLEARS: AtomicU64 = AtomicU64::new(0);
 static ENTRIES: AtomicU64 = AtomicU64::new(0);
 static OVERFLOWED: AtomicU64 = AtomicU64::new(0);
 
+/// Empties the comparison log: an execution starts with the log of its own input, not of the
+/// executions since the last observer reset.
+pub fn clear_log() {
+    LOG.clear();
+}
+
 /// Sets how many entries one comparison site may log between clears (0: no bound).
 pub fn set_per_site(most: u8) {
     LOG.set_per_site(most);
