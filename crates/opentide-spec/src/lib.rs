@@ -20,7 +20,7 @@
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_scalar, encode_utf8, is_continuation_byte};
+use vstd::utf8::{encode_scalar, encode_utf8, is_char_boundary, is_continuation_byte};
 
 verus! {
 
@@ -1080,5 +1080,111 @@ proof fn lemma_shift_zero<T>(es: Seq<SpliceEdit<T>>, p: int)
         lemma_shift_zero(init, p);
     }
 }
+
+// Spans tiling a stretch of a text (#2639): the lexers' post-passes keep
+// the tiling they are given.
+
+/// Spans that tile `b[from..to]`: in order, contiguous, non-empty, from `from`
+/// to `to`, each ending on a char boundary of `b`.
+pub open spec fn tiles_between(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int) -> bool {
+    &&& spans.len() == 0 ==> from == to
+    &&& spans.len() > 0 ==> spans[0].0 == from && spans.last().1 == to
+    &&& forall|k: int|
+        0 <= k < spans.len() ==> #[trigger] spans[k].0 < spans[k].1 && is_char_boundary(
+            b,
+            spans[k].1,
+        )
+    &&& forall|k: int| 0 <= k < spans.len() - 1 ==> #[trigger] spans[k].1 == spans[k + 1].0
+}
+
+/// Two tilings, one after the other, tile both.
+pub proof fn lemma_tiles_between_append(a: Seq<(int, int)>, c: Seq<(int, int)>, b: Seq<u8>, x: int, y: int, z: int)
+    requires
+        tiles_between(a, b, x, y),
+        tiles_between(c, b, y, z),
+    ensures
+        tiles_between(a + c, b, x, z),
+{
+    let s = a + c;
+    assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 < s[k].1 && is_char_boundary(
+        b,
+        s[k].1,
+    ) by {
+        if k < a.len() {
+            assert(s[k] == a[k]);
+            assert(a[k].0 < a[k].1 && is_char_boundary(b, a[k].1));
+        } else {
+            assert(s[k] == c[k - a.len()]);
+            assert(c[k - a.len()].0 < c[k - a.len()].1 && is_char_boundary(b, c[k - a.len()].1));
+        }
+    }
+    assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 == s[k + 1].0 by {
+        if k + 1 < a.len() {
+            assert(s[k] == a[k] && s[k + 1] == a[k + 1]);
+        } else if k + 1 == a.len() {
+            assert(s[k] == a[k] && s[k + 1] == c[0]);
+        } else {
+            assert(s[k] == c[k - a.len()] && s[k + 1] == c[k + 1 - a.len()]);
+        }
+    }
+    if c.len() > 0 {
+        assert(s.last() == c.last());
+    }
+    if a.len() > 0 {
+        assert(s[0] == a[0]);
+    }
+    if a.len() == 0 {
+        assert(s =~= c);
+    }
+}
+
+/// One span tiles itself.
+pub proof fn lemma_tiles_between_one(b: Seq<u8>, x: int, y: int)
+    requires
+        x < y,
+        is_char_boundary(b, y),
+    ensures
+        tiles_between(seq![(x, y)], b, x, y),
+{
+}
+
+/// A span of a tiling is inside it, its start a char boundary.
+pub proof fn lemma_tiles_between_bounds(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+    requires
+        tiles_between(spans, b, from, to),
+        is_char_boundary(b, from),
+        0 <= k < spans.len(),
+    ensures
+        from <= spans[k].0 < spans[k].1 <= to,
+        is_char_boundary(b, spans[k].0),
+    decreases spans.len() - k,
+{
+    if k + 1 < spans.len() {
+        lemma_tiles_between_bounds(spans, b, from, to, k + 1);
+        assert(spans[k].1 == spans[k + 1].0);
+    } else {
+        assert(spans.last() == spans[k]);
+    }
+    lemma_tiles_between_starts(spans, b, from, to, k);
+}
+
+/// A span of a tiling starts at or after the tiling does, on a char
+/// boundary.
+pub proof fn lemma_tiles_between_starts(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+    requires
+        tiles_between(spans, b, from, to),
+        is_char_boundary(b, from),
+        0 <= k < spans.len(),
+    ensures
+        from <= spans[k].0,
+        is_char_boundary(b, spans[k].0),
+    decreases k,
+{
+    if k > 0 {
+        lemma_tiles_between_starts(spans, b, from, to, k - 1);
+        assert(spans[k - 1].1 == spans[k].0);
+    }
+}
+
 
 } // verus!
