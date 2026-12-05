@@ -1685,10 +1685,26 @@ static LOAD_RERUNS: AtomicU64 = AtomicU64::new(0);
 /// then does an agreement show that the catalogs have arrived.
 static SAW_CATALOG: AtomicBool = AtomicBool::new(false);
 
+/// Whether the race of #2839 can happen in a run: stepwise (a batch makes
+/// every disk change before the server starts), with a workspace folder, and a
+/// plan that changes a file on disk.
+// remove with #2839
+fn load_race_possible(plan: &Plan, mode: Mode) -> bool {
+    mode == Mode::Stepwise
+        && plan.workspace
+        && plan.ops.iter().any(|op| {
+            matches!(
+                op,
+                Op::Save { .. } | Op::Write { .. } | Op::Delete { .. } | Op::Rename { .. }
+            )
+        })
+}
+
 /// Whether a disagreement is only what the race of #2839 produced: a code of
 /// [`LOAD_CODES`], with at most the catalog-dependent codes beside it (a
 /// document that fails to parse has none of its schema findings), and no
-/// answer.
+/// answer. The codes are counted, so the same code at another range (the
+/// fault of #2797) is no difference here.
 // remove with #2839
 fn load_race(difference: &Difference) -> bool {
     !difference.answers
@@ -1729,7 +1745,7 @@ fn check(plan: &Plan, mode: Mode) {
         std::thread::sleep(Duration::from_millis(200 * round));
         found = attempt_of(plan, mode, None, false);
     }
-    if !off && found.as_ref().is_some_and(load_race) {
+    if !off && load_race_possible(plan, mode) && found.as_ref().is_some_and(load_race) {
         let n = LOAD_RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!(
             "{mode:?}: load rerun {n} (#2839): {:?} differ; once more with the load joined",
@@ -1998,6 +2014,37 @@ mod tests {
         kept.1.insert("k".to_string(), json!(1));
         let with_answer = difference(&kept, &empty, base).expect("a difference");
         assert!(!load_race(&with_answer));
+    }
+
+    #[test]
+    fn the_same_code_at_another_range_is_not_the_load_race() {
+        let base = Path::new("/ws");
+        let at = |line: u32| {
+            let finding = json!({ "code": "yaml_parse", "range": { "start": { "line": line } } });
+            (
+                BTreeMap::from([("file:///ws/a.yaml".to_string(), vec![finding])]),
+                BTreeMap::new(),
+            )
+        };
+        let found = difference(&at(0), &at(1), base).expect("a difference");
+        assert!(found.codes.is_empty() && !load_race(&found));
+    }
+
+    #[test]
+    fn the_load_race_needs_a_stepwise_run_with_a_workspace_and_a_disk_change() {
+        let mut plan = Plan {
+            init: Init::default(),
+            workspace: true,
+            disk: vec![None; 6],
+            ops: vec![Op::Delete { file: 0 }],
+        };
+        assert!(load_race_possible(&plan, Mode::Stepwise));
+        assert!(!load_race_possible(&plan, Mode::Batch));
+        plan.workspace = false;
+        assert!(!load_race_possible(&plan, Mode::Stepwise));
+        plan.workspace = true;
+        plan.ops = vec![Op::Pull { file: None }];
+        assert!(!load_race_possible(&plan, Mode::Stepwise));
     }
 
     #[test]
