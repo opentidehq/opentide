@@ -4034,4 +4034,18 @@ x😀é
         assert_eq!(offset_to_position(outer, 2), Position::new(1, 0));
         assert_eq!(scans_from_the_start(), before + 1, "nothing is installed");
     }
+
+    /// Every `position_to_offset` call is one scan from the start of its text.
+    #[test]
+    fn position_to_offset_counts_each_scan_from_the_start() {
+        let before = crate::scans_from_the_start();
+        let source = "ab\ncd\n";
+        let at = |line, character| {
+            crate::position_to_offset(source, crate::Position { line, character })
+        };
+        assert_eq!(at(1, 1), 4);
+        assert_eq!(crate::scans_from_the_start(), before + 1);
+        assert_eq!(at(0, 2), 2);
+        assert_eq!(crate::scans_from_the_start(), before + 2);
+    }
 }
