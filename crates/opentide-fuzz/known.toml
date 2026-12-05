@@ -10,3 +10,14 @@ target = "lucene"
 code = "linear_work"
 issue = 2794
 reason = "the Carbon Black dialect places a finding by a scan of the text from its start"
+
+[[known]]
+target = "spl"
+input = "known/spl/comment-after-the-last-term-adds-a-wildcard-finding"
+issue = 2803
+
+[[class]]
+target = "spl"
+code = "same_codes"
+issue = 2803
+reason = "a comment after a query changes its findings"
