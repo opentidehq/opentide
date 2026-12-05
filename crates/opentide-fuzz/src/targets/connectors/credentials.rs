@@ -54,6 +54,14 @@ const SETUP_KEYS: &[&str] = &[
     "proxy",
 ];
 
+/// The setup keys that hold a secret.
+const SECRET_KEYS: &[&str] = &[
+    "azure_client_secret",
+    "oidc_token",
+    "oidc_request_token",
+    "credentials",
+];
+
 const NAMES: CredentialNames = CredentialNames {
     auth: "auth",
     tenant_id: "azure_tenant_id",
@@ -140,8 +148,12 @@ fn tenant_setup(u: &mut Unstructured<'_>) -> arbitrary::Result<Object> {
                 Json::Str((*u.choose(&["client_secret", "oidc", "other"])?).to_owned())
             } else if u.ratio(1, 8)? {
                 Json::Object(object(u, 1, SETUP_KEYS)?)
-            } else {
+            } else if SECRET_KEYS.contains(key) {
                 Json::Str(setup_value(u)?)
+            } else {
+                // A setting that is no credential is echoed in the errors that
+                // name it, as written: it holds no planted secret.
+                Json::Str(string(u)?)
             };
             setup.insert((*key).to_owned(), value);
         }

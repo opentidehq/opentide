@@ -175,11 +175,13 @@ fn sentinel_plan(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 }
 
 fn defender_plan(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let listed = list(u, 3, |u| {
-        let id = string(u)?;
-        let copies = list(u, 3, |u| Ok((string(u)?, seeded_rule(u)?)))?;
-        Ok((id, copies))
-    })?;
+    // The listing as the command builds it: each tenant's rules grouped under
+    // their id (`defender_group`), so every group holds a copy.
+    let tenants = list(u, 3, |u| Ok((string(u)?, list(u, 3, seeded_rule)?)))?;
+    let mut listed = Vec::new();
+    for (tenant, rules) in tenants {
+        let _ = plan::defender_group(&tenant, rules, &mut listed);
+    }
     let first = plan::defender(&listed);
     check_plan("defender", &first, &mut Vec::new());
     let key = format!("{listed:?}");
