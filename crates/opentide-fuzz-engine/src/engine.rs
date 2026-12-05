@@ -38,9 +38,6 @@ pub type RunFn = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
 /// A run longer than this is a timeout, and an objective like a crash.
 pub const EXEC_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Inputs run per call of the loop between checks of the clock.
-const BATCH: u64 = 500;
-
 /// The one counter a build with no instrumented module is given, so that the loop
 /// still has a map to observe: a target (or a test) may bump it.
 pub static STAND_IN: AtomicU8 = AtomicU8::new(0);
@@ -195,8 +192,10 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut stages = tuple_list!(ShadowTracingStage::new(), replace, havoc);
     let started = Instant::now();
     while started.elapsed() < options.duration {
+        // One corpus entry through every stage, then the clock: the run ends within the
+        // time the slowest entry takes, not a batch of them.
         fuzzer
-            .fuzz_loop_for(&mut stages, &mut executor, &mut state, &mut manager, BATCH)
+            .fuzz_one(&mut stages, &mut executor, &mut state, &mut manager)
             .map_err(lib)?;
     }
     Ok(Report {
