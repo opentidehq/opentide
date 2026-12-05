@@ -354,12 +354,20 @@ fn flag(text: &str) -> Option<bool> {
 /// *query* as Splunk runs it: a query that does not start with a command
 /// searches (`spl_search`).
 ///
-/// Text is enough here (#2813): the decision reads only the query's first
-/// token, `|` or `search`, and nothing a string or a comment holds can stand
-/// there; this rewriter prepends, it never looks for a stage inside the query.
+/// This reads the text's first token, not a tree (#2813): `|`, or `search`
+/// followed by any white space. Known gap: a query that opens with a
+/// ``` comment ``` before its `|` is not seen as starting with a command, so it
+/// gets `search ` in front of the comment; reading it needs `opentide-spl`'s
+/// tree, a change of its own.
 pub fn spl_search(query: &str) -> String {
     let text = query.trim();
-    if text.starts_with('|') || text.to_lowercase().starts_with("search ") {
+    let first_is_search = text
+        .get(..6)
+        .is_some_and(|word| word.eq_ignore_ascii_case("search"))
+        && text
+            .get(6..)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    if text.starts_with('|') || first_is_search {
         return text.to_owned();
     }
     format!("search {text}")
@@ -1523,6 +1531,10 @@ mod tests {
         assert_eq!(spl_search(" index=main "), "search index=main");
         assert_eq!(spl_search("| tstats count"), "| tstats count");
         assert_eq!(spl_search("SEARCH x"), "SEARCH x");
+        // `search` then a line break or a tab is the command, not a term.
+        assert_eq!(spl_search("search\nindex=x"), "search\nindex=x");
+        assert_eq!(spl_search("search\tindex=x"), "search\tindex=x");
+        assert_eq!(spl_search("searching"), "search searching");
     }
 
     #[test]

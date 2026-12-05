@@ -1005,6 +1005,8 @@ mod tests {
         );
         // A nested branch is no top-level stage either.
         assert!(!opentide_cql::ending("case { a | head(2) ; * } ").limited);
+        // A query with a syntax error is read from what the parse recovered.
+        assert_eq!(cql_with_limit("x | head(5", 9), "x | head(5");
     }
 
     #[test]
