@@ -1683,10 +1683,30 @@ fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>)
 
 // ---- The lexer -----------------------------------------------------------------------------
 
-/// Lexes `source`: every byte is in exactly one lexeme.
-pub fn lex(source: &str) -> Vec<Lexeme> {
-    opentide_parse::lex::<Token>(source, |token, _| match token {
+verus! {
+
+// The logos token, opaque to the proofs: `lex` only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExToken(Token);
+
+/// The kind of a token, or of logos's error. Claims nothing: the kind does
+/// not move a lexeme's span.
+#[verifier::external_body]
+fn token_kind(token: Result<Token, ()>) -> rowan::SyntaxKind {
+    match token {
         Ok(token) => token.kind().raw(),
         Err(()) => K::ERROR_TOKEN.raw(),
-    })
+    }
 }
+
+/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
+pub fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    opentide_parse::lex::<Token>(source, |token, _text| token_kind(token))
+}
+
+} // verus!

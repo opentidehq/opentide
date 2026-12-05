@@ -13,7 +13,8 @@
 # Record from a CI run that proved every crate (a push to development):
 #   cargo xtask verify --record tests/bench/verus.toml
 # prints the times and rewrites the [budget] table below; or copy the
-# times from the job's log. A budget raised on purpose says why in its pull
+# times from the job's log. One run's times vary by a third on CI's shared
+# runners: the median of a few push runs makes a steadier budget. A budget raised on purpose says why in its pull
 # request.
 
 [policy]
@@ -21,29 +22,29 @@ factor = 2.0
 slack_s = 30.0
 
 [budget]
-opentide-analysis = 4.5
-opentide-cassette = 2.2
-opentide-cli = 10.5
-opentide-compile = 16.2
-opentide-connectors = 9.8
-opentide-core = 24.0
-opentide-cql = 8.7
-opentide-datadog = 4.3
-opentide-dataset = 1.6
-opentide-ecs = 9.6
-opentide-eql = 5.3
-opentide-esql = 7.0
-opentide-exabeam = 7.7
-opentide-falco = 11.1
-opentide-highlight = 2.1
-opentide-kql = 10.4
-opentide-kuery = 1.8
-opentide-lsp = 7.3
-opentide-lucene = 11.7
-opentide-parse = 20.5
-opentide-schema = 36.1
-opentide-spec = 2.7
-opentide-spl = 12.1
-opentide-workspace = 90.4
-opentide-yara = 2.3
-opentide-yaral = 9.1
+opentide-analysis = 7.3
+opentide-cassette = 2.5
+opentide-cli = 11.7
+opentide-compile = 21.9
+opentide-connectors = 10.7
+opentide-core = 25.6
+opentide-cql = 11.3
+opentide-datadog = 5.0
+opentide-dataset = 1.8
+opentide-ecs = 11.7
+opentide-eql = 6.0
+opentide-esql = 9.1
+opentide-exabeam = 7.4
+opentide-falco = 11.8
+opentide-highlight = 2.6
+opentide-kql = 12.6
+opentide-kuery = 1.7
+opentide-lsp = 11.2
+opentide-lucene = 10.2
+opentide-parse = 22.5
+opentide-schema = 35.6
+opentide-spec = 4.4
+opentide-spl = 16.3
+opentide-workspace = 21.3
+opentide-yara = 2.4
+opentide-yaral = 10.7
