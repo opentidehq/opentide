@@ -33,10 +33,7 @@ pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
     }
     let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
     for (name, rewritten) in rewrites(language, text, &spans) {
-        // `spl` tolerates `same_codes` for #2803 (a comment after the last
-        // term): that one rewrite. The others are held strictly.
-        let _strict = (language == LanguageId::Spl && name != "a comment last")
-            .then(|| crate::known::Scope::enter("spl", true));
+        let _strict = strict_scope(language, name);
         let after = engine
             .analyze_for(&rewritten, &setting.engine())
             .diagnostics;
@@ -56,6 +53,14 @@ pub fn exercise(language: LanguageId, text: &str, setting: &Setting) {
             );
         }
     }
+}
+
+/// `spl` tolerates `same_codes` for #2803 (a comment after the last term):
+/// that one rewrite. The scope this returns holds every other rewrite strictly,
+/// whatever the class row of `known.toml` says.
+fn strict_scope(language: LanguageId, rewrite: &str) -> Option<crate::known::Scope> {
+    (language == LanguageId::Spl && rewrite != "a comment last")
+        .then(|| crate::known::Scope::enter("spl", true))
 }
 
 /// The comment each language ends a line with or brackets.
@@ -200,5 +205,36 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             .then(|| format!("{head}({condition}\n)"))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::known;
+
+    /// #2803's row tolerates one rewrite of one language: the other SPL
+    /// rewrites, and every rewrite of the other languages, are strict.
+    #[test]
+    fn only_the_comment_last_rewrite_of_spl_is_tolerated() {
+        let _run = known::Scope::enter("spl", false);
+        assert!(
+            known::tolerated_here("same_codes"),
+            "the class row is in force"
+        );
+        for rewrite in [
+            "a comment first",
+            "whitespace doubled between tokens",
+            "a let renamed",
+            "parentheses added",
+        ] {
+            let _strict = strict_scope(LanguageId::Spl, rewrite);
+            assert!(
+                !known::tolerated_here("same_codes"),
+                "SPL's {rewrite:?} must be strict"
+            );
+        }
+        assert!(strict_scope(LanguageId::Spl, "a comment last").is_none());
+        assert!(known::tolerated_here("same_codes"));
     }
 }

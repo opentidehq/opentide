@@ -14,6 +14,7 @@ use crate::oracles::{self, Cover, budgets};
 mod metamorphic;
 mod query_at;
 mod requests;
+pub mod server;
 pub use requests::offsets;
 
 /// The bytes at the front of a language target's input that pick its
@@ -233,6 +234,12 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     let work = Work::read(language);
     requests::whole(language, text);
     work.check(language, text.len(), setting.platform);
+    // The host's own dispatch, over a session: after the work is checked, as
+    // the host converts the client's positions by a scan of the text.
+    if language != LanguageId::TideYaml {
+        let offsets = offsets(text, &response.tokens, 3);
+        server::drive(language, text, &offsets);
+    }
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -336,6 +343,14 @@ fn yara_token_spans_text(text: &str) -> String {
     out
 }
 
+/// Lucene's Carbon Black dialect is the one #2794 is about (its class row in
+/// `known.toml`): the scope this returns holds every other dialect's work
+/// strictly, whatever the class row says.
+fn strict_work(language: LanguageId, platform: &str) -> Option<crate::known::Scope> {
+    (language == LanguageId::Lucene && platform != "carbon_black_cloud")
+        .then(|| crate::known::Scope::enter("lucene", true))
+}
+
 /// The work counters a language's engine keeps, read before and after one
 /// input, so that the work it took is compared to the input's size
 /// ([`oracles::linear_work`]). The counters are thread-local: this is read on
@@ -368,11 +383,7 @@ impl Work {
 
     /// Holds what the input took since [`Work::read`] to the language's budget.
     pub(crate) fn check(&self, language: LanguageId, n: usize, platform: &str) {
-        // Lucene's Carbon Black dialect is the one #2794 is about (its class
-        // row in `known.toml`): every other dialect's work is held strictly,
-        // whatever the class row says.
-        let _strict = (language == LanguageId::Lucene && platform != "carbon_black_cloud")
-            .then(|| crate::known::Scope::enter("lucene", true));
+        let _strict = strict_work(language, platform);
         let now = Self::read(language);
         let grew = |after: u64, before: u64| after.saturating_sub(before);
         oracles::linear_work(
@@ -445,4 +456,30 @@ language! {
     exabeam: "exabeam" => Exabeam,
     yara: "yara" => Yara,
     yaral: "yaral" => Yaral,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::known;
+
+    /// #2794's row tolerates `linear_work` for Carbon Black's dialect of
+    /// Lucene: every other dialect, and every other language, is strict.
+    #[test]
+    fn only_carbon_blacks_lucene_work_is_tolerated() {
+        let _run = known::Scope::enter("lucene", false);
+        assert!(
+            known::tolerated_here("linear_work"),
+            "the class row is in force"
+        );
+        for platform in ["", "elastic", "graylog"] {
+            let _strict = strict_work(LanguageId::Lucene, platform);
+            assert!(
+                !known::tolerated_here("linear_work"),
+                "Lucene on {platform:?} must be strict"
+            );
+        }
+        assert!(strict_work(LanguageId::Lucene, "carbon_black_cloud").is_none());
+        assert!(known::tolerated_here("linear_work"));
+    }
 }

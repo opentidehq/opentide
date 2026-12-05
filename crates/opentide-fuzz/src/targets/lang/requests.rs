@@ -29,7 +29,9 @@ pub fn offsets(text: &str, tokens: &[HighlightToken], count: usize) -> Vec<usize
         .iter()
         .flat_map(|token| [token.span.start, token.span.end])
         .collect();
-    let mut found = vec![0, text.len()];
+    // The four the targets asked before the offsets were drawn stay: the saved
+    // inputs that found crashes at them still reach them.
+    let mut found = vec![0, text.len(), text.len() / 3, text.len() / 2];
     let mut sharp: Vec<usize> = Vec::new();
     for (at, ch) in text.char_indices() {
         if ch.len_utf8() == 4 {
