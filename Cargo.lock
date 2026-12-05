@@ -3315,6 +3315,8 @@ dependencies = [
  "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
+ "proptest",
+ "pulldown-cmark",
  "rayon",
  "regex",
  "schemars",
@@ -3344,6 +3346,7 @@ dependencies = [
  "opentide-core",
  "opentide-cql",
  "opentide-esql",
+ "opentide-kql",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -3547,14 +3550,26 @@ dependencies = [
  "opentide-compile",
  "opentide-connectors",
  "opentide-core",
+ "opentide-cql",
+ "opentide-datadog",
+ "opentide-eql",
+ "opentide-esql",
+ "opentide-exabeam",
+ "opentide-falco",
+ "opentide-kql",
+ "opentide-kuery",
  "opentide-lsp",
+ "opentide-lucene",
  "opentide-parse",
  "opentide-schema",
+ "opentide-spl",
  "opentide-workspace",
+ "opentide-yaral",
  "serde",
  "tempfile",
  "tokio",
  "toml",
+ "yara-x-parser",
 ]
 
 [[package]]
@@ -3576,6 +3591,7 @@ dependencies = [
 name = "opentide-kql"
 version = "1.2.0"
 dependencies = [
+ "arbtest",
  "foldhash",
  "hashbrown 0.17.1",
  "insta",

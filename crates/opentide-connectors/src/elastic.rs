@@ -367,7 +367,7 @@ impl Client {
             .header("Content-Type", "application/json")
             .header("elastic-api-version", API_VERSION);
         if let Some(key) = &self.api_key {
-            builder = builder.header("Authorization", format!("ApiKey {key}"));
+            builder = builder.secret_header("Authorization", format!("ApiKey {key}"));
         }
         if xsrf {
             builder = builder.header("kbn-xsrf", "true");

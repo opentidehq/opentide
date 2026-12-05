@@ -34,8 +34,11 @@ pub fn escape_pipes(text: &str) -> String {
 /// open a link (`[x](javascript:…)`), an image or raw HTML (`<b>`).
 ///
 /// A code span (a backtick run, the text, a closing run of the same length)
-/// is kept as it is: nothing in it is Markdown, and a backslash there would
-/// show.
+/// is kept as it is when it is on one line: nothing in it is Markdown, and a
+/// backslash there would show. One that holds a line break is not kept (#2800):
+/// a blank line, or a line that starts a block, ends the paragraph and the
+/// span with it, so the "code" would be live Markdown. Its backticks are
+/// escaped and what is between them is escaped like any text.
 pub fn markdown_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -47,12 +50,23 @@ pub fn markdown_text(text: &str) -> String {
         if c == '`' {
             let after = rest.trim_start_matches('`');
             let run = rest.len() - after.len();
-            out.extend(std::iter::repeat_n('`', run));
             rest = after;
-            // No closing run: the backticks are text, as CommonMark reads them.
-            if let Some((code, tail)) = closing_code_span(after, run) {
-                out.push_str(code);
-                rest = tail;
+            match closing_code_span(after, run) {
+                // A span on one line: CommonMark reads it as code.
+                Some((code, tail)) if !code.contains(['\n', '\r']) => {
+                    out.extend(std::iter::repeat_n('`', run));
+                    out.push_str(code);
+                    rest = tail;
+                }
+                // A span across a line break may end at the paragraph's end:
+                // the backticks are escaped, so no later run pairs with them.
+                Some(_) => {
+                    for _ in 0..run {
+                        out.push_str("\\`");
+                    }
+                }
+                // No closing run: the backticks are text, as CommonMark reads them.
+                None => out.extend(std::iter::repeat_n('`', run)),
             }
             continue;
         }
@@ -98,32 +112,52 @@ pub fn inline_code(text: &str) -> String {
     code_span(&text)
 }
 
-/// `text` as a code span, as it is: fenced with a run of backticks longer
+/// `text` as a code span on one line: fenced with a run of backticks longer
 /// than any it holds. Nothing in it is escaped; empty when the text is, as
 /// CommonMark has no empty code span (`` `` `` is two backticks as text).
 ///
+/// Each line ending (`\n`, `\r\n`, a lone `\r`) becomes a space, which is how
+/// a code span renders it. A line ending cannot stay: a blank line, or a line
+/// that starts a block (`>`, `#`, a list marker, a fence), ends the paragraph
+/// and the span with it, and what follows is Markdown (#2801).
+///
 /// It is padded with a space inside the fence when it starts or ends with a
 /// backtick, which would otherwise join the fence, and when it starts and
-/// ends with a space (a line ending counts as one), of which CommonMark
-/// strips one from each end.
+/// ends with a space, of which CommonMark strips one from each end.
 pub fn code_span(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
+    let text = line_endings_as_spaces(text);
+    let text = text.as_str();
     let mut fence = "`".to_owned();
     while text.contains(&fence) {
         fence.push('`');
     }
-    let space = [' ', '\n', '\r'];
-    let stripped = text.starts_with(space)
-        && text.ends_with(space)
-        && !text.chars().all(|c| space.contains(&c));
+    let stripped = text.starts_with(' ') && text.ends_with(' ') && !text.chars().all(|c| c == ' ');
     let padding = if stripped || text.starts_with('`') || text.ends_with('`') {
         " "
     } else {
         ""
     };
     format!("{fence}{padding}{text}{padding}{fence}")
+}
+
+/// `text` with each line ending (`\r\n` is one) replaced by a space.
+fn line_endings_as_spaces(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                out.push(' ');
+            }
+            '\n' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// The lines of `text` as Markdown reads them: a line ends at `\n`, `\r\n`
@@ -286,6 +320,8 @@ pub fn title_case(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
     #[test]
     fn names_cannot_open_links_or_html() {
@@ -302,6 +338,230 @@ mod tests {
         assert_eq!(markdown_text("``a`b`` [x]"), "``a`b`` \\[x\\]");
         assert_eq!(markdown_text("open ` [x]"), "open ` \\[x\\]");
         assert_eq!(markdown_text("é`<é>`é <"), "é`<é>`é \\<");
+    }
+
+    /// #2800: a backtick pair across a blank line is not a code span in
+    /// CommonMark: the paragraph ends first, and what follows is Markdown.
+    #[test]
+    fn a_backtick_pair_across_a_blank_line_is_not_a_code_span() {
+        // The fuzz target's input (`known/docs/markdown-text-blank-line`).
+        assert_eq!(
+            markdown_text("`\n\n<img src=x>`"),
+            "\\`\n\n\\<img src=x\\>`"
+        );
+        // A line that starts a block ends the paragraph as a blank line does.
+        assert_eq!(markdown_text("`a\n> <b>`"), "\\`a\n\\> \\<b\\>`");
+        assert_eq!(markdown_text("`a\r\r<b>`"), "\\`a\r\r\\<b\\>`");
+        // On one line it is still a code span, kept as it is.
+        assert_eq!(markdown_text("`<b>` <i>"), "`<b>` \\<i\\>");
+    }
+
+    /// #2801: a paragraph break ends a code span; `code_span` writes one line.
+    #[test]
+    fn a_code_span_with_a_paragraph_break_stays_one_span() {
+        assert_eq!(code_span("`a`\n\n<b>"), "`` `a`  <b> ``");
+        assert_eq!(code_span("\n>"), "` >`");
+        assert_eq!(code_span("a\r\nb\rc"), "`a b c`");
+        for text in [
+            "`a`\n\n<b>",
+            "\n>",
+            "a\n# b",
+            "a\n\n- b",
+            "a\n```\nb",
+            "\n\n",
+        ] {
+            let span = code_span(text);
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::Start(Tag::Paragraph),
+                        Event::Code(_),
+                        Event::End(TagEnd::Paragraph)
+                    ]
+                ),
+                "{text:?}: {events:?}"
+            );
+        }
+    }
+
+    /// #2800: a heading is one line, whatever its name holds.
+    #[test]
+    fn a_heading_with_a_line_break_stays_a_heading() {
+        use super::super::page::heading;
+        assert_eq!(heading(1, &markdown_text("a\n\nb\r\nc")), "# a  b c\n");
+    }
+
+    /// The characters Markdown and HTML are made of, and a few others.
+    const ALPHABET: &[&str] = &[
+        "`",
+        "``",
+        "```",
+        "\\",
+        "<",
+        ">",
+        "[",
+        "]",
+        "(",
+        ")",
+        "!",
+        "|",
+        "\n",
+        "\r",
+        "\r\n",
+        " ",
+        "  ",
+        "a",
+        "b",
+        "&",
+        "#",
+        "*",
+        "_",
+        "-",
+        "=",
+        ":",
+        "/",
+        "~",
+        "\t",
+        "é",
+        "😀",
+        "<b>",
+        "<!--",
+        "-->",
+        "](x)",
+        "<http://x>",
+        "javascript:",
+        "1.",
+        "+",
+    ];
+
+    fn drawn_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::sample::select(ALPHABET), 0..32)
+            .prop_map(|parts| parts.concat())
+    }
+
+    /// Markup `events` must not hold: HTML (block or inline), links, images
+    /// and footnotes, which only text from a rule would add.
+    fn markup(events: &[Event<'_>]) -> Option<String> {
+        events.iter().find_map(|event| match event {
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::HtmlBlock) => {
+                Some(format!("{event:?}"))
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether `events` hold a block other than the paragraphs given.
+    fn blocks(events: &[Event<'_>]) -> usize {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Start(
+                        Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)
+                    ) | Event::Rule
+                )
+            })
+            .count()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// `markdown_text` writes inline text: on one line (what every caller
+        /// gives it: names, cells, collapsed free text) it is one paragraph,
+        /// whatever it holds; on several lines it is still never markup
+        /// (`markdown_text_is_never_markup`).
+        #[test]
+        fn one_line_of_markdown_text_is_one_paragraph(text in drawn_text()) {
+            let line = collapse(&text);
+            let paragraph = format!("x {}", markdown_text(&line));
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, Options::all()).collect();
+            prop_assert_eq!(markup(&events), None, "{:?}", paragraph);
+            prop_assert_eq!(blocks(&events), 0, "{:?}: {:?}", paragraph, events);
+            let paragraphs = events.iter().filter(|e| matches!(e, Event::Start(Tag::Paragraph))).count();
+            prop_assert_eq!(paragraphs, 1, "{:?}: {:?}", paragraph, events);
+        }
+
+        /// A pipe in a code span in a table cell is written `\|`, so the
+        /// cell does not end there (GFM splits cells before it reads code).
+        #[test]
+        fn a_code_span_in_a_cell_stays_in_its_cell(text in drawn_text()) {
+            let row = super::super::page::table(&["h"], &[[inline_code(&text)]]);
+            let events: Vec<Event<'_>> = Parser::new_ext(&row, Options::ENABLE_TABLES).collect();
+            let cells = events.iter().filter(|e| matches!(e, Event::Start(Tag::TableCell))).count();
+            // The header's cell and the one cell of the row.
+            prop_assert_eq!(cells, 2, "{:?}", row);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+        /// Text through `markdown_text` is never HTML, a link or an image,
+        /// in a paragraph, a table cell or a heading, and in a cell or a
+        /// heading it adds no block: one table (a header, a rule and one row
+        /// of cells) or one heading.
+        #[test]
+        fn markdown_text_is_never_markup(text in drawn_text()) {
+            let escaped = markdown_text(&text);
+            let paragraph = format!("x {escaped} y");
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, Options::ENABLE_TABLES).collect();
+            prop_assert_eq!(markup(&events), None, "paragraph {:?}", paragraph);
+
+            let table = format!("| h |\n|---|\n| {} |\n", table_cell(&escaped));
+            let events: Vec<Event<'_>> = Parser::new_ext(&table, Options::ENABLE_TABLES).collect();
+            prop_assert_eq!(markup(&events), None, "table {:?}", table);
+            let rows = events.iter().filter(|e| matches!(e, Event::Start(Tag::TableRow))).count();
+            let tables = events.iter().filter(|e| matches!(e, Event::Start(Tag::Table(_)))).count();
+            let blocks = events.iter().filter(|e| matches!(e, Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)))).count();
+            prop_assert_eq!((tables, rows, blocks), (1, 1, 0), "table {:?}", table);
+
+            let heading = super::super::page::heading(2, &escaped);
+            let events: Vec<Event<'_>> = Parser::new(&heading).collect();
+            prop_assert_eq!(markup(&events), None, "heading {:?}", heading);
+            let starts: Vec<&Event<'_>> = events.iter().filter(|e| matches!(e, Event::Start(_))).collect();
+            prop_assert!(
+                matches!(starts.first(), Some(Event::Start(Tag::Heading { .. }))) && !starts.iter().skip(1).any(|e| matches!(e, Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_)))),
+                "heading {:?}: {:?}", heading, events
+            );
+        }
+
+        /// Text through `code_span` is one code span with the text in it
+        /// (its line endings as spaces) and nothing else, whatever it holds.
+        #[test]
+        fn code_span_is_always_one_span(text in drawn_text()) {
+            let span = code_span(&text);
+            if text.is_empty() {
+                prop_assert_eq!(span, "");
+                return Ok(());
+            }
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            let [Event::Start(Tag::Paragraph), Event::Code(code), Event::End(TagEnd::Paragraph)] = events.as_slice() else {
+                return Err(TestCaseError::fail(format!("{text:?} -> {span:?}: {events:?}")));
+            };
+            let want = line_endings_as_spaces(&text);
+            prop_assert_eq!(code.as_ref(), want.as_str());
+        }
+
+        /// `inline_code` too: one span with the text's words in it.
+        #[test]
+        fn inline_code_is_always_one_span(text in drawn_text()) {
+            let span = inline_code(&text);
+            if collapse(&text).is_empty() {
+                prop_assert_eq!(span, "");
+                return Ok(());
+            }
+            let events: Vec<Event<'_>> = Parser::new(&span).collect();
+            let [Event::Start(Tag::Paragraph), Event::Code(code), Event::End(TagEnd::Paragraph)] = events.as_slice() else {
+                return Err(TestCaseError::fail(format!("{text:?} -> {span:?}: {events:?}")));
+            };
+            let want = collapse(&text);
+            prop_assert_eq!(code.as_ref(), want.as_str());
+        }
     }
 
     #[test]
@@ -335,7 +595,7 @@ mod tests {
         // starts and ends with one, so those spans take one more.
         assert_eq!(code_span(" a "), "`  a  `");
         assert_eq!(code_span(" é😀 "), "`  é😀  `");
-        assert_eq!(code_span("\né\n"), "` \né\n `");
+        assert_eq!(code_span("\né\n"), "`  é  `");
         // One end only, or spaces only: nothing is stripped.
         assert_eq!(code_span(" é"), "` é`");
         assert_eq!(code_span("😀 "), "`😀 `");

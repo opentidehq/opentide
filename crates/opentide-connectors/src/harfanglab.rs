@@ -141,7 +141,7 @@ impl<'a> Client<'a> {
             .cx
             .http
             .request(method, url)
-            .header("Authorization", format!("Token {}", token.expose()))
+            .secret_header("Authorization", format!("Token {}", token.expose()))
             .header("Content-Type", "application/json"))
     }
 

@@ -191,7 +191,7 @@ impl SentinelOne {
         let mut builder = cx
             .http
             .request(method, url)
-            .header(
+            .secret_header(
                 "Authorization",
                 format!("ApiToken {}", setup.token.expose()),
             )

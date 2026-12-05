@@ -27,6 +27,8 @@ opentide-schema.workspace = true
 opentide-cql.workspace = true
 opentide-esql.workspace = true
 opentide-spl.workspace = true
+# `kql_with_limit` reads a control command off the query's parse tree (#2798).
+opentide-kql.workspace = true
 # The request and answer types under the transport (src/transport.rs): reqwest's own.
 http = "1"
 # `no_proxy` read by the proxy matcher reqwest's own transport uses, so the

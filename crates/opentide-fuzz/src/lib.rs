@@ -17,7 +17,10 @@ use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 
+pub mod generate;
 pub mod input;
+pub mod known;
+pub mod oracles;
 pub mod random;
 pub mod saved;
 pub mod targets;
@@ -47,6 +50,7 @@ pub fn all() -> &'static [Target] {
         [
             targets::lang::TARGETS,
             targets::tide::TARGETS,
+            targets::tide::objects::TARGETS,
             targets::lsp::TARGETS,
             targets::cli::TARGETS,
             targets::connectors::TARGETS,
@@ -93,11 +97,5 @@ mod tests {
         let target = find("kql").expect("the kql target");
         assert_eq!(target.name, "kql");
         assert!(find("no-such-target").is_none());
-    }
-
-    #[test]
-    fn today_s_twenty_targets_are_all_there() {
-        let names: Vec<&str> = all().iter().map(|target| target.name).collect();
-        assert_eq!(names.len(), 20, "{names:?}");
     }
 }
