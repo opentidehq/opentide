@@ -27,7 +27,7 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
 opentide-core.workspace = true
-# The engines whose trees and work counters the oracles read (#2767): the
+# The engines whose trees and work counters these checks read (#2767): the
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
 opentide-datadog.workspace = true

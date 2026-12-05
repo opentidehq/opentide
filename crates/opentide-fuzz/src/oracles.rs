@@ -11,7 +11,7 @@
 //! returns when it holds, so a target calls it as it calls `assert!`. They know
 //! no engine: a target hands them the answer it got (a tree printed as text, the
 //! byte spans of its tokens, a closure). Each has a test that hands it a crafted
-//! bad answer and expects the panic (`#[should_panic]` names the oracle).
+//! bad answer and expects the panic (`#[should_panic]` names the check).
 //!
 //! The precedents are the comparators of
 //! `crates/opentide-lsp/tests/incremental_differential.rs` (an answer compared
@@ -350,7 +350,7 @@ pub fn syntax_errors(language: LanguageId, text: &str) -> Vec<Diagnostic> {
 }
 
 /// What something wrote is a text of the language: it parses without a syntax
-/// error. The oracle for a formatter, a fixer and a generator, which must write
+/// error. The check for a formatter, a fixer and a generator, which must write
 /// what they read.
 ///
 /// # Panics
