@@ -3,7 +3,7 @@
 //! `grammar.peggy`): `or` < `and` < `not`; a run of `and` (or `or`) is one
 //! flat node, so a 20 000-term chain is not 20 000 levels deep.
 
-use crate::lexer::lex;
+use crate::lexer::input;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Event, Grammar, Input, LastParse, Parse, Parser, TokenKind, TokenSet, build, debug_errors,
@@ -87,7 +87,7 @@ fn with_events<R>(source: &str, mask: bool, f: impl FnOnce(&Input<'_>, Vec<Event
         trivia: const { K::set(&[K::Whitespace]) },
         max_depth: MAX_DEPTH,
     };
-    let input = Input::new(source, lex(source, mask), grammar);
+    let input = input(source, mask, grammar);
     let mut p = Parser::new(&input);
     let root = p.start();
     if !p.at_eof() {

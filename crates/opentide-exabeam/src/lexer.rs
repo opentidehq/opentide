@@ -15,9 +15,13 @@
 
 use logos::Logos;
 use opentide_parse::Lexeme;
+use opentide_parse::push_lexeme;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{lemma_tiles_push, lexeme_span, tiled, tiles};
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{chain_paid, lemma_ascii_char, lemma_chain_bound, no_work, paid};
+#[cfg(test)]
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -289,6 +293,7 @@ pub fn quote_end(text: &str, m: usize, d: u8, from: usize, stop: usize) -> (r: S
         decreases len - i,
     {
         let byte = b[i];
+        count_reads(1);
         proof {
             reads = reads + 1;
         }
@@ -308,6 +313,7 @@ pub fn quote_end(text: &str, m: usize, d: u8, from: usize, stop: usize) -> (r: S
         if byte == b'\\' {
             if i + 1 < len {
                 let next = b[i + 1];
+                count_reads(1);
                 proof {
                     reads = reads + 1;
                 }
@@ -518,6 +524,7 @@ fn window(b: &[u8], p: usize) -> (r: ([u8; 8], usize))
     ensures
         r.1 <= KEYWORD_WINDOW,
         p + r.1 <= b@.len(),
+        forall|t: int| 0 <= t < r.1 ==> #[trigger] r.0@[t] == b@[p + t],
 {
     let mut w = [0u8; 8];
     let mut n: usize = 0;
@@ -525,24 +532,39 @@ fn window(b: &[u8], p: usize) -> (r: ([u8; 8], usize))
         invariant
             n <= KEYWORD_WINDOW,
             p + n <= b@.len(),
+            forall|t: int| 0 <= t < n ==> #[trigger] w@[t] == b@[p + t],
         decreases KEYWORD_WINDOW - n,
     {
         w[n] = b[p + n];
         n += 1;
     }
+    count_reads(n);
     (w, n)
+}
+
+/// Counts `n` bytes a scan read, where the ghost `reads` counts them: the
+/// tests' runtime work count (`READS`), nothing in a build. Claims nothing.
+#[verifier::external_body]
+fn count_reads(n: usize) {
+    #[cfg(test)]
+    READS.with(|r| r.set(r.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
 }
 
 /// The length of `keyword` when the window's `n` bytes start with it, in
 /// any case, as `<[u8]>::eq_ignore_ascii_case` on as many bytes as it has.
+/// The match ends on an ASCII byte of the window: always so of a keyword,
+/// which is ASCII and not empty, and checked, so the cut after it is a char
+/// boundary whatever the keywords are.
 fn keyword_at(w: [u8; 8], n: usize, keyword: &[u8]) -> (r: Option<usize>)
     requires
         n <= KEYWORD_WINDOW,
     ensures
-        r matches Some(l) ==> l <= n,
+        r matches Some(l) ==> 0 < l <= n && w@[l - 1] < 0x80u8,
 {
     let len = keyword.len();
-    if len > n {
+    if len > n || len == 0 || w[len - 1] >= 0x80 {
         return None;
     }
     let mut t: usize = 0;
@@ -589,10 +611,17 @@ impl Keywords {
         self.work@
     }
 
+    /// Every pending cut is a char boundary of the text `b`.
+    pub closed spec fn pending_ok(self, b: Seq<u8>) -> bool {
+        forall|k: int|
+            0 <= k < self.pending@.len() ==> is_char_boundary(b, #[trigger] self.pending@[k] as int)
+    }
+
     /// No run cut yet.
     pub fn new() -> (r: Self)
         ensures
             r.work() == no_work(),
+            forall|b: Seq<u8>| #[trigger] r.pending_ok(b),
     {
         Keywords { pending: Vec::new(), work: Ghost(no_work()) }
     }
@@ -603,10 +632,24 @@ impl Keywords {
     /// order, so each once). A keyword that ends past the run is a pending
     /// cut for a later run. It reads `KEYWORD_WINDOW` bytes at most at each
     /// cut, so `keyword_k` per byte of the run (`paid`, with no front).
-    pub fn cuts(&mut self, b: &[u8], start: usize, end: usize) -> (marks: Vec<bool>)
+    /// Each cut it marks past the run's start is a char boundary: a
+    /// keyword ends with an ASCII byte.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the loops' invariants restate the same facts; the code is 50 lines"
+    )]
+    pub fn cuts(&mut self, text: &str, start: usize, end: usize) -> (marks: Vec<bool>)
+        requires
+            old(self).pending_ok(text.spec_bytes()),
         ensures
-            start < end <= b@.len() ==> marks@.len() == end - start && marks@[0],
-            !(start < end <= b@.len()) ==> marks@.len() == 0,
+            final(self).pending_ok(text.spec_bytes()),
+            start < end <= text.spec_bytes().len() ==> marks@.len() == end - start && marks@[0],
+            !(start < end <= text.spec_bytes().len()) ==> marks@.len() == 0,
+            forall|i: int|
+                0 < i < marks@.len() && #[trigger] marks@[i] ==> is_char_boundary(
+                    text.spec_bytes(),
+                    start + i,
+                ),
             paid(
                 keyword_k(),
                 old(self).work(),
@@ -620,7 +663,11 @@ impl Keywords {
             ),
             final(self).work().front == old(self).work().front,
     {
+        let b = text.as_bytes();
         let blen = b.len();
+        proof {
+            encode_utf8_valid_utf8(text@);
+        }
         if !(start < end && end <= blen) {
             return Vec::new();
         }
@@ -628,11 +675,18 @@ impl Keywords {
         while marks.len() < end - start
             invariant
                 marks@.len() <= end - start,
+                forall|i: int| 0 <= i < marks@.len() ==> !#[trigger] marks@[i],
             decreases end - start - marks@.len(),
         {
             marks.push(false);
         }
         marks.set(0, true);
+        proof {
+            assert forall|i: int| 0 < i < marks@.len() && #[trigger] marks@[i] implies is_char_boundary(
+                b@,
+                start + i,
+            ) by {}
+        }
         // The pending cuts past the run's start stay pending; those inside
         // it are cuts of it.
         let mut kept: Vec<usize> = Vec::new();
@@ -643,9 +697,19 @@ impl Keywords {
                 marks@.len() == end - start,
                 marks@[0],
                 self.work@ == old(self).work@,
+                self.pending@ == old(self).pending@,
+                old(self).pending_ok(b@),
+                forall|k: int| 0 <= k < kept@.len() ==> is_char_boundary(b@, #[trigger] kept@[k] as int),
+                b@ == text.spec_bytes(),
+                vstd::utf8::valid_utf8(b@),
+                forall|i: int|
+                    0 < i < marks@.len() && #[trigger] marks@[i] ==> is_char_boundary(b@, start + i),
             decreases self.pending@.len() - index,
         {
             let c = self.pending[index];
+            proof {
+                assert(is_char_boundary(b@, old(self).pending@[index as int] as int));
+            }
             if c > start {
                 kept.push(c);
                 if c < end {
@@ -665,6 +729,11 @@ impl Keywords {
                 0 <= reads <= keyword_k() * (p - start),
                 self.work@ == old(self).work@,
                 blen == b@.len(),
+                self.pending_ok(b@),
+                b@ == text.spec_bytes(),
+                vstd::utf8::valid_utf8(b@),
+                forall|i: int|
+                    0 < i < marks@.len() && #[trigger] marks@[i] ==> is_char_boundary(b@, start + i),
             decreases end - p,
         {
             if marks[p - start] {
@@ -684,13 +753,26 @@ impl Keywords {
                         p + n <= b@.len(),
                         blen == b@.len(),
                         self.work@ == old(self).work@,
+                        forall|t: int| 0 <= t < n ==> #[trigger] window_bytes@[t] == b@[p + t],
+                        self.pending_ok(b@),
+                        b@ == text.spec_bytes(),
+                        vstd::utf8::valid_utf8(b@),
+                        forall|i: int|
+                            0 < i < marks@.len() && #[trigger] marks@[i] ==> is_char_boundary(
+                                b@,
+                                start + i,
+                            ),
                     decreases 16 - j,
                 {
                     let keyword = KEYWORDS[j].as_bytes();
                     if let Some(length) = keyword_at(window_bytes, n, keyword) {
+                        // The byte before the cut is ASCII, so the cut is a
+                        // char boundary.
                         proof {
                             assert(length <= n);
                             assert(p + n <= blen);
+                            assert(b@[p + length - 1] == window_bytes@[length - 1]);
+                            lemma_ascii_char(b@, p + length - 1);
                         }
                         let cut = p + length;
                         if cut < end {
@@ -710,36 +792,39 @@ impl Keywords {
     }
 }
 
-/// The work bound of a lex (#2711): the quote scans over the text logos
-/// lexes (`lexed` bytes: the text after a byte-order mark), and the keyword
-/// cuts over every piece of the whole text (`n` bytes), each scan paid for
-/// as `Quotes::scan` and `Keywords::cuts` ensure, read at most `work_c`
-/// bytes per byte of the text. The premises are the driver: logos runs a
-/// callback at its token's start, once, the tokens in order and tiling the
-/// text, and any token without a scan reads nothing past logos's own
-/// matching; `cut_after_keywords` cuts each run of letters once, the pieces
-/// in order.
+/// The work bound of a lex (#2711), the logos half with the proved half:
+/// the quote scans over the text logos lexes (`n` bytes; `lex_bom` lexes the
+/// whole text, a byte-order mark as the first token), each paid for as
+/// `Quotes::scan` ensures, read at most `quote_k + quote_f` = 3 bytes per
+/// byte; with the keyword cuts' `cut_reads`, which `lex_reading` ensures are
+/// at most `keyword_k` = 8 per byte, a lex reads at most `work_c` = 11 per
+/// byte of its text. The premise `chain_paid` is the driver model, trusted:
+/// logos runs a callback once, at its token's start, the tokens in order and
+/// tiling the text. A scan that fails is paid by its one-byte token, the
+/// quote (`end = start + 1`): logos makes the quote an error and
+/// `opentide_parse::lex_tokens` resumes one character on, re-reading what
+/// the DFA had consumed past it (nothing: the quote is the whole match). A
+/// token without a scan reads nothing past logos's own matching, and every
+/// regex of `Piece` looks at most one byte past its token (a run of one
+/// class of bytes ends at the first byte outside it; every other token is
+/// one character), so no match falls back over a long prefix.
 pub proof fn lex_reads_linear(
     n: int,
-    lexed: int,
     ends: Seq<int>,
     works: Seq<Work>,
-    pieces: Seq<int>,
-    cut_works: Seq<Work>,
+    cut_reads: int,
 )
     requires
-        0 <= lexed <= n,
-        chain_paid(quote_k(), quote_f(), lexed, ends, works),
-        ends.len() == 0 ==> lexed == 0,
-        ends.len() > 0 ==> ends.last() == lexed,
-        chain_paid(keyword_k(), 0, n, pieces, cut_works),
-        pieces.len() == 0 ==> n == 0,
-        pieces.len() > 0 ==> pieces.last() == n,
+        0 <= n,
+        chain_paid(quote_k(), quote_f(), n, ends, works),
+        ends.len() == 0 ==> n == 0,
+        ends.len() > 0 ==> ends.last() == n,
+        cut_reads <= keyword_k() * n,
     ensures
-        works.last().reads + cut_works.last().reads <= work_c() * n,
+        works.last().reads <= (quote_k() + quote_f()) * n,
+        works.last().reads + cut_reads <= work_c() * n,
 {
-    lemma_chain_bound(quote_k(), quote_f(), lexed, ends, works);
-    lemma_chain_bound(keyword_k(), 0, n, pieces, cut_works);
+    lemma_chain_bound(quote_k(), quote_f(), n, ends, works);
 }
 
 } // verus!
@@ -766,102 +851,272 @@ fn quoted(lex: &mut logos::Lexer<'_, Piece>, delimiter: u8) -> bool {
     }
 }
 
-/// Lexes `source`. A byte-order mark at its start is whitespace: tree-sitter
-/// skips one there.
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    let bom = if source.starts_with('\u{feff}') {
-        '\u{feff}'.len_utf8()
-    } else {
-        0
-    };
-    let mut pieces = Vec::new();
-    if bom > 0 {
-        pieces.push(Lexeme {
-            kind: K::Whitespace.raw(),
-            range: range(0, bom),
-        });
-    }
-    let shift = TextSize::from(u32::try_from(bom).unwrap_or(0));
-    let rest = opentide_parse::lex::<Piece>(source.get(bom..).unwrap_or(""), |piece, _| {
-        match piece {
-            Ok(Piece::Whitespace) => K::Whitespace,
-            Ok(Piece::String) => K::String,
-            Ok(Piece::Letters) => K::Letters,
-            Ok(Piece::Digits) => K::Digits,
-            Ok(Piece::LParen) => K::LParen,
-            Ok(Piece::RParen) => K::RParen,
-            Ok(Piece::LBracket) => K::LBracket,
-            Ok(Piece::RBracket) => K::RBracket,
-            Ok(Piece::LBrace) => K::LBrace,
-            Ok(Piece::RBrace) => K::RBrace,
-            Ok(Piece::Comma) => K::Comma,
-            Ok(Piece::Pipe) => K::Pipe,
-            Ok(Piece::Colon) => K::Colon,
-            Ok(Piece::Eq) => K::Eq,
-            Ok(Piece::Lt) => K::Lt,
-            Ok(Piece::Gt) => K::Gt,
-            Ok(Piece::Bang) => K::Bang,
-            Ok(Piece::Dot) => K::Dot,
-            Ok(Piece::Star) => K::Star,
-            Ok(Piece::Minus) => K::Minus,
-            Ok(Piece::Plus) => K::Plus,
-            Ok(Piece::Other) => K::Other,
-            Err(()) => K::ErrorToken,
-        }
-        .raw()
-    });
-    pieces.extend(rest.into_iter().map(|l| Lexeme {
-        kind: l.kind,
-        range: l.range + shift,
-    }));
-    cut_after_keywords(source, pieces)
+#[cfg(test)]
+thread_local! {
+    /// The bytes the scans read on this thread, as `count_reads` counts them
+    /// where the ghost `reads` does: the tests' runtime work count.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// Every keyword fits the window `Keywords::cuts` matches them in.
-const _: () = {
-    let mut i = 0;
-    while i < KEYWORDS.len() {
-        assert!(KEYWORDS[i].len() <= KEYWORD_WINDOW);
-        i += 1;
+verus! {
+
+// The logos piece, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPiece(Piece);
+
+/// The kind of a piece, or of logos's error. Claims nothing: the kind does
+/// not move a lexeme's span.
+#[verifier::external_body]
+fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
+    match piece {
+        Ok(Piece::Whitespace) => K::Whitespace,
+        Ok(Piece::String) => K::String,
+        Ok(Piece::Letters) => K::Letters,
+        Ok(Piece::Digits) => K::Digits,
+        Ok(Piece::LParen) => K::LParen,
+        Ok(Piece::RParen) => K::RParen,
+        Ok(Piece::LBracket) => K::LBracket,
+        Ok(Piece::RBracket) => K::RBracket,
+        Ok(Piece::LBrace) => K::LBrace,
+        Ok(Piece::RBrace) => K::RBrace,
+        Ok(Piece::Comma) => K::Comma,
+        Ok(Piece::Pipe) => K::Pipe,
+        Ok(Piece::Colon) => K::Colon,
+        Ok(Piece::Eq) => K::Eq,
+        Ok(Piece::Lt) => K::Lt,
+        Ok(Piece::Gt) => K::Gt,
+        Ok(Piece::Bang) => K::Bang,
+        Ok(Piece::Dot) => K::Dot,
+        Ok(Piece::Star) => K::Star,
+        Ok(Piece::Minus) => K::Minus,
+        Ok(Piece::Plus) => K::Plus,
+        Ok(Piece::Other) => K::Other,
+        Err(()) => K::ErrorToken,
     }
-};
+    .raw()
+}
+
+/// The kind of a byte order mark at the start: whitespace.
+#[verifier::external_body]
+fn blank() -> rowan::SyntaxKind {
+    K::Whitespace.raw()
+}
+
+/// The pieces of `source`, before the cuts after keywords: they tile it
+/// (`tiled`). A byte-order mark at its start is one blank piece. The quote
+/// memos are the lexer's `extras`, fresh for each lexer.
+fn pieces(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
+}
+
+/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
+#[verifier::external_body]
+fn lexeme_range(l: &Lexeme) -> (r: (usize, usize))
+    ensures
+        (r.0 as int, r.1 as int) == lexeme_span(*l),
+{
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
+/// `l` itself. Trusted: a `Lexeme` is `Copy`.
+#[verifier::external_body]
+fn copied(l: &Lexeme) -> (r: Lexeme)
+    ensures
+        r == *l,
+{
+    *l
+}
+
+/// The kind of `l`. Claims nothing: the kind does not move a span.
+#[verifier::external_body]
+fn kind_of(l: &Lexeme) -> rowan::SyntaxKind {
+    l.kind
+}
+
+/// Whether `l` is a run of letters, the pieces the keywords cut. Claims
+/// nothing: the tiling and the work bound hold whatever it answers.
+#[verifier::external_body]
+fn is_letters(l: &Lexeme) -> bool {
+    l.kind == K::Letters.raw()
+}
 
 /// Cuts each run of letters after every keyword it, or a piece of it, starts
 /// with: `ASCx` is `AS`, `C`, `x` (after `GROUP-BY a`, `AS` then the table
 /// `Cx`; after `ORDER-BY a`, `ASC` then nothing valid). A keyword that runs
 /// over a `-` (`GROUP-BY`) cuts the run of letters it ends in. The cuts are
-/// the verified kernel `Keywords::cuts`, a run at a time, in order.
-fn cut_after_keywords(source: &str, pieces: Vec<Lexeme>) -> Vec<Lexeme> {
-    let mut out = Vec::with_capacity(pieces.len());
+/// `Keywords::cuts`, a run at a time, in order. When `pieces` tile `source`,
+/// so do the lexemes it returns, and the cuts read at most `keyword_k` bytes
+/// per byte of the text (#2711), counted in `reads`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof blocks of each push; the code is 40 lines"
+)]
+fn cut_reading(source: &str, pieces: Vec<Lexeme>, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
+    requires
+        tiled(pieces@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + keyword_k() * source.spec_bytes().len(),
+{
+    let ghost b = source.spec_bytes();
+    let ghost ins = pieces@.map_values(|l: Lexeme| lexeme_span(l));
+    let mut out: Vec<Lexeme> = Vec::new();
     let mut keywords = Keywords::new();
-    for piece in pieces {
-        if piece.kind != K::Letters.raw() {
-            out.push(piece);
-            continue;
-        }
-        let (start, end) = (
-            usize::from(piece.range.start()),
-            usize::from(piece.range.end()),
-        );
-        let marks = keywords.cuts(source.as_bytes(), start, end);
-        let mut from = start;
-        for (at, _) in marks.iter().enumerate().skip(1).filter(|(_, cut)| **cut) {
-            out.push(Lexeme {
-                kind: piece.kind,
-                range: range(from, start + at),
-            });
-            from = start + at;
-        }
-        out.push(Lexeme {
-            kind: piece.kind,
-            range: range(from, end),
-        });
+    let ghost mut spans: Seq<(int, int)> = Seq::empty();
+    let ghost mut pos: int = 0;
+    let mut i: usize = 0;
+    proof {
+        encode_utf8_valid_utf8(source@);
+        assert(ins =~= pieces@.map_values(|l: Lexeme| lexeme_span(l)));
     }
+    while i < pieces.len()
+        invariant
+            b == source.spec_bytes(),
+            vstd::utf8::valid_utf8(b),
+            ins.len() == pieces@.len(),
+            forall|k: int| 0 <= k < ins.len() ==> #[trigger] ins[k] == lexeme_span(pieces@[k]),
+            tiles(ins, b, b.len() as int),
+            i <= pieces@.len(),
+            pos == if i == 0 {
+                0
+            } else {
+                ins[i - 1].1
+            },
+            out@.len() == spans.len(),
+            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
+            tiles(spans, b, pos),
+            0 <= keywords.work().reads <= keyword_k() * pos,
+            keywords.pending_ok(b),
+        decreases pieces@.len() - i,
+    {
+        let piece = copied(&pieces[i]);
+        let (start, end) = lexeme_range(&piece);
+        proof {
+            assert(ins.len() == pieces@.len());
+            assert(0 <= i < ins.len());
+            assert(piece == pieces@[i as int]);
+            assert(ins[i as int] == lexeme_span(pieces@[i as int]));
+            assert((start as int, end as int) == ins[i as int]);
+            if i > 0 {
+                assert(ins[i - 1].1 == ins[i as int].0);
+            }
+            assert(ins[i as int].0 < ins[i as int].1 && is_char_boundary(b, ins[i as int].1));
+            assert(is_char_boundary(b, end as int));
+            assert(end <= b.len());
+        }
+        if is_letters(&piece) {
+            let marks = keywords.cuts(source, start, end);
+            let mut from = start;
+            let mut at: usize = 1;
+            while at < marks.len()
+                invariant
+                    b == source.spec_bytes(),
+                    start < end <= b.len(),
+                    marks@.len() == end - start,
+                    1 <= at <= marks@.len(),
+                    start <= from < start + at,
+                    pos == start,
+                    out@.len() == spans.len(),
+                    forall|k: int|
+                        0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
+                    tiles(spans, b, from as int),
+                    forall|k: int|
+                        0 < k < marks@.len() && #[trigger] marks@[k] ==> is_char_boundary(
+                            b,
+                            start + k,
+                        ),
+                decreases marks@.len() - at,
+            {
+                if marks[at] {
+                    let ghost before = out@;
+                    push_lexeme(&mut out, kind_of(&piece), from, start + at);
+                    proof {
+                        lemma_tiles_push(spans, b, from as int, (start + at) as int);
+                        spans = spans.push((from as int, (start + at) as int));
+                        assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(
+                            #[trigger] out@[k],
+                        ) == spans[k] by {
+                            if k < before.len() {
+                                assert(out@[k] == before[k]);
+                            }
+                        }
+                    }
+                    from = start + at;
+                }
+                at += 1;
+            }
+            let ghost before = out@;
+            push_lexeme(&mut out, kind_of(&piece), from, end);
+            proof {
+                lemma_tiles_push(spans, b, from as int, end as int);
+                spans = spans.push((from as int, end as int));
+                assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(
+                    #[trigger] out@[k],
+                ) == spans[k] by {
+                    if k < before.len() {
+                        assert(out@[k] == before[k]);
+                    }
+                }
+            };
+        } else {
+            let ghost before = out@;
+            out.push(piece);
+            proof {
+                lemma_tiles_push(spans, b, pos, end as int);
+                spans = spans.push((pos, end as int));
+                assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(
+                    #[trigger] out@[k],
+                ) == spans[k] by {
+                    if k < before.len() {
+                        assert(out@[k] == before[k]);
+                    }
+                }
+            };
+        }
+        proof {
+            pos = end as int;
+        }
+        i += 1;
+    }
+    proof {
+        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
+    }
+    *reads = Ghost(reads@ + keywords.work().reads);
     out
 }
 
+/// The lexemes of `source`, counting what the keyword cuts read in `reads`:
+/// they tile it, and the cuts read at most `keyword_k` bytes per byte of it.
+/// What the quote scans read is `lex_reads_linear`'s, over the logos run.
+fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + keyword_k() * source.spec_bytes().len(),
+{
+    let pieces = pieces(source);
+    cut_reading(source, pieces, reads)
+}
+
+/// Lexes `source`: the lexemes tile it. A byte-order mark at its start is
+/// whitespace: tree-sitter skips one there.
+pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        tiled(r@, source.spec_bytes()),
+{
+    let mut reads: Ghost<int> = Ghost(0);
+    lex_reading(source, &mut reads)
+}
+
+} // verus!
+
 /// A range of byte offsets, clamped to `u32` as opentide-parse clamps its
-/// own (`TextSize`).
+/// own (`TextSize`): the lexemes the tests' references build.
+#[cfg(test)]
 fn range(start: usize, end: usize) -> TextRange {
     let size = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
     TextRange::new(size(start), size(end))
@@ -1085,6 +1340,238 @@ pub(crate) fn cidr_at(text: &str, at: usize) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lexer as it was before `lex_bom` (#2712): the text after a byte order mark lexed
+    /// on its own, its lexemes moved past the mark.
+    fn lex_as_before(source: &str) -> Vec<Lexeme> {
+        let bom = if source.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8()
+        } else {
+            0
+        };
+        let mut pieces = Vec::new();
+        if bom > 0 {
+            pieces.push(Lexeme {
+                kind: K::Whitespace.raw(),
+                range: range(0, bom),
+            });
+        }
+        let shift = TextSize::from(u32::try_from(bom).unwrap_or(0));
+        let rest = opentide_parse::lex::<Piece>(source.get(bom..).unwrap_or(""), |piece, _| {
+            match piece {
+                Ok(Piece::Whitespace) => K::Whitespace,
+                Ok(Piece::String) => K::String,
+                Ok(Piece::Letters) => K::Letters,
+                Ok(Piece::Digits) => K::Digits,
+                Ok(Piece::LParen) => K::LParen,
+                Ok(Piece::RParen) => K::RParen,
+                Ok(Piece::LBracket) => K::LBracket,
+                Ok(Piece::RBracket) => K::RBracket,
+                Ok(Piece::LBrace) => K::LBrace,
+                Ok(Piece::RBrace) => K::RBrace,
+                Ok(Piece::Comma) => K::Comma,
+                Ok(Piece::Pipe) => K::Pipe,
+                Ok(Piece::Colon) => K::Colon,
+                Ok(Piece::Eq) => K::Eq,
+                Ok(Piece::Lt) => K::Lt,
+                Ok(Piece::Gt) => K::Gt,
+                Ok(Piece::Bang) => K::Bang,
+                Ok(Piece::Dot) => K::Dot,
+                Ok(Piece::Star) => K::Star,
+                Ok(Piece::Minus) => K::Minus,
+                Ok(Piece::Plus) => K::Plus,
+                Ok(Piece::Other) => K::Other,
+                Err(()) => K::ErrorToken,
+            }
+            .raw()
+        });
+        pieces.extend(rest.into_iter().map(|l| Lexeme {
+            kind: l.kind,
+            range: l.range + shift,
+        }));
+        cut_after_keywords_as_before(source, pieces)
+    }
+
+    /// The length of the keyword `source` starts with at `at`, in any case:
+    /// the keyword cuts as they were before they were proved (#2711), kept
+    /// as the tests' reference for `Keywords::cuts`.
+    fn keyword_ends(source: &str, at: usize) -> impl Iterator<Item = usize> + '_ {
+        let rest = source.as_bytes().get(at..).unwrap_or_default();
+        KEYWORDS.iter().filter_map(move |k| {
+            let head = rest.get(..k.len())?;
+            head.eq_ignore_ascii_case(k.as_bytes())
+                .then_some(at + k.len())
+        })
+    }
+
+    /// The keyword cuts before they were proved (#2711): ordered sets of
+    /// cuts, every keyword compared with the text itself.
+    fn cut_after_keywords_as_before(source: &str, pieces: Vec<Lexeme>) -> Vec<Lexeme> {
+        use std::collections::BTreeSet;
+        let mut out = Vec::with_capacity(pieces.len());
+        let mut pending: BTreeSet<usize> = BTreeSet::new();
+        for piece in pieces {
+            let (start, end) = (
+                usize::from(piece.range.start()),
+                usize::from(piece.range.end()),
+            );
+            pending = pending.split_off(&(start + 1));
+            if piece.kind != K::Letters.raw() {
+                out.push(piece);
+                continue;
+            }
+            let mut cuts: BTreeSet<usize> = pending.range(..end).copied().collect();
+            cuts.insert(start);
+            let mut at = Some(start);
+            while let Some(from) = at {
+                for cut in keyword_ends(source, from) {
+                    if cut < end {
+                        cuts.insert(cut);
+                    } else if cut > end {
+                        pending.insert(cut);
+                    }
+                }
+                at = cuts.range(from + 1..).next().copied();
+            }
+            cuts.insert(end);
+            let mut from = start;
+            for &cut in cuts.iter().skip(1) {
+                out.push(Lexeme {
+                    kind: piece.kind,
+                    range: range(from, cut),
+                });
+                from = cut;
+            }
+        }
+        out
+    }
+
+    fn spans(lexemes: Vec<Lexeme>) -> Vec<(u16, std::ops::Range<usize>)> {
+        lexemes
+            .into_iter()
+            .map(|l| (l.kind.0, std::ops::Range::<usize>::from(l.range)))
+            .collect()
+    }
+
+    /// The proved keyword cuts (an 8-byte window per start, a mark per byte,
+    /// the pending cuts in a vector) cut as the ones before them did, over
+    /// every text of up to six characters of an alphabet of keyword letters,
+    /// `-`, a blank, a quote and a two-byte character, and over every
+    /// sequence of up to four keyword fragments.
+    #[test]
+    fn the_proved_keyword_cuts_are_the_ones_before_them() {
+        let check = |text: &str| {
+            assert_eq!(
+                spans(lex(text)),
+                spans(cut_after_keywords_as_before(text, super::pieces(text))),
+                "{text:?}"
+            );
+        };
+        let alphabet = ['a', 'S', 'c', 'O', 'r', 'd', 'E', '-', 'b', ' ', '"', 'é'];
+        let mut texts = vec![String::new()];
+        for _ in 0..6 {
+            let mut longer = Vec::new();
+            for text in &texts {
+                check(text);
+                for c in alphabet {
+                    let mut t = text.clone();
+                    t.push(c);
+                    longer.push(t);
+                }
+            }
+            texts = longer;
+        }
+        for text in &texts {
+            check(text);
+        }
+        let fragments = [
+            "AS", "asc", "ORDER", "or", "der", "-", "BY", "by", "GROUP", "gro", "up", "DESC",
+            "DISTINCT", "distinc", "FOREACH", "x", "In", "to", "LIMIT", "NOT", "and", " ", "é",
+            "'",
+        ];
+        let mut texts = vec![String::new()];
+        for _ in 0..4 {
+            let mut longer = Vec::new();
+            for text in &texts {
+                for f in fragments {
+                    let t = format!("{text}{f}");
+                    check(&t);
+                    longer.push(t);
+                }
+            }
+            texts = longer;
+        }
+    }
+
+    /// The bytes the scans read, counted at run time where the proof counts
+    /// them (`count_reads`), over hostile texts: at most `work_c` = 11 per
+    /// byte, and the quote scans alone at most `quote_k + quote_f` = 3. A memo
+    /// that no longer holds, or a glue offset gone wrong, reads a text once
+    /// per quote and fails here.
+    #[test]
+    fn the_scans_read_a_bounded_number_of_bytes_per_byte() {
+        let reads = |text: &str| {
+            READS.with(|r| r.set(0));
+            let lexed = lex(text);
+            assert_eq!(
+                lexed.last().map(|l| usize::from(l.range.end())),
+                Some(text.len())
+            );
+            READS.with(std::cell::Cell::get)
+        };
+        for (unit, per_byte) in [
+            ("\\\"", 3),
+            ("\\'", 3),
+            ("\"'\\'\\\"", 3),
+            ("\\\0\"'\0", 3),
+            ("'\"\\\0", 3),
+            ("\"", 3),
+            ("\"\\\"\\'x", 3),
+            ("ASASASASAS", 11),
+            ("ORDER-BYGROUP-BYAS", 11),
+            ("group-by-group-", 11),
+            ("\"ORDER-BY '", 11),
+            ("DISTINCTDESC\"", 11),
+        ] {
+            let text = unit.repeat(20_000 / unit.len());
+            let read = reads(&text);
+            assert!(
+                read <= per_byte * text.len(),
+                "{unit:?}: {read} bytes read for {}",
+                text.len()
+            );
+        }
+        // A string read once: the scan reads its body, once.
+        assert_eq!(reads("\"abc\""), 4);
+    }
+
+    #[test]
+    fn a_byte_order_mark_lexes_as_before() {
+        let texts = [
+            "",
+            "\u{feff}",
+            "\u{feff}\u{feff}",
+            "\u{feff}a",
+            "\u{feff}a = \"b\"",
+            "\u{feff}\"open",
+            "\u{feff}\"a\" \"b",
+            "\u{feff}'x' 'y",
+            "\u{feff}\\\"",
+            "\u{feff}é \u{1} 😀 \"é😀\"",
+            "x\u{feff}y",
+            "\u{feff}where a and not b",
+            "\u{feff}\"\"\"\"\"",
+            "\u{feff}a:'\\'' | b",
+        ];
+        for text in texts {
+            let now: Vec<_> = lex(text).into_iter().map(|l| (l.kind, l.range)).collect();
+            let before: Vec<_> = lex_as_before(text)
+                .into_iter()
+                .map(|l| (l.kind, l.range))
+                .collect();
+            assert_eq!(now, before, "{text:?}");
+        }
+    }
 
     fn pieces(source: &str) -> Vec<(SyntaxKind, &str)> {
         lex(source)

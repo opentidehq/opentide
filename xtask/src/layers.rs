@@ -1152,8 +1152,13 @@ mod tests {
         ),
         (
             "xtask",
-            &[("opentide-schema", None), ("opentide-workspace", None)],
+            &[
+                ("opentide-schema", None),
+                ("opentide-workspace", None),
+                ("xtask-verus", None),
+            ],
         ),
+        ("xtask-verus", &[]),
         (
             "opentide-schema",
             &[
@@ -1219,7 +1224,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 32);
+        assert_eq!(report.crates, 33);
     }
 
     #[test]

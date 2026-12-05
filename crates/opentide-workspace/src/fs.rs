@@ -205,9 +205,65 @@ pub fn case_only_rename(fs: &dyn WriteFs, src: &Path, dest: &Path) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OsFs;
 
+/// The file at `path`, refused when it holds a text at or past the bound
+/// (`opentide_core::text_bound`, #2713): its length is read from the file
+/// before a byte is, so a 4 GiB file is never loaded, and a file that grows
+/// past the bound while it is read is refused too, never cut short.
+///
+/// Every read of a file that becomes text for a lexer, a parser or a
+/// position kernel (the workspace's, the command line's) goes through this.
+///
+/// # Errors
+///
+/// The file cannot be read, or its text is too large (`InvalidData`, whose
+/// source is [`opentide_core::text_bound::TextTooLarge`]).
+pub fn read_bounded(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    read_bounded_within(path, opentide_core::text_bound::TEXT_LIMIT)
+}
+
+/// [`read_bounded`] with a lower bound `limit` (a file of `limit` bytes or
+/// more is refused): what a test passes to try the edge with a small file,
+/// where a 4 GiB one would reserve disk on some filesystems (#2713).
+fn read_bounded_within(path: impl AsRef<Path>, limit: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path.as_ref())?;
+    let length = file.metadata()?.len();
+    check_within(length, limit)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+    // One byte past the bound is read, so a file that grew is seen.
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    check_within(bytes.len() as u64, limit)?;
+    Ok(bytes)
+}
+
+/// [`check_file_len`], and `len` under `limit`.
+fn check_within(len: u64, limit: u64) -> io::Result<()> {
+    check_file_len(len)?;
+    if len >= limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            opentide_core::text_bound::TextTooLarge { len },
+        ));
+    }
+    Ok(())
+}
+
+/// `Ok` for a file of `len` bytes within the text bound, `InvalidData`
+/// naming the size and the limit otherwise: the decision of
+/// [`read_bounded`], on a length, so it is tried at the bound without a
+/// 4 GiB file.
+///
+/// # Errors
+///
+/// `len` is at or past the bound.
+pub fn check_file_len(len: u64) -> io::Result<()> {
+    opentide_core::text_bound::check_len(len)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 impl FileSystem for OsFs {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
+        read_bounded(path)
     }
 
     fn shared(&self) -> bool {
@@ -1048,6 +1104,64 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn a_file_length_at_the_text_bound_is_refused_below_it_is_not() {
+        assert!(check_file_len(u64::from(u32::MAX) - 1).is_ok());
+        let error = check_file_len(u64::from(u32::MAX)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert!(check_file_len(u64::MAX).is_err());
+    }
+
+    /// A sparse file of `len` bytes: the length is in its metadata, nothing
+    /// is allocated, and the refusal comes before a byte is read.
+    fn sparse(dir: &Path, len: u64) -> PathBuf {
+        let path = dir.join("big.kql");
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_len(len))
+            .expect("a sparse file");
+        path
+    }
+
+    #[test]
+    fn a_file_at_the_limit_is_refused_and_below_it_is_read_on_every_platform() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("a.kql");
+        std::fs::write(&path, b"12345678").expect("written");
+        let error = read_bounded_within(&path, 8).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert_eq!(read_bounded_within(&path, 9).expect("read"), b"12345678");
+    }
+
+    /// Unix only: a sparse file costs no disk there, where NTFS may reserve
+    /// the 4 GiB (the test above holds the same decision on every platform).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_four_gib_is_refused_before_it_is_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = sparse(dir.path(), u64::from(u32::MAX));
+        for error in [
+            read_bounded(&path).unwrap_err(),
+            OsFs.read(&path).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains("4294967295"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_small_file_is_read_whole() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("a.kql");
+        std::fs::write(&path, "T | take 1\n").expect("written");
+        assert_eq!(read_bounded(&path).expect("read"), b"T | take 1\n");
+        assert_eq!(
+            read_bounded(dir.path().join("missing")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 
     /// `normalise` as it was written before its core became the proved
     /// [`kept_components`]: pushes and pops on the path.
