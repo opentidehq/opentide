@@ -33,9 +33,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use arbitrary::Unstructured;
 use opentide_core::{ByteSpan, Range, span_to_range};
@@ -191,10 +190,12 @@ pub enum Op {
         to: u32,
         text: String,
         full: bool,
-        /// What kind of edit: 0 to 5 a plain one; 6 a version that is not
-        /// newer (ignored); 7 an end column past the end of its line
-        /// (clamped); 8 two changes in one notification; 9 an empty range at
-        /// the end of the text.
+        /// What kind of edit: 0 a plain one; 6 a version that is not newer
+        /// (ignored); 7 an end column past the end of its line (clamped to
+        /// the line's end); 8 two changes in one notification; 9 an empty
+        /// range at the end of the text; 10 an empty range whose column is
+        /// inside a surrogate pair (rounded up to after the pair); 11 an end
+        /// line past the end of the document (the end of the text).
         shape: u8,
     },
     Save {
@@ -321,7 +322,10 @@ impl Op {
                     to: u.arbitrary()?,
                     text: snippet,
                     full: u.int_in_range(0..=7)? == 0,
-                    shape: u.int_in_range(0..=9)?,
+                    shape: match u.int_in_range(0..=29)? {
+                        draw @ 24..=29 => draw - 18,
+                        _ => 0,
+                    },
                 }
             }
             42..=49 => Self::Save { file },
@@ -452,6 +456,9 @@ enum Kind {
     /// An answer both servers must give alike: the key names the method and the
     /// document.
     Compare(String),
+    /// `opentide/fs/read` of a document: the answer is the text the client
+    /// holds.
+    Text(String),
 }
 
 /// One message of the client.
@@ -715,6 +722,25 @@ impl Model {
             sent_range.end.character = u32::try_from(width + 5).unwrap_or(u32::MAX);
             applied_end = line_end;
         }
+        if shape == 10
+            && let Some((at, ch)) = text.char_indices().find(|(_, ch)| ch.len_utf16() == 2)
+        {
+            // Inside the surrogate pair of the first astral character.
+            let position = span_to_range(&text, ByteSpan::new(at, at)).start;
+            let inside = position.character + 1;
+            sent_range.start = opentide_core::Position::new(position.line, inside);
+            sent_range.end = sent_range.start;
+            start = model_offset(&text, position.line, inside);
+            applied_end = start;
+            debug_assert_eq!(start, at + ch.len_utf8());
+        }
+        if shape == 11 {
+            // An end line past the last: the end of the text.
+            let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
+            sent_range.end = opentide_core::Position::new(lines.saturating_add(3), 0);
+            applied_end = text.len();
+            start = start.min(applied_end);
+        }
         let mut next = text.clone();
         next.replace_range(start..applied_end, replacement);
         let mut changes = vec![if full {
@@ -828,6 +854,27 @@ impl Model {
         };
         self.request(method, params, Kind::Other);
     }
+}
+
+/// The byte offset of the LSP position `(line, character)`, as the protocol
+/// reads it and the server's `position_to_offset` is proved to: the first
+/// character at or after `character` UTF-16 units into the line, or the
+/// line's end (its `\n`), or the end of the text for a line past it. A column
+/// inside a surrogate pair is the offset after the pair.
+fn model_offset(text: &str, line: u32, character: u32) -> usize {
+    let (mut l, mut col) = (0u32, 0u32);
+    for (index, ch) in text.char_indices() {
+        if l == line && (col >= character || ch == '\n') {
+            return index;
+        }
+        if ch == '\n' {
+            l += 1;
+            col = 0;
+        } else {
+            col += u32::try_from(ch.len_utf16()).unwrap_or(2);
+        }
+    }
+    text.len()
 }
 
 /// The nearest character boundary at or before `offset`.
@@ -959,6 +1006,17 @@ fn finish(model: &mut Model) {
             };
             model.request(method, params, Kind::Compare(format!("{method} {uri}")));
         }
+    }
+    // The text the server holds for each open document is the text the client
+    // holds: `opentide/fs/read` answers with the open buffer.
+    for file in &files {
+        let expected = model.current_text(*file);
+        let path = model.path(*file).display().to_string();
+        model.request(
+            "opentide/fs/read",
+            json!({ "path": path }),
+            Kind::Text(expected),
+        );
     }
     if model.init.pull {
         let files: Vec<usize> = model.open.keys().copied().collect();
@@ -1206,6 +1264,17 @@ impl Run {
                 self.seen.published.insert(uri.to_string(), found);
                 continue;
             }
+            if message["id"] == json!(0) && message["result"]["capabilities"].is_object() {
+                // A client that offers UTF-8 positions is answered UTF-16
+                // (`positionEncoding`): the plan sends UTF-16 columns.
+                let chosen = message["result"]["capabilities"]["positionEncoding"]
+                    .as_str()
+                    .unwrap_or("utf-16");
+                assert_eq!(
+                    chosen, "utf-16",
+                    "the server chose another encoding: {message}"
+                );
+            }
             let Some(sent) = message["id"]
                 .as_u64()
                 .filter(|_| message.get("method").is_none())
@@ -1245,6 +1314,16 @@ impl Run {
                         let uri = item["uri"].as_str().unwrap_or_default().to_string();
                         self.seen.hold(&uri, &item);
                         self.seen.reported.insert(uri);
+                    }
+                }
+                Kind::Text(expected) => {
+                    if message.get("error").is_none() {
+                        assert_eq!(
+                            message["result"]["text"].as_str(),
+                            Some(expected.as_str()),
+                            "the server holds another text than the client sent it, for {}",
+                            sent.message["params"]["path"]
+                        );
                     }
                 }
                 Kind::Compare(key) => {
@@ -1331,7 +1410,7 @@ fn run_stepwise_with(model: &Model, skip: Option<&str>) -> Run {
                             .collect(),
                     );
                 }
-                Kind::Other | Kind::Compare(_) => {}
+                Kind::Other | Kind::Compare(_) | Kind::Text(_) => {}
             }
         }
         if message["method"] == "textDocument/didClose" {
@@ -1398,6 +1477,7 @@ fn fresh_view(model: &Model, open: &BTreeSet<String>) -> Views {
 type Views = (BTreeMap<String, Vec<Value>>, BTreeMap<String, Value>);
 
 /// What two servers' clients differ in.
+#[derive(Debug)]
 struct Difference {
     /// For the failure message.
     text: String,
@@ -1533,19 +1613,19 @@ pub fn session(u: &mut Unstructured<'_>, mode: Mode) -> arbitrary::Result<()> {
 /// Tide schemas (the ones a document gets once they have arrived).
 const CATALOG_CODES: &[&str] = &["schema_validation", "platform_not_enabled"];
 
-/// How long after a process's first session a disagreement in those codes may
-/// be the catalogs still being generated.
-const CATALOG_WINDOW: Duration = Duration::from_secs(10);
-
-/// How many times a disagreement was run again for the catalogs.
+/// How many times a disagreement is run again for the catalogs, in all.
 static RERUNS: AtomicU64 = AtomicU64::new(0);
 
-/// The start of the process's first session.
-static FIRST: OnceLock<Instant> = OnceLock::new();
+/// Whether the process has had a session in which both servers agreed: from
+/// then on the catalogs have arrived, and a disagreement is the server's.
+static CALM: AtomicBool = AtomicBool::new(false);
 
-/// Whether a disagreement may be the first server of the process analysing
-/// before the field catalogs arrived: only the catalog-dependent codes differ,
-/// no answer does, and the process is young.
+/// The most a plan is run again while the process is not calm.
+const WARM_UP_RERUNS: u64 = 3;
+
+/// Whether a disagreement may be the first servers of the process analysing
+/// before the field catalogs arrive: only the catalog-dependent codes differ,
+/// no answer does, and no session of the process has agreed yet.
 // remove with #2814
 fn catalogs_still_arriving(difference: &Difference) -> bool {
     !difference.answers
@@ -1554,39 +1634,40 @@ fn catalogs_still_arriving(difference: &Difference) -> bool {
             .codes
             .iter()
             .all(|code| CATALOG_CODES.contains(&code.as_str()))
-        && FIRST
-            .get()
-            .is_some_and(|first| first.elapsed() < CATALOG_WINDOW)
+        && !CALM.load(Ordering::Relaxed)
 }
 
 /// Runs `plan` and panics when the server that was told every change
 /// disagrees with a fresh one.
 ///
-/// The first server of a process can analyse a document before the generated
-/// field catalogs arrive and a fresh one after (#2814), so a disagreement in
-/// the catalog-dependent codes alone, in the first seconds of the process, is
-/// run once more, whole and on a new disk. Every rerun is printed and counted
-/// ([`RERUNS`]). Nothing else is run again: a disagreement of any other kind,
-/// or of these codes later, is reported at once.
+/// The first servers of a process can analyse a document before the generated
+/// field catalogs arrive (#2814). Until a session of the process has agreed, a
+/// disagreement in the catalog-dependent codes alone is run again (up to
+/// [`WARM_UP_RERUNS`] times, waiting longer each time), whole and on a new
+/// disk. Every rerun is printed and counted ([`RERUNS`]). Nothing else is run
+/// again, and once a session has agreed nothing is: a disagreement then is
+/// reported at once.
 fn check(plan: &Plan, mode: Mode) {
-    FIRST.get_or_init(Instant::now);
     let mut found = attempt_of(plan, mode, None);
-    if found.as_ref().is_some_and(catalogs_still_arriving) {
+    for round in 1..=WARM_UP_RERUNS {
+        if !found.as_ref().is_some_and(catalogs_still_arriving) {
+            break;
+        }
         let n = RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!(
-            "{mode:?}: rerun {n}: the codes {:?} differ in the first seconds of the process \
-             (#2814)",
+            "{mode:?}: rerun {n} (#2814): {:?} differ before any session of the process agreed",
             found.as_ref().map(|difference| &difference.codes)
         );
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200 * round));
         found = attempt_of(plan, mode, None);
     }
-    if let Some(difference) = found {
-        panic!(
+    match found {
+        None => CALM.store(true, Ordering::Relaxed),
+        Some(difference) => panic!(
             "{mode:?}: the server that was told every change disagrees with a fresh one on the \
              same files:\n{}plan: {plan:#?}",
             difference.text
-        );
+        ),
     }
 }
 
@@ -1783,18 +1864,34 @@ mod tests {
     }
 
     #[test]
-    fn only_catalog_codes_in_a_young_process_may_be_the_catalogs() {
+    fn only_catalog_codes_before_a_session_agreed_may_be_the_catalogs() {
         let base = Path::new("/ws");
         let empty = (BTreeMap::new(), BTreeMap::new());
-        FIRST.get_or_init(Instant::now);
+        CALM.store(false, Ordering::Relaxed);
         let catalog = difference(&views("schema_validation"), &empty, base).expect("a difference");
         assert!(catalogs_still_arriving(&catalog));
         let other = difference(&views("duplicate_id"), &empty, base).expect("a difference");
         assert!(!catalogs_still_arriving(&other));
+        CALM.store(true, Ordering::Relaxed);
+        assert!(!catalogs_still_arriving(&catalog));
+        CALM.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_column_inside_a_surrogate_pair_is_after_the_pair() {
+        // `a😀b`: the emoji is columns 1 and 2.
+        assert_eq!(model_offset("a😀b", 0, 0), 0);
+        assert_eq!(model_offset("a😀b", 0, 1), 1);
+        assert_eq!(model_offset("a😀b", 0, 2), 5);
+        assert_eq!(model_offset("a😀b", 0, 3), 5);
+        // Past the line's end: its end. Past the last line: the end of the text.
+        assert_eq!(model_offset("ab\ncd", 0, 9), 2);
+        assert_eq!(model_offset("ab\ncd", 1, 1), 4);
+        assert_eq!(model_offset("ab\ncd", 7, 0), 5);
     }
 
     /// The comparison is not vacuous: a server that is never told of an edit
-    /// keeps what it computed, and a fresh one given the text does not.
+    /// holds the old text, and what it computes from it differs from a fresh server's.
     #[test]
     fn a_server_never_told_of_an_edit_is_caught() {
         let rule = rule_text(&mut Unstructured::new(&[0, 1, 0, 0, 0, 0])).expect("a rule");
@@ -1821,9 +1918,19 @@ mod tests {
                 },
             ],
         };
-        let found = attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"))
-            .expect("a server that missed the edit differs");
-        assert!(found.text.contains("yaml_parse"), "{}", found.text);
+        // The server's own text is compared with the client's first.
+        let caught = std::panic::catch_unwind(|| {
+            attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"))
+        });
+        let payload = caught.expect_err("a server that missed the edit is caught");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            message.contains("another text than the client sent"),
+            "{message}"
+        );
         assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
     }
 }
