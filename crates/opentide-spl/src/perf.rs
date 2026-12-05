@@ -206,6 +206,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
     let mut i = start;
     let mut brackets = 0i32;
     let mut out = Vec::new();
+    let mut no_close = [None; 2];
     while i < end {
         if bytes[i].is_ascii_whitespace() {
             i += 1;
@@ -255,7 +256,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             }
             continue;
         }
-        if (bytes[i] == b'"' || bytes[i] == b'\'') && quote_closes(bytes, i, end) {
+        if (bytes[i] == b'"' || bytes[i] == b'\'') && quote_closes(bytes, i, end, &mut no_close) {
             let next = end_quoted(bytes, i, end);
             out.push(Term {
                 start: i,
@@ -291,7 +292,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
         if i < end
             && bytes[i - 1] == b'='
             && (bytes[i] == b'"' || bytes[i] == b'\'')
-            && quote_closes(bytes, i, end)
+            && quote_closes(bytes, i, end, &mut no_close)
         {
             i = end_quoted(bytes, i, end);
         }
@@ -306,9 +307,17 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
 
 /// Whether the quote at `start` has its closing quote before `end` (`\` escapes the byte after
 /// it, as in [`end_quoted`], which gives `end` for a string that never closes).
-fn quote_closes(bytes: &[u8], start: usize, end: usize) -> bool {
+///
+/// `no_close` remembers, per quote kind, the first start found with no closing quote: every later
+/// quote of that kind has none either (each one is escaped in that scan, or past its end), so a
+/// text of many unclosed quotes is read once, not once per quote (linear, as the lexer's scan).
+fn quote_closes(bytes: &[u8], start: usize, end: usize, no_close: &mut [Option<usize>; 2]) -> bool {
     let end = end.min(bytes.len());
     let quote = bytes[start];
+    let kind = usize::from(quote == b'\'');
+    if no_close[kind].is_some_and(|first| first < start) {
+        return false;
+    }
     let mut i = start + 1;
     while i < end {
         match bytes[i] {
@@ -317,6 +326,7 @@ fn quote_closes(bytes: &[u8], start: usize, end: usize) -> bool {
             _ => i += 1,
         }
     }
+    no_close[kind].get_or_insert(start);
     false
 }
 
