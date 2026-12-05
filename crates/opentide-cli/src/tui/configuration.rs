@@ -859,7 +859,7 @@ fn file(
     let mut own: Option<NodeRef> = None;
     let (mut raw, mut raw_problem) = (None, None);
     if let Some(file_path) = &path {
-        match std::fs::read(file_path) {
+        match opentide_workspace::read_bounded(file_path) {
             Err(error) => {
                 raw_problem = Some(format!("the file could not be read: {error}"));
             }
@@ -994,7 +994,7 @@ fn sharing_findings(folders: &[PathBuf], resolved: Node<'_>) -> Vec<ConfigFindin
         let file = folder.join("sharing.toml");
         let text = file
             .is_file()
-            .then(|| std::fs::read(&file).ok())
+            .then(|| opentide_workspace::read_bounded(&file).ok())
             .flatten()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         layers.push((

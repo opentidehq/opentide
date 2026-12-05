@@ -1020,6 +1020,7 @@ pub fn scan_string(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     }
     memo.string = Slot { from: r.from, stop: r.stop };
     memo.reads = Ghost(memo.reads@ + r.read);
+    count_reads(r.read);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1051,6 +1052,7 @@ pub fn scan_regex(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     }
     memo.regex = Slot { from: r.from, stop: r.stop };
     memo.reads = Ghost(memo.reads@ + r.read);
+    count_reads(r.read);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1082,6 +1084,7 @@ pub fn scan_block(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     }
     memo.block = Slot { from: r.from, stop: r.stop };
     memo.reads = Ghost(memo.reads@ + r.read);
+    count_reads(r.read);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1125,6 +1128,7 @@ pub fn scan_raw(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
                 lemma_ascii_char(b@, i as int);
             }
             memo.reads = Ghost(memo.reads@ + (i + 1 - m));
+            count_reads(i + 1 - m);
             proof {
                 lemma_front_bound(*memo, len as int);
             }
@@ -1143,6 +1147,7 @@ pub fn scan_raw(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     }
     memo.raw = Ghost(Slot { from: (len - m) as usize, stop: 0 });
     memo.reads = Ghost(memo.reads@ + (len - m));
+    count_reads(len - m);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1206,6 +1211,7 @@ pub fn blanks_end(text: &str, m: usize, memo: &mut Memo) -> (e: usize)
     let ghost m0 = *memo;
     let mut pos = m;
     memo.reads = Ghost(memo.reads@ + 3);
+    count_reads(3);
     while is_white_space_at(b, pos)
         invariant
             m <= pos <= len,
@@ -1232,6 +1238,8 @@ pub fn blanks_end(text: &str, m: usize, memo: &mut Memo) -> (e: usize)
         }
         pos += w;
         memo.reads = Ghost(memo.reads@ + 3);
+        count_reads(3);
+    count_reads(3);
     }
     proof {
         lemma_front_bound(*memo, len as int);
@@ -1279,6 +1287,7 @@ pub fn line_end(text: &str, m: usize, memo: &mut Memo) -> (e: usize)
     }
     // The bytes before the line feed, and the line feed.
     memo.reads = Ghost(r0 + (i - m) + 1);
+    count_reads(i - m + 1);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1308,6 +1317,7 @@ pub fn ref_list_end(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     let ghost r0 = memo.reads@;
     if m >= len || !is_name_start(b[m]) {
         memo.reads = Ghost(r0 + 1);
+        count_reads(1);
         proof {
             lemma_front_bound(*memo, len as int);
         }
@@ -1330,6 +1340,7 @@ pub fn ref_list_end(text: &str, m: usize, memo: &mut Memo) -> (r: Option<usize>)
     }
     // The first byte, the rest, and the byte that ends it.
     memo.reads = Ghost(r0 + (i - m) + 1);
+    count_reads(i - m + 1);
     proof {
         lemma_front_bound(*memo, len as int);
     }
@@ -1354,6 +1365,18 @@ fn is_word_byte(c: u8) -> (r: bool)
     is_name_start(c) || (b'0' <= c && c <= b'9')
 }
 
+/// Counts `n` bytes a scan read, as the ghost `reads` does, in a test build:
+/// the tests hold a lex's count to `WORK_C` times its source on hostile
+/// inputs, so a disabled memo or a wrong offset in the glue fails fast.
+/// Claims nothing.
+#[verifier::external_body]
+fn count_reads(n: usize) {
+    #[cfg(test)]
+    SCAN_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 /// Over a whole lex, the scans read at most `WORK_C` bytes for each byte of
 /// the source: the tokens tile it (`opentide_parse::lex_tokens`, through
 /// `Tokens`), each cut from where the last ended, and each is paid for
@@ -1361,6 +1384,20 @@ fn is_word_byte(c: u8) -> (r: bool)
 /// token's start (`lemma_paid_earlier` for a blank run, whose first blank
 /// logos matched), and a token logos matched alone (its DFA, charged to the
 /// driver) by reading nothing.
+///
+/// `chain_paid` is the driver's model, trusted (docs/internal/proofs.md):
+/// logos runs each callback once, in order, at the end of the token before.
+/// A scan that finds no close is paid by the ONE-byte token it leaves: the
+/// callback fails, and `lex_tokens` cuts an error of one character from the
+/// opener (`end = start + 1`; a regex's `/` and a `%` alone are themselves
+/// one-byte tokens), then resumes after it over the same source with the same
+/// memo, so the bytes logos's DFA had consumed past that character are read
+/// again by the DFA, never by a scan: the memo's front pays for the scan's.
+/// logos's DFA looks at most 2 bytes past the token it returns (`1.` before
+/// a non-digit falls back to the integer, as `[0-9]+\.[0-9]+` cannot
+/// complete), and at most 3 bytes of a character that starts no token; no
+/// pattern backs off over more, so the DFA reads each byte a bounded number
+/// of times.
 pub proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
         0 <= n,
@@ -1379,6 +1416,17 @@ pub proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
 thread_local! {
     /// Whether the tests let the memos skip a scan.
     static REMEMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The bytes the scans read on this thread (`count_reads`).
+    static SCAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Whether the callbacks rewritten for the work bound run as they were
+    /// before it (`tests::before`), for the differential test.
+    static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a test asked for the callbacks as they were before the work bound.
+#[cfg(test)]
+fn as_before() -> bool {
+    AS_BEFORE.with(std::cell::Cell::get)
 }
 
 /// What the callbacks carry from token to token: the context of the text
@@ -1413,6 +1461,10 @@ fn scan_at<'s, 'l>(lex: &'l mut logos::Lexer<'s, Tok>) -> (&'s str, usize, &'l m
 
 /// Past the first blank: the run of blanks after it.
 fn whitespace(lex: &mut logos::Lexer<'_, Tok>) {
+    #[cfg(test)]
+    if as_before() {
+        return tests::before::whitespace(lex);
+    }
     let (text, m, memo) = scan_at(lex);
     let end = blanks_end(text, m, memo);
     lex.bump(end - m);
@@ -1434,6 +1486,10 @@ fn string(lex: &mut logos::Lexer<'_, Tok>) -> bool {
 
 /// A backquoted string runs to the next backquote, over lines.
 fn raw_string(lex: &mut logos::Lexer<'_, Tok>) -> bool {
+    #[cfg(test)]
+    if as_before() {
+        return tests::before::raw_string(lex);
+    }
     let (text, m, memo) = scan_at(lex);
     scan_raw(text, m, memo)
         .map(|end| lex.bump(end - m))
@@ -1478,6 +1534,10 @@ fn text_range(start: usize, end: usize) -> rowan::TextRange {
 
 /// `%name` is a reference list, unless the expression goes on (a modulo).
 fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
+    #[cfg(test)]
+    if as_before() {
+        return tests::before::percent(lex);
+    }
     if lex.extras.context.continues() {
         return false;
     }
@@ -1485,34 +1545,6 @@ fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
     ref_list_end(text, m, memo)
         .map(|end| lex.bump(end - m))
         .is_some()
-}
-
-/// The lexemes of `source`: they tile it, trivia included. As the toolkit's
-/// `lex` (an error is one character, and lexing resumes after it over the
-/// same source, with what the callbacks remember), with the context of the
-/// text before each token. The loop is `opentide_parse::lex_tokens`, proved:
-/// the lexemes tile the source (#2639).
-pub fn lex(source: &str) -> Vec<Lexeme> {
-    // A byte order mark at the start is blank, as tree-sitter read it.
-    let bom = source.starts_with('\u{feff}');
-    let extras = Extras {
-        context: Context::default(),
-        memo: Memo::new(source),
-    };
-    let mut lexer = Tok::lexer_with_extras(source, extras);
-    if bom {
-        lexer.bump('\u{feff}'.len_utf8());
-    }
-    let mut tokens = Tokens {
-        source,
-        lexer,
-        bom,
-        token: None,
-        context: Context::default(),
-    };
-    let mut out = opentide_parse::lex_tokens(source, &mut tokens);
-    mark_paths(&mut out);
-    out
 }
 
 /// The YARA-L lexer as `lex_tokens` reads it (`TokenStream`): logos's lexer
@@ -1530,8 +1562,113 @@ struct Tokens<'s> {
     context: Context,
 }
 
+/// What [`mark_paths`] remembers of the lexemes before the next: the last
+/// significant token's kind and end, the kind before it (the name after a
+/// plain dot is a table column, and no path continues it), and whether
+/// trivia came since.
+struct Paths {
+    prev: Option<(K, rowan::TextSize)>,
+    before: Option<K>,
+    touching: bool,
+}
+
+impl Paths {
+    /// The kind `lexeme` takes, when it is significant (`None` for blanks and
+    /// comments, which keep theirs).
+    fn kind(&mut self, lexeme: &Lexeme) -> Option<rowan::SyntaxKind> {
+        let kind = K::from_raw(lexeme.kind);
+        if kind == K::WHITESPACE {
+            self.touching = false;
+            return None;
+        }
+        if kind == K::COMMENT {
+            // A comment is no blank: tree-sitter took `$e/*c*/.x` as a path.
+            return None;
+        }
+        let before = self.before;
+        let after_path = self.touching
+            && self.prev.is_some_and(|(k, _)| {
+                matches!(k, K::VAR_TOKEN | K::IDENT | K::FIELD_NAME | K::R_BRACK)
+                    && !(k == K::IDENT && before == Some(K::DOT))
+            });
+        let kind = match kind {
+            K::DOT if after_path => K::ACCESS_DOT,
+            K::L_BRACK if after_path => K::INDEX_L_BRACK,
+            k if k.is_word() && self.prev.is_some_and(|(p, _)| p == K::ACCESS_DOT) => K::FIELD_NAME,
+            k => k,
+        };
+        self.before = self.prev.map(|(k, _)| k);
+        self.prev = Some((kind, lexeme.range.end()));
+        self.touching = true;
+        Some(kind.raw())
+    }
+}
+
+verus! {
+
+// The driver's adapter and the path marks' memory, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExTokens<'s>(Tokens<'s>);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPaths(Paths);
+
+/// The YARA-L lexer of `source`, at its start, on a fresh memo. Trusted, with
+/// `Tokens`' `TokenStream` (docs/internal/proofs.md).
+#[verifier::external_body]
+fn tokens(source: &str) -> (r: Tokens<'_>)
+    ensures
+        opentide_parse::stream_text(r) == source.spec_bytes(),
+        opentide_parse::stream_at(r) == 0,
+{
+    // A byte order mark at the start is blank, as tree-sitter read it.
+    let bom = source.starts_with('\u{feff}');
+    let extras = Extras {
+        context: Context::default(),
+        memo: Memo::new(source),
+    };
+    let mut lexer = Tok::lexer_with_extras(source, extras);
+    if bom {
+        lexer.bump('\u{feff}'.len_utf8());
+    }
+    Tokens {
+        source,
+        lexer,
+        bom,
+        token: None,
+        context: Context::default(),
+    }
+}
+
+/// The lexemes of `source`: they tile it, trivia included (`tiled`). As the
+/// toolkit's `lex` (an error is one character, and lexing resumes after it
+/// over the same source, with what the callbacks remember), with the context
+/// of the text before each token: the loop is `opentide_parse::lex_tokens`
+/// (#2639), and the path marks change kinds alone. The bytes read are the
+/// callbacks' scans', at most `WORK_C` per byte of `source`
+/// (`lex_reads_linear`, under the driver's model): `mark_paths` is given no
+/// source, and reads none of its bytes (one step per lexeme).
+pub fn lex(source: &str) -> (r: Vec<Lexeme>)
+    ensures
+        opentide_parse::tiled(r@, source.spec_bytes()),
+{
+    let mut tokens = tokens(source);
+    let mut out = opentide_parse::lex_tokens(source, &mut tokens);
+    let ghost lexed = out@;
+    mark_paths(&mut out);
+    proof {
+        opentide_parse::lemma_tiled_rekinded(lexed, out@, source.spec_bytes());
+    }
+    out
+}
+
 impl opentide_parse::TokenStream for Tokens<'_> {
-    fn next_token(&mut self) -> Option<(bool, usize)> {
+    #[verifier::external_body]
+    fn next_token(&mut self) -> (r: Option<(bool, usize)>) {
         if self.bom {
             self.bom = false;
             self.token = None;
@@ -1543,6 +1680,7 @@ impl opentide_parse::TokenStream for Tokens<'_> {
         Some((error, self.lexer.span().end))
     }
 
+    #[verifier::external_body]
     fn resume(&mut self, at: usize) {
         // The memos go on over the same source: a failed scan is not repeated
         // after an error.
@@ -1554,7 +1692,8 @@ impl opentide_parse::TokenStream for Tokens<'_> {
         self.lexer.bump(at);
     }
 
-    fn kind(&mut self, _start: usize, _end: usize) -> rowan::SyntaxKind {
+    #[verifier::external_body]
+    fn kind(&mut self, _start: usize, _end: usize) -> (r: rowan::SyntaxKind) {
         let kind = match self.token.take() {
             None => K::WHITESPACE,
             Some(Ok(token)) => token.kind(),
@@ -1566,49 +1705,230 @@ impl opentide_parse::TokenStream for Tokens<'_> {
     }
 }
 
+/// No mark yet.
+#[verifier::external_body]
+fn new_paths() -> Paths {
+    Paths { prev: None, before: None, touching: false }
+}
+
+/// The kind `lexeme` takes after what `paths` remembers. Claims nothing: the
+/// kind does not move a lexeme's span.
+#[verifier::external_body]
+fn path_kind(paths: &mut Paths, lexeme: &Lexeme) -> Option<rowan::SyntaxKind> {
+    paths.kind(lexeme)
+}
+
 /// Re-kinds what only the neighbours decide: a dot or an index bracket with
 /// no blank before it, after a variable, a name or `]`, belongs to a path;
 /// the word after the dot is its segment, with blanks or comments between
 /// them or not (tree-sitter's `token.immediate` bound the dot to what comes
-/// before it, not the segment to the dot).
-fn mark_paths(lexemes: &mut [Lexeme]) {
-    // The last significant token's kind and end, and whether trivia came since.
-    let mut prev: Option<(K, rowan::TextSize)> = None;
-    // The kind before `prev`: the name after a plain dot is a table column,
-    // and no path continues it.
-    let mut before: Option<K> = None;
-    let mut touching = false;
-    for lexeme in lexemes {
-        let kind = K::from_raw(lexeme.kind);
-        if kind == K::WHITESPACE {
-            touching = false;
-            continue;
+/// before it, not the segment to the dot). The spans do not move. It is given
+/// the lexemes alone, not the source: it reads no source byte, and takes one
+/// step per lexeme.
+fn mark_paths(lexemes: &mut Vec<Lexeme>)
+    ensures
+        final(lexemes)@.len() == old(lexemes)@.len(),
+        forall|k: int|
+            0 <= k < old(lexemes)@.len() ==> opentide_parse::lexeme_span(
+                #[trigger] final(lexemes)@[k],
+            ) == opentide_parse::lexeme_span(old(lexemes)@[k]),
+{
+    let ghost lexed = lexemes@;
+    let n = lexemes.len();
+    let mut paths = new_paths();
+    let mut i = 0;
+    while i < n
+        invariant
+            n == lexed.len(),
+            lexemes@.len() == n,
+            i <= n,
+            forall|k: int|
+                0 <= k < n ==> opentide_parse::lexeme_span(#[trigger] lexemes@[k])
+                    == opentide_parse::lexeme_span(lexed[k]),
+        decreases n - i,
+    {
+        if let Some(kind) = path_kind(&mut paths, &lexemes[i]) {
+            opentide_parse::set_kind(lexemes, i, kind);
         }
-        if kind == K::COMMENT {
-            // A comment is no blank: tree-sitter took `$e/*c*/.x` as a path.
-            continue;
-        }
-        let after_path = touching
-            && prev.is_some_and(|(k, _)| {
-                matches!(k, K::VAR_TOKEN | K::IDENT | K::FIELD_NAME | K::R_BRACK)
-                    && !(k == K::IDENT && before == Some(K::DOT))
-            });
-        let kind = match kind {
-            K::DOT if after_path => K::ACCESS_DOT,
-            K::L_BRACK if after_path => K::INDEX_L_BRACK,
-            k if k.is_word() && prev.is_some_and(|(p, _)| p == K::ACCESS_DOT) => K::FIELD_NAME,
-            k => k,
-        };
-        lexeme.kind = kind.raw();
-        before = prev.map(|(k, _)| k);
-        prev = Some((kind, lexeme.range.end()));
-        touching = true;
+        i += 1;
     }
 }
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The callbacks the work bound rewrote, as they were before it (#2711):
+    /// `AS_BEFORE` runs them in place of the kernels.
+    pub(super) mod before {
+        use super::super::Tok;
+
+        /// The blanks the tree-sitter grammar skipped (`\s`, as its lexer
+        /// read it).
+        fn is_blank(c: char) -> bool {
+            matches!(
+                c,
+                ' ' | '\t'
+                    | '\n'
+                    | '\x0B'
+                    | '\x0C'
+                    | '\r'
+                    | '\u{85}'
+                    | '\u{a0}'
+                    | '\u{1680}'
+                    | '\u{2000}'
+                    ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+            )
+        }
+
+        /// Past the first blank: the run of blanks after it.
+        pub(in super::super) fn whitespace(lex: &mut logos::Lexer<'_, Tok>) {
+            let rest = lex.remainder();
+            let n = rest.find(|c: char| !is_blank(c)).unwrap_or(rest.len());
+            lex.bump(n);
+        }
+
+        /// A backquoted string runs to the next backquote, over lines.
+        pub(in super::super) fn raw_string(lex: &mut logos::Lexer<'_, Tok>) -> bool {
+            lex.remainder().find('`').map(|i| lex.bump(i + 1)).is_some()
+        }
+
+        /// `%name` is a reference list, unless the expression goes on.
+        pub(in super::super) fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
+            let rest = lex.remainder();
+            let starts = rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+            if !starts || lex.extras.context.continues() {
+                return false;
+            }
+            let n = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            lex.bump(n);
+            true
+        }
+
+        /// Whether `c` is a blank as the old whitespace callback read it.
+        pub(in super::super) fn blank(c: char) -> bool {
+            is_blank(c)
+        }
+    }
+
+    /// Every text of up to `len` pieces of `alphabet`.
+    fn texts(alphabet: &[&str], len: u32) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..len {
+            let mut next = Vec::new();
+            for p in &frontier {
+                for a in alphabet {
+                    next.push(format!("{p}{a}"));
+                }
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        all
+    }
+
+    /// The lexemes of `source` with the rewritten callbacks as they were
+    /// before the work bound.
+    fn lex_with_old_callbacks(source: &str) -> Vec<Lexeme> {
+        AS_BEFORE.with(|b| b.set(true));
+        let lexemes = lex(source);
+        AS_BEFORE.with(|b| b.set(false));
+        lexemes
+    }
+
+    /// The blank runs (`blanks_end`, bytes in place of `char::is_whitespace`
+    /// over characters), `%name` (the context checked before the name, not
+    /// after) and backquoted strings (`scan_raw`, a byte loop in place of
+    /// `str::find`) lex as before: every text of up to six pieces of an
+    /// alphabet of blanks one, two and three bytes long, a wide non-blank,
+    /// backquotes, `%`, name bytes, a group and an operand.
+    #[test]
+    fn the_rewritten_callbacks_are_the_ones_before_them() {
+        let alphabet = [
+            " ", "\n", "\u{a0}", "\u{2000}", "\u{200b}", "\u{3000}", "`", "%", "a", "_", "1", "(",
+            "é",
+        ];
+        let mut count = 0;
+        for len in 0..=5 {
+            for source in texts(&alphabet, len)
+                .iter()
+                .filter(|t| t.chars().count() == len as usize)
+            {
+                assert_eq!(lex(source), lex_with_old_callbacks(source), "{source:?}");
+                count += 1;
+            }
+        }
+        // Longer texts over the pieces that interact most.
+        for source in texts(&["`", "%", "a", " ", "(", "$a", "\u{a0}", "\n"], 7)
+            .iter()
+            .filter(|t| t.len() >= 6)
+        {
+            assert_eq!(lex(source), lex_with_old_callbacks(source), "{source:?}");
+            count += 1;
+        }
+        assert!(count > 1_000_000, "{count}");
+    }
+
+    /// The bytes the scans read to lex `source` (`count_reads`).
+    fn scan_reads(source: &str) -> usize {
+        SCAN_READS.with(|n| n.set(0));
+        let _ = lex(source);
+        SCAN_READS.with(std::cell::Cell::get)
+    }
+
+    /// The runtime count of the scans' reads stays within the proved bound
+    /// (`WORK_C` per byte, `lex_reads_linear`) on hostile inputs, and a
+    /// memo switched off breaks it: the count is the ghost `reads`, step for
+    /// step.
+    #[test]
+    fn the_scans_read_at_most_work_c_bytes_per_byte() {
+        let c = usize::try_from(WORK_C).unwrap();
+        let n = 20_000;
+        for (name, source) in hostile(n) {
+            let read = scan_reads(&source);
+            assert!(
+                read <= c * source.len(),
+                "{name}: {read} bytes read for {} bytes of text",
+                source.len()
+            );
+        }
+        // Without the memos, escaped quotes are read once per quote.
+        let source = format!("a = \"{}", "\\\"".repeat(2_000));
+        REMEMBER.with(|r| r.set(false));
+        let read = scan_reads(&source);
+        REMEMBER.with(|r| r.set(true));
+        assert!(read > 100 * source.len(), "{read}");
+    }
+
+    /// Texts with an unclosed opener at every other byte, or a run each
+    /// scanner reads to its end, `n` repeats each.
+    fn hostile(n: usize) -> Vec<(&'static str, String)> {
+        vec![
+            ("escaped quotes", format!("a = \"{}", "\\\"".repeat(n))),
+            ("quotes and backslashes", "\"\\".repeat(n)),
+            ("escaped slashes", format!("a = /{}", "\\/".repeat(n))),
+            ("block comments", "/*".repeat(n)),
+            ("lines", "\"\\\"\n".repeat(n)),
+            ("regexes on lines", "a = /\\/\n".repeat(n)),
+            ("backquotes", format!("`{}", "a".repeat(n))),
+            ("one backquote then more", format!("``{}`", "\n".repeat(n))),
+            ("line comments", "//".repeat(n)),
+            ("percents", "%".repeat(n)),
+            ("reference lists", "%a%".repeat(n)),
+            ("blanks then a wide character", "\u{2000}\u{200b}".repeat(n)),
+            ("blanks", " ".repeat(n)),
+            ("floats that are not", "1.".repeat(n)),
+        ]
+    }
 
     /// The driver as it was before its proof (#2639): a fresh lexer on the
     /// rest of the text after each error.
@@ -1765,22 +2085,7 @@ mod tests {
     /// (`lex_reads_linear`); this runs it on the inputs it is about.
     #[test]
     fn hostile_openers_lex_in_linear_time() {
-        let n = 200_000;
-        for (name, source) in [
-            ("escaped quotes", format!("a = \"{}", "\\\"".repeat(n))),
-            ("quotes and backslashes", "\"\\".repeat(n)),
-            ("escaped slashes", format!("a = /{}", "\\/".repeat(n))),
-            ("block comments", "/*".repeat(n)),
-            ("lines", "\"\\\"\n".repeat(n)),
-            ("regexes on lines", "a = /\\/\n".repeat(n)),
-            ("backquotes", format!("`{}", "a".repeat(n))),
-            ("one backquote then more", format!("``{}`", "\n".repeat(n))),
-            ("line comments", "//".repeat(n)),
-            ("percents", "%".repeat(n)),
-            ("reference lists", "%a%".repeat(n)),
-            ("blanks then a wide character", "\u{2000}\u{200b}".repeat(n)),
-            ("floats that are not", "1.".repeat(n)),
-        ] {
+        for (name, source) in hostile(200_000) {
             let lexemes = lex(&source);
             assert_eq!(
                 lexemes.last().map(|l| usize::from(l.range.end())),
@@ -1794,21 +2099,7 @@ mod tests {
     /// `char`, which is the set the tree-sitter grammar skipped (`\s`).
     #[test]
     fn blanks_are_read_as_char_is_whitespace() {
-        let tree_sitter = |c: char| {
-            matches!(
-                c,
-                ' ' | '\t'
-                    | '\n'
-                    | '\x0B'
-                    | '\x0C'
-                    | '\r'
-                    | '\u{85}'
-                    | '\u{a0}'
-                    | '\u{1680}'
-                    | '\u{2000}'
-                    ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
-            )
-        };
+        let tree_sitter = before::blank;
         for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
             assert_eq!(tree_sitter(c), c.is_whitespace(), "{c:?}");
             for tail in ["", "x", " "] {
