@@ -9,8 +9,15 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             diff base..head of the `.rs` files (a file whose mutants an earlier
             night's time box did not reach, from that night's base, for up to
             CARRY_DAYS), its mutants (`cargo mutants --list`) and the shards to
-            split them into. Writes the diff and `bases.json` to --out and its
-            outputs to GITHUB_OUTPUT. A state it cannot read fails it.
+            split them into, by each package's measured cost per mutant (the
+            last night's `costs`, else SEED_SECONDS): a package that needs more
+            than one shard's time gets shards of its own (`--package P --shard
+            k/n`), the others share shards. Writes the diff, `bases.json`,
+            `shards.json` and `costs.json` to --out and its outputs to
+            GITHUB_OUTPUT. A state it cannot read fails it.
+    shard-args
+            One shard's arguments for cargo-mutants (`--package`, `--shard`),
+            one a line, from the plan's `shards.json`.
     report  Reads the shards' `mutants.out` folders, drops the survivors whose
             code the Linux test build does not compile (behind a `cfg` for
             another platform or a feature off by default, or in a module
@@ -18,8 +25,9 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             per survivor: its file, function and description, not its line),
             groups the rest by the pull request that wrote their line (git
             blame) and files one issue per group (`--file-issues`). Writes
-            `state.json`, the next night's base and the files to carry, when
-            every shard reported.
+            `state.json`, the next night's base, the files to carry and each
+            package's cost per mutant (the plan's, updated with the night's
+            measurements), when every shard reported.
 
 Survivors never fail the nightly: only an error of this script or of a shard
 does, and the nightly's report then files it as any other failure.
@@ -58,8 +66,38 @@ BASES_FILE = "bases.json"
 CARRY_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
-#: How many mutants a shard is planned for: about 100 minutes at 30 to 40 s each.
-PER_SHARD = 150
+#: The time a shard's mutants are planned to take, in seconds: nightly.yml's
+#: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
+#: baseline (an `opentide-cli` shard's took 10), less 15% for the estimate's error.
+BOX_MINUTES = 100
+SHARD_SECONDS = (BOX_MINUTES - 15) * 60 * 85 // 100
+#: Seconds per mutant (build and test, unviable ones included) by package, as run
+#: 47460346599 measured them on the nightly's runners: the costs the plan uses for
+#: a package until a night's report has measured it.
+SEED_SECONDS: dict[str, float] = {
+    "opentide-analysis": 35.1, "opentide-cassette": 15.4, "opentide-cli": 76.9,
+    "opentide-compile": 16.6, "opentide-connectors": 34.6, "opentide-core": 4.7,
+    "opentide-cql": 117.9, "opentide-datadog": 2.3, "opentide-dataset": 1.2,
+    "opentide-ecs": 3.1, "opentide-eql": 8.2, "opentide-esql": 8.2,
+    "opentide-exabeam": 6.9, "opentide-falco": 36.9, "opentide-highlight": 4.2,
+    "opentide-kql": 23.8, "opentide-kuery": 2.2, "opentide-lsp": 38.0,
+    "opentide-lucene": 51.1, "opentide-parse": 9.3, "opentide-schema": 33.9,
+    "opentide-spl": 27.9, "opentide-workspace": 20.9, "opentide-yara": 5.1,
+    "opentide-yaral": 7.8, "xtask": 37.7,
+}  # fmt: skip
+#: The cost of a package nothing has measured: above most packages' (a guess too
+#: high only costs a shard; one too low loses mutants to the box).
+DEFAULT_SECONDS = 40.0
+#: How many earlier mutants a package's cost weighs as at most against a night's
+#: measurement, so that a package that got slower is planned for within days.
+COST_HISTORY = 100
+#: How many mutants a seed (or DEFAULT_SECONDS) and a cost measured on a few
+#: mutants weigh as at least: a night that reached two fast unviable mutants of a
+#: slow package must not plan it as fast.
+SEED_WEIGHT = 20
+#: The plan's shards and the costs it used, for the shards and the report.
+SHARDS_FILE = "shards.json"
+COSTS_FILE = "costs.json"
 #: The most shards a night runs (nightly.yml's matrix runs 12 at once).
 MAX_SHARDS = 16
 #: How far back the base goes without a state: one night.
@@ -161,6 +199,10 @@ class Shard:
     listed: list[Mutant]
     outcomes: dict[str, str]
     status: int | None
+    #: Seconds each tested mutant took (build and test), by name.
+    seconds: dict[str, float] = field(default_factory=dict)
+    #: Seconds the build and baseline took.
+    baseline: float = 0.0
 
     @property
     def reported(self) -> bool:
@@ -189,7 +231,24 @@ def read_shard(folder: Path, index: int) -> Shard:
                     outcomes[line.strip()] = outcome
     status_path = folder / "status"
     text = status_path.read_text(encoding="utf-8").strip() if status_path.is_file() else ""
-    return Shard(index, listed, outcomes, int(text) if text.isdigit() else None)
+    seconds, baseline = read_durations(out / "outcomes.json")
+    return Shard(index, listed, outcomes, int(text) if text.isdigit() else None, seconds, baseline)
+
+
+def read_durations(path: Path) -> tuple[dict[str, float], float]:
+    """Each mutant's seconds (its phases' durations) and the baseline's, from `outcomes.json`."""
+    if not path.is_file():
+        return {}, 0.0
+    seconds: dict[str, float] = {}
+    baseline = 0.0
+    for outcome in json.loads(path.read_text(encoding="utf-8")).get("outcomes", []):
+        spent = sum(float(p.get("duration") or 0) for p in outcome.get("phase_results", []))
+        scenario = outcome.get("scenario")
+        if scenario == "Baseline":
+            baseline += spent
+        elif isinstance(scenario, dict) and "Mutant" in scenario:
+            seconds[str(scenario["Mutant"]["name"])] = spent
+    return seconds, baseline
 
 
 # --- Code the Linux test build does not compile --------------------------------
@@ -577,10 +636,126 @@ def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> st
     return "".join(part for part in parts if part.strip())
 
 
-def shard_count(mutants: int) -> int:
-    if mutants <= 0:
-        return 0
-    return min(MAX_SHARDS, math.ceil(mutants / PER_SHARD))
+# --- Shards by cost ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ShardPlan:
+    """One shard: its packages, its part of them (`--shard part/parts`) and its estimate."""
+
+    packages: tuple[str, ...]
+    part: int
+    parts: int
+    mutants: int
+    seconds: float
+
+    def to_json(self) -> dict[str, Any]:
+        return {"packages": list(self.packages), "part": self.part, "parts": self.parts,
+                "mutants": self.mutants, "seconds": round(self.seconds)}  # fmt: skip
+
+    def arguments(self) -> list[str]:
+        """cargo-mutants' arguments for this shard."""
+        argv = [arg for package in self.packages for arg in ("--package", package)]
+        return [*argv, "--shard", f"{self.part}/{self.parts}"] if self.parts > 1 else argv
+
+
+def costs_from(measured: Mapping[str, Any]) -> dict[str, dict[str, float]]:
+    """Each package's seconds per mutant: the seeds, overridden by what nights measured."""
+    costs = {name: {"seconds": s, "mutants": 0.0} for name, s in SEED_SECONDS.items()}
+    for name, cost in measured.items():
+        costs[name] = {"seconds": float(cost["seconds"]), "mutants": float(cost["mutants"])}
+    return costs
+
+
+def cost_of(costs: Mapping[str, Mapping[str, float]], package: str) -> float:
+    return float(costs[package]["seconds"]) if package in costs else DEFAULT_SECONDS
+
+
+def pack(
+    counts: Mapping[str, int], costs: Mapping[str, Mapping[str, float]], budget: float
+) -> list[ShardPlan]:
+    """Shards of at most `budget` seconds each, as estimated.
+
+    A package over the budget gets `ceil(time / budget)` shards of its own; the
+    rest share shards, the largest first, each into the first shard it fits.
+    """
+    estimates = sorted(
+        ((count * cost_of(costs, name), name, count) for name, count in counts.items() if count),
+        key=lambda e: (-e[0], e[1]),
+    )
+    shards: list[ShardPlan] = []
+    shared: list[list[tuple[str, int, float]]] = []
+    for seconds, name, count in estimates:
+        if seconds > budget:
+            parts = math.ceil(seconds / budget)
+            shards += [
+                ShardPlan((name,), part, parts, math.ceil(count / parts), seconds / parts)
+                for part in range(parts)
+            ]
+            continue
+        for members in shared:
+            if sum(m[2] for m in members) + seconds <= budget:
+                members.append((name, count, seconds))
+                break
+        else:
+            shared.append([(name, count, seconds)])
+    shards += [
+        ShardPlan(
+            tuple(m[0] for m in members), 0, 1, sum(m[1] for m in members),
+            sum(m[2] for m in members),
+        )
+        for members in shared
+    ]  # fmt: skip
+    return shards
+
+
+def plan_shards(
+    counts: Mapping[str, int],
+    costs: Mapping[str, Mapping[str, float]],
+    budget: float = SHARD_SECONDS,
+    cap: int = MAX_SHARDS,
+) -> list[ShardPlan]:
+    """The night's shards: each within `budget` when `cap` shards are enough, else as
+    even as `cap` shards allow (each then holds more than its box reaches)."""
+    shards = pack(counts, costs, budget)
+    while len(shards) > cap:
+        budget *= 1.05
+        shards = pack(counts, costs, budget)
+    return shards
+
+
+def measured_costs(
+    planned: Mapping[str, Mapping[str, float]], shards: Sequence[Shard]
+) -> dict[str, dict[str, float]]:
+    """The plan's costs, updated with the seconds the night's mutants took.
+
+    A package's earlier cost weighs as at most COST_HISTORY mutants, so a change
+    in its cost shows within a few nights, and as at least SEED_WEIGHT, so a night
+    that reached a few mutants does not replace a seed or a short history.
+    """
+    spent: dict[str, list[float]] = {}
+    for shard in shards:
+        packages = {m.name: m.package for m in shard.listed}
+        for name, seconds in shard.seconds.items():
+            if name in packages:
+                spent.setdefault(packages[name], []).append(seconds)
+    costs = {name: dict(cost) for name, cost in planned.items() if cost.get("mutants")}
+    for package, times in spent.items():
+        before = planned.get(package, {"seconds": DEFAULT_SECONDS, "mutants": 0.0})
+        weight = max(min(float(before["mutants"]), COST_HISTORY), SEED_WEIGHT)
+        seconds = (float(before["seconds"]) * weight + sum(times)) / (weight + len(times))
+        costs[package] = {"seconds": round(seconds, 1),
+                          "mutants": float(before["mutants"]) + len(times)}  # fmt: skip
+    return costs
+
+
+def shard_args(args: argparse.Namespace) -> int:
+    shards = json.loads((args.plan / SHARDS_FILE).read_text(encoding="utf-8"))
+    shard = shards[args.shard]
+    plan_ = ShardPlan(tuple(shard["packages"]), shard["part"], shard["parts"],
+                      shard["mutants"], shard["seconds"])  # fmt: skip
+    sys.stdout.write("".join(f"{arg}\n" for arg in plan_.arguments()))
+    return 0
 
 
 def write_outputs(values: Mapping[str, str]) -> None:
@@ -617,7 +792,9 @@ def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run 
     carried, dropped = carried_files((state or {}).get("pending", {}), head, git)
     if base is None:
         carried = {}
-    count, shards = 0, 0
+    count = 0
+    counts: dict[str, int] = {}
+    costs = costs_from((state or {}).get("costs", {}))
     (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
         diff = night_diff(base, head, carried, git)
@@ -626,24 +803,34 @@ def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run 
             listed = cargo(
                 "cargo", "mutants", "--list", "--json", "--in-diff", str(out / "mutants.diff")
             )
-            count = len(json.loads(listed or "[]"))
-        shards = shard_count(count)
+            for mutant in json.loads(listed or "[]"):
+                package = str(mutant.get("package") or "")
+                if not package:
+                    raise ValueError(f"a mutant without a package: {mutant.get('name')!r}")
+                counts[package] = counts.get(package, 0) + 1
+            count = sum(counts.values())
+    shards = plan_shards(counts, costs)
+    (out / SHARDS_FILE).write_text(
+        json.dumps([s.to_json() for s in shards], indent=2) + "\n", encoding="utf-8"
+    )
+    (out / COSTS_FILE).write_text(json.dumps(costs, indent=2) + "\n", encoding="utf-8")
     write_outputs(
         {
             "base": base or "",
             "head": head,
             "count": str(count),
-            "shard-count": str(shards),
-            "shards": json.dumps(list(range(shards))),
+            "shard-count": str(len(shards)),
+            "shards": json.dumps(list(range(len(shards)))),
         }
     )
     window = f"{base[:12]}..{head[:12]}" if base else f"none..{head[:12]}"
-    each = math.ceil(count / shards) if shards else 0
+    late = [s for s in shards if s.seconds > SHARD_SECONDS]
     over = (
-        f" More than the {MAX_SHARDS} shards' time boxes reach (about {PER_SHARD} each): "
-        "each tests a random sample of its share, and the files of the rest are carried "
-        "to the next night."
-        if each > PER_SHARD
+        f" More than the {MAX_SHARDS} shards' time boxes reach: "
+        + ", ".join(sorted({p for s in late for p in s.packages}))
+        + " need(s) more shards than the cap allows. Each shard tests a random sample of its "
+        "share, and the files of the rest are carried to the next night."
+        if late
         else ""
     )
     carry = f" {len(carried)} file(s) carried from earlier nights." if carried else ""
@@ -653,9 +840,21 @@ def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run 
             + ", ".join(f"`{file}`" for file in dropped)
             + "."
         )
+    table = "".join(
+        f"| {i} | {', '.join(f'`{p}`' for p in s.packages)} | "
+        f"{f'{s.part + 1} of {s.parts}' if s.parts > 1 else 'all'} | {s.mutants} | "
+        f"{round(s.seconds / 60)} |\n"
+        for i, s in enumerate(shards)
+    )
+    if table:
+        table = (
+            "\n| Shard | Packages | Part | Mutants | Estimate (min) |\n|---|---|---|---|---|\n"
+            + table
+        )
     summarise(
         f"## Mutants plan\n\nBase {window} ({reason}).{carry} {count} mutants in the changed "
-        f"Rust lines, {shards} shard(s) of about {each}.{over}\n"
+        f"Rust lines, {len(shards)} shard(s) planned by each package's cost per mutant, "
+        f"{round(SHARD_SECONDS / 60)} minutes each at most.{over}\n{table}"
     )
     return 0
 
@@ -861,6 +1060,26 @@ def merge_groups(groups: list[Group], limit: int) -> list[Group]:
     return [*kept, other]
 
 
+def shard_times(shards: Sequence[Shard], plan_path: Path) -> list[str]:
+    """A table of each shard's estimate (the plan's) and the time it took, in minutes."""
+    planned = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else []
+    if not planned:
+        return []
+    rows = ["\n| Shard | Packages | Estimate (min) | Took (min) | Reached |",
+            "|---|---|---|---|---|"]  # fmt: skip
+    for shard in shards:
+        if shard.index >= len(planned):
+            continue
+        entry = planned[shard.index]
+        took = (shard.baseline + sum(shard.seconds.values())) / 60
+        rows.append(
+            f"| {shard.index} | {', '.join(entry['packages'])} | {round(entry['seconds'] / 60)} | "
+            f"{round(took) if shard.reported else '—'} | "
+            f"{len(shard.outcomes)} of {len(shard.listed)} |"
+        )
+    return rows
+
+
 def next_pending(
     unreached: Sequence[Mutant], base: str, bases: Mapping[str, str]
 ) -> dict[str, str]:
@@ -883,10 +1102,12 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     bases_path = args.plan / BASES_FILE
     bases = json.loads(bases_path.read_text(encoding="utf-8")) if bases_path.is_file() else {}
     pending = next_pending(unreached, base, bases)
+    costs_path = args.plan / COSTS_FILE
+    planned = json.loads(costs_path.read_text(encoding="utf-8")) if costs_path.is_file() else {}
     if not missing:
         args.state_dir.mkdir(parents=True, exist_ok=True)
         state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
-                 "run": run_url}  # fmt: skip
+                 "costs": measured_costs(planned, shards), "run": run_url}  # fmt: skip
         (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     window = f"{base[:12]}..{head[:12]}"
     lines = [
@@ -907,6 +1128,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             f"\nShard(s) {', '.join(map(str, missing))} did not report: the next night "
             "tests this window again (its base stays where it was)."
         )
+    lines += shard_times(shards, args.plan / SHARDS_FILE)
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors and base:
         metadata = json.loads(
@@ -965,6 +1187,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning = commands.add_parser("plan", help="the base, the diff and the shards")
     planning.add_argument("--out", type=Path, default=Path("mutants-plan"))
     planning.add_argument("--no-state", action="store_true", help="ignore the last night's state")
+    arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
+    arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
+    arguing.add_argument("--shard", type=int, required=True)
     reporting = commands.add_parser("report", help="merge the shards and file new survivors")
     reporting.add_argument("--shards", type=Path, required=True, help="the shards' artifacts")
     reporting.add_argument("--shard-count", type=int, required=True)
@@ -981,6 +1206,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "plan":
         return plan(args)
+    if args.command == "shard-args":
+        return shard_args(args)
     return report(args)
 
 
