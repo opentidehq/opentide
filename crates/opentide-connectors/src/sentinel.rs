@@ -192,7 +192,7 @@ impl Sentinel {
                     .http
                     .request(method.clone(), &sent)
                     .header("Accept", "application/json")
-                    .header("Authorization", format!("Bearer {}", token.expose()));
+                    .secret_header("Authorization", format!("Bearer {}", token.expose()));
                 match &bytes {
                     Some(bytes) => builder
                         .header("Content-Type", "application/json")
@@ -376,7 +376,7 @@ impl Sentinel {
                 cx.http
                     .request(crate::transport::Method::POST, &url)
                     .header("Accept", "application/json")
-                    .header("Authorization", format!("Bearer {}", token.expose()))
+                    .secret_header("Authorization", format!("Bearer {}", token.expose()))
                     .header("Content-Type", "application/json")
                     .header("Prefer", format!("wait={wait}"))
                     .body(bytes.clone())

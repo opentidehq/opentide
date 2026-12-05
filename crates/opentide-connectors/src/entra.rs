@@ -584,7 +584,7 @@ async fn github_token(
     let request = cx
         .http
         .request(crate::transport::Method::GET, url.as_str())
-        .header(
+        .secret_header(
             "Authorization",
             format!("Bearer {}", request_token.expose()),
         )

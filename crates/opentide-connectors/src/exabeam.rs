@@ -478,7 +478,8 @@ impl<'a> Session<'a> {
                         .body(bytes.clone());
                 }
                 if let Some(token) = token {
-                    builder = builder.header("Authorization", format!("Bearer {}", token.expose()));
+                    builder = builder
+                        .secret_header("Authorization", format!("Bearer {}", token.expose()));
                 }
                 if path == TOKEN_PATH || path == SEARCH_PATH {
                     // A sign-in or a search writes no rule (`HttpClient::writes_taken`).

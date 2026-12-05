@@ -1,0 +1,4 @@
+- **Datadog's API and application keys are no longer shown when a tenant echoes the request** ([#2793](https://github.com/opentidehq/opentide/issues/2793)). A Datadog tenant, or a gateway in front of it, that echoed the request's headers in an error answer put `DD-API-KEY` and `DD-APPLICATION-KEY` into the message `opentide deploy`, `validate --live` and `query` print, and so into their logs and `--json` output.
+  - Datadog: both keys are masked in every quote of an answer
+  - Entra (Microsoft Sentinel, Microsoft Defender), CrowdStrike and Google SecOps: a client secret, assertion or token the sign-in sent in a form body is masked as the body writes it (`%7E` for the `~` of an Entra secret), not only as decoded
+  - Every platform: a credential header is marked sensitive where the request is built, whatever its name, and a credential in a URL's query or a JSON body is masked as written

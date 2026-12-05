@@ -48,7 +48,7 @@ impl std::fmt::Debug for Answer {
 }
 
 /// What the request itself carries as a credential, to keep out of what the
-/// API says back: an answer may echo the `Authorization` header it got.
+/// API says back: an answer may echo the headers, the form or the JSON it got.
 #[derive(Clone, Default)]
 pub struct Credentials(Vec<String>);
 
@@ -73,24 +73,25 @@ const FORM_CREDENTIALS: [&str; 6] = [
     "api_key",
 ];
 
+/// The query parameters that hold a credential, besides [`FORM_CREDENTIALS`].
+const QUERY_CREDENTIALS: [&str; 4] = ["access_token", "token", "key", "apikey"];
+
 impl Credentials {
-    /// The credentials *request* sends: the value of each `Authorization`,
-    /// `Proxy-Authorization`, `X-API-Key` and `X-Auth-Token` header (and any
-    /// header marked sensitive): its parameter after the scheme, or the value
-    /// whole with none, and a Basic header's decoded user and password; and
-    /// the credential fields of a form body or a JSON object body.
+    /// The credentials *request* sends: the value of every header marked
+    /// sensitive (a connector marks its own with
+    /// [`RequestBuilder::secret_header`](crate::transport::RequestBuilder::secret_header),
+    /// whatever the platform names it) and of each header the transport names
+    /// as a credential's (`Authorization`, `X-API-Key`, `DD-API-KEY`, ...):
+    /// its parameter after the scheme, or the value whole with none, and a
+    /// Basic header's decoded user and password; the credential fields of a
+    /// form body or a JSON object body, as decoded and as written in the
+    /// body; and the credential parameters of the URL's query.
     pub fn of(request: &crate::transport::Request) -> Self {
         use crate::transport::header;
         use base64::Engine as _;
-        let named = [
-            header::AUTHORIZATION,
-            header::PROXY_AUTHORIZATION,
-            header::HeaderName::from_static("x-api-key"),
-            header::HeaderName::from_static("x-auth-token"),
-        ];
         let mut found = Vec::new();
         for (name, value) in request.headers() {
-            if !value.is_sensitive() && !named.contains(name) {
+            if !value.is_sensitive() && !crate::transport::is_credential_header(name) {
                 continue;
             }
             let Ok(value) = value.to_str() else { continue };
@@ -117,23 +118,62 @@ impl Credentials {
             .and_then(|value| value.to_str().ok())
             .is_some_and(|kind| kind.contains("application/x-www-form-urlencoded"));
         match (is_form, request.body()) {
-            (true, Some(body)) => found.extend(
-                url::form_urlencoded::parse(body)
-                    .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_ref()))
-                    .map(|(_, value)| value.into_owned()),
-            ),
+            (true, Some(body)) => {
+                found.extend(
+                    url::form_urlencoded::parse(body)
+                        .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_ref()))
+                        .map(|(_, value)| value.into_owned()),
+                );
+                // An echo of the body holds the value as it was written:
+                // `%7E` for the `~` of an Entra secret, which the decoded
+                // value does not match.
+                found.extend(body.split(|byte| *byte == b'&').filter_map(|pair| {
+                    let pair = std::str::from_utf8(pair).ok()?;
+                    let (name, written) = pair.split_once('=')?;
+                    let name = url::form_urlencoded::parse(name.as_bytes()).next()?.0;
+                    FORM_CREDENTIALS
+                        .contains(&name.as_ref())
+                        .then(|| written.to_owned())
+                }));
+            }
             // `{"client_id": ..., "client_secret": ...}`, as Exabeam signs in.
             (false, Some(body)) => {
                 if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) {
-                    found.extend(
-                        fields
-                            .iter()
-                            .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_str()))
-                            .filter_map(|(_, value)| value.as_str().map(str::to_owned)),
-                    );
+                    for (_, value) in fields
+                        .iter()
+                        .filter(|(name, _)| FORM_CREDENTIALS.contains(&name.as_str()))
+                    {
+                        let Some(value) = value.as_str() else {
+                            continue;
+                        };
+                        found.push(value.to_owned());
+                        // As the body writes it: `\"` for a quote, `\\` for
+                        // a backslash.
+                        if let Ok(written) = serde_json::to_string(value) {
+                            found.push(written.trim_matches('"').to_owned());
+                        }
+                    }
                 }
             }
             _ => {}
+        }
+        // A credential in the URL's query (none of the connectors sends one;
+        // a connector that does stays masked).
+        for (name, value) in request.url().query_pairs() {
+            if QUERY_CREDENTIALS.contains(&name.as_ref())
+                || FORM_CREDENTIALS.contains(&name.as_ref())
+            {
+                found.push(value.into_owned());
+            }
+        }
+        if let Some(raw) = request.url().query() {
+            for pair in raw.split('&') {
+                if let Some((name, written)) = pair.split_once('=')
+                    && (QUERY_CREDENTIALS.contains(&name) || FORM_CREDENTIALS.contains(&name))
+                {
+                    found.push(written.to_owned());
+                }
+            }
         }
         found.retain(|credential| credential.len() >= MIN_CREDENTIAL);
         // The longest first, so a credential that holds another is masked

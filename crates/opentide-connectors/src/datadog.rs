@@ -522,8 +522,8 @@ impl<'a> Session<'a> {
             .http
             .request(method.clone(), url)
             .header("Accept", "application/json")
-            .header("DD-API-KEY", self.api_key.expose())
-            .header("DD-APPLICATION-KEY", self.application_key.expose());
+            .secret_header("DD-API-KEY", self.api_key.expose())
+            .secret_header("DD-APPLICATION-KEY", self.application_key.expose());
         if let Some(bytes) = bytes {
             builder = builder
                 .header("Content-Type", "application/json")

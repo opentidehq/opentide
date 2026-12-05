@@ -4,11 +4,14 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_connectors::answer::{Answer, Credentials, exchange};
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
+use opentide_connectors::datadog::{Session, check_rule};
+use opentide_connectors::pace::SystemClock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{Environment, HttpClient, HttpSettings, Tenant};
 use tokio_util::sync::CancellationToken;
@@ -155,4 +158,320 @@ fn a_body_that_echoes_no_credential_is_kept_as_it_is() {
         Answer::new(200, None, body.clone(), Duration::ZERO, &credentials).body,
         body
     );
+}
+
+// ---- #2793: every platform's credential carrier ----
+
+/// A request to `https://tenant.example/` made by the tenant's client, with
+/// the carriers *build* adds, as a connector adds them.
+fn built(
+    method: Method,
+    build: impl FnOnce(
+        opentide_connectors::transport::RequestBuilder,
+    ) -> opentide_connectors::transport::RequestBuilder,
+) -> opentide_connectors::transport::Request {
+    let setup = opentide_core::json::Object::new();
+    let env = Environment::default();
+    let tenant = Tenant::from_setup(
+        "stand",
+        "lab",
+        &setup,
+        &env,
+        Mode::Required,
+        &HttpSettings::default(),
+    )
+    .unwrap();
+    let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    build(http.request(method, "https://tenant.example/api/rules"))
+        .build()
+        .unwrap()
+}
+
+/// What a gateway that echoes a request says: its headers, its URL and its
+/// body, as text.
+fn echo(request: &opentide_connectors::transport::Request) -> String {
+    let mut text = format!("{} {}\n", request.method(), request.url());
+    for (name, value) in request.headers() {
+        text.push_str(&format!("{name}: {}\n", value.to_str().unwrap()));
+    }
+    text.push_str(&String::from_utf8_lossy(request.body().unwrap_or_default()));
+    text
+}
+
+/// *echo* of *request* with the request's credentials masked holds none of
+/// *secrets*, and still holds *kept*.
+fn assert_masked(
+    platform: &str,
+    request: &opentide_connectors::transport::Request,
+    secrets: &[&str],
+    kept: &str,
+) {
+    let masked = Credentials::of(request).mask_text(&echo(request));
+    for secret in secrets {
+        assert!(
+            !masked.contains(secret),
+            "{platform} leaks {secret}: {masked}"
+        );
+    }
+    assert!(masked.contains(kept), "{platform} lost {kept}: {masked}");
+}
+
+const KEY: &str = "k3y-0123456789abcdef";
+
+#[test]
+fn every_platforms_credential_carrier_is_masked_in_an_echo_of_the_request() {
+    // Microsoft Sentinel and Defender: a bearer token from Entra.
+    for platform in ["sentinel", "microsoft_defender"] {
+        let request = built(Method::GET, |b| {
+            b.secret_header("Authorization", format!("Bearer {KEY}"))
+        });
+        assert_masked(platform, &request, &[KEY], "Bearer ***");
+    }
+    // Entra's sign-in (Sentinel, Defender): the secret in a form, `~` and
+    // all, which an echo of the body writes as `%7E`.
+    let form =
+        "grant_type=client_credentials&client_id=app-id&client_secret=abc8Q~0123456789.xyz&scope=s";
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded")
+            .body(
+                url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs([
+                        ("grant_type", "client_credentials"),
+                        ("client_id", "app-id"),
+                        ("client_secret", "abc8Q~0123456789.xyz"),
+                        ("scope", "s"),
+                    ])
+                    .finish(),
+            )
+    });
+    assert!(
+        echo(&request).contains("%7E"),
+        "the body is written encoded: {form}"
+    );
+    assert_masked(
+        "entra form",
+        &request,
+        &["abc8Q", "0123456789.xyz"],
+        "client_secret=***",
+    );
+    // Entra's federated sign-in: the client assertion.
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded")
+            .body("client_assertion=eyJhbGciOi%2FJIUzI1NiJ9.payload.sig&scope=s")
+    });
+    assert_masked(
+        "entra assertion",
+        &request,
+        &["eyJhbGciOi", "payload.sig"],
+        "scope=s",
+    );
+    // Entra's GitHub Actions request token.
+    let request = built(Method::GET, |b| {
+        b.secret_header("Authorization", format!("Bearer {KEY}"))
+    });
+    assert_masked("entra oidc", &request, &[KEY], "Bearer ***");
+    // Splunk, SentinelOne, HarfangLab, Elastic: a scheme and a token.
+    for (platform, scheme) in [
+        ("splunk", "Splunk"),
+        ("sentinel_one", "ApiToken"),
+        ("harfanglab", "Token"),
+        ("elastic", "ApiKey"),
+        ("sysdig", "Bearer"),
+        ("exabeam", "Bearer"),
+        ("crowdstrike", "Bearer"),
+        ("google_secops", "Bearer"),
+    ] {
+        let request = built(Method::GET, |b| {
+            b.secret_header("Authorization", format!("{scheme} {KEY}"))
+        });
+        assert_masked(platform, &request, &[KEY], &format!("{scheme} ***"));
+    }
+    // Carbon Black Cloud: `X-Auth-Token: <secret>/<id>`, whole.
+    let request = built(Method::GET, |b| {
+        b.secret_header("X-Auth-Token", format!("{KEY}/ABCDEF1234"))
+    });
+    assert_masked(
+        "carbon_black_cloud",
+        &request,
+        &[KEY, "ABCDEF1234"],
+        "x-auth-token: ***",
+    );
+    // Bitdefender: `X-API-Key`, or Basic with the key as the user.
+    let request = built(Method::POST, |b| b.secret_header("X-API-Key", KEY));
+    assert_masked("bitdefender", &request, &[KEY], "x-api-key: ***");
+    let request = built(Method::POST, |b| b.basic_auth(KEY, Some("")));
+    assert_masked(
+        "bitdefender basic",
+        &request,
+        &[KEY],
+        "authorization: Basic ",
+    );
+    // Graylog: Basic, the token the user and `token` the password.
+    let request = built(Method::GET, |b| b.basic_auth(KEY, Some("token")));
+    assert_masked("graylog", &request, &[KEY], "authorization: Basic ");
+    // Exabeam's sign-in: the secret in a JSON body, written as JSON writes it.
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/json").body(
+            br#"{"client_id":"exa-client-1","client_secret":"exa/sec\"ret-123","grant_type":"client_credentials"}"#.to_vec(),
+        )
+    });
+    assert_masked(
+        "exabeam sign-in",
+        &request,
+        &["exa/sec", "ret-123"],
+        "exa-client-1",
+    );
+    // Google SecOps' sign-ins: a signed assertion, or a refresh token.
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded").body(
+            "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=eyJhbGciOi.payload-0123.sig-0123".to_owned(),
+        )
+    });
+    assert_masked(
+        "google_secops assertion",
+        &request,
+        &["eyJhbGciOi", "payload-0123"],
+        "grant_type",
+    );
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded").body(
+            "grant_type=refresh_token&client_id=cid&client_secret=cs%2F01234567&refresh_token=1%2F%2F0gRefresh-token".to_owned(),
+        )
+    });
+    assert_masked(
+        "google_secops refresh",
+        &request,
+        &["cs%2F01234567", "cs/01234567", "0gRefresh-token"],
+        "grant_type=refresh_token",
+    );
+    // CrowdStrike's sign-in: the id and the secret in a form.
+    let request = built(Method::POST, |b| {
+        b.header("Content-Type", "application/x-www-form-urlencoded")
+            .body("client_id=cs-client-id-1&client_secret=cs~secret%2Bvalue-123")
+    });
+    assert_masked(
+        "crowdstrike sign-in",
+        &request,
+        &[
+            "cs~secret",
+            "cs%7Esecret",
+            "secret%2Bvalue-123",
+            "secret+value-123",
+        ],
+        "client_secret=***",
+    );
+}
+
+/// Datadog's two keys, in `DD-API-KEY` and `DD-APPLICATION-KEY`, are masked
+/// whether the connector marks them (`secret_header`) or the header list
+/// has to (`header`): the second is the backstop.
+#[test]
+fn datadogs_keys_are_masked_whichever_way_they_were_set() {
+    const APP: &str = "app-9876543210fedcba";
+    let marked = built(Method::GET, |b| {
+        b.secret_header("DD-API-KEY", KEY)
+            .secret_header("DD-APPLICATION-KEY", APP)
+    });
+    let named = built(Method::GET, |b| {
+        b.header("DD-API-KEY", KEY)
+            .header("DD-APPLICATION-KEY", APP)
+    });
+    for request in [&marked, &named] {
+        assert!(request.headers().get("dd-api-key").unwrap().is_sensitive());
+        assert!(
+            request
+                .headers()
+                .get("dd-application-key")
+                .unwrap()
+                .is_sensitive()
+        );
+        assert_masked("datadog", request, &[KEY, APP], "dd-api-key: ***");
+    }
+    // A header the transport does not know, marked sensitive by its
+    // connector, is masked all the same: a platform's own name cannot
+    // bypass the masking.
+    let own = built(Method::GET, |b| b.secret_header("X-Vendor-Credential", KEY));
+    assert_masked("a new platform", &own, &[KEY], "x-vendor-credential: ***");
+}
+
+/// A credential in the URL's query, as decoded and as written.
+#[test]
+fn a_query_string_credential_is_masked() {
+    let request = opentide_connectors::transport::Request::new(
+        Method::GET,
+        "https://tenant.example/api?access_token=ab%2Fcd-0123456789&limit=5"
+            .parse()
+            .unwrap(),
+    );
+    let masked = Credentials::of(&request)
+        .mask_text("GET /api?access_token=ab%2Fcd-0123456789 ab/cd-0123456789");
+    assert_eq!(masked, "GET /api?access_token=*** ***");
+}
+
+/// What a Datadog tenant (or a gateway in front of it) that echoes the
+/// request's headers says back, through the real connector: a `400` JSON
+/// answer and a `500` text one. Neither key is in the failure it reports.
+#[tokio::test]
+async fn datadog_failures_that_echo_the_request_hold_neither_key() {
+    const API: &str = "dd-api-0123456789abcdef";
+    const APP: &str = "dd-app-0123456789abcdef";
+    for (status, json) in [(400_u16, true), (500, false)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(move |request: &Request| {
+                let echoed: String = request
+                    .headers
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {} ", value.to_str().unwrap_or("")))
+                    .collect();
+                if json {
+                    ResponseTemplate::new(status)
+                        .set_body_json(serde_json::json!({ "errors": [echoed] }))
+                } else {
+                    ResponseTemplate::new(status)
+                        .insert_header("content-type", "text/plain")
+                        .set_body_string(echoed)
+                }
+            })
+            .mount(&server)
+            .await;
+        let setup: opentide_core::json::Object = toml::from_str(&format!(
+            "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
+             app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+            server.uri()
+        ))
+        .unwrap();
+        let env = Environment::default()
+            .with("DD_API_KEY", API)
+            .with("DD_APP_KEY", APP);
+        let tenant = Tenant::from_setup(
+            "datadog",
+            "datadog-eu",
+            &setup,
+            &env,
+            Mode::Required,
+            &opentide_connectors::datadog::http_defaults(),
+        )
+        .unwrap();
+        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let session = Session::new(cx, Arc::new(SystemClock::default())).unwrap();
+        let body = opentide_compile::Json::Object(opentide_compile::json::Object::new());
+        let check = check_rule(&session, &body).await.unwrap();
+        // The tenant did echo the keys (the stand-in saw both headers).
+        let seen = server.received_requests().await.unwrap();
+        assert!(seen[0].headers.contains_key("dd-api-key"), "HTTP {status}");
+        let said = format!("{:?}", check.errors);
+        assert!(!check.errors.is_empty(), "HTTP {status}");
+        assert!(said.contains("***"), "HTTP {status}: {said}");
+        for key in [API, APP] {
+            assert!(!said.contains(key), "HTTP {status} leaks {key}: {said}");
+        }
+    }
 }
