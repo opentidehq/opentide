@@ -5237,6 +5237,56 @@ mod tests {
         }
     }
 
+    /// A compound scan can start strictly inside a quoted unit that an earlier scan read, because a
+    /// string token of one quote kind can end inside a unit of the other (`x='a"b' z=q"`: the scan
+    /// from after `x=` reads `'a` and the unit `"b' z=q"`, the `'a"b'` string ends at the `"` unit's
+    /// body, and the `=` of `z=` starts a second scan inside it). The proof has no fact that rules
+    /// this out (it does not happen only for the reason #2748's premise gave, which is false), so the
+    /// scan's reads are held here to four bytes of the source's on chains of those shapes: both
+    /// quote kinds ending inside units of the other, with escapes, with and without a closing
+    /// quote at the end, and each at 1 000, 10 000 and 20 000 repeats.
+    #[test]
+    fn compound_scans_started_inside_a_quoted_unit_are_read_a_constant_number_of_times() {
+        for (head, unit, tail) in [
+            ("| inputlookup ", "x='a\"b' z=q\" ", ""),
+            ("| inputlookup ", "x='a\"b' z=q\"", ""),
+            ("| inputlookup ", "x='a\"b' z=q\" ", "\""),
+            ("| inputlookup ", "x='a\"b' z='c\"d' ", ""),
+            ("| inputlookup ", "x='a\"b' z='c\"d' ", "'"),
+            ("| inputlookup ", "x=\"a'b\" z=q' ", ""),
+            ("| inputlookup ", "x=\"a'b\" z=\"c'd\" ", "\""),
+            ("| inputlookup ", "x='a\\\"b' z=q\" ", ""),
+            ("| inputlookup ", "x=a'b\\\"c' z=\"", ""),
+            ("| inputlookup x=", "'a\"b' z=", ""),
+            ("| inputlookup x=", "'a\"b' z=k=", "\""),
+            ("| inputlookup x=", "'a\"b'=\"c'd\"=", "\""),
+            ("| lookup x ", "'a\"b' z=q\" ", ""),
+            ("| collect index=", "'a\"b' z=q\"", ""),
+        ] {
+            for repeats in [1_000_usize, 10_000, 20_000] {
+                let source = format!("{head}{}{tail}", unit.repeat(repeats));
+                COMPOUND_READS.with(|n| n.set(0));
+                let started = std::time::Instant::now();
+                let lexemes = lex(&source);
+                let reads = COMPOUND_READS.with(std::cell::Cell::get);
+                assert!(
+                    reads <= 4 * source.len(),
+                    "{head}{unit:?} x {repeats}: {reads} reads, {} bytes",
+                    source.len()
+                );
+                assert!(
+                    started.elapsed().as_secs() < 10,
+                    "{head}{unit:?} x {repeats}: {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(
+                    lexemes.last().map_or(0, |l| usize::from(l.range.end())),
+                    source.len()
+                );
+            }
+        }
+    }
+
     #[test]
     fn scans_read_multi_byte_text() {
         assert_eq!(callword_len("now()😀"), Some(5));
