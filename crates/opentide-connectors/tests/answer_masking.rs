@@ -227,6 +227,11 @@ fn every_platforms_credential_carrier_is_masked_in_an_echo_of_the_request() {
         });
         assert_masked(platform, &request, &[KEY], "Bearer ***");
     }
+}
+
+/// The sign-ins that send a credential in a form or JSON body.
+#[test]
+fn every_platforms_body_credential_is_masked_as_written_and_as_decoded() {
     // Entra's sign-in (Sentinel, Defender): the secret in a form, `~` and
     // all, which an echo of the body writes as `%7E`.
     let form =
@@ -296,6 +301,11 @@ fn every_platforms_credential_carrier_is_masked_in_an_echo_of_the_request() {
         &[KEY, "ABCDEF1234"],
         "x-auth-token: ***",
     );
+}
+
+/// Carbon Black's, Bitdefender's and Graylog's header carriers.
+#[test]
+fn the_key_and_basic_header_carriers_are_masked() {
     // Bitdefender: `X-API-Key`, or Basic with the key as the user.
     let request = built(Method::POST, |b| b.secret_header("X-API-Key", KEY));
     assert_masked("bitdefender", &request, &[KEY], "x-api-key: ***");
@@ -309,6 +319,11 @@ fn every_platforms_credential_carrier_is_masked_in_an_echo_of_the_request() {
     // Graylog: Basic, the token the user and `token` the password.
     let request = built(Method::GET, |b| b.basic_auth(KEY, Some("token")));
     assert_masked("graylog", &request, &[KEY], "authorization: Basic ");
+}
+
+/// More sign-ins: Exabeam's JSON body, Google SecOps' and CrowdStrike's forms.
+#[test]
+fn json_and_form_sign_in_bodies_are_masked() {
     // Exabeam's sign-in: the secret in a JSON body, written as JSON writes it.
     let request = built(Method::POST, |b| {
         b.header("Content-Type", "application/json").body(
@@ -420,11 +435,10 @@ async fn datadog_failures_that_echo_the_request_hold_neither_key() {
         Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(move |request: &Request| {
-                let echoed: String = request
-                    .headers
-                    .iter()
-                    .map(|(name, value)| format!("{name}: {} ", value.to_str().unwrap_or("")))
-                    .collect();
+                let mut echoed = String::new();
+                for (name, value) in &request.headers {
+                    echoed.push_str(&format!("{name}: {} ", value.to_str().unwrap_or("")));
+                }
                 if json {
                     ResponseTemplate::new(status)
                         .set_body_json(serde_json::json!({ "errors": [echoed] }))

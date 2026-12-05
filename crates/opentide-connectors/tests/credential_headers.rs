@@ -56,10 +56,8 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 /// The text of a source without its test module (the tests are last).
 fn production(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap();
-    match text.find("#[cfg(test)]") {
-        Some(at) => text[..at].to_owned(),
-        None => text,
-    }
+    text.split_once("#[cfg(test)]")
+        .map_or(text.clone(), |(production, _)| production.to_owned())
 }
 
 /// The header name of the call whose argument list begins at *args*: the
@@ -101,13 +99,9 @@ fn a_header_is_benign_or_goes_through_secret_header() {
             continue;
         }
         let text = production(&file);
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find(".header(") {
-            let args_at = at + ".header(".len();
-            let args_end = rest[args_at..]
-                .find(')')
-                .map_or(rest.len(), |end| args_at + end);
-            let args = &rest[args_at..args_end];
+        // Each piece after `.header(` starts with that call's arguments.
+        for piece in text.split(".header(").skip(1) {
+            let args = piece.split(')').next().unwrap();
             checked += 1;
             match header_name(args) {
                 Some(name) => assert!(
@@ -124,7 +118,6 @@ fn a_header_is_benign_or_goes_through_secret_header() {
                     args.trim()
                 ),
             }
-            rest = &rest[args_end..];
         }
     }
     assert!(checked > 20, "the scan found only {checked} header calls");
