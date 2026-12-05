@@ -1,1 +1,2 @@
+#### `opentide-datadog`
 - **A Datadog rule's `message` with many `{{{{raw}}}}` tags and no `{{{{/raw}}}}` no longer slows its check down by the square of its length** ([#2711](https://github.com/opentidehq/opentide/issues/2711)). Each raw tag looked for its closing `{{{{/…}}}}` to the end of the message, so a message of `n` of them was read `n` times over; once a search finds none, the later tags do not search, and a proof bounds the scan at a constant number of reads per byte of the message.
