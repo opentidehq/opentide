@@ -15,7 +15,10 @@ use hyper_util::client::proxy::matcher::Matcher;
 use crate::Environment;
 
 /// The proxies of a run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// `Debug` prints each proxy as `scheme://host[:port]`, never its user or
+/// password ([`redact`]), and `***` for a value that is no proxy URL.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ProxySettings {
     /// The proxy of `https://` requests.
     pub https: Option<String>,
@@ -23,6 +26,21 @@ pub struct ProxySettings {
     pub http: Option<String>,
     /// The hosts that go direct (`no_proxy`'s list).
     pub no_proxy: Option<String>,
+}
+
+impl std::fmt::Debug for ProxySettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = |proxy: &Option<String>| {
+            proxy
+                .as_deref()
+                .map(|value| redact(value).unwrap_or_else(|| "***".to_owned()))
+        };
+        f.debug_struct("ProxySettings")
+            .field("https", &shown(&self.https))
+            .field("http", &shown(&self.http))
+            .field("no_proxy", &self.no_proxy)
+            .finish()
+    }
 }
 
 impl ProxySettings {
@@ -243,6 +261,31 @@ mod tests {
 
     fn route(settings: &ProxySettings, url: &str) -> Option<String> {
         settings.route(&url::Url::parse(url).ok()?)
+    }
+
+    #[test]
+    fn debug_shows_no_proxy_user_or_password() {
+        let proxies = settings(
+            Some("http://user:s3cr3t-Tok3n-ZZ91@proxy.corp:3128"),
+            Some("us%40er:p%40ss-w0rd-QQ77@gateway.corp:8080"),
+            Some("localhost"),
+        );
+        let text = format!("{proxies:?} {proxies:#?}");
+        for leak in ["user", "s3cr3t-Tok3n-ZZ91", "us%40er", "p%40ss-w0rd-QQ77"] {
+            assert!(!text.contains(leak), "{leak} leaked: {text}");
+        }
+        assert!(text.contains("http://proxy.corp:3128"), "{text}");
+        assert!(text.contains("http://gateway.corp:8080"), "{text}");
+        assert!(text.contains("localhost"), "{text}");
+    }
+
+    #[test]
+    fn debug_hides_a_value_that_is_no_proxy_url() {
+        // An `@` after the authority is no proxy URL: nothing of it is shown.
+        let proxies = settings(Some("http://host/a:hunter2-Pa55word@evil"), None, None);
+        let text = format!("{proxies:?}");
+        assert!(!text.contains("hunter2-Pa55word"), "{text}");
+        assert!(text.contains("***"), "{text}");
     }
 
     #[test]
