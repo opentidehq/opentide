@@ -322,7 +322,7 @@ mod tests {
         let alphabet = ["a", "\\", "\"", " ", ":", "*", "é", "\u{3000}", "("];
         for text in small_strings(&alphabet, 6) {
             for m in (0..=text.len()).filter(|m| text.is_char_boundary(*m)) {
-                let rest = &text[m..];
+                let rest = text.get(m..).unwrap_or_default();
                 // A word: up to the first character a term cannot hold.
                 let stop = rest
                     .find(|c: char| " \t\r\n()[]{}\":\\!~^<>*?,".contains(c))

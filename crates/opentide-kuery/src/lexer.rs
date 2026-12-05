@@ -217,7 +217,7 @@ mod tests {
     fn word_end_by_chars(text: &str, m: usize) -> usize {
         let mut end = m;
         loop {
-            let n = word_unit(&text[end..]);
+            let n = word_unit(text.get(end..).unwrap_or_default());
             if n == 0 {
                 return end;
             }
@@ -255,7 +255,7 @@ mod tests {
 
     /// The scan of a quoted string's body from `m` with no memo.
     fn quote_end_plain(text: &str, m: usize) -> Option<usize> {
-        let mut chars = text[m..].char_indices();
+        let mut chars = text.get(m..).unwrap_or_default().char_indices();
         while let Some((i, c)) = chars.next() {
             match c {
                 '"' => return Some(m + i + 1),

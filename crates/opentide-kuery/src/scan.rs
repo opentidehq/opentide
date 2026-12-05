@@ -118,6 +118,7 @@ pub open spec fn wend(b: Seq<u8>, i: int) -> int
 }
 
 /// Whether `c` is an ASCII hexadecimal digit.
+#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
 fn hex(c: u8) -> (r: bool)
     ensures
         r == is_hex(c),
@@ -157,10 +158,9 @@ fn unit_at(b: &[u8], i: usize) -> (r: (usize, Ghost<int>))
         || e == 0x2A || e == 0x7B || e == 0x7D || e == 0x74 || e == 0x72 || e == 0x6E {
         return (2, Ghost(2));
     }
-    if e == 0x75 && len - i >= 6 {
-        if hex(b[i + 2]) && hex(b[i + 3]) && hex(b[i + 4]) && hex(b[i + 5]) {
-            return (6, Ghost(6));
-        }
+    if e == 0x75 && len - i >= 6 && hex(b[i + 2]) && hex(b[i + 3]) && hex(b[i + 4])
+        && hex(b[i + 5]) {
+        return (6, Ghost(6));
     }
     if len - i >= 4 && (b[i + 1] | 0x20) == 0x61 && (b[i + 2] | 0x20) == 0x6E
         && (b[i + 3] | 0x20) == 0x64 {
@@ -630,7 +630,7 @@ pub fn mask_keywords(source: &str, lexemes: &mut Vec<Lexeme>)
         assert(final(lexemes)@.map_values(|l: Lexeme| lexeme_span(l)) =~= old(
             lexemes,
         )@.map_values(|l: Lexeme| lexeme_span(l)));
-    }
+    };
 }
 
 } // verus!
