@@ -1913,6 +1913,129 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
+  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py): only the
+  # targets the change reaches, from the seeds, the regressions and the last
+  # night's corpus, for a few minutes each. `select` maps the diff to crates and
+  # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
+  # workflows select nothing, the harness or Cargo.lock every target for 45
+  # seconds. Budget: at most 8 targets, on up to 4 runners, 2 cores x 4 minutes
+  # each (the rest wait for the nightly); the build instruments only the changed
+  # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
+  # `area:fuzzing` issue holds fails `fuzz-pr`, and its input is the job's
+  # `fuzz-pr-triage-*` artifact. A fork's pull request runs the same with a
+  # read-only token and no secret: nothing here writes except this run's own
+  # artifacts. Both jobs stay outside `gate` until 20 pull requests pass
+  # without a false alarm (.github/AGENTS.md, "PR fuzzing").
+  fuzz-pr-select:
+    name: Fuzz selection
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the last night's fuzz-corpus artifact (gh api)
+    outputs:
+      any: ${{ steps.select.outputs.any }}
+      shards: ${{ steps.select.outputs.shards }}
+      instrument: ${{ steps.select.outputs.instrument }}
+      corpus-run: ${{ steps.select.outputs.corpus-run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's head and base, for `git diff base...head`.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The targets this change reaches
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The runner's stable cargo reads the manifests: no toolchain install.
+          RUSTUP_TOOLCHAIN: stable
+        run: python3 scripts/ci/pr_fuzz.py select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.select.outputs.any == 'true'
+        with:
+          name: fuzz-pr-plan
+          path: fuzz-pr-plan
+          retention-days: 7
+
+  fuzz-pr:
+    name: Fuzz (PR ${{ matrix.shard }})
+    needs: fuzz-pr-select
+    if: needs.fuzz-pr-select.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.fuzz-pr-select.outputs.shards) }}
+    permissions:
+      contents: read
+      actions: read # download-artifact of the last night's corpus
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      # Coverage feedback counts the changed crates' edges only; empty: every crate.
+      OPENTIDE_FUZZ_INSTRUMENT: ${{ needs.fuzz-pr-select.outputs.instrument }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Restored, never saved from a pull request: `fuzz-smoke` on a push saves the family.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      # No corpus (none yet, or expired) is the seeds and regressions alone.
+      - name: The last night's corpus
+        if: needs.fuzz-pr-select.outputs.corpus-run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-carried
+          run-id: ${{ needs.fuzz-pr-select.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-pr-plan
+          path: fuzz-pr-plan
+      - name: Fuzz the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-pr-plan --shard "${SHARD}" --carried fuzz-carried
+      - name: A crash that is new fails the job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p fuzz-work/triage
+          python3 scripts/ci/pr_fuzz.py classify --triage fuzz-work/triage
+      - name: Upload the triage (the crashes' inputs)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-pr-triage-${{ matrix.shard }}
+          path: fuzz-work/triage
+          if-no-files-found: ignore
+          retention-days: 14
+      # What the fuzzer added: an artifact only, nothing is committed.
+      - name: Upload the new corpus entries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-pr-corpus-${{ matrix.shard }}
+          path: fuzz-work/corpus
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
   # version of a shipped crate, OpenSSL, and any source but crates.io. fuzz/

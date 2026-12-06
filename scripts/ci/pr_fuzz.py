@@ -1,0 +1,480 @@
+"""The pull request's fuzzing: only the targets a change reaches (ci.yml's `fuzz-pr-*` jobs, #2766).
+
+`cargo xtask fuzz` (ADR 0020) does the fuzzing and `nightly_fuzz.py` runs a shard of it; this
+script decides what a pull request fuzzes, and what a crash it finds means.
+
+    select    Reads the paths the change touches (`--base`/`--head`, or `--paths` for a dry
+              run that touches nothing), maps them to workspace crates, and the crates to the
+              targets that exercise them (`xtask/fuzz.toml`'s `crates`, followed through the
+              dependency graph). Prints the selection as JSON and, with `--out`, writes the
+              plan the shards run (the nightly's `shards.json` format).
+    classify  Reads the shards' triage and fails when a crash is new: not a known class
+              (`crates/opentide-fuzz/known.toml`) and not an open `area:fuzzing` issue's.
+
+What is selected, in order of rule:
+
+* Docs, tests, workflows and anything outside the fuzzed crates: nothing.
+* The harness (`crates/opentide-fuzz/src`, the engine, `xtask/src/fuzz`, `xtask/fuzz.toml`,
+  this script), `Cargo.lock` and the toolchain: every target, for a short run.
+* A change in a crate the harness depends on that no target names: every target, short.
+* A `seeds/<target>` or `regressions/<target>` change: that target.
+* Otherwise the targets whose crates the change touches, the ones that reach the most changed
+  lines first, at most MAX_TARGETS; the rest wait for the nightly and are named in the summary.
+
+The reach maps of #2763 are not here yet (#2889): a target's reach is the crates `fuzz.toml`
+lists and what they depend on, and "lines" are the lines the diff changes in those crates.
+
+The standard library only; `changes.py`'s graph (`cargo metadata --no-deps`) for the crates.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+
+def _load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+changes = _load("changes")
+nightly = _load("nightly_fuzz")
+
+# --- The budget ------------------------------------------------------------------------------
+
+#: Targets a change fuzzes at most, and the runners they spread over.
+MAX_TARGETS = 8
+SHARDS = 4
+#: One target's run: cores and minutes. 8 targets on 4 runners is 2 a runner: 8 minutes of
+#: fuzzing besides the build (the warm `fuzz-smoke` sccache family). At most 4 runners x 2 cores.
+CORES = 2
+MINUTES = 4.0
+#: The harness changed: every target (about 50), briefly, over the same 4 runners.
+FULL_MINUTES = 0.75
+
+#: Paths that change what every target runs on.
+HARNESS = (
+    "crates/opentide-fuzz/src/*",
+    "crates/opentide-fuzz/Cargo.toml",
+    "crates/opentide-fuzz-engine/*",
+    "xtask/src/fuzz/*",
+    "xtask/fuzz.toml",
+    "scripts/ci/pr_fuzz.py",
+    "scripts/ci/nightly_fuzz.py",
+    "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+)
+#: Data the engines compile in (catalogs, highlight specs): the crate that reads it.
+DATA = {
+    "data/catalogs/*": ("opentide-highlight",),
+    "highlights/*": ("opentide-highlight",),
+}
+#: Crates that hand their input to many engines (analysis), or run many crates' code (the
+#: command line, the connectors): a target that names one reaches it, not everything below it,
+#: unless the target is `deep` (the command line's own targets).
+DISPATCHERS = frozenset({"opentide-analysis", "opentide-cli", "opentide-connectors"})
+#: Workspace crates that are never the code under test.
+TOOLING = frozenset({"opentide-fuzz", "opentide-fuzz-engine", "xtask", "xtask-verus"})
+SAVED = ("seeds", "regressions")
+
+
+# --- Reading the repository ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    klass: str
+    crates: tuple[str, ...] | None
+    deep: bool = False
+
+
+def read_targets(path: Path) -> dict[str, Target]:
+    """Each target of `xtask/fuzz.toml`, with the crates it names (None: it names none)."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    out: dict[str, Target] = {}
+    for name, entry in data["target"].items():
+        crates = entry.get("crates")
+        out[name] = Target(
+            name,
+            entry["class"],
+            tuple(crates) if crates is not None else None,
+            bool(entry.get("deep", False)),
+        )
+    return out
+
+
+def forward_graph(rdeps: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """Each crate's dependencies: `changes.workspace_graph` gives the reverse."""
+    deps: dict[str, set[str]] = {crate: set() for crate in rdeps}
+    for crate, parents in rdeps.items():
+        for parent in parents:
+            deps.setdefault(parent, set()).add(crate)
+    return deps
+
+
+def closure(
+    roots: Iterable[str], deps: Mapping[str, set[str]], follow_dispatchers: bool
+) -> set[str]:
+    """The roots and what they depend on; a dispatcher's dependencies only when asked."""
+    seen: set[str] = set()
+    stack = [c for c in roots if c in deps]
+    while stack:
+        crate = stack.pop()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        if crate in DISPATCHERS and not follow_dispatchers:
+            continue
+        stack.extend(deps.get(crate, ()))
+    return seen
+
+
+def reach(target: Target, deps: Mapping[str, set[str]]) -> set[str] | None:
+    """The workspace crates a target exercises (None: it names no crate)."""
+    if target.crates is None:
+        return None
+    return closure(target.crates, deps, target.deep)
+
+
+# --- The selection ---------------------------------------------------------------------------
+
+
+@dataclass
+class Selection:
+    mode: str = "none"  # none | targets | all
+    reasons: list[str] = field(default_factory=list)
+    crates: list[str] = field(default_factory=list)
+    targets: list[str] = field(default_factory=list)
+    waiting: list[str] = field(default_factory=list)
+    instrument: str = ""
+    lines: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def minutes(self) -> float:
+        return FULL_MINUTES if self.mode == "all" else MINUTES
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "reasons": self.reasons,
+            "changed_crates": self.crates,
+            "targets": self.targets,
+            "waiting_for_the_nightly": self.waiting,
+            "instrument": self.instrument,
+            "lines_reached": self.lines,
+            "budget": {
+                "cores": CORES,
+                "minutes_per_target": self.minutes,
+                "max_targets": MAX_TARGETS,
+                "runners": SHARDS,
+            },
+        }
+
+
+def parse_path(entry: str) -> tuple[str, int]:
+    """`path` or `path:N`, the lines it changes (default 1)."""
+    path, sep, count = entry.rpartition(":")
+    if sep and count.isdigit():
+        return path, int(count)
+    return entry, 1
+
+
+def saved_target(path: str) -> str | None:
+    """The target a `seeds/<target>/...` or `regressions/<target>/...` file belongs to."""
+    parts = path.split("/")
+    if len(parts) >= 5 and parts[:2] == ["crates", "opentide-fuzz"] and parts[2] in SAVED:
+        return parts[3]
+    return None
+
+
+def select(
+    changed: Iterable[tuple[str, int]],
+    targets: Mapping[str, Target],
+    metadata: Mapping[str, Any],
+) -> Selection:
+    """What a change with these (path, changed lines) fuzzes."""
+    dirs, rdeps = changes.workspace_graph(metadata)
+    deps = forward_graph(rdeps)
+    reaches = {name: reach(t, deps) for name, t in targets.items()}
+    named: set[str] = set()
+    for r in reaches.values():
+        named |= r or set()
+    fuzzed = closure(["opentide-fuzz"], deps, True) - TOOLING
+
+    out = Selection()
+    everything = False
+    saved: dict[str, int] = {}
+    lines: dict[str, int] = {}
+    for path, count in changed:
+        if any(changes._matches(path, p) for p in HARNESS):
+            everything = True
+            out.reasons.append(f"{path}: the harness or the toolchain")
+            continue
+        owner_target = saved_target(path)
+        if owner_target is not None:
+            if owner_target in targets:
+                saved[owner_target] = saved.get(owner_target, 0) + count
+                out.reasons.append(f"{path}: a saved input of {owner_target}")
+            continue
+        if any(fnmatch.fnmatchcase(path, p) for p in changes.NOT_SHIPPED):
+            continue  # docs, tests, benches, examples
+        crates: tuple[str, ...] = ()
+        for pattern, readers in DATA.items():
+            if changes._matches(path, pattern):
+                crates = readers
+        if not crates:
+            owner = changes.owning_crate(path, dirs)
+            crates = (owner,) if owner else ()
+        for crate in crates:
+            if crate not in fuzzed:
+                continue  # not code under test
+            lines[crate] = lines.get(crate, 0) + count
+            out.reasons.append(f"{path}: {crate}")
+    out.crates = sorted(lines)
+    unnamed = sorted(c for c in lines if c not in named)
+    if everything or unnamed:
+        out.reasons += [f"{c}: no target names it" for c in unnamed]
+        out.mode = "all"
+        out.targets = sorted(targets)
+        return out
+
+    # The targets that name a changed crate themselves first, then most changed lines, then the
+    # narrower ones (a parser's target before the command line's, which reaches it too).
+    scored = dict(saved)
+    direct: dict[str, int] = {}
+    for name, r in reaches.items():
+        hit = sum(n for c, n in lines.items() if r is None or c in r)
+        if hit:
+            scored[name] = scored.get(name, 0) + hit
+        named_here = set(targets[name].crates or ())
+        direct[name] = sum(n for c, n in lines.items() if c in named_here)
+    width = {n: len(r) if r is not None else 10**6 for n, r in reaches.items()}
+    ordered = sorted(scored, key=lambda n: (-direct.get(n, 0), -scored[n], width.get(n, 0), n))
+    out.targets = ordered[:MAX_TARGETS]
+    out.waiting = ordered[MAX_TARGETS:]
+    out.lines = {n: scored[n] for n in out.targets}
+    if out.targets:
+        out.mode = "targets"
+        touched: set[str] = set()
+        for name in out.targets:
+            r = reaches[name]
+            touched |= set(lines) if r is None else set(lines) & r
+        out.instrument = ",".join(sorted(touched))
+    return out
+
+
+# --- The plan the shards run -----------------------------------------------------------------
+
+
+def shards_for(selection: Selection) -> list[dict[str, Any]]:
+    """The nightly's shard format: targets dealt over the runners, the most reaching first."""
+    count = min(SHARDS, len(selection.targets))
+    shards: list[dict[str, Any]] = []
+    for index in range(count):
+        mine = selection.targets[index::count]
+        fuzzing = len(mine) * selection.minutes
+        shards.append(
+            {
+                "name": str(index + 1),
+                "targets": mine,
+                "cores": CORES,
+                "minutes": selection.minutes,
+                "plateau_minutes": None,
+                # The fuzzing, plus a cold build and the triage: a hang past it is a failure.
+                "timeout": int(fuzzing) + 40,
+            }
+        )
+    return shards
+
+
+def summary(selection: Selection) -> str:
+    if selection.mode == "none":
+        return "### PR fuzzing\n\nThe change touches no fuzzed code: nothing to run.\n"
+    lines = [
+        "### PR fuzzing\n\n",
+        f"Mode: **{selection.mode}**: {len(selection.targets)} target(s), "
+        f"{CORES} cores x {selection.minutes:g} min each on up to {SHARDS} runners.\n\n",
+        f"Instrumented crates: `{selection.instrument or 'every crate'}`.\n\n",
+    ]
+    lines += [f"- `{t}`\n" for t in selection.targets]
+    if selection.waiting:
+        lines.append(
+            f"\nLeft for the nightly (more than {MAX_TARGETS} targets reach the change): "
+            + ", ".join(f"`{t}`" for t in selection.waiting)
+            + "\n"
+        )
+    return "".join(lines)
+
+
+def changed_lines(base: str, head: str) -> list[tuple[str, int]]:
+    """(path, changed lines) of `base...head`, as git counts them."""
+    result = subprocess.run(
+        ["git", "diff", "--no-renames", "--numstat", f"{base}...{head}"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        # Git cannot tell: fail open, as changes.py does (every target, briefly).
+        return [("Cargo.lock", 1)]
+    out: list[tuple[str, int]] = []
+    for line in result.stdout.splitlines():
+        added, removed, path = line.split("\t", 2)
+        count = (int(added) if added.isdigit() else 1) + (int(removed) if removed.isdigit() else 0)
+        out.append((path, max(count, 1)))
+    return out
+
+
+def select_command(args: argparse.Namespace) -> int:
+    targets = read_targets(args.config)
+    if args.metadata is not None:
+        metadata = json.loads(args.metadata.read_text(encoding="utf-8"))
+    else:
+        metadata = changes.cargo_metadata()
+    changed = (
+        [parse_path(p) for p in args.paths]
+        if args.paths is not None
+        else changed_lines(args.base, args.head)
+    )
+    selection = select(changed, targets, metadata)
+    shards = shards_for(selection)
+    result = selection.as_json() | {"shards": shards}
+    print(json.dumps(result, indent=2))
+    if args.dry_run:
+        return 0
+    if args.out is not None:
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "shards.json").write_text(json.dumps(shards), encoding="utf-8")
+        (args.out / "selection.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    matrix = {"include": [{"shard": s["name"], "timeout": s["timeout"]} for s in shards]}
+    nightly.write_outputs(
+        {
+            "any": "true" if shards else "false",
+            "shards": json.dumps(matrix, separators=(",", ":")),
+            "instrument": selection.instrument,
+            "corpus-run": nightly_corpus_run(),
+        }
+    )
+    nightly.summarise(summary(selection))
+    return 0
+
+
+def nightly_corpus_run() -> str:
+    """The run of the newest `fuzz-corpus` on the base branch ('' when none or unreadable)."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not repo or not os.environ.get("GH_TOKEN"):
+        return ""
+    try:
+        return nightly.corpus_run(nightly.gh, repo, os.environ.get("BASE_BRANCH", "development"))
+    except (subprocess.CalledProcessError, OSError):
+        return ""  # the seeds and regressions alone start the run
+
+
+# --- What a crash means ----------------------------------------------------------------------
+
+
+def known_classes(path: Path) -> set[tuple[str, str]]:
+    """(target, code) of each `[[class]]` of `known.toml`: a failure the harness tolerates."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return {(row["target"], row["code"]) for row in data.get("class", [])}
+
+
+def classify_crashes(
+    crashes: Sequence[Any], classes: set[tuple[str, str]], open_issues: Mapping[str, int]
+) -> tuple[list[Any], list[tuple[Any, str]]]:
+    """(new crashes, known ones with why): a new one fails the job."""
+    new: list[Any] = []
+    known: list[tuple[Any, str]] = []
+    for crash in crashes:
+        if crash.key in open_issues:
+            known.append((crash, f"open issue #{open_issues[crash.key]}"))
+            continue
+        code = next(
+            (c for (t, c) in sorted(classes) if t == crash.target and c in crash.message), None
+        )
+        if code is not None:
+            known.append((crash, f"known class `{code}`"))
+        else:
+            new.append(crash)
+    return new, known
+
+
+def classify_command(args: argparse.Namespace, run_gh: Any = nightly.gh) -> int:
+    crashes = nightly.read_triage(args.triage)
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    issues: dict[str, int] = {}
+    if crashes and repo:
+        try:
+            issues = nightly.known_issues(run_gh, repo)
+        except (subprocess.CalledProcessError, OSError) as error:
+            # Unreadable issues never make a crash known: it counts as new.
+            sys.stdout.write(f"::warning::open issues unreadable: {str(error)[:200]}\n")
+    new, known = classify_crashes(crashes, known_classes(args.known), issues)
+    lines = [f"### PR fuzzing crashes: {len(new)} new, {len(known)} known\n\n"]
+    for crash, why in known:
+        lines.append(f"- known ({why}): `{crash.target}`: {nightly.title_of(crash)}\n")
+    for crash in new:
+        lines.append(
+            f"- **new** `{crash.target}`: {nightly.title_of(crash)}\n\n"
+            f"  Replay from a checkout, with the input of the `fuzz-pr-triage-*` artifact "
+            f"(`{crash.minimised.name}`): `mkdir -p repro/{crash.target} && cp "
+            f"{crash.minimised.name} repro/{crash.target}/input && "
+            f"cargo xtask fuzz replay {crash.target} --dir repro`\n"
+        )
+        sys.stdout.write(
+            f"::error::fuzz target {crash.target} crashed: {nightly.title_of(crash)}\n"
+        )
+    nightly.summarise("".join(lines))
+    return 1 if new else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    selecting = commands.add_parser("select", help="the targets a change reaches")
+    selecting.add_argument("--config", type=Path, default=ROOT / "xtask" / "fuzz.toml")
+    selecting.add_argument("--base", default="")
+    selecting.add_argument("--head", default="HEAD")
+    selecting.add_argument(
+        "--paths", nargs="*", help="changed paths (`path` or `path:lines`) in place of a diff"
+    )
+    selecting.add_argument("--metadata", type=Path, help="cargo metadata JSON (default: run it)")
+    selecting.add_argument("--dry-run", action="store_true", help="print the selection, write none")
+    selecting.add_argument("--out", type=Path, help="write shards.json and selection.json here")
+    classifying = commands.add_parser("classify", help="fail on a crash that is new")
+    classifying.add_argument("--triage", type=Path, required=True)
+    classifying.add_argument(
+        "--known", type=Path, default=ROOT / "crates" / "opentide-fuzz" / "known.toml"
+    )
+    args = parser.parse_args(argv)
+    if args.command == "select":
+        if args.paths is None and not args.base:
+            parser.error("select needs --base (a diff) or --paths")
+        return select_command(args)
+    return classify_command(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
