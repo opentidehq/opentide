@@ -17,7 +17,7 @@
 
 use super::Catalog;
 use super::scan::{
-    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_of_macro, end_quoted,
+    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_quoted, macro_end,
     skip_comment, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
@@ -169,7 +169,8 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
                 continue;
             }
             b'`' => {
-                i = end_of_macro(bytes, i, end);
+                // A macro, or a stray backtick (the lexer reads no macro there): skipped.
+                i = macro_end(bytes, i, end).unwrap_or(i + 1);
                 negate_next = false;
                 continue;
             }

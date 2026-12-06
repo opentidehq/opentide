@@ -10,7 +10,7 @@ description: "crates/opentide-fuzz-engine replaces cargo-fuzz and libFuzzer with
 | Status | Accepted; implemented ([#2761](https://github.com/opentidehq/opentide/issues/2761)) |
 | Date | 2026-12-05 |
 | Decision | [#2759](https://github.com/opentidehq/opentide/issues/2759) (the epic), [#2761](https://github.com/opentidehq/opentide/issues/2761) |
-| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores and minimisation; [#2786](https://github.com/opentidehq/opentide/issues/2786) removes the one advisory exception |
+| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores, signatures, dictionaries and minimisation (implemented); [#2786](https://github.com/opentidehq/opentide/issues/2786) removes the one advisory exception |
 
 ## Context
 
@@ -120,9 +120,9 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   but cannot be solved by replacement alone (an input that is exactly the first constant has no
   bytes for the second), so a seed can fail where its neighbours succeed. `smoke`'s seed is one
   that solves `magic`; the figure for the others is in the evidence.
-- The engine stops at the first crash: LibAFL's in-process handler saves the input to
-  `<out>/crashes` and ends the process (`abort`, status 134, since the profile aborts on panic).
-  #2762 restarts the run after one.
+- One engine process stops at its first crash: LibAFL's in-process handler saves the input to
+  `<out>/crashes` and ends the process (status 134 on a panic, 55 on a signal). `cargo xtask
+  fuzz run` is a supervisor over such processes (the next section).
 - **A map costs per input in proportion to its size.** Resetting, classifying the hit counts and
   scanning for novelty touch every counter on every input, about 0.67 ns each, wherever the
   target runs: a target that does nothing costs 510 µs an input at 771,211 counters and 229 µs
@@ -157,6 +157,65 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   replays the saved inputs under nextest (#2760), which runs everywhere.
 - A change to LibAFL's version is a change of this crate's `Cargo.toml` and a re-read of the
   hooks against its `CmpMap` and `MultiMapObserver`.
+
+## Operations ([#2762](https://github.com/opentidehq/opentide/issues/2762))
+
+What a 30-minute unattended run needs, added to the engine with no new `unsafe` (the six sites
+stand) and no new dependency but `serde_json` and `tempfile`, already in the workspace:
+
+- **A supervisor, in the engine binary.** `opentide-fuzz-engine run <target>` starts one `worker`
+  process per core (`--cores N`) and starts it again from its on-disk corpus when it ends on a
+  crash, at most 100 times in a run (`--max-restarts`), until the time is up or, with
+  `--plateau-seconds` (`cargo xtask fuzz run` takes `--plateau-minutes`), until no core has made a corpus entry for that long (an entry is a new edge or a
+  new hit-count bucket). It is in the engine, not in xtask, so that its tests run the binary
+  (`crates/opentide-fuzz-engine/tests/operations.rs`) and `cargo xtask fuzz run` only builds the
+  engine and forwards. Each core has `<out>/cores/<n>/`; the cores read each other's `corpus/` through
+  LibAFL's `SyncFromDiskStage` every 3 s; at the end their corpora are merged into `<out>/corpus/`,
+  which the next run starts from (the grown corpus is never committed: the nightly carries it as an
+  artifact, #2764).
+- **A signature for each failure.** A panic hook writes `<sha>.json` beside the input LibAFL saves
+  (the same name: LibAFL's hash of the bytes): the kind, the message, the location, and a grouping key
+  (`signature`) made of the location and the message with its string literals, numbers and `0x`
+  values taken out (an assertion prints the whole input, and an index its value, which would split one
+  bug into many). A panic in the standard library or a dependency takes the first frame of ours from
+  the backtrace. A run past 2 s is `timeout` and memory past the cap is `out-of-memory`; a death
+  with neither (a stack overflow) has the signature `crash: ...` from a probe. The supervisor keeps
+  the smallest input for each signature in `<out>/crashes/`. Under the default cap, memory that
+  grows quickly can show as a `timeout` (a run is 2 s long and the monitor polls every 25 ms, but a
+  target that holds 4 GB and swaps is slow before it is large): read a `timeout` signature with
+  that in mind and rerun it with `--rss-limit-mb` lower.
+- **The limits are the engine's own thread.** A monitor polls every 25 ms for a run past 2 s and
+  for a resident set past 4 GB (`--rss-limit-mb`; `VmRSS` of `/proc/self/status`, as libFuzzer's
+  `-rss_limit_mb` does, not `RLIMIT_AS`, which counts the address space thread stacks reserve). It
+  writes the signature, saves the input itself and exits with 55: LibAFL's handler cannot be
+  entered from another thread (run from the monitor's, it dies with a double crash and saves nothing;
+  observed on 0.16.1). LibAFL's own 2 s timer stays as a backstop, a second later.
+- **Dictionaries.** `opentide_fuzz::dictionary` gives each of the 12 language targets a `Tokens`
+  dictionary read from the engines' compiled-in tables (the highlight `KEYWORDS`, the catalogs'
+  function names, and a short list of the boolean and comparison words no capture names);
+  `TokenInsert` and `TokenReplace` join the havoc mutations.
+- **`cmin`, `triage`, `replay`.** `cmin` runs each input once (in `trace` children that survive
+  an input that kills them) and keeps, for each edge, the smallest input that covers it; it counts
+  the edges before, among the kept inputs, and again after re-running them. `triage` groups the
+  crashes under a folder by signature and shrinks one of each (chunk deletion, an `ddmin`) through
+  `probe` children. `replay` runs the `<target>_saved` tests of #2760 over a run's corpus
+  (`$OPENTIDE_FUZZ_CORPUS`, now reading a run's `<target>/corpus/`).
+- **Pruning the map** (`--no-prune` turns it off). The cost of an input is in proportion to the
+  counters observed (the review of #2796 measured 0.67 ns each, and `kql` carries the counters of
+  every target). A worker therefore runs in rounds: a scan round loads the corpus over every counter,
+  cut into pieces of 256; the round that fuzzes observes only the pieces some input touched;
+  after 100,000 inputs the next scan looks at every counter again, so code that became reachable is
+  not ignored for good. The corpus is on disk, so each round loads it again. Measurements are in the
+  pull request.
+- **The comparison log is bounded per site** (#2811; `--cmp-per-site`, 4). LLVM's hooks name no call
+  site, so a site is stood in for by what repeats at one: the constant of a constant comparison
+  (a `switch` logs every case at every call; a hot `x == CONST` logs one constant with a new `x`
+  each time) or the operand pair of any other; each gets 4 entries between clears. The worker prints
+  how full the log was.
+- **Coverage is not deterministic.** The same 598 `kql` inputs covered 6,296, 6,298 and 6,302 edges in
+  three fresh processes (a `HashMap`'s order, a thread's timing), so `cmin` reports the count of the
+  kept inputs in the pass that chose them (equal to the first pass's, by construction) and the count
+  of the second run, and a difference of a few edges is the run-to-run noise.
 
 ## Evidence
 

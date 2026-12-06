@@ -1304,17 +1304,6 @@ fn validate_changed(workspace: &Workspace, files: &[PathBuf]) -> HashMap<PathBuf
     found
 }
 
-/// The UTF-16 column of the code-point column `column` (from 0) of `line`,
-/// clamped to the line's end (`opentide_core::utf16_prefix`, proved with
-/// Verus, #2604).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32: a line of more than 4 GiB of UTF-16 is not a document an editor holds"
-)]
-fn utf16_column(line: &str, column: usize) -> u32 {
-    opentide_core::utf16_prefix(line, column) as u32
-}
-
 /// The range of a finding in `text` (its file, without a byte-order mark),
 /// from its 1-based line and code-point columns (`end_column` exclusive):
 /// LSP's 0-based lines and UTF-16 columns. A finding without a line is at
@@ -1327,44 +1316,32 @@ pub(crate) fn finding_range(text: &str, finding: &Diagnostic) -> Range {
     let Some(line) = finding.line.filter(|line| *line > 0) else {
         return Range::point(0, 0);
     };
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last = lines.len();
-    let line_text = |line: usize| {
-        lines
-            .get(line - 1)
-            .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
-    };
-    // A loader reports an error at the end of its input as the line after
-    // the last one (`line 2, column 1` for `name: [[`, with no final
-    // newline): such a line is the end of the text, not a line past it.
-    let past = line > last;
-    let line = line.min(last);
-    let start_text = line_text(line);
-    let start = if past {
-        utf16_column(start_text, usize::MAX)
-    } else {
-        utf16_column(start_text, finding.column.unwrap_or(1).saturating_sub(1))
-    };
-    let named_end = finding.end_line.unwrap_or(line).max(line);
-    let end_past = named_end > last;
-    let end_line = named_end.min(last);
-    let end_text = line_text(end_line);
-    let end = match finding.end_column {
-        _ if end_past => utf16_column(end_text, usize::MAX),
-        Some(column) => utf16_column(end_text, column.saturating_sub(1)),
-        None if finding.column.is_some() && end_line == line => start,
-        None => utf16_column(end_text, usize::MAX),
-    };
-    let (start_line, end_line) = ((line - 1) as u32, (end_line - 1) as u32);
-    let end = if end_line == start_line {
-        end.max(start)
-    } else {
-        end
-    };
-    Range {
-        start: Position::new(start_line, start),
-        end: Position::new(end_line, end),
+    let lines = text_lines(text);
+    // `split` always yields a line; the guard keeps the call total without a panic path.
+    if lines.is_empty() {
+        return Range::point(0, 0);
     }
+    // Clamped into the text, start never after end: `opentide_core::clamp_finding_range`,
+    // proved with Verus (#2807).
+    let (start_line, start, end_line, end) = opentide_core::clamp_finding_range(
+        &lines,
+        line,
+        finding.column,
+        finding.end_line,
+        finding.end_column,
+    );
+    Range {
+        start: Position::new(start_line as u32, start as u32),
+        end: Position::new(end_line as u32, end as u32),
+    }
+}
+
+/// The lines of `text`: split at `\n`, a trailing `\r` removed (a lone `\r`
+/// does not break a line).
+fn text_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
 }
 
 /// A finding as the editor's diagnostic: its code, severity, message and
@@ -1455,6 +1432,90 @@ pub(crate) fn configuration_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::{Just, prop_oneof};
+
+    /// `finding_range` as it was before its arithmetic moved into
+    /// `opentide_core::clamp_finding_range` (#2807): the reference the property
+    /// below holds the new one to.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the reference is the old code, as it was"
+    )]
+    fn finding_range_before(text: &str, finding: &Diagnostic) -> Range {
+        let Some(line) = finding.line.filter(|line| *line > 0) else {
+            return Range::point(0, 0);
+        };
+        let lines: Vec<&str> = text.split('\n').collect();
+        let last = lines.len();
+        let line_text = |line: usize| {
+            lines
+                .get(line - 1)
+                .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
+        };
+        // A loader reports an error at the end of its input as the line after
+        // the last one (`line 2, column 1` for `name: [[`, with no final
+        // newline): such a line is the end of the text, not a line past it.
+        let past = line > last;
+        let line = line.min(last);
+        let start_text = line_text(line);
+        let start = if past {
+            utf16_column_before(start_text, usize::MAX)
+        } else {
+            utf16_column_before(start_text, finding.column.unwrap_or(1).saturating_sub(1))
+        };
+        let named_end = finding.end_line.unwrap_or(line).max(line);
+        let end_past = named_end > last;
+        let end_line = named_end.min(last);
+        let end_text = line_text(end_line);
+        let end = match finding.end_column {
+            _ if end_past => utf16_column_before(end_text, usize::MAX),
+            Some(column) => utf16_column_before(end_text, column.saturating_sub(1)),
+            None if finding.column.is_some() && end_line == line => start,
+            None => utf16_column_before(end_text, usize::MAX),
+        };
+        let (start_line, end_line) = ((line - 1) as u32, (end_line - 1) as u32);
+        let end = if end_line == start_line {
+            end.max(start)
+        } else {
+            end
+        };
+        Range {
+            start: Position::new(start_line, start),
+            end: Position::new(end_line, end),
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the reference is the old code, as it was"
+    )]
+    fn utf16_column_before(line: &str, column: usize) -> u32 {
+        opentide_core::utf16_prefix(line, column) as u32
+    }
+
+    proptest::proptest! {
+        /// The verified core is the old expression: the same range for any text
+        /// (with `\r`, astral and multi-byte chars) and any finding place,
+        /// small and huge.
+        #[test]
+        fn finding_range_is_the_range_it_was_before_the_proof(
+            text in "[a-z é𝄞\\r\\n]{0,40}",
+            line in proptest::option::of(0usize..8),
+            column in proptest::option::of(prop_oneof![0usize..14, Just(usize::MAX)]),
+            end_line in proptest::option::of(prop_oneof![0usize..9, Just(usize::MAX)]),
+            end_column in proptest::option::of(prop_oneof![0usize..14, Just(usize::MAX)]),
+        ) {
+            let mut finding = Diagnostic::error("vocab_unknown", "unknown");
+            finding.line = line;
+            finding.column = column;
+            finding.end_line = end_line;
+            finding.end_column = end_column;
+            proptest::prop_assert_eq!(
+                finding_range(&text, &finding),
+                finding_range_before(&text, &finding)
+            );
+        }
+    }
 
     fn at(line: usize, column: usize, end_column: usize) -> Diagnostic {
         let mut finding = Diagnostic::error("vocab_unknown", "unknown");

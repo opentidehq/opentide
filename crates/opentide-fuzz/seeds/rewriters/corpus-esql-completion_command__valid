@@ -1,0 +1,2 @@
+FROM logs-* METADATA _id
+| COMPLETION summary = message WITH my_llm

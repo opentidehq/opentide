@@ -8,6 +8,8 @@
 //! [`code_span`] and [`markdown_lines`] are the one copy for every place
 //! that writes Markdown, the command line's job summaries included (#1957).
 
+use std::collections::HashSet;
+
 /// Whitespace runs collapsed to one space, the ends trimmed.
 pub fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -301,6 +303,192 @@ where
         .join("\n\n")
 }
 
+/// Author Markdown with its raw HTML made inert: a `<` that would open a tag,
+/// a closing tag, a comment, a declaration or a processing instruction
+/// (`<b`, `</b`, `<!--`, `<?`) is written `&lt;`, which every renderer shows as
+/// `<` and none runs (#2820). Emphasis, lists, links and the rest of the
+/// author's Markdown are kept.
+///
+/// What is left as written is only what is certainly not Markdown or HTML in
+/// every renderer: a fenced code block that opens at the start of a line
+/// (CommonMark's fence rules), a code span on one line, a
+/// backslash-escaped `<`, and a `<` that opens nothing (`a < b`). When the
+/// structure is open to doubt the `<` is escaped, which shows as the same
+/// text in prose and as `&lt;` in code, never as markup: a span that runs
+/// over a line break, a line with a `|` (a table row splits cells there), a
+/// line with `\``, a line whose backtick runs could pair with an earlier
+/// unpaired run of the same length, a fence indented or inside a list or
+/// quote, and an indented code block. A bare autolink (`https://…`, `www.…`,
+/// an email) stays: it is the author's content and every renderer reads it
+/// the same. An angle autolink (`<https://…>`) is escaped, as it looks like
+/// a tag.
+pub fn escape_html(text: &str) -> String {
+    // Renderers disagree on a lone CR (CommonMark ends a line with it, others
+    // do not), so no fence or span in such text is certain: escape them all.
+    if has_lone_cr(text) {
+        return escape_tags(text, false, &mut HashSet::new());
+    }
+    let mut out = String::with_capacity(text.len());
+    // Lengths of backtick runs that an earlier line left unpaired: one of
+    // them can pair with a later run of its length, anywhere in the block.
+    let mut open_runs: HashSet<usize> = HashSet::new();
+    // The fence that is open: its character and length.
+    let mut fence: Option<(char, usize)> = None;
+    // Set by a fence the renderer may open or close where this does not (one
+    // indented or inside a list or quote): which later line opens a fence is
+    // then in doubt, so none is trusted.
+    let mut fences_in_doubt = false;
+    for line in text.split_inclusive('\n') {
+        match fence {
+            Some(open) => {
+                out.push_str(line);
+                if fence_closes(line, open) {
+                    fence = None;
+                }
+            }
+            None => {
+                let marker = fence_marker(line).filter(|_| !fences_in_doubt);
+                if let Some(marker) = marker {
+                    out.push_str(line);
+                    fence = Some(marker);
+                } else {
+                    fences_in_doubt |= looks_like_fence(line);
+                    out.push_str(&escape_line(line, &mut open_runs));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text` has a `\r` that no `\n` follows.
+fn has_lone_cr(text: &str) -> bool {
+    text.match_indices('\r')
+        .any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n'))
+}
+
+/// The fence character and length when `line` opens a fenced code block:
+/// three or more backticks or tildes at the start of the line. A fence
+/// indented, or inside a list item or a quote, ends with its container, so
+/// only one at column 0 is trusted. A backtick fence's info string cannot
+/// hold a backtick (`` ```x` `` is a paragraph, not a fence); a tilde
+/// fence's can.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let body = line.trim_end_matches(['\n', '\r']);
+    let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = body.chars().take_while(|d| *d == c).count();
+    let info = body.trim_start_matches(c);
+    (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
+}
+
+/// Whether `line` could open a fence in a renderer: three backticks or tildes
+/// after white space, quote marks and list markers of any depth.
+fn looks_like_fence(line: &str) -> bool {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    loop {
+        let body = if let Some(tail) = rest.strip_prefix(['>', '-', '*', '+']) {
+            tail
+        } else {
+            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            match digits.strip_prefix(['.', ')']) {
+                Some(tail) if digits.len() < rest.len() => tail,
+                _ => break,
+            }
+        };
+        rest = body.trim_start_matches([' ', '\t']);
+    }
+    ["```", "~~~"].iter().any(|fence| rest.starts_with(fence))
+}
+
+/// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
+/// `c` at least `n` long, then only spaces and tabs.
+fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
+    let body = line.trim_end_matches(['\n', '\r']);
+    let trimmed = body.trim_start_matches(' ');
+    if body.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let rest = trimmed.trim_start_matches(c);
+    trimmed.len() - rest.len() >= n && rest.trim_matches([' ', '\t']).is_empty()
+}
+
+/// The lengths of the maximal backtick runs of `line`.
+fn backtick_runs(line: &str) -> Vec<usize> {
+    let mut runs = Vec::new();
+    let mut rest = line;
+    while let Some((_, from)) = rest.split_once('`') {
+        let after = from.trim_start_matches('`');
+        runs.push(from.len() - after.len() + 1);
+        rest = after;
+    }
+    runs
+}
+
+/// [`escape_html`] over one line outside fenced code; `open_runs` carries the
+/// backtick runs earlier lines left unpaired.
+fn escape_line(line: &str, open_runs: &mut HashSet<usize>) -> String {
+    let runs = backtick_runs(line);
+    let doubtful = line.contains('|')
+        || line.contains("\\`")
+        || runs.iter().any(|run| open_runs.contains(run));
+    if doubtful {
+        // A backslash before a run escapes its first backtick: the run that
+        // is left is one shorter.
+        open_runs.extend(runs.iter().flat_map(|run| [*run, run.saturating_sub(1)]));
+        return escape_tags(line, false, open_runs);
+    }
+    escape_tags(line, true, open_runs)
+}
+
+/// `line` with each `<` that opens a tag escaped; with `spans`, a code span on
+/// the line is kept and a run that pairs with nothing is added to `open_runs`.
+fn escape_tags(line: &str, spans: bool, open_runs: &mut HashSet<usize>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let mut chars = rest.chars();
+        chars.next();
+        let after_c = chars.as_str();
+        match c {
+            '`' if spans => {
+                let after = rest.trim_start_matches('`');
+                let run = rest.len() - after.len();
+                out.extend(std::iter::repeat_n('`', run));
+                rest = after;
+                if let Some((code, tail)) = closing_code_span(after, run) {
+                    out.push_str(code);
+                    rest = tail;
+                } else {
+                    open_runs.insert(run);
+                }
+            }
+            '\\' => {
+                out.push('\\');
+                rest = after_c;
+                if let Some(next) = rest.chars().next() {
+                    out.push(next);
+                    let mut chars = rest.chars();
+                    chars.next();
+                    rest = chars.as_str();
+                }
+            }
+            '<' if after_c
+                .chars()
+                .next()
+                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+            {
+                out.push_str("&lt;");
+                rest = after_c;
+            }
+            _ => {
+                out.push(c);
+                rest = after_c;
+            }
+        }
+    }
+    out
+}
+
 /// `str.title()` for the type and direction words tables show.
 pub fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -326,6 +514,127 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    #[test]
+    fn escape_html_makes_markup_inert_and_keeps_the_rest() {
+        assert_eq!(
+            escape_html("<img src=x onerror=alert(1)>"),
+            "&lt;img src=x onerror=alert(1)>"
+        );
+        assert_eq!(
+            escape_html("<script>x</script>"),
+            "&lt;script>x&lt;/script>"
+        );
+        assert_eq!(escape_html("a <!-- c --> b"), "a &lt;!-- c --> b");
+        assert_eq!(escape_html("a < b and 1<2"), "a < b and 1<2");
+        assert_eq!(
+            escape_html("`<b>` and ``a <i> ` b``"),
+            "`<b>` and ``a <i> ` b``"
+        );
+        assert_eq!(escape_html("\\<b>"), "\\<b>");
+        let fenced = "x <b>\n```html\n<script>\n```\n<i>\n~~~\n<u>\n";
+        assert_eq!(
+            escape_html(fenced),
+            "x &lt;b>\n```html\n<script>\n```\n&lt;i>\n~~~\n<u>\n"
+        );
+        let autolink = "see https://example.com/a_b and www.example.com, me@example.com *bold*";
+        assert_eq!(escape_html(autolink), autolink);
+    }
+
+    /// Whether the renderer reads any raw HTML in `text`.
+    fn has_html(text: &str) -> bool {
+        Parser::new_ext(text, Options::all()).any(|event| {
+            matches!(
+                event,
+                Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)
+            )
+        })
+    }
+
+    /// A tilde fence has no such rule, so its content is code.
+    #[test]
+    fn a_backtick_in_a_backtick_fence_info_string_is_not_a_fence() {
+        // CommonMark: "```x`" opens no fence (its info string holds a backtick),
+        // so the next line is a paragraph and its tag is raw HTML unless escaped.
+        let text = "```x`\n<img src=x onerror=alert(1)>";
+        assert!(!has_html(&escape_html(text)), "{:?}", escape_html(text));
+        assert_eq!(escape_html(text), "```x`\n&lt;img src=x onerror=alert(1)>");
+        let tildes = "~~~x`\n<img src=x>\n~~~\n";
+        assert_eq!(escape_html(tildes), tildes);
+    }
+
+    /// Each text is a bypass an earlier version of `escape_html` let through:
+    /// the renderer pairs backticks, cuts spans and ends fences differently
+    /// from a scan of the text alone.
+    #[test]
+    fn what_the_renderer_structures_differently_is_still_escaped() {
+        for text in [
+            // A span cannot cross the start of a quote, so the pairs shift.
+            "<img onerror=1>`<img onerror=1>\n> `",
+            "`\n`<img onerror=1>`",
+            "`\n> `q`<img onerror=1>`",
+            // An earlier unpaired run pairs with one inside a later span.
+            "`\n`` x ` <img onerror=1> ``",
+            // A table row splits its cells at a pipe, spans or not.
+            "| a | b |\n|-|-|\n| ` | `x` <img onerror=1> `",
+            "| a |\n|-|\n| a ` | <img onerror=1> ` |",
+            // A lone CR ends the line, and the fence with it.
+            "```\n<b>\n```\r<img onerror=1>",
+            // A fence in a list item ends with the item.
+            "- a\n   ```\n<img onerror=1>",
+            "> ```\n<img onerror=1>",
+        ] {
+            let escaped = escape_html(text);
+            assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+    }
+
+    #[test]
+    fn closing_fences_follow_commonmark() {
+        // Too short, a different character, text after it, four spaces in:
+        // none closes the block, so the tag stays code.
+        for closer in ["``", "~~~", "``` x", "    ```"] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{closer:?}");
+        }
+        // Longer, three spaces in, trailing white space: it closes.
+        for closer in ["````", "   ```", "```  "] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(
+                escape_html(&text),
+                format!("```\n{closer}\n&lt;b>\n"),
+                "{closer:?}"
+            );
+        }
+    }
+
+    proptest! {
+        /// The guard: whatever an author writes, the renderer reads no raw
+        /// HTML in what `escape_html` returns.
+        #[test]
+        fn escape_html_leaves_no_html_event(
+            text in prop::collection::vec(
+                prop::sample::select(vec![
+                    "```", "~~~", "````", "``", "`", "<img onerror=1>", "<!--", "<b>", "</b>",
+                    "<?x", "\n", "\n\n", "\r", "\r\n", " ", "  ", "   ", "    ", "> ", "- ", "1. ", "* ",
+                    "|", "|-|", "\n|-|\n", "\\`", "<a href=\"`\">",
+                    "\\", "x", "info", "&", "<", "\t", "#", "|",
+                ]),
+                0..14,
+            ).prop_map(|parts| parts.concat())
+        ) {
+            let escaped = escape_html(&text);
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+
+        #[test]
+        fn escape_html_leaves_no_html_event_in_random_text(
+            text in "[a-z<>/!?&;=\"`~ \n\\*>#.0-9-]{0,80}"
+        ) {
+            let escaped = escape_html(&text);
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+    }
 
     #[test]
     fn names_cannot_open_links_or_html() {

@@ -38,6 +38,10 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `lsp` | `message_session` | The same session, one message at a time through `MessageSession::handle` (the WASM host's entry), each disk change just before its message. Both targets draw a small share of odd operations: an edit of a buffer that is not open, a stale version, an end column past the line, two changes in one notification, a repeated `didOpen`, a `didClose` of nothing. Not drawn: a position inside a surrogate pair, a line past the end, a request after `shutdown` |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
+| `tide` | `state` | A deployment state shard (`Shard::from_file`/`load`/`render`), a rule file's vendor ids (`migrate::plan`, then `migrate-state` over a workspace in memory) and a review window (`Window::parse`). A shard that loads renders to itself; a migration leaves every id in its shard, strips whole lines and does nothing the second time |
+| `tide` | `promotion` | `splice_spans` on any spans (checked against the statement of splicing) and `promote_block_statuses` on rule files, written by hand or generated: the result reads back, differs by the promoted statuses and no more, and promoting again moves nothing |
+| `tide` | `rewriters` | `kql_with_limit`, `cql_with_limit`, `esql_with_limit`, `powerquery_with_limit`, `spl_search`, `mask_query`, `parse_telemetry_query` and `compile_kql_query`: the output parses and takes no second limit, a mask is a mask, a telemetry query reads back as itself |
+| `tide` | `docs` | `markdown::to_text`, the engine's tokens through `tokens_to_html`, the Markdown helpers of the pages, `mermaid::render`, and every page, index page and export of a generated workspace: a name is never markup in a page, the HTML of tokens is the source escaped, an export is JSON |
 | `connectors` | `answers` | A platform (all 14), one thing to do with it (deploy a rule, run a query, check one live, probe, list) and a script of answers for a fake transport (`opentide_connectors::transport::install`): a recorded body of `tests/cassettes/` (`src/targets/connectors/bodies.json`) mutated as JSON, a drawn status, `Retry-After`, a failure of the wire, an echo of the request. Retries run on a paused tokio clock (feature `paused-clock`, on by default; without it the target is left out). Every answer is a result or a typed error, its virtual wait stays under 130 s a request, no planted credential (nor its percent, form, JSON and base64 forms, nor the minted access token) is in an error, a result or a log line, and a listing in honest pages comes back whole for every client that follows `paging.rs` (Sentinel, Defender, Datadog, Carbon Black Cloud) |
 | `core` | `core` | The first byte picks a facet: `Json` (parse, write, typed read, numbers to the bit, TOML), `text` and `text_bound`, `ids`, `duration`, positions with UTF-16 against a reference, the node tree's `Builder` up to its depth limit against a reference of its rules, and the SDK's `Workspace::from_files` over edited corpus files |
 | `core` | `catalogs` | The first byte picks a facet: `glob_matches` against a reference on patterns made to be slow, `DeclaredDatasets::from_visibility` and `elastic_tenants` on text and on a model written as TOML, `declare_dataset` (its edit applied is a file that declares the name), `install_tide_fields`, and `install_catalog` followed by one language analysis under the catalog |
@@ -59,7 +63,7 @@ answer.
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
 | `linear_work(what, n, count, budget)` | a work counter grew by at most `c*n + k` (`oracles::budgets`) | KQL and ES\|QL parses, EQL steps, SPL nested scans (debug), `scans_from_the_start` for all |
 | `round_trip(load, render, x)` | what is rendered loads back equal | `from_node` |
-| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (`round_trip`: `from_node`, `revisions`; `idempotent`: `revisions`; #2774) |
+| `idempotent`, `reparses`, `edits_in_spans`, `no_secret`, `same_codes` | a fix twice is a fix once; output parses; edits change only their spans; a planted secret does not come out; two paths give the same codes | for the surface targets (`round_trip`: `from_node`, `revisions`; `idempotent`: `revisions`; #2774); `rewriters` uses `idempotent` and `reparses`, `state` uses `round_trip` and `idempotent` |
 
 Counters are thread-local: a target reads them on the thread that did the work. The envelope check
 stays in `serve`.
@@ -118,6 +122,9 @@ Each target has two tests:
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
 
+`cargo xtask fuzz replay <target|--all> [--dir DIR]` is that replay over a folder a run wrote (a
+`<target>/corpus/` is read, a `<target>/crashes/` is not).
+
 Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
@@ -132,6 +139,22 @@ every target and exclusively around a target in `global::WRITERS`: `catalogs` ru
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin
 is a pipe that never closes.
+
+## Fuzzing: cores, minimising, triage
+
+`cargo xtask fuzz` runs the coverage-guided engine on these targets ([ADR 0020](../../docs/internal/adr/0020-fuzzing-engine.md),
+`crates/opentide-fuzz-engine/AGENTS.md`):
+
+```bash
+cargo xtask fuzz run kql --cores 4 --minutes 30       # restarts after a crash; --plateau-minutes M stops early
+cargo xtask fuzz cmin kql --out min/                  # the smallest input for each edge (never in place on seeds/)
+cargo xtask fuzz triage target/fuzz-out/kql           # crashes grouped by signature, one shrunk input each
+cargo xtask fuzz replay --all --dir target/fuzz-out   # the grown corpus through the replay above
+```
+
+A run writes `target/fuzz-out/<target>/{corpus,crashes}`; each crash has a `<sha>.json` saying what
+failed and where. The language targets get a dictionary of their keywords and function names
+(`src/dictionary.rs`). Nothing a run grows is committed.
 
 ## `known.toml`: a bug found and not yet fixed
 
@@ -178,7 +201,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774: they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`), and the language targets, at format 2 (three setting bytes in front of the text: saved inputs of `crates/testdata` get `0 0 0` in front when read, and the files of `seeds/` and `regressions/` were rewritten with them); `kql` and `spl` are at format 3 (a mode byte in front of the setting, #2769: a saved input of format 2 is the same bytes after a `0`).
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774: they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`), and the language targets, at format 2 (three setting bytes in front of the text: saved inputs of `crates/testdata` get `0 0 0` in front when read, and the files of `seeds/` and `regressions/` were rewritten with them); `kql` and `spl` are at format 3 (a mode byte in front of the setting, #2769: a saved input of format 2 is the same bytes after a `0`). The targets of `state_rewriters` (`state`, `promotion`, `rewriters`, `docs`) read a mode byte first too, then what their module's header says; the modes that take text take it as it is, so a saved input is readable apart from its first byte or two.
 
 ## Adding a target
 

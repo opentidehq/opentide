@@ -4011,6 +4011,7 @@ dependencies = [
  "opentide-workspace",
  "opentide-yaral",
  "percent-encoding",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tempfile",
@@ -4034,6 +4035,7 @@ dependencies = [
  "libafl_bolts",
  "opentide-fuzz",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -4105,6 +4107,7 @@ dependencies = [
  "opentide-spec",
  "opentide-workspace",
  "percent-encoding",
+ "proptest",
  "rayon",
  "regex",
  "rustix",

@@ -3140,6 +3140,7 @@ dependencies = [
  "opentide-workspace",
  "opentide-yaral",
  "percent-encoding",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tempfile",
