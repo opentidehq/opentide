@@ -135,8 +135,8 @@ pub enum Artefact {
     Budgets,
     /// `fuzz/fuzz_targets/<id>.rs` and its `[[bin]]`.
     FuzzTarget,
-    /// The target in `engine-fuzz.yml`'s matrix.
-    FuzzMatrix,
+    /// Its class under `[target]` in `xtask/fuzz.toml`, which the nightly's plan reads.
+    FuzzClass,
     /// The language targets of `scripts/engine/fuzz.sh`.
     FuzzScript,
     /// Its seeds row in `fuzz/README.md`.
@@ -267,7 +267,7 @@ impl Artefact {
         Self::ThroughputDoc,
         Self::Budgets,
         Self::FuzzTarget,
-        Self::FuzzMatrix,
+        Self::FuzzClass,
         Self::FuzzScript,
         Self::FuzzSeeds,
     ];
@@ -397,7 +397,7 @@ impl Artefact {
                 "its budgets (tests/bench/instructions.toml: cargo xtask throughput --record)"
             }
             Self::FuzzTarget => "a fuzz target (fuzz/fuzz_targets/<id>.rs, fuzz/Cargo.toml)",
-            Self::FuzzMatrix => "the fuzz matrix (.github/workflows/engine-fuzz.yml)",
+            Self::FuzzClass => "its fuzz class ([target] of xtask/fuzz.toml)",
             Self::FuzzScript => "the language targets of scripts/engine/fuzz.sh",
             Self::FuzzSeeds => "its seeds row (fuzz/README.md)",
             Self::Layout(_) => "",
@@ -905,7 +905,7 @@ impl Files {
             | Artefact::ThroughputDoc
             | Artefact::Budgets
             | Artefact::FuzzTarget
-            | Artefact::FuzzMatrix
+            | Artefact::FuzzClass
             | Artefact::FuzzScript
             | Artefact::FuzzSeeds => self.has_docs(language, artefact),
         }
@@ -1077,13 +1077,15 @@ impl Files {
                         .text("fuzz/Cargo.toml")
                         .contains(&format!("name = \"{id}\""))
             }
-            Artefact::FuzzMatrix => between(
-                &self.text(".github/workflows/engine-fuzz.yml"),
-                "target: [",
-                "]",
-            )
-            .split(',')
-            .any(|target| target.trim() == id),
+            Artefact::FuzzClass => self
+                .text("xtask/fuzz.toml")
+                .split_once("\n[target]")
+                .is_some_and(|(_, targets)| {
+                    targets.lines().any(|line| {
+                        line.split_once('=')
+                            .is_some_and(|(key, _)| key.trim() == id)
+                    })
+                }),
             Artefact::FuzzScript => self
                 .text("scripts/engine/fuzz.sh")
                 .lines()

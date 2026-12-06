@@ -52,8 +52,7 @@ Options:
 Environment:
   FUZZ_SMOKE_SECONDS
                   Seconds per fuzz target in --full's fuzz smoke run (default
-                  60; the nightly's engine-fuzz.yml runs each for 600); 0
-                  skips it.
+                  60); 0 skips it.
   OPENTIDE_GITLAB_CI_LINTERS_MIRROR
                   Where --full's GitLab CI lint gets glint and gitlab-ci-verify
                   without the release hosts: a base URL (or file:///folder)
