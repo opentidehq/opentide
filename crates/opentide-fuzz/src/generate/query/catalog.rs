@@ -1,13 +1,10 @@
 //! What the query generators read at run time (#2769): the engines' catalogs.
 //!
-//! SPL's is `opentide_spl::Catalog`, which the crate exposes. KQL's rows are
-//! decoded inside `opentide-kql` and not exposed, so the generator reads the
-//! files the crate compiles in (`data/catalogs/kql/`) as text, at build time, and
-//! parses the few fields it needs. Both are read once and shared.
+//! KQL's is `opentide_kql::Catalog` (Sentinel, with Defender's tables), SPL's
+//! `opentide_spl::Catalog`: the rows the engines compile in and analyse with, read
+//! once and shared.
 
 use std::sync::OnceLock;
-
-use serde::Deserialize;
 
 /// A function a query can call: its name, how many parameters it must have and
 /// how many it takes at most (a call is drawn with 0 to 3).
@@ -41,46 +38,6 @@ fn callable(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-#[derive(Deserialize)]
-struct Parameter {
-    #[serde(default)]
-    required: bool,
-}
-
-#[derive(Deserialize)]
-struct FunctionRow {
-    name: String,
-    #[serde(default)]
-    kind: Option<String>,
-    #[serde(default)]
-    parameters: Vec<Parameter>,
-}
-
-#[derive(Deserialize)]
-struct FunctionsFile {
-    functions: Vec<FunctionRow>,
-}
-
-#[derive(Deserialize)]
-struct NameRow {
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct OperatorsFile {
-    operators: Vec<NameRow>,
-}
-
-#[derive(Deserialize)]
-struct ScalarOperatorsFile {
-    scalar_operators: Vec<NameRow>,
-}
-
-#[derive(Deserialize)]
-struct TablesFile {
-    tables: Vec<NameRow>,
-}
-
 /// KQL's catalog, as far as the generator reads it.
 #[derive(Debug)]
 pub struct Kql {
@@ -88,79 +45,55 @@ pub struct Kql {
     pub scalars: Vec<Function>,
     /// The aggregate functions (`summarize` takes them).
     pub aggregates: Vec<Function>,
-    /// The tabular operators' names.
-    pub operators: Vec<String>,
     /// The scalar operators' spellings (`==`, `contains`, `has_any`, ...).
     pub scalar_operators: Vec<String>,
     /// Table names of the Sentinel and the Defender catalogs.
     pub tables: Vec<String>,
 }
 
-fn parsed<T: for<'de> Deserialize<'de>>(what: &str, text: &str) -> T {
-    toml::from_str(text).unwrap_or_else(|error| panic!("{what}: {error}"))
-}
-
-/// The KQL catalog.
+/// The KQL catalog: the rows of `opentide_kql::Catalog` for the Sentinel
+/// dialect (functions, scalar operators, tables), with the Defender dialect's
+/// tables added. A deprecated alias and a function of one dialect only are left out.
 pub fn kql() -> &'static Kql {
     static CATALOG: OnceLock<Kql> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let functions: FunctionsFile = parsed(
-            "kql functions",
-            include_str!("../../../../../data/catalogs/kql/core/functions.toml"),
-        );
-        let operators: OperatorsFile = parsed(
-            "kql operators",
-            include_str!("../../../../../data/catalogs/kql/core/operators.toml"),
-        );
-        let scalar: ScalarOperatorsFile = parsed(
-            "kql scalar operators",
-            include_str!("../../../../../data/catalogs/kql/core/operators-scalar.toml"),
-        );
-        let mut tables: Vec<String> = Vec::new();
-        for text in [
-            include_str!("../../../../../data/catalogs/kql/sentinel/tables.toml"),
-            include_str!("../../../../../data/catalogs/kql/defender/tables.toml"),
-        ] {
-            let file: TablesFile = parsed("kql tables", text);
-            tables.extend(file.tables.into_iter().map(|t| t.name));
-        }
-        tables.retain(|name| callable(name));
+        let sentinel = opentide_kql::Catalog::cached(opentide_kql::Dialect::Sentinel);
+        let defender = opentide_kql::Catalog::cached(opentide_kql::Dialect::Defender);
+        let mut tables: Vec<String> = sentinel
+            .tables
+            .iter()
+            .chain(&defender.tables)
+            .map(|t| t.name.clone())
+            .filter(|name| callable(name))
+            .collect();
         tables.sort();
         tables.dedup();
         let mut scalars = Vec::new();
         let mut aggregates = Vec::new();
-        for row in functions.functions {
-            if !callable(&row.name) {
+        for row in &sentinel.functions {
+            if row.deprecated.is_some() || row.profile.is_some() || !callable(&row.name) {
                 continue;
             }
             let function = Function {
                 required: row.parameters.iter().filter(|p| p.required).count(),
                 parameters: row.parameters.len(),
-                name: row.name,
+                name: row.name.clone(),
             };
             match row.kind.as_deref() {
                 Some("aggregate") => aggregates.push(function),
                 _ => scalars.push(function),
             }
         }
-        let mut operators: Vec<String> = operators
-            .operators
-            .into_iter()
-            .map(|o| o.name)
-            .filter(|name| callable(name))
-            .collect();
-        operators.sort();
-        operators.dedup();
-        let scalar_operators = scalar
+        let scalar_operators = sentinel
             .scalar_operators
-            .into_iter()
-            .map(|o| o.name)
+            .iter()
+            .filter(|o| o.deprecated.is_none())
+            .map(|o| o.name.clone())
             .filter(|name| name != "not()" && name != "matches regex")
             .collect();
         Kql {
             scalars,
             aggregates,
-            operators,
             scalar_operators,
             tables,
         }
@@ -274,7 +207,6 @@ mod tests {
             "{}",
             catalog.aggregates.len()
         );
-        assert!(catalog.operators.iter().any(|o| o == "where"));
         assert!(catalog.scalar_operators.iter().any(|o| o == "contains"));
         assert!(catalog.tables.len() > 50, "{}", catalog.tables.len());
         assert!(catalog.aggregates.iter().any(|f| f.name == "arg_max"));

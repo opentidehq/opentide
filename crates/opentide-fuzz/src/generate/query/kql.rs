@@ -264,7 +264,9 @@ impl Kql<'_, '_> {
     }
 
     /// An aggregate of `summarize`, now and then named, now and then the
-    /// `arg_max` / `arg_min` forms, which take `*` or columns.
+    /// `arg_max` / `arg_min` forms, which take `*` or columns. That form, one
+    /// aggregate in four, is hand-written: the shape of #2272 (a call with no
+    /// arguments), kept as one draw among many rather than tuned to it.
     fn aggregate(&mut self) -> String {
         let name = if self.d.flip() {
             let name = self.column();
