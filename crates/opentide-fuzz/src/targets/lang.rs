@@ -625,16 +625,16 @@ language! {
         eql: "eql" => Eql,
         kuery: "kuery" => Kuery,
         lucene: "lucene" => Lucene,
-        falco: "falco" => Falco,
-        cql: "cql" => Cql,
         datadog: "datadog" => Datadog,
-        exabeam: "exabeam" => Exabeam,
         yara: "yara" => Yara,
         yaral: "yaral" => Yaral,
     }
     generated {
         kql: "kql" => Kql via crate::generate::query::kql::query,
         spl: "spl" => Spl via crate::generate::query::spl::query,
+        falco: "falco" => Falco via crate::generate::query::falco::query,
+        cql: "cql" => Cql via crate::generate::query::cql::query,
+        exabeam: "exabeam" => Exabeam via crate::generate::query::exabeam::query,
     }
 }
 

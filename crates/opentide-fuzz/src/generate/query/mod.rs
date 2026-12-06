@@ -18,8 +18,14 @@
 
 pub mod catalog;
 pub mod combine;
+pub mod cql;
+pub mod exabeam;
+pub mod falco;
 pub mod kql;
 pub mod spl;
+
+#[cfg(test)]
+mod validity;
 
 #[cfg(test)]
 mod tests {
