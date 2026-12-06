@@ -231,8 +231,17 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
 - **Jobs.** `plan` (reads the last corpus's run, `actions: read`), one `fuzz` job per shard
   (`cargo xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
   then `triage --json` when a crash was kept; a crash does not fail the shard, a run that could not
-  complete without keeping one does), `merge` (the corpus) and `report` (the issues). Only `report`
-  holds `issues: write`.
+  complete without keeping one does), `merge` (the corpus), `reach` (below) and `report` (the
+  issues). Only `report` holds `issues: write`: `reach` replays fuzz inputs, so it has a read-only
+  token.
+- **Reach and its gate (#2889).** After `merge`, `reach` runs `cargo xtask coverage fuzz` over the
+  merged corpus on one runner (#2763) and `cargo xtask coverage gate --fuzz` on its `reach.json`
+  against the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]` table, with the last
+  night's `reach.json` as `--previous` (the `fuzz-reach` artifact of the run the corpus came from;
+  none the first night, so the floors alone). A crate that falls below a floor or more than the
+  ratchet fails the job, and so the nightly. `reach.json` and `reach-by-target/` are the `fuzz-reach`
+  artifact (30 days), uploaded whether the gate passed or not, and the step summary holds the
+  gate's table and each target's files and lines reached.
 - **The corpus is never committed.** The merge uploads the minimised corpus as the `fuzz-corpus`
   artifact (30 days). The next night's plan finds the newest one still kept on the same branch
   through the artifacts API, the shards download it (`actions/download-artifact` by run id) and pass
@@ -245,10 +254,10 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   signature, kind, location, reproducer and the minimised input in base64 (above 12,000 characters,
   an artifact of the run instead), ending "Part of #2759". Only `development`'s nights file; a Run
   workflow on another branch prints what it would (`report --dry-run`).
-- **Not yet.** The reach merge and its gate (`cargo xtask coverage fuzz` over the merged corpus,
-  #2763), the summary's inputs a second against a floor, and one engine build per class with only
-  the crates its targets reach instrumented (the review of #2796 measured +46% inputs a second for
-  `kql`). They need the merged corpus on one runner and a per-class build, and follow this.
+- **Not yet.** The summary's inputs a second against a floor (#2890), floors that only rise,
+  enforced (#2891), and one engine build per class with only the crates its targets reach
+  instrumented (#2892; the review of #2796 measured +46% inputs a second for `kql`). The last
+  needs the reach maps `reach` now uploads.
 
 ## Evidence
 

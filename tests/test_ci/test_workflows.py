@@ -455,7 +455,7 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     for on in ("workflow_call", "workflow_dispatch"):
         assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
     jobs = workflow["jobs"]
-    assert set(jobs) == {"plan", "fuzz", "merge", "report"}
+    assert set(jobs) == {"plan", "fuzz", "merge", "reach", "report"}
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     writers = {
         job_id
@@ -464,6 +464,15 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     }
     assert writers == {"report"}
     assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
+    # `reach` replays the corpus's inputs: it reads other runs' artifacts and writes nothing,
+    # and the gate fails the job (no `continue-on-error` on the step that runs it).
+    assert jobs["reach"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["reach"]["needs"] == ["plan", "merge"]
+    gate = next(s for s in jobs["reach"]["steps"] if "nightly_fuzz.py reach" in s.get("run", ""))
+    assert "continue-on-error" not in gate
+    upload = next(s for s in jobs["reach"]["steps"] if s.get("with", {}).get("name") == "fuzz-reach"
+                  and "upload-artifact" in s["uses"])  # fmt: skip
+    assert upload["if"] == "always()" and upload["with"]["retention-days"] == 30
     text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
     assert "--file-issues" in text and '"${GITHUB_REF}" == "refs/heads/development"' in text
     # The caller's job caps every job here: it grants what they ask, and the nightly's
