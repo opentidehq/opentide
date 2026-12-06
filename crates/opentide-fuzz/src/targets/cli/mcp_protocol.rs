@@ -101,9 +101,9 @@ pub fn framing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let _written = client_write.write_all(&data).await;
         let _closed = client_write.shutdown().await;
         drop(client_write);
-        let served = tokio::time::timeout(HANG, serving).await;
+        let stopped = tokio::time::timeout(HANG, serving).await;
         let _collected = tokio::time::timeout(HANG, collecting).await;
-        served.is_ok()
+        stopped.is_ok()
     });
     assert_eq!(
         outcome,
@@ -266,6 +266,23 @@ impl Written {
     }
 }
 
+/// Waits until the server has written `expected` responses with `id` (false), or a
+/// response with no id after the `base` before the request was written (true).
+async fn wait_for(written: &Written, id: &Value, expected: usize, base: usize) -> bool {
+    loop {
+        let woken = written.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        if written.responses_to(id) >= expected {
+            return false;
+        }
+        if written.headless() > base {
+            return true;
+        }
+        woken.await;
+    }
+}
+
 /// Runs a session: `initialize` with `version`, `initialized`, then each of
 /// `lines`, taking turns, then closes the input; checks what was written.
 fn session(version: &str, lines: &[Vec<u8>]) {
@@ -305,6 +322,7 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         let mut hung = None;
         let mut sent_lines: Vec<String> = Vec::new();
         let mut unnamed = false;
+        let mut forgiven: HashMap<String, usize> = HashMap::new();
         let mut all: Vec<Vec<u8>> = vec![initialize.into_bytes()];
         all.push(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec());
         all.extend(lines);
@@ -323,40 +341,31 @@ fn session(version: &str, lines: &[Vec<u8>]) {
             let expected = {
                 let count = sent.entry(id.to_string()).or_default();
                 *count += 1;
-                *count
+                // A request whose answer came with no id (a tolerated fault)
+                // is not one a later request with the same id waits behind.
+                count.saturating_sub(forgiven.get(&id.to_string()).copied().unwrap_or(0))
             };
             // Wait for the response: woken by each line the server writes. A
             // response with no id is the server's answer to a request it could
             // not name (a fault the oracle reports): the client does not wait
             // on for one that carries the id.
-            let waiting = async {
-                loop {
-                    let woken = written.wake.notified();
-                    tokio::pin!(woken);
-                    woken.as_mut().enable();
-                    if written.responses_to(&id) >= expected {
-                        return false;
-                    }
-                    if written.headless() > base {
-                        return true;
-                    }
-                    woken.await;
-                }
-            };
-            match tokio::time::timeout(HANG, waiting).await {
+            match tokio::time::timeout(HANG, wait_for(&written, &id, expected, base)).await {
                 Err(_) => {
                     hung = Some(String::from_utf8_lossy(&line).into_owned());
                     break;
                 }
-                Ok(true) => unnamed = true,
+                Ok(true) => {
+                    unnamed = true;
+                    *forgiven.entry(id.to_string()).or_default() += 1;
+                }
                 Ok(false) => {}
             }
         }
         let _closed = client_write.shutdown().await;
         drop(client_write);
-        let served = tokio::time::timeout(HANG, serving).await;
+        let stopped = tokio::time::timeout(HANG, serving).await;
         let _collected = tokio::time::timeout(HANG, collecting).await;
-        (hung, served.is_ok(), sent, unnamed, sent_lines)
+        (hung, stopped.is_ok(), sent, unnamed, sent_lines)
     });
     let Ok((hung, ended, sent, unnamed, sent_lines)) = outcome else {
         panic!("the runtime refused the session");
@@ -393,8 +402,15 @@ fn exactly_once(sent: &HashMap<String, usize>, lines: &[String], unnamed: bool) 
     }
     for (id, count) in &seen {
         let asked = sent.get(id).copied().unwrap_or(0);
-        assert_eq!(
-            *count, asked,
+        // After a tolerated response with no id, a request may have had that one
+        // for its answer: no id is answered more often than it was asked.
+        let ok = if unnamed {
+            *count <= asked
+        } else {
+            *count == asked
+        };
+        assert!(
+            ok,
             "id {id} was answered {count} times, asked {asked}: {lines:#?}"
         );
     }
