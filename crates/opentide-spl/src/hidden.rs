@@ -25,7 +25,6 @@
 
 use crate::scan::{end_quoted, macro_end, skip_comment, skip_hidden};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -56,10 +55,11 @@ enum Found {
 }
 
 impl Table {
-    fn new(source: &str) -> Self {
+    /// The table of `source`, built in `spans`, a buffer an earlier table left (empty or not).
+    fn new(source: &str, mut spans: Vec<Span>) -> Self {
+        spans.clear();
         let bytes = source.as_bytes();
         let len = bytes.len();
-        let mut spans = Vec::new();
         let mut i = 0;
         while i < len {
             // One proved scan from every byte that can open hidden text; what it found is a
@@ -105,8 +105,15 @@ impl Table {
 }
 
 thread_local! {
-    static SPANS: RefCell<Option<Rc<Table>>> = const { RefCell::new(None) };
+    static SPANS: RefCell<Option<Table>> = const { RefCell::new(None) };
+    /// The buffer of the last table this thread dropped, for the next analysis to fill: the table
+    /// costs no allocation once a thread has analysed a text of its size.
+    static SPARE: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
 }
+
+/// The most spans a thread keeps a buffer for between analyses (24 bytes each): a text with more
+/// gives its memory back.
+const KEPT: usize = 4096;
 
 /// What the installed table says of the start `i` of `source`, if it is the installed text's.
 fn lookup(source: &str, i: usize) -> Option<Found> {
@@ -121,12 +128,13 @@ fn lookup(source: &str, i: usize) -> Option<Found> {
 /// The hidden spans of `source` installed for the lints of one analysis, and the table before it
 /// put back on drop. The scope borrows `source`: the table is keyed by its address.
 #[must_use = "the spans are installed while the scope lives"]
-pub(crate) struct Scope<'a>(Option<Rc<Table>>, std::marker::PhantomData<&'a str>);
+pub(crate) struct Scope<'a>(Option<Table>, std::marker::PhantomData<&'a str>);
 
 pub(crate) fn scope(source: &str) -> Scope<'_> {
-    let spans = Rc::new(Table::new(source));
+    let buffer = SPARE.with(|spare| std::mem::take(&mut *spare.borrow_mut()));
+    let table = Table::new(source, buffer);
     Scope(
-        SPANS.with(|s| s.replace(Some(spans))),
+        SPANS.with(|s| s.replace(Some(table))),
         std::marker::PhantomData,
     )
 }
@@ -134,7 +142,18 @@ pub(crate) fn scope(source: &str) -> Scope<'_> {
 impl Drop for Scope<'_> {
     fn drop(&mut self) {
         let before = self.0.take();
-        SPANS.with(|s| *s.borrow_mut() = before);
+        let ours = SPANS.with(|s| s.replace(before));
+        if let Some(mut table) = ours {
+            table.spans.clear();
+            if table.spans.capacity() <= KEPT {
+                SPARE.with(|spare| {
+                    let mut spare = spare.borrow_mut();
+                    if table.spans.capacity() > spare.capacity() {
+                        *spare = table.spans;
+                    }
+                });
+            }
+        }
     }
 }
 
