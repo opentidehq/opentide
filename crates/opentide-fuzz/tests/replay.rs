@@ -190,6 +190,9 @@ target! {
     message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    lint: lint_saved, lint_random;
+    fix: fix_saved, fix_random;
+    index: index_saved, index_random;
     state: state_saved, state_random;
     promotion: promotion_saved, promotion_random;
     rewriters: rewriters_saved, rewriters_random;
@@ -205,6 +208,8 @@ target! {
     mcp: mcp_saved, mcp_random;
     jsonc: jsonc_saved, jsonc_random;
     redact: redact_saved, redact_random;
+    mcp_protocol: mcp_protocol_saved, mcp_protocol_random;
+    mcp_framing: mcp_framing_saved, mcp_framing_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
