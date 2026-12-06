@@ -181,6 +181,15 @@ fn parentheses_balance(text: &str) -> bool {
     depth == 0
 }
 
+/// Whether `text` starts with a KQL statement (`let`, `declare`), as a whole word.
+fn starts_a_statement(text: &str) -> bool {
+    let word = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default();
+    word.eq_ignore_ascii_case("let") || word.eq_ignore_ascii_case("declare")
+}
+
 /// The text with parentheses put round what they leave the meaning of: a
 /// whole KQL tabular expression (with no statement before it), a condition
 /// after the last `where` of a pipeline, a whole implicit SPL search.
@@ -190,8 +199,12 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
         return None;
     }
     match language {
-        // A control command (`.show`) is no expression to put in parentheses.
-        LanguageId::Kql if !text.contains(';') && !trimmed.starts_with('.') => {
+        // A control command (`.show`) is no expression to put in parentheses,
+        // nor is a statement: `let x = 1` alone is a query (it needs no `;`
+        // after the last statement), and `(let x = 1)` is not one.
+        LanguageId::Kql
+            if !text.contains(';') && !trimmed.starts_with('.') && !starts_a_statement(trimmed) =>
+        {
             Some(format!("({text}\n)"))
         }
         // An implicit search starts with a `field=value` term: `tstats` and
@@ -233,6 +246,18 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kql_statement_is_not_wrapped_in_parentheses() {
+        // `let r=n` alone is a query, and `(let r=n)` is not one (#2979).
+        for text in ["let r=n", "  LET r = 1", "declare query_parameters(p:int)"] {
+            assert_eq!(parenthesised(LanguageId::Kql, text), None, "{text}");
+        }
+        assert_eq!(
+            parenthesised(LanguageId::Kql, "letter | take 1").as_deref(),
+            Some("(letter | take 1\n)")
+        );
+    }
 
     #[test]
     fn a_condition_that_ends_a_subsearch_is_not_wrapped() {

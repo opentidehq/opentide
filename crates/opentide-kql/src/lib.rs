@@ -2784,6 +2784,25 @@ mod tests {
     }
 
     #[test]
+    fn a_last_let_statement_needs_no_semicolon_and_no_body() {
+        // Kusto takes `let x = 1` alone as a query (#2979): no code, however
+        // it is spelled, and wrapped in parentheses it is a parse error.
+        for query in ["let r=n", "let r = n\n", "let r = 1"] {
+            let r = analyze(query, Dialect::Core);
+            assert!(r.diagnostics.is_empty(), "{query}: {:?}", r.diagnostics);
+        }
+        let wrapped = analyze("(let r=n\n)", Dialect::Core);
+        assert!(
+            wrapped
+                .diagnostics
+                .iter()
+                .any(|d| d.code == codes::KQL_PARSE_ERROR),
+            "{:?}",
+            wrapped.diagnostics
+        );
+    }
+
+    #[test]
     fn control_command_is_unsupported() {
         let r = analyze(".show tables", Dialect::Core);
         let diag = r
