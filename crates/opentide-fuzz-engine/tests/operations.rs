@@ -667,7 +667,8 @@ fn the_figures_count_fuzzing_apart_from_the_load_of_the_corpus() {
         serde_json::from_slice::<serde_json::Value>(&bytes).expect("JSON")
     };
     let first = figures("2");
-    // The second run starts from the first's corpus: it runs every entry once before it fuzzes.
+    // The second run starts from the first's corpus: it runs every entry before it fuzzes, in
+    // the scan round and again in the round that fuzzes.
     let second = figures("3");
     let loaded = first["corpus"].as_u64().expect("a corpus");
     assert!(loaded > 0);
@@ -675,8 +676,9 @@ fn the_figures_count_fuzzing_apart_from_the_load_of_the_corpus() {
     let fuzzing = second["fuzz_executions"].as_u64().expect("fuzz_executions");
     assert!(fuzzing > 0, "{second}");
     assert!(
-        all >= fuzzing + loaded,
-        "the load ({loaded} inputs) is in `executions` and not in `fuzz_executions`: {second}"
+        all >= fuzzing + 2 * loaded,
+        "the corpus ({loaded} inputs) is loaded twice a run, by the scan and the reload, and \
+         that is in `executions` and not in `fuzz_executions`: {second}"
     );
     let wall = second["seconds"].as_f64().expect("seconds");
     let loop_seconds = second["fuzz_seconds"].as_f64().expect("fuzz_seconds");

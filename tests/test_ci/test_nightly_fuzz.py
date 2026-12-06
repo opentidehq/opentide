@@ -745,3 +745,40 @@ def test_the_table_shows_the_fuzzing_time_beside_the_wall_time(
     assert "| kql | deep | 3,600,000 | 60 | 264 | 1,000 | 556 | 900 | 40 | ok |" in (
         capsys.readouterr().out
     )
+
+
+def test_a_run_that_mostly_loaded_is_not_reported_plain_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    common: dict[str, Any] = {"run_minutes": 30, "fuzz_executions": 3_600_000}
+    stats_file(tmp_path, "loaded", fuzz_seconds=600.0, ended="time", **common)  # 10 of 30 min
+    stats_file(tmp_path, "plateaued", fuzz_seconds=600.0, ended="plateau", **common)
+    stats_file(tmp_path, "full", fuzz_seconds=1700.0, ended="time", **common)
+    stats_file(tmp_path, "oldrun", fuzz_seconds=600.0)  # no run_minutes: not judged
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["loaded"].mostly_loading
+    assert not rows["plateaued"].mostly_loading  # the plateau ended it on purpose
+    assert not rows["full"].mostly_loading
+    assert not rows["oldrun"].mostly_loading
+    assert nf.throughput(argparse.Namespace(stats=tmp_path, plan=None)) == 0
+    out = capsys.readouterr().out
+    assert "| ok, mostly loading |" in out
+    assert out.count("::warning title=Fuzz run mostly loading::") == 1
+    assert "mostly loading::loaded fuzzed 600 s of 1,800 s" in out
+
+
+def test_a_shard_records_the_budget_the_run_was_given(tmp_path: Path) -> None:
+    class Call(FakeCall):
+        def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+            if argv[3] == "run" and argv[4] == "kql":
+                out = Path(argv[argv.index("--out") + 1])
+                (out / "stats").mkdir(parents=True)
+                (out / "stats" / "summary.json").write_text(json.dumps({"executions": 1}))
+            return super().__call__(argv, stdout_path)
+
+    args = shard_args(tmp_path)
+    shards = json.loads((args.plan / "shards.json").read_text())
+    shards[0]["minutes"] = 2.0
+    (args.plan / "shards.json").write_text(json.dumps(shards))
+    nf.shard(args, Call({}))
+    assert json.loads((tmp_path / "work/stats/kql.json").read_text())["run_minutes"] == 2.0

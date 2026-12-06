@@ -379,6 +379,7 @@ def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> 
         target=target,
         class_=shard["class"],
         minutes=shard.get("class_minutes", shard["minutes"]),
+        run_minutes=shard["minutes"],
         floor_inputs=shard.get("floors", {}).get(target),
     )
     (work / "stats").mkdir(parents=True, exist_ok=True)
@@ -444,6 +445,9 @@ class Throughput:
     #: out (a figures file from before the engine wrote them has none: the whole run counts).
     fuzz_inputs: int | None = None
     fuzz_seconds: float | None = None
+    #: Seconds the run was given (`--minutes`), and why it ended (`time`, `plateau`, `restarts`).
+    run_seconds: float = 0.0
+    ended: str = ""
 
     @property
     def per_second(self) -> float:
@@ -458,6 +462,16 @@ class Throughput:
         if self.floor_inputs is None or self.planned_seconds <= 0:
             return None
         return self.floor_inputs / self.planned_seconds
+
+    @property
+    def mostly_loading(self) -> bool:
+        """The loops ran under half the run's time, and no plateau cut the run short."""
+        return (
+            self.fuzz_seconds is not None
+            and self.run_seconds > 0
+            and self.ended != "plateau"
+            and self.fuzz_seconds < self.run_seconds / 2
+        )
 
     @property
     def too_slow(self) -> bool:
@@ -488,6 +502,8 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
                     planned_seconds=float(raw.get("minutes", 0)) * 60,
                     fuzz_inputs=int(raw["fuzz_executions"]) if "fuzz_executions" in raw else None,
                     fuzz_seconds=float(raw["fuzz_seconds"]) if "fuzz_seconds" in raw else None,
+                    run_seconds=float(raw.get("run_minutes", 0)) * 60,
+                    ended=str(raw.get("ended", "")),
                 )
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -511,6 +527,8 @@ def render_throughput(
     for row in rows:
         floor = row.floor_per_second
         verdict = "no floor" if floor is None else "too slow" if row.too_slow else "ok"
+        if row.mostly_loading:
+            verdict += ", mostly loading"
         looped = "-" if row.fuzz_seconds is None else f"{row.fuzz_seconds:,.0f}"
         lines.append(
             f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {looped} | {row.seconds:,.0f} "
@@ -557,6 +575,13 @@ def throughput(args: argparse.Namespace) -> int:
             sys.stdout.write(
                 f"::warning title=Fuzz target too slow::{row.target} ran {row.per_second:,.0f} "
                 f"inputs a second, below its floor of {row.floor_per_second:,.0f}\n"
+            )
+    for row in rows:
+        if row.mostly_loading:
+            sys.stdout.write(
+                f"::warning title=Fuzz run mostly loading::{row.target} fuzzed "
+                f"{row.fuzz_seconds:,.0f} s of {row.run_seconds:,.0f} s: the rest went to "
+                "loading the corpus, so its rate rests on little fuzzing\n"
             )
     for target in missing:
         sys.stdout.write(
