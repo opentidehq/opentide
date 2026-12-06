@@ -15,6 +15,7 @@
 //!   platform): tenants, modifiers, deploy strategies, environment
 //!   references and Elastic stacks, with the same one-field-wrong rate.
 //! - [`vocab`]: a vocabulary document and the versions its keys name.
+//! - [`query`]: queries of KQL and SPL, drawn from the engines' catalogs (#2769).
 //! - [`render`]: JSON tree to YAML (every scalar style) and to TOML.
 //!
 //! Every generator is a pure function of its bytes. Running out of bytes is
@@ -26,6 +27,7 @@ pub mod draw;
 pub mod fault;
 pub mod objects;
 pub mod pools;
+pub mod query;
 pub mod render;
 pub mod vocab;
 
