@@ -199,14 +199,25 @@ fn message(u: &mut Unstructured<'_>, ids: &mut Ids) -> arbitrary::Result<String>
     })
 }
 
-/// Whether `line` is a request that asks for a response: a JSON object with a
-/// `method` and an `id` that is not null. The id, as the JSON it is written in.
+/// Whether `line` is one the server answers by its id: a JSON object with a
+/// non-null `id` that is not a response of the client's (no `method` and a
+/// `result` or an `error`). With a string `method` any such id counts, as the
+/// request it is; a line that is not a request (a `method` that is not a string,
+/// or none) is answered by its id too, when the id can be read (an invalid
+/// request is answered `-32600` with it, #2880). The id, as the JSON it is
+/// written in.
 fn request_id(line: &[u8]) -> Option<Value> {
     let message: Value = serde_json::from_slice(line).ok()?;
     let object = message.as_object()?;
-    object.get("method")?.as_str()?;
     let id = object.get("id")?;
-    (!id.is_null()).then(|| id.clone())
+    if id.is_null() {
+        return None;
+    }
+    let method = object.get("method");
+    if method.is_none() && (object.contains_key("result") || object.contains_key("error")) {
+        return None;
+    }
+    (method.is_some_and(Value::is_string) || readable_id(id)).then(|| id.clone())
 }
 
 /// One line the server wrote: one JSON-RPC 2.0 message of a shape the
@@ -690,5 +701,53 @@ mod tests {
         let unreadable = br#"{"jsonrpc":"2.0","method":"notifications/x","params":5}"#;
         assert!(request_id(unreadable).is_none() && !notification(unreadable));
         exactly_once(&sent, &[one(0), null_error.to_string()], 1, &HashMap::new());
+    }
+
+    /// A line the server answers by its id is a request for the client's count,
+    /// whatever else is wrong with it; a response of the client's, and a line
+    /// whose id cannot be read and that is no request, are not (#2963).
+    #[test]
+    fn a_line_with_a_readable_id_is_one_the_server_answers_by_it() {
+        for answered in [
+            br#"{"jsonrpc":"2.0","id":5,"method":7}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":5}"#,
+            br#"{"jsonrpc":"2.0","id":"a","method":null}"#,
+            br#"{"jsonrpc":"2.0","id":5,"method":"ping","params":5}"#,
+            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+        ] {
+            assert!(
+                request_id(answered).is_some(),
+                "{}",
+                String::from_utf8_lossy(answered)
+            );
+        }
+        for not in [
+            br#"{"jsonrpc":"2.0","id":5,"result":{}}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"m"}}"#,
+            br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","method":"ping"}"#,
+            // No method and an id that cannot be read: answered with null.
+            br#"{"jsonrpc":"2.0","id":1.5}"#,
+            br#"{"jsonrpc":"2.0","id":{}}"#,
+            b"not json",
+        ] {
+            assert!(
+                request_id(not).is_none(),
+                "{}",
+                String::from_utf8_lossy(not)
+            );
+        }
+    }
+
+    /// The two lines a review found the target fail on: a request with a `method`
+    /// that is not a string, and one with no `method`, are answered with their id.
+    #[test]
+    fn a_non_string_method_and_a_missing_one_are_answered_by_their_id() {
+        for line in [
+            br#"{"jsonrpc":"2.0","id":5,"method":7}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":5}"#,
+        ] {
+            session("2025-06-18", &[line.to_vec()]);
+        }
     }
 }
