@@ -1,26 +1,4 @@
 [[known]]
-target = "promotion"
-input = "known/promotion/anchor-target"
-issue = 2875
-
-[[class]]
-target = "promotion"
-code = "promotion_anchor_target"
-issue = 2875
-reason = "replacement() writes an anchor-only target (&x) as a plain scalar, which reads back as null and is refused; emitted only for that refusal of a target that starts with & and is written unquoted"
-
-[[known]]
-target = "promotion"
-input = "known/promotion/flow-target"
-issue = 2877
-
-[[class]]
-target = "promotion"
-code = "promotion_flow_target"
-issue = 2877
-reason = "replacement() writes a target with , [ ] { or } plain; in a flow-style block that is another document (refused or unreadable); emitted only for such a target, an unquoted replacement and a file with a flow mapping"
-
-[[known]]
 target = "jsonc"
 input = "known/jsonc/missing-comma"
 issue = 2841

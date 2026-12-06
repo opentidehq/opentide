@@ -856,10 +856,11 @@ mod tests {
         assert_eq!(after, [RULE.as_bytes(), keyed.as_bytes()]);
     }
 
-    /// Promoted text that does not read back fails the run, naming the
-    /// file; nothing is written.
+    /// A target that closes a flow mapping is written quoted: the promoted
+    /// flow block reads back with that one status, and nothing else changes
+    /// (#2877).
     #[test]
-    fn promoted_text_that_does_not_read_back_fails_the_run() {
+    fn a_target_that_closes_a_flow_mapping_is_written_quoted() {
         let flow = "name: R\nconfigurations:\n  splunk: {status: STAGING, query: x}\n";
         let settings = Settings {
             target: Some("LIVE}".into()),
@@ -869,14 +870,18 @@ mod tests {
             enabled: true,
         };
         let (outcome, _, after) = promote(&settings, &[("a.yaml", flow.as_bytes())], false, false);
-        let Err(Stop::Failed(message)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert!(
-            message.contains("a.yaml: cannot promote its statuses: "),
-            "{message}"
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let written = String::from_utf8(after[0].clone()).unwrap();
+        assert_eq!(
+            written,
+            "name: R\nconfigurations:\n  splunk: {status: \"LIVE}\", query: x}\n"
         );
-        assert_eq!(after[0], flow.as_bytes());
+        let document = opentide_schema::node::load(&written).unwrap();
+        let json = opentide_schema::configuration::merge::to_json(document.root_node().unwrap());
+        assert_eq!(
+            json["configurations"]["splunk"],
+            serde_json::json!({"status": "LIVE}", "query": "x"})
+        );
     }
 
     #[test]
