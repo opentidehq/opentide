@@ -362,9 +362,21 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
     format!("{}{new_text}{}", &text[..start], &text[end..])
 }
 
-/// Whether `declare_dataset` may refuse to edit `base`: the file is not TOML,
-/// or `logsources` is there and is not an array of tables (a value of another
-/// type, or an array holding something that is not a table).
+/// Whether `declare_dataset` may refuse to edit `base`, as #2846 refuses, and
+/// no more:
+///
+/// 1. the file is not TOML (`ImDocument::parse` fails; `toml` is the same
+///    parser, so one read stands for it);
+/// 2. `DeclaredDatasets::from_visibility` errs: its one error is the file not
+///    being TOML, so it is case 1 (an entry with no name, a name that is not a
+///    string, or an entry that is not a table is left out, never an error);
+/// 3. `logsources` is there and is neither an array of tables (`[[logsources]]`)
+///    nor a static array: a value of another type, an inline table, or a
+///    `[logsources]` table;
+/// 4. `insert_into_array` errs, which it does for a static array that holds
+///    an entry that is not an inline table, and when the array's span cannot
+///    be located, which a document read from the text always has (that one is
+///    a finding if it fires).
 fn refusal_is_justified(base: &str) -> bool {
     let Ok(table) = toml::from_str::<TomlTable>(base) else {
         return true;
@@ -801,6 +813,52 @@ mod tests {
         ));
         assert!(!refusal_is_justified("[[logsources]]\nname = \"A\"\n"));
         assert!(!refusal_is_justified("other = 1\n"));
+    }
+
+    /// Refusal is for exactly what #2846 refuses, and an edit for the rest:
+    /// each base the outcome and `refusal_is_justified` agree on.
+    #[test]
+    fn declare_dataset_refuses_what_the_justification_says() {
+        for base in [
+            // Case 1 and 2: not TOML.
+            "[[logsources\n",
+            "logsources = [\n",
+            // Case 3: not an array of tables, nor a static array.
+            "logsources = 1\n",
+            "logsources = \"x\"\n",
+            "logsources = { name = \"A\" }\n",
+            "[logsources]\nname = \"A\"\n",
+            // Case 4: a static array with an entry that is not a table.
+            "logsources = [1]\n",
+            "logsources = [{ name = \"A\", system = \"splunk\" }, \"x\"]\n",
+            // Edited: TOML that `from_visibility` reads, leaving entries out.
+            "[[logsources]]\nname = 1\n",
+            "[[logsources]]\nsystem = \"splunk\"\n",
+            "logsources = [{ name = 1 }]\n",
+            "logsources = []\n",
+            "logsources = [{ name = \"A\", system = \"splunk\" }]\n",
+            "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n",
+            "other = 1\n",
+            "",
+        ] {
+            let refused = matches!(
+                declare_dataset(Some(base), "splunk", "x"),
+                DatasetDeclaration::Refused(_)
+            );
+            assert_eq!(refused, refusal_is_justified(base), "{base:?}");
+            assert_eq!(
+                refused,
+                DeclaredDatasets::from_visibility(base).is_err()
+                    || toml::from_str::<TomlTable>(base).is_ok_and(|t| t
+                        .0
+                        .member("logsources")
+                        .is_some_and(|v| match v {
+                            Json::Array(items) => items.iter().any(|i| i.as_object().is_none()),
+                            _ => true,
+                        })),
+                "{base:?}"
+            );
+        }
     }
 
     /// The edit parses and declares the name, for the shapes of `logsources`
