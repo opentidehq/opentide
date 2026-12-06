@@ -41,8 +41,8 @@ pub use http::{Method, StatusCode};
 /// search), and whether it may be sent again after an answer when that is
 /// not its method's (Sysdig's versioned `PUT`).
 ///
-/// Its `Debug` shows the URL without its query or credentials, each header
-/// name with a credential's value hidden, and the body's length only.
+/// Its `Debug` shows the URL without its query or credentials, the header
+/// names without their values, and the body's length only.
 #[derive(Clone)]
 pub struct Request {
     method: Method,
@@ -77,30 +77,30 @@ pub(crate) fn is_credential_header(name: &HeaderName) -> bool {
     CREDENTIAL_HEADERS.contains(&name.as_str())
 }
 
+/// *url* as `Debug` output shows it: scheme, host, port and path only. The
+/// query (an API key or token passed as a parameter), the userinfo and the
+/// fragment are never printed (#2847).
+pub(crate) fn url_shown(url: &url::Url) -> String {
+    let mut shown = url.clone();
+    shown.set_query(None);
+    shown.set_fragment(None);
+    let _ = shown.set_username("");
+    let _ = shown.set_password(None);
+    shown.to_string()
+}
+
+/// *headers* as `Debug` output shows them: the names only, since a value may
+/// be a session, token or cookie whatever its name (#2847).
+fn header_names(headers: &HeaderMap) -> Vec<&str> {
+    headers.keys().map(HeaderName::as_str).collect()
+}
+
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut url = self.url.clone();
-        url.set_query(None);
-        url.set_fragment(None);
-        let _ = url.set_username("");
-        let _ = url.set_password(None);
-        let headers: Vec<(&str, &dyn std::fmt::Debug)> = self
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                let shown: &dyn std::fmt::Debug =
-                    if value.is_sensitive() || is_credential_header(name) {
-                        &"***"
-                    } else {
-                        value
-                    };
-                (name.as_str(), shown)
-            })
-            .collect();
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("url", &url.as_str())
-            .field("headers", &headers)
+            .field("url", &url_shown(&self.url))
+            .field("header_names", &header_names(&self.headers))
             .field("body_bytes", &self.body.as_ref().map(Vec::len))
             .field("timeout", &self.timeout)
             .field("idempotent", &self.idempotent)
@@ -377,7 +377,11 @@ impl RequestBuilder {
 
 /// An answer: its status, headers and URL, how long it took to come, and
 /// its body, read whole, or why it could not be.
-#[derive(Debug)]
+///
+/// Its `Debug` shows the status, the URL's scheme, host and path, the header
+/// names, the timings, and the body's length or the failure's kind: never the
+/// query, a header value or a byte of the body, which may be a key, a session
+/// or an access token (#2847).
 pub struct Response {
     status: StatusCode,
     headers: HeaderMap,
@@ -385,6 +389,23 @@ pub struct Response {
     elapsed: Duration,
     reading: Duration,
     body: Result<Vec<u8>, TransportFailure>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("Response");
+        debug
+            .field("status", &self.status)
+            .field("url", &url_shown(&self.url))
+            .field("header_names", &header_names(&self.headers))
+            .field("elapsed", &self.elapsed)
+            .field("reading", &self.reading);
+        match &self.body {
+            Ok(body) => debug.field("body_bytes", &body.len()),
+            Err(failure) => debug.field("body_failure", &failure.kind()),
+        };
+        debug.finish()
+    }
 }
 
 impl Response {
@@ -483,6 +504,21 @@ pub enum TransportFailure {
     },
     /// The run was cancelled.
     Cancelled,
+}
+
+impl TransportFailure {
+    /// Which way it failed, without the reason's text.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Connect { .. } => "connect",
+            Self::Timeout => "timeout",
+            Self::Deadline { .. } => "deadline",
+            Self::CertificateRefused { .. } => "certificate refused",
+            Self::Unreachable { .. } => "unreachable",
+            Self::Answer { .. } => "answer",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 /// The wire of one tenant.
@@ -1199,9 +1235,11 @@ mod tests {
             assert!(!shown.contains(secret), "{secret} in {shown}");
         }
         assert!(
-            shown.contains("application/json") && shown.contains("https://tenant.example/api"),
+            shown.contains("accept") && shown.contains("https://tenant.example/api"),
             "{shown}"
         );
+        // Header values are never shown, whatever the header (#2847).
+        assert!(!shown.contains("application/json"), "{shown}");
     }
 
     /// A URL or header that does not parse is refused in words, with no URL

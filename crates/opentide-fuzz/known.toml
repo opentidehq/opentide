@@ -129,3 +129,14 @@ target = "datadog"
 code = "selection_range_at_end"
 issue = 2830
 reason = "selectionRange at the end of a text answers a parent that does not contain it"
+
+[[known]]
+target = "catalogs"
+input = "known/catalogs/declare-empty-logsources-array"   # declare_dataset on `logsources = []`
+issue = 2795
+
+[[class]]
+target = "catalogs"
+code = "declare_dataset_toml"
+issue = 2795
+reason = "declare_dataset on a visibility.toml with a static `logsources = []` writes a file that is not TOML; only the comparison of sources after the edit is skipped for such an input"

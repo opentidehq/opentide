@@ -80,6 +80,10 @@ pub(crate) struct ClientCaps {
     /// The client applies `RenameFile` operations (`workspaceEdit.documentChanges`
     /// and `resourceOperations: ["rename"]`): a `filename_slug` fix renames the file.
     pub rename_files: bool,
+    /// The client shows a code action with a `disabled` reason, and does not
+    /// apply it (`codeAction.disabledSupport`): `visibility.toml` that cannot
+    /// be edited safely is explained rather than left without an action.
+    pub disabled_code_actions: bool,
     pub code_description: bool,
     pub deprecated_tag: bool,
     pub related_information: bool,

@@ -1,0 +1,269 @@
+//! `text` and `text_bound`: hex, line endings, templates, de-duplication,
+//! shell words and the length bound.
+
+use std::borrow::Cow;
+
+use arbitrary::{Result, Unstructured};
+use opentide_core::text::{
+    fill, hex, newline_of, sha256_hex, shell_line, shell_word, unique, universal_newlines,
+    with_newlines_of,
+};
+use opentide_core::text_bound::{self, TEXT_LIMIT};
+
+pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+    match u.arbitrary::<u8>()? % 6 {
+        0 => hex_digits(u),
+        1 => line_endings(u),
+        2 => templates(u),
+        3 => uniqueness(u),
+        4 => shell(u),
+        _ => bound(u),
+    }
+}
+
+fn hex_digits(u: &mut Unstructured<'_>) -> Result<()> {
+    let bytes: Vec<u8> = u.arbitrary()?;
+    let digits = hex(&bytes);
+    assert_eq!(digits.len(), 2 * bytes.len(), "{bytes:?}");
+    assert!(
+        digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{digits}"
+    );
+    let back: Vec<u8> = (0..digits.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("two hex digits"))
+        .collect();
+    assert_eq!(back, bytes);
+    let digest = sha256_hex(&bytes);
+    assert_eq!(digest.len(), 64, "{digest}");
+    assert!(
+        digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    );
+    assert_eq!(digest, sha256_hex(&bytes), "a digest of the same bytes");
+    Ok(())
+}
+
+/// The text `written` and `original` give: lines of `written` in
+/// `original`'s ending. The line breaks of a text are `\r\n`, a lone `\r`
+/// and `\n`.
+fn line_endings(u: &mut Unstructured<'_>) -> Result<()> {
+    // Text made of what matters, so that breaks are common.
+    let piece = |u: &mut Unstructured<'_>| -> Result<String> {
+        let mut out = String::new();
+        for _ in 0..u.int_in_range(0..=24)? {
+            out.push_str(match u.int_in_range(0..=6)? {
+                0 => "\r\n",
+                1 => "\r",
+                2 => "\n",
+                3 => "a",
+                4 => "é",
+                5 => "😀",
+                _ => " ",
+            });
+        }
+        Ok(out)
+    };
+    let written = piece(u)?;
+    let original = piece(u)?;
+    let ending = newline_of(&original);
+    assert_eq!(
+        ending,
+        if original.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        },
+        "{original:?}"
+    );
+
+    let read = universal_newlines(&written);
+    let by_hand = written.replace("\r\n", "\n").replace('\r', "\n");
+    assert_eq!(read, by_hand, "{written:?}");
+    assert!(!read.contains('\r'));
+    assert_eq!(
+        matches!(read, Cow::Borrowed(_)),
+        !written.contains('\r'),
+        "borrowed only when there is nothing to change: {written:?}"
+    );
+
+    let out = with_newlines_of(written.clone(), &original);
+    assert_eq!(
+        universal_newlines(&out),
+        read,
+        "the lines are the same: {written:?} in {original:?} is {out:?}"
+    );
+    if ending == "\n" {
+        assert!(!out.contains('\r'), "{written:?} in {original:?}: {out:?}");
+    } else {
+        let bytes = out.as_bytes();
+        for (at, &b) in bytes.iter().enumerate() {
+            assert!(
+                b != b'\n' || (at > 0 && bytes[at - 1] == b'\r'),
+                "a bare \\n: {written:?} in {original:?}: {out:?}"
+            );
+            assert!(
+                b != b'\r' || bytes.get(at + 1) == Some(&b'\n'),
+                "a bare \\r: {written:?} in {original:?}: {out:?}"
+            );
+        }
+    }
+    // Written again in the same ending it is what it was.
+    assert_eq!(with_newlines_of(out.clone(), &original), out);
+    Ok(())
+}
+
+/// A name or a value for a template: braces, text and the empty string.
+fn word(u: &mut Unstructured<'_>) -> Result<String> {
+    let mut out = String::new();
+    for _ in 0..u.int_in_range(0..=4)? {
+        out.push_str(match u.int_in_range(0..=5)? {
+            0 => "{",
+            1 => "}",
+            2 => "a",
+            3 => "bé",
+            4 => "{a}",
+            _ => "",
+        });
+    }
+    Ok(out)
+}
+
+/// `fill`: each `{name}` up to the first `}` is its value, written as it is
+/// and never read again, and a placeholder no value names is kept. The
+/// reference here reads the text a character at a time.
+fn templates(u: &mut Unstructured<'_>) -> Result<()> {
+    let mut values: Vec<(String, String)> = Vec::new();
+    for _ in 0..u.int_in_range(0..=3)? {
+        values.push((word(u)?, word(u)?));
+    }
+    let template = {
+        let mut out = String::new();
+        for _ in 0..u.int_in_range(0..=8)? {
+            out.push_str(&word(u)?);
+        }
+        out
+    };
+    let pairs: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let filled = fill(&template, &pairs);
+
+    let mut expected = String::new();
+    let mut rest = template.as_str();
+    while let Some(open) = rest.find('{') {
+        expected.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            expected.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let name = &after[..close];
+        match pairs.iter().find(|(key, _)| *key == name) {
+            Some((_, value)) => expected.push_str(value),
+            None => {
+                expected.push('{');
+                expected.push_str(name);
+                expected.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    expected.push_str(rest);
+    assert_eq!(filled, expected, "{template:?} with {pairs:?}");
+    assert_eq!(fill(&template, &[]), template, "no value fills nothing");
+    Ok(())
+}
+
+fn uniqueness(u: &mut Unstructured<'_>) -> Result<()> {
+    let mut items: Vec<String> = Vec::new();
+    for _ in 0..u.int_in_range(0..=12)? {
+        items.push(match u.int_in_range(0..=5)? {
+            0 => "é".into(),
+            1 => "e\u{301}".into(),
+            2 => "É".into(),
+            3 => String::new(),
+            _ => u.arbitrary::<String>()?,
+        });
+    }
+    let kept = unique(items.iter().cloned());
+    let mut expected: Vec<String> = Vec::new();
+    for item in &items {
+        if !expected.contains(item) {
+            expected.push(item.clone());
+        }
+    }
+    assert_eq!(kept, expected, "each once, in the order each first came");
+    assert_eq!(unique(kept.iter().cloned()), kept, "twice is once");
+    Ok(())
+}
+
+fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+    let mut words: Vec<String> = Vec::new();
+    for _ in 0..u.int_in_range(0..=4)? {
+        words.push(match u.int_in_range(0..=4)? {
+            0 => "plain-word_1.txt".into(),
+            1 => String::new(),
+            2 => "a\0b".into(),
+            _ => u.arbitrary::<String>()?,
+        });
+    }
+    for word in &words {
+        let quoted = shell_word(word);
+        assert!(
+            !quoted.is_empty(),
+            "a word is never written as nothing: {word:?}"
+        );
+        if word.contains('\0') {
+            // No shell carries it: written as Rust writes a string.
+            assert!(
+                quoted.starts_with('"') && quoted.ends_with('"'),
+                "{word:?}: {quoted}"
+            );
+        } else if !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        {
+            assert_eq!(quoted, *word, "a safe word is left alone");
+        }
+    }
+    let line = shell_line(words.iter().map(String::as_str));
+    let joined = words
+        .iter()
+        .map(|w| shell_word(w).into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(line, joined.join(" "), "{words:?}");
+    Ok(())
+}
+
+fn bound(u: &mut Unstructured<'_>) -> Result<()> {
+    // Around the limit, and anywhere.
+    let len = match u.int_in_range(0..=3)? {
+        0 => TEXT_LIMIT - u64::from(u.int_in_range(0..=3u8)?),
+        1 => TEXT_LIMIT + u64::from(u.int_in_range(0..=3u8)?),
+        2 => u.arbitrary::<u64>()?,
+        _ => u64::from(u.arbitrary::<u16>()?),
+    };
+    let fits = len < u64::from(u32::MAX);
+    assert_eq!(text_bound::fits(len), fits, "{len}");
+    match text_bound::check_len(len) {
+        Ok(()) => assert!(fits, "{len}"),
+        Err(error) => {
+            assert!(!fits, "{len}");
+            assert_eq!(error.len, len);
+            assert!(error.to_string().contains(&len.to_string()), "{error}");
+        }
+    }
+    let text: String = u.arbitrary()?;
+    assert!(
+        text_bound::check_text(&text).is_ok(),
+        "a text this short is within the bound"
+    );
+    Ok(())
+}
