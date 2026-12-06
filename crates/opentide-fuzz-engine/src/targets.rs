@@ -17,6 +17,7 @@ const PLANTED: &[(&str, RunFn)] = &[
     ("plant-bytes", plant_bytes),
     ("plant-thread-hang", plant_thread_hang),
     ("plant-thread-spin", plant_thread_spin),
+    ("plant-thread-panic", plant_thread_panic),
 ];
 
 /// The byte that sets off the planted failures.
@@ -95,6 +96,19 @@ fn plant_thread_spin(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             }
         });
         std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+    Ok(())
+}
+
+/// Panics in a thread of its own while the main thread waits for it, when the input starts with
+/// [`TRIGGER`]: a target whose work runs on a runtime's thread (#2838).
+fn plant_thread_panic(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+    count_bytes(&bytes);
+    if bytes.first() == Some(&TRIGGER) {
+        let length = bytes.len();
+        let worker = std::thread::spawn(move || panic!("planted thread panic on {length} bytes"));
+        let _ = worker.join();
     }
     Ok(())
 }

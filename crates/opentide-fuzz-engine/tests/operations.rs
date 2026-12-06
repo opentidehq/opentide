@@ -198,6 +198,45 @@ fn a_timeout_with_the_work_on_a_spinning_thread_is_saved_whole() {
     }
 }
 
+/// A panic on a thread of the target's own, with the main thread waiting: the input is saved
+/// whole with the panic's signature, again and again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test")]
+fn a_panic_on_a_thread_of_the_target_is_saved_whole_with_its_signature() {
+    for seed in ["1", "2", "3"] {
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let dir = out.path().join("run");
+        let output = engine(&[
+            "run",
+            "plant-thread-panic",
+            "--seconds",
+            "6",
+            "--seed",
+            seed,
+            "--out",
+            dir.to_str().expect("UTF-8"),
+        ]);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(restarts(&stderr) >= 1, "{stderr}");
+        let (inputs, sidecars) = crashes(&dir);
+        assert_eq!((inputs.len(), sidecars.len()), (1, 1), "{inputs:?}");
+        let kept = signature(&sidecars[0]);
+        assert_eq!(kept["kind"], "panic");
+        assert!(
+            kept["signature"]
+                .as_str()
+                .expect("a key")
+                .ends_with("planted thread panic on # bytes"),
+            "{kept}"
+        );
+        assert_eq!(
+            std::fs::read(&inputs[0]).expect("the input").first(),
+            Some(&7)
+        );
+    }
+}
+
 #[test]
 fn memory_past_the_cap_is_out_of_memory_and_the_worker_goes_on() {
     let out = tempfile::tempdir().expect("a temporary directory");

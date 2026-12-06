@@ -101,7 +101,7 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
 }
 
 /// The tokens of a language: its keywords and punctuation, its function names and what
-/// [`extra`] adds, each once and none empty, sorted.
+/// `extra` adds, each once and none empty, sorted.
 pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
     let mut tokens: BTreeSet<&str> = BTreeSet::new();
     tokens.extend(extra(language).iter().copied());
