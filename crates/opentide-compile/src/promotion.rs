@@ -1165,6 +1165,9 @@ pub fn replacement(target: &str) -> Result<String, Error> {
         Value::Str(text) => text == target,
         _ => target == document.source().trim(),
     }) && !target.starts_with(['"', '\''])
+        // `,` `[` `]` `{` `}` end or open a node in a flow collection, where the
+        // block's status may be written (#2877): quoted, the text is a string in both.
+        && !target.contains([',', '[', ']', '{', '}'])
         && !yaml11_non_string(target);
     Ok(if plain {
         target.to_owned()
@@ -1370,15 +1373,17 @@ mod tests {
     }
 
     #[test]
-    fn a_rewrite_that_changes_more_is_refused() {
-        // In a flow mapping, a plain target with a comma becomes two keys.
+    fn a_flow_unsafe_target_is_quoted_in_a_flow_mapping() {
+        // In a flow mapping, a plain target with a comma would become two keys:
+        // it is written quoted, so the block reads back with one status (#2877).
         let flow = "name: R\nconfigurations:\n  splunk: {status: STAGING, query: x}\n";
-        assert_eq!(
-            promote(flow, &["STAGING"], "A, B"),
-            Err(Error::Refused(
-                "promotion would change more than the platform statuses".into()
-            ))
-        );
+        for target in ["A, B", "LIVE}", "[x]"] {
+            let promoted = promote(flow, &["STAGING"], target).unwrap().unwrap();
+            assert!(
+                promoted.contains(&format!("status: {}", node::double_quoted(target))),
+                "{target}: {promoted}"
+            );
+        }
     }
 
     /// A promoted block whose key is no string fails, named as written; one
@@ -1435,16 +1440,12 @@ mod tests {
         ));
     }
 
-    /// Promoted text that does not read back fails the run with the
-    /// loader's words and where (a target that closes a flow mapping).
+    /// A target that closes a flow mapping reads back, in a flow mapping and
+    /// in a block one (#2877).
     #[test]
-    fn promoted_text_that_does_not_read_back_is_unreadable() {
+    fn a_target_that_closes_a_flow_mapping_reads_back() {
         let flow = "name: R\nconfigurations:\n  splunk: {status: STAGING, query: x}\n";
-        let Err(Error::Unreadable(words)) = promote(flow, &["STAGING"], "LIVE}") else {
-            panic!("read back");
-        };
-        assert!(words.contains(" (line 3, column "), "{words}");
-        // The same target in a block mapping reads back.
+        assert!(promote(flow, &["STAGING"], "LIVE}").unwrap().is_some());
         assert!(promote(RULE, &["STAGING"], "LIVE}").unwrap().is_some());
     }
 
@@ -1471,6 +1472,10 @@ mod tests {
             "x #y",
             " x",
             "'x'",
+            "a, b",
+            "w}",
+            "[x]",
+            "{x}",
         ] {
             assert!(replacement(target).unwrap().starts_with('"'), "{target}");
         }
