@@ -537,3 +537,16 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert runs_[extract].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert runs_[scan].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
+
+
+def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
+    None
+):
+    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
+    description through the environment (never the shell text) and fetches the base."""
+    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
+    assert "${{" not in step["run"]
+    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]

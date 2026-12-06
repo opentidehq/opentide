@@ -541,6 +541,9 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("editors/zed/opentide.json", {"wiring"}),
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),
+        # The tables that hold a fuzz floor: the floors-only-rise step (#2891).
+        ("xtask/coverage.toml", {"wiring"}),
+        ("xtask/fuzz.toml", {"wiring"}),
         ("scripts/engine/oracles/README.md", {"wiring"}),
         ("highlights/generated/kql.tmLanguage.json", {"wiring"}),
         ("docs/engine/LANGUAGE.md", {"wiring", "website"}),

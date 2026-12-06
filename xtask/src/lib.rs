@@ -13,6 +13,7 @@ pub mod corpus;
 pub mod coverage;
 pub mod files;
 pub mod fuzz;
+pub mod fuzz_floors;
 pub mod languages;
 pub mod layers;
 pub mod lsp;
