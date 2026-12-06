@@ -285,13 +285,22 @@ pub fn deterministic<T: PartialEq + Debug>(key: &[u8], mut f: impl FnMut() -> T)
     true
 }
 
-/// A work counter's allowance: `count <= per_byte * n + fixed`.
+/// A work counter's allowance: `count <= per_kib * n / 1024 + fixed`. The slope is for a
+/// KiB so that it can be under 1 a byte (SPL's is a quarter).
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
-    /// `c`: units of work allowed for each byte of input.
-    pub per_byte: u64,
+    /// `c`: units of work allowed for each KiB of input.
+    pub per_kib: u64,
     /// `k`: units of work allowed to any input, however short.
     pub fixed: u64,
+}
+
+impl Budget {
+    /// The units of work allowed to `n` bytes.
+    #[must_use]
+    pub const fn allowed(self, n: usize) -> u64 {
+        (self.per_kib.saturating_mul(n as u64) / 1024).saturating_add(self.fixed)
+    }
 }
 
 /// The work counters stay under `c·n + k`: `count` is what a counter read on
@@ -306,63 +315,85 @@ pub struct Budget {
 /// # Panics
 /// When `count` is over the allowance.
 pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
-    let allowed = budget
-        .per_byte
-        .saturating_mul(n as u64)
-        .saturating_add(budget.fixed);
+    let allowed = budget.allowed(n);
     check!(
         "linear_work",
         count <= allowed,
-        "linear_work: {what}: {count} units of work on {n} bytes, over the {allowed} that {}·n + {} allows",
-        budget.per_byte,
+        "linear_work: {what}: {count} units of work on {n} bytes, over the {allowed} that {}/1024·n + {} allows",
+        budget.per_kib,
         budget.fixed
     );
 }
 
-/// What a language target's counters may take. **Provisional estimates**: the
-/// crates' `tests/*.rs` guards assert shapes (a parse once, no scan, a ratio of
-/// steps for four times the input), not a number for each byte, so these come
-/// from a small sweep and the replay corpus, with a factor of about two for
-/// room. #2792 owns the full n-sweep that replaces them with fitted slopes.
+/// What a language target's counters may take. The two that vary with the input (EQL's steps,
+/// SPL's nested scans) are **measured** by `tests/budgets.rs`: an n-sweep over the worst shapes
+/// the language crates' guards use (`analysis_runs.rs`, `long_runs.rs`, `subsearch_depth.rs`,
+/// `many_findings.rs`, `linear_ranges.rs`) and the replay's inputs, of 1 byte to 8 KiB by powers
+/// of two, and to 64 KiB for the shape that costs most. A measurement is the most work of the
+/// phases the target holds to its budget that matter (`targets::lang::measured_work`: the
+/// analysis, hover, completion and signature help at the two inner offsets, the whole-document
+/// requests). The test fails when a counter passes its budget, when a budget is more than twice
+/// the sweep's worst case, and when a shape's work grows faster than its size from 4 KiB up
+/// (twice the bytes, at most 2.5 times the work: a quadratic of any constant, which the budget's
+/// room for the worst shape lets through; EQL's n·log n shapes grow 1.05 to 1.16 times linear
+/// for a doubling, so none is exempt). Re-measure
+/// with `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture`
+/// (`OPENTIDE_SWEEP_FULL=1` takes every shape to 64 KiB, slowly).
 ///
 /// - KQL, ES|QL: the replay corpus took at most 2 and 1 parses
 ///   (`tests/parse_once.rs`, `tests/entry_points.rs` hold one parse a text).
-/// - EQL: a sweep of 0.1 to 6.4 thousand repeats of `and` chains, `|` stages, an
-///   `in` list, comments and lines took 0.54 to 3.45 steps a byte. Nesting
-///   parentheses past the parser's depth limit takes a flat 1.07 million steps
-///   whatever follows, so `fixed` is 2 million.
-/// - SPL (debug builds): closed subsearches took no nested scan
-///   (`tests/subsearch_depth.rs`); unclosed `[search ` took 2 a level, 0.25 a byte.
 /// - Scans from the start: none (`tests/linear_ranges.rs`).
 pub mod budgets {
     use super::Budget;
 
     /// `opentide_kql::inspect::parse_count`.
     pub const KQL_PARSES: Budget = Budget {
-        per_byte: 0,
+        per_kib: 0,
         fixed: 4,
     };
     /// `opentide_esql::parse_count`.
     pub const ESQL_PARSES: Budget = Budget {
-        per_byte: 0,
+        per_kib: 0,
         fixed: 2,
     };
-    /// `opentide_eql::steps`. The flat 2 million is slack that lets a quadratic
-    /// cost through below about 1,400 bytes: the deep-nesting cost it covers
-    /// and its replacement by a fitted bound are #2792's.
+    /// `opentide_eql::steps`.
+    ///
+    /// Measured (21 shapes, 1 B to 8 KiB, and 64 KiB for the worst): most shapes take 0.2 to 6.4
+    /// steps a byte, flat from 1 KiB. Four grow by a constant for each doubling of the text,
+    /// which is n·log n, by design: each problem's token is found by a binary search. The worst
+    /// is a call with empty arguments, `foo(, , , a)`: 22 steps a byte at 1 KiB, 35 at 64 KiB,
+    /// 2,282,224 steps on 65,536 bytes. The worst short text is 1,024 nested `(`, 48,735 steps
+    /// (48 a byte). The replay's 63 inputs took at most 187 steps on 538 bytes.
+    ///
+    /// Fit: `c·n + k` with c = 60 steps a byte, 1.72 times the worst case and 1.28 times the
+    /// worst short text, and k = 1,000, the cost of a short text. The old flat 2 million let a
+    /// quadratic cost through below 1.4 KB: over-deep nesting took 1.07 million steps before it
+    /// was refused, from quadratic walks of the edges at each level of a path (hover), of each
+    /// expression (analysis) and of each sign (typing). Those are linear now
+    /// (`opentide-eql`'s `tests/analysis_runs.rs`): a refused text takes about a step a byte, so
+    /// `k` is a short text's cost and covers no refusal.
     pub const EQL_STEPS: Budget = Budget {
-        per_byte: 8,
-        fixed: 2_000_000,
+        per_kib: 60 * 1024,
+        fixed: 1_000,
     };
     /// `opentide_core::scans_from_the_start`.
     pub const SCANS: Budget = Budget {
-        per_byte: 0,
+        per_kib: 0,
         fixed: 0,
     };
     /// `opentide_spl::nested_scans` (debug builds).
+    ///
+    /// Measured (27 shapes): every shape that closes its subsearches takes none. An unclosed
+    /// `[search ` takes two a level: a quarter of a step a byte in the analysis, and three times
+    /// that in the whole-document requests (semantic tokens and the compiled form, each an
+    /// analysis), 0.75 a byte, 24,570 steps on 32,769 bytes, the worst case (above 64 KiB the
+    /// target skips the whole-document requests). `a [ search ` takes 0.55 a byte. The
+    /// replay's 123 inputs took none.
+    ///
+    /// Fit: 1.125 a byte, 1.5 times the worst case, and k = 16.
     pub const SPL_NESTED: Budget = Budget {
-        per_byte: 1,
-        fixed: 4096,
+        per_kib: 1152,
+        fixed: 16,
     };
 }
 
@@ -778,7 +809,7 @@ mod tests {
     #[test]
     fn linear_work_accepts_work_under_the_line() {
         let budget = Budget {
-            per_byte: 2,
+            per_kib: 2 * 1024,
             fixed: 10,
         };
         linear_work("steps", 100, 210, budget);
@@ -793,7 +824,7 @@ mod tests {
             100,
             211,
             Budget {
-                per_byte: 2,
+                per_kib: 2 * 1024,
                 fixed: 10,
             },
         );
@@ -804,7 +835,7 @@ mod tests {
     fn linear_work_fires_on_quadratic_work_at_a_length_the_line_does_not_cover() {
         // c·n + k = 8·n + 64 holds for n = 8 (64 <= 128) and fails at n = 100.
         let budget = Budget {
-            per_byte: 8,
+            per_kib: 8 * 1024,
             fixed: 64,
         };
         linear_work("scans", 8, 8 * 8, budget);
