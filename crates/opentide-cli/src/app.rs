@@ -1082,11 +1082,26 @@ pub fn main(argv: &[String], version: &str) -> i32 {
         width: terminal_width(),
         interrupt,
     };
-    // The renderers decide whether to style (`App::console`); the console
-    // streams only make a Windows console read what they write.
-    let mut out = anstream::AutoStream::always(std::io::stdout()).lock();
-    let mut err = anstream::AutoStream::always(std::io::stderr());
+    let (mut out, mut err) = console_streams();
     run(argv, &env, &host, &mut out, &mut err)
+}
+
+/// The streams a command runs with. The renderers decide whether to style
+/// (`App::console`); these only make a Windows console read what they write.
+///
+/// Neither holds the `stdout` lock for the command's run: a lock held that long
+/// made the `println!` (or any write to `stdout`) of every thread but this one
+/// wait for it for ever, and `opentide mcp start`, which runs its handlers on
+/// other threads, stalled the answer of a handler that printed (#2962). Each
+/// write takes the lock for itself.
+fn console_streams() -> (
+    anstream::AutoStream<std::io::Stdout>,
+    anstream::AutoStream<std::io::Stderr>,
+) {
+    (
+        anstream::AutoStream::always(std::io::stdout()),
+        anstream::AutoStream::always(std::io::stderr()),
+    )
 }
 
 /// What `opentide --version` (or `-V`) prints when it is the only argument:
@@ -1126,3 +1141,56 @@ fn phases_and_subcommands(phases: &[String], matches: &clap::ArgMatches) -> Vec<
 
 #[cfg(test)]
 mod tests;
+
+/// #2962: a write to `stdout` from another thread, while a command's streams
+/// exist and while `opentide mcp start` has descriptor 1 reserved, is not held up
+/// and lands on stderr.
+#[cfg(all(test, unix))]
+mod stdout_lock_tests {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    const CHILD: &str = "OPENTIDE_CONSOLE_TEST_CHILD";
+
+    /// The child: a no-op in a normal run.
+    #[test]
+    fn console_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let (_out, _err) = super::console_streams();
+        let reserved = crate::mcp::stdio::reserve_stdout().unwrap();
+        // What a handler of the server does on a thread of the runtime.
+        let (done, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _written = writeln!(std::io::stdout(), "HANDLER-LINE");
+            let _sent = done.send(());
+        });
+        let answered = waiting.recv_timeout(Duration::from_secs(20)).is_ok();
+        reserved.writer().unwrap().write_all(b"FRAME\n").unwrap();
+        reserved.restore().unwrap();
+        assert!(answered, "a write to stdout waited for a lock for ever");
+    }
+
+    #[test]
+    fn a_write_to_stdout_from_a_thread_is_answered_and_lands_on_stderr() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::stdout_lock_tests::console_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(!stdout.contains("HANDLER-LINE"), "{stdout}");
+        assert!(stdout.contains("FRAME"), "{stdout}");
+        assert!(stderr.contains("HANDLER-LINE"), "{stderr}");
+    }
+}
