@@ -646,6 +646,7 @@ macro_rules! language {
     (
         raw { $($function:ident: $name:literal => $language:ident,)* }
         generated { $($gfunction:ident: $gname:literal => $glanguage:ident via $generator:path,)* }
+        generated_for_platform { $($pfunction:ident: $pname:literal => $planguage:ident via $pgenerator:path,)* }
     ) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -668,10 +669,27 @@ macro_rules! language {
             }
         )*
 
+        // The same, for a language whose generator writes the dialect of the
+        // platform the setting names (the profile of YARA).
+        $(
+            fn $pfunction(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+                let drawn = generated(u);
+                let setting = draw(u, LanguageId::$planguage);
+                if drawn {
+                    let query = $pgenerator(u, setting.platform);
+                    exercise_at(LanguageId::$planguage, &query, &setting, Effort::Light);
+                } else {
+                    exercise_with(LanguageId::$planguage, text(u), &setting);
+                }
+                Ok(())
+            }
+        )*
+
         /// The language targets, in the order cargo-fuzz's binaries had, and
         /// `query_at`.
         pub const TARGETS: &[Target] = &[
             $(Target { name: $gname, format: 3, run: $gfunction },)*
+            $(Target { name: $pname, format: 3, run: $pfunction },)*
             $(Target { name: $name, format: 2, run: $function },)*
             Target { name: "query_at", format: 1, run: query_at::run },
         ];
@@ -688,12 +706,14 @@ language! {
         cql: "cql" => Cql,
         datadog: "datadog" => Datadog,
         exabeam: "exabeam" => Exabeam,
-        yara: "yara" => Yara,
-        yaral: "yaral" => Yaral,
     }
     generated {
         kql: "kql" => Kql via crate::generate::query::kql::query,
         spl: "spl" => Spl via crate::generate::query::spl::query,
+        yaral: "yaral" => Yaral via crate::generate::query::yaral::query,
+    }
+    generated_for_platform {
+        yara: "yara" => Yara via crate::generate::query::yara::rule_for,
     }
 }
 
