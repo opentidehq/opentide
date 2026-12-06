@@ -90,6 +90,20 @@ pub enum Stack {
 }
 
 pub fn check(body: &str, stack: Stack) -> Verdict {
+    check_counted(body, stack).0
+}
+
+/// [`check`], and the work its automata constructions did (the units
+/// `WORK_BUDGET` bounds): what a test holds to a bound, which a clock cannot.
+/// Not part of the API.
+#[doc(hidden)]
+pub fn check_counted(body: &str, stack: Stack) -> (Verdict, u64) {
+    let mut work = 0u64;
+    let verdict = check_with(body, stack, &mut work);
+    (verdict, work)
+}
+
+fn check_with(body: &str, stack: Stack, total: &mut u64) -> Verdict {
     let chars: Vec<char> = body.chars().collect();
     let parsed = match Parser::new(&chars, stack).parse() {
         Ok(re) => re,
@@ -111,21 +125,30 @@ pub fn check(body: &str, stack: Stack) -> Verdict {
         };
     }
     let complex = match stack {
-        Stack::Es8 => too_complex(&parsed, stack),
+        Stack::Es8 => too_complex(&parsed, stack, total),
         Stack::Es9 => {
             // Recent 9.x releases collapse runs of quantifiers (`+?` becomes
             // `*`) before parsing; earlier ones do not. Report complexity
-            // only when both readings agree.
+            // only when both readings agree. The collapsed reading is the
+            // cheap one (a run of `+` after a character builds one automaton
+            // instead of one nested as deep as the run, which doubles at each
+            // level: #2896), so it goes first, and the other is built only
+            // when the collapsed one is too complex too.
             let collapsed = collapse_quantifiers(body);
-            let mut complex = too_complex(&parsed, stack);
-            if complex == Some(Verdict::TooComplex) && collapsed != body {
+            if collapsed == body {
+                too_complex(&parsed, stack, total)
+            } else {
                 let chars: Vec<char> = collapsed.chars().collect();
-                complex = match Parser::new(&chars, stack).parse() {
-                    Ok(re) => too_complex(&re, stack),
+                let reread = match Parser::new(&chars, stack).parse() {
+                    Ok(re) => too_complex(&re, stack, total),
                     Err(_) => None,
                 };
+                if reread == Some(Verdict::TooComplex) {
+                    too_complex(&parsed, stack, total)
+                } else {
+                    reread
+                }
             }
-            complex
         }
     };
     complex.unwrap_or(Verdict::Ok)
@@ -244,11 +267,18 @@ pub fn elasticsearch_problems(body: &str) -> Vec<Problem> {
 
 /// The compile verdict, or `None` when the construction is too large (or
 /// uses `<n-m>`) to evaluate here.
-fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
-    // The work this check has done, against `WORK_BUDGET`.
+fn too_complex(re: &Re, stack: Stack, total: &mut u64) -> Option<Verdict> {
+    // The work this check has done, against `WORK_BUDGET`; the caller's total
+    // gets it when the check is over.
     let mut work = 0u64;
+    let verdict = too_complex_with(re, stack, &mut work);
+    spend(total, work);
+    verdict
+}
+
+fn too_complex_with(re: &Re, stack: Stack, work: &mut u64) -> Option<Verdict> {
     let built = match stack {
-        Stack::Es9 | Stack::Es8 => re.build(stack, &mut work),
+        Stack::Es9 | Stack::Es8 => re.build(stack, work),
     };
     let a = match built {
         Ok(a) => a,
@@ -256,7 +286,7 @@ fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
         Err(Build::Unknown) => return None,
     };
     if stack == Stack::Es9 {
-        return match determinize(a, DETERMINIZE_WORK_LIMIT, &mut work) {
+        return match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
             Ok(_) => Some(Verdict::Ok),
             Err(Determinize::TooComplex) => Some(Verdict::TooComplex),
             Err(Determinize::OverBudget) => None,
@@ -268,7 +298,7 @@ fn too_complex(re: &Re, stack: Stack) -> Option<Verdict> {
     if a.len() == 0 || is_empty_language(&a) || is_total(&a) {
         return Some(Verdict::Ok);
     }
-    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, &mut work) {
+    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
         Ok(det) => det,
         Err(Determinize::TooComplex) => return Some(Verdict::TooComplex),
         Err(Determinize::OverBudget) => return None,
