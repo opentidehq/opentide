@@ -183,9 +183,11 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             let lower = text.to_ascii_lowercase();
             let at = lower.rfind("| where ")?;
             let (head, condition) = text.split_at(at + "| where ".len());
-            // A `]` is the end of a subsearch the condition is inside of: the
-            // closing parenthesis would land after it.
-            (!condition.contains(['|', ']'])).then(|| format!("{head}({condition}\n)"))
+            // A `]` is the end of a subsearch the condition is inside of, and a
+            // `)` its parentheses had not closed yet (an ES|QL subquery source):
+            // the closing parenthesis would land after it.
+            let balanced = condition.matches('(').count() == condition.matches(')').count();
+            (!condition.contains(['|', ']']) && balanced).then(|| format!("{head}({condition}\n)"))
         }
         LanguageId::Eql if !text.contains('|') => {
             let lower = text.to_ascii_lowercase();
@@ -215,6 +217,18 @@ mod tests {
         assert_eq!(
             parenthesised(LanguageId::Spl, plain).as_deref(),
             Some("a=1 | where (y=2 AND z < 3\n)")
+        );
+    }
+
+    #[test]
+    fn a_condition_inside_a_parenthesised_source_is_not_wrapped() {
+        // The `where` ends a subquery of `from (...)`: wrapping to the end of the
+        // text would put the closing parenthesis after the rest of the source list.
+        let query = "from (from a | where 0.0), logs-*";
+        assert_eq!(parenthesised(LanguageId::Esql, query), None);
+        assert_eq!(
+            parenthesised(LanguageId::Esql, "from a | where x > 1").as_deref(),
+            Some("from a | where (x > 1\n)")
         );
     }
 }
