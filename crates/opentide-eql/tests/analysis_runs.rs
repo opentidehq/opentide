@@ -305,6 +305,18 @@ fn a_broken_chain_of_not_is_linear() {
     );
 }
 
+/// A chain of unary signs is unwound to its operand once: each sign's type was found by a loop
+/// down the rest of the chain, quadratic in it (#2792).
+#[test]
+fn a_long_chain_of_signs_is_linear() {
+    assert_steps_linear(
+        "chained signs",
+        100,
+        |n| format!("process where {}1 == 1", "- ".repeat(n)),
+        |q| drop(analyze(q)),
+    );
+}
+
 /// Unclosed calls around a long run: a span's end is found from the end of each node's
 /// children, and hover spans only the child that holds the offset.
 #[test]
