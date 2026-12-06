@@ -28,6 +28,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// The most times a run starts a worker again, all cores together.
 pub const MAX_RESTARTS: u32 = 100;
 
+/// How long past the run's time a worker may go on before it is stopped: an input in flight (at
+/// most the engine's two-second limit), the last `stats.json` and the process's end.
+pub const GRACE: Duration = Duration::from_secs(5);
+
 /// What `run` is given.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -81,6 +85,9 @@ pub struct Core {
     pub elapsed_ms: u64,
     /// Workers started again after a crash.
     pub restarts: u32,
+    /// Whether a worker was still running at the deadline and the grace period, and was stopped.
+    /// Its corpus is on disk and its `stats.json` is the last it wrote.
+    pub overran: bool,
     /// Corpus entries in its folder at the end.
     pub corpus: usize,
     /// Entries it found first (the others it took from a core that had).
@@ -203,12 +210,17 @@ fn worker_command(
     command
 }
 
-/// Runs the worker `command` with its output in `log`, until it ends or the run is stopped.
-fn run_worker(
-    shared: &Shared<'_>,
-    mut command: Command,
-    log: &Path,
-) -> Result<std::process::ExitStatus> {
+/// How a worker ended.
+struct Stopped {
+    status: std::process::ExitStatus,
+    /// It was stopped for outstaying the deadline and the grace period.
+    overran: bool,
+}
+
+/// Runs the worker `command` with its output in `log`, until it ends, the run is stopped, or the
+/// deadline and [`GRACE`] have passed (the worker ends itself at the deadline; this is the bound
+/// for one that cannot).
+fn run_worker(shared: &Shared<'_>, mut command: Command, log: &Path) -> Result<Stopped> {
     let log = File::options().create(true).append(true).open(log)?;
     let mut child = command
         .stdin(Stdio::null())
@@ -218,11 +230,18 @@ fn run_worker(
         .context("start a worker")?;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status);
+            return Ok(Stopped {
+                status,
+                overran: false,
+            });
         }
-        if shared.stop.load(Ordering::Acquire) {
+        let overran = Instant::now() >= shared.deadline + GRACE;
+        if overran || shared.stop.load(Ordering::Acquire) {
             let _ = child.kill();
-            return Ok(child.wait()?);
+            return Ok(Stopped {
+                status: child.wait()?,
+                overran,
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -271,8 +290,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         let command = worker_command(options, index, &dir, seconds, core.restarts);
         let _ = std::fs::remove_file(dir.join("stats.json"));
         let spawned = Instant::now();
-        let status = match run_worker(shared, command, &log) {
-            Ok(status) => status,
+        let ended = match run_worker(shared, command, &log) {
+            Ok(ended) => ended,
             Err(error) => {
                 fail(shared, format!("core {index}: {error:#}"));
                 break;
@@ -285,6 +304,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
             core.fuzz_ms += stats.fuzz_ms;
         }
         core.elapsed_ms += u64::try_from(spawned.elapsed().as_millis()).unwrap_or(u64::MAX);
+        core.overran |= ended.overran;
+        let status = ended.status;
         // Crashes first: the ones this process saved.
         if let Err(error) = keep_crashes(shared, &dir) {
             fail(
@@ -295,6 +316,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         }
         match status.code() {
             Some(0) => break,
+            // Stopped at the deadline: not a crash, and no process starts after it.
+            _ if ended.overran => break,
             Some(2) => {
                 fail(
                     shared,
@@ -531,6 +554,13 @@ pub fn render(report: &Report) -> String {
         report.cores.len(),
         report.restarts()
     );
+    for index in (0..report.cores.len()).filter(|index| report.cores[*index].overran) {
+        let _ = writeln!(
+            text,
+            "fuzz: core {index}: still running {} s past the time, stopped",
+            GRACE.as_secs()
+        );
+    }
     let mut total = 0;
     for (index, core) in report.cores.iter().enumerate() {
         total += core.executions;
@@ -561,6 +591,70 @@ pub fn render(report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker that writes its figures and a corpus entry, then never ends: `exec` makes the
+    /// process the one `run_worker` kills.
+    const STUCK: &str = "#!/bin/sh\n\
+        while [ \"$1\" != \"--out\" ]; do shift; done\n\
+        out=$2\n\
+        echo '{\"executions\":7,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1}' > \"$out/stats.json\"\n\
+        echo kept > \"$out/corpus/entry\"\n\
+        exec sleep 20\n";
+
+    #[test]
+    fn a_worker_that_cannot_end_is_killed_at_the_deadline_plus_the_grace_and_its_work_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let exe = dir.path().join("stuck-worker");
+        std::fs::write(&exe, STUCK).expect("the stand-in");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut options = Options {
+            exe,
+            target: String::from("plant-bytes"),
+            duration: Duration::from_secs(1),
+            cores: 1,
+            seed: Some(1),
+            out: dir.path().join("run"),
+            seeds: Vec::new(),
+            plateau: None,
+            max_restarts: 10,
+            rss_limit_mb: 0,
+            prune: true,
+            chunk: 256,
+            recheck_execs: 1000,
+            cmp_per_site: 0,
+        };
+        let report = run(&options).expect("the run ends");
+        let wanted = options.duration + GRACE;
+        assert!(
+            report.elapsed >= wanted,
+            "killed early: {:?}",
+            report.elapsed
+        );
+        assert!(
+            report.elapsed < wanted + Duration::from_secs(3),
+            "killed late: {:?}",
+            report.elapsed
+        );
+        assert!(report.cores[0].overran, "{report:?}");
+        assert_eq!(report.restarts(), 0, "{report:?}");
+        assert_eq!(report.ended, Ended::TimeUp);
+        assert!(report.signatures.is_empty(), "{report:?}");
+        assert_eq!(report.cores[0].executions, 7, "the last stats are kept");
+        assert!(render(&report).contains("stopped"), "{}", render(&report));
+        let core = options.out.join("cores/0");
+        assert!(core.join("stats.json").is_file());
+        assert_eq!(
+            std::fs::read_to_string(core.join("corpus/entry")).expect("kept"),
+            "kept\n"
+        );
+        assert_eq!(report.corpus, 1, "the merge has it");
+        // A worker that ends before the grace is not marked.
+        options.exe = PathBuf::from("/bin/true");
+        options.duration = Duration::from_secs(1);
+        let quick = run(&options).expect("the run ends");
+        assert!(!quick.cores[0].overran, "{quick:?}");
+    }
 
     #[test]
     fn the_summary_adds_the_cores_and_keeps_the_most_edges() {

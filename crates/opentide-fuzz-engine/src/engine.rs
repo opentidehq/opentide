@@ -40,7 +40,7 @@ use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
@@ -254,16 +254,22 @@ pub struct Stats {
     pub fuzz_ms: u64,
 }
 
+/// Inputs the target ran: LibAFL's count less those the harness let go by past the deadline.
+fn executed<S: HasExecutions>(state: &S, skipped: &AtomicU64) -> u64 {
+    (*state.executions()).saturating_sub(skipped.load(Ordering::Relaxed))
+}
+
 /// Writes `<out>/stats.json`, atomically; a failure only costs the figures.
 fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     out: &Path,
     state: &S,
     before: u64,
     elapsed: Duration,
+    skipped: &AtomicU64,
     fuzz: (u64, Duration),
 ) {
     let figures = Stats {
-        executions: before + *state.executions(),
+        executions: before + executed(state, skipped),
         elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         corpus: state.corpus().count(),
         edges: covered(state),
@@ -274,6 +280,21 @@ fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
         let partial = out.join("stats.partial");
         if std::fs::write(&partial, text).is_ok() {
             let _ = std::fs::rename(&partial, out.join("stats.json"));
+        }
+    }
+}
+
+/// Removes the half-written files a killed process can leave in `dir`: `*.partial` (our own
+/// atomic writes) and `*.tmp`. A rename that never came leaves nothing a later run reads, but it
+/// is clutter the corpus tools would list.
+fn remove_unfinished_writes(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let unfinished = path
+            .extension()
+            .is_some_and(|extension| extension == "partial" || extension == "tmp");
+        if unfinished && path.is_file() {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -307,8 +328,12 @@ fn initial_inputs(options: &Options, with_seeds: bool) -> Vec<PathBuf> {
 struct Plan<'a> {
     /// The counters it observes.
     observed: &'a [(usize, usize)],
-    /// How long it may fuzz after loading the corpus (nothing: a scan).
-    budget: Duration,
+    /// When its loop ends (`None`: a scan, which only loads the corpus). An instant of the run,
+    /// not a length counted from the end of the load: a slow load cannot push it back.
+    until: Option<Instant>,
+    /// When the run's time is up. Past it, the harness stops running the target, so that the
+    /// load and the stages, which `fuzz_one` runs for as long as they take, end at once.
+    hard: Instant,
     /// The most inputs it runs, the load included.
     max_execs: Option<u64>,
     /// Whether the seeds start it (the first round) or only the corpus a round left.
@@ -328,14 +353,23 @@ struct Round {
     touched: Vec<(usize, usize)>,
 }
 
-/// Loads the corpus under `plan.observed` and fuzzes for `plan.budget`.
+/// Loads the corpus under `plan.observed` and fuzzes until `plan.until`.
 #[expect(
     clippy::too_many_lines,
     reason = "one LibAFL set-up, whose types are named where they are made"
 )]
 fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let run = options.run;
+    // Inputs the harness let go by after the deadline: they are not executions.
+    let skipped = AtomicU64::new(0);
+    let hard = plan.hard;
     let mut harness = |input: &BytesInput| {
+        // One clock read (tens of nanoseconds) for each input, so that a target taking 100 ms
+        // overruns by one input, not by the stages' batch of them.
+        if Instant::now() >= hard {
+            skipped.fetch_add(1, Ordering::Relaxed);
+            return ExitKind::Ok;
+        }
         let bytes = input.target_bytes();
         let bytes = bytes.to_slice();
         hooks::clear_log();
@@ -422,17 +456,19 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
     let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = Instant::now();
-    let loaded = *state.executions();
+    let loaded = executed(&state, &skipped);
     let loop_figures = |state: &_| {
         (
-            plan.fuzz_before.0 + *HasExecutions::executions(state) - loaded,
+            plan.fuzz_before.0 + executed(state, &skipped) - loaded,
             plan.fuzz_before.1 + started.elapsed(),
         )
     };
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
-    while started.elapsed() < plan.budget
-        && plan.max_execs.is_none_or(|most| *state.executions() < most)
+    while plan.until.is_some_and(|until| Instant::now() < until)
+        && plan
+            .max_execs
+            .is_none_or(|most| executed(&state, &skipped) < most)
     {
         if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
             write_stats(
@@ -440,6 +476,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
                 &state,
                 plan.before,
                 plan.began.elapsed(),
+                &skipped,
                 loop_figures(&state),
             );
             written = Some(Instant::now());
@@ -461,16 +498,18 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         &state,
         plan.before,
         plan.began.elapsed(),
+        &skipped,
         loop_figures(&state),
     );
     let mut summary = report(
         &state,
+        &skipped,
         instrumented,
         start_edges,
         started.elapsed(),
         observed,
     );
-    summary.loop_executions = *state.executions() - loaded;
+    summary.loop_executions = executed(&state, &skipped) - loaded;
     summary.loop_elapsed = started.elapsed();
     Ok(Round {
         report: summary,
@@ -486,7 +525,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
 /// over every counter, in pieces of `options.chunk`; the rounds that fuzz then observe only the
 /// pieces some input touched, and after `options.recheck_execs` inputs the next scan looks at
 /// every counter again, so code that became reachable is not left out for good. The corpus is on
-/// disk, so each round loads it again.
+/// disk, so each round loads it again: a second load is the price of a new observer, whose maps
+/// LibAFL fixes when the executor is built. The time is the run's: it counts from the start of
+/// the first load, and past it the harness runs no more inputs, so that a slow load or one slow
+/// entry through the stages overruns by at most the input in flight.
 ///
 /// # Errors
 /// When the corpus directories cannot be made or LibAFL refuses a step.
@@ -499,12 +541,21 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     })
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
+    for dir in [
+        options.out.clone(),
+        options.out.join("corpus"),
+        options.out.join("crashes"),
+    ] {
+        remove_unfinished_writes(&dir);
+    }
     let began = Instant::now();
+    let hard = began + options.duration;
     let all = regions();
     if !options.prune {
         let plan = Plan {
             observed: &all,
-            budget: options.duration,
+            until: Some(hard),
+            hard,
             max_execs: None,
             with_seeds: true,
             before: 0,
@@ -522,7 +573,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     loop {
         let scan = Plan {
             observed: &pieces,
-            budget: Duration::ZERO,
+            until: None,
+            hard,
             max_execs: None,
             with_seeds: first,
             before,
@@ -535,7 +587,6 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             first = false;
         }
         before += scanned.report.executions;
-        let left = options.duration.saturating_sub(began.elapsed());
         let keep = if scanned.touched.is_empty() {
             pieces.clone()
         } else {
@@ -543,7 +594,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         };
         let fuzzing = Plan {
             observed: &keep,
-            budget: left,
+            until: Some(hard),
+            hard,
             max_execs: Some(options.recheck_execs),
             with_seeds: false,
             before,
@@ -568,6 +620,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
 /// What a run did, from its state at the end.
 fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     state: &S,
+    skipped: &AtomicU64,
     instrumented: usize,
     start_edges: usize,
     elapsed: Duration,
@@ -575,7 +628,7 @@ fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
 ) -> Report {
     Report {
         instrumented,
-        executions: *state.executions(),
+        executions: executed(state, skipped),
         corpus: state.corpus().count(),
         start_edges,
         end_edges: covered(state),
@@ -671,6 +724,88 @@ mod tests {
         options.out = out.path().join("b");
         let whole = fuzz(&options).expect("the loop runs");
         assert_eq!(whole.observed, 256, "{whole:?}");
+    }
+
+    /// Takes 100 ms for an input, as `kql` does under instrumentation.
+    fn slow(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        std::thread::sleep(Duration::from_millis(100));
+        Ok(())
+    }
+
+    #[test]
+    fn a_slow_target_and_a_corpus_that_cannot_load_in_time_still_end_the_loop_on_time() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        // 100 seeds at 100 ms: the load alone takes 10 s, twice the budget (#2965).
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        for number in 0..100u8 {
+            std::fs::write(seeds.join(format!("seed{number}")), [number, 1, 2]).expect("a seed");
+        }
+        let run_out = out.path().join("run");
+        let mut options = Options::new(slow, Duration::from_secs(5), run_out.clone());
+        options.seed = Some(5);
+        options.seeds = vec![seeds];
+        let started = Instant::now();
+        let report = fuzz(&options).expect("the loop runs");
+        let wall = started.elapsed();
+        assert!(wall < Duration::from_secs(6), "{wall:?} {report:?}");
+        assert!(report.elapsed < Duration::from_secs(6), "{report:?}");
+        // The figures are the target's runs only: at most 5 s of 100 ms inputs, and not the
+        // inputs the harness let go by after the deadline.
+        assert!(
+            (10..=52).contains(&report.executions),
+            "executions: {report:?}"
+        );
+        let stats = read_stats(&run_out).expect("stats.json was written");
+        assert_eq!(stats.executions, report.executions);
+        assert!(stats.elapsed_ms < 6_000, "{stats:?}");
+    }
+
+    #[test]
+    fn inputs_let_go_by_after_the_deadline_are_not_fuzz_executions() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        // No seeds: eight random inputs start the corpus (0.8 s). Then each corpus entry goes
+        // through stages that run up to a hundred and more inputs, so the 2-second deadline
+        // falls inside a stage, whose rest the harness lets go by.
+        let mut options = Options::new(slow, Duration::from_secs(2), out.path().join("run"));
+        options.seed = Some(9);
+        let report = fuzz(&options).expect("the loop runs");
+        let stats = read_stats(&out.path().join("run")).expect("stats.json was written");
+        // At 100 ms an input, 2 s hold at most 20 runs (and a couple in flight at the edge):
+        // every input let go by would add to these if it were counted.
+        assert!(report.executions <= 22, "{report:?}");
+        assert!(report.loop_executions <= 14, "{report:?}");
+        assert_eq!(stats.executions, report.executions, "{stats:?}");
+        assert_eq!(stats.fuzz_executions, report.loop_executions, "{stats:?}");
+        assert!(stats.fuzz_executions <= stats.executions, "{stats:?}");
+    }
+
+    #[test]
+    fn a_killed_process_s_unfinished_writes_are_removed_and_real_files_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        for name in [
+            "stats.partial",
+            ".abc.partial",
+            ".x.tmp",
+            "stats.json",
+            "entry",
+        ] {
+            std::fs::write(dir.path().join(name), "x").expect("a file");
+        }
+        remove_unfinished_writes(dir.path());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["entry", "stats.json"]);
     }
 
     #[test]
