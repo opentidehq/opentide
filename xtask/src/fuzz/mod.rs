@@ -755,6 +755,19 @@ mod tests {
             "the language corpus seeds kql: {}",
             kql.len()
         );
+        // Every saved directory of the target that holds a file contributes one.
+        for directory in opentide_fuzz::saved::directories("kql", None) {
+            let files = opentide_fuzz::saved::files(&directory.path);
+            let Some(first) = files.first().and_then(|path| path.file_name()) else {
+                continue;
+            };
+            let first = first.to_string_lossy();
+            assert!(
+                kql.iter().any(|(name, _)| *name == *first),
+                "{}: no seed from it",
+                directory.path.display()
+            );
+        }
         // The corpus files' metadata line is gone, the setting is in front.
         let prefix = opentide_fuzz::targets::lang::corpus_prefix("kql");
         assert!(kql.iter().any(|(_, bytes)| bytes.starts_with(prefix)));

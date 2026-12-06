@@ -76,6 +76,11 @@ EVERYTHING = (
     "scripts/ci-local.sh",
 )
 
+#: Files inside one crate that another crate's tests read: a change to one marks that crate too
+#: (and its reverse dependencies). xtask/fuzz.toml is held to the harness's targets by
+#: crates/opentide-fuzz/tests/classes.rs, and xtask is no dependency of the harness.
+PATH_CRATES: tuple[tuple[str, tuple[str, ...]], ...] = (("xtask/fuzz.toml", ("opentide-fuzz",)),)
+
 #: (pattern, areas, crates) for the paths outside a workspace crate, first
 #: match wins. ``crates`` is a tuple of package names, or ``ALL`` for every
 #: crate of the workspace.
@@ -552,6 +557,9 @@ def plan_for_paths(
         if crate is not None:
             changed.add(crate)
             owned.add(crate)
+            for pattern, extra in PATH_CRATES:
+                if _matches(path, pattern):
+                    changed.update(extra)
             plan.areas.add("rust")
             if crate in shipped and not any(fnmatch.fnmatchcase(path, p) for p in NOT_SHIPPED):
                 plan.areas.add("python")
