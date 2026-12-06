@@ -1956,7 +1956,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # The runner's stable cargo reads the manifests: no toolchain install.
           RUSTUP_TOOLCHAIN: stable
-        run: python3 scripts/ci/pr_fuzz.py select --paths crates/opentide-kql/src/schema/new_tree.rs:3 --out fuzz-pr-plan # TEMPORARY #2766 measurement (warm run 2)
+        run: python3 scripts/ci/pr_fuzz.py select --paths crates/opentide-kql/src/schema/new_tree.rs:3 --out fuzz-pr-plan # TEMPORARY #2766 measurement (warm run 3)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:
