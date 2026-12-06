@@ -28,6 +28,10 @@ name: Engine fuzz weekly
 # The weekly deep run (#2782) and the reach and throughput work (#2957, #2960) change
 # engine-fuzz.yml; this file is apart from it, and reads its `fuzz-corpus` artifact.
 on:
+  # TEMPORARY (reverted before merge): a workflow file that is not on the default branch cannot
+  # be dispatched, so this branch's push runs it with small samples.
+  push:
+    branches: [ci/fuzz-weekly-mutants-differentials]
   schedule:
     - cron: "23 4 * * 0"
   workflow_dispatch:
@@ -74,9 +78,9 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
     env:
       GH_TOKEN: ${{ github.token }}
-      BASE_BRANCH: ${{ inputs.corpus-branch || github.ref_name }}
-      PER_CRATE: ${{ inputs.per-crate || '200' }}
-      CRATES: ${{ inputs.crates }}
+      BASE_BRANCH: ${{ inputs.corpus-branch || 'ci/fuzz-nightly-throughput' }}
+      PER_CRATE: ${{ inputs.per-crate || '3' }}
+      CRATES: ${{ inputs.crates || 'opentide-kuery,opentide-datadog' }}
       # `cargo mutants --list` reads the manifests only: the runner's stable cargo.
       RUSTUP_TOOLCHAIN: stable
     steps:
@@ -266,7 +270,7 @@ jobs:
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_IDLE_TIMEOUT: "0"
       GH_TOKEN: ${{ github.token }}
-      PER_TARGET: ${{ inputs.per-target || '400' }}
+      PER_TARGET: ${{ inputs.per-target || '20' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
