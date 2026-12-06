@@ -51,6 +51,26 @@ fn scan_string(
     Ok(())
 }
 
+/// Whether `token` is a number as JSON writes it: an optional `-`, `0` or a
+/// digit run without a leading zero, an optional fraction with a digit, and
+/// an optional exponent with a digit. `01`, `.5`, `1.`, `+1` and `1e` are not.
+fn is_json_number(token: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let rest = token.strip_prefix('-').unwrap_or(token);
+    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (rest, None),
+    };
+    let (integer, fraction) = match mantissa.split_once('.') {
+        Some((integer, fraction)) => (integer, Some(fraction)),
+        None => (mantissa, None),
+    };
+    digits(integer)
+        && (integer == "0" || !integer.starts_with('0'))
+        && fraction.is_none_or(digits)
+        && exponent.is_none_or(|e| digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
+}
+
 /// What the parser behind [`options`] reads that JSON with comments does
 /// not, found before it reads the text: a single-quoted string, a raw
 /// control character (a line break included) in a string, and a missing
@@ -128,18 +148,25 @@ fn check_strict(body: &str) -> Result<(), String> {
                 }
                 // A number ends at a `-` or `+` that is not an exponent's
                 // sign, so `1-2` and `-0.25-2` are two values (#2967).
-                let numeric = ch == '-' || ch.is_ascii_digit();
-                let mut previous = ch;
+                let numeric = matches!(ch, '-' | '+' | '.') || ch.is_ascii_digit();
+                let mut token = String::from(ch);
                 while let Some(&next) = chars.peek() {
                     if next.is_whitespace() || ",:{}[]\"'/".contains(next) {
                         break;
                     }
-                    if numeric && matches!(next, '-' | '+') && !matches!(previous, 'e' | 'E') {
+                    if numeric && matches!(next, '-' | '+') && !token.ends_with(['e', 'E']) {
                         break;
                     }
-                    previous = next;
+                    token.push(next);
                     step(next, &mut line, &mut column);
                     chars.next();
+                }
+                if numeric && !is_json_number(&token) {
+                    return fail(
+                        &format!("`{token}` is not a valid number"),
+                        at_line,
+                        at_column,
+                    );
                 }
                 last = Last::Value;
             }
@@ -467,6 +494,36 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_malformed_number_is_refused_with_its_position() {
+        for text in [
+            "[01]",
+            "[-025E-2]",
+            "[.5]",
+            "[1.]",
+            "[+1]",
+            "[1e]",
+            "[1e+]",
+            "[-]",
+            "[00]",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("is not a valid number"), "{text}: {error}");
+            assert!(error.contains("line 1 column 2"), "{text}: {error}");
+        }
+        let error = parse("[0,\n  01]").expect_err("second line");
+        assert!(error.contains("line 2 column 3"), "{error}");
+    }
+
+    #[test]
+    fn well_formed_numbers_are_accepted() {
+        let value = parse("[0, -0, 0.5, -0.0e1, 1E+3, 10, 1e-2]").unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([0, -0.0, 0.5, -0.0, 1000.0, 10, 0.01])
+        );
+    }
 
     #[test]
     fn a_missing_comma_after_a_number_is_refused_with_its_position() {
