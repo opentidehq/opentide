@@ -1,0 +1,16 @@
+diff --git a/crates/opentide-schema/src/objects/platform/microsoft_defender.rs b/crates/opentide-schema/src/objects/platform/microsoft_defender.rs
+index 605d9defc..ed9ddd48b 100644
+--- a/crates/opentide-schema/src/objects/platform/microsoft_defender.rs
++++ b/crates/opentide-schema/src/objects/platform/microsoft_defender.rs
+@@ -686,8 +686,9 @@ impl Duration {
+         // The unit is the last byte: a last character of more than one byte
+         // is no unit (#1926).
+         let last = bytes.len() - 1;
+-        let unit = bytes[last];
+-        let digits = &bytes[..last];
++        let (digits_text, unit_text) = text.split_at(last);
++        let unit = unit_text.as_bytes()[0];
++        let digits = digits_text.as_bytes();
+         assert(digits@ == bytes@.drop_last());
+         let (count, fits) = positive_count(digits)?;
+         if !fits {

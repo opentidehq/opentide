@@ -25,6 +25,28 @@ cores = 2
 minutes = 10
 plateau_minutes = 3
 
+[weekly]
+# The weekly deep run (#2782, `scripts/ci/nightly_fuzz.py plan --weekly`): a target, a runner of its
+# own. Each week fuzzes the `deep` targets of one row of `rotation` for `weekly.deep`'s time, never
+# cut short, and the `weekly.long` targets for theirs; the row is the weeks since the epoch,
+# modulo the rows, so every deep target comes round at least every three weeks (the five that
+# parse the most queries come round twice). `crates/opentide-fuzz/tests/classes.rs` holds the
+# rotation to the `deep` class: six targets a row, every deep target in some row.
+rotation = [
+    ["kql", "spl", "esql", "falco", "yara", "query_at"],
+    ["eql", "kuery", "lucene", "cql", "datadog", "kql"],
+    ["exabeam", "yaral", "spl", "esql", "eql", "lucene"],
+]
+
+[weekly.deep]
+cores = 4
+minutes = 240
+
+[weekly.long]
+targets = ["session", "serve", "mcp"]
+cores = 4
+minutes = 120
+
 [target]
 kql = { class = "deep" }
 spl = { class = "deep" }

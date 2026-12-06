@@ -38,7 +38,9 @@ WRITES = {
     ("nightly.yml", "mutants-report"): {"issues"},
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
+    ("fuzz-weekly.yml", "weekly"): {"issues"},
     ("engine-fuzz.yml", "report"): {"issues"},
+    ("engine-fuzz.yml", "history-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -455,15 +457,29 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     for on in ("workflow_call", "workflow_dispatch"):
         assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
     jobs = workflow["jobs"]
-    assert set(jobs) == {"plan", "fuzz", "merge", "reach", "report"}
+    assert set(jobs) == {
+        "plan",
+        "fuzz",
+        "merge",
+        "reach",
+        "report",
+        "history",
+        "history-report",
+    }
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     writers = {
         job_id
         for job_id, job in jobs.items()
         if "write" in " ".join(map(str, (job.get("permissions") or {}).values()))
     }
-    assert writers == {"report"}
+    assert writers == {"report", "history-report"}
     assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
+    assert jobs["history-report"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "issues": "write",
+    }
+    assert jobs["history"]["permissions"] == {"contents": "read"}
     # `reach` replays the corpus's inputs: it reads other runs' artifacts and writes nothing,
     # and the gate fails the job (no `continue-on-error` on the step that runs it).
     assert jobs["reach"]["permissions"] == {"contents": "read", "actions": "read"}
@@ -480,6 +496,37 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     caller = load(WORKFLOWS / "nightly.yml")["jobs"]["fuzz"]
     assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
     assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+
+
+def test_the_weekly_run_has_a_schedule_and_one_history_job_per_patch() -> None:
+    """#2782: the weekly schedule is fuzz-weekly.yml's, the benchmark's matrix lists each
+    `history/<issue>.patch`, and the record is carried as an artifact, never committed."""
+    workflow = load(WORKFLOWS / "engine-fuzz.yml")
+    weekly = load(WORKFLOWS / "fuzz-weekly.yml")
+    assert set(triggers(weekly)) == {"schedule", "workflow_dispatch"}
+    assert len(triggers(weekly)["schedule"]) == 1
+    caller = weekly["jobs"]["weekly"]
+    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
+    assert caller["with"]["mode"] == "weekly"
+    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+    assert set(triggers(weekly)["workflow_dispatch"]["inputs"]) == {
+        "minutes",
+        "targets",
+        "week",
+        "history-minutes",
+    }
+    for on in ("workflow_call", "workflow_dispatch"):
+        assert {"mode", "week", "history-minutes"} <= set(triggers(workflow)[on]["inputs"])
+    patches = sorted(
+        path.stem for path in (ROOT / "crates" / "opentide-fuzz" / "history").glob("*.patch")
+    )
+    matrix = workflow["jobs"]["history"]["strategy"]["matrix"]["issue"]
+    assert sorted(matrix) == patches
+    for job in ("history", "history-report"):
+        assert workflow["jobs"][job]["if"].endswith("needs.plan.outputs.mode == 'weekly'")
+    text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
+    assert "fuzz_history.py report" in text and "--file-issues" in text
+    assert not list((ROOT / "crates" / "opentide-fuzz").rglob("history.json"))
 
 
 def test_every_class_target_of_the_fuzz_config_is_planned() -> None:

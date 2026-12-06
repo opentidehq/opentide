@@ -1,0 +1,7 @@
+# The target each bug of `history/<issue>.patch` is hunted with (#2782's weekly benchmark,
+# `scripts/ci/fuzz_history.py`; `tests/bug_history.rs` holds this table to the patches and the
+# fuzz targets). A patch puts the fixed bug of the issue back; the target must be able to find it.
+2272 = "kql"
+1926 = "semantic"
+1927 = "semantic"
+1928 = "semantic"

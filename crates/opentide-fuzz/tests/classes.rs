@@ -84,3 +84,82 @@ fn a_class_fits_a_runner_and_a_shard() {
         }
     }
 }
+
+/// The weekly rotation's rows (`[weekly] rotation`), as target names.
+fn rotation(config: &toml::Table) -> Vec<Vec<String>> {
+    config["weekly"]["rotation"]
+        .as_array()
+        .expect("weekly.rotation")
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .expect("a row of target names")
+                .iter()
+                .map(|name| name.as_str().expect("a target name").to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+fn class_of<'a>(config: &'a toml::Table, target: &str) -> &'a str {
+    config["target"][target]["class"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{target}: no class"))
+}
+
+#[test]
+fn the_weekly_rotation_runs_six_deep_targets_a_week_and_every_deep_target_in_three() {
+    let config = config();
+    let rows = rotation(&config);
+    assert_eq!(rows.len(), 3, "every deep target comes round every 3 weeks");
+    let mut seen = BTreeSet::new();
+    for (week, row) in rows.iter().enumerate() {
+        assert_eq!(row.len(), 6, "week {week}: six deep targets");
+        let distinct: BTreeSet<&String> = row.iter().collect();
+        assert_eq!(distinct.len(), row.len(), "week {week}: a target twice");
+        for target in row {
+            assert!(
+                config["target"]
+                    .as_table()
+                    .expect("[target]")
+                    .contains_key(target),
+                "week {week}: {target} is no target of xtask/fuzz.toml"
+            );
+            assert_eq!(class_of(&config, target), "deep", "week {week}: {target}");
+            seen.insert(target.as_str());
+        }
+    }
+    let deep: BTreeSet<&str> = config["target"]
+        .as_table()
+        .expect("[target]")
+        .keys()
+        .map(String::as_str)
+        .filter(|name| class_of(&config, name) == "deep")
+        .collect();
+    let missing: Vec<_> = deep.difference(&seen).collect();
+    assert!(missing.is_empty(), "deep targets in no week: {missing:?}");
+}
+
+#[test]
+fn the_weekly_runs_fit_a_runner() {
+    let config = config();
+    let weekly = config["weekly"].as_table().expect("[weekly]");
+    for name in ["deep", "long"] {
+        let entry = weekly[name].as_table().expect("a weekly table");
+        let cores = entry["cores"].as_integer().expect("cores");
+        assert!((1..=4).contains(&cores), "{name}: a runner has 4 cores");
+        // A job's limit is 6 hours; the engine's build and `cmin` take the rest.
+        let minutes = number(&entry["minutes"]);
+        assert!(minutes > 0.0 && minutes <= 300.0, "{name}: {minutes}");
+    }
+    for target in weekly["long"]["targets"].as_array().expect("long.targets") {
+        let target = target.as_str().expect("a target name");
+        assert!(
+            config["target"]
+                .as_table()
+                .expect("[target]")
+                .contains_key(target),
+            "weekly.long: {target} is no target of xtask/fuzz.toml"
+        );
+    }
+}
