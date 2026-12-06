@@ -50,6 +50,99 @@ mod tests {
             .collect()
     }
 
+    /// The `generated-*` seeds of `seeds/kql` and `seeds/spl`: each name, and what the
+    /// query its bytes draw must contain. The bytes are read through the
+    /// generator and the engines' catalogs, so a change to a catalog can change
+    /// what a seed draws: this test says which seed no longer draws its construct
+    /// (`regenerate_seeds` writes new bytes; run it with `--ignored`).
+    const NAMED: &[(LanguageId, &str, &[&str])] = &[
+        (LanguageId::Kql, "arg-max-with-columns", &["arg_max("]),
+        (LanguageId::Kql, "arg-min-star", &["arg_min(", ", *)"]),
+        (LanguageId::Kql, "project-stage", &["| project "]),
+        (LanguageId::Kql, "join-subquery", &["| join "]),
+        (LanguageId::Kql, "let-function", &["let ", ") {"]),
+        (LanguageId::Kql, "mv-expand", &["| mv-expand "]),
+        (
+            LanguageId::Kql,
+            "summarize-by-bin",
+            &["| summarize ", " by bin("],
+        ),
+        (LanguageId::Kql, "extend-stage", &["| extend "]),
+        (LanguageId::Spl, "append-subsearch", &["| append ["]),
+        (LanguageId::Spl, "lookup-output", &["| lookup ", " OUTPUT "]),
+        (LanguageId::Spl, "rex", &["| rex "]),
+        (LanguageId::Spl, "stats-by", &["| stats ", " by "]),
+        (LanguageId::Spl, "subsearch-join", &["| join ", " [search "]),
+        (LanguageId::Spl, "timechart", &["| timechart "]),
+        (LanguageId::Spl, "tstats", &["| tstats "]),
+        (LanguageId::Spl, "unknown-command", &["| no_such_"]),
+    ];
+
+    /// What the zero-argument aggregate looks like: the shape of #2272, which
+    /// no saved input may draw (`tests/bug_history.rs` requires none reproduces it).
+    const BUG_SHAPES: &[&str] = &["arg_max()", "arg_min()", "argmax()", "argmin()"];
+
+    fn seed_path(language: LanguageId, name: &str) -> std::path::PathBuf {
+        let dir = if language == LanguageId::Kql {
+            "kql"
+        } else {
+            "spl"
+        };
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("seeds")
+            .join(dir)
+            .join(format!("generated-{name}"))
+    }
+
+    fn draws(language: LanguageId, name: &str, needles: &[&str]) -> bool {
+        let bytes = std::fs::read(seed_path(language, name))
+            .unwrap_or_else(|error| panic!("generated-{name}: {error}"));
+        let text = generated(language, bytes.get(4..).unwrap_or_default());
+        needles.iter().all(|n| text.contains(n)) && !BUG_SHAPES.iter().any(|n| text.contains(n))
+    }
+
+    #[test]
+    fn each_generated_seed_still_draws_the_construct_in_its_name() {
+        for (language, name, needles) in NAMED {
+            assert!(
+                draws(*language, name, needles),
+                "seeds/{language:?}/generated-{name} no longer draws {needles:?} (or draws the shape of #2272): run `cargo test -p opentide-fuzz --lib regenerate_seeds -- --ignored`"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "writes the seeds"]
+    fn regenerate_seeds() {
+        for (language, name, needles) in NAMED {
+            if std::fs::metadata(seed_path(*language, name)).is_ok()
+                && draws(*language, name, needles)
+            {
+                continue;
+            }
+            let found = buffers(200_000, 0x2769_5eed)
+                .into_iter()
+                .find_map(|bytes| {
+                    let mut u = Unstructured::new(&bytes);
+                    let text = match language {
+                        LanguageId::Kql => super::kql::query(&mut u),
+                        _ => super::spl::query(&mut u),
+                    };
+                    let used = bytes.len() - u.len();
+                    let fits = needles.iter().all(|n| text.contains(n))
+                        && !BUG_SHAPES.iter().any(|n| text.contains(n))
+                        && text.len() < 220
+                        && !has_syntax_error(*language, &text);
+                    fits.then(|| bytes[..used].to_vec())
+                })
+                .unwrap_or_else(|| panic!("no draw for {name}"));
+            let mut seed = vec![1, 0, 0, 0];
+            seed.extend(found);
+            std::fs::write(seed_path(*language, name), seed).unwrap();
+            println!("wrote {name}");
+        }
+    }
+
     fn generated(language: LanguageId, bytes: &[u8]) -> String {
         let mut u = Unstructured::new(bytes);
         match language {

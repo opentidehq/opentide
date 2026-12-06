@@ -7,7 +7,8 @@
 //! applies the patch in a copy of the workspace (a `git worktree`, so the real
 //! tree is never touched), removes those inputs there, builds the engine once, and
 //! runs `cargo xtask fuzz run <target> --cores N --seed S --minutes 1` for several
-//! seeds. `fuzz run` goes on after a crash until the time is up, so each run is
+//! seeds, after the copy's own `<target>_saved` replay has passed with the bug back
+//! (no saved input that is left reproduces it). `fuzz run` goes on after a crash until the time is up, so each run is
 //! timed to its **first crash file**, which must come within 60 s of its start.
 //!
 //! It builds a second instrumented workspace, which takes minutes, so it is
@@ -82,6 +83,18 @@ impl Copy {
         assert!(applied.success(), "{} does not apply", patch.display());
     }
 
+    /// `cargo <args>` in the copy.
+    fn cargo(&self, target_dir: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(cargo());
+        command
+            .current_dir(&self.root)
+            .env("CARGO_TARGET_DIR", target_dir)
+            .env("CARGO_INCREMENTAL", "0")
+            .env_remove("CARGO_MAKEFLAGS")
+            .args(args);
+        command
+    }
+
     fn xtask(&self, target_dir: &Path, args: &[&str]) -> Command {
         let mut command = Command::new(cargo());
         command
@@ -115,6 +128,32 @@ fn finds(issue: u32, target: &str) {
     copy.remove(&history.join(format!("{issue}.inputs")));
     let target_dir = std::env::var_os("OPENTIDE_HISTORY_TARGET")
         .map_or_else(|| parent.path().join("target"), PathBuf::from);
+
+    // The engine starts from `seeds/` and `regressions/`: if a saved input that
+    // is left reproduces the bug, a run finds it at start-up, which proves
+    // nothing about the search. So the copy's own replay of the target's saved
+    // inputs must pass with the bug back (nothing is deleted to make it).
+    let replay = format!("{target}_saved");
+    let saved = copy
+        .cargo(
+            &target_dir,
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "opentide-fuzz",
+                "--test",
+                "replay",
+                &replay,
+            ],
+        )
+        .status()
+        .unwrap_or_else(|error| panic!("cargo runs: {error}"));
+    assert!(
+        saved.success(),
+        "a saved input of {target} still reproduces #{issue} (see the failing input above): \
+         remove it from history/{issue}.inputs if it is the bug's own, or replace it"
+    );
 
     let built = copy
         .xtask(&target_dir, &["build"])
