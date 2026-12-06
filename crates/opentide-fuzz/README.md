@@ -16,8 +16,8 @@ pub struct Target {
 
 `run` reads what it needs from the bytes and runs the code under test. **A panic is the failure.**
 An `Err` (the bytes were too short or malformed for what the target wants) is not. `opentide_fuzz::all()`
-lists the targets and `opentide_fuzz::find(name)` finds one. Three drivers run the same function:
-nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the engine of #2761.
+lists the targets and `opentide_fuzz::find(name)` finds one. Two drivers run the same function:
+nextest (below) and the engine of #2761 (`cargo xtask fuzz`).
 
 ## The targets
 
@@ -250,6 +250,5 @@ revert the fix, run `<target>_saved`, restore the fix). Every target is at forma
 3. Put hand-written seeds in `seeds/<name>/`. A language's corpus is read from `crates/testdata`.
    Give the target a class in `xtask/fuzz.toml` (`tests/classes.rs` fails until you do): the
    nightly fuzzes it from then on.
-4. For cargo-fuzz, until #2765: a `fuzz/fuzz_targets/<name>.rs` wrapper and its `[[bin]]` in `fuzz/Cargo.toml`.
 
 A target is a function of its input alone: no clock, no environment, no files outside a scratch folder.

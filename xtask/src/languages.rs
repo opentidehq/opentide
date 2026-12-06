@@ -133,13 +133,11 @@ pub enum Artefact {
     ThroughputDoc,
     /// Its budgets in `tests/bench/instructions.toml`.
     Budgets,
-    /// `fuzz/fuzz_targets/<id>.rs` and its `[[bin]]`.
+    /// Its row of the `language!` list in `crates/opentide-fuzz/src/targets/lang.rs`.
     FuzzTarget,
     /// Its class under `[target]` in `xtask/fuzz.toml`, which the nightly's plan reads.
     FuzzClass,
-    /// The language targets of `scripts/engine/fuzz.sh`.
-    FuzzScript,
-    /// Its seeds row in `fuzz/README.md`.
+    /// Its seed corpus, `crates/opentide-fuzz/seeds/<id>/`.
     FuzzSeeds,
     /// A role of [`LAYOUT`] that no artefact above stands for, by its name
     /// (`check`, `lexer corpus`).
@@ -268,7 +266,6 @@ impl Artefact {
         Self::Budgets,
         Self::FuzzTarget,
         Self::FuzzClass,
-        Self::FuzzScript,
         Self::FuzzSeeds,
     ];
 
@@ -396,10 +393,11 @@ impl Artefact {
             Self::Budgets => {
                 "its budgets (tests/bench/instructions.toml: cargo xtask throughput --record)"
             }
-            Self::FuzzTarget => "a fuzz target (fuzz/fuzz_targets/<id>.rs, fuzz/Cargo.toml)",
+            Self::FuzzTarget => {
+                "a fuzz target (the `language!` list of crates/opentide-fuzz/src/targets/lang.rs)"
+            }
             Self::FuzzClass => "its fuzz class ([target] of xtask/fuzz.toml)",
-            Self::FuzzScript => "the language targets of scripts/engine/fuzz.sh",
-            Self::FuzzSeeds => "its seeds row (fuzz/README.md)",
+            Self::FuzzSeeds => "its seed corpus (crates/opentide-fuzz/seeds/<id>/)",
             Self::Layout(_) => "",
         };
         text.to_owned()
@@ -906,7 +904,6 @@ impl Files {
             | Artefact::Budgets
             | Artefact::FuzzTarget
             | Artefact::FuzzClass
-            | Artefact::FuzzScript
             | Artefact::FuzzSeeds => self.has_docs(language, artefact),
         }
     }
@@ -1071,12 +1068,13 @@ impl Files {
                 .text("tests/bench/instructions.toml")
                 .lines()
                 .any(|line| line.trim() == format!("[{id}]")),
-            Artefact::FuzzTarget => {
-                self.is_file(&format!("fuzz/fuzz_targets/{id}.rs"))
-                    && self
-                        .text("fuzz/Cargo.toml")
-                        .contains(&format!("name = \"{id}\""))
-            }
+            Artefact::FuzzTarget => between(
+                &self.text("crates/opentide-fuzz/src/targets/lang.rs"),
+                "language! {",
+                "\n}",
+            )
+            .lines()
+            .any(|line| line.contains(&format!(": \"{id}\" =>"))),
             Artefact::FuzzClass => self
                 .text("xtask/fuzz.toml")
                 .split_once("\n[target]")
@@ -1086,20 +1084,11 @@ impl Files {
                             .is_some_and(|(key, _)| key.trim() == id)
                     })
                 }),
-            Artefact::FuzzScript => self
-                .text("scripts/engine/fuzz.sh")
-                .lines()
-                .filter_map(|line| line.trim().strip_suffix(')'))
-                .filter(|arm| {
-                    arm.split('|').all(|word| {
-                        !word.is_empty()
-                            && word
-                                .chars()
-                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-                    })
-                })
-                .any(|arm| arm.split('|').any(|word| word == id)),
-            Artefact::FuzzSeeds => self.text("fuzz/README.md").contains(&format!("`{id}`")),
+            Artefact::FuzzSeeds => self
+                .root
+                .join("crates/opentide-fuzz/seeds")
+                .join(id)
+                .is_dir(),
             _ => unreachable!("`has` sends only this group's artefacts here"),
         }
     }
