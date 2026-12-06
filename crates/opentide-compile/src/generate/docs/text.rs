@@ -301,6 +301,105 @@ where
         .join("\n\n")
 }
 
+/// Author Markdown with its raw HTML made inert: a `<` that would open a tag,
+/// a closing tag, a comment, a declaration or a processing instruction
+/// (`<b`, `</b`, `<!--`, `<?`) is written `&lt;`, which every renderer shows as
+/// `<` and none runs (#2820). Emphasis, lists, links and the rest of the
+/// author's Markdown are kept.
+///
+/// Left as written: code spans, fenced code blocks (nothing in them is
+/// Markdown or HTML), a backslash-escaped `<`, and a `<` that opens nothing
+/// (`a < b`). A bare autolink (`https://…`, `www.…`, an email) stays: it is
+/// the author's content and every renderer reads it the same. An angle
+/// autolink (`<https://…>`) is escaped, as it looks like a tag. Indented code
+/// blocks are not told apart from paragraphs, so a `<` in one shows as `&lt;`.
+pub fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chunk = String::new();
+    // The fence that is open: its character and length.
+    let mut fence: Option<(char, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        match (fence, fence_marker(line)) {
+            (None, Some(marker)) => {
+                out.push_str(&escape_inline(&chunk));
+                chunk.clear();
+                out.push_str(line);
+                fence = Some(marker);
+            }
+            (Some((c, n)), Some((d, m))) if c == d && m >= n && fence_closes(line) => {
+                out.push_str(line);
+                fence = None;
+            }
+            (Some(_), _) => out.push_str(line),
+            (None, None) => chunk.push_str(line),
+        }
+    }
+    out.push_str(&escape_inline(&chunk));
+    out
+}
+
+/// The fence character and length when `line` starts a fence: three or more
+/// backticks or tildes after at most three spaces.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let c = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = trimmed.chars().take_while(|d| *d == c).count();
+    (run >= 3).then_some((c, run))
+}
+
+/// A fence line closes a block when only the fence characters are on it.
+fn fence_closes(line: &str) -> bool {
+    let body = line.trim();
+    body.chars().all(|c| c == '`') || body.chars().all(|c| c == '~')
+}
+
+/// [`escape_html`] over text outside fenced code.
+fn escape_inline(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '`' => {
+                let after = rest.trim_start_matches('`');
+                let run = rest.len() - after.len();
+                out.push_str(&rest[..run]);
+                rest = after;
+                // A span is code unless a blank line ends the paragraph in it.
+                if let Some((code, tail)) = closing_code_span(after, run)
+                    && !code.contains("\n\n")
+                {
+                    out.push_str(code);
+                    rest = tail;
+                }
+            }
+            '\\' => {
+                out.push('\\');
+                rest = &rest[1..];
+                if let Some(next) = rest.chars().next() {
+                    out.push(next);
+                    rest = &rest[next.len_utf8()..];
+                }
+            }
+            '<' if rest[1..]
+                .chars()
+                .next()
+                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+            {
+                out.push_str("&lt;");
+                rest = &rest[1..];
+            }
+            _ => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
 /// `str.title()` for the type and direction words tables show.
 pub fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -326,6 +425,43 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    #[test]
+    fn escape_html_makes_markup_inert_and_keeps_the_rest() {
+        assert_eq!(
+            escape_html("<img src=x onerror=alert(1)>"),
+            "&lt;img src=x onerror=alert(1)>"
+        );
+        assert_eq!(
+            escape_html("<script>x</script>"),
+            "&lt;script>x&lt;/script>"
+        );
+        assert_eq!(escape_html("a <!-- c --> b"), "a &lt;!-- c --> b");
+        assert_eq!(escape_html("a < b and 1<2"), "a < b and 1<2");
+        assert_eq!(
+            escape_html("`<b>` and ``a <i> ` b``"),
+            "`<b>` and ``a <i> ` b``"
+        );
+        assert_eq!(escape_html("\\<b>"), "\\<b>");
+        let fenced = "x <b>\n```html\n<script>\n```\n<i>\n~~~\n<u>\n";
+        assert_eq!(
+            escape_html(fenced),
+            "x &lt;b>\n```html\n<script>\n```\n&lt;i>\n~~~\n<u>\n"
+        );
+        let autolink = "see https://example.com/a_b and www.example.com, me@example.com *bold*";
+        assert_eq!(escape_html(autolink), autolink);
+    }
+
+    proptest! {
+        #[test]
+        fn escape_html_leaves_no_html_event(text in "[a-z<>/!?&;=\"` \n\\*-]{0,60}") {
+            let escaped = escape_html(&text);
+            let html = Parser::new_ext(&escaped, Options::all()).any(|e| {
+                matches!(e, Event::Html(_) | Event::InlineHtml(_))
+            });
+            prop_assert!(!html, "{escaped:?}");
+        }
+    }
 
     #[test]
     fn names_cannot_open_links_or_html() {
