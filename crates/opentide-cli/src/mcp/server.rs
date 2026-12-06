@@ -308,8 +308,7 @@ impl Server {
         O: tokio::io::AsyncWrite + Send + Unpin + 'static,
     {
         // A line that names a request wrongly is answered with the `id` JSON-RPC requires (#2880).
-        let (rpc, replies) = super::frames::pair(rpc);
-        let stdin = super::frames::Refuse::new(stdin, replies);
+        let (rpc, stdin) = super::frames::pair(rpc, stdin);
         let service = match self.serve((stdin, rpc)).await {
             Ok(service) => service,
             Err(error) => {
