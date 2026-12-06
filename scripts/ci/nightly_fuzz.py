@@ -202,6 +202,7 @@ def plan_shards(
                     "cores": cls.cores,
                     "minutes": minutes if minutes is not None else cls.minutes,
                     "plateau_minutes": cls.plateau_minutes,
+                    "class_minutes": cls.minutes,
                     "floors": {t: floors[t] for t in names if t in floors},
                 }
             )
@@ -367,7 +368,7 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
 
 
 def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> None:
-    """Copy the run's `stats/summary.json` to `<work>/stats/<target>.json` with its floor and time."""
+    """Copy the run's `stats/summary.json` to `<work>/stats/<target>.json`, with floor and time."""
     try:
         figures = json.loads((out / "stats" / "summary.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -377,7 +378,7 @@ def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> 
     figures.update(
         target=target,
         class_=shard["class"],
-        minutes=shard["minutes"],
+        minutes=shard.get("class_minutes", shard["minutes"]),
         floor_inputs=shard.get("floors", {}).get(target),
     )
     (work / "stats").mkdir(parents=True, exist_ok=True)
@@ -437,7 +438,7 @@ class Throughput:
     edges: int
     corpus: int
     floor_inputs: int | None
-    #: Seconds a full run of the class lasts (`minutes` of the shard): the floor's time base.
+    #: Seconds a full run of the class lasts (not a manual run's `minutes`): the floor's time base.
     planned_seconds: float
 
     @property

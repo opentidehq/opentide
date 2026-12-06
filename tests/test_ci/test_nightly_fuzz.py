@@ -596,11 +596,15 @@ def test_a_shard_keeps_each_runs_figures_with_its_floor_and_time(tmp_path: Path)
     args = shard_args(tmp_path)
     shards = json.loads((args.plan / "shards.json").read_text())
     shards[0]["floors"] = {"kql": 99}
+    shards[0]["class_minutes"] = 30.0
+    shards[0]["minutes"] = 1.0
     (args.plan / "shards.json").write_text(json.dumps(shards))
     nf.shard(args, Call({}))
     kept = json.loads((tmp_path / "work/stats/kql.json").read_text())
     assert kept["executions"] == 10 and kept["floor_inputs"] == 99
-    assert kept["target"] == "kql" and kept["minutes"] == SHARD["minutes"]
+    assert (
+        kept["target"] == "kql" and kept["minutes"] == 30.0
+    )  # the class's time, not the manual run's
     assert not (tmp_path / "work/stats/tide.json").exists()  # no summary: no figures
 
 
@@ -608,13 +612,11 @@ def test_inputs_a_second_is_judged_against_the_floor_over_the_classs_time(tmp_pa
     stats_file(tmp_path, "fast")  # 2,000/s against 1,000,000 / 1800 = 556/s
     stats_file(tmp_path, "datadog", executions=121 * 1800)  # 121/s
     stats_file(tmp_path, "nofloor", floor_inputs=None, executions=1)
-    stats_file(tmp_path, "short", executions=10_000, seconds=60.0, minutes=1)  # 167/s vs 16,667/s
     rows = {row.target: row for row in nf.read_throughput(tmp_path)}
     assert rows["fast"].per_second == pytest.approx(2000)
     assert not rows["fast"].too_slow
     assert rows["datadog"].too_slow
     assert rows["nofloor"].floor_per_second is None and not rows["nofloor"].too_slow
-    assert rows["short"].too_slow
 
 
 def test_a_plateau_that_cut_the_run_short_is_not_slow_by_its_input_count(tmp_path: Path) -> None:
@@ -645,3 +647,8 @@ def test_the_summary_lists_the_slow_targets_and_those_without_figures(
 
 def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
     assert nf.throughput(argparse.Namespace(stats=tmp_path / "none", plan=None)) == 0
+
+
+def test_a_short_manual_run_is_judged_against_the_classs_time_not_its_own(tmp_path: Path) -> None:
+    stats_file(tmp_path, "kql", executions=100_000, seconds=60.0, minutes=30)  # 1,667/s vs 556/s
+    assert not nf.read_throughput(tmp_path)[0].too_slow
