@@ -836,11 +836,17 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     check!(
         "lint_fix_converge",
         settled,
-        "lint_fix_converge: --fix renamed {} files and left {} name findings; a second run renamed {} and left {}",
+        "lint_fix_converge: --fix renamed {} files and left {} name findings; a second run renamed {} and left {}: {:?}",
         first.fixed,
         left(&first),
         second.fixed,
-        left(&second)
+        left(&second),
+        second
+            .findings
+            .iter()
+            .filter(|finding| finding.code() == codes::FILENAME)
+            .map(|finding| (finding.path(), finding.entry.expected.as_deref()))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -1201,9 +1207,12 @@ pub fn index_check(draw: &mut Draw<'_, '_>, generated: &Generated, reach: &mut R
     overlay_check(draw, &fs, &workspace, reach);
 }
 
+/// A `validate` finding: its code, file, line and field.
+type IssueKey = (String, Option<PathBuf>, Option<usize>, Vec<String>);
+
 /// What `validate` reports on a workspace: each finding's code, file, line and
 /// field, sorted.
-fn issues(workspace: &Workspace) -> Vec<(String, Option<PathBuf>, Option<usize>, Vec<String>)> {
+fn issues(workspace: &Workspace) -> Vec<IssueKey> {
     let validation = workspace.validate(&ValidateOptions::default());
     let mut keys: Vec<_> = validation
         .report
