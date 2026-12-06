@@ -162,6 +162,9 @@ fn falco_draws_cover_conditions_lists_macros_and_fields() {
             "evt.arg.",
             "tolower(",
             " anyof ",
+            " intersects ",
+            " pmatch (",
+            "join(",
             "val(",
             "proc.name",
             "fd.sport",
@@ -183,6 +186,9 @@ fn cql_draws_cover_pipelines_functions_and_correlation() {
             "case {",
             "correlate(",
             " <=> ",
+            "\n| $",
+            "\n| [",
+            " match {",
             "NOT ",
             " OR ",
             "[]",
@@ -208,6 +214,10 @@ fn exabeam_draws_cover_conditions_selects_and_windows() {
             ":(",
             " IN \"",
             " TO ",
+            ":{",
+            ":[",
+            " | FOREACH ",
+            " AS ",
             ":RGX",
             "activity_type:",
             "time:[2026-",
@@ -227,7 +237,15 @@ const NAMED: &[(LanguageId, &str, &[&str])] = &[
     (LanguageId::Falco, "transformer", &["tolower(", ") "]),
     (LanguageId::Falco, "macro-and-comparison", &[" and ", " = "]),
     (LanguageId::Falco, "negated-membership", &["not ", " in ("]),
+    (LanguageId::Falco, "intersects", &[" intersects "]),
+    (LanguageId::Falco, "pmatch", &[" pmatch ("]),
+    (LanguageId::Falco, "transformer-list", &["join(\",\""]),
+    (LanguageId::Falco, "empty-string", &["\"\""]),
     (LanguageId::Cql, "group-by", &["groupBy(", "function="]),
+    (LanguageId::Cql, "saved-query", &["\n| $"]),
+    (LanguageId::Cql, "stats-shorthand", &["\n| ["]),
+    (LanguageId::Cql, "match-block", &[" match {"]),
+    (LanguageId::Cql, "empty-string", &["\"\""]),
     (LanguageId::Cql, "assignment", &["\n| ", " := "]),
     (LanguageId::Cql, "case-block", &["case {", "* ;"]),
     (LanguageId::Cql, "correlate", &["correlate(", " <=> "]),
@@ -242,6 +260,10 @@ const NAMED: &[(LanguageId, &str, &[&str])] = &[
     (LanguageId::Exabeam, "rule-window", &["time:[2026-", " TO "]),
     (LanguageId::Exabeam, "context-table", &[" IN \""]),
     (LanguageId::Exabeam, "call", &[":RGX"]),
+    (LanguageId::Exabeam, "exclusive-range", &[":{"]),
+    (LanguageId::Exabeam, "foreach", &[" | FOREACH "]),
+    (LanguageId::Exabeam, "alias", &[" AS "]),
+    (LanguageId::Exabeam, "empty-string", &["\"\""]),
 ];
 
 fn seed_path(language: LanguageId, name: &str) -> std::path::PathBuf {
@@ -278,6 +300,14 @@ fn each_generated_seed_still_draws_the_construct_in_its_name() {
 #[test]
 #[ignore = "writes the seeds"]
 fn regenerate_seeds() {
+    // What the seeds already hold, so that no two are one input.
+    let mut used: Vec<Vec<u8>> = NAMED
+        .iter()
+        .filter(|(language, name, needles)| {
+            std::fs::metadata(seed_path(*language, name)).is_ok() && draws(*language, name, needles)
+        })
+        .filter_map(|(language, name, _)| std::fs::read(seed_path(*language, name)).ok())
+        .collect();
     for (language, name, needles) in NAMED {
         if std::fs::metadata(seed_path(*language, name)).is_ok() && draws(*language, name, needles)
         {
@@ -292,17 +322,37 @@ fn regenerate_seeds() {
                     LanguageId::Cql => super::cql::query(&mut u),
                     _ => super::exabeam::query(&mut u),
                 };
-                let used = bytes.len() - u.len();
+                let used_bytes = bytes.len() - u.len();
                 let fits = needles.iter().all(|n| text.contains(n))
                     && text.len() < 220
                     && !has_syntax_error(*language, &text);
-                fits.then(|| bytes[..used].to_vec())
+                let mut seed = vec![1, 0, 0, 0];
+                seed.extend_from_slice(&bytes[..used_bytes]);
+                (fits && !used.contains(&seed)).then_some(seed)
             })
             .unwrap_or_else(|| panic!("no draw for {name}"));
-        let mut seed = vec![1, 0, 0, 0];
-        seed.extend(found);
-        std::fs::write(seed_path(*language, name), seed).unwrap();
+        std::fs::write(seed_path(*language, name), &found).unwrap();
+        used.push(found);
         println!("wrote {name}");
+    }
+}
+
+/// No two generated seeds are one input: a seed that repeats another covers
+/// nothing the other does not, whatever its name says.
+#[test]
+fn the_generated_seeds_are_pairwise_different() {
+    let seeds: Vec<(String, Vec<u8>)> = NAMED
+        .iter()
+        .map(|(language, name, _)| {
+            let bytes = std::fs::read(seed_path(*language, name))
+                .unwrap_or_else(|error| panic!("generated-{name}: {error}"));
+            (format!("{language:?}/{name}"), bytes)
+        })
+        .collect();
+    for (at, (name, bytes)) in seeds.iter().enumerate() {
+        for (other, same) in &seeds[at + 1..] {
+            assert!(bytes != same, "{name} and {other} are the same input");
+        }
     }
 }
 
@@ -378,12 +428,18 @@ fn every_node_kind_of_each_grammar_is_drawn() {
 #[test]
 fn the_draws_hold_escapes_inner_quotes_and_non_ascii_values() {
     for (language, needles) in [
-        (LanguageId::Falco, &["\\\"", "\u{e9}", "\u{1F600}", "'"][..]),
+        (
+            LanguageId::Falco,
+            &["\\\"", "\u{e9}", "\u{1F600}", "'", "\"\""][..],
+        ),
         (
             LanguageId::Cql,
-            &["\\\"", "\u{e9}", "\u{1F600}", "\\\\"][..],
+            &["\\\"", "\u{e9}", "\u{1F600}", "\\\\", "\"\""][..],
         ),
-        (LanguageId::Exabeam, &["\\\\", "\"", "\u{1F600}"][..]),
+        (
+            LanguageId::Exabeam,
+            &["\\\\", "\\\"", "\u{e9}", "\u{1F600}", "\"\""][..],
+        ),
     ] {
         let texts: Vec<String> = buffers(DRAWS, SEED ^ 5)
             .iter()

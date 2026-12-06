@@ -253,7 +253,8 @@ impl Exabeam<'_, '_> {
             5 => format!("{}*", self.word()),
             6 => "\"\u{e9}\u{1F600}\"".to_owned(),
             7 => format!("\"C:\\\\Users\\\\{}\"", self.word()),
-            _ => format!("\"{} \\\"{}\\\"\"", self.word(), self.word()),
+            8 => format!("\"{} \\\"{}\\\"\"", self.word(), self.word()),
+            _ => "\"\"".to_owned(),
         }
     }
 

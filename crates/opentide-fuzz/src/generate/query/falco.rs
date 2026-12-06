@@ -102,7 +102,6 @@ const OPERATORS: &[(u32, &str)] = &[
     (1, "glob"),
     (1, "iglob"),
     (1, "bcontains"),
-    (1, "pmatch"),
 ];
 
 /// Transformers of a field, with how many arguments each takes besides it.
@@ -230,14 +229,15 @@ impl Falco<'_, '_> {
         let word = self.word();
         match *weighted(
             &mut self.d,
-            &[(6, 0), (3, 1), (2, 2), (1, 3), (1, 4), (1, 5)],
+            &[(6, 0), (3, 1), (2, 2), (1, 3), (1, 4), (1, 5), (1, 6)],
         ) {
             0 => word,
             1 => format!("\"{word}\""),
             2 => format!("'{word}'"),
             3 => format!("/{word}/bin"),
             4 => format!("\"{word} \\\"{word}\\\"\""),
-            _ => format!("\"{}\"", "\u{e9}\u{1F600}"),
+            5 => format!("\"{}\"", "\u{e9}\u{1F600}"),
+            _ => "\"\"".to_owned(),
         }
     }
 

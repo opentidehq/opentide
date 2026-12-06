@@ -275,11 +275,12 @@ impl Cql<'_, '_> {
 
     fn string(&mut self) -> String {
         let word = self.word();
-        match *weighted(&mut self.d, &[(5, 0), (1, 1), (1, 2), (1, 3)]) {
+        match *weighted(&mut self.d, &[(5, 0), (1, 1), (1, 2), (1, 3), (1, 4)]) {
             0 => format!("\"{word}\""),
             1 => format!("\"{word} {word}\""),
             2 => format!("\"{word}\\\"{word}\""),
-            _ => "\"\u{e9}\u{1F600}\"".to_owned(),
+            3 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            _ => "\"\"".to_owned(),
         }
     }
 
