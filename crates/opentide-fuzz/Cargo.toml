@@ -38,7 +38,7 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
 # `shell` and `digest`: `text::shell_word` and `text::sha256_hex`, which the `core` target reads.
-opentide-core = { workspace = true, features = ["digest", "shell"] }
+opentide-core = { workspace = true, features = ["digest", "markdown", "shell"] }
 # The engines whose trees and work counters these checks read (#2767): the
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
@@ -59,6 +59,7 @@ opentide-spl.workspace = true
 opentide-workspace.workspace = true
 opentide-yaral.workspace = true
 yara-x-parser.workspace = true
+pulldown-cmark.workspace = true
 serde.workspace = true
 # The `core` target holds `Json` to serde_json's own reading.
 serde_json.workspace = true

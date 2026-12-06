@@ -1,0 +1,10 @@
+name: Rule
+metadata:
+  uuid: 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b
+  schema: rule::1.1
+configurations:
+  sentinel_one:
+    rule_id::prod: |
+      99
+    query: q
+detection_model: x
