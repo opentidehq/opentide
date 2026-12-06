@@ -247,7 +247,15 @@ impl Kql<'_, '_> {
         } else {
             function.name.clone()
         };
-        let mut arguments = function.arity(|n| self.d.below(n));
+        // An aggregate takes 0 to 3 arguments, whatever the catalog requires: a
+        // call written without its arguments is the slightly wrong query that
+        // reaches an engine's recovery paths. A scalar function takes what it
+        // requires, up to three, and none when the flaw says so.
+        let mut arguments = if aggregate {
+            self.d.below(4)
+        } else {
+            function.arity(|n| self.d.below(n))
+        };
         if self.flaws.take(Flaw::MissingArgument) {
             arguments = 0;
         }
@@ -267,9 +275,12 @@ impl Kql<'_, '_> {
         let body = if self.d.chance(1, 4) {
             let function = *self.d.pick_ref(&["arg_max", "arg_min", "argmax", "argmin"]);
             let ordering = self.column();
-            if self.flaws.take(Flaw::MissingArgument) {
+            // None, `*` or columns: the first is what an author who has not
+            // yet chosen what to return writes.
+            let form = self.d.below(4);
+            if self.flaws.take(Flaw::MissingArgument) || form == 0 {
                 format!("{function}()")
-            } else if self.d.flip() {
+            } else if form == 1 {
                 format!("{function}({ordering}, *)")
             } else {
                 let columns = self.columns(1, 3).join(", ");

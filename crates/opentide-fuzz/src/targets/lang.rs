@@ -240,32 +240,12 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     let work = Work::read(language);
     read_as(language, text, setting);
     work.check(language, text.len());
-    // Twelve offsets, drawn from the text, in windows of two: each window asks
-    // the document API (the default dialect) and then the engine (the drawn
-    // setting), and holds each to the work budget of one analysis and twelve
-    // requests under the platform it ran with.
-    for window in offsets(
-        text,
-        &response.tokens,
-        if text.len() <= EXTRA_MAX_INPUT && thorough {
-            12
-        } else {
-            4
-        },
-    )
-    .chunks(2)
-    {
-        let work = Work::read(language);
-        for &offset in window {
-            requests::positional_document(&host, language, text, offset);
-        }
-        work.check(language, text.len());
-        let work = Work::read(language);
-        for &offset in window {
-            requests::positional_engine(language, text, offset, setting);
-        }
-        work.check(language, text.len());
-    }
+    let count = if text.len() <= EXTRA_MAX_INPUT && thorough {
+        12
+    } else {
+        4
+    };
+    positional_windows(&host, language, text, setting, &response.tokens, count);
     // A token's range is its span's place in the text. (After the work is
     // checked: building the line table counts as a table built, and a scan per
     // token would be quadratic.)
@@ -332,6 +312,31 @@ fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) {
         if let Some(line) = lines.get(at).filter(|l| l.len() <= EXTRA_MAX_INPUT) {
             exercise_with(language, line, setting);
         }
+    }
+}
+
+/// `count` offsets drawn from the text, in windows of two: each window asks the
+/// document API (the default dialect) and then the engine (the drawn setting),
+/// and holds each to the work budget of one analysis and twelve requests.
+fn positional_windows(
+    host: &MemoryWorkspace,
+    language: LanguageId,
+    text: &str,
+    setting: &Setting,
+    tokens: &[opentide_analysis::HighlightToken],
+    count: usize,
+) {
+    for window in offsets(text, tokens, count).chunks(2) {
+        let work = Work::read(language);
+        for &offset in window {
+            requests::positional_document(host, language, text, offset);
+        }
+        work.check(language, text.len());
+        let work = Work::read(language);
+        for &offset in window {
+            requests::positional_engine(language, text, offset, setting);
+        }
+        work.check(language, text.len());
     }
 }
 
