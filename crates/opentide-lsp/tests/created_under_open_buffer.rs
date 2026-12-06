@@ -4,6 +4,7 @@
 //! disk and buffers, while the buffer is open and after it closes (#2856).
 
 #![expect(
+    clippy::expect_used,
     clippy::unwrap_used,
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
