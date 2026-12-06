@@ -26,6 +26,14 @@ workflow adds around it. Nothing here runs on a pull request.
             signature, the target, the reproducer and the input as base64,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
+    reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
+            coverage fuzz`, #2763), holds the per-crate reach to the floors and the
+            ratchet of `xtask/coverage.toml`'s `[fuzz]` table (`coverage gate
+            --fuzz`, with the last night's `reach.json` as `--previous`), and puts the
+            gate's table and a per-target summary in the step summary. `reach.json`
+            and `reach-by-target/` are the `fuzz-reach` artifact. The replay runs the
+            corpus's inputs, so its job holds no write token. `--dry-run` prints the
+            commands and runs none.
 
 Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
 ``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
@@ -55,6 +63,8 @@ from typing import Any
 #: The artifact the merge leaves for the next night: the minimised corpus,
 #: `<target>/<input>` files.
 CORPUS_ARTIFACT = "fuzz-corpus"
+#: The artifact of the reach job: `reach.json` and `reach-by-target/<target>.json`.
+REACH_ARTIFACT = "fuzz-reach"
 #: What a crash issue carries: both labels exist in the repository.
 LABELS = ("area:fuzzing", "bug")
 #: The epic every issue names.
@@ -115,6 +125,8 @@ class FuzzClass:
     cores: int
     minutes: float
     plateau_minutes: float | None
+    #: Inputs a run of the class should run in its time (#2890); `None`: no floor.
+    floor_inputs: int | None = None
 
 
 def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
@@ -127,6 +139,7 @@ def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
             int(entry["cores"]),
             float(entry["minutes"]),
             float(entry["plateau_minutes"]) if "plateau_minutes" in entry else None,
+            int(entry["floor_inputs"]) if "floor_inputs" in entry else None,
         )
     targets: dict[str, str] = {}
     for name, entry in data["target"].items():
@@ -134,6 +147,22 @@ def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
             raise ValueError(f"target {name}: no class {entry['class']!r}")
         targets[name] = entry["class"]
     return classes, targets
+
+
+def read_floors(path: Path) -> dict[str, int]:
+    """Each target's floor in inputs: its own `floor_inputs`, else its class's (#2890).
+
+    A target whose class has no floor and none of its own is left out.
+    """
+    classes, class_of = read_classes(path)
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    floors: dict[str, int] = {}
+    for name, cls_name in class_of.items():
+        own = data["target"][name].get("floor_inputs")
+        floor = int(own) if own is not None else classes[cls_name].floor_inputs
+        if floor is not None:
+            floors[name] = floor
+    return floors
 
 
 def pack(minutes_by_target: Mapping[str, float], limit: float = SHARD_MINUTES) -> list[list[str]]:
@@ -157,8 +186,9 @@ def plan_shards(
     class_of: Mapping[str, str],
     targets: Sequence[str],
     minutes: float | None = None,
+    floors: Mapping[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """The shards for `targets`, each with its class's settings.
+    """The shards for `targets`, each with its class's settings and its targets' floors.
 
     Every target must have a class (the harness grows targets, `xtask/fuzz.toml`
     must grow with it). `minutes` overrides the class's time for a manual run.
@@ -168,6 +198,7 @@ def plan_shards(
         raise ValueError(
             f"no class in xtask/fuzz.toml for: {', '.join(missing)}: add each under [target.*]"
         )
+    floors = floors or {}
     shards: list[dict[str, Any]] = []
     for name, cls in classes.items():
         own = {t: (minutes if minutes is not None else cls.minutes) for t in targets
@@ -181,6 +212,8 @@ def plan_shards(
                     "cores": cls.cores,
                     "minutes": minutes if minutes is not None else cls.minutes,
                     "plateau_minutes": cls.plateau_minutes,
+                    "class_minutes": cls.minutes,
+                    "floors": {t: floors[t] for t in names if t in floors},
                 }
             )
     return shards
@@ -250,7 +283,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     )  # fmt: skip
     targets = select_targets(listed, args.only)
     minutes = float(args.minutes) if str(args.minutes).strip() else None
-    shards = plan_shards(classes, class_of, targets, minutes)
+    shards = plan_shards(classes, class_of, targets, minutes, read_floors(args.config))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
     previous = ""
@@ -328,6 +361,7 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
         # is a finding, not a failure of the night.
         if code not in (0, 1) and not crashed:
             failed.append(f"{target}: run exited {code}")
+        keep_stats(chosen, target, out, args.work)
         corpus = out / "corpus"
         if corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
             # The unminimised corpus is better than none.
@@ -341,6 +375,25 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     for line in failed:
         sys.stdout.write(f"::error::{line}\n")
     return 1 if failed else 0
+
+
+def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> None:
+    """Copy the run's `stats/summary.json` to `<work>/stats/<target>.json`, with floor and time."""
+    try:
+        figures = json.loads((out / "stats" / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # no figures (the run did not get that far): the table says so
+    if not isinstance(figures, dict):
+        return
+    figures.update(
+        target=target,
+        class_=shard["class"],
+        minutes=shard.get("class_minutes", shard["minutes"]),
+        run_minutes=shard["minutes"],
+        floor_inputs=shard.get("floors", {}).get(target),
+    )
+    (work / "stats").mkdir(parents=True, exist_ok=True)
+    (work / "stats" / f"{target}.json").write_text(json.dumps(figures) + "\n", encoding="utf-8")
 
 
 def _call(argv: Sequence[str], stdout_path: Path | None = None) -> int:
@@ -379,6 +432,174 @@ def merge(args: argparse.Namespace) -> int:
         f"### Fuzz corpus: {len(rows)} targets\n\n| Target | Inputs | From |\n|---|---|---|\n"
         + "".join(rows)
     )
+    return 0
+
+
+# --- Throughput ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Throughput:
+    """One target's night: inputs, rate, edges, corpus and the floor (`stats/<target>.json`)."""
+
+    target: str
+    fuzz_class: str
+    inputs: int
+    seconds: float
+    edges: int
+    corpus: int
+    floor_inputs: int | None
+    #: Seconds a full run of the class lasts (not a manual run's `minutes`): the floor's time base.
+    planned_seconds: float
+    #: Inputs and seconds of the fuzzing loops alone, the load of the seeds and the corpus left
+    #: out (a figures file from before the engine wrote them has none: the whole run counts).
+    fuzz_inputs: int | None = None
+    fuzz_seconds: float | None = None
+    #: Seconds the run was given (`--minutes`), and why it ended (`time`, `plateau`, `restarts`).
+    run_seconds: float = 0.0
+    ended: str = ""
+
+    @property
+    def per_second(self) -> float:
+        """Inputs a second while fuzzing: a slow start is not a slow target."""
+        if self.fuzz_inputs is not None and self.fuzz_seconds is not None:
+            return self.fuzz_inputs / self.fuzz_seconds if self.fuzz_seconds > 0 else 0.0
+        return self.inputs / self.seconds if self.seconds > 0 else 0.0
+
+    @property
+    def floor_per_second(self) -> float | None:
+        """The rate that reaches `floor_inputs` in a full run of the class."""
+        if self.floor_inputs is None or self.planned_seconds <= 0:
+            return None
+        return self.floor_inputs / self.planned_seconds
+
+    @property
+    def mostly_loading(self) -> bool:
+        """The loops ran under half the run's time, and no plateau cut the run short."""
+        return (
+            self.fuzz_seconds is not None
+            and self.run_seconds > 0
+            and self.ended != "plateau"
+            and self.fuzz_seconds < self.run_seconds / 2
+        )
+
+    @property
+    def too_slow(self) -> bool:
+        floor = self.floor_per_second
+        return floor is not None and self.per_second < floor
+
+
+def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Throughput]:
+    """Every `*.json` under `folder` (the shards' `stats` artifacts), by target.
+
+    A file that cannot be read, is not JSON or lacks a key is left out and named in `problems`
+    (as `<file>: why`): the table reports it, it never stops the others.
+    """
+    rows: list[Throughput] = []
+    for path in sorted(folder.rglob("*.json")) if folder.is_dir() else []:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            floor = raw.get("floor_inputs")
+            rows.append(
+                Throughput(
+                    target=str(raw["target"]),
+                    fuzz_class=str(raw.get("class_", "")),
+                    inputs=int(raw["executions"]),
+                    seconds=float(raw["seconds"]),
+                    edges=int(raw.get("edges", 0)),
+                    corpus=int(raw.get("corpus", 0)),
+                    floor_inputs=int(floor) if floor is not None else None,
+                    planned_seconds=float(raw.get("minutes", 0)) * 60,
+                    fuzz_inputs=int(raw["fuzz_executions"]) if "fuzz_executions" in raw else None,
+                    fuzz_seconds=float(raw["fuzz_seconds"]) if "fuzz_seconds" in raw else None,
+                    run_seconds=float(raw.get("run_minutes", 0)) * 60,
+                    ended=str(raw.get("ended", "")),
+                )
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            if problems is not None:
+                problems.append(f"{path.name}: {type(error).__name__}: {error}")
+    return sorted(rows, key=lambda row: row.target)
+
+
+def render_throughput(
+    rows: Sequence[Throughput],
+    missing: Sequence[str] = (),
+    problems: Sequence[str] = (),
+) -> str:
+    """The step summary: a table per target, the slow ones and the gaps named under it."""
+    lines = [
+        f"### Fuzz throughput: {len(rows)} targets\n\n",
+        "| Target | Class | Inputs | Fuzzing s | Wall s | Inputs/s | Floor/s | Edges | Corpus |"
+        " |\n",
+        "|---|---|---|---|---|---|---|---|---|---|\n",
+    ]
+    for row in rows:
+        floor = row.floor_per_second
+        verdict = "no floor" if floor is None else "too slow" if row.too_slow else "ok"
+        if row.mostly_loading:
+            verdict += ", mostly loading"
+        looped = "-" if row.fuzz_seconds is None else f"{row.fuzz_seconds:,.0f}"
+        lines.append(
+            f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {looped} | {row.seconds:,.0f} "
+            f"| {row.per_second:,.0f} "
+            f"| {'-' if floor is None else f'{floor:,.0f}'} | {row.edges:,} | {row.corpus:,} "
+            f"| {verdict} |\n"
+        )
+    slow = [row for row in rows if row.too_slow]
+    if slow:
+        lines.append(f"\n**Too slow ({len(slow)}):** {', '.join(row.target for row in slow)}\n")
+    if missing:
+        lines.append(f"\n**No figures (the run did not finish?):** {', '.join(missing)}\n")
+    if problems:
+        lines.append("\n**Unreadable figures:**\n\n" + "".join(f"- {p}\n" for p in problems))
+    return "".join(lines)
+
+
+def _planned_targets(plan: Path | None) -> set[str]:
+    if plan is None or not (plan / "shards.json").is_file():
+        return set()
+    shards = json.loads((plan / "shards.json").read_text(encoding="utf-8"))
+    return {t for s in shards for t in s["targets"]}
+
+
+def throughput(args: argparse.Namespace) -> int:
+    """Write the table and warn for each target below its floor, without one, or unjudged.
+
+    Never a failure: whatever the figures hold, the exit code is 0.
+    """
+    problems: list[str] = []
+    rows = read_throughput(args.stats, problems)
+    try:
+        planned = _planned_targets(args.plan)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        problems.append(f"the plan: {type(error).__name__}: {error}")
+        planned = set()
+    seen = {row.target for row in rows}
+    # An unreadable `<target>.json` is already in `problems`: not also missing.
+    broken = {p.split(".json:", 1)[0] for p in problems if ".json:" in p}
+    missing = sorted(planned - seen - broken)
+    summarise(render_throughput(rows, missing, problems))
+    for row in rows:
+        if row.too_slow:
+            sys.stdout.write(
+                f"::warning title=Fuzz target too slow::{row.target} ran {row.per_second:,.0f} "
+                f"inputs a second, below its floor of {row.floor_per_second:,.0f}\n"
+            )
+    for row in rows:
+        if row.mostly_loading:
+            sys.stdout.write(
+                f"::warning title=Fuzz run mostly loading::{row.target} fuzzed "
+                f"{row.fuzz_seconds:,.0f} s of {row.run_seconds:,.0f} s: the rest went to "
+                "loading the corpus, so its rate rests on little fuzzing\n"
+            )
+    for target in missing:
+        sys.stdout.write(
+            f"::warning title=Fuzz target without figures::{target} left no figures: "
+            "its run did not finish\n"
+        )
+    for problem in problems:
+        sys.stdout.write(f"::warning title=Unreadable fuzz figures::{problem}\n")
     return 0
 
 
@@ -615,6 +836,102 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     return 1 if failures else 0
 
 
+# --- Reach over the merged corpus ----------------------------------------------
+
+
+def reach_commands(corpus: Path, out: Path, previous: Path | None) -> dict[str, list[str]]:
+    """The two commands of the reach job: the replay, and the gate over its `reach.json`."""
+    gate = ["cargo", "xtask", "coverage", "gate", "--fuzz", str(out / "reach.json")]
+    if previous is not None:
+        gate += ["--previous", str(previous)]
+    return {
+        "replay": [
+            "cargo",
+            "xtask",
+            "coverage",
+            "fuzz",
+            "--corpus",
+            str(corpus),
+            "--out",
+            str(out),
+        ],
+        "gate": gate,
+    }
+
+
+def target_rows(folder: Path) -> list[tuple[str, int, int, list[str]]]:
+    """Per target of `reach-by-target/`: (name, files, lines reached, crates), by name.
+
+    A map that cannot be read is skipped with an `::error::`: one bad file hides no other.
+    """
+    rows = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            files = json.loads(path.read_text(encoding="utf-8"))["files"]
+            lines = sum(last - first + 1 for ranges in files.values() for first, last in ranges)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sys.stdout.write(f"::error::{path.name}: not a target's reach map ({error})\n")
+            continue
+        # `crates/<dir>/...`: the directory is the crate's; anything else is its own top level.
+        crates = sorted({p.split("/")[1] if p.startswith("crates/") else p.split("/")[0]
+                         for p in files})  # fmt: skip
+        rows.append((path.stem, len(files), lines, crates))
+    return rows
+
+
+def target_summary(folder: Path) -> str:
+    """The per-target reach as Markdown: files and lines each target's inputs reach."""
+    rows = target_rows(folder)
+    if not rows:
+        return "### Fuzz reach per target\n\nNo target map was written.\n"
+    body = "".join(
+        f"| {name} | {files} | {lines} | {len(crates)} ({', '.join(crates)}) |\n"
+        for name, files, lines, crates in rows
+    )
+    return (
+        f"### Fuzz reach per target: {len(rows)} targets\n\n"
+        "| Target | Files | Lines reached | Crates |\n|---|---:|---:|---|\n" + body
+    )
+
+
+def reach(args: argparse.Namespace, call: Callable[..., int] | None = None) -> int:
+    """Replay the merged corpus, gate its reach, summarise. `call` as in `shard`.
+
+    The gate runs whenever the replay wrote a `reach.json`, so a night that falls below
+    a floor still leaves its files and its table. No previous `reach.json` (the first
+    night, or an expired artifact) is a gate on the floors alone.
+    """
+    previous = args.previous.resolve() / "reach.json" if args.previous else None
+    if previous is not None and not previous.is_file():
+        previous = None
+    # The replay's tests run from the harness crate's folder: a relative path would not be found.
+    commands = reach_commands(args.corpus.resolve(), args.out.resolve(), previous)
+    if args.dry_run:
+        for name, command in commands.items():
+            sys.stdout.write(f"{name}: {' '.join(command)}\n")
+        return 0
+    runner = call or _call
+    args.out.mkdir(parents=True, exist_ok=True)
+    sys.stdout.write("::group::replay the merged corpus\n")
+    code = runner(commands["replay"])
+    sys.stdout.write("::endgroup::\n")
+    if code != 0 or not (args.out / "reach.json").is_file():
+        sys.stdout.write(f"::error::coverage fuzz exited {code}: no reach to gate\n")
+        return 1
+    table = args.out / "gate.md"
+    code = runner(commands["gate"], stdout_path=table)
+    text = table.read_text(encoding="utf-8") if table.is_file() else ""
+    summarise(
+        text
+        + "\n"
+        + target_summary(args.out / "reach-by-target")
+        + f"\nPrevious reach: {previous or 'none (the floors only)'}\n"
+    )
+    if code != 0:
+        sys.stdout.write("::error::fuzz reach fell below a floor or the ratchet (table above)\n")
+    return 1 if code != 0 else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -635,18 +952,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     merging.add_argument("--shards", type=Path, required=True)
     merging.add_argument("--previous", type=Path)
     merging.add_argument("--out", type=Path, default=Path("fuzz-corpus"))
+    rating = commands.add_parser("throughput", help="inputs a second per target against its floor")
+    rating.add_argument("--stats", type=Path, required=True, help="the shards' stats artifacts")
+    rating.add_argument("--plan", type=Path, help="the plan, to name targets with no figures")
     reporting = commands.add_parser("report", help="open an issue per new crash signature")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")
     reporting.add_argument("--dry-run", action="store_true", help="print the issues, file none")
     reporting.add_argument("--known", action="store_true", help="read open issues even so")
+    reaching = commands.add_parser("reach", help="the merged corpus's reach and its gate")
+    reaching.add_argument("--corpus", type=Path, required=True, help="the merged fuzz-corpus")
+    reaching.add_argument("--previous", type=Path, help="the last night's fuzz-reach folder")
+    reaching.add_argument("--out", type=Path, default=Path("fuzz-reach"))
+    reaching.add_argument("--dry-run", action="store_true", help="print the commands, run none")
     args = parser.parse_args(argv)
+    if args.command == "reach":
+        return reach(args)
     if args.command == "plan":
         return plan(args)
     if args.command == "shard":
         return shard(args)
     if args.command == "merge":
         return merge(args)
+    if args.command == "throughput":
+        return throughput(args)
     return report(args)
 
 

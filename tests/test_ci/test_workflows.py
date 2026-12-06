@@ -461,7 +461,9 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     for on in ("workflow_call", "workflow_dispatch"):
         assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
     jobs = workflow["jobs"]
-    assert set(jobs) == {"plan", "fuzz", "merge", "report"}
+    assert set(jobs) == {"plan", "fuzz", "merge", "throughput", "reach", "report"}
+    # The throughput table only warns: it reads the shards' figures and writes nothing.
+    assert jobs["throughput"]["permissions"] == {"contents": "read"}
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     writers = {
         job_id
@@ -470,6 +472,15 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     }
     assert writers == {"report"}
     assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
+    # `reach` replays the corpus's inputs: it reads other runs' artifacts and writes nothing,
+    # and the gate fails the job (no `continue-on-error` on the step that runs it).
+    assert jobs["reach"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["reach"]["needs"] == ["plan", "merge"]
+    gate = next(s for s in jobs["reach"]["steps"] if "nightly_fuzz.py reach" in s.get("run", ""))
+    assert "continue-on-error" not in gate
+    upload = next(s for s in jobs["reach"]["steps"] if s.get("with", {}).get("name") == "fuzz-reach"
+                  and "upload-artifact" in s["uses"])  # fmt: skip
+    assert upload["if"] == "always()" and upload["with"]["retention-days"] == 30
     text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
     assert "--file-issues" in text and '"${GITHUB_REF}" == "refs/heads/development"' in text
     # The caller's job caps every job here: it grants what they ask, and the nightly's
@@ -601,3 +612,16 @@ def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
         "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
     )
     assert select["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+
+
+def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
+    None
+):
+    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
+    description through the environment (never the shell text) and fetches the base."""
+    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
+    assert "${{" not in step["run"]
+    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]

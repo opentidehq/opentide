@@ -41,7 +41,7 @@ pub const SETTING_BYTES: usize = 3;
 /// (text only) is given in front, so it runs as it always did.
 pub const DEFAULT_SETTING: [u8; SETTING_BYTES] = [0; SETTING_BYTES];
 
-/// What a generating target (`kql`, `spl`: format 3) reads first, the mode
+/// What a generating target (`kql`, `spl`, `kuery`, `lucene`, `datadog`: format 3) reads first, the mode
 /// byte (`0`, or none: the rest is text; any other: [`generated`], 3 in 4 of
 /// the bytes) and then the setting. The default of both.
 pub const DEFAULT_GENERATED: [u8; 1 + SETTING_BYTES] = [0; 1 + SETTING_BYTES];
@@ -645,7 +645,7 @@ impl Work {
 macro_rules! language {
     (
         raw { $($function:ident: $name:literal => $language:ident,)* }
-        generated { $($gfunction:ident: $gname:literal => $glanguage:ident via $generator:path,)* }
+        generated { $($gfunction:ident: $gname:literal => $glanguage:ident via $generator:expr,)* }
     ) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -659,7 +659,7 @@ macro_rules! language {
                 let drawn = generated(u);
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
-                    let query = $generator(u);
+                    let query = ($generator)(u, &setting);
                     exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
@@ -680,20 +680,20 @@ macro_rules! language {
 
 language! {
     raw {
-        esql: "esql" => Esql,
-        eql: "eql" => Eql,
-        kuery: "kuery" => Kuery,
-        lucene: "lucene" => Lucene,
-        falco: "falco" => Falco,
-        cql: "cql" => Cql,
-        datadog: "datadog" => Datadog,
-        exabeam: "exabeam" => Exabeam,
         yara: "yara" => Yara,
         yaral: "yaral" => Yaral,
     }
     generated {
-        kql: "kql" => Kql via crate::generate::query::kql::query,
-        spl: "spl" => Spl via crate::generate::query::spl::query,
+        kql: "kql" => Kql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kql::query(u),
+        spl: "spl" => Spl via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::spl::query(u),
+        esql: "esql" => Esql via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::esql::query(u, s.stack),
+        eql: "eql" => Eql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::eql::query(u),
+        kuery: "kuery" => Kuery via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kuery::query(u),
+        lucene: "lucene" => Lucene via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::lucene::query(u, s.platform),
+        datadog: "datadog" => Datadog via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::datadog::query(u),
+        falco: "falco" => Falco via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::falco::query(u),
+        cql: "cql" => Cql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::cql::query(u),
+        exabeam: "exabeam" => Exabeam via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::exabeam::query(u),
     }
 }
 

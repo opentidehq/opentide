@@ -125,6 +125,10 @@ pub struct Report {
     pub end_edges: usize,
     /// How long the loop ran.
     pub elapsed: Duration,
+    /// Inputs the fuzzing loops ran: `executions` less what loading the corpus ran.
+    pub loop_executions: u64,
+    /// Time the fuzzing loops took: `elapsed` less the seeds' and the corpus's load.
+    pub loop_elapsed: Duration,
     /// Counters the last round observed (all of `instrumented` unless pruned).
     pub observed: usize,
 }
@@ -242,6 +246,12 @@ pub struct Stats {
     pub corpus: usize,
     /// Edges covered.
     pub edges: usize,
+    /// Inputs the fuzzing loop ran, the load of the corpus left out.
+    #[serde(default)]
+    pub fuzz_executions: u64,
+    /// Milliseconds of fuzzing, the load of the corpus left out.
+    #[serde(default)]
+    pub fuzz_ms: u64,
 }
 
 /// Writes `<out>/stats.json`, atomically; a failure only costs the figures.
@@ -250,12 +260,15 @@ fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     state: &S,
     before: u64,
     elapsed: Duration,
+    fuzz: (u64, Duration),
 ) {
     let figures = Stats {
         executions: before + *state.executions(),
         elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         corpus: state.corpus().count(),
         edges: covered(state),
+        fuzz_executions: fuzz.0,
+        fuzz_ms: u64::try_from(fuzz.1.as_millis()).unwrap_or(u64::MAX),
     };
     if let Ok(text) = serde_json::to_string(&figures) {
         let partial = out.join("stats.partial");
@@ -304,6 +317,8 @@ struct Plan<'a> {
     before: u64,
     /// When the process began fuzzing, for `stats.json`.
     began: Instant,
+    /// Inputs and time the earlier rounds' fuzzing loops took, for `stats.json`.
+    fuzz_before: (u64, Duration),
 }
 
 /// What one round did.
@@ -407,13 +422,26 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
     let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = Instant::now();
+    let loaded = *state.executions();
+    let loop_figures = |state: &_| {
+        (
+            plan.fuzz_before.0 + *HasExecutions::executions(state) - loaded,
+            plan.fuzz_before.1 + started.elapsed(),
+        )
+    };
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
     while started.elapsed() < plan.budget
         && plan.max_execs.is_none_or(|most| *state.executions() < most)
     {
         if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
-            write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+            write_stats(
+                &options.out,
+                &state,
+                plan.before,
+                plan.began.elapsed(),
+                loop_figures(&state),
+            );
             written = Some(Instant::now());
         }
         // One corpus entry through every stage, then the clock: the run ends within the
@@ -428,15 +456,24 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             Err(error) => return Err(lib(error)),
         }
     }
-    write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+    write_stats(
+        &options.out,
+        &state,
+        plan.before,
+        plan.began.elapsed(),
+        loop_figures(&state),
+    );
+    let mut summary = report(
+        &state,
+        instrumented,
+        start_edges,
+        started.elapsed(),
+        observed,
+    );
+    summary.loop_executions = *state.executions() - loaded;
+    summary.loop_elapsed = started.elapsed();
     Ok(Round {
-        report: report(
-            &state,
-            instrumented,
-            start_edges,
-            started.elapsed(),
-            observed,
-        ),
+        report: summary,
         touched: touched(&state, plan.observed),
     })
 }
@@ -472,6 +509,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             with_seeds: true,
             before: 0,
             began,
+            fuzz_before: (0, Duration::ZERO),
         };
         return Ok(round(options, &plan)?.report);
     }
@@ -479,6 +517,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut before = 0;
     let mut first = true;
     let mut start_edges = 0;
+    let mut fuzz_executions = 0;
+    let mut fuzz_time = Duration::ZERO;
     loop {
         let scan = Plan {
             observed: &pieces,
@@ -487,6 +527,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             with_seeds: first,
             before,
             began,
+            fuzz_before: (fuzz_executions, fuzz_time),
         };
         let scanned = round(options, &scan)?;
         if first {
@@ -507,13 +548,18 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             with_seeds: false,
             before,
             began,
+            fuzz_before: (fuzz_executions, fuzz_time),
         };
         let mut done = round(options, &fuzzing)?;
         before += done.report.executions;
+        fuzz_executions += done.report.loop_executions;
+        fuzz_time += done.report.loop_elapsed;
         if began.elapsed() >= options.duration {
             done.report.executions = before;
             done.report.start_edges = start_edges;
             done.report.elapsed = began.elapsed();
+            done.report.loop_executions = fuzz_executions;
+            done.report.loop_elapsed = fuzz_time;
             return Ok(done.report);
         }
     }
@@ -534,6 +580,8 @@ fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
         start_edges,
         end_edges: covered(state),
         elapsed,
+        loop_executions: 0,
+        loop_elapsed: Duration::ZERO,
         observed,
     }
 }

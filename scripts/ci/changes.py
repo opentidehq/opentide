@@ -304,6 +304,10 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "src/opentide/_native/__init__.pyi",
         "tests/bench/instructions.toml",
         "crates/testdata/corpus/*",
+        # `cargo xtask fuzz-floors` (a step of the `wiring` job, #2891): the two tables
+        # that hold a fuzz floor.
+        "xtask/coverage.toml",
+        "xtask/fuzz.toml",
         # xtask's platform_docs test: the pages that restate the registry.
         "AGENTS.md",
         "docs/cli/new.md",

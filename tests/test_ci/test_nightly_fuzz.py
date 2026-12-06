@@ -77,8 +77,8 @@ def test_the_config_gives_every_target_a_class_that_fits_a_shard() -> None:
     assert set(classes) == {"deep", "structured", "decoders"}
     assert class_of["kql"] == "deep" and class_of["protocol"] == "decoders"
     assert classes["deep"].plateau_minutes is None  # never stops early
-    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0)
-    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0)
+    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0, 77_000)
+    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0, 170_000)
     shards = nf.plan_shards(classes, class_of, sorted(class_of))
     planned = [t for shard in shards for t in shard["targets"]]
     assert sorted(planned) == sorted(class_of), "each target in exactly one shard"
@@ -542,3 +542,404 @@ def test_the_marker_counts_only_on_the_bodys_last_line() -> None:
 def test_a_shards_time_box_grows_with_a_longer_run() -> None:
     assert nf.timeout_minutes({"targets": ["a", "b"], "minutes": 30.0}) == 120
     assert nf.timeout_minutes({"targets": ["a"], "minutes": 180.0}) == 240
+
+
+# --- Throughput (#2890) ----------------------------------------------------------
+
+
+def stats_file(folder: Path, target: str, **over: Any) -> None:
+    figures: dict[str, Any] = {
+        "target": target, "class_": "deep", "executions": 3_600_000, "seconds": 1800.0,
+        "edges": 900, "corpus": 40, "minutes": 30, "floor_inputs": 1_000_000,
+    }  # fmt: skip
+    figures.update(over)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{target}.json").write_text(json.dumps(figures))
+
+
+def test_the_config_has_a_floor_for_every_target() -> None:
+    floors = nf.read_floors(CONFIG)
+    _, class_of = nf.read_classes(CONFIG)
+    assert set(floors) == set(class_of)
+    classes, _ = nf.read_classes(CONFIG)
+    # A target's floor is its own or its class's, and never above what the class asks.
+    for target, name in class_of.items():
+        assert 0 < floors[target] <= classes[name].floor_inputs  # type: ignore[operator]
+    # The slow ones carry their own, below the class's: kql runs 80 inputs a second.
+    assert floors["kql"] < classes["deep"].floor_inputs  # type: ignore[operator]
+    assert floors["spl"] == classes["deep"].floor_inputs
+
+
+def test_a_target_may_override_its_classs_floor(tmp_path: Path) -> None:
+    config = tmp_path / "fuzz.toml"
+    config.write_text(
+        "[class.a]\ncores = 1\nminutes = 1\nfloor_inputs = 100\n"
+        '[target]\nx = { class = "a" }\ny = { class = "a", floor_inputs = 7 }\n'
+    )
+    assert nf.read_floors(config) == {"x": 100, "y": 7}
+
+
+def test_the_plan_carries_each_targets_floor_to_its_shard() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    floors = nf.read_floors(CONFIG)
+    shards = nf.plan_shards(classes, class_of, ["kql", "tide"], None, floors)
+    assert {t: f for s in shards for t, f in s["floors"].items()} == {
+        "kql": floors["kql"], "tide": floors["tide"],
+    }  # fmt: skip
+
+
+def test_a_shard_keeps_each_runs_figures_with_its_floor_and_time(tmp_path: Path) -> None:
+    class Call(FakeCall):
+        def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+            if argv[3] == "run" and argv[4] == "kql":
+                out = Path(argv[argv.index("--out") + 1])
+                (out / "stats").mkdir(parents=True)
+                (out / "stats" / "summary.json").write_text(
+                    json.dumps({"executions": 10, "seconds": 2.0, "edges": 5, "corpus": 3})
+                )
+            return super().__call__(argv, stdout_path)
+
+    args = shard_args(tmp_path)
+    shards = json.loads((args.plan / "shards.json").read_text())
+    shards[0]["floors"] = {"kql": 99}
+    shards[0]["class_minutes"] = 30.0
+    shards[0]["minutes"] = 1.0
+    (args.plan / "shards.json").write_text(json.dumps(shards))
+    nf.shard(args, Call({}))
+    kept = json.loads((tmp_path / "work/stats/kql.json").read_text())
+    assert kept["executions"] == 10 and kept["floor_inputs"] == 99
+    assert (
+        kept["target"] == "kql" and kept["minutes"] == 30.0
+    )  # the class's time, not the manual run's
+    assert not (tmp_path / "work/stats/tide.json").exists()  # no summary: no figures
+
+
+def test_inputs_a_second_is_judged_against_the_floor_over_the_classs_time(tmp_path: Path) -> None:
+    stats_file(tmp_path, "fast")  # 2,000/s against 1,000,000 / 1800 = 556/s
+    stats_file(tmp_path, "datadog", executions=121 * 1800)  # 121/s
+    stats_file(tmp_path, "nofloor", floor_inputs=None, executions=1)
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["fast"].per_second == pytest.approx(2000)
+    assert not rows["fast"].too_slow
+    assert rows["datadog"].too_slow
+    assert rows["nofloor"].floor_per_second is None and not rows["nofloor"].too_slow
+
+
+def test_a_plateau_that_cut_the_run_short_is_not_slow_by_its_input_count(tmp_path: Path) -> None:
+    stats_file(tmp_path, "early", executions=2_000_000, seconds=300.0)  # 6,667/s, 5 min of 30
+    assert not nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_the_summary_lists_the_slow_targets_and_those_without_figures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    stats = tmp_path / "stats"
+    stats_file(stats, "datadog", executions=121 * 1800)
+    stats_file(stats, "kql")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["datadog", "kql", "gone"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0  # never a failure
+    text = summary.read_text()
+    assert "| datadog | deep | 217,800 | - | 1,800 | 121 | 556 | 900 | 40 | too slow |" in text
+    assert "| kql | deep | 3,600,000 | - | 1,800 | 2,000 | 556 | 900 | 40 | ok |" in text
+    assert "**Too slow (1):** datadog" in text and "the run did not finish?):** gone" in text
+    out = capsys.readouterr().out
+    assert "::warning title=Fuzz target too slow::datadog ran 121 inputs a second" in out
+    assert out.count("::warning") == 2  # datadog too slow, gone without figures
+
+
+def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
+    assert nf.throughput(argparse.Namespace(stats=tmp_path / "none", plan=None)) == 0
+
+
+def test_a_short_manual_run_is_judged_against_the_classs_time_not_its_own(tmp_path: Path) -> None:
+    stats_file(tmp_path, "kql", executions=100_000, seconds=60.0, minutes=30)  # 1,667/s vs 556/s
+    assert not nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_a_malformed_or_key_less_figures_file_is_a_warning_and_a_row_never_a_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    (stats / "broken.json").write_text("{not json")
+    (stats / "nokeys.json").write_text(json.dumps({"target": "spl"}))
+    (stats / "list.json").write_text("[1, 2]")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=None)) == 0
+    text = summary.read_text()
+    assert "| kql | deep |" in text and "**Unreadable figures:**" in text
+    for name in ("broken.json", "nokeys.json", "list.json"):
+        assert f"- {name}:" in text
+    out = capsys.readouterr().out
+    assert out.count("::warning title=Unreadable fuzz figures::") == 3
+
+
+def test_a_planned_target_with_no_figures_is_a_warning_but_an_unreadable_one_is_not_also_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    (stats / "spl.json").write_text("{not json")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["kql", "spl", "ghost"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=Fuzz target without figures::ghost left no figures" in out
+    assert "without figures::spl" not in out
+    assert "::warning title=Unreadable fuzz figures::spl.json" in out
+
+
+def test_a_malformed_plan_is_reported_and_the_table_still_comes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text("nope")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    out = capsys.readouterr().out
+    assert "| kql | deep |" in out and "Unreadable fuzz figures::the plan" in out
+
+
+def test_a_row_without_a_floor_says_so_and_a_met_floor_says_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "free", floor_inputs=None)
+    stats_file(stats, "fast")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=None)) == 0
+    out = capsys.readouterr().out
+    assert "| free | deep | 3,600,000 | - | 1,800 | 2,000 | - | 900 | 40 | no floor |" in out
+    assert "| fast | deep | 3,600,000 | - | 1,800 | 2,000 | 556 | 900 | 40 | ok |" in out
+
+
+def test_a_manual_minutes_override_keeps_the_classs_own_minutes_for_the_floor() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    shards = nf.plan_shards(classes, class_of, ["kql"], 2.0, nf.read_floors(CONFIG))
+    assert shards[0]["minutes"] == 2.0 and shards[0]["class_minutes"] == 30.0
+
+
+def test_a_slow_start_is_not_a_slow_target(tmp_path: Path) -> None:
+    """A large corpus to load takes most of the run: judged on the whole run, 300,000 inputs in
+    900 s is 333/s, under the floor of 556/s; judged on the fuzzing, 2,000/s."""
+    stats_file(tmp_path, "slowstart", executions=300_000, seconds=900.0,
+               fuzz_executions=1_200_000, fuzz_seconds=600.0)  # fmt: skip
+    stats_file(tmp_path, "oldfigures", executions=300_000, seconds=900.0)  # no fuzz_* keys
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["slowstart"].per_second == pytest.approx(2000)
+    assert not rows["slowstart"].too_slow
+    assert rows["oldfigures"].too_slow  # without the split, the whole run counts
+
+
+def test_a_run_that_fuzzed_for_no_time_is_slow_not_a_division_by_zero(tmp_path: Path) -> None:
+    stats_file(tmp_path, "stuck", fuzz_executions=0, fuzz_seconds=0.0)
+    assert nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_the_table_shows_the_fuzzing_time_beside_the_wall_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats_file(tmp_path, "kql", seconds=264.0, fuzz_executions=60_000, fuzz_seconds=60.0)
+    assert nf.throughput(argparse.Namespace(stats=tmp_path, plan=None)) == 0
+    assert "| kql | deep | 3,600,000 | 60 | 264 | 1,000 | 556 | 900 | 40 | ok |" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_run_that_mostly_loaded_is_not_reported_plain_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    common: dict[str, Any] = {"run_minutes": 30, "fuzz_executions": 3_600_000}
+    stats_file(tmp_path, "loaded", fuzz_seconds=600.0, ended="time", **common)  # 10 of 30 min
+    stats_file(tmp_path, "plateaued", fuzz_seconds=600.0, ended="plateau", **common)
+    stats_file(tmp_path, "full", fuzz_seconds=1700.0, ended="time", **common)
+    stats_file(tmp_path, "oldrun", fuzz_seconds=600.0)  # no run_minutes: not judged
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["loaded"].mostly_loading
+    assert not rows["plateaued"].mostly_loading  # the plateau ended it on purpose
+    assert not rows["full"].mostly_loading
+    assert not rows["oldrun"].mostly_loading
+    assert nf.throughput(argparse.Namespace(stats=tmp_path, plan=None)) == 0
+    out = capsys.readouterr().out
+    assert "| ok, mostly loading |" in out
+    assert out.count("::warning title=Fuzz run mostly loading::") == 1
+    assert "mostly loading::loaded fuzzed 600 s of 1,800 s" in out
+
+
+def test_a_shard_records_the_budget_the_run_was_given(tmp_path: Path) -> None:
+    class Call(FakeCall):
+        def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+            if argv[3] == "run" and argv[4] == "kql":
+                out = Path(argv[argv.index("--out") + 1])
+                (out / "stats").mkdir(parents=True)
+                (out / "stats" / "summary.json").write_text(json.dumps({"executions": 1}))
+            return super().__call__(argv, stdout_path)
+
+    args = shard_args(tmp_path)
+    shards = json.loads((args.plan / "shards.json").read_text())
+    shards[0]["minutes"] = 2.0
+    (args.plan / "shards.json").write_text(json.dumps(shards))
+    nf.shard(args, Call({}))
+    assert json.loads((tmp_path / "work/stats/kql.json").read_text())["run_minutes"] == 2.0
+
+
+# --- Reach over the merged corpus ----------------------------------------------
+
+
+def write_target_map(folder: Path, target: str, files: dict[str, list[list[int]]]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{target}.json").write_text(
+        json.dumps({"version": 1, "target": target, "files": files}), encoding="utf-8"
+    )
+
+
+class FakeReachCall:
+    """`cargo xtask coverage fuzz|gate`: the replay writes `reach.json`, the gate prints a table."""
+
+    def __init__(self, out: Path, gate_code: int = 0, replay_code: int = 0):
+        self.out, self.gate_code, self.replay_code = out, gate_code, replay_code
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+        self.calls.append(list(argv))
+        if argv[3] == "fuzz":
+            if self.replay_code == 0:
+                (self.out / "reach.json").write_text('{"version":1,"crates":{}}')
+                write_target_map(
+                    self.out / "reach-by-target",
+                    "kql",
+                    {"crates/opentide-kql/src/lib.rs": [[1, 3], [7, 7]]},
+                )
+            return self.replay_code
+        assert stdout_path is not None
+        stdout_path.write_text("## Fuzz reach per crate\n\n| Crate |\n")
+        return self.gate_code
+
+
+def reach_args(tmp_path: Path, previous: Path | None = None, dry_run: bool = False) -> Any:
+    return argparse.Namespace(
+        corpus=tmp_path / "corpus", previous=previous, out=tmp_path / "reach", dry_run=dry_run
+    )
+
+
+def test_the_reach_commands_gate_the_replays_reach_json_against_the_previous(
+    tmp_path: Path,
+) -> None:
+    commands = nf.reach_commands(tmp_path / "c", tmp_path / "o", tmp_path / "p" / "reach.json")
+    assert commands["replay"] == [
+        "cargo", "xtask", "coverage", "fuzz", "--corpus", str(tmp_path / "c"),
+        "--out", str(tmp_path / "o"),
+    ]  # fmt: skip
+    assert commands["gate"] == [
+        "cargo", "xtask", "coverage", "gate", "--fuzz", str(tmp_path / "o" / "reach.json"),
+        "--previous", str(tmp_path / "p" / "reach.json"),
+    ]  # fmt: skip
+    assert "--previous" not in nf.reach_commands(tmp_path / "c", tmp_path / "o", None)["gate"]
+
+
+def test_a_target_summary_counts_files_lines_and_crates(tmp_path: Path) -> None:
+    write_target_map(
+        tmp_path, "kql",
+        {
+            "crates/opentide-kql/src/a.rs": [[1, 3], [7, 7]],
+            "crates/opentide-parse/src/b.rs": [[5, 5]],
+        },
+    )  # fmt: skip
+    write_target_map(tmp_path, "tide", {})
+    (tmp_path / "broken.json").write_text("{not json")
+    text = nf.target_summary(tmp_path)
+    assert "| kql | 2 | 5 | 2 (opentide-kql, opentide-parse) |" in text
+    assert "| tide | 0 | 0 | 0 () |" in text
+    assert "2 targets" in text, "the unreadable map is skipped, not counted"
+    assert "No target map" in nf.target_summary(tmp_path / "none")
+
+
+def test_the_reach_passes_the_previous_night_and_summarises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    (previous / "reach.json").write_text("{}")
+    call = FakeReachCall(tmp_path / "reach")
+    assert nf.reach(reach_args(tmp_path, previous), call) == 0
+    assert [c[3] for c in call.calls] == ["fuzz", "gate"]
+    assert call.calls[1][-2:] == ["--previous", str(previous / "reach.json")]
+    text = summary.read_text(encoding="utf-8")
+    assert "Fuzz reach per crate" in text and "| kql | 1 | 4 |" in text
+
+
+def test_the_first_night_gates_the_floors_alone(tmp_path: Path) -> None:
+    call = FakeReachCall(tmp_path / "reach")
+    # No folder, and a folder of an artifact that held no reach.json, are the same.
+    (tmp_path / "empty").mkdir()
+    for previous in (None, tmp_path / "none", tmp_path / "empty"):
+        call.calls.clear()
+        assert nf.reach(reach_args(tmp_path, previous), call) == 0
+        assert "--previous" not in call.calls[1]
+
+
+def test_a_gate_that_fails_fails_the_job_after_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    call = FakeReachCall(tmp_path / "reach", gate_code=1)
+    assert nf.reach(reach_args(tmp_path), call) == 1
+    assert "Fuzz reach per target" in summary.read_text(encoding="utf-8")
+    assert "::error::fuzz reach fell below" in capsys.readouterr().out
+
+
+def test_a_replay_that_wrote_nothing_is_not_gated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    call = FakeReachCall(tmp_path / "reach", replay_code=101)
+    assert nf.reach(reach_args(tmp_path), call) == 1
+    assert [c[3] for c in call.calls] == ["fuzz"], "no gate over a missing reach.json"
+    assert "::error::coverage fuzz exited 101" in capsys.readouterr().out
+
+
+def test_the_reach_dry_run_prints_the_commands_and_runs_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    call = FakeReachCall(tmp_path / "reach")
+    assert nf.reach(reach_args(tmp_path, dry_run=True), call) == 0
+    assert call.calls == []
+    out = capsys.readouterr().out
+    assert "replay: cargo xtask coverage fuzz --corpus" in out and "gate: cargo xtask" in out
+
+
+def test_the_command_line_runs_a_reach_dry_run(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/nightly_fuzz.py"), "reach",
+         "--corpus", str(tmp_path), "--dry-run"],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert "coverage gate --fuzz " in done.stdout and "fuzz-reach/reach.json" in done.stdout
+
+
+def test_the_reach_commands_name_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay runs from the harness crate's folder, where `fuzz-corpus` is not."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prev").mkdir()
+    (tmp_path / "prev" / "reach.json").write_text("{}")
+    call = FakeReachCall(tmp_path / "out")
+    args = argparse.Namespace(
+        corpus=Path("corpus"), previous=Path("prev"), out=Path("out"), dry_run=False
+    )
+    assert nf.reach(args, call) == 0
+    replay, gate = call.calls
+    assert replay[replay.index("--corpus") + 1] == str(tmp_path / "corpus")
+    assert replay[replay.index("--out") + 1] == str(tmp_path / "out")
+    assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")

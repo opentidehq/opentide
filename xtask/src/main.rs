@@ -107,6 +107,13 @@ enum Cmd {
         #[command(subcommand)]
         command: xtask::fuzz::Cmd,
     },
+    /// Check that the fuzz floors (`xtask/coverage.toml`'s `[fuzz.floor]`, `xtask/fuzz.toml`'s
+    /// `floor_inputs`) only rise against `--base`, unless the pull request is labelled
+    /// `fuzz-floor-lowered` with its reason in the body (#2891)
+    ///
+    /// The label and the body come from the environment (FUZZ_FLOOR_LABELS, a JSON list;
+    /// FUZZ_FLOOR_BODY). Exit status: 0 none lowered (or allowed), 1 one lowered, 2 could not run.
+    FuzzFloors(xtask::fuzz_floors::Args),
     /// Prove the verified crates with Verus: the pin, the crates and the
     /// Verus it runs are in xtask/verus.toml (#2588)
     ///
@@ -222,6 +229,7 @@ fn main() -> ExitCode {
         Cmd::SpecFields(args) => xtask::spec_fields::main(&args),
         Cmd::Stubs(args) => xtask::stubs::main(&args),
         Cmd::Fuzz { command } => status("fuzz", xtask::fuzz::run(&command)),
+        Cmd::FuzzFloors(args) => verdict("fuzz-floors", xtask::fuzz_floors::run(&args)),
         Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
     }
 }

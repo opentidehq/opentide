@@ -602,6 +602,90 @@ fn triage_reads_the_signatures_a_run_wrote_and_prints_a_report() {
 }
 
 #[test]
+fn a_run_writes_its_figures_under_stats_and_triage_does_not_take_them_for_a_crash() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let dir = out.path().join("run");
+    let run = engine(&[
+        "run",
+        "plant-bytes",
+        "--seconds",
+        "3",
+        "--seed",
+        "2",
+        "--out",
+        dir.to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    // The nightly reads `<out>/stats/summary.json`; a copy at the top of `<out>` would be
+    // read by `triage` as an input.
+    let figures: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.join("stats/summary.json")).expect("stats/summary.json"),
+    )
+    .expect("JSON");
+    assert!(
+        figures["executions"].as_u64().is_some_and(|n| n > 0),
+        "{figures}"
+    );
+    assert!(
+        figures["seconds"].as_f64().is_some_and(|n| n > 0.0),
+        "{figures}"
+    );
+    assert!(
+        !dir.join("summary.json").exists(),
+        "summary.json must not sit loose in the run's folder"
+    );
+    let triage = engine(&[
+        "triage",
+        dir.to_str().expect("UTF-8"),
+        "--target",
+        "plant-bytes",
+        "--json",
+    ]);
+    assert_eq!(triage.status.code(), Some(0), "{}", text(&triage.stderr));
+    let crashes: serde_json::Value = serde_json::from_slice(&triage.stdout).expect("JSON");
+    assert_eq!(crashes, serde_json::json!([]), "no crash in a clean run");
+}
+
+#[test]
+fn the_figures_count_fuzzing_apart_from_the_load_of_the_corpus() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let dir = out.path().join("run");
+    let dir_arg = dir.to_str().expect("UTF-8");
+    let figures = |seed: &str| {
+        let run = engine(&[
+            "run",
+            "plant-bytes",
+            "--seconds",
+            "3",
+            "--seed",
+            seed,
+            "--out",
+            dir_arg,
+        ]);
+        assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+        let bytes = std::fs::read(dir.join("stats/summary.json")).expect("stats/summary.json");
+        serde_json::from_slice::<serde_json::Value>(&bytes).expect("JSON")
+    };
+    let first = figures("2");
+    // The second run starts from the first's corpus: it runs every entry before it fuzzes, in
+    // the scan round and again in the round that fuzzes.
+    let second = figures("3");
+    let loaded = first["corpus"].as_u64().expect("a corpus");
+    assert!(loaded > 0);
+    let all = second["executions"].as_u64().expect("executions");
+    let fuzzing = second["fuzz_executions"].as_u64().expect("fuzz_executions");
+    assert!(fuzzing > 0, "{second}");
+    assert!(
+        all >= fuzzing + 2 * loaded,
+        "the corpus ({loaded} inputs) is loaded twice a run, by the scan and the reload, and \
+         that is in `executions` and not in `fuzz_executions`: {second}"
+    );
+    let wall = second["seconds"].as_f64().expect("seconds");
+    let loop_seconds = second["fuzz_seconds"].as_f64().expect("fuzz_seconds");
+    assert!(loop_seconds > 0.0 && loop_seconds <= wall, "{second}");
+}
+
+#[test]
 fn triage_says_when_a_crash_does_not_reproduce() {
     let out = tempfile::tempdir().expect("a temporary directory");
     let dir = out.path().join("crashes");
