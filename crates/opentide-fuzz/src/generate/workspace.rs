@@ -585,6 +585,38 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
 }
 
 impl Workspace {
+    /// The workspace written to the folder `dir` on disk: the same files
+    /// [`Self::fs`] holds, relative to it. Errors are ignored: a file not
+    /// written is a smaller workspace, which is what a fuzz run wants.
+    pub fn write_to(&self, dir: &Path) {
+        let put = |relative: &str, bytes: &[u8]| {
+            let target = dir.join(relative);
+            if let Some(parent) = target.parent() {
+                let _created = std::fs::create_dir_all(parent);
+            }
+            let _written = std::fs::write(target, bytes);
+        };
+        for (_, folder) in FAMILIES {
+            let _created = std::fs::create_dir_all(dir.join("objects").join(folder));
+        }
+        let _created = std::fs::create_dir_all(dir.join(".opentide/configurations/platforms"));
+        for file in &self.config.files {
+            put(
+                &format!(".opentide/configurations/{}", file.path),
+                file.text.as_bytes(),
+            );
+        }
+        if let Some(lint) = &self.lint {
+            put(".opentide/configurations/lint.toml", lint.as_bytes());
+        }
+        if let Some(paths) = &self.paths {
+            put(".opentide/configurations/paths.toml", paths.as_bytes());
+        }
+        for entry in &self.entries {
+            put(&entry.path, &entry.bytes);
+        }
+    }
+
     /// The workspace written into a fresh [`MemoryFs`], under [`ROOT`].
     pub fn fs(&self) -> Arc<MemoryFs> {
         let fs = Arc::new(MemoryFs::new());
@@ -659,6 +691,30 @@ mod tests {
     fn drawn(bytes: &[u8]) -> Workspace {
         let mut u = Unstructured::new(bytes);
         workspace(&mut Draw::new(&mut u))
+    }
+
+    #[test]
+    fn a_workspace_on_disk_holds_the_files_of_the_one_in_memory() {
+        let workspace = drawn(&spread(7));
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        workspace.write_to(dir.path());
+        let fs = workspace.fs();
+        for entry in &workspace.entries {
+            assert_eq!(
+                std::fs::read(dir.path().join(&entry.path)).ok().as_deref(),
+                fs.read(&Path::new(ROOT).join(&entry.path)).ok().as_deref(),
+                "{}",
+                entry.path
+            );
+        }
+        for file in &workspace.config.files {
+            assert!(
+                dir.path()
+                    .join(".opentide/configurations")
+                    .join(&file.path)
+                    .is_file()
+            );
+        }
     }
 
     #[test]
