@@ -279,7 +279,7 @@ fn migration(rule: &str) {
     let mut planned: Vec<(String, String, String)> = ids
         .bindings
         .iter()
-        .filter(|binding| migrate::migrated_platform(&binding.platform))
+        .filter(|binding| MOVES_IDS.contains(&binding.platform.as_str()))
         .map(|b| (b.platform.clone(), b.tenant.clone(), b.stored.clone()))
         .collect();
     planned.sort();
@@ -291,6 +291,12 @@ fn migration(rule: &str) {
     );
     migrates(rule, &ids.bindings, &edited);
 }
+
+/// The platforms whose ids move into a shard, written out here and not read
+/// from the product (`MIGRATED_PLATFORMS`): the model must not share the
+/// list it checks. The fixed layout is the migration's documented one
+/// (`docs/usage`: CrowdStrike and SentinelOne keep their ids in shards).
+const MOVES_IDS: [&str; 2] = ["crowdstrike", "sentinel_one"];
 
 /// The ids a rule holds for the platforms that keep them in a shard: for each
 /// `configurations.<platform>` of those, each `rule_id::<tenant>` key and each
@@ -322,7 +328,7 @@ fn expected_bindings(rule: &str) -> Vec<(String, String, String)> {
         };
         for platform in platforms {
             let name = platform.key.to_string();
-            if !migrate::migrated_platform(&name) {
+            if !MOVES_IDS.contains(&name.as_str()) {
                 continue;
             }
             let Value::Map(keys) = platform.value.value() else {

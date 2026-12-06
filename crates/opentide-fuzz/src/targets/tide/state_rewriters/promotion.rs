@@ -174,9 +174,7 @@ fn promote(target: &str, statuses: &[String], text: &str) {
                 text.split_inclusive('\n').collect(),
                 promoted.split_inclusive('\n').collect(),
             );
-            let block_status = text.lines().any(|line| {
-                line.contains("status") && line.trim_end().ends_with(['|', '>', '-', '+'])
-            });
+            let block_status = block_scalar_status(text);
             if before.len() == now.len() && !block_status {
                 for (was, is) in before.iter().zip(&now) {
                     assert!(
@@ -206,30 +204,13 @@ fn promote(target: &str, statuses: &[String], text: &str) {
         // key that is not a plain string. Anything else is a refusal of a file
         // the promotion could have written.
         Err(error) => {
-            // An anchor-only target is written plain and refused when read
-            // back (#2875); the class is that case and no other.
-            let anchor_only = matches!(error, Error::Refused(_))
-                && target.starts_with('&')
-                && replacement(target).is_ok_and(|written| written == target);
-            // A target with a flow indicator is written plain into a flow
-            // mapping (#2877): the class is that, for a file that has one.
-            let flow_target = matches!(error, Error::Refused(_) | Error::Unreadable(_))
-                && target.contains([',', '[', ']', '{', '}'])
-                && text.contains('{')
-                && replacement(target).is_ok_and(|written| written == target);
-            if flow_target {
+            // A refusal the file explains is no fault, whatever the target.
+            if !error_is_expected(&error, &document, target, text)
+                && let Some(class) = known_class(&error, target, text)
+            {
                 known::fail(
-                    "promotion_flow_target",
-                    &format!(
-                        "promotion_flow_target: {target:?} is written plain into a flow mapping: {error:?}"
-                    ),
-                );
-                return;
-            }
-            if anchor_only {
-                known::fail(
-                    "promotion_anchor_target",
-                    &format!("promotion_anchor_target: {target:?} is written unquoted: {error:?}"),
+                    class,
+                    &format!("{class}: {target:?} is written unquoted: {error:?}"),
                 );
                 return;
             }
@@ -241,31 +222,110 @@ fn promote(target: &str, statuses: &[String], text: &str) {
     }
 }
 
+/// The filed fault that explains a failure the file does not: the target is
+/// written plain where plain is not its text, and the read-back check fails.
+///
+/// - `promotion_anchor_target` (#2875): a target that starts with `&`, which
+///   reads back as null, refused.
+/// - `promotion_flow_target` (#2877): a target with `, [ ] { }` in a file that
+///   has a `status` inside a flow mapping, refused or unreadable.
+fn known_class(error: &Error, target: &str, text: &str) -> Option<&'static str> {
+    let plain = replacement(target).is_ok_and(|written| written == target);
+    if !plain {
+        return None;
+    }
+    if matches!(error, Error::Refused(_)) && target.starts_with('&') {
+        return Some("promotion_anchor_target");
+    }
+    (matches!(error, Error::Refused(_) | Error::Unreadable(_))
+        && target.contains([',', '[', ']', '{', '}'])
+        && flow_status(text))
+    .then_some("promotion_flow_target")
+}
+
 /// Whether `error` is one a file like this may give.
+///
+/// A refusal is read by the reason the product gives: a merge key, or a
+/// status that is an anchor or an alias (what the file has, not what its
+/// text happens to contain: a `*` or `&` in a comment or a description is
+/// neither). The read-back check's own refusal ("more than the platform
+/// statuses") is the file's only for a block scalar status.
 fn error_is_expected(error: &Error, document: &node::Document, target: &str, text: &str) -> bool {
     match error {
         // The target, or the text promoted from it, does not read.
         // (or a block scalar status, which the read-back may find is no YAML).
         Error::Unreadable(_) => node::load(target).is_err() || block_scalar_status(text),
-        // An anchor, an alias or a merge key is in the file.
-        Error::Refused(_) => {
-            text.contains("<<")
-                || text.contains('&')
-                || text.contains('*')
+        Error::Refused(reason) => {
+            reason.contains("merge key")
+                || reason.contains("an anchor or an alias")
                 || block_scalar_status(text)
         }
         Error::NonStringKey(_) => platform_key_is_no_plain_string(document),
     }
 }
 
-/// The file has a block scalar status (`status: |` or `>-`). The promotion
+/// The file has a block scalar status: a `status` key whose value starts
+/// with `|` or `>` (a header such as `|-` or `>2+`). The promotion
 /// replaces the text inside it and keeps its header, so a quoted target is
 /// text there, and a literal block's trailing line break is part of the
 /// value: the read-back check finds a different value and refuses (or finds
 /// no YAML), which is the check doing its work, so such a file may be refused.
+/// A comment line, or a word that only holds "status", is not one.
 fn block_scalar_status(text: &str) -> bool {
-    text.lines()
-        .any(|line| line.contains("status") && line.trim_end().ends_with(['|', '>', '-', '+']))
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
+        let Some(rest) = ["status:", "\"status\":", "'status':"]
+            .iter()
+            .find_map(|key| line.strip_prefix(key))
+        else {
+            return false;
+        };
+        rest.trim_start().starts_with(['|', '>'])
+    })
+}
+
+/// The file has a `status` key inside a flow mapping (`{status: A, ...}`),
+/// possibly across lines: braces and brackets are counted outside quotes and
+/// comments, and a `status:` at a depth above zero counts.
+fn flow_status(text: &str) -> bool {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    let mut previous = '\n';
+    while let Some((at, c)) = chars.next() {
+        match quote {
+            Some(open) => {
+                if c == open {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '#' if previous.is_whitespace() => {
+                    for (_, rest) in chars.by_ref() {
+                        if rest == '\n' {
+                            break;
+                        }
+                    }
+                }
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth = depth.saturating_sub(1),
+                's' if depth > 0
+                    && !previous.is_alphanumeric()
+                    && text.get(at..).is_some_and(|rest| {
+                        rest.strip_prefix("status")
+                            .is_some_and(|after| after.trim_start().starts_with(':'))
+                    }) =>
+                {
+                    return true;
+                }
+                _ => {}
+            },
+        }
+        previous = c;
+    }
+    false
 }
 
 /// A key of `configurations` that YAML 1.1 reads as something else than a
@@ -396,5 +456,67 @@ mod tests {
             spliced(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
             Some(b"aXYcdXYef".to_vec())
         );
+    }
+
+    #[test]
+    fn a_class_needs_its_cause_in_the_file() {
+        let spurious = || Error::Refused("planted".to_owned());
+        let block = "# {\nconfigurations:\n  s:\n    status: A\n";
+        let flow = "configurations:\n  s: {status: A}\n";
+        // A comma target refused in a block-style file with a `{` in a comment.
+        assert_eq!(known_class(&spurious(), "a, b", block), None);
+        assert_eq!(
+            known_class(&spurious(), "a, b", flow),
+            Some("promotion_flow_target")
+        );
+        // A target that is written quoted has no fault to blame.
+        assert_eq!(
+            known_class(&spurious(), "&x", block),
+            Some("promotion_anchor_target")
+        );
+        assert_eq!(known_class(&spurious(), "x y", flow), None);
+    }
+
+    #[test]
+    fn a_flow_status_is_a_status_inside_braces() {
+        assert!(flow_status("s: {status: A, query: x}\n"));
+        assert!(flow_status("s: {\n  query: x,\n  status: A\n}\n"));
+        // A brace elsewhere, in a comment or a string, is no flow mapping.
+        assert!(!flow_status("# {\nconfigurations:\n  s:\n    status: A\n"));
+        assert!(!flow_status("name: '{'\ns:\n  status: A\n"));
+        assert!(!flow_status("s: {query: x}\nstatus: A\n"));
+    }
+
+    #[test]
+    fn a_block_scalar_status_is_a_status_key_with_a_header() {
+        assert!(block_scalar_status("s:\n  status: |-\n    A\n"));
+        assert!(block_scalar_status("- status: >2+\n"));
+        // A comment, or a word that only holds status and ends in `-`.
+        assert!(!block_scalar_status("# status: |\ns:\n  status: A\n"));
+        assert!(!block_scalar_status("description: the status is -\n"));
+        assert!(!block_scalar_status("s:\n  status: A-\n"));
+    }
+
+    #[test]
+    fn a_refusal_is_the_files_by_its_reason_not_by_a_character_in_the_text() {
+        let text = "name: R&D *\n# &x *y <<\nconfigurations:\n  s:\n    status: A\n";
+        let document = node::load(text).unwrap();
+        let spurious =
+            Error::Refused("promotion would change more than the platform statuses".to_owned());
+        assert!(!error_is_expected(&spurious, &document, "B", text));
+        for reason in [
+            "configurations.s uses a merge key (<<)",
+            "configurations.s.status is an anchor or an alias",
+        ] {
+            assert!(error_is_expected(
+                &Error::Refused(reason.into()),
+                &document,
+                "B",
+                text
+            ));
+        }
+        let block = "configurations:\n  s:\n    status: |\n      A\n";
+        let document = node::load(block).unwrap();
+        assert!(error_is_expected(&spurious, &document, "B", block));
     }
 }
