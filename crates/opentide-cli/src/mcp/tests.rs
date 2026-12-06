@@ -1870,3 +1870,67 @@ fn graph_refuses_an_unknown_detail() {
         );
     }
 }
+
+/// What `Server::run` writes for the lines of `input`, one string a line.
+fn session_output(server: Server, input: &str) -> Vec<Value> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let input = input.to_owned();
+    let text = opentide_connectors::runtime::block_on(async move {
+        let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
+        let (server_write, mut client_read) = tokio::io::duplex(1 << 16);
+        let serving = tokio::spawn(server.run(server_read, server_write));
+        let reading = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            let _read = client_read.read_to_end(&mut bytes).await;
+            bytes
+        });
+        client_write.write_all(input.as_bytes()).await.unwrap();
+        client_write.shutdown().await.unwrap();
+        drop(client_write);
+        serving.await.unwrap().unwrap();
+        String::from_utf8(reading.await.unwrap()).unwrap()
+    })
+    .unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// #2880: the transport answers a line that is JSON but not a request with an
+/// error that has no `id`; JSON-RPC 2.0 requires the member, `null` when the
+/// id cannot be named.
+#[test]
+fn an_invalid_request_is_answered_with_an_id_member() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let input = format!(
+        "{initialize}\n{}\n{}\n{}\n{}\n{}\n",
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": []}),
+        json!({"jsonrpc": "1.0", "id": 3, "method": "ping"}),
+        json!([]),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}),
+    );
+    let out = session_output(server(&ws), &input);
+    // `initialize`, three answers to what is no request, and the ping's.
+    assert_eq!(out.len(), 5, "{out:?}");
+    let nameless: Vec<&Value> = out
+        .iter()
+        .filter(|m| m["error"]["code"] == -32600)
+        .collect();
+    assert_eq!(nameless.len(), 3, "{out:?}");
+    for answer in nameless {
+        let message = answer.as_object().unwrap();
+        assert!(message.contains_key("id"), "no id member: {answer}");
+        assert_eq!(message["id"], Value::Null, "{answer}");
+    }
+    // The answers of the server's own keep the id of their request.
+    assert!(
+        out.iter().any(|m| m["id"] == 4 && m["result"].is_object()),
+        "{out:?}"
+    );
+}
