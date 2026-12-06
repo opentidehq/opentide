@@ -2112,6 +2112,22 @@ fn assign_expected_stems(records: &mut [Record], filenames: &FilenameConfig) {
                 .chars()
                 .take(8)
                 .collect();
+            // A file that already has the name a collision gives it keeps it:
+            // `--fix` renamed it there, and the next run must not hand the
+            // collision names out again in the order the files now sort in.
+            let current = object_stem(&record.path);
+            let held = format!("{stem}-{suffix}");
+            let in_place = current == held
+                || current
+                    .strip_prefix(&format!("{held}-"))
+                    .is_some_and(|rest| {
+                        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+                    });
+            if in_place && !taken.contains(&stem_key(&record.path, &current)) {
+                taken.insert(stem_key(&record.path, &current));
+                record.expected_stem = Some(current);
+                continue;
+            }
             let mut candidate = format!("{stem}-{suffix}");
             let mut counter = 1;
             while taken.contains(&stem_key(&record.path, &candidate)) {

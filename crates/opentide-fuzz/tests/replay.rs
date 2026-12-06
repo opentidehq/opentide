@@ -17,8 +17,9 @@ use opentide_fuzz::known::{self, Scope};
 use opentide_fuzz::saved::{self, Input, Known};
 use opentide_fuzz::{Target, all, find, random};
 
-/// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more.
-const BUDGET: Duration = Duration::from_secs(30);
+/// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more. A random run's
+/// watchdog allows an input the same.
+const BUDGET: Duration = random::INPUT_DEADLINE;
 
 /// Runs `target` on `bytes`; what it panicked with, when it did.
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
@@ -189,6 +190,9 @@ target! {
     message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    lint: lint_saved, lint_random;
+    fix: fix_saved, fix_random;
+    index: index_saved, index_random;
     state: state_saved, state_random;
     promotion: promotion_saved, promotion_random;
     rewriters: rewriters_saved, rewriters_random;
@@ -204,6 +208,8 @@ target! {
     mcp: mcp_saved, mcp_random;
     jsonc: jsonc_saved, jsonc_random;
     redact: redact_saved, redact_random;
+    mcp_protocol: mcp_protocol_saved, mcp_protocol_random;
+    mcp_framing: mcp_framing_saved, mcp_framing_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.

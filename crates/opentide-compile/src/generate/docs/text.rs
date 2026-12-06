@@ -32,8 +32,10 @@ pub fn escape_pipes(text: &str) -> String {
 }
 
 /// A name (an object's, a signal's) as Markdown text that renders as
-/// itself: `\\`, `[`, `]`, `<` and `>` backslash-escaped, so a name cannot
-/// open a link (`[x](javascript:…)`), an image or raw HTML (`<b>`).
+/// itself: `\\`, `[`, `]`, `<`, `>`, `*` and `~` backslash-escaped, and `_`
+/// unless it sits between two letters or digits, so a name cannot open a link
+/// (`[x](javascript:…)`), an image, raw HTML (`<b>`) or emphasis (`*x*`,
+/// `_x_`, `~~x~~`, #2873).
 ///
 /// A code span (a backtick run, the text, a closing run of the same length)
 /// is kept as it is when it is on one line: nothing in it is Markdown, and a
@@ -76,7 +78,16 @@ pub fn markdown_text(text: &str) -> String {
             }
             continue;
         }
-        if matches!(c, '\\' | '[' | ']' | '<' | '>') {
+        // `_` between two letters or digits is no emphasis (CommonMark), so a
+        // snake_case name stays as it is; everywhere else it is escaped.
+        let intraword = c == '_'
+            && out.chars().next_back().is_some_and(char::is_alphanumeric)
+            && chars
+                .as_str()
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if matches!(c, '\\' | '[' | ']' | '<' | '>' | '*' | '~') || (c == '_' && !intraword) {
             out.push('\\');
         }
         out.push(c);
@@ -752,6 +763,37 @@ mod tests {
     fn drawn_text() -> impl Strategy<Value = String> {
         proptest::collection::vec(proptest::sample::select(ALPHABET), 0..32)
             .prop_map(|parts| parts.concat())
+    }
+
+    /// A name is never emphasis, strong text or strikethrough (#2873), and a
+    /// snake_case name keeps its underscores as they are.
+    #[test]
+    fn a_name_is_never_emphasis() {
+        let options = Options::ENABLE_STRIKETHROUGH;
+        for name in [
+            "*em*",
+            "**strong**",
+            "***both***",
+            "_em_",
+            "__strong__",
+            "~~gone~~",
+            "~x~",
+            "a *b* c",
+            "_a_b_",
+            "x_ y_",
+        ] {
+            let paragraph = format!("w {} z", markdown_text(name));
+            let events: Vec<Event<'_>> = Parser::new_ext(&paragraph, options).collect();
+            assert!(
+                !events.iter().any(|event| matches!(
+                    event,
+                    Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+                )),
+                "{name:?}: {paragraph:?}: {events:?}"
+            );
+        }
+        assert_eq!(markdown_text("snake_case_name"), "snake_case_name");
+        assert_eq!(markdown_text("_x_"), "\\_x\\_");
     }
 
     /// Markup `events` must not hold: HTML (block or inline), links, images
