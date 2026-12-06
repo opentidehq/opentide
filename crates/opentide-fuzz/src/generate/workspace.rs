@@ -484,6 +484,60 @@ pub fn lint_settings(draw: &mut Draw<'_, '_>) -> Json {
     settings
 }
 
+/// Three or four objects of one family given one name and one UUID prefix, so
+/// that lint gives them the collision names `<stem>`, `<stem>-<prefix>` and
+/// `<stem>-<prefix>-<n>`: the positions of those objects, one workspace in six.
+fn share_a_stem(draw: &mut Draw<'_, '_>, values: &mut [(ObjectKind, Json)]) -> Vec<usize> {
+    if values.len() < 3 || !draw.chance(1, 6) {
+        return Vec::new();
+    }
+    let family = values[draw.below(values.len())].0.family();
+    let members: Vec<usize> = values
+        .iter()
+        .enumerate()
+        .filter(|(_, (kind, _))| kind.family() == family)
+        .map(|(position, _)| position)
+        .take(4)
+        .collect();
+    if members.len() < 3 {
+        return Vec::new();
+    }
+    let name = draw.name();
+    let prefix: String = members
+        .first()
+        .and_then(|&first| uuid_of(&values[first].1))
+        .unwrap_or_default()
+        .chars()
+        .take(8)
+        .collect();
+    for &position in &members {
+        let value = &mut values[position].1;
+        if let Json::Object(root) = value {
+            root.insert("name".to_owned(), Json::Str(name.clone()));
+        }
+        let rest: String = uuid_of(value).unwrap_or_default().chars().skip(8).collect();
+        set_uuid(value, &format!("{prefix}{rest}"));
+    }
+    members
+}
+
+/// The stem of a file among those [`share_a_stem`] made: the plain one, the
+/// one with the UUID prefix, one with a counter after it, or any other.
+fn collision_stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
+    let name = match value.get("name") {
+        Some(Json::Str(name)) => name.clone(),
+        _ => String::new(),
+    };
+    let slug = opentide_workspace::lint::stems::expected_stem(&name, "slug").unwrap_or(name);
+    let prefix: String = uuid_of(value).unwrap_or_default().chars().take(8).collect();
+    match draw.below(4) {
+        0 => slug,
+        1 => format!("{slug}-{prefix}"),
+        2 => format!("{slug}-{prefix}-{}", 1 + draw.below(2)),
+        _ => stem(draw, value),
+    }
+}
+
 /// A workspace: up to four rules, three threats and three objectives with
 /// their references drawn over each other, the files that are not objects,
 /// a configuration folder, a `lint.toml` and a `paths.toml`.
@@ -513,12 +567,13 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
             set_uuid(value, &uuid);
         }
     }
+    let shared = share_a_stem(draw, &mut values);
     let mut names = Names::default();
     for (kind, value) in &values {
         names.add(*kind, value);
     }
     let mut entries: Vec<Entry> = Vec::new();
-    for (kind, mut value) in values {
+    for (position, (kind, mut value)) in values.into_iter().enumerate() {
         link(draw, kind, &mut value, &names);
         if draw.chance(1, 3) {
             respelled(draw, &mut value);
@@ -526,7 +581,11 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
         if draw.chance(1, 3) {
             advised(draw, &mut value);
         }
-        let stem = stem(draw, &value);
+        let stem = if shared.contains(&position) {
+            collision_stem(draw, &value)
+        } else {
+            stem(draw, &value)
+        };
         let uuid = uuid_of(&value);
         let (bytes, fault) = file_text(draw, kind, value);
         let path = place(draw, kind.family(), &stem, &entries);

@@ -30,14 +30,3 @@ target = "jsonc"
 code = "jsonc_single_quote"
 issue = 2869
 reason = "jsonc::parse reads a single-quoted string as a string"
-
-[[known]]
-target = "fix"
-input = "known/fix/lint-fix-converge"
-issue = 2844
-
-[[class]]
-target = "fix"
-code = "lint_fix_converge"
-issue = 2844
-reason = "lint --fix renames three files that share a stem to names the next lint expects swapped, and cannot fix them"

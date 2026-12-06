@@ -172,7 +172,7 @@ issue = 1234
 
 The input is **expected to fail**: `<target>_saved` runs it apart from the others and fails when it
 passes (with the file, the issue and what to do). The fix moves the input to `regressions/<target>/`,
-removes the row and adds a unit test that names the fault. `fix` has one today (`known/fix/lint-fix-converge`, #2844).
+removes the row and adds a unit test that names the fault. The `fix` target's #2844 input is in `regressions/fix/`.
 
 ### A fault class tolerated until its bug is fixed
 

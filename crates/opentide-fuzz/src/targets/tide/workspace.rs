@@ -756,6 +756,24 @@ fn twice_check(generated: &Generated, reach: &mut Reach) {
     );
 }
 
+/// Whether three object files of one folder hold objects of one name.
+fn shares_a_stem(generated: &Generated) -> bool {
+    let mut by_name: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for entry in generated
+        .entries
+        .iter()
+        .filter(|entry| entry.kind.is_some())
+    {
+        if let Some(opentide_core::json::Json::Str(name)) =
+            entry_value(generated, &entry.path).get("name")
+        {
+            let folder = entry.path.split('/').nth(1).unwrap_or_default();
+            *by_name.entry(format!("{folder}/{name}")).or_default() += 1;
+        }
+    }
+    by_name.values().any(|count| *count >= 3)
+}
+
 /// `lint --fix` renames files to their names and writes nothing else; run
 /// again it fixes nothing.
 fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
@@ -796,6 +814,9 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
         contents(&fs) == before,
         "lint_fix_bytes: --fix changed the bytes of a file, not only its name"
     );
+    if shares_a_stem(generated) {
+        reach.mark("shared-stem");
+    }
     let renamed = first
         .findings
         .iter()
@@ -1404,6 +1425,7 @@ mod tests {
                 "planned-two-files",
                 "fixed",
                 "renamed",
+                "shared-stem",
             ],
         ),
         (
