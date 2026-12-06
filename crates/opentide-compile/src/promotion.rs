@@ -1164,7 +1164,7 @@ pub fn replacement(target: &str) -> Result<String, Error> {
         Value::Seq(_) | Value::Map(_) => false,
         Value::Str(text) => text == target,
         _ => target == document.source().trim(),
-    }) && !target.starts_with(['"', '\''])
+    }) && !target.starts_with(['"', '\'', '&'])
         && !yaml11_non_string(target);
     Ok(if plain {
         target.to_owned()
@@ -1471,6 +1471,19 @@ mod tests {
             "x #y",
             " x",
             "'x'",
+            // An anchor with no node reads as null, not as the text (#2875).
+            "&x",
+            "&3>",
+            "&x y",
+            // The other YAML indicators that can start a scalar and are text:
+            // quoted already by the plain check (#2875's review).
+            "!",
+            "|",
+            ">",
+            "? x",
+            "- ",
+            ": x",
+            "#x",
         ] {
             assert!(replacement(target).unwrap().starts_with('"'), "{target}");
         }
@@ -1482,7 +1495,14 @@ mod tests {
             replacement("a\"\\\n\u{1f980}").unwrap(),
             "\"a\\\"\\\\\\n\u{1f980}\""
         );
-        assert!(matches!(replacement("@x"), Err(Error::Unreadable(_))));
+        // A target that starts an anchor, tag, alias, directive, block scalar or
+        // reserved indicator without being one is no YAML: the loader says so.
+        for target in ["&", "!x", "*x", "%x", "@x", "`x", "|x", ">x", "?"] {
+            assert!(
+                matches!(replacement(target), Err(Error::Unreadable(_))),
+                "{target}"
+            );
+        }
     }
 
     #[test]

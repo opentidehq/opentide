@@ -3,7 +3,7 @@
 #   scripts/engine/fuzz.sh <target> [seconds]     default 300
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-target="${1:?target: kql spl esql eql kuery lucene falco cql yara exabeam yaral datadog tide protocol framing config cli serve from_node semantic}"
+target="${1:?target: kql spl esql eql kuery lucene falco cql yara exabeam yaral datadog tide protocol framing config cli serve from_node semantic lint fix index}"
 seconds="${2:-300}"
 seeds=()
 case "$target" in
@@ -18,6 +18,9 @@ case "$target" in
   serve) seeds+=("$root/crates/opentide-fuzz/seeds/serve") ;;
   from_node) seeds+=("$root/crates/opentide-fuzz/seeds/from_node") ;;
   semantic) seeds+=("$root/crates/opentide-fuzz/seeds/semantic") ;;
+  lint) seeds+=("$root/crates/opentide-fuzz/seeds/lint") ;;
+  fix) seeds+=("$root/crates/opentide-fuzz/seeds/fix") ;;
+  index) seeds+=("$root/crates/opentide-fuzz/seeds/index") ;;
   *) echo "unknown target: $target" >&2; exit 2 ;;
 esac
 [[ -d "$root/crates/opentide-fuzz/regressions/$target" ]] && seeds+=("$root/crates/opentide-fuzz/regressions/$target")
