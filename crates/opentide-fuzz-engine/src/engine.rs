@@ -40,7 +40,7 @@ use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
@@ -244,15 +244,21 @@ pub struct Stats {
     pub edges: usize,
 }
 
+/// Inputs the target ran: LibAFL's count less those the harness let go by past the deadline.
+fn executed<S: HasExecutions>(state: &S, skipped: &AtomicU64) -> u64 {
+    (*state.executions()).saturating_sub(skipped.load(Ordering::Relaxed))
+}
+
 /// Writes `<out>/stats.json`, atomically; a failure only costs the figures.
 fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     out: &Path,
     state: &S,
     before: u64,
     elapsed: Duration,
+    skipped: &AtomicU64,
 ) {
     let figures = Stats {
-        executions: before + *state.executions(),
+        executions: before + executed(state, skipped),
         elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         corpus: state.corpus().count(),
         edges: covered(state),
@@ -294,8 +300,12 @@ fn initial_inputs(options: &Options, with_seeds: bool) -> Vec<PathBuf> {
 struct Plan<'a> {
     /// The counters it observes.
     observed: &'a [(usize, usize)],
-    /// How long it may fuzz after loading the corpus (nothing: a scan).
-    budget: Duration,
+    /// When its loop ends (`None`: a scan, which only loads the corpus). An instant of the run,
+    /// not a length counted from the end of the load: a slow load cannot push it back.
+    until: Option<Instant>,
+    /// When the run's time is up. Past it, the harness stops running the target, so that the
+    /// load and the stages, which `fuzz_one` runs for as long as they take, end at once.
+    hard: Instant,
     /// The most inputs it runs, the load included.
     max_execs: Option<u64>,
     /// Whether the seeds start it (the first round) or only the corpus a round left.
@@ -313,14 +323,23 @@ struct Round {
     touched: Vec<(usize, usize)>,
 }
 
-/// Loads the corpus under `plan.observed` and fuzzes for `plan.budget`.
+/// Loads the corpus under `plan.observed` and fuzzes until `plan.until`.
 #[expect(
     clippy::too_many_lines,
     reason = "one LibAFL set-up, whose types are named where they are made"
 )]
 fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let run = options.run;
+    // Inputs the harness let go by after the deadline: they are not executions.
+    let skipped = AtomicU64::new(0);
+    let hard = plan.hard;
     let mut harness = |input: &BytesInput| {
+        // One clock read (tens of nanoseconds) for each input, so that a target taking 100 ms
+        // overruns by one input, not by the stages' batch of them.
+        if Instant::now() >= hard {
+            skipped.fetch_add(1, Ordering::Relaxed);
+            return ExitKind::Ok;
+        }
         let bytes = input.target_bytes();
         let bytes = bytes.to_slice();
         hooks::clear_log();
@@ -409,11 +428,19 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let started = Instant::now();
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
-    while started.elapsed() < plan.budget
-        && plan.max_execs.is_none_or(|most| *state.executions() < most)
+    while plan.until.is_some_and(|until| Instant::now() < until)
+        && plan
+            .max_execs
+            .is_none_or(|most| executed(&state, &skipped) < most)
     {
         if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
-            write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+            write_stats(
+                &options.out,
+                &state,
+                plan.before,
+                plan.began.elapsed(),
+                &skipped,
+            );
             written = Some(Instant::now());
         }
         // One corpus entry through every stage, then the clock: the run ends within the
@@ -428,10 +455,17 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             Err(error) => return Err(lib(error)),
         }
     }
-    write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+    write_stats(
+        &options.out,
+        &state,
+        plan.before,
+        plan.began.elapsed(),
+        &skipped,
+    );
     Ok(Round {
         report: report(
             &state,
+            &skipped,
             instrumented,
             start_edges,
             started.elapsed(),
@@ -449,7 +483,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
 /// over every counter, in pieces of `options.chunk`; the rounds that fuzz then observe only the
 /// pieces some input touched, and after `options.recheck_execs` inputs the next scan looks at
 /// every counter again, so code that became reachable is not left out for good. The corpus is on
-/// disk, so each round loads it again.
+/// disk, so each round loads it again: a second load is the price of a new observer, whose maps
+/// LibAFL fixes when the executor is built. The time is the run's: it counts from the start of
+/// the first load, and past it the harness runs no more inputs, so that a slow load or one slow
+/// entry through the stages overruns by at most the input in flight.
 ///
 /// # Errors
 /// When the corpus directories cannot be made or LibAFL refuses a step.
@@ -463,11 +500,13 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
     let began = Instant::now();
+    let hard = began + options.duration;
     let all = regions();
     if !options.prune {
         let plan = Plan {
             observed: &all,
-            budget: options.duration,
+            until: Some(hard),
+            hard,
             max_execs: None,
             with_seeds: true,
             before: 0,
@@ -482,7 +521,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     loop {
         let scan = Plan {
             observed: &pieces,
-            budget: Duration::ZERO,
+            until: None,
+            hard,
             max_execs: None,
             with_seeds: first,
             before,
@@ -494,7 +534,6 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             first = false;
         }
         before += scanned.report.executions;
-        let left = options.duration.saturating_sub(began.elapsed());
         let keep = if scanned.touched.is_empty() {
             pieces.clone()
         } else {
@@ -502,7 +541,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         };
         let fuzzing = Plan {
             observed: &keep,
-            budget: left,
+            until: Some(hard),
+            hard,
             max_execs: Some(options.recheck_execs),
             with_seeds: false,
             before,
@@ -522,6 +562,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
 /// What a run did, from its state at the end.
 fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     state: &S,
+    skipped: &AtomicU64,
     instrumented: usize,
     start_edges: usize,
     elapsed: Duration,
@@ -529,7 +570,7 @@ fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
 ) -> Report {
     Report {
         instrumented,
-        executions: *state.executions(),
+        executions: executed(state, skipped),
         corpus: state.corpus().count(),
         start_edges,
         end_edges: covered(state),
@@ -623,6 +664,44 @@ mod tests {
         options.out = out.path().join("b");
         let whole = fuzz(&options).expect("the loop runs");
         assert_eq!(whole.observed, 256, "{whole:?}");
+    }
+
+    /// Takes 100 ms for an input, as `kql` does under instrumentation.
+    fn slow(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        std::thread::sleep(Duration::from_millis(100));
+        Ok(())
+    }
+
+    #[test]
+    fn a_slow_target_and_a_corpus_that_cannot_load_in_time_still_end_the_loop_on_time() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        // 100 seeds at 100 ms: the load alone takes 10 s, twice the budget (#2965).
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        for number in 0..100u8 {
+            std::fs::write(seeds.join(format!("seed{number}")), [number, 1, 2]).expect("a seed");
+        }
+        let run_out = out.path().join("run");
+        let mut options = Options::new(slow, Duration::from_secs(5), run_out.clone());
+        options.seed = Some(5);
+        options.seeds = vec![seeds];
+        let started = Instant::now();
+        let report = fuzz(&options).expect("the loop runs");
+        let wall = started.elapsed();
+        assert!(wall < Duration::from_secs(6), "{wall:?} {report:?}");
+        assert!(report.elapsed < Duration::from_secs(6), "{report:?}");
+        // The figures are the target's runs only: at most 5 s of 100 ms inputs, and not the
+        // inputs the harness let go by after the deadline.
+        assert!(
+            (10..=52).contains(&report.executions),
+            "executions: {report:?}"
+        );
+        let stats = read_stats(&run_out).expect("stats.json was written");
+        assert_eq!(stats.executions, report.executions);
+        assert!(stats.elapsed_ms < 6_000, "{stats:?}");
     }
 
     #[test]

@@ -28,6 +28,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// The most times a run starts a worker again, all cores together.
 pub const MAX_RESTARTS: u32 = 100;
 
+/// How long past the run's time a worker may go on before it is stopped: an input in flight (at
+/// most the engine's two-second limit), the last `stats.json` and the process's end.
+pub const GRACE: Duration = Duration::from_secs(5);
+
 /// What `run` is given.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -81,6 +85,9 @@ pub struct Core {
     pub elapsed_ms: u64,
     /// Workers started again after a crash.
     pub restarts: u32,
+    /// Whether a worker was still running at the deadline and the grace period, and was stopped.
+    /// Its corpus is on disk and its `stats.json` is the last it wrote.
+    pub overran: bool,
     /// Corpus entries in its folder at the end.
     pub corpus: usize,
     /// Entries it found first (the others it took from a core that had).
@@ -197,12 +204,17 @@ fn worker_command(
     command
 }
 
-/// Runs the worker `command` with its output in `log`, until it ends or the run is stopped.
-fn run_worker(
-    shared: &Shared<'_>,
-    mut command: Command,
-    log: &Path,
-) -> Result<std::process::ExitStatus> {
+/// How a worker ended.
+struct Stopped {
+    status: std::process::ExitStatus,
+    /// It was stopped for outstaying the deadline and the grace period.
+    overran: bool,
+}
+
+/// Runs the worker `command` with its output in `log`, until it ends, the run is stopped, or the
+/// deadline and [`GRACE`] have passed (the worker ends itself at the deadline; this is the bound
+/// for one that cannot).
+fn run_worker(shared: &Shared<'_>, mut command: Command, log: &Path) -> Result<Stopped> {
     let log = File::options().create(true).append(true).open(log)?;
     let mut child = command
         .stdin(Stdio::null())
@@ -212,11 +224,18 @@ fn run_worker(
         .context("start a worker")?;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status);
+            return Ok(Stopped {
+                status,
+                overran: false,
+            });
         }
-        if shared.stop.load(Ordering::Acquire) {
+        let overran = Instant::now() >= shared.deadline + GRACE;
+        if overran || shared.stop.load(Ordering::Acquire) {
             let _ = child.kill();
-            return Ok(child.wait()?);
+            return Ok(Stopped {
+                status: child.wait()?,
+                overran,
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -265,8 +284,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         let command = worker_command(options, index, &dir, seconds, core.restarts);
         let _ = std::fs::remove_file(dir.join("stats.json"));
         let spawned = Instant::now();
-        let status = match run_worker(shared, command, &log) {
-            Ok(status) => status,
+        let ended = match run_worker(shared, command, &log) {
+            Ok(ended) => ended,
             Err(error) => {
                 fail(shared, format!("core {index}: {error:#}"));
                 break;
@@ -276,6 +295,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
             core.executions += stats.executions;
         }
         core.elapsed_ms += u64::try_from(spawned.elapsed().as_millis()).unwrap_or(u64::MAX);
+        core.overran |= ended.overran;
+        let status = ended.status;
         // Crashes first: the ones this process saved.
         if let Err(error) = keep_crashes(shared, &dir) {
             fail(
@@ -286,6 +307,8 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         }
         match status.code() {
             Some(0) => break,
+            // Stopped at the deadline: not a crash, and no process starts after it.
+            _ if ended.overran => break,
             Some(2) => {
                 fail(
                     shared,
@@ -481,6 +504,13 @@ pub fn render(report: &Report) -> String {
         report.cores.len(),
         report.restarts()
     );
+    for index in (0..report.cores.len()).filter(|index| report.cores[*index].overran) {
+        let _ = writeln!(
+            text,
+            "fuzz: core {index}: still running {} s past the time, stopped",
+            GRACE.as_secs()
+        );
+    }
     let mut total = 0;
     for (index, core) in report.cores.iter().enumerate() {
         total += core.executions;
