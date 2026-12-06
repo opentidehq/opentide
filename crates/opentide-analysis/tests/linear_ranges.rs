@@ -115,3 +115,44 @@ fn tide_editor_requests_do_not_scan_from_the_start() {
         "a Tide editor request scanned the rule from its start"
     );
 }
+
+/// The name's range keeps UTF-16 columns and line counts through the table:
+/// an astral character is two units, CRLF ends a line at its `\n`, and a lone
+/// `\r` does not end one (the table breaks on `\n` only, as before; #2849).
+#[test]
+fn indexed_name_ranges_keep_utf16_columns() {
+    let head = "metadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.0\n";
+    for (eol, name, line, start, end) in [("\n", "😀rule", 3, 6, 12), ("\r\n", "😀rule", 3, 6, 12)]
+    {
+        let source = format!("{}name: {name}{eol}", head.replace('\n', eol));
+        let indexed = index_object("objects/rules/r.yaml", &source);
+        let range = indexed
+            .unwrap_or_else(|| panic!("{name:?} with {eol:?} indexes"))
+            .name_range;
+        assert_eq!(
+            (
+                range.start.line,
+                range.start.character,
+                range.end.line,
+                range.end.character
+            ),
+            (line, start, line, end),
+            "{name:?} with {eol:?}"
+        );
+    }
+}
+
+/// A lone `\r` is no line break for the table or the scan alike: both place
+/// the offset after `a\rb` on line 0 (behaviour kept as is; #2849).
+#[test]
+fn a_lone_carriage_return_does_not_end_a_line() {
+    let text = "a\rb\nc";
+    let lines = opentide_core::LineIndex::new(text);
+    for offset in 0..=text.len() {
+        assert_eq!(
+            lines.position(offset),
+            opentide_core::offset_to_position(text, offset)
+        );
+    }
+    assert_eq!(lines.position(3).line, 0);
+}
