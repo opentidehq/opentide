@@ -255,18 +255,36 @@ fn mutate(u: &mut Unstructured<'_>, text: &mut String) -> arbitrary::Result<()> 
 #[derive(Clone, Copy, Debug, Default)]
 struct Lenient {
     /// Two values with no comma between them are read as separated by one
-    /// (`[1 2]`, #2841).
+    /// (`[1 2]`, `-0.25-2`, `025`; #2841).
     missing_comma: bool,
-    /// A raw control character, a line break included, is read as part of
-    /// the string it is in (#2855). Without it the reference refuses them all
-    /// but the tab.
+    /// A raw control character (a tab, a line break) is read as part of the
+    /// string it is in (#2855). Without it the reference refuses them all.
     controls: bool,
+    /// A string between single quotes is a string (#2869).
+    single_quotes: bool,
+}
+
+impl Lenient {
+    /// The code of the fault each leniency stands for.
+    fn codes(self) -> Vec<&'static str> {
+        let mut codes = Vec::new();
+        if self.missing_comma {
+            codes.push("jsonc_missing_comma");
+        }
+        if self.controls {
+            codes.push("jsonc_control_character");
+        }
+        if self.single_quotes {
+            codes.push("jsonc_single_quote");
+        }
+        codes
+    }
 }
 
 /// An independent reader of JSON with comments: comments and trailing commas
 /// stripped by a scan of its own, then `serde_json`. `None` when the text is
 /// not that. `lenient` says which of `jsonc-parser`'s known leniencies it
-/// shares; the default shares none but a raw tab in a string.
+/// shares; the default shares none.
 fn model(text: &str, lenient: Lenient) -> Option<Value> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let chars: Vec<char> = body.chars().collect();
@@ -292,6 +310,34 @@ fn model(text: &str, lenient: Lenient) -> Option<Value> {
             ('"', _) => {
                 in_string = true;
                 stripped.push(c);
+                at += 1;
+            }
+            // A single-quoted string, written as a double-quoted one.
+            ('\'', _) if lenient.single_quotes => {
+                stripped.push('"');
+                at += 1;
+                while at < chars.len() && chars[at] != '\'' {
+                    match chars[at] {
+                        '\\' if chars.get(at + 1) == Some(&'\'') => {
+                            stripped.push('\'');
+                            at += 1;
+                        }
+                        '\\' => {
+                            stripped.push('\\');
+                            at += 1;
+                            if let Some(next) = chars.get(at) {
+                                stripped.push(*next);
+                            }
+                        }
+                        '"' => stripped.push_str("\\\""),
+                        other => stripped.push(other),
+                    }
+                    at += 1;
+                }
+                if at >= chars.len() {
+                    return None;
+                }
+                stripped.push('"');
                 at += 1;
             }
             ('/', Some('/')) => {
@@ -432,14 +478,16 @@ fn insert_missing_commas(text: &str) -> String {
 }
 
 /// `text` with each raw control character inside a string written as its
-/// escape: all of U+0000 to U+001F when `all`, else the tab alone (the one
-/// the reference reads).
+/// escape (U+0000 to U+001F: the tab too) when `all`, else as it is.
 fn escape_controls(text: &str, all: bool) -> String {
+    if !all {
+        return text.to_owned();
+    }
     let mut out = String::new();
     let mut in_string = false;
     let mut escaped = false;
     for c in text.chars() {
-        if in_string && !escaped && (c == '\t' || (all && c < ' ')) {
+        if in_string && !escaped && c < ' ' {
             out.push_str(&format!("\\u{:04x}", u32::from(c)));
             continue;
         }
@@ -469,29 +517,27 @@ fn agrees(theirs: &Result<Value, String>, ours: Option<&Value>) -> bool {
 }
 
 /// The codes of the faults that explain a disagreement of `theirs` with the
-/// reference on `text`: a known leniency of its own when sharing that one
-/// makes the reference agree (both when it takes both), and `jsonc_reference`,
+/// reference on `text`: those of the fewest leniencies that, shared, make the
+/// reference agree (the first such set, when two do), and `jsonc_reference`,
 /// which no row hides, for anything else. Empty when they agree.
 fn explain(text: &str, theirs: &Result<Value, String>) -> Vec<&'static str> {
     if agrees(theirs, model(text, Lenient::default()).as_ref()) {
         return Vec::new();
     }
-    let with = |missing_comma, controls| {
-        let lenient = Lenient {
-            missing_comma,
-            controls,
-        };
-        agrees(theirs, model(text, lenient).as_ref())
-    };
-    if with(true, false) {
-        vec!["jsonc_missing_comma"]
-    } else if with(false, true) {
-        vec!["jsonc_control_character"]
-    } else if with(true, true) {
-        vec!["jsonc_missing_comma", "jsonc_control_character"]
-    } else {
-        vec!["jsonc_reference"]
+    let mut sets: Vec<Lenient> = (1_u8..8)
+        .map(|bits| Lenient {
+            missing_comma: bits & 1 != 0,
+            controls: bits & 2 != 0,
+            single_quotes: bits & 4 != 0,
+        })
+        .collect();
+    sets.sort_by_key(|set| set.codes().len());
+    for lenient in sets {
+        if agrees(theirs, model(text, lenient).as_ref()) {
+            return lenient.codes();
+        }
     }
+    vec!["jsonc_reference"]
 }
 
 /// `jsonc::parse` reads what the independent reader reads, to the same
@@ -708,8 +754,25 @@ mod tests {
         assert!(explain("{,}", &Err("refused".into())).is_empty());
         assert!(explain("[,]", &Err("refused".into())).is_empty());
         assert!(explain("[1,,]", &Err("refused".into())).is_empty());
-        // A raw tab is read by the reference.
-        assert!(explain("\"a\tb\"", &value("\"a\\tb\"")).is_empty());
+        // A raw tab is a control character like the rest.
+        assert_eq!(
+            explain("\"a\tb\"", &value("\"a\\tb\"")),
+            ["jsonc_control_character"]
+        );
+        // Single quotes, alone and with another leniency.
+        assert_eq!(explain("'abc'", &value("\"abc\"")), ["jsonc_single_quote"]);
+        assert_eq!(
+            explain("{'a': \"b\"}", &value("{\"a\":\"b\"}")),
+            ["jsonc_single_quote"]
+        );
+        assert_eq!(
+            explain("'it\\'s'", &value("\"it's\"")),
+            ["jsonc_single_quote"]
+        );
+        assert_eq!(
+            explain("['a' 'b']", &value("[\"a\",\"b\"]")),
+            ["jsonc_missing_comma", "jsonc_single_quote"]
+        );
     }
 
     /// With the rows of the two known leniencies loaded and a tolerant scope,
@@ -720,6 +783,7 @@ mod tests {
         let _scope = crate::known::Scope::enter("jsonc", false);
         compare("[1 2]", &value("[1,2]"));
         compare("\"a\nb\"", &value("\"a\\nb\""));
+        compare("'abc'", &value("\"abc\""));
         let other = std::panic::catch_unwind(|| compare("[1,2]", &value("[1,3]")));
         assert!(other.is_err(), "a different value was tolerated");
         let other = std::panic::catch_unwind(|| compare("{\"a\":1}", &Err("refused".into())));

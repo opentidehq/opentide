@@ -19,3 +19,14 @@ target = "jsonc"
 code = "jsonc_control_character"
 issue = 2855
 reason = "jsonc::parse reads a raw control character or line break in a string as valid"
+
+[[known]]
+target = "jsonc"
+input = "known/jsonc/single-quote"
+issue = 2869
+
+[[class]]
+target = "jsonc"
+code = "jsonc_single_quote"
+issue = 2869
+reason = "jsonc::parse reads a single-quoted string as a string"
