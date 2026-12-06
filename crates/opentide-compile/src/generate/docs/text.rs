@@ -326,7 +326,7 @@ pub fn escape_html(text: &str) -> String {
                 out.push_str(line);
                 fence = Some(marker);
             }
-            (Some((c, n)), Some((d, m))) if c == d && m >= n && fence_closes(line) => {
+            (Some(open), _) if fence_closes(line, open) => {
                 out.push_str(line);
                 fence = None;
             }
@@ -338,8 +338,10 @@ pub fn escape_html(text: &str) -> String {
     out
 }
 
-/// The fence character and length when `line` starts a fence: three or more
-/// backticks or tildes after at most three spaces.
+/// The fence character and length when `line` opens a fenced code block
+/// (CommonMark): three or more backticks or tildes after at most three
+/// spaces. A backtick fence's info string cannot hold a backtick, so
+/// `` ```x` `` is a paragraph, not a fence; a tilde fence's can.
 fn fence_marker(line: &str) -> Option<(char, usize)> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
@@ -347,13 +349,19 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
     }
     let c = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let run = trimmed.chars().take_while(|d| *d == c).count();
-    (run >= 3).then_some((c, run))
+    let info = trimmed.trim_start_matches(c);
+    (run >= 3 && !(c == '`' && info.contains('`'))).then_some((c, run))
 }
 
-/// A fence line closes a block when only the fence characters are on it.
-fn fence_closes(line: &str) -> bool {
-    let body = line.trim();
-    body.chars().all(|c| c == '`') || body.chars().all(|c| c == '~')
+/// Whether `line` closes the fence `(c, n)`: at most three spaces, a run of
+/// `c` at least `n` long, then only white space.
+fn fence_closes(line: &str, (c, n): (char, usize)) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let rest = trimmed.trim_start_matches(c);
+    trimmed.len() - rest.len() >= n && rest.trim().is_empty()
 }
 
 /// [`escape_html`] over text outside fenced code.
@@ -457,14 +465,71 @@ mod tests {
         assert_eq!(escape_html(autolink), autolink);
     }
 
+    /// Whether the renderer reads any raw HTML in `text`.
+    fn has_html(text: &str) -> bool {
+        Parser::new_ext(text, Options::all()).any(|event| {
+            matches!(
+                event,
+                Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)
+            )
+        })
+    }
+
+    /// A tilde fence has no such rule, so its content is code.
+    #[test]
+    fn a_backtick_in_a_backtick_fence_info_string_is_not_a_fence() {
+        // CommonMark: "```x`" opens no fence (its info string holds a backtick),
+        // so the next line is a paragraph and its tag is raw HTML unless escaped.
+        let text = "```x`\n<img src=x onerror=alert(1)>";
+        assert!(!has_html(&escape_html(text)), "{:?}", escape_html(text));
+        assert_eq!(escape_html(text), "```x`\n&lt;img src=x onerror=alert(1)>");
+        let tildes = "~~~x`\n<img src=x>\n~~~\n";
+        assert_eq!(escape_html(tildes), tildes);
+    }
+
+    #[test]
+    fn closing_fences_follow_commonmark() {
+        // Too short, a different character, text after it, four spaces in:
+        // none closes the block, so the tag stays code.
+        for closer in ["``", "~~~", "``` x", "    ```"] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(escape_html(&text), text, "{closer:?}");
+        }
+        // Longer, three spaces in, trailing white space: it closes.
+        for closer in ["````", "   ```", "```  "] {
+            let text = format!("```\n{closer}\n<b>\n");
+            assert_eq!(
+                escape_html(&text),
+                format!("```\n{closer}\n&lt;b>\n"),
+                "{closer:?}"
+            );
+        }
+    }
+
     proptest! {
+        /// The guard: whatever an author writes, the renderer reads no raw
+        /// HTML in what `escape_html` returns.
         #[test]
-        fn escape_html_leaves_no_html_event(text in "[a-z<>/!?&;=\"` \n\\*-]{0,60}") {
+        fn escape_html_leaves_no_html_event(
+            text in prop::collection::vec(
+                prop::sample::select(vec![
+                    "```", "~~~", "````", "``", "`", "<img onerror=1>", "<!--", "<b>", "</b>",
+                    "<?x", "\n", "\n\n", " ", "  ", "   ", "    ", "> ", "- ", "1. ", "* ",
+                    "\\", "x", "info", "&", "<", "\t", "#", "|",
+                ]),
+                0..14,
+            ).prop_map(|parts| parts.concat())
+        ) {
             let escaped = escape_html(&text);
-            let html = Parser::new_ext(&escaped, Options::all()).any(|e| {
-                matches!(e, Event::Html(_) | Event::InlineHtml(_))
-            });
-            prop_assert!(!html, "{escaped:?}");
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
+        }
+
+        #[test]
+        fn escape_html_leaves_no_html_event_in_random_text(
+            text in "[a-z<>/!?&;=\"`~ \n\\*>#.0-9-]{0,80}"
+        ) {
+            let escaped = escape_html(&text);
+            prop_assert!(!has_html(&escaped), "{text:?} -> {escaped:?}");
         }
     }
 
