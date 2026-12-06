@@ -1164,7 +1164,7 @@ pub fn replacement(target: &str) -> Result<String, Error> {
         Value::Seq(_) | Value::Map(_) => false,
         Value::Str(text) => text == target,
         _ => target == document.source().trim(),
-    }) && !target.starts_with(['"', '\''])
+    }) && !target.starts_with(['"', '\'', '&'])
         && !yaml11_non_string(target);
     Ok(if plain {
         target.to_owned()
@@ -1471,6 +1471,9 @@ mod tests {
             "x #y",
             " x",
             "'x'",
+            // An anchor with no node reads as null, not as the text (#2875).
+            "&x",
+            "&3>",
         ] {
             assert!(replacement(target).unwrap().starts_with('"'), "{target}");
         }
