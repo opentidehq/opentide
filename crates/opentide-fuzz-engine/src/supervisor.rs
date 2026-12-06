@@ -466,7 +466,7 @@ pub fn run(options: &Options) -> Result<Report> {
     })
 }
 
-/// The report as `<out>/summary.json`, for the nightly's throughput table (#2890): inputs,
+/// The report as `<out>/stats/summary.json`, for the nightly's throughput table (#2890): inputs,
 /// seconds, corpus, edges at the end (the most any core covered) and restarts.
 #[must_use]
 pub fn summary_json(report: &Report) -> String {

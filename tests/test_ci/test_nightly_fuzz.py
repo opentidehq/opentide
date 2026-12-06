@@ -587,8 +587,8 @@ def test_a_shard_keeps_each_runs_figures_with_its_floor_and_time(tmp_path: Path)
         def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
             if argv[3] == "run" and argv[4] == "kql":
                 out = Path(argv[argv.index("--out") + 1])
-                out.mkdir(parents=True)
-                (out / "summary.json").write_text(
+                (out / "stats").mkdir(parents=True)
+                (out / "stats" / "summary.json").write_text(
                     json.dumps({"executions": 10, "seconds": 2.0, "edges": 5, "corpus": 3})
                 )
             return super().__call__(argv, stdout_path)

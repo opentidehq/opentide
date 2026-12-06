@@ -367,9 +367,9 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
 
 
 def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> None:
-    """Copy the run's `summary.json` to `<work>/stats/<target>.json` with its floor and time."""
+    """Copy the run's `stats/summary.json` to `<work>/stats/<target>.json` with its floor and time."""
     try:
-        figures = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        figures = json.loads((out / "stats" / "summary.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return  # no figures (the run did not get that far): the table says so
     if not isinstance(figures, dict):
