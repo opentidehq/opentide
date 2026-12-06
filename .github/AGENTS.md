@@ -321,7 +321,7 @@ trigger stays harmless.
   | Job | What | Permissions |
   |---|---|---|
   | `plan` | `nightly_fuzz.py plan`: packs the targets into shards of at most 75 minutes by class (`deep` 4 cores × 30 min, `structured` 4 × 20, `decoders` 2 × 10; the last two stop on a plateau), names the run of the newest `fuzz-corpus` artifact on the branch | `actions: read` |
-  | `fuzz` (a matrix of shards, 8 at a time) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
+  | `fuzz` (a matrix of shards, 6 at a time, a time box from the plan) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
   | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
   | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
 - [`bench.yml`](workflows/bench.yml), in the nightly (nightly.yml calls it) and on demand (Run

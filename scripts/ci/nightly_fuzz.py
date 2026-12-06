@@ -40,6 +40,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -64,6 +65,19 @@ EPIC = "#2759"
 SHARD_MINUTES = 75
 #: The hidden marker that carries a signature in an issue.
 MARKER = re.compile(r"<!-- fuzz-signature: ([0-9a-f]{16}) -->")
+
+
+def marker_of(body: str) -> str | None:
+    """The signature key on the body's last line, or None.
+
+    Only the last line: the fenced message above it is the target's own text, which
+    could hold a marker of another crash.
+    """
+    lines = body.rstrip().splitlines()
+    found = MARKER.fullmatch(lines[-1].strip()) if lines else None
+    return found.group(1) if found else None
+
+
 #: An input above this many bytes is not inlined in an issue (a body is 65,536
 #: characters at most); it is an artifact of the run.
 INLINE_BYTES = 12_000
@@ -71,6 +85,7 @@ INLINE_BYTES = 12_000
 #: prints the whole input).
 SIGNATURE_CHARS = 500
 MESSAGE_CHARS = 2_000
+LOCATION_CHARS = 200
 #: The title's longest message.
 TITLE_MESSAGE = 90
 
@@ -216,6 +231,16 @@ def summarise(text: str) -> None:
             handle.write(text)
 
 
+#: Minutes a shard's job may take besides its fuzzing: the engine's build (cold, about 10),
+#: `cmin` and `triage` after each target, the artifacts.
+OVERHEAD_MINUTES = 60
+
+
+def timeout_minutes(shard: Mapping[str, Any]) -> int:
+    """The job's time box: the shard's fuzzing, and the overhead, so a long `minutes` fits."""
+    return math.ceil(len(shard["targets"]) * float(shard["minutes"])) + OVERHEAD_MINUTES
+
+
 def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     classes, class_of = read_classes(args.config)
     # `crates/opentide-fuzz/tests/classes.rs` holds fuzz.toml to the harness's targets.
@@ -232,7 +257,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     if not args.no_corpus:
         repo = os.environ["GITHUB_REPOSITORY"]
         previous = corpus_run(run_gh, repo, os.environ.get("BASE_BRANCH", "development"))
-    matrix = {"include": [{"shard": s["name"]} for s in shards]}
+    matrix = {"include": [{"shard": s["name"], "timeout": timeout_minutes(s)} for s in shards]}
     write_outputs(
         {
             "shards": json.dumps(matrix, separators=(",", ":")),
@@ -388,18 +413,30 @@ class Crash:
 
 
 def read_triage(folder: Path) -> list[Crash]:
-    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature)."""
+    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature).
+
+    A report that cannot be read (a shard stopped while writing it) or an entry without
+    the fields of one is skipped with an `::error::`, so one bad file hides no other crash.
+    """
     found: dict[str, Crash] = {}
     for report in sorted(folder.glob("**/*.json")):
         text = report.read_text(encoding="utf-8").strip()
         if not text:
             continue
-        data = json.loads(text)
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as error:
+            sys.stdout.write(f"::error::{report}: not JSON ({error})\n")
+            continue
         if not isinstance(data, list):
             continue  # a crash's own `<name>.json` sidecar, not a report
         for entry in data:
-            # The minimised input is written under `triage/<target>/` beside the report.
-            crash = Crash.from_json(entry, report.parent / report.stem)
+            try:
+                # The minimised input is written under `triage/<target>/` beside the report.
+                crash = Crash.from_json(entry, report.parent / report.stem)
+            except (KeyError, TypeError) as error:
+                sys.stdout.write(f"::error::{report}: an entry without {error}\n")
+                continue
             found.setdefault(crash.key, crash)
     return list(found.values())
 
@@ -417,7 +454,8 @@ def known_issues(run_gh: Run, repo: str) -> dict[str, int]:
         )
         issues = [json.loads(line) for line in text.splitlines() if line.strip()]
         for issue in issues:
-            for key in MARKER.findall(issue["body"]):
+            key = marker_of(issue["body"])
+            if key:
                 found.setdefault(key, issue["number"])
         if len(issues) < 100:
             return found
@@ -469,7 +507,8 @@ def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
         )
     else:
         input_part = f"The minimised input ({len(data)} bytes), base64:\n\n{_fence(wrapped)}\n"
-    where = f"`{crash.location}`" if crash.location else "none (not a panic)"
+    location = capped(crash.location or "", LOCATION_CHARS).replace("`", "'").replace("\n", " ")
+    where = f"`{location}`" if crash.location else "none (not a panic)"
     reproduced = "yes" if crash.reproduces else "no (it passed on a second run: flaky or timing)"
     reproduce = (
         (
@@ -541,14 +580,23 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
     crashes = read_triage(args.triage)
-    known = known_issues(run_gh, repo) if args.file_issues or args.known else {}
+    # A dry run never writes, whatever else is asked.
+    filing = bool(args.file_issues) and not args.dry_run
+    known = known_issues(run_gh, repo) if filing or args.known else {}
     new = [c for c in crashes if c.key not in known]
     lines = [f"### Fuzz crashes: {len(crashes)} signatures, {len(new)} new\n\n"]
+    failures = 0
     for crash in new:
         title, body = render_issue(crash, run_url)
-        if args.file_issues:
-            ensure_labels(run_gh, repo)
-            lines.append(f"- filed {file_issue(run_gh, repo, title, body)}: {title}\n")
+        if filing:
+            try:
+                ensure_labels(run_gh, repo)
+                lines.append(f"- filed {file_issue(run_gh, repo, title, body)}: {title}\n")
+            except subprocess.CalledProcessError as error:
+                # One refused issue must not hide the crashes after it.
+                failures += 1
+                sys.stdout.write(f"::error::filing {title}: {str(error.stderr or error)[:300]}\n")
+                lines.append(f"- could not file: {title}\n")
         else:
             lines.append(f"- would file: {title}\n")
             if args.dry_run:
@@ -556,11 +604,15 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     for crash in crashes:
         if crash.key in known:
             number = known[crash.key]
-            if args.file_issues:
-                comment_on(run_gh, repo, number, f"Seen again in {run_url}.")
+            if filing:
+                try:
+                    comment_on(run_gh, repo, number, f"Seen again in {run_url}.")
+                except subprocess.CalledProcessError as error:
+                    failures += 1
+                    sys.stdout.write(f"::error::commenting on #{number}: {error}\n")
             lines.append(f"- known (#{number}): {title_of(crash)}\n")
     summarise("".join(lines))
-    return 0
+    return 1 if failures else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -85,13 +85,17 @@ jobs:
     name: Fuzz (${{ matrix.shard }})
     needs: plan
     runs-on: ubuntu-latest
-    # The shard's fuzzing (at most 75 minutes), the engine's build, `cmin` and
-    # `triage` after each target: a hang past this is a failure too.
-    timeout-minutes: 150
-    # The mutants shards run in the same window: leave runners for them.
+    # The shard's fuzzing, the engine's build, `cmin` and `triage` after each
+    # target (the plan's `timeout`: 75 minutes of fuzzing plus 60 for the rest, more
+    # for a longer `minutes` input): a hang past this is a failure too.
+    timeout-minutes: ${{ matrix.timeout }}
+    # 17 shards, 6 at a time (three waves of about 85 minutes). The mutants shards
+    # run in the same window with 12 of their own: 18 jobs from these two, which
+    # the account's concurrent-job limit (not readable from a workflow) must hold;
+    # lower this, or move this job's `needs`, if the nightly queues.
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 6
       matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
     permissions:
       contents: read

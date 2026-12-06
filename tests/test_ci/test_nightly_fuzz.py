@@ -146,7 +146,10 @@ def test_the_plan_writes_the_matrix_and_the_corpus_run(
     assert nf.plan(args, FakeGh(artifact(7, "2026-12-01T00:00:00Z"))) == 0
     values = dict(line.split("=", 1) for line in github_output.read_text().splitlines())
     assert json.loads(values["shards"]) == {
-        "include": [{"shard": "deep-1"}, {"shard": "structured-1"}]
+        "include": [
+            {"shard": "deep-1", "timeout": 62},
+            {"shard": "structured-1", "timeout": 62},
+        ]
     }
     assert values["corpus-run"] == "7" and values["target-count"] == "2"
     shards = json.loads((out / "shards.json").read_text())
@@ -321,7 +324,8 @@ def write_crash(
     (folder / target / "abc123.json").write_text(json.dumps({"signature": signature}))
     entry = {
         "signature": signature, "kind": "panic", "target": target, "message": message,
-        "location": "crates/x/src/lib.rs:1:1", "inputs": ["/runner/a"], "reproduces": True,
+        "location": extra.pop("location", "crates/x/src/lib.rs:1:1"),
+        "inputs": ["/runner/a"], "reproduces": True,
         "size": len(data), "minimised_size": len(data),
         "minimised": f"/runner/work/triage/{target}/abc123",
         **extra,
@@ -473,3 +477,68 @@ def test_the_command_line_runs_a_dry_run_end_to_end(tmp_path: Path) -> None:
     )  # fmt: skip
     assert "===== fuzz(kql): panic: boom" in done.stdout
     assert "actions/runs/9" in done.stdout
+
+
+def test_dry_run_wins_over_file_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "new", b"a")
+    write_crash(tmp_path, "spl", "old", b"b")
+    known = next(c for c in nf.read_triage(tmp_path) if c.target == "spl")
+    fake = FakeGh(issues=[issue_body(known.key)])
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=True, known=False)
+    assert nf.report(args, fake) == 0
+    assert fake.posted == [], "no issue, label or comment"
+
+
+def test_one_refused_issue_does_not_hide_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "a", b"a")
+    write_crash(tmp_path, "spl", "b", b"b")
+
+    class Refusing(FakeGh):
+        def __call__(self, *argv: str, stdin: str | None = None, **kw: Any) -> str:
+            if stdin and '"fuzz(kql)' in stdin:
+                raise subprocess.CalledProcessError(1, argv, stderr="HTTP 422: too long")
+            return super().__call__(*argv, stdin=stdin, **kw)
+
+    fake = Refusing()
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=False, known=False)
+    assert nf.report(args, fake) == 1, "the job still fails, so the nightly says so"
+    titles = [p["title"] for path, p in fake.posted if path.endswith("/issues")]
+    assert titles == ["fuzz(spl): panic: boom"]
+    assert "::error::filing fuzz(kql)" in capsys.readouterr().out
+
+
+def test_a_long_location_is_capped_in_the_issue(tmp_path: Path) -> None:
+    write_crash(tmp_path, "kql", "s", b"a", location="x" * 5_000 + "`")
+    (crash,) = nf.read_triage(tmp_path)
+    _, body = nf.render_issue(crash, "run")
+    assert len(body) < 5_000 and "x" * 300 not in body
+
+
+def test_a_bad_triage_file_is_skipped_and_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_crash(tmp_path, "kql", "ok", b"a")
+    (tmp_path / "half.json").write_text('[{"signature": "x", "kin')
+    (tmp_path / "bad-entry.json").write_text('[{"signature": "x"}]')
+    assert [c.target for c in nf.read_triage(tmp_path)] == ["kql"]
+    out = capsys.readouterr().out
+    assert "half.json: not JSON" in out and "bad-entry.json: an entry without" in out
+
+
+def test_the_marker_counts_only_on_the_bodys_last_line() -> None:
+    key = "0123456789abcdef"
+    marker = f"<!-- fuzz-signature: {key} -->"
+    assert nf.marker_of(f"text\n\n{marker}\n") == key
+    assert nf.marker_of(f"```\n{marker}\n```\nmore text\n") is None, "inside a message"
+    assert nf.marker_of("") is None
+
+
+def test_a_shards_time_box_grows_with_a_longer_run() -> None:
+    assert nf.timeout_minutes({"targets": ["a", "b"], "minutes": 30.0}) == 120
+    assert nf.timeout_minutes({"targets": ["a"], "minutes": 180.0}) == 240
