@@ -585,7 +585,9 @@ impl RootChecks {
 
     /// Whether `change` names an open buffer whose text is the file's on
     /// disk, and no watcher reported the file since: a workspace loaded
-    /// meanwhile read the same bytes either way.
+    /// meanwhile read the same bytes either way, if it read the file at all
+    /// (`loaded_missed`: a file made after the load listed its folder is one
+    /// it never saw, #2839).
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn is_unchanged_buffer(&self, change: &Change) -> bool {
         !self.reported.contains(&change.path)
@@ -650,7 +652,10 @@ impl RootChecks {
         if let Some(mut workspace) = self.prefetched(root) {
             let mut changes: Vec<Change> = changes
                 .into_iter()
-                .filter(|change| !self.is_unchanged_buffer(change))
+                .filter(|change| {
+                    !self.is_unchanged_buffer(change)
+                        || loaded_missed(&workspace, change, self.buffers.get(&change.path))
+                })
                 .collect();
             if self.unwatched {
                 changes.extend(self.changed_since_read(&workspace, root));
@@ -913,6 +918,35 @@ impl RootChecks {
         let workspace = self.workspace.as_ref()?;
         self.catalog.for_workspace(workspace)
     }
+}
+
+/// Whether the workspace did not read what `buffer` holds for `change`'s file,
+/// although the buffer equals the disk: a file it parsed with other text, or
+/// a file below one of its object folders that it neither parsed nor listed
+/// (made after the load listed the folder, #2839). Anything else (a
+/// configuration file, a file outside the object folders) was read as it is,
+/// or is no concern of the load's, and is not handed on again: the workspace
+/// would resolve its configuration a second time (#2458).
+#[cfg(not(any(target_family = "wasm", fuzzing)))]
+fn loaded_missed(workspace: &Workspace, change: &Change, buffer: Option<&String>) -> bool {
+    let index = workspace.index();
+    if let Some(source) = index
+        .sources
+        .iter()
+        .find(|source| source.path == change.path)
+    {
+        return buffer
+            .is_none_or(|text| opentide_core::strip_bom(text) != source.document.source());
+    }
+    if index.nested.iter().any(|nested| nested.path == change.path) {
+        return false;
+    }
+    workspace
+        .configuration()
+        .object_folders
+        .iter()
+        .filter_map(|folder| folder.path.as_deref())
+        .any(|folder| change.path.starts_with(folder))
 }
 
 impl RootChecks {
@@ -2261,6 +2295,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #2839: a file made after the load listed its folder, opened as a
+    /// buffer with the text the disk now holds, is a file the load did not
+    /// see: the buffer equals the disk, but the workspace never listed the
+    /// file, so it is not "unchanged" and is handed to the workspace.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_nested_file_made_after_the_load_and_opened_as_it_is_on_disk_is_seen() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let rule = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/a.yaml"), &rule).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Made after the load listed `objects/rules`, and opened as it is.
+        let nested = root.join("objects/rules/team/c.yaml");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, &rule).unwrap();
+        let buffers = Buffers {
+            files: [(nested.clone(), rule)].into(),
+            stubs: Vec::new(),
+        };
+        let kept_has = kept
+            .workspace(&root, buffers)
+            .is_some_and(|workspace| workspace.index().nested.iter().any(|n| n.path == nested));
+        assert!(kept_has, "the kept workspace lists the nested file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2839: the load parsed an older text of a file, the disk and the buffer
+    /// then hold a newer one before any watcher event: the buffer equals the
+    /// disk, but not what the workspace parsed, so the change is handed on and
+    /// the workspace holds the newer text.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_file_the_load_parsed_with_older_text_is_read_again_when_opened_with_newer() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let newer = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let older = newer.replace("severity: High", "severity: Nope");
+        let path = root.join("objects/rules/a.yaml");
+        std::fs::write(&path, &older).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Mended on disk after the load parsed it, no event yet, then opened.
+        std::fs::write(&path, &newer).unwrap();
+        kept.disk().forget();
+        let buffers = Buffers {
+            files: [(path.clone(), newer.clone())].into(),
+            stubs: Vec::new(),
+        };
+        let holds_newer = kept.workspace(&root, buffers).is_some_and(|workspace| {
+            workspace
+                .index()
+                .sources
+                .iter()
+                .any(|source| source.path == path && source.document.source() == newer)
+        });
+        assert!(holds_newer, "the kept workspace parsed the newer text");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #2320: a client that watches no files is told of nothing that changes
     /// on disk while the workspace loads on its own thread: a file mended,
     /// one deleted and one added after the load read them are what the kept
@@ -2317,6 +2433,17 @@ mod tests {
     /// (the disk changing after the load read it) and one batch of findings.
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn unwatched_resolutions(during: impl FnOnce(&Path)) -> usize {
+        unwatched_resolutions_with(|_| {}, during, |_| Vec::new())
+    }
+
+    /// [`unwatched_resolutions`] with `before` run on the root before the
+    /// load starts, and the buffers `open` names open when the checks run.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    fn unwatched_resolutions_with(
+        before: impl FnOnce(&Path),
+        during: impl FnOnce(&Path),
+        open: impl FnOnce(&Path) -> Vec<(PathBuf, String)>,
+    ) -> usize {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
         let root = std::env::temp_dir().join(format!(
             "opentide-unwatched-config-{}-{}",
@@ -2331,6 +2458,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
         let rule = root.join("objects/rules/a.yaml");
         std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+        before(&root);
         let mut kept = RootChecks {
             unwatched: true,
             ..RootChecks::default()
@@ -2345,7 +2473,11 @@ mod tests {
         }
         during(&root);
         kept.disk().forget();
-        let _ = kept.findings(&root, Buffers::default(), vec![rule], 1, 0);
+        let buffers = Buffers {
+            files: open(&root).into_iter().collect(),
+            stubs: Vec::new(),
+        };
+        let _ = kept.findings(&root, buffers, vec![rule], 1, 0);
         let resolutions = kept.stats().unwrap().config_resolutions;
         let _ = std::fs::remove_dir_all(&root);
         resolutions
@@ -2359,6 +2491,30 @@ mod tests {
     #[test]
     fn an_unchanged_configuration_is_not_resolved_again_after_the_load() {
         assert_eq!(unwatched_resolutions(|_| {}), 1);
+    }
+
+    /// #2458 beside #2839: an open configuration buffer that holds what the
+    /// disk holds is not a change the load missed: it is not handed to the
+    /// workspace, which would resolve the configuration a second time.
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
+    #[test]
+    fn an_open_unchanged_configuration_is_not_resolved_again_after_the_load() {
+        const TEXT: &str =
+            "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n";
+        let resolutions = unwatched_resolutions_with(
+            |root| {
+                std::fs::write(root.join(".opentide/configurations/visibility.toml"), TEXT)
+                    .unwrap();
+            },
+            |_| {},
+            |root| {
+                vec![(
+                    root.join(".opentide/configurations/visibility.toml"),
+                    TEXT.to_owned(),
+                )]
+            },
+        );
+        assert_eq!(resolutions, 1);
     }
 
     /// #2320 beside #2458: a configuration file written after the load read
