@@ -680,12 +680,12 @@ macro_rules! language {
 
 language! {
     raw {
-        esql: "esql" => Esql,
-        eql: "eql" => Eql,
     }
     generated {
         kql: "kql" => Kql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kql::query(u),
         spl: "spl" => Spl via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::spl::query(u),
+        esql: "esql" => Esql via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::esql::query(u, s.stack),
+        eql: "eql" => Eql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::eql::query(u),
         kuery: "kuery" => Kuery via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kuery::query(u),
         lucene: "lucene" => Lucene via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::lucene::query(u, s.platform),
         datadog: "datadog" => Datadog via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::datadog::query(u),
