@@ -112,7 +112,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         84,
     ),
     // Dry runs, and sends to tenants served from cassettes.
-    ("deploy", &["deploy", "deploy.migrate-state"], 65),
+    ("deploy", &["deploy", "deploy.migrate-state"], 66),
     // Offline, and against tenants served from cassettes.
     ("query", &["query", "validate.query"], 73),
     // The MISP destinations served from cassettes.
