@@ -6216,6 +6216,34 @@ mod tests {
         assert!(compared > 500_000, "{compared} comparisons");
     }
 
+    /// The name class of a macro, byte by byte: every ASCII byte, and a character that is none,
+    /// in each place a name byte can stand (first, last, and before its arguments).
+    #[test]
+    fn a_macros_name_class_is_the_lexers() {
+        let mut compared = 0;
+        let bytes = (0u8..128).map(char::from).chain(['é', '\u{1F600}']);
+        for c in bytes {
+            for text in [
+                format!("`{c}`"),
+                format!("`a{c}`"),
+                format!("`{c}b`"),
+                format!("`a{c}b`"),
+                format!("`{c}(x)`"),
+                format!("`a{c}(x)`"),
+                format!("`a({c})`"),
+                format!("`a(x){c}`"),
+            ] {
+                assert_eq!(
+                    crate::scan::skip_hidden(&text, 0, text.len()),
+                    lexer_tick(&text, 0, text.len()),
+                    "{text:?}"
+                );
+                compared += 1;
+            }
+        }
+        assert_eq!(compared, 130 * 8);
+    }
+
     /// The same at random over a wider alphabet (quotes, a backslash, a line break): wherever the
     /// lexer reads a closed `"` string, the scan ends it at the same byte. (An unclosed one is
     /// read to the end of the text by the scanners and not at all by the lexer: #2827's `perf`

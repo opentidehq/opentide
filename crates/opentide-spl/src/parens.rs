@@ -63,23 +63,9 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                 }
                 i += 1;
             }
-            b'`' if bytes[i..].starts_with(b"```") => {
-                let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-                i += run;
-                i = match bytes[i..].windows(3).position(|run| run == b"```") {
-                    Some(end) => {
-                        let close = i + end;
-                        close + bytes[close..].iter().take_while(|&&b| b == b'`').count()
-                    }
-                    None => bytes.len(),
-                };
-            }
-            b'`' => {
-                i = bytes[i + 1..]
-                    .iter()
-                    .position(|b| *b == b'`')
-                    .map_or(bytes.len(), |end| i + 1 + end + 1);
-            }
+            // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
+            // neither is a stray character and hides nothing (#2840).
+            b'`' => i = crate::scan::skip_hidden(source, i, bytes.len()).unwrap_or(i + 1),
             b'"' => i = end_of_string(bytes, i, b'"'),
             b'\'' if at_token_start(bytes, i) => i = end_of_string(bytes, i, b'\''),
             b'(' => {
@@ -252,6 +238,22 @@ mod tests {
             errors.iter().all(|d| !d.message.contains("parentheses")),
             "{errors:?}"
         );
+    }
+
+    /// A backtick that opens no comment and no macro is a stray character to the lexer, and
+    /// hides nothing: the parenthesis after it counts (#2840; the pass read it "to the next
+    /// backtick", and an unclosed comment to the end of the text).
+    #[test]
+    fn a_stray_backtick_hides_no_parenthesis() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| (span.start, span.end));
+        assert_eq!(at("x=1 ``` )"), Some((8, 9)));
+        assert_eq!(at("x=1 ` )"), Some((6, 7)));
+        assert_eq!(at("x=1 `a b` )"), Some((10, 11)));
+        assert_eq!(at("x ` ) y `"), Some((4, 5)));
+        // A real macro and a closed comment still hide theirs.
+        assert_eq!(at("x=1 `m(1)`"), None);
+        assert_eq!(at("x=1 ```)```"), None);
+        assert_eq!(at("x=1 `m` )"), Some((8, 9)));
     }
 
     #[test]
