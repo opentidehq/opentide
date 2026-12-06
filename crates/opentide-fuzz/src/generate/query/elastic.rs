@@ -357,7 +357,16 @@ fn the_draws_hold_escapes_inner_quotes_empty_strings_and_non_ascii_values() {
         ),
         (
             LanguageId::Eql,
-            &["\\\"", "\"\"", "\u{e9}", "\u{1F600}", "\\n", "\"\"\"", "`"][..],
+            &[
+                "\\\"",
+                "\"\"",
+                "\u{e9}",
+                "\u{1F600}",
+                "\\\\",
+                "\\n",
+                "\"\"\"",
+                "`",
+            ][..],
         ),
     ] {
         let texts = texts(language, SEED ^ 5);

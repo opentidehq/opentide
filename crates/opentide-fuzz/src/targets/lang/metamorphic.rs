@@ -154,6 +154,33 @@ fn renamed_let(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// Whether the parentheses of `text` close as they open, not counting those inside
+/// a string literal (`"("`, with `\"` and `\\` escapes).
+fn parentheses_balance(text: &str) -> bool {
+    let (mut depth, mut quoted, mut escaped) = (0i64, false, false);
+    for c in text.chars() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    depth == 0
+}
+
 /// The text with parentheses put round what they leave the meaning of: a
 /// whole KQL tabular expression (with no statement before it), a condition
 /// after the last `where` of a pipeline, a whole implicit SPL search.
@@ -186,7 +213,7 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             // A `]` is the end of a subsearch the condition is inside of, and a
             // `)` its parentheses had not closed yet (an ES|QL subquery source):
             // the closing parenthesis would land after it.
-            let balanced = condition.matches('(').count() == condition.matches(')').count();
+            let balanced = parentheses_balance(condition);
             (!condition.contains(['|', ']']) && balanced).then(|| format!("{head}({condition}\n)"))
         }
         LanguageId::Eql if !text.contains('|') => {
@@ -230,5 +257,17 @@ mod tests {
             parenthesised(LanguageId::Esql, "from a | where x > 1").as_deref(),
             Some("from a | where (x > 1\n)")
         );
+    }
+
+    #[test]
+    fn parentheses_in_a_string_literal_are_not_counted() {
+        assert!(parentheses_balance("x == \"(\" and (y)"));
+        assert!(parentheses_balance("x == \"a\\\"(\""));
+        assert!(!parentheses_balance("x == \"(\" and y)"));
+        assert!(!parentheses_balance("(x"));
+        // A string in the text keeps the rewrite from applying at all, and an
+        // open parenthesis before the `where` keeps it from wrapping.
+        let query = "from (from a | where x == \"(\"), logs";
+        assert_eq!(parenthesised(LanguageId::Esql, query), None);
     }
 }
