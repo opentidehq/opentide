@@ -41,7 +41,7 @@ pub const SETTING_BYTES: usize = 3;
 /// (text only) is given in front, so it runs as it always did.
 pub const DEFAULT_SETTING: [u8; SETTING_BYTES] = [0; SETTING_BYTES];
 
-/// What a generating target (`kql`, `spl`: format 3) reads first, the mode
+/// What a generating target (`kql`, `spl`, `esql`, `eql`: format 3) reads first, the mode
 /// byte (`0`, or none: the rest is text; any other: [`generated`], 3 in 4 of
 /// the bytes) and then the setting. The default of both.
 pub const DEFAULT_GENERATED: [u8; 1 + SETTING_BYTES] = [0; 1 + SETTING_BYTES];
@@ -646,6 +646,7 @@ macro_rules! language {
     (
         raw { $($function:ident: $name:literal => $language:ident,)* }
         generated { $($gfunction:ident: $gname:literal => $glanguage:ident via $generator:path,)* }
+        stacked { $($sfunction:ident: $sname:literal => $slanguage:ident via $sgenerator:path,)* }
     ) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -668,10 +669,26 @@ macro_rules! language {
             }
         )*
 
+        $(
+            fn $sfunction(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+                let drawn = generated(u);
+                let setting = draw(u, LanguageId::$slanguage);
+                if drawn {
+                    // The generator writes what the drawn Elastic stack accepts.
+                    let query = $sgenerator(u, setting.stack);
+                    exercise_at(LanguageId::$slanguage, &query, &setting, Effort::Light);
+                } else {
+                    exercise_with(LanguageId::$slanguage, text(u), &setting);
+                }
+                Ok(())
+            }
+        )*
+
         /// The language targets, in the order cargo-fuzz's binaries had, and
         /// `query_at`.
         pub const TARGETS: &[Target] = &[
             $(Target { name: $gname, format: 3, run: $gfunction },)*
+            $(Target { name: $sname, format: 3, run: $sfunction },)*
             $(Target { name: $name, format: 2, run: $function },)*
             Target { name: "query_at", format: 1, run: query_at::run },
         ];
@@ -680,8 +697,6 @@ macro_rules! language {
 
 language! {
     raw {
-        esql: "esql" => Esql,
-        eql: "eql" => Eql,
         kuery: "kuery" => Kuery,
         lucene: "lucene" => Lucene,
         falco: "falco" => Falco,
@@ -694,6 +709,10 @@ language! {
     generated {
         kql: "kql" => Kql via crate::generate::query::kql::query,
         spl: "spl" => Spl via crate::generate::query::spl::query,
+        eql: "eql" => Eql via crate::generate::query::eql::query,
+    }
+    stacked {
+        esql: "esql" => Esql via crate::generate::query::esql::query,
     }
 }
 

@@ -1,4 +1,4 @@
-//! Generators for query languages (#2769): a query of KQL or SPL drawn from the
+//! Generators for query languages (#2769, #2770): a query of KQL, SPL, ES|QL or EQL drawn from the
 //! bytes of an input, so that a fuzzer that mutates the bytes mutates a query's
 //! structure and not its characters.
 //!
@@ -7,7 +7,9 @@
 //!   a query slightly wrong (a missing argument, an unknown name, an empty list).
 //! - [`catalog`]: what the generators read at run time: the functions with their
 //!   arity and kind, the operators and the tables of the engines' catalogs.
-//! - [`kql`] and [`spl`]: a generator for each language.
+//! - [`kql`], [`spl`], [`esql`] and [`eql`]: a generator for each language. ES|QL's
+//!   also takes the Elastic stack the target's setting drew (#2768), and writes the
+//!   commands and functions that release line accepts.
 //!
 //! (The module is `query`, not `gen`: `gen` is a reserved word of edition 2024.)
 //!
@@ -18,8 +20,13 @@
 
 pub mod catalog;
 pub mod combine;
+pub mod eql;
+pub mod esql;
 pub mod kql;
 pub mod spl;
+
+#[cfg(test)]
+mod elastic;
 
 #[cfg(test)]
 mod tests {
