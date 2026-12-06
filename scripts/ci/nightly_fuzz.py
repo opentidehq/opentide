@@ -458,29 +458,41 @@ class Throughput:
         return floor is not None and self.per_second < floor
 
 
-def read_throughput(folder: Path) -> list[Throughput]:
-    """Every `*.json` under `folder` (the shards' `stats` artifacts), by target."""
+def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Throughput]:
+    """Every `*.json` under `folder` (the shards' `stats` artifacts), by target.
+
+    A file that cannot be read, is not JSON or lacks a key is left out and named in `problems`
+    (as `<file>: why`): the table reports it, it never stops the others.
+    """
     rows: list[Throughput] = []
     for path in sorted(folder.rglob("*.json")) if folder.is_dir() else []:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        floor = raw.get("floor_inputs")
-        rows.append(
-            Throughput(
-                target=str(raw["target"]),
-                fuzz_class=str(raw.get("class_", "")),
-                inputs=int(raw["executions"]),
-                seconds=float(raw["seconds"]),
-                edges=int(raw.get("edges", 0)),
-                corpus=int(raw.get("corpus", 0)),
-                floor_inputs=int(floor) if floor is not None else None,
-                planned_seconds=float(raw.get("minutes", 0)) * 60,
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            floor = raw.get("floor_inputs")
+            rows.append(
+                Throughput(
+                    target=str(raw["target"]),
+                    fuzz_class=str(raw.get("class_", "")),
+                    inputs=int(raw["executions"]),
+                    seconds=float(raw["seconds"]),
+                    edges=int(raw.get("edges", 0)),
+                    corpus=int(raw.get("corpus", 0)),
+                    floor_inputs=int(floor) if floor is not None else None,
+                    planned_seconds=float(raw.get("minutes", 0)) * 60,
+                )
             )
-        )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            if problems is not None:
+                problems.append(f"{path.name}: {type(error).__name__}: {error}")
     return sorted(rows, key=lambda row: row.target)
 
 
-def render_throughput(rows: Sequence[Throughput], missing: Sequence[str] = ()) -> str:
-    """The step summary: a table per target, the slow ones named under it."""
+def render_throughput(
+    rows: Sequence[Throughput],
+    missing: Sequence[str] = (),
+    problems: Sequence[str] = (),
+) -> str:
+    """The step summary: a table per target, the slow ones and the gaps named under it."""
     lines = [
         f"### Fuzz throughput: {len(rows)} targets\n\n",
         "| Target | Class | Inputs | Inputs/s | Floor/s | Edges | Corpus | |\n",
@@ -488,36 +500,59 @@ def render_throughput(rows: Sequence[Throughput], missing: Sequence[str] = ()) -
     ]
     for row in rows:
         floor = row.floor_per_second
+        verdict = "no floor" if floor is None else "too slow" if row.too_slow else "ok"
         lines.append(
             f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {row.per_second:,.0f} "
             f"| {'-' if floor is None else f'{floor:,.0f}'} | {row.edges:,} | {row.corpus:,} "
-            f"| {'too slow' if row.too_slow else 'ok'} |\n"
+            f"| {verdict} |\n"
         )
     slow = [row for row in rows if row.too_slow]
     if slow:
         lines.append(f"\n**Too slow ({len(slow)}):** {', '.join(row.target for row in slow)}\n")
     if missing:
-        lines.append(f"\nNo figures for: {', '.join(missing)}\n")
+        lines.append(f"\n**No figures (the run did not finish?):** {', '.join(missing)}\n")
+    if problems:
+        lines.append("\n**Unreadable figures:**\n\n" + "".join(f"- {p}\n" for p in problems))
     return "".join(lines)
 
 
+def _planned_targets(plan: Path | None) -> set[str]:
+    if plan is None or not (plan / "shards.json").is_file():
+        return set()
+    shards = json.loads((plan / "shards.json").read_text(encoding="utf-8"))
+    return {t for s in shards for t in s["targets"]}
+
+
 def throughput(args: argparse.Namespace) -> int:
-    """Write the table and warn for each target below its floor; never a failure."""
-    rows = read_throughput(args.stats)
-    missing: list[str] = []
-    if args.plan and (args.plan / "shards.json").is_file():
-        planned = {
-            t for s in json.loads((args.plan / "shards.json").read_text(encoding="utf-8"))
-            for t in s["targets"]
-        }  # fmt: skip
-        missing = sorted(planned - {row.target for row in rows})
-    summarise(render_throughput(rows, missing))
+    """Write the table and warn for each target below its floor, without one, or unjudged.
+
+    Never a failure: whatever the figures hold, the exit code is 0.
+    """
+    problems: list[str] = []
+    rows = read_throughput(args.stats, problems)
+    try:
+        planned = _planned_targets(args.plan)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        problems.append(f"the plan: {type(error).__name__}: {error}")
+        planned = set()
+    seen = {row.target for row in rows}
+    # An unreadable `<target>.json` is already in `problems`: not also missing.
+    broken = {p.split(".json:", 1)[0] for p in problems if ".json:" in p}
+    missing = sorted(planned - seen - broken)
+    summarise(render_throughput(rows, missing, problems))
     for row in rows:
         if row.too_slow:
             sys.stdout.write(
                 f"::warning title=Fuzz target too slow::{row.target} ran {row.per_second:,.0f} "
                 f"inputs a second, below its floor of {row.floor_per_second:,.0f}\n"
             )
+    for target in missing:
+        sys.stdout.write(
+            f"::warning title=Fuzz target without figures::{target} left no figures: "
+            "its run did not finish\n"
+        )
+    for problem in problems:
+        sys.stdout.write(f"::warning title=Unreadable fuzz figures::{problem}\n")
     return 0
 
 

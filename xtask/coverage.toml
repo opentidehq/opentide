@@ -71,7 +71,8 @@ reason = "only Verus ghost code, which a normal build erases: no line to measure
 #   value (2026-12-05, seeds and regressions only, no grown corpus) rounded
 #   down. A floor only rises: raise it in the change that raises the reach.
 #   `cargo xtask fuzz-floors --base <rev>` (a step of the `wiring` job, #2891)
-#   compares this table and fuzz.toml's `floor_inputs` with the base branch's
+#   compares this table, `ratchet` (a larger one loosens the gate) and
+#   fuzz.toml's `floor_inputs` with the base branch's
 #   and fails a pull request that lowers one, unless it is labelled
 #   `fuzz-floor-lowered` and says why on a line `Fuzz floor lowered: <reason>`.
 #   opentide-connectors and opentide-schema-derive measured 0% and have none.

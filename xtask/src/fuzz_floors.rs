@@ -4,7 +4,8 @@
 //! percent) and `xtask/fuzz.toml`'s `floor_inputs` (the inputs a run of a target should run,
 //! from its class or its own entry). The PR gate runs this against the base branch's copies and
 //! fails when a floor falls, or when one goes without the thing it belongs to going too (a crate's
-//! reach floor without the crate, a target's floor without the target). A change that lowers one
+//! reach floor without the crate, a target's floor without the target) or loosens `[fuzz] ratchet`,
+//! the points a crate's reach may fall a night, which is the same as a lower floor. A change that lowers one
 //! on purpose carries the label [`LABEL`] and a line [`REASON_PREFIX`] with the reason in its body.
 
 use anyhow::{Context, Result, bail};
@@ -31,6 +32,7 @@ struct CoverageFile {
 
 #[derive(Debug, Default, Deserialize)]
 struct CoverageFuzz {
+    ratchet: Option<u64>,
     #[serde(default)]
     floor: BTreeMap<String, u64>,
 }
@@ -60,6 +62,8 @@ struct TargetEntry {
 pub struct Floors {
     /// Each crate's reach floor, in percent.
     pub reach: BTreeMap<String, u64>,
+    /// The points a crate's reach may fall below the previous night's (`[fuzz] ratchet`).
+    pub ratchet: Option<u64>,
     /// Each target's floor in inputs: its own, else its class's.
     pub inputs: BTreeMap<String, u64>,
     /// Every target of `fuzz.toml`, with or without a floor.
@@ -75,6 +79,7 @@ pub fn read(coverage: &str, fuzz: &str) -> Result<Floors> {
     let fuzz: FuzzFile = toml::from_str(fuzz).context("parse xtask/fuzz.toml")?;
     let mut floors = Floors {
         reach: coverage.fuzz.floor,
+        ratchet: coverage.fuzz.ratchet,
         ..Floors::default()
     };
     for (name, target) in &fuzz.target {
@@ -96,11 +101,16 @@ pub struct Lowered {
     pub base: u64,
     /// The change's, or none when it was removed.
     pub head: Option<u64>,
+    /// A tolerance that grew (the `ratchet`): `head` is above `base`, which lowers the gate.
+    pub looser: bool,
 }
 
 impl std::fmt::Display for Lowered {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.head {
+            Some(head) if self.looser => {
+                write!(out, "{}: {} -> {head} (looser)", self.what, self.base)
+            }
             Some(head) => write!(out, "{}: {} -> {head}", self.what, self.base),
             None => write!(out, "{}: {} -> removed", self.what, self.base),
         }
@@ -121,6 +131,7 @@ pub fn lowered(base: &Floors, head: &Floors, crate_exists: impl Fn(&str) -> bool
                 what: format!("reach {name}"),
                 base: was,
                 head: now.copied(),
+                looser: false,
             }),
         }
     }
@@ -132,8 +143,21 @@ pub fn lowered(base: &Floors, head: &Floors, crate_exists: impl Fn(&str) -> bool
                 what: format!("inputs {name}"),
                 base: was,
                 head: now.copied(),
+                looser: false,
             }),
         }
+    }
+    // The ratchet is a tolerance, so a larger one (or none) loosens the reach gate as a lower
+    // floor does.
+    if let Some(was) = base.ratchet
+        && head.ratchet.is_none_or(|now| now > was)
+    {
+        found.push(Lowered {
+            what: "ratchet".into(),
+            base: was,
+            head: head.ratchet,
+            looser: true,
+        });
     }
     found
 }
@@ -261,7 +285,8 @@ mod tests {
             vec![Lowered {
                 what: "reach opentide-kql".into(),
                 base: 45,
-                head: Some(44)
+                head: Some(44),
+                looser: false
             }]
         );
         let removed = floors(&COVERAGE.replace("opentide-kql = 45\n", ""), FUZZ);
@@ -314,6 +339,22 @@ mod tests {
     #[test]
     fn a_floor_that_is_new_is_not_a_change_against_nothing() {
         assert!(lowered(&Floors::default(), &floors(COVERAGE, FUZZ), |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_larger_ratchet_or_none_is_a_lower_floor_and_a_smaller_one_is_not() {
+        let base = floors(COVERAGE, FUZZ);
+        let looser = floors(&COVERAGE.replace("ratchet = 2", "ratchet = 20"), FUZZ);
+        let names: Vec<String> = lowered(&base, &looser, |_| true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(names, ["ratchet: 2 -> 20 (looser)"]);
+        let gone = floors(&COVERAGE.replace("ratchet = 2\n", ""), FUZZ);
+        assert_eq!(lowered(&base, &gone, |_| true).len(), 1);
+        let tighter = floors(&COVERAGE.replace("ratchet = 2", "ratchet = 1"), FUZZ);
+        assert!(lowered(&base, &tighter, |_| true).is_empty());
+        assert!(lowered(&floors(COVERAGE, FUZZ), &floors(COVERAGE, FUZZ), |_| true).is_empty());
     }
 
     #[test]

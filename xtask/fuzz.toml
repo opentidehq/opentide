@@ -5,7 +5,9 @@
 # `floor_inputs` is the inputs a full run of the class should run (#2890): the nightly's summary
 # turns it into inputs a second over the class's time and lists a target below it as too slow
 # (a warning, not a failure). A target may carry its own `floor_inputs` under [target]. A floor
-# only rises (#2891): the PR gate fails a change that lowers one.
+# only rises (#2891): the PR gate (`cargo xtask fuzz-floors`, pull requests only, against the base as
+# of the event) fails a change that lowers one. Deleting a target here deletes its floor with it,
+# with no waiver: that is how a target is retired.
 # The planner packs a class's targets into shards of at most 75 minutes of wall time.
 #
 # Every target `cargo xtask fuzz list` names has an entry below, except `magic`, the engine's own

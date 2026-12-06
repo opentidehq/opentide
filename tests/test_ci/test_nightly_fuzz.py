@@ -639,10 +639,10 @@ def test_the_summary_lists_the_slow_targets_and_those_without_figures(
     text = summary.read_text()
     assert "| datadog | deep | 217,800 | 121 | 556 | 900 | 40 | too slow |" in text
     assert "| kql | deep | 3,600,000 | 2,000 | 556 | 900 | 40 | ok |" in text
-    assert "**Too slow (1):** datadog" in text and "No figures for: gone" in text
+    assert "**Too slow (1):** datadog" in text and "the run did not finish?):** gone" in text
     out = capsys.readouterr().out
     assert "::warning title=Fuzz target too slow::datadog ran 121 inputs a second" in out
-    assert "::warning" not in out.replace("::warning title=Fuzz target too slow::datadog", "")
+    assert out.count("::warning") == 2  # datadog too slow, gone without figures
 
 
 def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
@@ -652,3 +652,69 @@ def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
 def test_a_short_manual_run_is_judged_against_the_classs_time_not_its_own(tmp_path: Path) -> None:
     stats_file(tmp_path, "kql", executions=100_000, seconds=60.0, minutes=30)  # 1,667/s vs 556/s
     assert not nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_a_malformed_or_key_less_figures_file_is_a_warning_and_a_row_never_a_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    (stats / "broken.json").write_text("{not json")
+    (stats / "nokeys.json").write_text(json.dumps({"target": "spl"}))
+    (stats / "list.json").write_text("[1, 2]")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=None)) == 0
+    text = summary.read_text()
+    assert "| kql | deep |" in text and "**Unreadable figures:**" in text
+    for name in ("broken.json", "nokeys.json", "list.json"):
+        assert f"- {name}:" in text
+    out = capsys.readouterr().out
+    assert out.count("::warning title=Unreadable fuzz figures::") == 3
+
+
+def test_a_planned_target_with_no_figures_is_a_warning_but_an_unreadable_one_is_not_also_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    (stats / "spl.json").write_text("{not json")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["kql", "spl", "ghost"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=Fuzz target without figures::ghost left no figures" in out
+    assert "without figures::spl" not in out
+    assert "::warning title=Unreadable fuzz figures::spl.json" in out
+
+
+def test_a_malformed_plan_is_reported_and_the_table_still_comes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text("nope")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    out = capsys.readouterr().out
+    assert "| kql | deep |" in out and "Unreadable fuzz figures::the plan" in out
+
+
+def test_a_row_without_a_floor_says_so_and_a_met_floor_says_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "free", floor_inputs=None)
+    stats_file(stats, "fast")
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=None)) == 0
+    out = capsys.readouterr().out
+    assert "| free | deep | 3,600,000 | 2,000 | - | 900 | 40 | no floor |" in out
+    assert "| fast | deep | 3,600,000 | 2,000 | 556 | 900 | 40 | ok |" in out
+
+
+def test_a_manual_minutes_override_keeps_the_classs_own_minutes_for_the_floor() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    shards = nf.plan_shards(classes, class_of, ["kql"], 2.0, nf.read_floors(CONFIG))
+    assert shards[0]["minutes"] == 2.0 and shards[0]["class_minutes"] == 30.0
