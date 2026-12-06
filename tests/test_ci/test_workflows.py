@@ -36,6 +36,9 @@ WRITES = {
     # The cap on nightly.yml's jobs: only its `mutants-report` uses it.
     ("ci.yml", "nightly"): {"issues"},
     ("nightly.yml", "mutants-report"): {"issues"},
+    # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
+    ("nightly.yml", "fuzz"): {"issues"},
+    ("engine-fuzz.yml", "report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -444,10 +447,38 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     assert upload["if"].startswith("github.ref == 'refs/heads/development'")
 
 
-def test_the_fuzz_matrix_holds_every_target() -> None:
-    targets = {path.stem for path in (ROOT / "fuzz" / "fuzz_targets").glob("*.rs")}
-    matrix = load(WORKFLOWS / "engine-fuzz.yml")["jobs"]["fuzz"]["strategy"]["matrix"]["target"]
-    assert sorted(matrix) == sorted(targets)
+def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_job() -> None:
+    """Every target runs through the plan (xtask/fuzz.toml, held to the harness by a Rust test),
+    only `report` writes, and nothing in it runs on a pull request or a push."""
+    workflow = load(WORKFLOWS / "engine-fuzz.yml")
+    assert set(triggers(workflow)) == {"workflow_call", "workflow_dispatch"}
+    for on in ("workflow_call", "workflow_dispatch"):
+        assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"plan", "fuzz", "merge", "report"}
+    assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
+    writers = {
+        job_id
+        for job_id, job in jobs.items()
+        if "write" in " ".join(map(str, (job.get("permissions") or {}).values()))
+    }
+    assert writers == {"report"}
+    assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
+    text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
+    assert "--file-issues" in text and '"${GITHUB_REF}" == "refs/heads/development"' in text
+    # The caller's job caps every job here: it grants what they ask, and the nightly's
+    # report names the workflow among those that write.
+    caller = load(WORKFLOWS / "nightly.yml")["jobs"]["fuzz"]
+    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
+    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+
+
+def test_every_class_target_of_the_fuzz_config_is_planned() -> None:
+    import tomllib
+
+    config = tomllib.loads((ROOT / "xtask" / "fuzz.toml").read_text(encoding="utf-8"))
+    assert config["target"], "no targets"
+    assert {entry["class"] for entry in config["target"].values()} <= set(config["class"])
 
 
 # --- Publishing ---------------------------------------------------------------

@@ -1,82 +1,235 @@
 name: Engine fuzz
 
-# Every fuzz target (fuzz/fuzz_targets/) under cargo-fuzz for ten minutes
-# (#843; language-server#182), in the nightly: ci.yml's `nightly` job calls
-# nightly.yml, which calls this workflow, so a failure here is the nightly's
-# and `nightly-report` files it. Run workflow runs it alone. A crash or a
-# timeout fails its cell and uploads the input; fix it with a regression
-# test, then save the input under crates/opentide-fuzz/regressions/<target>/ (its README.md),
-# where the normal test run replays it. The corpus each target learns is kept
-# in the Actions cache from night to night; tests/test_ci/test_workflows.py
-# keeps the matrix complete.
+# The nightly's fuzzing on the Rust engine (ADR 0020, #2764), by target class
+# (xtask/fuzz.toml): `plan` packs every target into shards of at most 75
+# minutes, each shard runs its targets with `cargo xtask fuzz run --cores N
+# --minutes M --plateau-minutes P`, minimises the corpus (`cmin`) and triages
+# the crashes (`triage --json`); `merge` carries the corpus to the next night
+# and `report` opens one issue per new crash signature. nightly.yml's `fuzz` job
+# calls this workflow, so a failure here is the nightly's and `nightly-report`
+# files it; Run workflow runs it alone (`minutes` for every target, `targets`
+# to choose them). Never on a pull request or a push: nothing here gates a merge.
+#
+# The grown corpus is never committed: git holds `seeds/` and `regressions/`
+# only. Each night's minimised corpus is the `fuzz-corpus` artifact (30 days);
+# the next night's plan names the run of the newest one on the branch, the
+# shards download it and start from it, and a target no shard reached keeps its
+# last corpus. A crash is not a failure of its shard: it is an issue (the
+# signature in a hidden marker, so a known one is not filed twice), and its
+# minimised input goes from the issue into `crates/opentide-fuzz/regressions/`
+# with the fix. Only development's nights file issues; a Run workflow on
+# another branch prints what it would file. Jobs state their permissions: only
+# `report` writes (issues), only `plan` and `merge` read other runs' artifacts.
+#
+# Not yet here (#2764's follow-ups): the reach merge and its gate (#2763's
+# `cargo xtask coverage fuzz` over the merged corpus), the inputs-a-second
+# summary against a floor, and the engine built once with the crates each class
+# reaches instrumented.
 on:
   workflow_call:
     inputs:
-      seconds:
-        description: seconds per target
-        type: number
-        default: 600
+      minutes:
+        description: "Minutes per target, in place of its class's (empty: the class's)"
+        type: string
+        default: ""
+      targets:
+        description: "Targets to fuzz, comma-separated (empty: all)"
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
-      seconds:
-        description: seconds per target
-        default: "600"
+      minutes:
+        description: "Minutes per target, in place of its class's (empty: the class's)"
+        type: string
+        default: ""
+      targets:
+        description: "Targets to fuzz, comma-separated (empty: all)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
-  fuzz:
-    name: fuzz ${{ matrix.target }}
+  plan:
+    name: Fuzz plan
     runs-on: ubuntu-latest
-    # Ten minutes of fuzzing, the build and the cache: a hang past this is a
-    # failure too.
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [kql, spl, esql, eql, kuery, lucene, falco, cql, yara, exabeam, yaral, datadog, tide, protocol, config, framing, cli, serve, from_node, semantic, revisions, config_resolve, vocabularies, core, catalogs, query_at, lint, fix, index]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the last night's fuzz-corpus artifact (gh api)
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      shard-count: ${{ steps.plan.outputs.shard-count }}
+      corpus-run: ${{ steps.plan.outputs.corpus-run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # A branch carries its own corpus: development's nights, development's.
+      BASE_BRANCH: ${{ github.ref_name }}
+      MINUTES: ${{ inputs.minutes }}
+      TARGETS: ${{ inputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The dated nightly fuzz/NIGHTLY pins, which scripts/engine/fuzz.sh also reads.
-      - name: Set up Rust (nightly)
-        id: nightly
-        run: |
-          echo "FUZZ_TOOLCHAIN=$(cat fuzz/NIGHTLY)" >> "$GITHUB_ENV"
-          FUZZ_TOOLCHAIN="$(cat fuzz/NIGHTLY)"
-          rustup toolchain install "${FUZZ_TOOLCHAIN}" --profile minimal --no-self-update
-          echo "version=$(rustc +"${FUZZ_TOOLCHAIN}" -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
-      # fuzz/ is a workspace of its own; cargo-fuzz builds into fuzz/target.
-      # rust-cache also keeps ~/.cargo/bin, so cargo-fuzz installs once. Its
-      # key hashes the pinned stable (rust-toolchain.toml), not the nightly
-      # that builds here: `key` names the nightly, so a new one saves a new
-      # tree. Saved by one cell of the scheduled nightly only (on
-      # development, the default branch, whose caches every pull request
-      # reads): a target tree per run evicted the compiler caches pull
-      # requests restore (#841).
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The shards and the corpus to start from
+        id: plan
+        run: python3 scripts/ci/nightly_fuzz.py plan --minutes "${MINUTES}" --only "${TARGETS}" --out fuzz-plan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          save-if: ${{ matrix.target == 'kql' && github.event_name == 'schedule' }}
-          shared-key: fuzz
-          key: ${{ steps.nightly.outputs.version }}
-          workspaces: fuzz -> target
-      - run: cargo +"${FUZZ_TOOLCHAIN}" install cargo-fuzz --locked --version 0.13.2
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          name: fuzz-plan
+          path: fuzz-plan/shards.json
+          retention-days: 7
+
+  fuzz:
+    name: Fuzz (${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    # The shard's fuzzing, the engine's build, `cmin` and `triage` after each
+    # target (the plan's `timeout`: 75 minutes of fuzzing plus 60 for the rest, more
+    # for a longer `minutes` input): a hang past this is a failure too.
+    timeout-minutes: ${{ matrix.timeout }}
+    # 17 shards, 8 at a time. The mutants shards run in the same window with 12 of
+    # their own: 20 jobs from these two, which the account's concurrent-job limit
+    # (not readable from a workflow) must hold; lower this if the nightly queues.
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
+    permissions:
+      contents: read
+      actions: read # download-artifact of the last night's corpus
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: fuzz/corpus/${{ matrix.target }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ matrix.target }}-
-      - name: fuzz ${{ matrix.target }}
+          persist-credentials: false
+      # The engine builds as `fuzz-smoke`'s does (ci.yml): its cache family is
+      # restored here and saved there.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      - name: The last night's corpus
+        if: needs.plan.outputs.corpus-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-carried
+          run-id: ${{ needs.plan.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-plan
+          path: fuzz-plan
+      - name: Fuzz the shard
         env:
-          SECONDS_PER_TARGET: ${{ inputs.seconds || '600' }}
-          TARGET: ${{ matrix.target }}
-        run: bash scripts/engine/fuzz.sh "${TARGET}" "${SECONDS_PER_TARGET}"
-      # A cell stopped by timeout-minutes is cancelled, not failed: upload then too.
-      - if: failure() || cancelled()
+          SHARD: ${{ matrix.shard }}
+        run: python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-plan --shard "${SHARD}" --carried fuzz-carried
+      # A step that failed or was cancelled by the time box still leaves what
+      # it had: the corpus and the triage.
+      - name: Upload the minimised corpus
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-${{ matrix.target }}-artifacts
-          path: fuzz/artifacts/${{ matrix.target }}
+          name: fuzz-shard-${{ matrix.shard }}
+          path: fuzz-work/corpus
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload the triage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-triage-${{ matrix.shard }}
+          path: fuzz-work/triage
+          if-no-files-found: ignore
+          retention-days: 30
+      # The raw crashes, when triage itself failed.
+      - name: Upload the raw crashes
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes-${{ matrix.shard }}
+          path: fuzz-work/out/*/crashes
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The next night's corpus: a target's from its shard, else the last night's.
+  merge:
+    name: Fuzz corpus
+    needs: [plan, fuzz]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # the last night's corpus, for the targets no shard reached
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The last night's corpus
+        if: needs.plan.outputs.corpus-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-previous
+          run-id: ${{ needs.plan.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-shard-*
+          path: fuzz-shards
+      - name: Put the corpora together
+        run: |
+          mkdir -p fuzz-shards fuzz-previous
+          python3 scripts/ci/nightly_fuzz.py merge --shards fuzz-shards --previous fuzz-previous --out fuzz-corpus
+      - name: Upload the corpus for the next night
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-corpus
+          if-no-files-found: error
+          retention-days: 30
+
+  # One issue per new crash signature (scripts/ci/nightly_fuzz.py, `report`).
+  report:
+    name: Fuzz crashes
+    needs: [plan, fuzz]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two reports at once (the schedule and a Run workflow) would both read the
+    # open issues before either files: one at a time.
+    concurrency:
+      group: fuzz-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per new crash signature
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-triage-*
+          path: fuzz-triage
+          merge-multiple: true
+      - name: Open the issues
+        run: |
+          mkdir -p fuzz-triage
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            python3 scripts/ci/nightly_fuzz.py report --triage fuzz-triage --file-issues
+          else
+            python3 scripts/ci/nightly_fuzz.py report --triage fuzz-triage --dry-run --known
+          fi

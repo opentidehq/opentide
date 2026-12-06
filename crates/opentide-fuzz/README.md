@@ -139,6 +139,24 @@ Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never c
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
 
+### The nightly
+
+`.github/workflows/engine-fuzz.yml` fuzzes every target on the engine each night, by class:
+`xtask/fuzz.toml` gives each target a class (`deep`: 4 cores for 30 minutes; `structured`: 4 cores
+for 20 minutes, stopping after 5 minutes without a new corpus entry; `decoders`: 2 cores for 10
+minutes, stopping after 3), and `scripts/ci/nightly_fuzz.py plan` packs a class's targets into
+shards of at most 75 minutes. A shard runs `cargo xtask fuzz run <target> --cores N --minutes M
+--plateau-minutes P` from the last night's corpus (the `fuzz-corpus` artifact), `cmin`, and
+`triage --json`. The merged, minimised corpus is the next night's `fuzz-corpus` (30 days); a target
+no shard reached keeps its last one. Each new crash signature opens one issue labelled
+`area:fuzzing` and `bug`, with the signature, the reproducer and the minimised input in base64; a
+signature an open issue holds is not filed again. The fix moves the input to `regressions/<target>/`
+(the findings rule above). `workflow_dispatch` takes `minutes` (every target, in place of its
+class's) and `targets` (comma-separated). A new target needs an entry under `[target]` in
+`xtask/fuzz.toml`: `tests/classes.rs` fails without one, `magic` (the engine's own check) excepted.
+`python3 scripts/ci/nightly_fuzz.py report --triage DIR --dry-run` prints the issues a triage
+folder would file.
+
 The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
 and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
 `Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
@@ -222,6 +240,8 @@ revert the fix, run `<target>_saved`, restore the fix). Every target is at forma
 2. Add `name: name_saved, name_random;` to `target!` in `tests/replay.rs`
    (`every_target_has_its_two_replay_tests` fails until you do).
 3. Put hand-written seeds in `seeds/<name>/`. A language's corpus is read from `crates/testdata`.
+   Give the target a class in `xtask/fuzz.toml` (`tests/classes.rs` fails until you do): the
+   nightly fuzzes it from then on.
 4. For cargo-fuzz, until #2765: a `fuzz/fuzz_targets/<name>.rs` wrapper and its `[[bin]]` in `fuzz/Cargo.toml`.
 
 A target is a function of its input alone: no clock, no environment, no files outside a scratch folder.
