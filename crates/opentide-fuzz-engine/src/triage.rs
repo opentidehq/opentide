@@ -275,6 +275,20 @@ mod tests {
     }
 
     #[test]
+    fn the_runs_figures_under_stats_are_not_an_input_but_a_loose_file_is() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(dir.path().join("stats")).expect("a folder");
+        std::fs::write(dir.path().join("stats/summary.json"), "{}").expect("a file");
+        let mut found = Vec::new();
+        walk(dir.path(), true, &mut found).expect("a walk");
+        assert!(found.is_empty(), "{found:?}");
+        // The layout this guards against: the same file at the top of the run's folder.
+        std::fs::write(dir.path().join("summary.json"), "{}").expect("a file");
+        walk(dir.path(), true, &mut found).expect("a walk");
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
     fn a_folder_that_is_not_one_is_an_error() {
         let options = Options {
             exe: PathBuf::from("/nonexistent"),

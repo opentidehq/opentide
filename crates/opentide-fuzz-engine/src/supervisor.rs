@@ -85,6 +85,12 @@ pub struct Core {
     pub corpus: usize,
     /// Entries it found first (the others it took from a core that had).
     pub found: usize,
+    /// Edges its last process had covered.
+    pub edges: usize,
+    /// Inputs its fuzzing loops ran, over every process: the load of the corpus left out.
+    pub fuzz_executions: u64,
+    /// Milliseconds of its fuzzing loops, over every process, the load left out.
+    pub fuzz_ms: u64,
 }
 
 /// What a run did.
@@ -274,6 +280,9 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
         };
         if let Some(stats) = engine::read_stats(&dir) {
             core.executions += stats.executions;
+            core.edges = stats.edges;
+            core.fuzz_executions += stats.fuzz_executions;
+            core.fuzz_ms += stats.fuzz_ms;
         }
         core.elapsed_ms += u64::try_from(spawned.elapsed().as_millis()).unwrap_or(u64::MAX);
         // Crashes first: the ones this process saved.
@@ -463,6 +472,47 @@ pub fn run(options: &Options) -> Result<Report> {
     })
 }
 
+/// The report as `<out>/stats/summary.json`, for the nightly's throughput table (#2890): inputs
+/// and seconds of the whole run (`executions`, `seconds`: loading the seeds and the corpus
+/// included, and the merge after), inputs and seconds of the fuzzing loops alone
+/// (`fuzz_executions`, the cores added up; `fuzz_seconds`, the longest core), corpus, edges at the
+/// end (the most any core covered) and restarts. A rate is judged on the fuzzing figures: a slow
+/// start (a large corpus to load) is not a slow target.
+#[must_use]
+pub fn summary_json(report: &Report) -> String {
+    let executions: u64 = report.cores.iter().map(|core| core.executions).sum();
+    let edges = report
+        .cores
+        .iter()
+        .map(|core| core.edges)
+        .max()
+        .unwrap_or(0);
+    let ended = match report.ended {
+        Ended::TimeUp => "time",
+        Ended::Plateau => "plateau",
+        Ended::RestartsExhausted => "restarts",
+    };
+    let fuzz_executions: u64 = report.cores.iter().map(|core| core.fuzz_executions).sum();
+    let fuzz_ms = report
+        .cores
+        .iter()
+        .map(|core| core.fuzz_ms)
+        .max()
+        .unwrap_or(0);
+    serde_json::json!({
+        "fuzz_executions": fuzz_executions,
+        "fuzz_seconds": Duration::from_millis(fuzz_ms).as_secs_f64(),
+        "executions": executions,
+        "seconds": report.elapsed.as_secs_f64(),
+        "cores": report.cores.len(),
+        "corpus": report.corpus,
+        "edges": edges,
+        "restarts": report.restarts(),
+        "ended": ended,
+    })
+    .to_string()
+}
+
 /// The report as the lines `cargo xtask fuzz run` prints.
 #[must_use]
 #[expect(clippy::cast_precision_loss, reason = "a rate for the log")]
@@ -506,4 +556,47 @@ pub fn render(report: &Report) -> String {
         let _ = writeln!(text, "fuzz: crash: {signature}");
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_summary_adds_the_cores_and_keeps_the_most_edges() {
+        let core = |executions, edges| Core {
+            executions,
+            edges,
+            ..Core::default()
+        };
+        let report = Report {
+            ended: Ended::Plateau,
+            elapsed: Duration::from_millis(2500),
+            cores: vec![
+                Core {
+                    fuzz_executions: 90,
+                    fuzz_ms: 1500,
+                    ..core(100, 7)
+                },
+                Core {
+                    fuzz_executions: 40,
+                    fuzz_ms: 2000,
+                    ..core(50, 9)
+                },
+            ],
+            corpus: 12,
+            signatures: Vec::new(),
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&summary_json(&report)).unwrap_or_default();
+        assert_eq!(value["executions"], 150);
+        assert_eq!(value["edges"], 9);
+        assert_eq!(value["cores"], 2);
+        assert_eq!(value["corpus"], 12);
+        assert_eq!(value["seconds"], 2.5);
+        // The loops alone: the cores' inputs added up, the longest core's time.
+        assert_eq!(value["fuzz_executions"], 130);
+        assert_eq!(value["fuzz_seconds"], 2.0);
+        assert_eq!(value["ended"], "plateau");
+    }
 }

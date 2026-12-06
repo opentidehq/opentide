@@ -25,6 +25,7 @@ Commands:
   spec-fields        Check every model field's description against its row in the field tables of the specifications checkout
   stubs              Generate src/opentide/_native/models.pyi and sdk.pyi from the extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
   fuzz               Build and run the coverage-guided fuzzing engine: `fuzz build`, `fuzz run TARGET`, `fuzz list` and `fuzz smoke` (ADR 0020, #2761)
+  fuzz-floors        Check that the fuzz floors (`xtask/coverage.toml`'s `[fuzz.floor]`, `xtask/fuzz.toml`'s `floor_inputs`) only rise against `--base`, unless the pull request is labelled `fuzz-floor-lowered` with its reason in the body (#2891)
   verify             Prove the verified crates with Verus: the pin, the crates and the Verus it runs are in xtask/verus.toml (#2588)
   help               Print this message or the help of the given subcommand(s)
 

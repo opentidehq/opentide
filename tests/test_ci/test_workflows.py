@@ -455,7 +455,9 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     for on in ("workflow_call", "workflow_dispatch"):
         assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
     jobs = workflow["jobs"]
-    assert set(jobs) == {"plan", "fuzz", "merge", "reach", "report"}
+    assert set(jobs) == {"plan", "fuzz", "merge", "throughput", "reach", "report"}
+    # The throughput table only warns: it reads the shards' figures and writes nothing.
+    assert jobs["throughput"]["permissions"] == {"contents": "read"}
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     writers = {
         job_id
@@ -544,3 +546,16 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert runs_[extract].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert runs_[scan].split()[-2:] == ["av-artifacts", "av-extracted"]
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
+
+
+def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
+    None
+):
+    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
+    description through the environment (never the shell text) and fetches the base."""
+    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
+    assert "${{" not in step["run"]
+    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
