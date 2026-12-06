@@ -65,7 +65,7 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             }
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
             // neither is a stray character and hides nothing (#2840).
-            b'`' => i = crate::scan::skip_hidden(source, i, bytes.len()).unwrap_or(i + 1),
+            b'`' => i = crate::hidden::skip_hidden_at(source, i, bytes.len()).unwrap_or(i + 1),
             b'"' => i = end_of_string(bytes, i, b'"'),
             b'\'' if at_token_start(bytes, i) => i = end_of_string(bytes, i, b'\''),
             b'(' => {

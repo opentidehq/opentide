@@ -13,6 +13,7 @@ mod catalog;
 mod check;
 mod cim;
 mod declared;
+mod hidden;
 mod highlight;
 mod lexer;
 mod parser;

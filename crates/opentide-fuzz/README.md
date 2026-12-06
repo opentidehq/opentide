@@ -116,6 +116,11 @@ Each target has two tests:
   same code the same way (about two seconds for the slowest target; the budget is ignored but for `0`).
   A failure prints its seed:
   `ARBTEST_SEED=0x… cargo nextest run -p opentide-fuzz <target>_random` runs that one input again.
+  The search (no `CI`) derives its seeds the same way, from a base taken from the clock and printed
+  when the run starts, so every input has a seed. An input that never returns is ended by a watchdog
+  thread of the run after 30 s (`random::INPUT_DEADLINE`, what a saved input is allowed): it prints the
+  input's seed and size and the command above, and aborts the process, so the test fails naming the
+  input, not at nextest's kill of the whole run (#2834). `tests/deadline.rs` holds it.
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
 
