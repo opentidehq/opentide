@@ -7,6 +7,7 @@ on the real `xtask/fuzz.toml` and the real crate graph. `gh` is a fake: nothing 
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import subprocess
@@ -214,9 +215,46 @@ def test_a_target_with_no_crates_is_selected_by_any_fuzzed_crate(config: dict[st
     assert pf.select([("docs/a.md", 1)], targets, metadata()).targets == []
 
 
-def test_catalogs_and_highlight_specs_select_what_reads_them(config: dict[str, Any]) -> None:
-    out = pick(config, "data/catalogs/kql/functions.toml", "highlights/spec.toml")
-    assert out.crates == ["opentide-highlight"]
+@pytest.mark.parametrize(
+    ("path", "readers"),
+    [(f"data/catalogs/{d}/functions.toml", r) for d, r in sorted(pf.CATALOG_READERS.items())]
+    + [("data/catalogs/tide/generated/fields.json", pf.CATALOG_READERS["tide"])]
+    + [("highlights/spec.toml", ("opentide-highlight",))],
+)
+def test_a_data_file_is_read_by_the_crates_that_compile_it_in(
+    path: str, readers: tuple[str, ...]
+) -> None:
+    assert pf.data_readers(path) == readers
+
+
+@pytest.mark.parametrize("lang", ["eql", "esql", "cql", "datadog", "kql", "spl", "falco", "yara"])
+def test_a_language_catalog_selects_its_target_and_instruments_its_crate(lang: str) -> None:
+    targets = pf.read_targets(CONFIG)
+    out = pf.select([(f"data/catalogs/{lang}/functions.toml", 5)], targets, real_metadata())
+    assert out.mode == "targets" and out.targets[0] == lang
+    assert f"opentide-{lang}" in out.instrument.split(",")
+    assert "opentide-highlight" in out.instrument.split(",")
+
+
+def test_the_ecs_and_carbon_black_catalogs_select_the_crates_that_read_them() -> None:
+    targets = pf.read_targets(CONFIG)
+    ecs = pf.select([("data/catalogs/ecs/fields.json", 1)], targets, real_metadata())
+    assert ecs.instrument == "opentide-ecs" and {"eql", "esql", "kuery"} <= set(ecs.targets)
+    cb = pf.select([("data/catalogs/carbon_black/x.toml", 1)], targets, real_metadata())
+    assert cb.instrument == "opentide-lucene" and cb.targets[0] == "lucene"
+
+
+def test_a_catalog_no_crate_is_known_to_read_runs_every_target() -> None:
+    targets = pf.read_targets(CONFIG)
+    for path in ("data/catalogs/newlang/functions.toml", "data/catalogs/stray.json"):
+        out = pf.select([(path, 1)], targets, real_metadata())
+        assert out.mode == "all" and out.targets == sorted(targets), path
+        assert any("no crate is known to read" in r for r in out.reasons)
+
+
+def test_every_directory_of_the_real_catalogs_has_its_readers() -> None:
+    directories = {p.name for p in (ROOT / "data" / "catalogs").iterdir() if p.is_dir()}
+    assert directories <= set(pf.CATALOG_READERS), directories - set(pf.CATALOG_READERS)
 
 
 def test_grammar_files_in_a_crate_count_as_that_crate(config: dict[str, Any]) -> None:
@@ -296,6 +334,7 @@ def test_numstat_counts_added_and_removed_lines(monkeypatch: pytest.MonkeyPatch)
 # --- The real repository ----------------------------------------------------------------------
 
 
+@functools.cache
 def real_metadata() -> dict[str, Any]:
     return pf.changes.cargo_metadata()
 
@@ -430,6 +469,14 @@ def test_issues_that_cannot_be_read_never_make_a_crash_known(
     assert code == 1
 
 
-def test_known_classes_of_the_real_known_toml_are_read() -> None:
-    classes = pf.known_classes(ROOT / "crates" / "opentide-fuzz" / "known.toml")
-    assert ("jsonc", "jsonc_missing_comma") in classes
+def test_known_classes_are_the_target_and_code_of_each_class_row(tmp_path: Path) -> None:
+    known = tmp_path / "known.toml"
+    known.write_text(
+        '[[class]]\ntarget = "jsonc"\ncode = "jc"\nissue = 1\nreason = "r"\n'
+        '[[class]]\ntarget = "kql"\ncode = "kc"\nissue = 2\nreason = "r"\n',
+        encoding="utf-8",
+    )
+    assert pf.known_classes(known) == {("jsonc", "jc"), ("kql", "kc")}
+    # The real file parses, whatever it holds tonight.
+    real = pf.known_classes(ROOT / "crates" / "opentide-fuzz" / "known.toml")
+    assert all(isinstance(t, str) and isinstance(c, str) for t, c in real)

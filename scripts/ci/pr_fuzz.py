@@ -84,11 +84,47 @@ HARNESS = (
     "Cargo.toml",
     "rust-toolchain.toml",
 )
-#: Data the engines compile in (catalogs, highlight specs): the crate that reads it.
-DATA = {
-    "data/catalogs/*": ("opentide-highlight",),
-    "highlights/*": ("opentide-highlight",),
+#: The crates that read each directory of `data/catalogs/` (through `opentide_dataset::text!` in
+#: their `src/` and their build scripts): the language catalogs are the language's crate and
+#: `opentide-highlight`, whose `function_names` reads every `<lang>/functions.toml`. A directory
+#: not named here is read by a crate this table does not know: every target runs.
+CATALOG_READERS = {
+    **{
+        lang: (f"opentide-{lang}", "opentide-highlight")
+        for lang in (
+            "cql",
+            "datadog",
+            "eql",
+            "esql",
+            "exabeam",
+            "falco",
+            "kql",
+            "spl",
+            "yara",
+            "yaral",
+        )
+    },
+    "ecs": ("opentide-ecs",),
+    "carbon_black": ("opentide-lucene",),
+    "bitdefender": ("opentide-analysis", "opentide-schema"),
+    "tide": ("opentide-analysis", "opentide-highlight", "opentide-schema"),
+    "tz": ("opentide-schema",),
 }
+#: Other data the engines compile in: the crate that reads it.
+DATA = {"highlights/*": ("opentide-highlight",)}
+
+
+def data_readers(path: str) -> tuple[str, ...] | None:
+    """The crates that read a data file; None: a catalog directory no crate is known to read."""
+    parts = path.split("/")
+    if parts[:2] == ["data", "catalogs"]:
+        return CATALOG_READERS.get(parts[2]) if len(parts) > 3 else None
+    for pattern, readers in DATA.items():
+        if changes._matches(path, pattern):
+            return readers
+    return ()
+
+
 #: Crates that hand their input to many engines (analysis), or run many crates' code (the
 #: command line, the connectors): a target that names one reaches it, not everything below it,
 #: unless the target is `deep` (the command line's own targets).
@@ -239,10 +275,12 @@ def select(
             continue
         if any(fnmatch.fnmatchcase(path, p) for p in changes.NOT_SHIPPED):
             continue  # docs, tests, benches, examples
-        crates: tuple[str, ...] = ()
-        for pattern, readers in DATA.items():
-            if changes._matches(path, pattern):
-                crates = readers
+        readers = data_readers(path)
+        if readers is None:
+            everything = True
+            out.reasons.append(f"{path}: a catalog no crate is known to read")
+            continue
+        crates = readers
         if not crates:
             owner = changes.owning_crate(path, dirs)
             crates = (owner,) if owner else ()

@@ -1975,6 +1975,7 @@ jobs:
     permissions:
       contents: read
       actions: read # download-artifact of the last night's corpus
+      issues: read # `classify` reads the open area:fuzzing issues
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
