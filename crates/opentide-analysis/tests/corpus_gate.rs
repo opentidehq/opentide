@@ -18,6 +18,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "support/corpus.rs"]
+mod corpus;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -717,7 +720,7 @@ fn kql_invalid_fixtures_exist_per_required_rule() {
         );
     }
     let dir = "crates/testdata/corpus/kql";
-    let fixtures = invalid_fixtures(dir, kql_body);
+    let fixtures = invalid_fixtures(dir, corpus::body);
     assert_invalid_fixtures_rejected(
         dir,
         LanguageId::Kql,
@@ -735,24 +738,10 @@ fn kql_invalid_fixtures_exist_per_required_rule() {
     );
 }
 
-fn kql_body(src: &str) -> String {
-    src.lines()
-        .filter(|l| !l.starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn spl_body(src: &str) -> String {
-    src.lines()
-        .filter(|l| !l.starts_with("``` prod:"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[test]
 fn spl_invalid_fixtures_are_rejected() {
     let dir = "crates/testdata/corpus/spl";
-    let fixtures = invalid_fixtures(dir, spl_body);
+    let fixtures = invalid_fixtures(dir, corpus::body);
     assert!(
         fixtures.len() > 10,
         "{} invalid spl fixtures",
@@ -1125,10 +1114,6 @@ fn engine_rejects(language: LanguageId, body: &str) -> bool {
         .any(|d| d.severity == opentide_core::Severity::Error)
 }
 
-fn fixture_body(text: &str) -> String {
-    text.lines().skip(1).collect::<Vec<_>>().join("\n")
-}
-
 fn check_gate(gate: &ElasticGate) {
     check_gate_with(gate, &*kind_names(gate.language), engine_rejects);
 }
@@ -1159,7 +1144,7 @@ fn check_gate_with(gate: &ElasticGate, names: &dyn KindNames, rejects: Rejects) 
         let kind = rest.split('.').next().unwrap_or("").to_string();
         kinds.insert((rule.to_string(), kind.clone()));
         if kind == "valid" {
-            let body = fixture_body(&fs::read_to_string(&path).unwrap());
+            let body = corpus::body(&fs::read_to_string(&path).unwrap());
             let tree = names.parse(&body);
             if gate.unparsed.contains(&name.as_str()) {
                 assert!(
@@ -1178,7 +1163,7 @@ fn check_gate_with(gate: &ElasticGate, names: &dyn KindNames, rejects: Rejects) 
                 "{dir}/{name} does not contain a `{rule}` node"
             );
         } else if kind == "invalid" {
-            invalid.push((name, fixture_body(&fs::read_to_string(&path).unwrap())));
+            invalid.push((name, corpus::body(&fs::read_to_string(&path).unwrap())));
         }
     }
     assert_invalid_fixtures_rejected(&dir, gate.language, names, rejects, &invalid);

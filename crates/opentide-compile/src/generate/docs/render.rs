@@ -30,8 +30,8 @@ use super::page::{Callout, Page, Section, callout, code_block, key_value_table, 
 use super::platforms::{self, TEXT, platform_label};
 use super::settings::{Settings as BlockSettings, flatten};
 use super::text::{
-    collapse, first_sentence, inline_code, join, join_lines, markdown_text, plural, table_cell,
-    title_case,
+    collapse, escape_html, first_sentence, inline_code, join, join_lines, markdown_text, plural,
+    table_cell, title_case,
 };
 use super::vocab::{Enriched, Vocab};
 use crate::json::Json;
@@ -2589,12 +2589,14 @@ fn icon(scope: Scope) -> &'static str {
     }
 }
 
-/// Author text as written: its own paragraphs, lists and emphasis.
+/// Author text as written: its own paragraphs, lists and emphasis. Raw HTML
+/// is escaped ([`escape_html`], #2820), so no renderer runs markup; a bare
+/// autolink stays as written, the same on every renderer.
 fn prose(text: &str) -> String {
     if text.trim().is_empty() {
         String::new()
     } else {
-        paragraph(text)
+        paragraph(&escape_html(text))
     }
 }
 

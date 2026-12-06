@@ -128,7 +128,7 @@ pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
     let property = |u: &mut arbitrary::Unstructured<'_>| {
         ran.set(ran.get() + 1);
         // An input the target cannot read (`Err`) is not a failure.
-        let _ = (target.run)(u);
+        let _ = target.call(u);
         Ok(())
     };
     match mode {

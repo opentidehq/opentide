@@ -20,7 +20,7 @@
 //! checked.
 
 use super::scan::{
-    HiddenRule, Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment,
+    HiddenRule, Order, command_word, cut, end_of_brackets, end_quoted, macro_end, skip_comment,
     skip_hidden, skip_ws_and_comments, split_segments, walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
@@ -612,9 +612,14 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             continue;
         }
         if b == b'`' {
-            i = end_of_macro(bytes, i, end);
-            prev_sig = b'`';
-            prev_word_as = false;
+            // A macro, or (where the lexer reads none) a stray backtick: nothing.
+            if let Some(next) = macro_end(bytes, i, end) {
+                i = next;
+                prev_sig = b'`';
+                prev_word_as = false;
+            } else {
+                i += 1;
+            }
             continue;
         }
         if b == b'[' {

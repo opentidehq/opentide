@@ -585,7 +585,9 @@ impl RootChecks {
 
     /// Whether `change` names an open buffer whose text is the file's on
     /// disk, and no watcher reported the file since: a workspace loaded
-    /// meanwhile read the same bytes either way.
+    /// meanwhile read the same bytes either way, if it read the file at all
+    /// (`loaded_missed`: a file made after the load listed its folder is one
+    /// it never saw, #2839).
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn is_unchanged_buffer(&self, change: &Change) -> bool {
         !self.reported.contains(&change.path)
@@ -650,7 +652,10 @@ impl RootChecks {
         if let Some(mut workspace) = self.prefetched(root) {
             let mut changes: Vec<Change> = changes
                 .into_iter()
-                .filter(|change| !self.is_unchanged_buffer(change))
+                .filter(|change| {
+                    !self.is_unchanged_buffer(change)
+                        || loaded_missed(&workspace, change, self.buffers.get(&change.path))
+                })
                 .collect();
             if self.unwatched {
                 changes.extend(self.changed_since_read(&workspace, root));
@@ -913,6 +918,35 @@ impl RootChecks {
         let workspace = self.workspace.as_ref()?;
         self.catalog.for_workspace(workspace)
     }
+}
+
+/// Whether the workspace did not read what `buffer` holds for `change`'s file,
+/// although the buffer equals the disk: a file it parsed with other text, or
+/// a file below one of its object folders that it neither parsed nor listed
+/// (made after the load listed the folder, #2839). Anything else (a
+/// configuration file, a file outside the object folders) was read as it is,
+/// or is no concern of the load's, and is not handed on again: the workspace
+/// would resolve its configuration a second time (#2458).
+#[cfg(not(any(target_family = "wasm", fuzzing)))]
+fn loaded_missed(workspace: &Workspace, change: &Change, buffer: Option<&String>) -> bool {
+    let index = workspace.index();
+    if let Some(source) = index
+        .sources
+        .iter()
+        .find(|source| source.path == change.path)
+    {
+        return buffer
+            .is_none_or(|text| opentide_core::strip_bom(text) != source.document.source());
+    }
+    if index.nested.iter().any(|nested| nested.path == change.path) {
+        return false;
+    }
+    workspace
+        .configuration()
+        .object_folders
+        .iter()
+        .filter_map(|folder| folder.path.as_deref())
+        .any(|folder| change.path.starts_with(folder))
 }
 
 impl RootChecks {
@@ -1270,17 +1304,6 @@ fn validate_changed(workspace: &Workspace, files: &[PathBuf]) -> HashMap<PathBuf
     found
 }
 
-/// The UTF-16 column of the code-point column `column` (from 0) of `line`,
-/// clamped to the line's end (`opentide_core::utf16_prefix`, proved with
-/// Verus, #2604).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32: a line of more than 4 GiB of UTF-16 is not a document an editor holds"
-)]
-fn utf16_column(line: &str, column: usize) -> u32 {
-    opentide_core::utf16_prefix(line, column) as u32
-}
-
 /// The range of a finding in `text` (its file, without a byte-order mark),
 /// from its 1-based line and code-point columns (`end_column` exclusive):
 /// LSP's 0-based lines and UTF-16 columns. A finding without a line is at
@@ -1293,44 +1316,32 @@ pub(crate) fn finding_range(text: &str, finding: &Diagnostic) -> Range {
     let Some(line) = finding.line.filter(|line| *line > 0) else {
         return Range::point(0, 0);
     };
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last = lines.len();
-    let line_text = |line: usize| {
-        lines
-            .get(line - 1)
-            .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
-    };
-    // A loader reports an error at the end of its input as the line after
-    // the last one (`line 2, column 1` for `name: [[`, with no final
-    // newline): such a line is the end of the text, not a line past it.
-    let past = line > last;
-    let line = line.min(last);
-    let start_text = line_text(line);
-    let start = if past {
-        utf16_column(start_text, usize::MAX)
-    } else {
-        utf16_column(start_text, finding.column.unwrap_or(1).saturating_sub(1))
-    };
-    let named_end = finding.end_line.unwrap_or(line).max(line);
-    let end_past = named_end > last;
-    let end_line = named_end.min(last);
-    let end_text = line_text(end_line);
-    let end = match finding.end_column {
-        _ if end_past => utf16_column(end_text, usize::MAX),
-        Some(column) => utf16_column(end_text, column.saturating_sub(1)),
-        None if finding.column.is_some() && end_line == line => start,
-        None => utf16_column(end_text, usize::MAX),
-    };
-    let (start_line, end_line) = ((line - 1) as u32, (end_line - 1) as u32);
-    let end = if end_line == start_line {
-        end.max(start)
-    } else {
-        end
-    };
-    Range {
-        start: Position::new(start_line, start),
-        end: Position::new(end_line, end),
+    let lines = text_lines(text);
+    // `split` always yields a line; the guard keeps the call total without a panic path.
+    if lines.is_empty() {
+        return Range::point(0, 0);
     }
+    // Clamped into the text, start never after end: `opentide_core::clamp_finding_range`,
+    // proved with Verus (#2807).
+    let (start_line, start, end_line, end) = opentide_core::clamp_finding_range(
+        &lines,
+        line,
+        finding.column,
+        finding.end_line,
+        finding.end_column,
+    );
+    Range {
+        start: Position::new(start_line as u32, start as u32),
+        end: Position::new(end_line as u32, end as u32),
+    }
+}
+
+/// The lines of `text`: split at `\n`, a trailing `\r` removed (a lone `\r`
+/// does not break a line).
+fn text_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
 }
 
 /// A finding as the editor's diagnostic: its code, severity, message and
@@ -1421,6 +1432,90 @@ pub(crate) fn configuration_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::{Just, prop_oneof};
+
+    /// `finding_range` as it was before its arithmetic moved into
+    /// `opentide_core::clamp_finding_range` (#2807): the reference the property
+    /// below holds the new one to.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the reference is the old code, as it was"
+    )]
+    fn finding_range_before(text: &str, finding: &Diagnostic) -> Range {
+        let Some(line) = finding.line.filter(|line| *line > 0) else {
+            return Range::point(0, 0);
+        };
+        let lines: Vec<&str> = text.split('\n').collect();
+        let last = lines.len();
+        let line_text = |line: usize| {
+            lines
+                .get(line - 1)
+                .map_or("", |text| text.strip_suffix('\r').unwrap_or(text))
+        };
+        // A loader reports an error at the end of its input as the line after
+        // the last one (`line 2, column 1` for `name: [[`, with no final
+        // newline): such a line is the end of the text, not a line past it.
+        let past = line > last;
+        let line = line.min(last);
+        let start_text = line_text(line);
+        let start = if past {
+            utf16_column_before(start_text, usize::MAX)
+        } else {
+            utf16_column_before(start_text, finding.column.unwrap_or(1).saturating_sub(1))
+        };
+        let named_end = finding.end_line.unwrap_or(line).max(line);
+        let end_past = named_end > last;
+        let end_line = named_end.min(last);
+        let end_text = line_text(end_line);
+        let end = match finding.end_column {
+            _ if end_past => utf16_column_before(end_text, usize::MAX),
+            Some(column) => utf16_column_before(end_text, column.saturating_sub(1)),
+            None if finding.column.is_some() && end_line == line => start,
+            None => utf16_column_before(end_text, usize::MAX),
+        };
+        let (start_line, end_line) = ((line - 1) as u32, (end_line - 1) as u32);
+        let end = if end_line == start_line {
+            end.max(start)
+        } else {
+            end
+        };
+        Range {
+            start: Position::new(start_line, start),
+            end: Position::new(end_line, end),
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the reference is the old code, as it was"
+    )]
+    fn utf16_column_before(line: &str, column: usize) -> u32 {
+        opentide_core::utf16_prefix(line, column) as u32
+    }
+
+    proptest::proptest! {
+        /// The verified core is the old expression: the same range for any text
+        /// (with `\r`, astral and multi-byte chars) and any finding place,
+        /// small and huge.
+        #[test]
+        fn finding_range_is_the_range_it_was_before_the_proof(
+            text in "[a-z é𝄞\\r\\n]{0,40}",
+            line in proptest::option::of(0usize..8),
+            column in proptest::option::of(prop_oneof![0usize..14, Just(usize::MAX)]),
+            end_line in proptest::option::of(prop_oneof![0usize..9, Just(usize::MAX)]),
+            end_column in proptest::option::of(prop_oneof![0usize..14, Just(usize::MAX)]),
+        ) {
+            let mut finding = Diagnostic::error("vocab_unknown", "unknown");
+            finding.line = line;
+            finding.column = column;
+            finding.end_line = end_line;
+            finding.end_column = end_column;
+            proptest::prop_assert_eq!(
+                finding_range(&text, &finding),
+                finding_range_before(&text, &finding)
+            );
+        }
+    }
 
     fn at(line: usize, column: usize, end_column: usize) -> Diagnostic {
         let mut finding = Diagnostic::error("vocab_unknown", "unknown");
@@ -2261,6 +2356,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #2839: a file made after the load listed its folder, opened as a
+    /// buffer with the text the disk now holds, is a file the load did not
+    /// see: the buffer equals the disk, but the workspace never listed the
+    /// file, so it is not "unchanged" and is handed to the workspace.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_nested_file_made_after_the_load_and_opened_as_it_is_on_disk_is_seen() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let rule = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/a.yaml"), &rule).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Made after the load listed `objects/rules`, and opened as it is.
+        let nested = root.join("objects/rules/team/c.yaml");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, &rule).unwrap();
+        let buffers = Buffers {
+            files: [(nested.clone(), rule)].into(),
+            stubs: Vec::new(),
+        };
+        let kept_has = kept
+            .workspace(&root, buffers)
+            .is_some_and(|workspace| workspace.index().nested.iter().any(|n| n.path == nested));
+        assert!(kept_has, "the kept workspace lists the nested file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2839: the load parsed an older text of a file, the disk and the buffer
+    /// then hold a newer one before any watcher event: the buffer equals the
+    /// disk, but not what the workspace parsed, so the change is handed on and
+    /// the workspace holds the newer text.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_file_the_load_parsed_with_older_text_is_read_again_when_opened_with_newer() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let newer = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let older = newer.replace("severity: High", "severity: Nope");
+        let path = root.join("objects/rules/a.yaml");
+        std::fs::write(&path, &older).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Mended on disk after the load parsed it, no event yet, then opened.
+        std::fs::write(&path, &newer).unwrap();
+        kept.disk().forget();
+        let buffers = Buffers {
+            files: [(path.clone(), newer.clone())].into(),
+            stubs: Vec::new(),
+        };
+        let holds_newer = kept.workspace(&root, buffers).is_some_and(|workspace| {
+            workspace
+                .index()
+                .sources
+                .iter()
+                .any(|source| source.path == path && source.document.source() == newer)
+        });
+        assert!(holds_newer, "the kept workspace parsed the newer text");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #2320: a client that watches no files is told of nothing that changes
     /// on disk while the workspace loads on its own thread: a file mended,
     /// one deleted and one added after the load read them are what the kept
@@ -2317,6 +2494,17 @@ mod tests {
     /// (the disk changing after the load read it) and one batch of findings.
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn unwatched_resolutions(during: impl FnOnce(&Path)) -> usize {
+        unwatched_resolutions_with(|_| {}, during, |_| Vec::new())
+    }
+
+    /// [`unwatched_resolutions`] with `before` run on the root before the
+    /// load starts, and the buffers `open` names open when the checks run.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    fn unwatched_resolutions_with(
+        before: impl FnOnce(&Path),
+        during: impl FnOnce(&Path),
+        open: impl FnOnce(&Path) -> Vec<(PathBuf, String)>,
+    ) -> usize {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
         let root = std::env::temp_dir().join(format!(
             "opentide-unwatched-config-{}-{}",
@@ -2331,6 +2519,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
         let rule = root.join("objects/rules/a.yaml");
         std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+        before(&root);
         let mut kept = RootChecks {
             unwatched: true,
             ..RootChecks::default()
@@ -2345,7 +2534,11 @@ mod tests {
         }
         during(&root);
         kept.disk().forget();
-        let _ = kept.findings(&root, Buffers::default(), vec![rule], 1, 0);
+        let buffers = Buffers {
+            files: open(&root).into_iter().collect(),
+            stubs: Vec::new(),
+        };
+        let _ = kept.findings(&root, buffers, vec![rule], 1, 0);
         let resolutions = kept.stats().unwrap().config_resolutions;
         let _ = std::fs::remove_dir_all(&root);
         resolutions
@@ -2359,6 +2552,30 @@ mod tests {
     #[test]
     fn an_unchanged_configuration_is_not_resolved_again_after_the_load() {
         assert_eq!(unwatched_resolutions(|_| {}), 1);
+    }
+
+    /// #2458 beside #2839: an open configuration buffer that holds what the
+    /// disk holds is not a change the load missed: it is not handed to the
+    /// workspace, which would resolve the configuration a second time.
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
+    #[test]
+    fn an_open_unchanged_configuration_is_not_resolved_again_after_the_load() {
+        const TEXT: &str =
+            "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n";
+        let resolutions = unwatched_resolutions_with(
+            |root| {
+                std::fs::write(root.join(".opentide/configurations/visibility.toml"), TEXT)
+                    .unwrap();
+            },
+            |_| {},
+            |root| {
+                vec![(
+                    root.join(".opentide/configurations/visibility.toml"),
+                    TEXT.to_owned(),
+                )]
+            },
+        );
+        assert_eq!(resolutions, 1);
     }
 
     /// #2320 beside #2458: a configuration file written after the load read

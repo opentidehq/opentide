@@ -22,6 +22,9 @@
 //!
 //! A language plugs in with one row of `LANGUAGES`.
 
+#[path = "../tests/support/corpus.rs"]
+mod corpus;
+
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace, analyze};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -271,11 +274,15 @@ fn cases(text: &str) -> Vec<String> {
 fn inputs(language: &Language, set: &str) -> Vec<String> {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata");
     match set {
+        // A fixture's first line is its `prod:` tag, not query text (`tests/support/corpus.rs`).
         "corpus" => files(
             &testdata.join("corpus").join(language.corpus),
             language.extensions,
             &[],
-        ),
+        )
+        .iter()
+        .map(|text| corpus::body(text))
+        .collect(),
         "external" => language
             .external
             .iter()

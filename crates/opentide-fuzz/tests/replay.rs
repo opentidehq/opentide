@@ -24,7 +24,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut u = arbitrary::Unstructured::new(bytes);
-        let _ = (target.run)(&mut u);
+        let _ = target.call(&mut u);
     }));
     outcome.err().map(|payload| {
         payload
@@ -52,6 +52,7 @@ struct Outcome {
 fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
     let mut outcome = Outcome::default();
     let regressions = saved::crate_dir().join("regressions");
+    let mut slowest: Option<(Duration, &std::path::Path)> = None;
     for input in inputs {
         // The seeds and the corpora run tolerantly, like the random inputs: a
         // fault class `known.toml` lists does not fail them. A regression
@@ -61,6 +62,9 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         let panicked = attempt(target, &input.bytes);
         let took = started.elapsed();
         outcome.ran += 1;
+        if slowest.is_none_or(|(longest, _)| took > longest) {
+            slowest = Some((took, input.path.as_path()));
+        }
         if let Some(message) = panicked {
             outcome
                 .failed
@@ -70,6 +74,14 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
                 .failed
                 .push(format!("{}: took {took:?}", input.path.display()));
         }
+    }
+    // The slowest saved input, for a log that shows how near the limit one is.
+    if let Some((took, path)) = slowest {
+        eprintln!(
+            "{}: slowest saved input {took:?}: {}",
+            target.name,
+            path.display()
+        );
     }
     for row in known.iter().filter(|row| row.target == target.name) {
         let path = row.path();
@@ -163,6 +175,7 @@ target! {
     exabeam: exabeam_saved, exabeam_random;
     yara: yara_saved, yara_random;
     yaral: yaral_saved, yaral_random;
+    query_at: query_at_saved, query_at_random;
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;
@@ -172,11 +185,15 @@ target! {
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
+    session: session_saved, session_random;
+    message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
     // Needs tokio's paused clock: the feature that turns it on.
     #[cfg(feature = "paused-clock")]
     answers: answers_saved, answers_random;
+    core: core_saved, core_random;
+    catalogs: catalogs_saved, catalogs_random;
     extract: extract_saved, extract_random;
     share: share_saved, share_random;
     credentials: credentials_saved, credentials_random;

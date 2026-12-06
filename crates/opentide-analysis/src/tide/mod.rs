@@ -1627,6 +1627,12 @@ pub fn index_object(path: &str, source: &str) -> Option<IndexedObject> {
 /// `source`. The language server indexes the parse `opentide-workspace`
 /// made of each file this way, not a second one.
 pub fn index_value(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
+    // The name's range is placed through the file's line table, not a scan of
+    // the file from its start (ADR 0014 §1, #2825).
+    opentide_core::with_line_index(source, || index_value_lines(path, source, value))
+}
+
+fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
     let root = value.node();
     let meta = root.get("metadata")?;
     let uuid = meta.get("uuid")?.as_str()?.to_string();

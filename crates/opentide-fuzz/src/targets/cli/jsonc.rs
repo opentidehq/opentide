@@ -285,7 +285,10 @@ impl Lenient {
 /// stripped by a scan of its own, then `serde_json`. `None` when the text is
 /// not that. `lenient` says which of `jsonc-parser`'s known leniencies it
 /// shares; the default shares none.
-fn model(text: &str, lenient: Lenient) -> Option<Value> {
+/// `text` without its comments (and byte-order mark); a single-quoted string
+/// is written as a double-quoted one when `lenient` shares that leniency.
+/// `None` when a comment or a string is not closed.
+fn strip_comments(text: &str, lenient: Lenient) -> Option<String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let chars: Vec<char> = body.chars().collect();
     let mut stripped = String::new();
@@ -366,7 +369,12 @@ fn model(text: &str, lenient: Lenient) -> Option<Value> {
             }
         }
     }
-    // A comma before a closing bracket (and only whitespace) is dropped.
+    Some(stripped)
+}
+
+/// `text` without the commas that follow a value and precede a closing
+/// bracket.
+fn drop_trailing_commas(stripped: &str) -> String {
     let chars: Vec<char> = stripped.chars().collect();
     let mut out = String::new();
     let mut in_string = false;
@@ -401,6 +409,12 @@ fn model(text: &str, lenient: Lenient) -> Option<Value> {
         }
         at += 1;
     }
+    out
+}
+
+fn model(text: &str, lenient: Lenient) -> Option<Value> {
+    let stripped = strip_comments(text, lenient)?;
+    let out = drop_trailing_commas(&stripped);
     let out = if lenient.missing_comma {
         insert_missing_commas(&out)
     } else {

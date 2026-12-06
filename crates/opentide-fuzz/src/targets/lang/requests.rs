@@ -1,0 +1,245 @@
+//! The editor's requests on a document (#2768): each at offsets drawn from the
+//! text, each answer held to what a client needs of it.
+
+use opentide_analysis::{HighlightToken, LanguageId, MemoryWorkspace};
+use opentide_core::{ByteSpan, Position, Range};
+
+use super::Setting;
+use crate::oracles::{self, Cover};
+
+/// `count` offsets of `text`, drawn from the text itself: the same text gives
+/// the same offsets, so a saved input stays one input. The ends, the edges of
+/// the tokens (where an editor's cursor is: after a name, before a bracket)
+/// and offsets from a hash of the bytes, each on a character boundary. The
+/// places an editor's column arithmetic goes wrong are aimed at, not left to
+/// the text the fuzzer happens to have: just before and after a character of
+/// four bytes (two UTF-16 units: a surrogate pair), and before and after the
+/// `\r` of a CRLF pair (between its two bytes).
+#[must_use]
+pub fn offsets(text: &str, tokens: &[HighlightToken], count: usize) -> Vec<usize> {
+    let mut state = oracles::fingerprint(text.as_bytes()) | 1;
+    let mut next = move || {
+        // xorshift64: a draw is a function of the text alone.
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let edges: Vec<usize> = tokens
+        .iter()
+        .flat_map(|token| [token.span.start, token.span.end])
+        .collect();
+    // The four the targets asked before the offsets were drawn stay: the saved
+    // inputs that found crashes at them still reach them.
+    let mut found = vec![0, text.len(), text.len() / 3, text.len() / 2];
+    let mut sharp: Vec<usize> = Vec::new();
+    for (at, ch) in text.char_indices() {
+        if ch.len_utf8() == 4 {
+            sharp.extend([at, at + ch.len_utf8()]);
+        } else if ch == '\r' && text.as_bytes().get(at + 1) == Some(&b'\n') {
+            sharp.extend([at, at + 1]);
+        }
+    }
+    // Up to four of them, drawn.
+    for _ in 0..sharp.len().min(4) {
+        let pick = usize::try_from(next() % sharp.len() as u64).unwrap_or(0);
+        found.push(sharp.swap_remove(pick));
+    }
+    while found.len() < count {
+        let draw = next();
+        let at = match (draw & 3, edges.is_empty()) {
+            (0, _) | (_, true) => (draw >> 8) as usize % (text.len() + 1),
+            _ => edges
+                .get((draw >> 8) as usize % edges.len().max(1))
+                .copied()
+                .unwrap_or(0),
+        };
+        found.push(at);
+    }
+    found.truncate(count);
+    found
+        .into_iter()
+        .map(|offset| text.floor_char_boundary(offset.min(text.len())))
+        .collect()
+}
+
+/// Hover, completion and signature help at `offset` through the document API,
+/// which has no platform of its own: the default dialect.
+pub fn positional_document(
+    host: &MemoryWorkspace,
+    language: LanguageId,
+    text: &str,
+    offset: usize,
+) {
+    let _ = opentide_analysis::hover(host, language, text, offset);
+    let _ = opentide_analysis::completions(host, language, text, offset);
+    let _ = opentide_analysis::signature_help(host, language, text, offset);
+}
+
+/// The same three through the engine under the drawn setting, which reaches
+/// the dialects the document API does not.
+pub fn positional_engine(language: LanguageId, text: &str, offset: usize, setting: &Setting) {
+    if let Some(engine) = opentide_analysis::engines::engine(language) {
+        let setting = setting.engine();
+        let _ = engine.hover(text, offset, &setting);
+        let _ = engine.completions(text, offset, &setting);
+        let _ = engine.signature_help(text, offset, &setting);
+    }
+}
+
+/// The requests that are about the whole document: semantic tokens,
+/// the compiled forms and, for YARA, the editing requests.
+pub fn whole(language: LanguageId, text: &str) {
+    semantic_tokens(language, text);
+    match language {
+        LanguageId::Kql if parses(language, text) => {
+            for tenant in ["", "tenant-a"] {
+                oracles::reparses(language, &opentide_analysis::compiled_kql(text, tenant));
+            }
+        }
+        LanguageId::Spl if parses(language, text) => {
+            oracles::reparses(language, &opentide_analysis::compiled_spl(text));
+        }
+        LanguageId::Yara => yara(text),
+        _ => {}
+    }
+}
+
+/// Whether `text` has no syntax error: only then is what is written from it
+/// held to parse.
+fn parses(language: LanguageId, text: &str) -> bool {
+    oracles::syntax_errors(language, text).is_empty()
+}
+
+/// The LSP semantic tokens are the highlight tokens the legend keeps, in
+/// order: their starts are positions in the text, increase, and each is the
+/// start of a highlight token; a token on one line has its length.
+fn semantic_tokens(language: LanguageId, text: &str) {
+    let encoded = opentide_analysis::semantic_tokens(language, text);
+    let highlight = opentide_analysis::highlight(language, text);
+    let mut starts: Vec<Position> = Vec::new();
+    let mut lengths: Vec<u32> = Vec::new();
+    let (mut line, mut character) = (0u32, 0u32);
+    for &[delta_line, delta_start, length, _, _] in encoded.data.as_chunks::<5>().0 {
+        line = line.saturating_add(delta_line);
+        character = if delta_line == 0 {
+            character.saturating_add(delta_start)
+        } else {
+            delta_start
+        };
+        starts.push(Position { line, character });
+        lengths.push(length);
+    }
+    let points: Vec<Range> = starts
+        .iter()
+        .map(|&start| Range { start, end: start })
+        .collect();
+    oracles::ranges_valid(text, &points);
+    for (index, pair) in starts.windows(2).enumerate() {
+        if let [before, after] = pair {
+            assert!(
+                (before.line, before.character) < (after.line, after.character),
+                "semantic tokens: token {index} starts at {before:?} and the next at {after:?}"
+            );
+        }
+    }
+    // The highlight tokens come sorted by start: each start is looked up by
+    // bisection (the first token that has it), not by a scan of them all.
+    let by_start: Vec<(u32, u32)> = highlight
+        .tokens
+        .iter()
+        .map(|t| (t.range.start.line, t.range.start.character))
+        .collect();
+    let sorted = by_start.windows(2).all(|pair| pair[0] <= pair[1]);
+    for (start, length) in starts.iter().zip(&lengths) {
+        let key = (start.line, start.character);
+        let token = if sorted {
+            // The first token that starts here, as the scan found it.
+            let at = by_start.partition_point(|k| *k < key);
+            by_start
+                .get(at)
+                .filter(|k| **k == key)
+                .and_then(|_| highlight.tokens.get(at))
+        } else {
+            highlight.tokens.iter().find(|t| t.range.start == *start)
+        }
+        .unwrap_or_else(|| panic!("semantic tokens: a token at {start:?} is no highlight token"));
+        if token.range.end.line == start.line {
+            let want = token
+                .range
+                .end
+                .character
+                .saturating_sub(start.character)
+                .max(1);
+            assert_eq!(
+                *length, want,
+                "semantic tokens: the token at {start:?} has length {length}, its range {want}"
+            );
+        }
+    }
+    // The highlight tokens the legend keeps tile the text, as the analysis's do.
+    let spans: Vec<ByteSpan> = highlight.tokens.iter().map(|t| t.span).collect();
+    oracles::tokens_tile(text, &spans, Cover::Sparse);
+}
+
+/// Names a rename is asked for.
+const NAMES: [&str; 3] = ["renamed", "$renamed", "é"];
+
+/// YARA's own requests: `format` (idempotent, and what it writes parses),
+/// `rename` (edits that change only the places they name), `references`,
+/// `definition` and `folding` (spans in the text).
+fn yara(text: &str) {
+    let language = LanguageId::Yara;
+    if let Some(formatted) = opentide_analysis::format(language, text) {
+        oracles::reparses(language, &formatted);
+        oracles::idempotent(
+            |t: &String| opentide_analysis::format(language, t).unwrap_or_else(|| t.clone()),
+            &formatted,
+        );
+    }
+    if let Some(folds) = opentide_analysis::folding(language, text) {
+        oracles::spans_valid(text, &folds);
+    }
+    let tokens = opentide_analysis::highlight(language, text).tokens;
+    for offset in offsets(text, &tokens, 6) {
+        if let Some(span) = opentide_analysis::definition(language, text, offset) {
+            oracles::spans_valid(text, &[span]);
+        }
+        for with_definition in [false, true] {
+            let spans = opentide_analysis::references(language, text, offset, with_definition);
+            oracles::spans_valid(text, &spans);
+        }
+        let name = NAMES
+            .get(offset % NAMES.len())
+            .copied()
+            .unwrap_or("renamed");
+        if let Ok(edits) = opentide_analysis::rename(language, text, offset, name) {
+            let edits: Vec<(ByteSpan, &str)> = edits
+                .iter()
+                .map(|(span, with)| (*span, with.as_str()))
+                .collect();
+            let after = applied(text, &edits);
+            oracles::edits_in_spans(text, &edits, &after);
+            if parses(language, text) {
+                oracles::reparses(language, &after);
+            }
+        }
+    }
+}
+
+/// `edits` applied to `text`, the ones that are out of place left out: the
+/// check that is handed the result names the first edit that is.
+fn applied(text: &str, edits: &[(ByteSpan, &str)]) -> String {
+    let mut out = String::new();
+    let mut at = 0usize;
+    for (span, with) in edits {
+        if span.start < at || span.start > span.end || span.end > text.len() {
+            continue;
+        }
+        out.push_str(text.get(at..span.start).unwrap_or_default());
+        out.push_str(with);
+        at = span.end;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
