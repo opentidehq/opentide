@@ -185,7 +185,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
         LanguageId::Falco => opentide_falco::debug_roundtrip(text).0,
         LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
         LanguageId::Yara => yara_token_spans_text(text),
-        // SPL's parser is private: no tree text without a change to the crate (#2791).
+        LanguageId::Spl => opentide_spl::syntax::parse(text).0.to_string(),
         _ => return None,
     })
 }
@@ -259,11 +259,7 @@ impl Work {
             "scans of the text from its start",
             n,
             grew(now.scans as u64, self.scans as u64),
-            if language == LanguageId::TideYaml {
-                budgets::TIDE_SCANS
-            } else {
-                budgets::SCANS
-            },
+            budgets::SCANS,
         );
         match language {
             LanguageId::Kql => oracles::linear_work(
@@ -325,4 +321,27 @@ language! {
     exabeam: "exabeam" => Exabeam,
     yara: "yara" => Yara,
     yaral: "yaral" => Yaral,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPL's tree text is the input, for a query with comments, macros and
+    /// subsearches (#2791).
+    #[test]
+    fn spl_tree_text_is_the_input() {
+        let queries = [
+            "index=main ```note: a comment``` | stats count by host",
+            "index=main `my_macro(1, \"a\")` | head 5",
+            "index=main [ search index=other | fields user | head 3 ] | table user",
+            "```c``` `m` [ search a=1 [ search b=2 ] ] | eval x=if(a>1, \"é\", `n`)",
+            "index=a | stats count by ``` unclosed",
+            "",
+        ];
+        for query in queries {
+            let tree = tree_text(LanguageId::Spl, query).expect("SPL has a tree text");
+            assert_eq!(tree, query);
+        }
+    }
 }
