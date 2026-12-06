@@ -678,4 +678,22 @@ def test_the_command_line_runs_a_reach_dry_run(tmp_path: Path) -> None:
         check=False, capture_output=True, text=True,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
-    assert "coverage gate --fuzz fuzz-reach/reach.json" in done.stdout
+    assert "coverage gate --fuzz " in done.stdout and "fuzz-reach/reach.json" in done.stdout
+
+
+def test_the_reach_commands_name_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay runs from the harness crate's folder, where `fuzz-corpus` is not."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prev").mkdir()
+    (tmp_path / "prev" / "reach.json").write_text("{}")
+    call = FakeReachCall(tmp_path / "out")
+    args = argparse.Namespace(
+        corpus=Path("corpus"), previous=Path("prev"), out=Path("out"), dry_run=False
+    )
+    assert nf.reach(args, call) == 0
+    replay, gate = call.calls
+    assert replay[replay.index("--corpus") + 1] == str(tmp_path / "corpus")
+    assert replay[replay.index("--out") + 1] == str(tmp_path / "out")
+    assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")

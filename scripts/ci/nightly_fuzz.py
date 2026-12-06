@@ -690,10 +690,11 @@ def reach(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     a floor still leaves its files and its table. No previous `reach.json` (the first
     night, or an expired artifact) is a gate on the floors alone.
     """
-    previous = args.previous / "reach.json" if args.previous else None
+    previous = args.previous.resolve() / "reach.json" if args.previous else None
     if previous is not None and not previous.is_file():
         previous = None
-    commands = reach_commands(args.corpus, args.out, previous)
+    # The replay's tests run from the harness crate's folder: a relative path would not be found.
+    commands = reach_commands(args.corpus.resolve(), args.out.resolve(), previous)
     if args.dry_run:
         for name, command in commands.items():
             sys.stdout.write(f"{name}: {' '.join(command)}\n")
