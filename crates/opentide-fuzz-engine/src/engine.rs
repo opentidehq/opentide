@@ -271,6 +271,21 @@ fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
     }
 }
 
+/// Removes the half-written files a killed process can leave in `dir`: `*.partial` (our own
+/// atomic writes) and `*.tmp`. A rename that never came leaves nothing a later run reads, but it
+/// is clutter the corpus tools would list.
+fn remove_unfinished_writes(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let unfinished = path
+            .extension()
+            .is_some_and(|extension| extension == "partial" || extension == "tmp");
+        if unfinished && path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Reads `<out>/stats.json`.
 #[must_use]
 pub fn read_stats(out: &Path) -> Option<Stats> {
@@ -499,6 +514,13 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     })
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
+    for dir in [
+        options.out.clone(),
+        options.out.join("corpus"),
+        options.out.join("crashes"),
+    ] {
+        remove_unfinished_writes(&dir);
+    }
     let began = Instant::now();
     let hard = began + options.duration;
     let all = regions();
@@ -702,6 +724,28 @@ mod tests {
         let stats = read_stats(&run_out).expect("stats.json was written");
         assert_eq!(stats.executions, report.executions);
         assert!(stats.elapsed_ms < 6_000, "{stats:?}");
+    }
+
+    #[test]
+    fn a_killed_process_s_unfinished_writes_are_removed_and_real_files_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        for name in [
+            "stats.partial",
+            ".abc.partial",
+            ".x.tmp",
+            "stats.json",
+            "entry",
+        ] {
+            std::fs::write(dir.path().join(name), "x").expect("a file");
+        }
+        remove_unfinished_writes(dir.path());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["entry", "stats.json"]);
     }
 
     #[test]

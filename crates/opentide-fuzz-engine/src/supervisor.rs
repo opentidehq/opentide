@@ -537,3 +537,72 @@ pub fn render(report: &Report) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A worker that writes its figures and a corpus entry, then never ends: `exec` makes the
+    /// process the one `run_worker` kills.
+    const STUCK: &str = "#!/bin/sh\n\
+        while [ \"$1\" != \"--out\" ]; do shift; done\n\
+        out=$2\n\
+        echo '{\"executions\":7,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1}' > \"$out/stats.json\"\n\
+        echo kept > \"$out/corpus/entry\"\n\
+        exec sleep 1000\n";
+
+    #[test]
+    fn a_worker_that_cannot_end_is_killed_at_the_deadline_plus_the_grace_and_its_work_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let exe = dir.path().join("stuck-worker");
+        std::fs::write(&exe, STUCK).expect("the stand-in");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut options = Options {
+            exe,
+            target: String::from("plant-bytes"),
+            duration: Duration::from_secs(1),
+            cores: 1,
+            seed: Some(1),
+            out: dir.path().join("run"),
+            seeds: Vec::new(),
+            plateau: None,
+            max_restarts: 10,
+            rss_limit_mb: 0,
+            prune: true,
+            chunk: 256,
+            recheck_execs: 1000,
+            cmp_per_site: 0,
+        };
+        let report = run(&options).expect("the run ends");
+        let wanted = options.duration + GRACE;
+        assert!(
+            report.elapsed >= wanted,
+            "killed early: {:?}",
+            report.elapsed
+        );
+        assert!(
+            report.elapsed < wanted + Duration::from_secs(3),
+            "killed late: {:?}",
+            report.elapsed
+        );
+        assert!(report.cores[0].overran, "{report:?}");
+        assert_eq!(report.restarts(), 0, "{report:?}");
+        assert_eq!(report.ended, Ended::TimeUp);
+        assert!(report.signatures.is_empty(), "{report:?}");
+        assert_eq!(report.cores[0].executions, 7, "the last stats are kept");
+        assert!(render(&report).contains("stopped"), "{}", render(&report));
+        let core = options.out.join("cores/0");
+        assert!(core.join("stats.json").is_file());
+        assert_eq!(
+            std::fs::read_to_string(core.join("corpus/entry")).expect("kept"),
+            "kept\n"
+        );
+        assert_eq!(report.corpus, 1, "the merge has it");
+        // A worker that ends before the grace is not marked.
+        options.exe = PathBuf::from("/bin/true");
+        options.duration = Duration::from_secs(1);
+        let quick = run(&options).expect("the run ends");
+        assert!(!quick.cores[0].overran, "{quick:?}");
+    }
+}
