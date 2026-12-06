@@ -1131,6 +1131,31 @@ mod lint {
         );
     }
 
+    /// #2844: three files of one name and one UUID prefix. `--fix` renames two
+    /// of them to the collision names; the next run keeps those names instead of
+    /// handing them out again in the order the files now sort in.
+    #[test]
+    fn a_file_on_its_collision_name_keeps_it_and_fix_converges() {
+        let fs = workspace();
+        let uuid = "11111111-1111-4111-8111-111111111111";
+        for file in ["a", "a-1", "a-2"] {
+            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(uuid, "A"));
+        }
+        let fixing = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let first = run(&fs, &LintConfig::default(), &fixing);
+        assert_eq!(first.fixed, 2, "{:?}", codes(&first));
+        let second = run(&fs, &LintConfig::default(), &fixing);
+        assert!(
+            second.findings.is_empty(),
+            "a second run still finds {:?}",
+            codes(&second)
+        );
+        assert_eq!(second.fixed, 0);
+    }
+
     #[test]
     fn file_narrows_every_check_but_stems_still_collide() {
         let fs = workspace();
