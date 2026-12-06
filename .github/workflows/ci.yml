@@ -66,7 +66,7 @@ on:
         options: [full, release, nightly]
         default: full
       fuzz-base:
-        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as the `fuzz` label does for a pull request"
+        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as the `fuzz` label does for a pull request. The rest of the push's jobs run too (scope above)"
         type: string
         default: ""
   schedule:
