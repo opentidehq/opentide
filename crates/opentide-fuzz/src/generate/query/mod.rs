@@ -20,6 +20,11 @@ pub mod catalog;
 pub mod combine;
 pub mod kql;
 pub mod spl;
+pub mod yara;
+pub mod yaral;
+
+#[cfg(test)]
+mod rule_validity;
 
 #[cfg(test)]
 mod tests {

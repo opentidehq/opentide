@@ -4009,6 +4009,7 @@ dependencies = [
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
+ "opentide-yara",
  "opentide-yaral",
  "percent-encoding",
  "pulldown-cmark",

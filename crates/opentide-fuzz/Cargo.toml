@@ -58,6 +58,7 @@ opentide-parse.workspace = true
 opentide-schema.workspace = true
 opentide-spl.workspace = true
 opentide-workspace.workspace = true
+opentide-yara.workspace = true
 opentide-yaral.workspace = true
 yara-x-parser.workspace = true
 pulldown-cmark.workspace = true
