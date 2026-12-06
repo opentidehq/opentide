@@ -2007,8 +2007,8 @@ fn utf16_whole(line: &str) -> (r: usize)
 /// - on one line the end is at least the start.
 ///
 /// Line breaks are the caller's: it splits at `\n` (`\r\n` too, a lone
-/// `\r` does not break a line), so the contract is over the lines it hands
-/// over.
+/// `\r` does not break a line: LSP's does, tracked in #2849), so the contract
+/// is over the lines it hands over.
 #[expect(
     clippy::manual_unwrap_or,
     reason = "Verus has no specification of Option::unwrap_or: the match is what it reads"
