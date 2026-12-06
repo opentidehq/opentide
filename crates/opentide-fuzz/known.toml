@@ -52,3 +52,25 @@ target = "jsonc"
 code = "jsonc_single_quote"
 issue = 2869
 reason = "jsonc::parse reads a single-quoted string as a string"
+
+[[known]]
+target = "mcp_protocol"
+input = "known/mcp_protocol/params-not-an-object"
+issue = 2880
+
+[[class]]
+target = "mcp_protocol"
+code = "mcp_response_without_id"
+issue = 2880
+reason = "mcp start answers every Invalid request (-32600) with an error that has no id member"
+
+[[known]]
+target = "mcp_framing"
+input = "known/mcp_framing/params-not-an-object"
+issue = 2880
+
+[[class]]
+target = "mcp_framing"
+code = "mcp_response_without_id"
+issue = 2880
+reason = "mcp start answers every Invalid request (-32600) with an error that has no id member"
