@@ -18,7 +18,7 @@
 use super::Catalog;
 use super::scan::{
     HiddenRule, Order, base_search, closing_bracket, command_word, count_nested_scan, cut,
-    end_quoted, macro_end, read_word, skip_comment, skip_ws_and_comments, walk_pipelines,
+    read_word, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use std::collections::HashSet;
@@ -212,13 +212,13 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             i += 1;
             continue;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
         if bytes[i] == b'`' {
             // A backtick that opens no macro is a stray character to the lexer: no term.
-            let Some(next) = macro_end(bytes, i, end) else {
+            let Some(next) = crate::hidden::macro_end_at(source, i, end) else {
                 i += 1;
                 continue;
             };
@@ -254,14 +254,14 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
         }
         if brackets > 0 {
             if bytes[i] == b'"' || bytes[i] == b'\'' {
-                i = end_quoted(bytes, i, end);
+                i = crate::hidden::quote_end_at(source, i, end);
             } else {
                 i += 1;
             }
             continue;
         }
         if (bytes[i] == b'"' || bytes[i] == b'\'') && quote_closes(bytes, i, end, &mut no_close) {
-            let next = end_quoted(bytes, i, end);
+            let next = crate::hidden::quote_end_at(source, i, end);
             out.push(Term {
                 start: i,
                 end: next,
@@ -298,7 +298,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             && (bytes[i] == b'"' || bytes[i] == b'\'')
             && quote_closes(bytes, i, end, &mut no_close)
         {
-            i = end_quoted(bytes, i, end);
+            i = crate::hidden::quote_end_at(source, i, end);
         }
         out.push(Term {
             start: term_start,
@@ -310,7 +310,7 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
 }
 
 /// Whether the quote at `start` has its closing quote before `end` (`\` escapes the byte after
-/// it, as in [`end_quoted`], which gives `end` for a string that never closes).
+/// it, as in [`crate::scan::end_quoted`], which gives `end` for a string that never closes).
 ///
 /// `no_close` remembers, per quote kind, the first start found with no closing quote: every later
 /// quote of that kind has none either (each one is escaped in that scan, or past its end), so a

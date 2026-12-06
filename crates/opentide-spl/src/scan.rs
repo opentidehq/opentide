@@ -79,7 +79,7 @@ pub(crate) fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> us
         while i < end && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
@@ -2500,22 +2500,26 @@ thread_local! {
 /// A plan installed for the walks of one analysis of `source`, and the one
 /// before it put back on drop.
 #[must_use = "the plan is installed while the scope lives"]
-pub(crate) struct PlanScope<'a>(Option<std::rc::Rc<Plan>>, std::marker::PhantomData<&'a str>);
+pub(crate) struct PlanScope<'a> {
+    before: Option<std::rc::Rc<Plan>>,
+    /// The text's hidden spans, installed beside the plan and put back with it (`hidden`).
+    _spans: crate::hidden::Scope<'a>,
+}
 
 /// Scans the whole of `source` once for the analysis's walks, which read it
 /// alike (perf, CIM, declared datasets and the search operators). The scope
 /// borrows `source`, so the plan, keyed by its address, cannot outlive it.
 pub(crate) fn plan_scope(source: &str) -> PlanScope<'_> {
     let plan = std::rc::Rc::new(Plan::new(source, (0, source.len()), HiddenRule::Scan));
-    PlanScope(
-        PLAN.with(|p| p.replace(Some(plan))),
-        std::marker::PhantomData,
-    )
+    PlanScope {
+        before: PLAN.with(|p| p.replace(Some(plan))),
+        _spans: crate::hidden::scope(source),
+    }
 }
 
 impl Drop for PlanScope<'_> {
     fn drop(&mut self) {
-        let before = self.0.take();
+        let before = self.before.take();
         PLAN.with(|p| *p.borrow_mut() = before);
     }
 }
