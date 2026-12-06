@@ -1,0 +1,445 @@
+"""scripts/ci/nightly_fuzz.py: the nightly's fuzzing on the Rust engine.
+
+The plan packs xtask/fuzz.toml's targets into shards by class; a shard runs `cargo
+xtask fuzz` (a fake `call` here); the merge carries corpora between nights; the
+report opens one issue per crash signature no open issue holds. gh is a fake that
+answers from a table; nothing is filed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import importlib.util
+import json
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_SPEC = importlib.util.spec_from_file_location(
+    "nightly_fuzz", ROOT / "scripts" / "ci" / "nightly_fuzz.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+nf: ModuleType = importlib.util.module_from_spec(_SPEC)
+sys.modules.setdefault("nightly_fuzz", nf)
+_SPEC.loader.exec_module(nf)
+
+CONFIG = ROOT / "xtask" / "fuzz.toml"
+
+
+class FakeGh:
+    """`gh`: answers `api` calls from a table and records the requests that write."""
+
+    def __init__(self, artifacts: str = "", issues: Sequence[str] = (), has_label: bool = True):
+        self.artifacts = artifacts
+        self.issues = list(issues)
+        self.has_label = has_label
+        self.posted: list[tuple[str, dict[str, Any]]] = []
+
+    def __call__(self, *argv: str, stdin: str | None = None, **_: Any) -> str:
+        path = next(a for a in argv[1:] if a.startswith("repos/")) if argv[0] == "api" else ""
+        if "-X" in argv and "POST" in argv:
+            payload = json.loads(stdin or "{}")
+            self.posted.append((path, payload))
+            return "https://github.com/o/r/issues/1\n" if path.endswith("/issues") else ""
+        if "/labels/" in path:
+            if self.has_label:
+                return "area:fuzzing\n"
+            raise subprocess.CalledProcessError(1, argv, stderr="HTTP 404: Not Found")
+        if "/actions/artifacts" in path:
+            return self.artifacts
+        if "/issues?" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            chunk = self.issues[(page - 1) * 100 : page * 100]
+            return "".join(json.dumps(body) + "\n" for body in chunk)
+        raise AssertionError(argv)
+
+
+def artifact(run: int, created: str, branch: str = "development", expired: bool = False) -> str:
+    return json.dumps({"expired": expired, "run": run, "branch": branch, "created": created}) + "\n"
+
+
+# --- The classes and the plan ------------------------------------------------
+
+
+def test_the_config_gives_every_target_a_class_that_fits_a_shard() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    assert set(classes) == {"deep", "structured", "decoders"}
+    assert class_of["kql"] == "deep" and class_of["protocol"] == "decoders"
+    assert classes["deep"].plateau_minutes is None  # never stops early
+    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0)
+    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0)
+    shards = nf.plan_shards(classes, class_of, sorted(class_of))
+    planned = [t for shard in shards for t in shard["targets"]]
+    assert sorted(planned) == sorted(class_of), "each target in exactly one shard"
+    for shard in shards:
+        assert len(shard["targets"]) * shard["minutes"] <= nf.SHARD_MINUTES
+
+
+def test_packing_fills_each_shard_up_to_the_limit_and_isolates_a_long_target() -> None:
+    assert nf.pack({"a": 30, "b": 30, "c": 30}, limit=75) == [["a", "b"], ["c"]]
+    assert nf.pack({"a": 100, "b": 10}, limit=75) == [["a"], ["b"]]
+    assert nf.pack({}, limit=75) == []
+    # Largest first, so a short one fills the gap a long one leaves.
+    assert nf.pack({"x": 40, "y": 40, "z": 30}, limit=75) == [["x", "z"], ["y"]]
+
+
+def test_a_target_without_a_class_fails_the_plan_and_names_it() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    with pytest.raises(ValueError, match="newtarget"):
+        nf.plan_shards(classes, class_of, ["kql", "newtarget"])
+
+
+def test_minutes_replace_the_classes_and_the_plateau_stays() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    shards = nf.plan_shards(classes, class_of, ["kql", "tide", "core"], minutes=1.5)
+    assert {s["name"]: (s["minutes"], s["cores"], s["plateau_minutes"]) for s in shards} == {
+        "deep-1": (1.5, 4, None),
+        "structured-1": (1.5, 4, 5.0),
+        "decoders-1": (1.5, 2, 3.0),
+    }
+    # 75 minutes hold 50 such targets: one shard however many fit.
+    assert len(nf.plan_shards(classes, class_of, sorted(class_of), minutes=1.5)) == 3
+
+
+def test_a_selection_must_name_real_targets() -> None:
+    assert nf.select_targets(["b", "a"], "") == ["a", "b"]
+    assert nf.select_targets(["b", "a", "c"], "c, a\nc") == ["a", "c"]
+    with pytest.raises(ValueError, match="nope"):
+        nf.select_targets(["a"], "a,nope")
+
+
+def test_the_corpus_comes_from_the_newest_kept_artifact_of_the_branch() -> None:
+    listing = (
+        artifact(1, "2026-12-01T03:00:00Z")
+        + artifact(3, "2026-12-03T03:00:00Z", expired=True)
+        + artifact(2, "2026-12-02T03:00:00Z")
+        + artifact(9, "2026-12-04T03:00:00Z", branch="feat/x")
+    )
+    assert nf.corpus_run(FakeGh(listing), "o/r", "development") == "2"
+    assert nf.corpus_run(FakeGh(listing), "o/r", "feat/x") == "9"
+    assert nf.corpus_run(FakeGh(""), "o/r", "development") == "", "the first night"
+    assert nf.corpus_run(FakeGh(artifact(4, "x", expired=True)), "o/r", "development") == ""
+
+
+def test_the_plan_writes_the_matrix_and_the_corpus_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    github_output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("BASE_BRANCH", "development")
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="kql, tide", minutes="2", out=out, no_corpus=False,
+    )  # fmt: skip
+    assert nf.plan(args, FakeGh(artifact(7, "2026-12-01T00:00:00Z"))) == 0
+    values = dict(line.split("=", 1) for line in github_output.read_text().splitlines())
+    assert json.loads(values["shards"]) == {
+        "include": [{"shard": "deep-1"}, {"shard": "structured-1"}]
+    }
+    assert values["corpus-run"] == "7" and values["target-count"] == "2"
+    shards = json.loads((out / "shards.json").read_text())
+    assert [(s["targets"], s["minutes"]) for s in shards] == [(["kql"], 2.0), (["tide"], 2.0)]
+    assert "Corpus carried from run: 7" in capsys.readouterr().out
+
+
+def test_the_first_night_has_no_corpus_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="", minutes="", out=tmp_path, no_corpus=False,
+    )  # fmt: skip
+    assert nf.plan(args, FakeGh("")) == 0
+    printed = capsys.readouterr().out
+    assert "corpus-run=\n" in printed and "none (the seeds only)" in printed
+
+
+# --- A shard -------------------------------------------------------------------
+
+SHARD = {"name": "s-1", "class": "deep", "targets": ["kql", "tide"], "cores": 4,
+         "minutes": 30.0, "plateau_minutes": None}  # fmt: skip
+
+
+def test_a_targets_commands_are_the_xtask_ones(tmp_path: Path) -> None:
+    carried = tmp_path / "carried"
+    (carried / "kql").mkdir(parents=True)
+    work = tmp_path / "work"
+    commands = nf.shard_commands(SHARD, "kql", work, carried)
+    assert commands["run"] == [
+        "cargo", "xtask", "fuzz", "run", "kql", "--cores", "4", "--minutes", "30",
+        "--out", str(work / "out/kql"), "--seeds", str(carried / "kql"),
+    ]  # fmt: skip
+    assert commands["cmin"][3:] == [
+        "cmin",
+        "kql",
+        "--dir",
+        str(work / "out/kql/corpus"),
+        "--out",
+        str(work / "corpus/kql"),
+    ]
+    assert commands["triage"][3:] == [
+        "triage", str(work / "out/kql"), "--target", "kql", "--json",
+        "--out", str(work / "triage/kql"),
+    ]  # fmt: skip
+    # No carried corpus for tide, and a plateau where the class has one.
+    plateau = {**SHARD, "plateau_minutes": 5.0, "minutes": 1.5}
+    run_tide = nf.shard_commands(plateau, "tide", work, carried)["run"]
+    assert "--seeds" not in run_tide
+    assert run_tide[-2:] == ["--plateau-minutes", "5"] and "1.5" in run_tide
+
+
+class FakeCall:
+    """`cargo xtask fuzz`: writes what each subcommand would and returns its exit code."""
+
+    def __init__(self, exits: dict[tuple[str, str], int], crash: set[str] = frozenset()):
+        self.exits = exits
+        self.crash = set(crash)
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+        action = argv[3]
+        # `triage`'s first argument is the folder: its target is `--target`'s.
+        target = argv[argv.index("--target") + 1] if action == "triage" else argv[4]
+        self.calls.append((action, target))
+        out = Path(argv[argv.index("--out") + 1]) if "--out" in argv else None
+        if action == "run" and out is not None:
+            (out / "corpus").mkdir(parents=True)
+            (out / "corpus" / "a").write_bytes(b"x")
+            if target in self.crash:
+                (out / "crashes").mkdir()
+                (out / "crashes" / "c").write_bytes(b"boom")
+        if action == "cmin" and out is not None:
+            out.mkdir(parents=True)
+            (out / "a").write_bytes(b"x")
+        if action == "triage" and stdout_path is not None:
+            stdout_path.write_text("[]")
+        return self.exits.get((action, target), 0)
+
+
+def shard_args(tmp_path: Path) -> argparse.Namespace:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([SHARD]))
+    return argparse.Namespace(plan=plan, shard="s-1", work=tmp_path / "work", carried=None)
+
+
+def test_a_crash_does_not_fail_the_shard_and_is_triaged(tmp_path: Path) -> None:
+    call = FakeCall({("run", "kql"): 1}, crash={"kql"})
+    assert nf.shard(shard_args(tmp_path), call) == 0
+    assert call.calls == [
+        ("run", "kql"), ("cmin", "kql"), ("triage", "kql"), ("run", "tide"), ("cmin", "tide"),
+    ]  # fmt: skip
+    assert (tmp_path / "work/triage/kql.json").is_file()
+    assert (tmp_path / "work/corpus/tide/a").is_file()
+
+
+def test_a_target_that_uses_up_its_restarts_with_a_crash_kept_is_a_finding(
+    tmp_path: Path,
+) -> None:
+    call = FakeCall({("run", "kql"): 2}, crash={"kql"})
+    assert nf.shard(shard_args(tmp_path), call) == 0
+
+
+def test_a_run_that_did_not_complete_fails_the_shard_after_the_others_ran(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    call = FakeCall({("run", "kql"): 2})
+    assert nf.shard(shard_args(tmp_path), call) == 1
+    assert ("run", "tide") in call.calls, "the next target still ran"
+    assert "::error::kql: run exited 2" in capsys.readouterr().out
+
+
+def test_a_failed_cmin_keeps_the_unminimised_corpus_and_fails_the_shard(tmp_path: Path) -> None:
+    call = FakeCall({("cmin", "tide"): 2})
+    # The fake's cmin writes nothing when it fails.
+    assert nf.shard(shard_args(tmp_path), call) == 1
+    assert (tmp_path / "work/corpus/tide/a").is_file()
+
+
+# --- The corpus ----------------------------------------------------------------
+
+
+def test_the_merge_takes_a_target_from_its_shard_else_from_the_last_night(
+    tmp_path: Path,
+) -> None:
+    shards = tmp_path / "shards"
+    for artifact_name, target, inputs in [
+        ("fuzz-shard-deep-1", "kql", ["new1", "new2"]),
+        ("fuzz-shard-decoders-1", "core", ["c1"]),
+    ]:
+        for name in inputs:
+            (shards / artifact_name / target / name).parent.mkdir(parents=True, exist_ok=True)
+            (shards / artifact_name / target / name).write_bytes(b"n")
+    previous = tmp_path / "previous"
+    for target, inputs in {"kql": ["old"], "spl": ["s1", "s2", "s3"]}.items():
+        for name in inputs:
+            (previous / target).mkdir(parents=True, exist_ok=True)
+            (previous / target / name).write_bytes(b"o")
+    out = tmp_path / "corpus"
+    (out).mkdir()
+    (out / "stale").write_text("x")
+    assert nf.merge(argparse.Namespace(shards=shards, previous=previous, out=out)) == 0
+    names = {t.name: sorted(f.name for f in t.iterdir()) for t in out.iterdir()}
+    assert names == {
+        "kql": ["new1", "new2"],  # this night's replaces the last night's
+        "core": ["c1"],
+        "spl": ["s1", "s2", "s3"],  # no shard reached it: carried
+    }
+
+
+def test_the_merge_with_no_previous_corpus_and_no_shard_output_is_empty(tmp_path: Path) -> None:
+    shards = tmp_path / "shards"
+    shards.mkdir()
+    out = tmp_path / "corpus"
+    assert nf.merge(argparse.Namespace(shards=shards, previous=tmp_path / "none", out=out)) == 0
+    assert out.is_dir() and not any(out.iterdir())
+
+
+# --- Crash issues --------------------------------------------------------------
+
+
+def write_crash(
+    folder: Path, target: str, signature: str, data: bytes, message: str = "boom", **extra: Any
+) -> None:
+    """What a shard's `triage --json` leaves: `<target>.json` and `<target>/<input>`."""
+    (folder / target).mkdir(parents=True, exist_ok=True)
+    (folder / target / "abc123").write_bytes(data)
+    # The sidecar of the input is an object, not a report.
+    (folder / target / "abc123.json").write_text(json.dumps({"signature": signature}))
+    entry = {
+        "signature": signature, "kind": "panic", "target": target, "message": message,
+        "location": "crates/x/src/lib.rs:1:1", "inputs": ["/runner/a"], "reproduces": True,
+        "size": len(data), "minimised_size": len(data),
+        "minimised": f"/runner/work/triage/{target}/abc123",
+        **extra,
+    }  # fmt: skip
+    path = folder / f"{target}.json"
+    existing = json.loads(path.read_text()) if path.exists() else []
+    path.write_text(json.dumps([*existing, entry]))
+
+
+def test_a_crash_issue_carries_the_signature_target_reproducer_and_the_input(
+    tmp_path: Path,
+) -> None:
+    write_crash(tmp_path, "kql", "crates/x/src/lib.rs:1:1: index out of bounds", b"\x00\xffab")
+    (crash,) = nf.read_triage(tmp_path)
+    title, body = nf.render_issue(crash, "https://github.com/o/r/actions/runs/5")
+    assert title == "fuzz(kql): panic: boom"
+    assert "crates/x/src/lib.rs:1:1: index out of bounds" in body
+    assert "| Target | `kql` |" in body
+    assert base64.b64encode(b"\x00\xffab").decode() in body
+    assert "cargo xtask fuzz replay kql --dir repro" in body
+    assert "base64 -d > repro/kql/input" in body
+    assert "Part of #2759." in body
+    assert f"<!-- fuzz-signature: {crash.key} -->" in body
+    assert "https://github.com/o/r/actions/runs/5" in body
+
+
+def test_a_long_input_is_an_artifact_not_a_block(tmp_path: Path) -> None:
+    write_crash(tmp_path, "tide", "sig", b"\x01" * 20_000)
+    (crash,) = nf.read_triage(tmp_path)
+    _, body = nf.render_issue(crash, "https://example.invalid/run")
+    assert base64.b64encode(b"\x01" * 100).decode() not in body
+    assert "too long to inline" in body and "`abc123`" in body
+    assert len(body) < 65_536
+
+
+def test_a_message_with_fences_and_a_long_one_stay_in_the_issue(tmp_path: Path) -> None:
+    message = "assertion `left == right` failed ```" + "x" * 400
+    write_crash(tmp_path, "kql", "sig", b"q", message=message)
+    (crash,) = nf.read_triage(tmp_path)
+    title, body = nf.render_issue(crash, "run")
+    assert len(title) <= len("fuzz(kql): panic: ") + nf.TITLE_MESSAGE
+    assert title.endswith("…")
+    assert "````\n" + message + "\n````" in body, "a fence longer than the longest in the text"
+
+
+def test_the_signature_is_a_marker_per_target_and_one_crash_is_read_once(tmp_path: Path) -> None:
+    write_crash(tmp_path, "kql", "same", b"a")
+    write_crash(tmp_path, "spl", "same", b"b")
+    write_crash(tmp_path / "other-shard", "kql", "same", b"c")
+    crashes = nf.read_triage(tmp_path)
+    assert sorted(c.target for c in crashes) == ["kql", "spl"], "one per target and signature"
+    assert len({c.key for c in crashes}) == 2
+    assert all(len(c.key) == 16 for c in crashes)
+
+
+def issue_body(key: str) -> str:
+    return f"A crash.\n\n<!-- fuzz-signature: {key} -->\n"
+
+
+def test_a_signature_an_open_issue_holds_is_not_filed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "old", b"a")
+    write_crash(tmp_path, "spl", "new", b"b")
+    known, new = nf.read_triage(tmp_path)
+    if known.target != "kql":
+        known, new = new, known
+    fake = FakeGh(issues=[issue_body(known.key), "no marker here"])
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=False, known=False)
+    assert nf.report(args, fake) == 0
+    filed = [(path, payload) for path, payload in fake.posted if path.endswith("/issues")]
+    assert len(filed) == 1
+    payload = filed[0][1]
+    assert payload["labels"] == ["area:fuzzing", "bug"]
+    assert payload["title"].startswith(f"fuzz({new.target}):")
+    assert f"fuzz-signature: {new.key}" in payload["body"]
+    out = capsys.readouterr().out
+    assert "1 new" in out and "known:" in out
+
+
+def test_known_keys_page_through_every_open_issue() -> None:
+    bodies = [issue_body(f"{i:016x}") for i in range(130)]
+    assert nf.known_keys(FakeGh(issues=bodies), "o/r") == {f"{i:016x}" for i in range(130)}
+
+
+def test_the_label_is_created_when_github_says_it_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "sig", b"a")
+    fake = FakeGh(has_label=False)
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=False, known=False)
+    assert nf.report(args, fake) == 0
+    assert [p for p, _ in fake.posted] == ["repos/o/r/labels", "repos/o/r/issues"]
+    assert fake.posted[0][1]["name"] == "area:fuzzing"
+
+
+def test_a_dry_run_prints_the_issues_and_files_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "sig", b"hello")
+    fake = FakeGh()  # no gh answer would do: a dry run never asks
+    args = argparse.Namespace(triage=tmp_path, file_issues=False, dry_run=True, known=False)
+    assert nf.report(args, fake) == 0
+    out = capsys.readouterr().out
+    assert "===== fuzz(kql): panic: boom" in out and "would file:" in out
+    assert base64.b64encode(b"hello").decode() in out
+    assert fake.posted == []
+
+
+def test_the_command_line_runs_a_dry_run_end_to_end(tmp_path: Path) -> None:
+    write_crash(tmp_path, "kql", "sig", b"hello")
+    done = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/ci/nightly_fuzz.py"),
+         "report", "--triage", str(tmp_path), "--dry-run"],
+        check=True, capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9"},
+    )  # fmt: skip
+    assert "===== fuzz(kql): panic: boom" in done.stdout
+    assert "actions/runs/9" in done.stdout
