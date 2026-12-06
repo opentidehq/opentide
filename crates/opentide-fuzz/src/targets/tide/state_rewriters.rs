@@ -3,6 +3,7 @@
 //! back what they read. Each is a module of its own, named by its target.
 
 mod docs;
+mod page_structure;
 mod promotion;
 mod rewriters;
 mod saved_state;

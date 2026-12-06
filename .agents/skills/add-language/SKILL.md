@@ -78,7 +78,7 @@ codes, `ENGINE_REFERENCES`, its row in the engine registry, the `KEYWORDS` file 
 registry's offline languages and suffixes, the output schema, the Python stub, the npm client,
 the WASM smoke sample, the editors, the corpus and its `LANGUAGE.md` section, the corpus gate's
 arm, the depth floors, a 1 MB-stack test, the parser baseline, the external test or oracles
-README row, the throughput rows and budgets, and the fuzz target, matrix, script and seeds; MCP's
+README row, the throughput rows and budgets, and the fuzz target, its class in `xtask/fuzz.toml`, script and seeds; MCP's
 `default_language` has its own test. Run it after step 1 and again at the end. It does not see
 the corpus gate's tags and lists, `tests/long_runs.rs`, the keyword test, the goldens, the Tide
 and highlight injection tables, the engine's `Setting` mapping and editor hooks, the docs and

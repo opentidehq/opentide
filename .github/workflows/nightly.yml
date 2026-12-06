@@ -12,7 +12,7 @@
 # Called from ci.yml, it calls coverage.yml, bench.yml, oracle.yml and
 # engine-fuzz.yml: three levels, within GitHub's limit. The caller's job
 # permissions cap every job here; each job states its own, and only
-# `mutants-report` writes (issues).
+# `mutants-report` and, in engine-fuzz.yml, `report` write (issues).
 name: Nightly
 
 on:
@@ -428,12 +428,16 @@ jobs:
       OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
       OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
 
-  # Every fuzz target for ten minutes from the corpus engine-fuzz.yml keeps:
-  # the nightly's one fuzz pass.
+  # Every fuzz target by class on the Rust engine, from the corpus the last
+  # night left as an artifact (ADR 0020): the nightly's one fuzz pass. Its
+  # `report` job opens an issue per new crash signature (issues: write), `plan`
+  # and `merge` read the last night's corpus (actions: read).
   fuzz:
     name: Fuzz
     permissions:
       contents: read
+      actions: read
+      issues: write
     uses: ./.github/workflows/engine-fuzz.yml
 
   # Mutation testing of the night's new code (scripts/ci/nightly_mutants.py,

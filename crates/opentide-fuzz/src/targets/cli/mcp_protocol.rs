@@ -1,0 +1,645 @@
+//! `mcp_protocol` and `mcp_framing`: the JSON-RPC layer of `opentide mcp start`
+//! (#2835), on `Server::run` over two in-memory pipes, the way the command
+//! serves stdio.
+//!
+//! `mcp_protocol` is a client that takes turns: it says `initialize` and waits
+//! for the answer, sends `initialized`, then each message of the input as one
+//! line (drawn requests and notifications, or `\0`-separated bodies), and
+//! after each request waits for its response before it sends the next. So no
+//! timer is needed, and none is used: the session ends when the client closes
+//! its end, and what is checked is what the server wrote:
+//!
+//! - every line is one JSON-RPC 2.0 message, and nothing else is on the stream;
+//! - a response has the id of a request that was sent, and each request that
+//!   asked for one got exactly one (a request nothing answers fails the wait,
+//!   which is bounded: that is a hang, not a model of time);
+//! - a notification is answered by nothing;
+//! - no answer is the internal error (`-32603`), and none holds the credential
+//!   the server was given.
+//!
+//! `mcp_framing` hands the bytes as the client's raw stream to the same
+//! server and checks the framing of what comes back (the first two points,
+//! and no internal error), without taking turns.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use arbitrary::Unstructured;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Notify;
+
+use super::mcp::{arguments, corpus_server, string, uri};
+use crate::input::rest;
+use crate::oracles;
+
+/// The longest the client waits for an answer: a bound that says the server
+/// hung, never a model of anything.
+const HANG: Duration = Duration::from_secs(60);
+
+/// The credential in the server's environment: in no line it writes.
+const CREDENTIAL: &str = "mcp-protocol-S3cretT0ken";
+
+/// The protocol versions an `initialize` may name, and some that are not.
+const VERSIONS: &[&str] = &[
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+    "2099-01-01",
+    "",
+    "1",
+];
+
+/// The most messages an input holds.
+const MAX_MESSAGES: usize = 12;
+
+/// The first byte picks how the messages come: even, drawn; odd, the rest of
+/// the input as `\0`-separated bodies, one line each.
+pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let mode = u.arbitrary::<u8>()?;
+    let version = (*u.choose(VERSIONS)?).to_owned();
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    if mode & 1 == 1 {
+        for body in rest(u).split(|b| *b == 0).take(MAX_MESSAGES) {
+            lines.push(
+                body.iter()
+                    .map(|b| if *b == b'\n' { b' ' } else { *b })
+                    .collect(),
+            );
+        }
+    } else {
+        let mut ids = Ids::default();
+        for _ in 0..u.int_in_range(1..=MAX_MESSAGES)? {
+            lines.push(message(u, &mut ids)?.into_bytes());
+        }
+    }
+    session(&version, &lines);
+    Ok(())
+}
+
+/// The bytes as the client's raw stream, to the end of input.
+pub fn framing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let data = rest(u).to_vec();
+    let Some((_scratch, server)) = corpus_server(CREDENTIAL) else {
+        return Ok(());
+    };
+    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let (client_write, server_read) = tokio::io::duplex(1 << 16);
+    let (server_write, mut client_read) = tokio::io::duplex(1 << 16);
+    let sink = Arc::clone(&output);
+    let outcome = opentide_connectors::runtime::block_on(async move {
+        let serving = tokio::spawn(server.run(server_read, server_write));
+        let collecting = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            let _read = tokio::io::AsyncReadExt::read_to_end(&mut client_read, &mut bytes).await;
+            if let Ok(mut out) = sink.lock() {
+                *out = bytes;
+            }
+        });
+        let mut client_write = client_write;
+        let _written = client_write.write_all(&data).await;
+        let _closed = client_write.shutdown().await;
+        drop(client_write);
+        let stopped = tokio::time::timeout(HANG, serving).await;
+        let _collected = tokio::time::timeout(HANG, collecting).await;
+        stopped.is_ok()
+    });
+    assert_eq!(
+        outcome,
+        Ok(true),
+        "the server did not stop at the end of input"
+    );
+    let bytes = output.lock().map(|out| out.clone()).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    for line in text.lines() {
+        check_line(line);
+    }
+    oracles::no_secret(&[CREDENTIAL], &text);
+    Ok(())
+}
+
+/// The ids of requests drawn so far: new ones count up, and an old one comes
+/// back now and then.
+#[derive(Default)]
+struct Ids {
+    next: i64,
+    used: Vec<Value>,
+}
+
+impl Ids {
+    fn draw(&mut self, u: &mut Unstructured<'_>) -> arbitrary::Result<Value> {
+        let id = if !self.used.is_empty() && u.ratio(1, 12)? {
+            let at = u.int_in_range(0..=self.used.len() - 1)?;
+            self.used.get(at).cloned().unwrap_or(Value::Null)
+        } else {
+            self.next += 1;
+            if u.ratio(1, 6)? {
+                json!(format!("id-{}", self.next))
+            } else {
+                json!(self.next + 100)
+            }
+        };
+        self.used.push(id.clone());
+        Ok(id)
+    }
+}
+
+/// One message of a session: a request (a response is waited for), a
+/// notification, or text that is neither.
+fn message(u: &mut Unstructured<'_>, ids: &mut Ids) -> arbitrary::Result<String> {
+    let params = |u: &mut Unstructured<'_>, params: Value| -> arbitrary::Result<Value> {
+        // One in sixteen has params of a shape no method takes.
+        Ok(if u.ratio(1, 16)? {
+            (*u.choose(&[Value::Null, json!([]), json!(7), json!("text")])?).clone()
+        } else {
+            params
+        })
+    };
+    let mut request =
+        |u: &mut Unstructured<'_>, method: &str, body: Value| -> arbitrary::Result<String> {
+            let id = ids.draw(u)?;
+            let body = params(u, body)?;
+            Ok(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": body}).to_string())
+        };
+    Ok(match u.int_in_range(0..=13)? {
+        0 => request(u, "tools/list", json!({}))?,
+        1 => request(u, "resources/list", json!({}))?,
+        2 => request(u, "resources/templates/list", json!({}))?,
+        3 => {
+            let target = uri(u)?;
+            request(u, "resources/read", json!({"uri": target}))?
+        }
+        4..=6 => {
+            let name = string(u)?;
+            let args = arguments(u, 0)?;
+            request(u, "tools/call", json!({"name": name, "arguments": args}))?
+        }
+        7 => request(u, "ping", json!({}))?,
+        8 => request(u, "prompts/list", json!({}))?,
+        9 => {
+            let method = string(u)?;
+            request(u, &method, json!({}))?
+        }
+        10 => {
+            // A cancel for a request that was, or was not, made.
+            let target = if u.arbitrary()? { json!(ids.next + 100) } else { json!(u.int_in_range(0..=9)?) };
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": target}}).to_string()
+        }
+        11 => json!({"jsonrpc": "2.0", "method": (*u.choose(&["notifications/initialized", "notifications/roots/list_changed", "notifications/unknown"])?)}).to_string(),
+        12 => {
+            let level = *u.choose(&["debug", "info", "nope"])?;
+            request(u, "logging/setLevel", json!({"level": level}))?
+        }
+        _ => {
+            let len = u.int_in_range(0..=48)?;
+            let bytes = u.bytes(len)?;
+            String::from_utf8_lossy(bytes).replace('\n', " ")
+        }
+    })
+}
+
+/// Whether `line` is a request that asks for a response: a JSON object with a
+/// `method` and an `id` that is not null. The id, as the JSON it is written in.
+fn request_id(line: &[u8]) -> Option<Value> {
+    let message: Value = serde_json::from_slice(line).ok()?;
+    let object = message.as_object()?;
+    object.get("method")?.as_str()?;
+    let id = object.get("id")?;
+    (!id.is_null()).then(|| id.clone())
+}
+
+/// One line the server wrote: one JSON-RPC 2.0 message of a shape the
+/// protocol has, and not the internal error.
+fn check_line(line: &str) {
+    let parsed: Result<Value, _> = serde_json::from_str(line);
+    let Ok(Value::Object(message)) = parsed else {
+        panic!("not a JSON object on the server's stream: {line:?}");
+    };
+    assert_eq!(message.get("jsonrpc"), Some(&json!("2.0")), "{line}");
+    let has = |key: &str| message.contains_key(key);
+    assert!(
+        has("method") || has("result") || has("error"),
+        "not a request, a notification or a response: {line}"
+    );
+    if let Some(error) = message.get("error") {
+        assert_ne!(error["code"], -32603, "an internal error: {line}");
+    }
+    // A response names the request it answers (JSON-RPC 2.0 section 5), with an
+    // `id` member in every case. With no request to name (an unreadable message)
+    // the id is null, and the answer is an error: -32600 or -32700. A `result`,
+    // or any other error, with no request to name is an answer to something
+    // that asked for none.
+    if has("result") || has("error") {
+        assert!(has("id"), "a response with no `id` member: {line}");
+        if message["id"].is_null() {
+            let code = message["error"]["code"].as_i64();
+            assert!(
+                matches!(code, Some(-32600 | -32700)),
+                "a response with no request to name that is not an unreadable-message error: {line}"
+            );
+        }
+    }
+}
+
+/// What the server has written, shared with the task that reads it.
+#[derive(Default)]
+struct Written {
+    lines: Mutex<Vec<String>>,
+    wake: Notify,
+}
+
+impl Written {
+    /// How many responses are an error `-32600` that names no request: what
+    /// the transport answers a line that is JSON but not a request.
+    fn headless(&self) -> usize {
+        let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
+        lines
+            .iter()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|m| {
+                m.get("id").is_none_or(Value::is_null)
+                    && m.get("method").is_none()
+                    && m["error"]["code"] == -32600
+            })
+            .count()
+    }
+
+    /// How many responses (no `method`) carry `id`.
+    fn responses_to(&self, id: &Value) -> usize {
+        let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
+        lines
+            .iter()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| message.get("method").is_none() && message.get("id") == Some(id))
+            .count()
+    }
+}
+
+/// Waits until the server has written `expected` responses with `id` (false), or,
+/// when `forgivable`, an error `-32600` that names no request after the `base` before
+/// the request was written (true). A request that is well formed is answered by
+/// its id: the transport's answer to an unreadable line, which names nothing
+/// (`rmcp` drops the id of the line it refuses), is not an answer to it, and
+/// one that arrives late for an earlier line is waited through.
+async fn wait_for(
+    written: &Written,
+    id: &Value,
+    expected: usize,
+    base: usize,
+    forgivable: bool,
+) -> bool {
+    let mut base = base;
+    loop {
+        let woken = written.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        if written.responses_to(id) >= expected {
+            return false;
+        }
+        let unnamed = written.headless();
+        if unnamed > base {
+            if forgivable {
+                return true;
+            }
+            base = unnamed;
+        }
+        woken.await;
+    }
+}
+
+/// Whether `line` is a request as the protocol defines one: a JSON-RPC 2.0
+/// object with a string `method`, an `id` that is a string or a number, and
+/// `params` that are absent, null or an object. Such a request is answered
+/// with its id.
+fn well_formed(line: &[u8]) -> bool {
+    let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    message.get("jsonrpc") == Some(&json!("2.0"))
+        && message.get("method").is_some_and(Value::is_string)
+        && message
+            .get("id")
+            .is_some_and(|id| id.is_string() || id.is_i64() || id.is_u64())
+        && message
+            .get("params")
+            .is_none_or(|params| params.is_null() || params.is_object())
+}
+
+/// Runs a session: `initialize` with `version`, `initialized`, then each of
+/// `lines`, taking turns, then closes the input; checks what was written.
+fn session(version: &str, lines: &[Vec<u8>]) {
+    let Some((_scratch, server)) = corpus_server(CREDENTIAL) else {
+        return;
+    };
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": version,
+            "capabilities": {},
+            "clientInfo": {"name": "fuzz", "version": "0"},
+        },
+    })
+    .to_string();
+    let written = Arc::new(Written::default());
+    let reader_side = Arc::clone(&written);
+    let turns = Arc::clone(&written);
+    let lines = lines.to_vec();
+    // Lines of the input that are no request: each may be answered by one error
+    // that names nothing.
+    let others = lines.iter().filter(|l| request_id(l).is_none()).count();
+    let outcome = opentide_connectors::runtime::block_on(async move {
+        let written = turns;
+        let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
+        let (server_write, client_read) = tokio::io::duplex(1 << 16);
+        let serving = tokio::spawn(server.run(server_read, server_write));
+        let collecting = tokio::spawn(async move {
+            let mut reader = BufReader::new(client_read).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if let Ok(mut all) = reader_side.lines.lock() {
+                    all.push(line);
+                }
+                reader_side.wake.notify_waiters();
+            }
+        });
+        let mut sent: HashMap<String, usize> = HashMap::new();
+        let mut hung = None;
+        let mut sent_lines: Vec<String> = Vec::new();
+        let mut forgiven: HashMap<String, usize> = HashMap::new();
+        let mut all: Vec<Vec<u8>> = vec![initialize.into_bytes()];
+        all.push(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec());
+        all.extend(lines);
+        for line in all {
+            // Counted before the line is written: the server may answer at once.
+            let base = written.headless();
+            sent_lines.push(String::from_utf8_lossy(&line).into_owned());
+            let mut framed = line.clone();
+            framed.push(b'\n');
+            if client_write.write_all(&framed).await.is_err() {
+                break;
+            }
+            let Some(id) = request_id(&line) else {
+                continue;
+            };
+            let expected = {
+                let count = sent.entry(id.to_string()).or_default();
+                *count += 1;
+                // A request whose answer came with no id (a tolerated fault)
+                // is not one a later request with the same id waits behind.
+                count.saturating_sub(forgiven.get(&id.to_string()).copied().unwrap_or(0))
+            };
+            // Wait for the response: woken by each line the server writes. The
+            // server may answer with the known response that has no id (#2880)
+            // instead of one that carries the request's id: then the client
+            // stops waiting for the id's answer, and says so (`forgiven`).
+            match tokio::time::timeout(
+                HANG,
+                wait_for(&written, &id, expected, base, !well_formed(&line)),
+            )
+            .await
+            {
+                Err(_) => {
+                    hung = Some(String::from_utf8_lossy(&line).into_owned());
+                    break;
+                }
+                Ok(true) => {
+                    *forgiven.entry(id.to_string()).or_default() += 1;
+                }
+                Ok(false) => {}
+            }
+        }
+        let _closed = client_write.shutdown().await;
+        drop(client_write);
+        let stopped = tokio::time::timeout(HANG, serving).await;
+        let _collected = tokio::time::timeout(HANG, collecting).await;
+        (hung, stopped.is_ok(), sent, forgiven, sent_lines)
+    });
+    let Ok((hung, ended, sent, forgiven, sent_lines)) = outcome else {
+        panic!("the runtime refused the session");
+    };
+    let lines = written.lines.lock().map(|l| l.clone()).unwrap_or_default();
+    for line in &lines {
+        check_line(line);
+    }
+    if let Some(request) = hung {
+        panic!(
+            "no response to {request}: the client sent {sent_lines:#?} and the server wrote {lines:#?}"
+        );
+    }
+    assert!(ended, "the server did not stop at the end of input");
+    exactly_once(&sent, &lines, others, &forgiven);
+    oracles::no_secret(&[CREDENTIAL], &lines.join("\n"));
+}
+
+/// What the server wrote answers what was sent, and nothing else: each id got
+/// at most as many responses as requests carried it, and all of them but the
+/// `forgiven` ones (requests whose answer was the known response with no id,
+/// #2880); and a response that names no request (null or no id) is one error
+/// answering a line that is no request, or a forgiven request, and no more.
+/// So an answer to a notification is a fault, and a dropped answer is not
+/// hidden by an unrelated line.
+fn exactly_once(
+    sent: &HashMap<String, usize>,
+    lines: &[String],
+    others: usize,
+    forgiven: &HashMap<String, usize>,
+) {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut unnamed = 0;
+    for line in lines {
+        let Ok(Value::Object(message)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if message.contains_key("method") {
+            continue;
+        }
+        match message.get("id").filter(|id| !id.is_null()) {
+            Some(id) => *seen.entry(id.to_string()).or_default() += 1,
+            None => unnamed += 1,
+        }
+    }
+    for (id, count) in &seen {
+        let asked = sent.get(id).copied().unwrap_or(0);
+        assert!(
+            *count <= asked,
+            "id {id} was answered {count} times, asked {asked}: {lines:#?}"
+        );
+    }
+    for (id, asked) in sent {
+        let owed = asked.saturating_sub(forgiven.get(id).copied().unwrap_or(0));
+        assert!(
+            seen.get(id).copied().unwrap_or(0) >= owed,
+            "id {id} was not answered: {lines:#?}"
+        );
+    }
+    let allowed = others + forgiven.values().sum::<usize>();
+    assert!(
+        unnamed <= allowed,
+        "{unnamed} responses name no request, at most {allowed} lines could have had one: {lines:#?}"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(messages: &[Value]) -> Vec<Vec<u8>> {
+        messages
+            .iter()
+            .map(|m| m.to_string().into_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn a_plain_session_is_answered_once_per_request() {
+        session(
+            "2025-06-18",
+            &lines(&[
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"resources/list","params":{}}),
+                json!({"jsonrpc":"2.0","id":3,"method":"ping"}),
+                json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}),
+            ]),
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_or_a_batch_gets_no_wait() {
+        assert!(request_id(b"not json").is_none());
+        assert!(request_id(b"[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]").is_none());
+        assert!(request_id(br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#).is_none());
+        assert!(request_id(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+        assert_eq!(
+            request_id(br#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#),
+            Some(json!("a"))
+        );
+    }
+
+    fn one(id: i64) -> String {
+        json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string()
+    }
+
+    fn asked(ids: &[(&str, usize)]) -> HashMap<String, usize> {
+        ids.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect()
+    }
+
+    /// What the transport answers a line that is JSON but not a request, once
+    /// the frames' writer has given it its `id`.
+    const HEADLESS: &str =
+        r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request"}}"#;
+
+    #[test]
+    fn the_checks_see_a_lost_a_doubled_and_an_unknown_answer() {
+        let sent = asked(&[("0", 1), ("1", 1)]);
+        let none = HashMap::new();
+        // Fine: initialize (id 0) and the request (id 1), one answer each.
+        exactly_once(&sent, &[one(0), one(1)], 0, &none);
+        for bad in [
+            vec![one(0)],
+            vec![one(0), one(1), one(1)],
+            vec![one(0), one(1), one(7)],
+        ] {
+            let sent = sent.clone();
+            let none = none.clone();
+            let outcome = std::panic::catch_unwind(move || exactly_once(&sent, &bad, 0, &none));
+            assert!(outcome.is_err());
+        }
+    }
+
+    /// A response that names no request is an error answering a line that is
+    /// no request (or a request the known fault answered), and the count holds:
+    /// a reply to a notification, and a headless line next to a dropped answer,
+    /// both fail.
+    #[test]
+    fn a_reply_to_a_notification_and_a_masked_drop_are_seen() {
+        let sent = asked(&[("0", 1), ("1", 1)]);
+        let none = HashMap::new();
+        let null_error = |code: i64| {
+            json!({"jsonrpc":"2.0","id":null,"error":{"code":code,"message":"x"}}).to_string()
+        };
+        // One unreadable line, one error that names nothing: fine.
+        exactly_once(&sent, &[one(0), one(1), null_error(-32700)], 1, &none);
+        exactly_once(&sent, &[one(0), one(1), HEADLESS.to_owned()], 1, &none);
+        // No unreadable line: the same error answers a notification.
+        for extra in [null_error(-32700), HEADLESS.to_owned()] {
+            let (sent, none) = (sent.clone(), none.clone());
+            let lines = vec![one(0), one(1), extra];
+            let outcome = std::panic::catch_unwind(move || exactly_once(&sent, &lines, 0, &none));
+            assert!(outcome.is_err(), "an answer to a notification passed");
+        }
+        // A dropped answer is not hidden by a headless line that nothing explains.
+        let (sent2, none2) = (sent.clone(), none.clone());
+        let lines = vec![one(0), HEADLESS.to_owned()];
+        let outcome = std::panic::catch_unwind(move || exactly_once(&sent2, &lines, 0, &none2));
+        assert!(outcome.is_err(), "a dropped answer was hidden");
+        // It is, when the client saw that request answered that way.
+        let forgiven = asked(&[("1", 1)]);
+        exactly_once(&sent, &[one(0), HEADLESS.to_owned()], 0, &forgiven);
+    }
+
+    /// A response has an `id` member, and one that names no request is an error
+    /// that answers an unreadable line (`-32600`, `-32700`).
+    #[test]
+    fn a_response_needs_an_id_member_and_a_nameless_one_is_an_unreadable_error() {
+        check_line(HEADLESS);
+        check_line(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#);
+        check_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+        for bad in [
+            // No `id` member at all (what the transport wrote, #2880).
+            r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","result":{}}"#,
+            r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"x"}}"#,
+            "plain text",
+        ] {
+            let outcome = std::panic::catch_unwind(|| check_line(bad));
+            assert!(outcome.is_err(), "{bad} passed");
+        }
+        // What the client counts for its wait: an error -32600 that names nothing.
+        let written = Written::default();
+        if let Ok(mut lines) = written.lines.lock() {
+            lines.push(HEADLESS.to_owned());
+            lines.push(r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}"#.to_owned());
+            lines.push(r#"{"jsonrpc":"2.0","result":{}}"#.to_owned());
+            lines.push(
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#.to_owned(),
+            );
+            lines.push(
+                r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"x"}}"#.to_owned(),
+            );
+        }
+        assert_eq!(written.headless(), 2);
+    }
+
+    /// A request that is well formed is answered by its id; only one that is
+    /// not may be answered by the unreadable-line error.
+    #[test]
+    fn a_well_formed_request_is_told_from_one_the_transport_refuses() {
+        for good in [
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":null}"#,
+            br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x"}}"#,
+        ] {
+            assert!(well_formed(good), "{}", String::from_utf8_lossy(good));
+        }
+        for bad in [
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":7}"#,
+            br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+            br#"{"id":1,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":7}"#,
+            br#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            // A fractional id is one the transport refuses.
+            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","method":"ping"}"#,
+            b"not json",
+        ] {
+            assert!(!well_formed(bad), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+}

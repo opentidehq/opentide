@@ -66,6 +66,7 @@ pub fn all() -> &'static [Target] {
             targets::lang::TARGETS,
             targets::tide::TARGETS,
             targets::tide::objects::TARGETS,
+            targets::tide::workspace::TARGETS,
             targets::tide::state_rewriters::TARGETS,
             targets::lsp::TARGETS,
             targets::cli::TARGETS,

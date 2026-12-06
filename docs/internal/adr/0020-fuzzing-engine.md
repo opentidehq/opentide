@@ -217,6 +217,39 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   kept inputs in the pass that chose them (equal to the first pass's, by construction) and the count
   of the second run, and a difference of a few edges is the run-to-run noise.
 
+## The nightly ([#2764](https://github.com/opentidehq/opentide/issues/2764))
+
+`.github/workflows/engine-fuzz.yml`, called by `nightly.yml`'s `fuzz` job (never on a pull request,
+so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
+
+- **Classes.** `xtask/fuzz.toml` gives each target a class: `deep` (4 cores, 30 minutes, never
+  stopped early), `structured` (4 cores, 20 minutes, 5 minutes' plateau) and `decoders` (2 cores,
+  10 minutes, 3 minutes' plateau). `crates/opentide-fuzz/tests/classes.rs` holds the file to
+  `opentide_fuzz::all()` in the pull request gate. `scripts/ci/nightly_fuzz.py plan` packs each
+  class's targets into shards of at most 75 minutes of wall time (300 core-minutes on a runner of
+  4 cores): 39 targets in 15 shards, about 3,300 core-minutes.
+- **Jobs.** `plan` (reads the last corpus's run, `actions: read`), one `fuzz` job per shard
+  (`cargo xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
+  then `triage --json` when a crash was kept; a crash does not fail the shard, a run that could not
+  complete without keeping one does), `merge` (the corpus) and `report` (the issues). Only `report`
+  holds `issues: write`.
+- **The corpus is never committed.** The merge uploads the minimised corpus as the `fuzz-corpus`
+  artifact (30 days). The next night's plan finds the newest one still kept on the same branch
+  through the artifacts API, the shards download it (`actions/download-artifact` by run id) and pass
+  each target's folder to `fuzz run --seeds`, besides the target's `seeds/` and `regressions/`. A
+  target no shard reached keeps its last corpus, so a failed shard loses nothing. The first night,
+  or one after the artifacts expired, starts from the seeds.
+- **Crash issues.** One issue per signature (target and `triage`'s signature) that no open issue
+  labelled `area:fuzzing` holds (the issue's hidden `fuzz-signature` marker is the key; a closed
+  issue means fixed, so its signature files again), labelled `area:fuzzing` and `bug`, with the
+  signature, kind, location, reproducer and the minimised input in base64 (above 12,000 characters,
+  an artifact of the run instead), ending "Part of #2759". Only `development`'s nights file; a Run
+  workflow on another branch prints what it would (`report --dry-run`).
+- **Not yet.** The reach merge and its gate (`cargo xtask coverage fuzz` over the merged corpus,
+  #2763), the summary's inputs a second against a floor, and one engine build per class with only
+  the crates its targets reach instrumented (the review of #2796 measured +46% inputs a second for
+  `kql`). They need the merged corpus on one runner and a per-class build, and follow this.
+
 ## Evidence
 
 - The epic, [#2759](https://github.com/opentidehq/opentide/issues/2759), for the measurements above;

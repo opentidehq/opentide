@@ -28,6 +28,7 @@ past `-timeout`, is a failure.
 | `revisions` | `crates/opentide-fuzz/seeds/revisions/` (object files with registered, unregistered and other families' revisions; generated objects) |
 | `config_resolve` | `crates/opentide-fuzz/seeds/config_resolve/` (configuration files, raw; generated folders) |
 | `vocabularies` | `crates/opentide-fuzz/seeds/vocabularies/` (a version, then a vocabulary document; generated) |
+| `lint`, `fix`, `index` | `crates/opentide-fuzz/seeds/<target>/` (bytes the workspace generator draws a workspace from: objects with references, a configuration folder, a `lint.toml`; a few with a file that is not an object) |
 
 `semantic` (#1946) is the layer behind the parsers: its input is a rule file,
 written into a workspace in memory that enables every built-in platform
@@ -80,9 +81,7 @@ The targets themselves are functions in `crates/opentide-fuzz` (#2760); each
 `fuzz_targets/<name>.rs` here only hands libFuzzer's bytes to one of them
 (`opentide_fuzz::find("<name>")`). cargo-fuzz goes with this directory in #2765.
 
-`.github/workflows/engine-fuzz.yml` runs every target for ten minutes in CI's
-nightly (ci.yml calls it through nightly.yml; Run workflow runs it alone), keeps
-each target's corpus in the Actions cache, and uploads what crashed: a panic or
-a timeout fails the nightly, which opens its `nightly-failure` issue.
-`tests/test_ci/test_workflows.py` fails when a target is missing from its
-matrix.
+`.github/workflows/engine-fuzz.yml` fuzzes every target on the Rust engine in CI's
+nightly (ci.yml calls it through nightly.yml; Run workflow runs it alone), not with
+cargo-fuzz: see `crates/opentide-fuzz/README.md`, "The nightly". It does not read this
+directory's corpus or `fuzz/NIGHTLY`.
