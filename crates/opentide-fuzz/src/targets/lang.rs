@@ -612,7 +612,7 @@ macro_rules! language {
             }
         )*
 
-        /// The language targets, in the order cargo-fuzz's binaries had, and
+        /// The language targets, in the order the first fuzz binaries had, and
         /// `query_at`.
         pub const TARGETS: &[Target] = &[
             $(Target { name: $name, format: 2, run: $function },)*

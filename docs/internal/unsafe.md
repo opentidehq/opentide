@@ -37,7 +37,7 @@ table below lists them with the blocks. `xtask/tests/unsafe_listing.rs` fails wh
 ## Every site
 
 `xtask/tests/unsafe_listing.rs` counts the `unsafe` keywords in each Rust file of the
-workspace and of `fuzz/` (comments and string literals left out) and fails when a file's
+workspace and of `publishing/` (comments and string literals left out) and fails when a file's
 count differs from its rows here. Adding `unsafe` means adding its row, with the reason,
 in the same change.
 
@@ -53,4 +53,4 @@ in the same change.
 ## Not ours
 
 Code from dependencies is not listed: PyO3's and wasm-bindgen's macro expansions,
-libfuzzer-sys, and LibAFL's (the engine's `libafl` and `libafl_bolts`). `cargo deny check` (`deny.toml`) gates those crates' licences, advisories and sources.
+and LibAFL's (the engine's `libafl` and `libafl_bolts`). `cargo deny check` (`deny.toml`) gates those crates' licences, advisories and sources.

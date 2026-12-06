@@ -23,7 +23,6 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "vendor/**"
-      - "fuzz/**"
       - "rust-toolchain.toml"
       - ".cargo/**"
   schedule:
@@ -89,7 +88,6 @@ jobs:
             Cargo.toml
             Cargo.lock
             vendor/*
-            fuzz/*
             rust-toolchain.toml
             .cargo/*
           ACTIONS_PATHS: |
@@ -158,7 +156,6 @@ jobs:
               - crates/testdata/**
               - "**/tests/**"
               - "**/benches/**"
-              - fuzz/**
               - xtask/**
               - vendor/**
               - tests/**

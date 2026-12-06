@@ -177,7 +177,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> Result<(), Box<d
 /// `path function` for each suppression whose reason defers the split.
 fn deferred_sites(root: &std::path::Path) -> Result<Vec<String>, Box<dyn Error>> {
     let mut files = Vec::new();
-    for top in ["bindings", "crates", "fuzz", "xtask"] {
+    for top in ["bindings", "crates", "xtask"] {
         rust_files(&root.join(top), &mut files)?;
     }
     let mut sites = Vec::new();

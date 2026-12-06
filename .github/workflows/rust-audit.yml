@@ -55,7 +55,7 @@ jobs:
           fi
           found=false
           mkdir -p audit
-          # Every Cargo.lock in the repository (the workspace, fuzz/, the
+          # Every Cargo.lock in the repository (the workspace and the
           # publishing/ placeholder crate): a new one is audited without an edit.
           locks_out="$(git ls-files -- ':(glob)**/Cargo.lock')" || exit 1
           mapfile -t locks <<<"${locks_out}"
