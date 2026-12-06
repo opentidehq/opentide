@@ -190,6 +190,9 @@ target! {
     message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    lint: lint_saved, lint_random;
+    fix: fix_saved, fix_random;
+    index: index_saved, index_random;
     state: state_saved, state_random;
     promotion: promotion_saved, promotion_random;
     rewriters: rewriters_saved, rewriters_random;

@@ -15,6 +15,9 @@
 //!   platform): tenants, modifiers, deploy strategies, environment
 //!   references and Elastic stacks, with the same one-field-wrong rate.
 //! - [`vocab`]: a vocabulary document and the versions its keys name.
+//! - [`workspace`]: a Tide workspace in memory: objects with the references
+//!   between them drawn over the whole set, a configuration folder, a
+//!   `lint.toml`, and files that are not objects (#2775).
 //! - [`render`]: JSON tree to YAML (every scalar style) and to TOML.
 //!
 //! Every generator is a pure function of its bytes. Running out of bytes is
@@ -28,5 +31,6 @@ pub mod objects;
 pub mod pools;
 pub mod render;
 pub mod vocab;
+pub mod workspace;
 
 pub use draw::Draw;

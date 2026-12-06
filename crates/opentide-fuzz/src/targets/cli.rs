@@ -15,7 +15,7 @@ mod redact;
 pub const TARGETS: &[Target] = &[
     Target {
         name: "cli",
-        format: 2,
+        format: 3,
         run: cli_target,
     },
     Target {
@@ -95,12 +95,26 @@ const ENV_VALUES: &[&str] = &[
     "dumb",
 ];
 
-/// The `cli` target, as `format` 2 reads it: one byte (the low bit puts
-/// the corpus workspace in the run's folder), a count of 0 to 3 drawn
-/// variables (a name and a value each, from the tables above), and then
-/// what `format` 1 was: `\0`-separated arguments, all the bytes left.
+/// The `cli` target, as `format` 3 reads it: one byte (the low bit puts a
+/// generated workspace in the run's folder), then, with the bit, a length
+/// byte and that many bytes the workspace is drawn from
+/// ([`crate::generate::workspace`]: so a run's workspace does not move with
+/// its arguments), a count of 0 to 3 drawn variables (a name and a value
+/// each, from the tables above), and then what `format` 1 was:
+/// `\0`-separated arguments, all the bytes left. `format` 2 put the static
+/// corpus workspace in the folder instead and took no length byte; a seed
+/// with the bit clear reads the same under both.
 fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let workspace = u.arbitrary::<bool>()?;
+    let generated = if u.arbitrary::<bool>()? {
+        let length = usize::from(u.arbitrary::<u8>()?).min(u.len());
+        let bytes = u.bytes(length)?;
+        let mut drawing = Unstructured::new(bytes);
+        Some(crate::generate::workspace::workspace(
+            &mut crate::generate::Draw::new(&mut drawing),
+        ))
+    } else {
+        None
+    };
     let count = u.int_in_range(0..=3)?;
     let mut env = Vec::new();
     for _ in 0..count {
@@ -117,7 +131,7 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         env.push((name.to_owned(), value.clone()));
         planted.push(value);
     }
-    run_checked(&argv_of(rest(u)), env, workspace, &planted);
+    run_checked(&argv_of(rest(u)), env, generated.as_ref(), &planted);
     Ok(())
 }
 
@@ -151,7 +165,7 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// which reads the process's stdin until it closes: nextest gives a test
 /// `/dev/null`, and so does the fuzzer, but a shell's open pipe never ends.
 pub fn cli(data: &[u8]) {
-    run_checked(&argv_of(data), Vec::new(), false, &[]);
+    run_checked(&argv_of(data), Vec::new(), None, &[]);
 }
 
 /// `data` as arguments: `\0`-separated, each read lossily.
@@ -162,16 +176,21 @@ fn argv_of(data: &[u8]) -> Vec<String> {
 }
 
 /// Runs `argv` with the variables `env` adds to the isolation ones, in a
-/// folder that holds the corpus workspace when `workspace`, and checks the run.
+/// folder that holds `workspace` when there is one, and checks the run.
 /// An argv that names its own proxy (`--proxy`) is not run, and so is not a
 /// pass: the input counts in a random run's tally, and checks nothing. (A
 /// proxy in the workspace's configuration is read by nothing: the setting is
 /// retired, `--proxy` is the one way.)
-fn run_checked(argv: &[String], env: Vec<(String, String)>, workspace: bool, planted: &[String]) {
+fn run_checked(
+    argv: &[String],
+    env: Vec<(String, String)>,
+    workspace: Option<&crate::generate::workspace::Workspace>,
+    planted: &[String],
+) {
     if names_a_proxy(argv) {
         return;
     }
-    let (code, stdout, stderr) = run_cli_in(argv, env, workspace);
+    let (code, stdout, stderr) = run_cli_with(argv, env, Folder::Generated(workspace));
     assert!(
         !stderr.contains("error[internal]"),
         "{argv:?} crashed: {stderr}"
@@ -264,6 +283,17 @@ pub fn run_cli(argv: &[String]) -> (i32, String, String) {
     run_cli_in(argv, Vec::new(), false)
 }
 
+/// What a run's folder holds.
+#[derive(Clone, Copy)]
+pub enum Folder<'a> {
+    /// Nothing.
+    Empty,
+    /// The static corpus workspace (`tests/fixtures/tide_corpus/current`).
+    Corpus,
+    /// A generated workspace, or nothing.
+    Generated(Option<&'a crate::generate::workspace::Workspace>),
+}
+
 /// [`run_cli`] with `env` set (over the isolation) and, when `workspace`, the
 /// corpus workspace (`tests/fixtures/tide_corpus/current`) as the folder it
 /// runs in. No credential is ever set, so a run that reaches a tenant ends
@@ -272,6 +302,23 @@ pub fn run_cli_in(
     argv: &[String],
     env: Vec<(String, String)>,
     workspace: bool,
+) -> (i32, String, String) {
+    run_cli_with(
+        argv,
+        env,
+        if workspace {
+            Folder::Corpus
+        } else {
+            Folder::Empty
+        },
+    )
+}
+
+/// [`run_cli_in`] with the folder named by `folder`.
+pub fn run_cli_with(
+    argv: &[String],
+    env: Vec<(String, String)>,
+    folder: Folder<'_>,
 ) -> (i32, String, String) {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
@@ -288,8 +335,12 @@ pub fn run_cli_in(
         }
     }
     let scratch = tempfile::tempdir().ok();
-    if workspace && let Some(dir) = &scratch {
-        copy_workspace(dir.path());
+    if let Some(dir) = &scratch {
+        match folder {
+            Folder::Empty | Folder::Generated(None) => {}
+            Folder::Corpus => copy_workspace(dir.path()),
+            Folder::Generated(Some(generated)) => generated.write_to(dir.path()),
+        }
     }
     let err = Buffer::default();
     let host = opentide_cli::Host {
@@ -494,6 +545,62 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The folder of a run holds the generated workspace: `lint` finds the
+    /// objects in it, and a workspace seed has the bit and the length that
+    /// draw one.
+    #[test]
+    fn a_run_in_a_generated_workspace_lints_its_objects() {
+        let bytes = crate::generate::workspace::spread(5);
+        let mut u = Unstructured::new(&bytes[..200]);
+        let generated =
+            crate::generate::workspace::workspace(&mut crate::generate::Draw::new(&mut u));
+        assert!(!generated.entries.is_empty(), "the spread draws objects");
+        let (code, stdout, _) = run_cli_with(
+            &["--json".to_owned(), "lint".to_owned()],
+            Vec::new(),
+            Folder::Generated(Some(&generated)),
+        );
+        assert!(matches!(code, 0 | 1), "{code}: {stdout}");
+        let document: serde_json::Value = serde_json::from_str(&stdout).expect("one document");
+        let seen = document.to_string();
+        assert!(seen.contains("objects/"), "no object file in {seen}");
+    }
+
+    #[test]
+    fn the_workspace_seeds_set_the_bit_and_the_length() {
+        let dir = crate::saved::crate_dir().join("seeds/cli");
+        let mut seen = 0;
+        for file in crate::saved::files(&dir) {
+            let name = file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let bytes = std::fs::read(&file).unwrap_or_default();
+            if name.starts_with("workspace-") {
+                assert_eq!(bytes.first(), Some(&1), "{name}");
+                assert!(usize::from(bytes[1]) + 4 <= bytes.len(), "{name}");
+                // The workspace it draws holds objects.
+                let drawn = &bytes[2..2 + usize::from(bytes[1])];
+                let generated = crate::generate::workspace::workspace(
+                    &mut crate::generate::Draw::new(&mut Unstructured::new(drawn)),
+                );
+                assert!(
+                    generated.entries.iter().any(|entry| entry.kind.is_some()),
+                    "{name}: its workspace holds no object"
+                );
+                seen += 1;
+            } else {
+                assert_eq!(
+                    bytes.first().map(|b| b & 1),
+                    Some(0),
+                    "{name}: format 3 reads a length after the bit"
+                );
+            }
+        }
+        assert!(seen >= 4, "{seen} workspace seeds");
     }
 
     #[test]
