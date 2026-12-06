@@ -42,6 +42,7 @@ use opentide_workspace::{Options as WorkspaceOptions, RootOptions, Workspace};
 use pulldown_cmark::{CodeBlockKind, Event, Options as CmarkOptions, Parser, Tag, TagEnd};
 
 use crate::input::text;
+use crate::known;
 
 /// The most a text of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
@@ -222,7 +223,7 @@ fn is_the_source(source: &str, html: &str) {
 /// `page` without the Mermaid of Azure DevOps' `::: mermaid` containers,
 /// which its wiki draws and no Markdown reads. A label that ends one early
 /// leaves the rest of it in the page, as a reader sees it.
-fn without_containers(page: &str) -> String {
+pub(super) fn without_containers(page: &str) -> String {
     let mut out = String::with_capacity(page.len());
     let mut inside = false;
     for line in page.split_inclusive('\n') {
@@ -238,7 +239,7 @@ fn without_containers(page: &str) -> String {
     out
 }
 
-fn events(markdown: &str) -> Vec<Event<'_>> {
+pub(super) fn events(markdown: &str) -> Vec<Event<'_>> {
     // GitLab's pages open with a YAML front matter: a metadata block, not text.
     let options = CmarkOptions::ENABLE_TABLES
         | CmarkOptions::ENABLE_STRIKETHROUGH
@@ -436,6 +437,16 @@ const ATTACKS: &[&str] = &[
     "x\n:::\n<img src=x onerror=zq9>",
     "x\n```\n<img src=x onerror=zq9>",
     "plain zq9",
+    "<br>",
+    "x\n::: mermaid\n<img src=x onerror=zq9>",
+    "x\n- item zq9",
+    "x\n1. item zq9",
+    "x\n> quote zq9",
+    "x\n\n    code zq9",
+    "*em zq9*",
+    "_em zq9_",
+    "~~gone zq9~~",
+    "x\n---",
 ];
 
 /// An attack, or a string from the bytes, or both.
@@ -550,7 +561,7 @@ objective:
 ";
 
 /// The names the generated objects carry.
-struct Names {
+pub(super) struct Names {
     rule: String,
     author: String,
     org: String,
@@ -574,7 +585,7 @@ impl Names {
     }
 
     /// Plain names that nothing reads as markup.
-    fn plain() -> Self {
+    pub(super) fn plain() -> Self {
         let plain = || "Plain name".to_owned();
         Self {
             rule: plain(),
@@ -631,7 +642,7 @@ fn workspace(names: &Names) -> Option<(std::sync::Arc<MemoryFs>, Workspace)> {
 /// Every page, index page and export of the workspace of `names`, in the
 /// flavour `flavor`: each page reads without markup that a name made, and
 /// each export is JSON. `None` when the workspace does not render.
-fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, String> {
+pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, String> {
     let (fs, workspace) = workspace(names).ok_or("the workspace does not open")?;
     let resolved = &workspace.configuration().resolved;
     let settings = Settings::resolve(
@@ -688,68 +699,43 @@ fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, Stri
     Ok(written)
 }
 
-/// The HTML the pages write themselves, in every flavour, for plain names:
-/// what a name may not add to.
-fn own_html() -> &'static std::collections::BTreeSet<String> {
-    static OWN: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
-    OWN.get_or_init(|| {
-        let mut own = std::collections::BTreeSet::new();
-        for flavor in FLAVORS {
-            for (_, page) in render_all(&Names::plain(), flavor).unwrap_or_default() {
-                for event in events(&without_containers(&page)) {
-                    if let Event::Html(html) | Event::InlineHtml(html) = event {
-                        own.insert(html.to_string());
-                    }
-                }
-            }
-        }
-        own
-    })
-}
-
-/// A page reads without HTML its own code did not write, and without a link or
-/// an image that goes where an attack says (a page's own links hold a slug
-/// of the name, which holds the nonce too, and go nowhere else).
-fn no_markup_from_a_name(path: &str, page: &str, names: &Names) {
-    let read = without_containers(page);
-    let own = own_html();
-    for event in events(&read) {
-        let (kind, text, bad) = match &event {
-            Event::Html(text) | Event::InlineHtml(text) => {
-                ("HTML", text.as_ref(), !own.contains(text.as_ref()))
-            }
-            Event::Start(Tag::Link { dest_url, .. }) => (
-                "a link",
-                dest_url.as_ref(),
-                dest_url.contains("javascript:") || dest_url.contains("zq9.example"),
-            ),
-            Event::Start(Tag::Image { dest_url, .. }) => (
-                "an image",
-                dest_url.as_ref(),
-                dest_url.contains("javascript:") || dest_url.contains("zq9.example"),
-            ),
-            _ => continue,
-        };
-        if bad {
-            let message = format!(
-                "{path}: a name became {kind}: {text:?}\nnames: {:?}\n{page}",
-                [
-                    &names.rule,
-                    &names.author,
-                    &names.org,
-                    &names.threat,
-                    &names.actor,
-                    &names.objective,
-                    &names.signal
-                ]
-            );
-            panic!("{message}");
-        }
+/// A page reads as the page of plain names does, in what a name can add
+/// (`page_structure::problems`): no block, no emphasis, no HTML, no link
+/// elsewhere, no container, no table row of another width.
+fn no_markup_from_a_name(flavor: &str, path: &str, page: &str, names: &Names, complete: bool) {
+    let problems = super::page_structure::problems(flavor, path, page, complete);
+    if problems.is_empty() {
+        return;
     }
+    let all = [
+        &names.rule,
+        &names.author,
+        &names.org,
+        &names.threat,
+        &names.actor,
+        &names.objective,
+        &names.signal,
+    ];
+    let message = format!(
+        "{path}: a name changed the page: {}\nnames: {all:?}\n{page}",
+        problems
+            .iter()
+            .map(|problem| problem.text.as_str())
+            .collect::<Vec<_>>()
+            .join("; "),
+    );
+    // Emphasis alone, from a name that holds `*`, `_` or `~`, is #2873
+    // (`markdown_text` leaves them): the class is tolerated in random runs,
+    // and nothing else is.
+    let marked = all.iter().any(|name| name.contains(['*', '_', '~']));
+    if marked && problems.iter().all(|problem| problem.emphasis) {
+        known::fail("name_emphasis", &format!("name_emphasis: {message}"));
+        return;
+    }
+    panic!("{message}");
 }
 
-const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
+pub(super) const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
 
 fn pages_and_exports(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let flavor = FLAVORS[usize::from(u.arbitrary::<u8>()?) % FLAVORS.len()];
@@ -792,8 +778,10 @@ fn check_pages(names: &Names, flavor: &str) {
     }
     match result {
         Ok(written) => {
+            let paths: Vec<&str> = written.iter().map(|(path, _)| path.as_str()).collect();
+            let complete = super::page_structure::complete(flavor, &paths);
             for (path, page) in &written {
-                no_markup_from_a_name(path, page, names);
+                no_markup_from_a_name(flavor, path, page, names, complete);
             }
         }
         Err(why) => {

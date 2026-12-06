@@ -1,0 +1,10 @@
+[[known]]
+target = "docs"
+input = "known/docs/page-name-emphasis"
+issue = 2873
+
+[[class]]
+target = "docs"
+code = "name_emphasis"
+issue = 2873
+reason = "markdown_text leaves *, _ and ~~ alone, so a name is emphasis in a page; the code is emitted only for a page whose every difference from the plain page is emphasis, with such a mark in a name"
