@@ -82,6 +82,5 @@ opentide-fuzz.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true

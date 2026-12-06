@@ -20,6 +20,14 @@
 #[path = "hooks.rs"]
 mod hooks;
 
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "the test runs the loop only, and compiles the module's own tests as cfg(test) dead code"
+)]
+#[path = "guard.rs"]
+mod guard;
+
 #[expect(dead_code, reason = "the test runs the loop only")]
 #[path = "engine.rs"]
 mod engine;
@@ -33,18 +41,14 @@ const CHILD: &str = "OPENTIDE_ENGINE_TIMEOUT_CHILD";
 
 /// Sleeps three times the timeout.
 fn sleeper(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    std::thread::sleep(engine::EXEC_TIMEOUT * 3);
+    std::thread::sleep(guard::EXEC_TIMEOUT * 3);
     Ok(())
 }
 
 fn child(out: PathBuf) -> ! {
-    let _ = engine::fuzz(&engine::Options {
-        run: sleeper,
-        duration: Duration::from_secs(60),
-        seed: Some(1),
-        out,
-        seeds: Vec::new(),
-    });
+    let mut options = engine::Options::new(sleeper, Duration::from_secs(60), out);
+    options.seed = Some(1);
+    let _ = engine::fuzz(&options);
     // Not reached: the handler ends the process after saving the input.
     std::process::exit(0);
 }
@@ -75,14 +79,22 @@ fn parent() {
         .collect();
     // The objective is one input file with its name as LibAFL gives it. Its metadata and
     // bookkeeping are dot files; a `.tmp` is a write the process left unfinished.
-    let inputs: Vec<&String> = names.iter().filter(|name| !name.starts_with('.')).collect();
+    let inputs: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            !name.starts_with('.')
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_none_or(|extension| extension != "json")
+        })
+        .collect();
     assert_eq!(inputs.len(), 1, "exactly one saved input: {names:?}");
     let input = inputs[0];
+    // The monitor of `guard` saved it (LibAFL's own save keeps no metadata here: `no_meta`),
+    // with the signature beside it.
     assert!(
-        names
-            .iter()
-            .any(|name| name.starts_with(&format!(".{input}")) && name.ends_with(".metadata")),
-        "the input's metadata is complete: {names:?}"
+        names.iter().any(|name| *name == format!("{input}.json")),
+        "the signature is beside the input: {names:?}"
     );
     assert!(
         !names.iter().any(|name| {

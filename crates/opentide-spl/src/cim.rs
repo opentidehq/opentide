@@ -20,7 +20,7 @@
 //! checked.
 
 use super::scan::{
-    HiddenRule, Order, command_word, cut, end_of_brackets, end_of_macro, end_quoted, skip_comment,
+    HiddenRule, Order, command_word, cut, end_of_brackets, end_quoted, macro_end, skip_comment,
     skip_hidden, skip_ws_and_comments, split_segments, walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
@@ -388,7 +388,8 @@ fn from_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let mut j = i + "datamodel".len();
     if j < end && (bytes[j] == b':' || bytes[j] == b'=') {
         j += 1;
-    } else if j < end && !bytes[j].is_ascii_whitespace() {
+    } else if j < end && !bytes[j].is_ascii_whitespace() && skip_comment(source, j, end).is_none() {
+        // The keyword runs on into more text (`datamodelx`), not into a blank or a comment.
         return Vec::new();
     }
     let j = skip_ws_and_comments(source, j, end);
@@ -612,9 +613,14 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             continue;
         }
         if b == b'`' {
-            i = end_of_macro(bytes, i, end);
-            prev_sig = b'`';
-            prev_word_as = false;
+            // A macro, or (where the lexer reads none) a stray backtick: nothing.
+            if let Some(next) = macro_end(bytes, i, end) {
+                i = next;
+                prev_sig = b'`';
+                prev_word_as = false;
+            } else {
+                i += 1;
+            }
             continue;
         }
         if b == b'[' {

@@ -61,6 +61,7 @@ queries = ["dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
 opentide-parse.workspace = true
 serde_json.workspace = true
 insta.workspace = true
+proptest.workspace = true
 
 [build-dependencies]
 opentide-dataset = { workspace = true, features = ["encode"] }

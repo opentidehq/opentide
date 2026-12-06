@@ -24,7 +24,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut u = arbitrary::Unstructured::new(bytes);
-        let _ = (target.run)(&mut u);
+        let _ = target.call(&mut u);
     }));
     outcome.err().map(|payload| {
         payload
@@ -52,6 +52,7 @@ struct Outcome {
 fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
     let mut outcome = Outcome::default();
     let regressions = saved::crate_dir().join("regressions");
+    let mut slowest: Option<(Duration, &std::path::Path)> = None;
     for input in inputs {
         // The seeds and the corpora run tolerantly, like the random inputs: a
         // fault class `known.toml` lists does not fail them. A regression
@@ -61,6 +62,9 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         let panicked = attempt(target, &input.bytes);
         let took = started.elapsed();
         outcome.ran += 1;
+        if slowest.is_none_or(|(longest, _)| took > longest) {
+            slowest = Some((took, input.path.as_path()));
+        }
         if let Some(message) = panicked {
             outcome
                 .failed
@@ -70,6 +74,14 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
                 .failed
                 .push(format!("{}: took {took:?}", input.path.display()));
         }
+    }
+    // The slowest saved input, for a log that shows how near the limit one is.
+    if let Some((took, path)) = slowest {
+        eprintln!(
+            "{}: slowest saved input {took:?}: {}",
+            target.name,
+            path.display()
+        );
     }
     for row in known.iter().filter(|row| row.target == target.name) {
         let path = row.path();
@@ -130,15 +142,17 @@ fn random_inputs(name: &str) {
 
 /// Two tests for a target: `<target>_saved` and `<target>_random`.
 macro_rules! target {
-    ($($name:ident: $saved:ident, $random:ident;)*) => {
+    ($($(#[$meta:meta])* $name:ident: $saved:ident, $random:ident;)*) => {
         /// Every target the macro was given.
-        const LISTED: &[&str] = &[$(stringify!($name)),*];
+        const LISTED: &[&str] = &[$($(#[$meta])* stringify!($name)),*];
         $(
+            $(#[$meta])*
             #[test]
             fn $saved() {
                 saved_inputs(stringify!($name));
             }
 
+            $(#[$meta])*
             #[test]
             fn $random() {
                 random_inputs(stringify!($name));
@@ -161,6 +175,7 @@ target! {
     exabeam: exabeam_saved, exabeam_random;
     yara: yara_saved, yara_random;
     yaral: yaral_saved, yaral_random;
+    query_at: query_at_saved, query_at_random;
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;
@@ -170,14 +185,28 @@ target! {
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
+    session: session_saved, session_random;
+    message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
     lint: lint_saved, lint_random;
     fix: fix_saved, fix_random;
     index: index_saved, index_random;
+    state: state_saved, state_random;
+    promotion: promotion_saved, promotion_random;
+    rewriters: rewriters_saved, rewriters_random;
+    docs: docs_saved, docs_random;
+    // Needs tokio's paused clock: the feature that turns it on.
+    #[cfg(feature = "paused-clock")]
+    answers: answers_saved, answers_random;
+    core: core_saved, core_random;
+    catalogs: catalogs_saved, catalogs_random;
     extract: extract_saved, extract_random;
     share: share_saved, share_random;
     credentials: credentials_saved, credentials_random;
+    mcp: mcp_saved, mcp_random;
+    jsonc: jsonc_saved, jsonc_random;
+    redact: redact_saved, redact_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
@@ -194,21 +223,39 @@ fn every_target_has_its_two_replay_tests() {
 #[test]
 fn known_toml_names_real_targets_and_inputs() {
     for row in saved::known() {
+        if row.target == "answers" && !cfg!(feature = "paused-clock") {
+            continue;
+        }
         assert!(find(&row.target).is_some(), "{row:?}: no such target");
         assert!(row.path().is_file(), "{row:?}: no such file");
         assert!(row.issue > 0, "{row:?}: an issue number");
     }
 }
 
+/// Whether *message* is a failure of class *code*: `known::fail` writes the
+/// code in `[brackets]` first, and a code that another code starts with is not
+/// the same class.
+fn carries(message: &str, code: &str) -> bool {
+    message.contains(&format!("[{code}] "))
+}
+
+#[test]
+fn a_class_code_is_matched_whole() {
+    assert!(carries("[no_secret] x", "no_secret"));
+    assert!(!carries("[no_secret_datadog] x", "no_secret"));
+    assert!(!carries("[no_secret] x", "no_secret_datadog"));
+}
+
 /// Whether a known input of `class`'s target, replayed strictly, fails with a
-/// message that contains the class's code.
+/// message that carries the class's code in `[brackets]`, as `known::fail`
+/// writes it: a code that another code starts with does not match.
 fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
     rows.iter()
         .filter(|row| row.target == class.target)
         .any(|row| {
             let bytes = std::fs::read(row.path()).unwrap_or_default();
             let _scope = Scope::enter(target.name, true);
-            attempt(target, &bytes).is_some_and(|message| message.contains(&class.code))
+            attempt(target, &bytes).is_some_and(|message| carries(&message, &class.code))
         })
 }
 
@@ -220,6 +267,9 @@ fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
 fn every_class_row_has_a_known_input_that_reproduces_it() {
     let known_rows = saved::known();
     for class in known::classes() {
+        if class.target == "answers" && !cfg!(feature = "paused-clock") {
+            continue;
+        }
         let target = find(&class.target)
             .unwrap_or_else(|| panic!("known.toml: class {class:?}: no such target"));
         assert!(class.issue > 0, "{class:?}: an issue number");
@@ -245,7 +295,8 @@ mod mechanics {
     fn picky(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         assert!(
             !opentide_fuzz::input::rest(u).starts_with(b"bad"),
-            "a bad input"
+            // As `known::fail` writes a failure of a class.
+            "[a bad input] a bad input"
         );
         Ok(())
     }

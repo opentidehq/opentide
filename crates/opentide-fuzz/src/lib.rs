@@ -17,7 +17,9 @@ use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 
+pub mod dictionary;
 pub mod generate;
+pub mod global;
 pub mod input;
 pub mod known;
 pub mod oracles;
@@ -43,6 +45,18 @@ pub struct Target {
     pub run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>,
 }
 
+impl Target {
+    /// Runs the target on `u`, holding [`global::GLOBAL_STATE`]: the one path
+    /// the replay and the random runs take.
+    ///
+    /// # Errors
+    /// The target's own: an input too short or malformed for it.
+    pub fn call(&self, u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let _held = global::hold(self.name);
+        (self.run)(u)
+    }
+}
+
 /// Every target, the areas' in [`targets`] concatenated, in a fixed order.
 pub fn all() -> &'static [Target] {
     static ALL: OnceLock<Vec<Target>> = OnceLock::new();
@@ -53,6 +67,7 @@ pub fn all() -> &'static [Target] {
             targets::tide::TARGETS,
             targets::tide::objects::TARGETS,
             targets::tide::workspace::TARGETS,
+            targets::tide::state_rewriters::TARGETS,
             targets::lsp::TARGETS,
             targets::cli::TARGETS,
             targets::connectors::TARGETS,

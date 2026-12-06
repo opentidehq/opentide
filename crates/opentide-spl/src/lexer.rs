@@ -6128,6 +6128,162 @@ mod tests {
         assert_eq!(kinds("``x`")[0].0, K::ERROR_TOKEN);
     }
 
+    /// A comment ends where the lexer ends it, for the text scanners too: the lint and
+    /// the scans of `scan` hide a comment's bytes by `skip_comment`, and a closing run of
+    /// four or more backticks is one lexeme, so a macro glued to it is not its opener
+    /// (#2828: `skip_comment` ended after the first three and read `` `m` `` as a macro).
+    #[test]
+    fn skip_comment_ends_a_comment_where_the_lexer_does() {
+        let bodies = ["", "a", " x ", "a`", "a``", "`a"];
+        let tails = ["", "x", "`m` *foo*", " `m`", "````"];
+        let mut checked = 0;
+        for open in 3..=8 {
+            for close in 0..=8 {
+                for body in bodies {
+                    for tail in tails {
+                        let text = format!("{}{body}{}{tail}", "`".repeat(open), "`".repeat(close));
+                        let Some((Tick::Comment, end)) = scan_tick(&text) else {
+                            continue;
+                        };
+                        assert_eq!(
+                            crate::scan::skip_comment(&text, 0, text.len()),
+                            Some(end),
+                            "{text:?}"
+                        );
+                        // Bounded by a stage's end inside the comment: no further than it.
+                        for stop in 0..=text.len() {
+                            let bounded = crate::scan::skip_comment(&text, 0, stop);
+                            assert!(bounded.is_none_or(|n| n <= stop), "{text:?} up to {stop}");
+                            if stop >= end {
+                                assert_eq!(bounded, Some(end), "{text:?} up to {stop}");
+                            }
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 500, "{checked} comments compared");
+        // The tree agrees: the macro glued to a four-backtick close is no macro.
+        let tokens = kinds("```note````m` x");
+        assert_eq!(tokens[0], (K::COMMENT, "```note````"), "{tokens:?}");
+    }
+
+    /// What the lexer reads at the backtick at `at` of `text[..end]`, as `skip_hidden` answers:
+    /// the end of a comment or a macro, `None` for a stray backtick.
+    fn lexer_tick(text: &str, at: usize, end: usize) -> Option<usize> {
+        scan_tick(text.get(at..end)?).map(|(_, len)| at + len)
+    }
+
+    /// The text scanners read comments and macros as the lexer does (#2828, #2840): at every
+    /// backtick of every text over an alphabet that makes all the shapes (runs of backticks, a
+    /// name, parentheses, a character that is none), and at every end it may be cut at.
+    #[test]
+    fn skip_hidden_reads_a_backtick_as_the_lexer_does() {
+        let alphabet = ['`', 'a', '(', ')', '-'];
+        let mut texts: Vec<String> = vec![String::new()];
+        let mut start = 0;
+        let mut compared = 0usize;
+        for length in 1..=8 {
+            let end = texts.len();
+            for i in start..end {
+                for c in alphabet {
+                    let mut text = texts[i].clone();
+                    text.push(c);
+                    texts.push(text);
+                }
+            }
+            start = end;
+            for text in &texts[start..] {
+                for (at, _) in text.match_indices('`') {
+                    // Every end for the short texts, the whole text for the long.
+                    let ends: Vec<usize> = if length <= 6 {
+                        (at + 1..=text.len()).collect()
+                    } else {
+                        vec![text.len()]
+                    };
+                    for end in ends {
+                        assert_eq!(
+                            crate::scan::skip_hidden(text, at, end),
+                            lexer_tick(text, at, end),
+                            "{text:?} at {at} up to {end}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(compared > 500_000, "{compared} comparisons");
+    }
+
+    /// The name class of a macro, byte by byte: every ASCII byte, and a character that is none,
+    /// in each place a name byte can stand (first, last, and before its arguments).
+    #[test]
+    fn a_macros_name_class_is_the_lexers() {
+        let mut compared = 0;
+        let bytes = (0u8..128).map(char::from).chain(['é', '\u{1F600}']);
+        for c in bytes {
+            for text in [
+                format!("`{c}`"),
+                format!("`a{c}`"),
+                format!("`{c}b`"),
+                format!("`a{c}b`"),
+                format!("`{c}(x)`"),
+                format!("`a{c}(x)`"),
+                format!("`a({c})`"),
+                format!("`a(x){c}`"),
+            ] {
+                assert_eq!(
+                    crate::scan::skip_hidden(&text, 0, text.len()),
+                    lexer_tick(&text, 0, text.len()),
+                    "{text:?}"
+                );
+                compared += 1;
+            }
+        }
+        assert_eq!(compared, 130 * 8);
+    }
+
+    /// The same at random over a wider alphabet (quotes, a backslash, a line break): wherever the
+    /// lexer reads a closed `"` string, the scan ends it at the same byte. (An unclosed one is
+    /// read to the end of the text by the scanners and not at all by the lexer: #2827's `perf`
+    /// reads it as the lexer does, and the plan's scans, which only skip, keep the old end.)
+    #[test]
+    fn skip_hidden_ends_a_closed_string_where_the_lexer_does() {
+        let alphabet: Vec<char> = "`\"'a( )-\n_".chars().collect();
+        let mut seed: u32 = 99;
+        let mut compared = 0;
+        for _ in 0..60_000 {
+            let mut text = String::new();
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            for _ in 0..=((seed >> 16) % 18) {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                text.push(alphabet[((seed >> 16) as usize) % alphabet.len()]);
+            }
+            for (at, _) in text.match_indices(['`', '"']) {
+                let rest = text.get(at..).unwrap();
+                if rest.starts_with('"') {
+                    let mut miss = [(0, 0); 2];
+                    if let Some(len) = string_reference(rest, false, &mut miss, 0) {
+                        assert_eq!(
+                            crate::scan::skip_hidden(&text, at, text.len()),
+                            Some(at + len),
+                            "{text:?} at {at}"
+                        );
+                        compared += 1;
+                    }
+                } else {
+                    assert_eq!(
+                        crate::scan::skip_hidden(&text, at, text.len()),
+                        lexer_tick(&text, at, text.len()),
+                        "{text:?} at {at}"
+                    );
+                }
+            }
+        }
+        assert!(compared > 2_000, "{compared} closed strings compared");
+    }
+
     #[test]
     fn a_directive_takes_raw_text() {
         let tokens = kinds("TERM(EventID=4688) x=1");

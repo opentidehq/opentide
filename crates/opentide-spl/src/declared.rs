@@ -17,7 +17,7 @@
 
 use super::Catalog;
 use super::scan::{
-    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_of_macro, end_quoted,
+    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_quoted, macro_end,
     skip_comment, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
@@ -169,7 +169,8 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
                 continue;
             }
             b'`' => {
-                i = end_of_macro(bytes, i, end);
+                // A macro, or a stray backtick (the lexer reads no macro there): skipped.
+                i = macro_end(bytes, i, end).unwrap_or(i + 1);
                 negate_next = false;
                 continue;
             }
@@ -236,10 +237,11 @@ fn end_of_term(bytes: &[u8], mut i: usize, end: usize) -> usize {
 )]
 fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize)>, bool)>, usize) {
     let bytes = source.as_bytes();
-    // Blanks and comments (trivia) between the field and its operator.
+    // Blanks (any white space, a line break included: Splunk reads `sourcetype\n=x` as
+    // `sourcetype=x`) and comments (trivia) between the field and its operator.
     let mut j = i;
     loop {
-        while j < end && bytes[j] == b' ' {
+        while j < end && bytes[j].is_ascii_whitespace() {
             j += 1;
         }
         match skip_comment(source, j, end) {

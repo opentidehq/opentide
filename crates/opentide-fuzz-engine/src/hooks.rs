@@ -16,7 +16,7 @@
 use libafl::Error;
 use libafl::observers::cmp::{CmpMap, CmpValues};
 use libafl_bolts::HasLen;
-use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// How many comparisons one execution logs; the rest are dropped.
@@ -25,6 +25,17 @@ pub const LOG_CAPACITY: usize = 1 << 14;
 /// The most case values a switch table may claim: the words of `count + 2` entries must fit
 /// in `isize::MAX` bytes, the bound `slice::from_raw_parts` states.
 const MAX_CASES: usize = isize::MAX as usize / size_of::<u64>() - 2;
+
+/// How many entries one comparison "site" may log between two clears, unless told otherwise.
+///
+/// LLVM's hooks name no call site, so a site is stood in for by what repeats at one: the constant
+/// of a constant comparison (a switch logs every case's constant at every call, and a hot
+/// `x == CONST` in a loop logs the same constant with a different `x` each time), or the pair of
+/// operands of any other. 0 is no bound.
+pub const DEFAULT_PER_SITE: u8 = 4;
+
+/// The sites the bound tells apart; a collision shares one site's allowance.
+const SITES: usize = 1 << 11;
 
 /// The bit of an entry's width byte that says the left operand is a compile-time
 /// constant (`__sanitizer_cov_trace_const_cmp*`, the switch's cases).
@@ -40,6 +51,13 @@ pub struct CmpLog<const N: usize> {
     right: [AtomicU64; N],
     /// The operands' width in bytes (1, 2, 4 or 8), with [`CONSTANT`] set for a constant.
     width: [AtomicU8; N],
+    /// Entries a site may log (0: no bound).
+    per_site: AtomicU8,
+    /// Which clear the allowances below belong to.
+    generation: AtomicU32,
+    /// Per site: the generation (high 32 bits), a tag of the site's key (next 16) and the entries
+    /// it has logged since (low 16).
+    sites: [AtomicU64; SITES],
 }
 
 /// One logged comparison.
@@ -64,7 +82,48 @@ impl<const N: usize> CmpLog<N> {
             left: [const { AtomicU64::new(0) }; N],
             right: [const { AtomicU64::new(0) }; N],
             width: [const { AtomicU8::new(0) }; N],
+            per_site: AtomicU8::new(DEFAULT_PER_SITE),
+            generation: AtomicU32::new(1),
+            sites: [const { AtomicU64::new(0) }; SITES],
         }
+    }
+
+    /// Sets how many entries a site may log between clears (0: no bound).
+    pub fn set_per_site(&self, most: u8) {
+        self.per_site.store(most, Relaxed);
+    }
+
+    /// Whether the site of this comparison has used its allowance; counts one otherwise.
+    fn site_is_full(&self, left: u64, right: u64, width: u8, left_is_constant: bool) -> bool {
+        let most = u64::from(self.per_site.load(Relaxed));
+        if most == 0 {
+            return false;
+        }
+        // A cheap mix of what stands for the site; the table is indexed by the low bits and
+        // tagged with the next 16.
+        let site = if left_is_constant {
+            left ^ 0x9e37_79b9_7f4a_7c15
+        } else {
+            left.rotate_left(17) ^ right.wrapping_mul(0xff51_afd7_ed55_8ccd)
+        };
+        let key = (site ^ (site >> 29)).wrapping_mul(0xc4ce_b9fe_1a85_ec53)
+            ^ u64::from(width)
+            ^ u64::from(left_is_constant);
+        let key = key ^ (key >> 32);
+        let slot = &self.sites[usize::try_from(key).unwrap_or(0) % SITES];
+        let tag = (key >> 12) & 0xffff;
+        let generation = u64::from(self.generation.load(Relaxed));
+        let seen = slot.load(Relaxed);
+        let count = if seen >> 32 == generation && (seen >> 16) & 0xffff == tag {
+            seen & 0xffff
+        } else {
+            0
+        };
+        if count >= most {
+            return true;
+        }
+        slot.store(generation << 32 | tag << 16 | (count + 1), Relaxed);
+        false
     }
 
     /// Records a comparison of `width` bytes. Equal operands teach the mutator
@@ -72,7 +131,10 @@ impl<const N: usize> CmpLog<N> {
     /// not one LLVM emits; both are dropped, as are entries past the capacity.
     #[inline]
     pub fn record(&self, left: u64, right: u64, width: u8, left_is_constant: bool) {
-        if left == right || !matches!(width, 1 | 2 | 4 | 8) {
+        if left == right
+            || !matches!(width, 1 | 2 | 4 | 8)
+            || self.site_is_full(left, right, width, left_is_constant)
+        {
             return;
         }
         let at = self.next.fetch_add(1, Relaxed);
@@ -105,9 +167,17 @@ impl<const N: usize> CmpLog<N> {
         })
     }
 
+    /// Every entry the hooks tried to log since the last clear, the dropped ones included.
+    #[must_use]
+    pub fn attempts(&self) -> usize {
+        self.next.load(Relaxed)
+    }
+
     /// Empties the log for the next execution.
     pub fn clear(&self) {
         self.next.store(0, Relaxed);
+        // The allowances restart: a new generation makes every site's count stale.
+        self.generation.fetch_add(1, Relaxed);
     }
 }
 
@@ -139,6 +209,46 @@ impl Entry {
 /// The log the hooks write to.
 static LOG: CmpLog<LOG_CAPACITY> = CmpLog::new();
 
+/// How full the log was when it was cleared, over every clear: the logs, the entries they held
+/// and the logs that had dropped some.
+static CLEARS: AtomicU64 = AtomicU64::new(0);
+static ENTRIES: AtomicU64 = AtomicU64::new(0);
+static OVERFLOWED: AtomicU64 = AtomicU64::new(0);
+
+/// How many entries the comparison log holds now.
+#[cfg(test)]
+#[must_use]
+pub fn log_len() -> usize {
+    LOG.len()
+}
+
+/// Logs one comparison as the hooks do, for a test target that has no instrumented code.
+#[cfg(test)]
+pub fn log_comparison(left: u64, right: u64) {
+    LOG.record(left, right, 8, false);
+}
+
+/// Empties the comparison log: an execution starts with the log of its own input, not of the
+/// executions since the last observer reset.
+pub fn clear_log() {
+    LOG.clear();
+}
+
+/// Sets how many entries one comparison site may log between clears (0: no bound).
+pub fn set_per_site(most: u8) {
+    LOG.set_per_site(most);
+}
+
+/// What the log held when it was cleared, summed: `(clears, entries, clears that dropped some)`.
+#[must_use]
+pub fn fill() -> (u64, u64, u64) {
+    (
+        CLEARS.load(Relaxed),
+        ENTRIES.load(Relaxed),
+        OVERFLOWED.load(Relaxed),
+    )
+}
+
 /// The process-wide comparison log as a [`CmpMap`], for `StdCmpObserver`.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GlobalCmpLog;
@@ -167,6 +277,11 @@ impl CmpMap for GlobalCmpLog {
     }
 
     fn reset(&mut self) -> Result<(), Error> {
+        CLEARS.fetch_add(1, Relaxed);
+        ENTRIES.fetch_add(LOG.len() as u64, Relaxed);
+        if LOG.attempts() > LOG_CAPACITY {
+            OVERFLOWED.fetch_add(1, Relaxed);
+        }
         LOG.clear();
         Ok(())
     }
@@ -367,6 +482,39 @@ mod tests {
         assert_eq!(log.len(), 0);
         log.record(9, 10, 1, false);
         assert_eq!(log.entry(0).map(|e| e.left), Some(9));
+    }
+
+    #[test]
+    fn a_site_logs_a_few_entries_between_clears() {
+        let log = CmpLog::<64>::new();
+        // A hot comparison against one constant, with a different value each time.
+        for value in 0..50 {
+            log.record(0xabcd, value + 1000, 4, true);
+        }
+        assert_eq!(log.len(), usize::from(DEFAULT_PER_SITE));
+        // A switch logs the same cases at every call: each case once is kept, not each call.
+        let switch = CmpLog::<64>::new();
+        for _ in 0..30 {
+            for case in 1..=8 {
+                switch.record(case, 99, 1, true);
+            }
+        }
+        assert_eq!(switch.len(), 8 * usize::from(DEFAULT_PER_SITE));
+        // The allowance returns after a clear.
+        log.clear();
+        log.record(0xabcd, 7, 4, true);
+        assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn a_bound_of_zero_is_no_bound() {
+        let log = CmpLog::<64>::new();
+        log.set_per_site(0);
+        for value in 0..50 {
+            log.record(0xabcd, value + 1000, 4, true);
+        }
+        assert_eq!(log.len(), 50);
+        assert_eq!(log.attempts(), 50);
     }
 
     #[test]

@@ -1,0 +1,14 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5b5c211b185225019c1c5373a5e93996ed45394a99334a5ac91e8233ac9e95bd # shrinks to text = "```<img onerror=1>````"
+cc 9e27e9c79d7b584a07cc160d316f1fbb5215b468e49af9a02b7b3559d6d7de5b # shrinks to text = "<img onerror=1>`<img onerror=1>\n> `"
+cc 3bdddc2f433ed251e2451199d70c5edb95c47057def0413b203f93e084c55b65 # shrinks to text = "`\n<?`"
+cc 75117c1c5aaa9293ebc6d8a6865782f454ef1e9545be42678f028278a563b30f # shrinks to text = "`\n`<img onerror=1>`"
+cc a174933c1164c2efa47a73dddc871bb33ad8092e6b9888958132388a1d0645d9 # shrinks to text = "`\n`<??>`;"
+cc dc010a00776fc7eb8b4531041ddd88cba6c132a1476cb3709a5bdf1b9ac6d949 # shrinks to text = "````<img onerror=1>\r\\`"
+cc 11d2d8ed708820820f465a5577258f1e2f656e080ad83a42a36de7b0c2179579 # shrinks to text = "\\``\n<a href=\"`\"><a href=\"`\">"
+cc 648ed80a3dce08260b8d98f135b814fea3e8d712fdded21661845ea697406b17 # shrinks to text = " ~~~\n~~~\n<img onerror=1>"

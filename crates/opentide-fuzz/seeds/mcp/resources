@@ -1,0 +1,6 @@
+read opentide://index
+read opentide://rules
+read opentide://threats
+read opentide://objectives
+read opentide://vocabularies
+read opentide://platforms
