@@ -39,6 +39,7 @@ WRITES = {
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
     ("engine-fuzz.yml", "report"): {"issues"},
+    ("engine-fuzz-weekly.yml", "replay-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -381,12 +382,77 @@ def test_the_nightly_is_one_workflow() -> None:
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
 
 
+def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one_job() -> None:
+    """The replay's mutants and the differentials cost runner-hours: on a schedule or by hand,
+    never on a pull request or a push. The mutants are sharded by the plan and time-boxed like
+    the nightly's; the replay is the one judge, with its own baseline (cargo-mutants' would
+    run the mutated crate's tests); only the report writes; the last release is the pinned
+    one and the vendor oracles are oracle.yml's, fed the week's entries."""
+    path = WORKFLOWS / "engine-fuzz-weekly.yml"
+    workflow = load(path)
+    assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
+    jobs = workflow["jobs"]
+    assert {
+        j for j, job in jobs.items() if (job.get("permissions") or {}).get("issues") == "write"
+    } == {"replay-report"}
+    assert jobs["plan"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["differential"]["permissions"] == {"contents": "read", "actions": "read"}
+    shards = jobs["replay"]
+    assert shards["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
+    assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["max-parallel"] <= 12
+    script = next(
+        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
+    )
+    assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
+    assert "weekly_fuzz.py mutants-args --plan replay-plan" in script and '"${scope[@]}"' in script
+    assert "--baseline skip" in script and "-- --test replay -E" in script
+    assert "--cargo-test-arg=--profile=mutants" in script
+    baseline = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Baseline"))
+    assert "--package opentide-fuzz" in baseline["run"] and "--test replay" in baseline["run"]
+    order = [s.get("name", "") for s in shards["steps"]]
+    assert order.index(baseline["name"]) < order.index("The shard's mutants, time-boxed")
+    assert int(shards["env"]["MUTANTS_MINUTES"]) + 30 <= shards["timeout-minutes"]
+    planner = (ROOT / "scripts" / "ci" / "nightly_mutants.py").read_text(encoding="utf-8")
+    box = re.search(r"^BOX_MINUTES = (\d+)$", planner, re.MULTILINE)
+    assert box is not None and int(shards["env"]["MUTANTS_MINUTES"]) == int(box[1])
+    assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
+    # The corpus is read from the nightly's artifact and no job commits anything.
+    for job in jobs.values():
+        text = yaml.safe_dump(job)
+        assert "git push" not in text and "git commit" not in text
+    assert jobs["oracles"]["uses"] == "./.github/workflows/oracle.yml"
+    assert jobs["oracles"]["with"] == {"feed": "fuzz-oracle-feed"}
+    differential = "\n".join(str(s.get("run", "")) for s in jobs["differential"]["steps"])
+    assert "weekly_fuzz.py release" in differential and "weekly_fuzz.py compare" in differential
+    assert "--old release-bin/opentide-release" in differential
+    assert (ROOT / "scripts" / "ci" / "last_release.toml").is_file()
+
+
+def test_the_oracles_run_without_a_feed_as_they_always_did() -> None:
+    """oracle.yml's `feed` input narrows it to the oracles that read the week's entries and
+    leaves the rest of the jobs alone: with no feed, every job's condition is as it was."""
+    jobs = load(WORKFLOWS / "oracle.yml")["jobs"]
+    fed = {"kql", "falco", "yara", "elastic"}
+    for job_id, job in jobs.items():
+        condition = str(job.get("if", ""))
+        if job_id in fed:
+            assert "inputs.feed" not in condition, job_id
+        else:
+            assert "inputs.feed == ''" in condition, job_id
+    # The reports of the fed jobs are uploaded only for a feed.
+    for job_id in fed:
+        steps = jobs[job_id]["steps"]
+        uploads = [s for s in steps if str(s.get("name", "")) == "Upload the feed's report"]
+        assert len(uploads) == 1 and "inputs.feed != ''" in uploads[0]["if"], job_id
+
+
 def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     """Mutants cost runner-hours: never on a pull request or a push, sharded and time-boxed,
     and survivors never fail the nightly (only a shard's own error does)."""
     jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
     for path in ALL:
-        if path.name != "nightly.yml":
+        # The weekly replay's mutants (engine-fuzz-weekly.yml) have their own contract below.
+        if path.name not in ("nightly.yml", "engine-fuzz-weekly.yml"):
             assert "cargo mutants" not in path.read_text(encoding="utf-8"), path.name
     plan, shards, report = jobs["mutants-plan"], jobs["mutants"], jobs["mutants-report"]
     assert "nightly_mutants.py plan" in "\n".join(str(s.get("run", "")) for s in plan["steps"])

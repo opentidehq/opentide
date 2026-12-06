@@ -1,0 +1,1041 @@
+"""The weekly fuzz checks (engine-fuzz-weekly.yml): the replay's mutation score, the differentials.
+
+`nightly_fuzz.py` grows the corpus each night; this is what the week adds around
+it (epic #2759, #2783). Nothing here runs on a pull request.
+
+    mutants-plan   Lists each parser crate's mutants (`cargo mutants --list`), draws
+                   a sample of at most --per-crate of them (seeded by the ISO week,
+                   so a rerun draws the same) and packs the sample into shards by
+                   the nightly's packing (`nightly_mutants.pack`). Writes
+                   `shards.json` to --out and the matrix to GITHUB_OUTPUT.
+    mutants-args   One shard's arguments for cargo-mutants, one a line: the crates it
+                   mutates, the package whose tests judge them (`opentide-fuzz`, its
+                   replay) and one anchored regular expression for each mutant.
+    mutants-report Reads the shards' `mutants.out` folders (as the nightly's report
+                   does), lists the survivors in the summary and files one issue per
+                   crate with survivors no issue holds yet (`--file-issues`), in the
+                   nightly's format and with its dedupe keys, under a label of its own:
+                   a mutant the unit tests miss and one the replay misses are
+                   different gaps.
+    corpus-runs    The runs of the nightly's newest `fuzz-corpus` artifact and of the one a
+                   week older, which the other commands read.
+    new-entries    The week's new corpus entries: those of the nightly's `fuzz-corpus`
+                   that last week's does not hold, at most --per-target of each
+                   language target, read as the targets read them (`fuzz-render`).
+                   Writes `queries.jsonl` (every query input) and `feed/` (the
+                   five languages the vendor oracles read) to --out.
+    release        Fetches the last released `opentide` binary: the asset and the
+                   SHA-256 `last_release.toml` pins, checked before it is made
+                   executable.
+    compare        Runs every query of `queries.jsonl` through the last release and
+                   through the current binary (`validate query --json`) and lists
+                   where they disagree, in acceptance or in diagnostic codes.
+    summary        The two parts, and the vendor oracles' feed reports, as one
+                   summary.
+
+Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
+``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
+``GITHUB_RUN_ID``, ``GITHUB_OUTPUT`` and ``GITHUB_STEP_SUMMARY``.
+
+The standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import contextlib
+import datetime
+import hashlib
+import importlib
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+def _sibling(name: str) -> Any:
+    """A module of this folder (`scripts/ci` is not a package)."""
+    here = str(Path(__file__).resolve().parent)
+    sys.path.insert(0, here)
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(here)
+
+
+nm = _sibling("nightly_mutants")
+nf = _sibling("nightly_fuzz")
+
+Run = Callable[..., str]
+run = nm.run
+gh = nm.gh
+
+#: The crates the mutation score covers: the parsers.
+PARSER_CRATES = (
+    "opentide-parse",
+    "opentide-kql",
+    "opentide-spl",
+    "opentide-esql",
+    "opentide-eql",
+    "opentide-kuery",
+    "opentide-lucene",
+    "opentide-falco",
+    "opentide-cql",
+    "opentide-exabeam",
+    "opentide-datadog",
+    "opentide-yaral",
+    "opentide-yara",
+)
+#: The package whose tests judge each mutant: the replay of the saved inputs.
+TEST_PACKAGE = "opentide-fuzz"
+#: Mutants drawn from each crate.
+PER_CRATE = 200
+#: Seconds a mutant of the replay takes (the crate and the harness rebuild, then the
+#: replay), until a week's report has measured it: the plan's estimate.
+REPLAY_SECONDS = 90.0
+#: The label of the issues this files, and the hidden marker of their keys. Not the
+#: nightly's `mutants`: its keys are survivors of a package's own tests.
+LABEL = "fuzz-mutants"
+KEY_MARKER = re.compile(r"<!-- fuzz-mutants-keys: ([0-9a-f ]+) -->")
+#: Every issue also carries the fuzzing epic's label.
+LABELS = ("area:fuzzing", LABEL)
+#: The most issues one week files; the rest fold into one.
+MAX_ISSUES = 10
+#: The epic every issue names.
+EPIC = "#2759"
+SHARDS_FILE = "shards.json"
+
+#: The query languages the fuzz targets read, and the extension `validate query --file`
+#: reads each in (a language of `docs/cli/validate.md`).
+QUERY_TARGETS = {
+    "kql": "kql",
+    "spl": "spl",
+    "esql": "esql",
+    "eql": "eql",
+    "kuery": "kuery",
+    "lucene": "lucene",
+    "falco": "falco",
+    "cql": "cql",
+    "datadog": "datadog",
+    "exabeam": "exabeam",
+    "yara": "yar",
+    "yaral": "yaral",
+}
+#: The targets the vendor oracles of `oracle.yml` read (Kusto.Language, Kibana's kuery
+#: grammar, Lucene's QueryParser, YARA-X and Falco), and the extension of each one's feed.
+VENDOR_TARGETS = {
+    "kql": "kql",
+    "kuery": "kuery",
+    "lucene": "lucene",
+    "yara": "yar",
+    "falco": "falco",
+}
+#: New corpus entries read from each target in a week.
+PER_TARGET = 400
+#: The pinned release the comparison runs against.
+PIN_FILE = Path(__file__).resolve().with_name("last_release.toml")
+
+
+def write_outputs(values: Mapping[str, str]) -> None:
+    nm.write_outputs(values)
+
+
+def summarise(text: str) -> None:
+    nm.summarise(text)
+
+
+# --- The mutation score of the replay -------------------------------------------
+
+
+def rust_regex(text: str) -> str:
+    """`text` as a Rust regular expression that matches it exactly, whole.
+
+    Only what the `regex` crate reads as an operator is escaped: a mutant's name has
+    spaces, colons and arrows in it, which an escape would only make unreadable.
+    """
+    return "^" + re.sub(r"([\\.+*?()|\[\]{}^$#&~-])", r"\\\1", text) + "$"
+
+
+def week_seed(today: datetime.date | None = None) -> str:
+    """The ISO week, `2026-W49`: what a week's sample is seeded by."""
+    year, week, _ = (today or datetime.datetime.now(datetime.UTC).date()).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def sample(names: Sequence[str], count: int, seed: str) -> list[str]:
+    """At most `count` of `names`, drawn by `seed` and returned in their order."""
+    ordered = sorted(names)
+    if len(ordered) <= count:
+        return ordered
+    return sorted(random.Random(seed).sample(ordered, count))
+
+
+@dataclass(frozen=True)
+class ReplayShard:
+    """One shard: the mutants it runs, by crate."""
+
+    names: dict[str, list[str]]
+    seconds: float
+
+    @property
+    def crates(self) -> list[str]:
+        return sorted(self.names)
+
+    @property
+    def mutants(self) -> int:
+        return sum(len(v) for v in self.names.values())
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "crates": self.crates,
+            "mutants": self.mutants,
+            "seconds": round(self.seconds),
+            "names": self.names,
+        }
+
+    @classmethod
+    def from_json(cls, entry: Mapping[str, Any]) -> ReplayShard:
+        return cls({k: list(v) for k, v in entry["names"].items()}, float(entry["seconds"]))
+
+    def arguments(self) -> list[str]:
+        """cargo-mutants' arguments: its crates, the replay as the judge, and its mutants."""
+        argv: list[str] = []
+        for crate in self.crates:
+            argv += ["--package", crate]
+        argv += ["--test-package", TEST_PACKAGE]
+        for crate in self.crates:
+            for name in self.names[crate]:
+                argv += ["--re", rust_regex(name)]
+        return argv
+
+
+def plan_replay_shards(
+    samples: Mapping[str, Sequence[str]],
+    budget: float = nm.SHARD_SECONDS,
+    cap: int = nm.MAX_SHARDS,
+    seconds: float = REPLAY_SECONDS,
+) -> list[ReplayShard]:
+    """The sample packed into shards of the nightly's time: a crate that needs more than
+    one gets slices of its sample (every k-th mutant), the rest share."""
+    costs = {crate: {"seconds": seconds, "mutants": 0.0} for crate in samples}
+    counts = {crate: len(names) for crate, names in samples.items()}
+    planned = nm.plan_shards(counts, costs, budget, cap)
+    shards: list[ReplayShard] = []
+    for entry in planned:
+        names: dict[str, list[str]] = {}
+        for crate in entry.packages:
+            ordered = list(samples[crate])
+            names[crate] = ordered[entry.part :: entry.parts] if entry.parts > 1 else ordered
+        shards.append(ReplayShard(names, entry.seconds))
+    return shards
+
+
+def list_mutants(crate: str, root: Path, cargo: Run) -> list[Any]:
+    """Every mutant of `crate` (`cargo mutants --list --json`)."""
+    listed = cargo("cargo", "mutants", "--list", "--json", "--package", crate, cwd=root)
+    return [nm.Mutant.from_json(e) for e in json.loads(listed or "[]")]
+
+
+def plan_mutants(args: argparse.Namespace, cargo: Run = run) -> int:
+    crates = [c for c in args.crates.split(",") if c] if args.crates else list(PARSER_CRATES)
+    unknown = sorted(set(crates) - set(PARSER_CRATES))
+    if unknown:
+        raise ValueError(f"not parser crates: {', '.join(unknown)}")
+    seed = args.seed or week_seed()
+    drawn: dict[str, list[str]] = {}
+    lines = [
+        f"### Replay mutants: sample of {args.per_crate} per crate (seed {seed})\n\n",
+        "| Crate | Mutants | Sampled |\n|---|---|---|\n",
+    ]
+    for crate in crates:
+        names = [m.name for m in list_mutants(crate, args.root, cargo)]
+        if not names:
+            raise ValueError(f"{crate}: cargo mutants lists no mutant")
+        drawn[crate] = sample(names, args.per_crate, f"{seed}:{crate}")
+        lines.append(f"| {crate} | {len(names)} | {len(drawn[crate])} |\n")
+    shards = plan_replay_shards(drawn)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / SHARDS_FILE).write_text(
+        json.dumps([s.to_json() for s in shards], indent=1) + "\n", encoding="utf-8"
+    )
+    lines.append(
+        f"\n{len(shards)} shard(s), about {round(max(s.seconds for s in shards) / 60)} "
+        "minutes each.\n"
+    )
+    summarise("".join(lines))
+    write_outputs(
+        {
+            "shard-count": str(len(shards)),
+            "shards": json.dumps({"shard": list(range(len(shards)))}),
+        }
+    )
+    return 0
+
+
+def mutants_args(args: argparse.Namespace) -> int:
+    shards = json.loads((args.plan / SHARDS_FILE).read_text(encoding="utf-8"))
+    sys.stdout.write(
+        "".join(f"{a}\n" for a in ReplayShard.from_json(shards[args.shard]).arguments())
+    )
+    return 0
+
+
+def replay_wording(corpus_run: str) -> Any:
+    """The issue text of a survivor of the replay (the nightly's, reworded)."""
+
+    def title(group: Any, count: int) -> str:
+        plural = "s" if count != 1 else ""
+        return f"Fuzz replay mutation testing: {count} survivor{plural} in {group.reference}"
+
+    def intro(group: Any, count: int, context: Mapping[str, str]) -> str:
+        plural = "s" if count != 1 else ""
+        return (
+            "The weekly mutation testing of the fuzz replay "
+            f"([run]({context['run_url']}), {epic()}) "
+            f"found {count} mutant{plural} of `{group.reference}` that the replay does not catch: "
+            "each change below builds, and every saved input of every target still passes, "
+            f"the nightly's corpus (run {corpus_run or 'none'}) included. Each mutant is judged by "
+            f"`cargo nextest run -p {TEST_PACKAGE} --test replay` and nothing else."
+        )
+
+    def reproduce(group: Any) -> str:
+        crates = sorted({m.package for m in group.mutants})
+        files = sorted({m.file for m in group.mutants})
+        scope = (
+            " ".join(f"--package {c}" for c in crates) + " " + " ".join(f"-f {f}" for f in files)
+        )
+        return (
+            f"OPENTIDE_FUZZ_CORPUS=<the fuzz-corpus artifact of run {corpus_run or 'N'}> \\\n"
+            f"  cargo mutants --in-place {scope} --test-package {TEST_PACKAGE} \\\n"
+            "  -- --test replay"
+        )
+
+    advice = (
+        "For each one, either grow what the replay holds so that it fails on it (a seed in "
+        "`crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, a generator that reaches "
+        "the code), or, if it cannot change behaviour (an equivalent mutant), say so here with "
+        "the reason. A package's own unit tests may already catch it: this is the mutation score "
+        "of the replay alone, the nightly's `mutants` issues are the unit tests'. "
+        "The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the working loop."
+    )
+    return nm.Wording(
+        title=title, intro=intro, advice=advice, reproduce=reproduce, marker="fuzz-mutants-keys"
+    )
+
+
+def epic() -> str:
+    return f"part of {EPIC}"
+
+
+def fold_groups(groups: list[Any], limit: int) -> list[Any]:
+    """At most `limit` groups: the smallest fold into one issue that names its crates."""
+    if len(groups) <= limit:
+        return groups
+    kept, rest = groups[: limit - 1], groups[limit - 1 :]
+    other = nm.Group(
+        title=", ".join(g.reference for g in rest),
+        reference=f"{len(rest)} more crates",
+        mutants=[m for g in rest for m in g.mutants],
+    )
+    return [*kept, other]
+
+
+def group_by_crate(mutants: Sequence[Any]) -> list[Any]:
+    """The survivors by crate, the most first."""
+    groups: dict[str, Any] = {}
+    for mutant in mutants:
+        group = groups.setdefault(mutant.package, nm.Group(title="", reference=mutant.package))
+        group.mutants.append(mutant)
+    return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
+
+
+def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run) -> int:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
+    shards = [nm.read_shard(args.shards / f"replay-shard-{i}", i) for i in range(args.shard_count)]
+    missing = [s.index for s in shards if not s.reported]
+    listed = [m for s in shards for m in s.listed]
+    outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
+    counts = {o: sum(1 for v in outcomes.values() if v == o) for o in nm.OUTCOMES}
+    unreached = [m for s in shards for m in s.unreached]
+    detected = counts["caught"] + counts["timeout"]
+    tested = detected + counts["missed"]
+    score = f"{100 * detected / tested:.1f}%" if tested else "no mutant tested"
+    lines = [
+        "## Replay mutation score\n",
+        f"{len(listed)} mutants sampled in {args.shard_count} shard(s): "
+        + ", ".join(f"{counts[o]} {o}" for o in nm.OUTCOMES)
+        + f", {len(unreached)} not reached in the time box. Score (caught and timed out of those "
+        f"tested): **{score}**.",
+    ]
+    if missing:
+        lines.append(f"\nShard(s) {', '.join(map(str, missing))} did not report.")
+    by_crate: list[str] = []
+    for crate in sorted({m.package for m in listed}):
+        mine = [outcomes.get(m.name) for m in listed if m.package == crate]
+        found = sum(1 for o in mine if o in ("caught", "timeout"))
+        by_crate.append(f"| {crate} | {len(mine)} | {found} | {mine.count('missed')} |")
+    if by_crate:
+        lines += ["", "| Crate | Sampled | Detected | Survived |", "|---|---|---|---|", *by_crate]
+    survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
+    if survivors:
+        metadata = json.loads(
+            run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=args.root)
+            if args.metadata is None
+            else args.metadata.read_text(encoding="utf-8")
+        )
+        features = nm.default_features(metadata)
+        cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
+        gated = [m for m in survivors if nm.is_gated(m, args.root, features, cache)]
+        survivors = [m for m in survivors if m not in gated]
+        all_keys = nm.file_keys(survivors, args.root, cargo) if survivors else {}
+        known = (
+            nm.known_keys(run_gh, repo, LABEL, KEY_MARKER)
+            if args.file_issues or args.known
+            else set()
+        )
+        new = [m for m in survivors if all_keys[m.name] not in known]
+        lines.append(
+            f"\n{len(survivors) + len(gated)} survived: {len(gated)} in code the Linux test build "
+            f"leaves out (a `cfg`), {len(survivors) - len(new)} already reported, {len(new)} new."
+        )
+        if new:
+            if len(new) > nm.MAX_NEW:
+                groups = [nm.Group(title="", reference=f"{len(new)} crates' mutants", mutants=new)]
+                lines.append(
+                    f"\nMore than {nm.MAX_NEW} new survivors: one issue, as a broken replay "
+                    "(a corpus that did not load) is likelier than that many gaps."
+                )
+            else:
+                groups = fold_groups(group_by_crate(new), MAX_ISSUES)
+            wording = replay_wording(args.corpus_run)
+            context = {
+                "run_url": run_url,
+                "window": week_seed(),
+                "repo": repo,
+                "head": args.head,
+                "server": server,
+            }
+            if args.file_issues:
+                nm.ensure_label(run_gh, repo, LABEL, "Mutants the fuzz replay does not catch")
+                ensure_epic_label(run_gh, repo)
+            lines.append("")
+            for group in groups:
+                title, body = nm.render_issue(group, all_keys, context, wording=wording)
+                if args.file_issues:
+                    url = nm.file_issue(run_gh, repo, title, body, LABELS)
+                    lines.append(f"- [{title}]({url})")
+                else:
+                    lines.append(f"- {title} (not filed: `--file-issues` is off)")
+                    if args.dry_run_dir is not None:
+                        args.dry_run_dir.mkdir(parents=True, exist_ok=True)
+                        name = re.sub(r"[^A-Za-z0-9]+", "-", group.reference).strip("-")
+                        (args.dry_run_dir / f"{name}.md").write_text(
+                            f"# {title}\n\n{body}", "utf-8"
+                        )
+        lines.append("\n<details><summary>Every survivor</summary>\n")
+        lines += [f"- `{m.name}`" for m in survivors]
+        lines.append("\n</details>")
+        lines += [f"- left out by a `cfg`: `{m.name}`" for m in gated]
+    summarise("\n".join(lines) + "\n")
+    return 0
+
+
+def ensure_epic_label(run_gh: Run, repo: str) -> None:
+    """`area:fuzzing`, as the nightly's crash issues carry it (created if it is missing)."""
+    nf.ensure_labels(run_gh, repo)
+
+
+# --- The corpora the week reads ------------------------------------------------
+
+#: How long before the current corpus the previous one is taken: a week's entries are
+#: those the nightly grew since.
+WEEK = datetime.timedelta(days=7)
+
+
+def corpus_runs(
+    run_gh: Run, repo: str, branch: str, now: datetime.datetime | None = None
+) -> tuple[str, str]:
+    """The runs of the newest `fuzz-corpus` artifact of `branch`, and of the newest one that
+    is at least a week older (its entries are last week's): '' for each that is not kept.
+
+    The nightly keeps its artifacts 30 days, so a week back is there unless the nightly
+    stopped; then every entry of the current corpus is new.
+    """
+    listed = run_gh(
+        "api",
+        f"repos/{repo}/actions/artifacts?name={nf.CORPUS_ARTIFACT}&per_page=100",
+        "--jq",
+        ".artifacts | map({expired, run: .workflow_run.id, "
+        "branch: .workflow_run.head_branch, created: .created_at}) | .[] | @json",
+    )
+    found = [json.loads(line) for line in listed.splitlines() if line.strip()]
+    found = [a for a in found if a["branch"] == branch and not a["expired"]]
+    if not found:
+        return "", ""
+    found.sort(key=lambda a: a["created"], reverse=True)
+    newest = found[0]
+    created = datetime.datetime.fromisoformat(newest["created"])
+    older = [
+        a
+        for a in found[1:]
+        if datetime.datetime.fromisoformat(a["created"]) <= created - WEEK
+        and a["run"] != newest["run"]
+    ]
+    return str(newest["run"]), str(older[0]["run"]) if older else ""
+
+
+def corpus_runs_command(args: argparse.Namespace, run_gh: Run = gh) -> int:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    branch = os.environ.get("BASE_BRANCH", "development")
+    current, previous = corpus_runs(run_gh, repo, branch)
+    summarise(
+        "### Corpora\n\n"
+        + (
+            f"The nightly's corpus: run {current}; last week's: "
+            f"{'run ' + previous if previous else 'none kept, every entry counts as new'}.\n"
+            if current
+            else "No `fuzz-corpus` artifact on this branch: the replay has its seeds only "
+            "and there is nothing to feed.\n"
+        )
+    )
+    write_outputs({"corpus-run": current, "previous-run": previous})
+    return 0
+
+
+# --- The week's new corpus entries ---------------------------------------------
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def target_inputs(corpus: Path, target: str) -> list[Path]:
+    """A target's saved inputs of a corpus: its `corpus/` folder if it has one, else its
+    folder (the shape `merge` leaves and the shape of a run's)."""
+    root = corpus / target
+    grown = root / "corpus"
+    base = grown if grown.is_dir() else root
+    if not base.is_dir():
+        return []
+    return sorted(p for p in base.rglob("*") if p.is_file() and not p.name.startswith("."))
+
+
+def new_inputs(
+    corpus: Path, previous: Path | None, per_target: int, seed: str, targets: Sequence[str]
+) -> dict[str, list[Path]]:
+    """Each target's inputs that `previous` does not hold (by content), at most
+    `per_target` of them, drawn by `seed`. Without a previous corpus, all are new."""
+    found: dict[str, list[Path]] = {}
+    for target in targets:
+        held = (
+            {file_hash(p) for p in target_inputs(previous, target)}
+            if previous is not None
+            else set()
+        )
+        fresh = [p for p in target_inputs(corpus, target) if file_hash(p) not in held]
+        if len(fresh) > per_target:
+            fresh = sorted(random.Random(f"{seed}:{target}").sample(fresh, per_target))
+        if fresh:
+            found[target] = fresh
+    return found
+
+
+def render(binary: Path, corpus: Path, files: Sequence[Path]) -> list[dict[str, Any]]:
+    """`fuzz-render`'s rows for these files of `corpus`."""
+    paths = "".join(f"{p.relative_to(corpus).as_posix()}\n" for p in files)
+    done = subprocess.run(
+        [str(binary), str(corpus)], input=paths, capture_output=True, text=True, check=True
+    )
+    return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+
+
+def feed_name(row: Mapping[str, Any]) -> str:
+    """A feed file's name: the entry's hash, so the same input is the same file."""
+    return f"{str(row['id'])[:16]}.{VENDOR_TARGETS[str(row['target'])]}"
+
+
+def new_entries(args: argparse.Namespace) -> int:
+    seed = args.seed or week_seed()
+    previous = args.previous if args.previous and args.previous.is_dir() else None
+    chosen = new_inputs(args.corpus, previous, args.per_target, seed, sorted(QUERY_TARGETS))
+    rows: list[dict[str, Any]] = []
+    for files in chosen.values():
+        rows += render(args.render, args.corpus, files)
+    rows = [r for r in rows if r.get("text", "").strip()]
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "queries.jsonl").write_text(
+        "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows), encoding="utf-8"
+    )
+    feed = args.out / "feed"
+    if feed.exists():
+        shutil.rmtree(feed)
+    table = ["| Target | New entries | Rendered | Vendor feed |", "|---|---|---|---|"]
+    for target in sorted(QUERY_TARGETS):
+        mine = [r for r in rows if r["target"] == target]
+        if target in VENDOR_TARGETS and mine:
+            (feed / target).mkdir(parents=True, exist_ok=True)
+            for row in mine:
+                (feed / target / feed_name(row)).write_text(row["text"], encoding="utf-8")
+        table.append(
+            f"| {target} | {len(chosen.get(target, []))} | {len(mine)} | "
+            f"{len(mine) if target in VENDOR_TARGETS else '—'} |"
+        )
+    summarise(
+        f"### New corpus entries ({'against last week' if previous else 'no last week: all new'}, "
+        f"seed {seed})\n\n" + "\n".join(table) + "\n"
+    )
+    return 0
+
+
+# --- The last release ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Pin:
+    """The release the comparison runs against: its tag, asset and the asset's SHA-256."""
+
+    tag: str
+    asset: str
+    sha256: str
+
+
+def read_pin(path: Path = PIN_FILE) -> Pin:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    pin = Pin(str(data["tag"]), str(data["asset"]), str(data["sha256"]).lower())
+    if not re.fullmatch(r"[0-9a-f]{64}", pin.sha256):
+        raise ValueError(f"{path}: sha256 is not 64 hex digits")
+    if pin.tag.lstrip("v") not in pin.asset:
+        raise ValueError(f"{path}: the asset {pin.asset} is not the tag {pin.tag}'s")
+    return pin
+
+
+def verify(path: Path, expected: str) -> None:
+    """Raises unless `path`'s SHA-256 is `expected`: a binary that was not checked never runs."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected.lower():
+        raise ValueError(f"{path.name}: SHA-256 {digest.hexdigest()}, the pin says {expected}")
+
+
+def fetch_release(args: argparse.Namespace, run_gh: Run = gh) -> int:
+    pin = read_pin(args.pin)
+    repo = os.environ.get("GITHUB_REPOSITORY", "opentidehq/opentide")
+    args.out.mkdir(parents=True, exist_ok=True)
+    run_gh(
+        "release",
+        "download",
+        pin.tag,
+        "--repo",
+        repo,
+        "--pattern",
+        pin.asset,
+        "--dir",
+        str(args.out),
+        "--clobber",
+    )
+    binary = args.out / pin.asset
+    verify(binary, pin.sha256)
+    final = args.out / "opentide-release"
+    binary.replace(final)
+    final.chmod(0o755)
+    latest = ""
+    with contextlib.suppress(subprocess.CalledProcessError):
+        latest = run_gh("api", f"repos/{repo}/releases/latest", "--jq", ".tag_name").strip()
+    note = f"Last release pinned: {pin.tag} (`{pin.asset}`, SHA-256 `{pin.sha256[:16]}…` verified)."
+    if latest and latest != pin.tag:
+        note += (
+            f"\n\n> The latest release is {latest}: update `scripts/ci/last_release.toml` "
+            "(tag, asset, sha256 from the release's SHA256SUMS)."
+        )
+    summarise(f"### Last release\n\n{note}\n")
+    write_outputs({"tag": pin.tag, "latest": latest})
+    return 0
+
+
+# --- The comparison with the last release --------------------------------------
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one binary said of one query: the exit status and the findings' codes."""
+
+    exit: int
+    #: `severity:code`, each once.
+    codes: frozenset[str]
+    failure: str = ""
+
+    @property
+    def accepted(self) -> bool:
+        return self.exit == 0
+
+    @classmethod
+    def read(cls, exit_status: int, stdout: str) -> Outcome:
+        """From `validate query --json`: its `diagnostics`, or, when the command failed
+        before it could check (a query that is not UTF-8), its `failure.code`."""
+        try:
+            document = json.loads(stdout)
+        except ValueError:
+            return cls(exit_status, frozenset(), "not json")
+        if not isinstance(document, dict):
+            return cls(exit_status, frozenset(), "not an object")
+        found = (
+            document.get("diagnostics") or (document.get("report") or {}).get("diagnostics") or []
+        )
+        codes = frozenset(
+            f"{d.get('severity', '?')}:{d['code']}"
+            for d in found
+            if isinstance(d, dict) and "code" in d
+        )
+        failure = document.get("failure")
+        return cls(
+            exit_status, codes, str(failure.get("code", "")) if isinstance(failure, dict) else ""
+        )
+
+
+@dataclass(frozen=True)
+class Difference:
+    """One query the two binaries disagree on."""
+
+    id: str
+    target: str
+    #: `acceptance` (one accepts, the other rejects) or `codes` (the same verdict, other findings).
+    kind: str
+    old: Outcome
+    new: Outcome
+    #: Codes only the last release reports / only the current one does, and whether the
+    #: catalogs of the two versions explain every one (a code the current version added or
+    #: dropped, a rename): such a difference is the change itself, not a disagreement.
+    removed: frozenset[str] = frozenset()
+    added: frozenset[str] = frozenset()
+    explained: bool = False
+
+
+def code_of(entry: str) -> str:
+    return entry.split(":", 1)[1] if ":" in entry else entry
+
+
+def compare_outcomes(
+    row: Mapping[str, Any],
+    old: Outcome,
+    new: Outcome,
+    old_catalog: frozenset[str],
+    new_catalog: frozenset[str],
+) -> Difference | None:
+    """The difference between what the last release and the current binary say of a query,
+    or None when they agree.
+
+    They agree when both accept or both reject and report the same findings. Otherwise
+    the codes that only one reports are checked against the two versions' catalogs
+    (`opentide explain`): every code only the current version reports must be one the
+    last release did not have (new), and every code only the last release reports one the
+    current version no longer has (dropped or renamed). A difference those explain is the
+    release's own change and `explained`; any other is a disagreement. A change of
+    acceptance is explained when each code that made the rejecting side reject is explained.
+    """
+    removed = old.codes - new.codes
+    added = new.codes - old.codes
+    if old.accepted == new.accepted and not removed and not added and old.failure == new.failure:
+        return None
+    kind = "acceptance" if old.accepted != new.accepted else "codes"
+    new_codes = {code_of(c) for c in added}
+    gone_codes = {code_of(c) for c in removed}
+    explained = (
+        all(c not in old_catalog and c in new_catalog for c in new_codes)
+        and all(c in old_catalog and c not in new_catalog for c in gone_codes)
+        and (bool(new_codes) or bool(gone_codes))
+    )
+    return Difference(str(row["id"]), str(row["target"]), kind, old, new, removed, added, explained)
+
+
+def catalog(
+    binary: Path, call: Callable[..., subprocess.CompletedProcess[str]] | None = None
+) -> frozenset[str]:
+    """Every diagnostic code `binary` explains (`opentide --json explain`)."""
+    call = call or _call
+    done = call([str(binary), "--json", "explain"])
+    try:
+        document = json.loads(done.stdout)
+    except ValueError:
+        return frozenset()
+    entries = document.get("codes", document) if isinstance(document, dict) else document
+    found: set[str] = set()
+    for entry in entries if isinstance(entries, list) else []:
+        code = entry.get("code") if isinstance(entry, dict) else entry
+        if isinstance(code, str):
+            found.add(code)
+    return frozenset(found)
+
+
+def _call(
+    argv: Sequence[str], cwd: Path | None = None, timeout: float = 120
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(argv), capture_output=True, text=True, check=False, cwd=cwd, timeout=timeout
+    )
+
+
+def validate_argv(binary: Path, path: Path, platform: str) -> list[str]:
+    argv = [str(binary), "--json", "validate", "query", "--file", str(path)]
+    return [*argv, "--platform", platform] if platform else argv
+
+
+def check_query(
+    binary: Path,
+    row: Mapping[str, Any],
+    scratch: Path,
+    call: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> Outcome:
+    """One query through `validate query --json`, as a file of its language."""
+    call = call or _call
+    extension = QUERY_TARGETS[str(row["target"])]
+    path = scratch / f"{str(row['id'])[:16]}.{extension}"
+    path.write_text(str(row["text"]), encoding="utf-8")
+    try:
+        done = call(validate_argv(binary, path, str(row.get("platform", ""))), cwd=scratch)
+    except subprocess.TimeoutExpired:
+        return Outcome(124, frozenset(), "timeout")
+    finally:
+        path.unlink(missing_ok=True)
+    return Outcome.read(done.returncode, done.stdout)
+
+
+@dataclass
+class Comparison:
+    """A run's result: the queries compared and where the two versions differ."""
+
+    total: int = 0
+    by_target: dict[str, int] = field(default_factory=dict)
+    differences: list[Difference] = field(default_factory=list)
+
+    @property
+    def disagreements(self) -> list[Difference]:
+        return [d for d in self.differences if not d.explained]
+
+    @property
+    def explained(self) -> list[Difference]:
+        return [d for d in self.differences if d.explained]
+
+
+def compare_all(
+    rows: Sequence[Mapping[str, Any]],
+    old: Path,
+    new: Path,
+    scratch: Path,
+    jobs: int = 4,
+    call: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> Comparison:
+    # Each check runs in the scratch folder: a relative path to a binary would not be found there.
+    old, new = old.resolve(), new.resolve()
+    old_catalog, new_catalog = catalog(old, call), catalog(new, call)
+    result = Comparison()
+
+    def one(row: Mapping[str, Any]) -> tuple[Mapping[str, Any], Outcome, Outcome]:
+        return row, check_query(old, row, scratch, call), check_query(new, row, scratch, call)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for row, before, after in pool.map(one, rows):
+            result.total += 1
+            target = str(row["target"])
+            result.by_target[target] = result.by_target.get(target, 0) + 1
+            found = compare_outcomes(row, before, after, old_catalog, new_catalog)
+            if found is not None:
+                result.differences.append(found)
+    return result
+
+
+def describe(outcome: Outcome) -> str:
+    verdict = "accepts" if outcome.accepted else f"rejects (exit {outcome.exit})"
+    codes = ", ".join(f"`{c}`" for c in sorted(outcome.codes)) or "no findings"
+    return f"{verdict}; {codes}" + (f"; {outcome.failure}" if outcome.failure else "")
+
+
+def render_comparison(result: Comparison, tag: str, shown: int = 40) -> str:
+    """The comparison as the summary shows it: counts, the disagreements, then the
+    differences the two versions' code catalogs explain."""
+    lines = [
+        f"### Differential against {tag}\n",
+        f"{result.total} queries through `validate query --json`: "
+        f"{len(result.disagreements)} disagreement(s), {len(result.explained)} explained by "
+        "codes the versions added, dropped or renamed.\n",
+    ]
+    for title, rows in (("Disagreements", result.disagreements), ("Explained", result.explained)):
+        if not rows:
+            continue
+        lines += [
+            f"\n#### {title}\n",
+            "| Query | Target | Kind | Last release | Current |",
+            "|---|---|---|---|---|",
+        ]
+        for d in rows[:shown]:
+            lines.append(
+                f"| `{d.id[:12]}` | {d.target} | {d.kind} | {describe(d.old)} | {describe(d.new)} |"
+            )
+        if len(rows) > shown:
+            lines.append(f"\n({len(rows) - shown} more in `release-differential.json`.)")
+    return "\n".join(lines) + "\n"
+
+
+def compare_command(args: argparse.Namespace) -> int:
+    rows = [
+        json.loads(line)
+        for line in args.queries.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if args.limit:
+        rows = rows[: args.limit]
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        result = compare_all(rows, args.old, args.new, scratch, args.jobs)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(
+        json.dumps(
+            {
+                "tag": args.tag,
+                "queries": result.total,
+                "by_target": result.by_target,
+                "disagreements": [difference_json(d) for d in result.disagreements],
+                "explained": [difference_json(d) for d in result.explained],
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    summarise(render_comparison(result, args.tag))
+    return 0
+
+
+def difference_json(d: Difference) -> dict[str, Any]:
+    return {
+        "id": d.id,
+        "target": d.target,
+        "kind": d.kind,
+        "removed": sorted(d.removed),
+        "added": sorted(d.added),
+        "old": describe(d.old),
+        "new": describe(d.new),
+    }
+
+
+# --- The vendor feed's reports and the one summary -----------------------------
+
+
+def vendor_rows(folder: Path) -> list[str]:
+    """The summary's lines for the oracles' feed reports (`oracle-feed-<language>.json`)."""
+    lines = [
+        "### Vendor differentials\n",
+        "| Language | Reference | Queries | Disagreements |",
+        "|---|---|---|---|",
+    ]
+    found = False
+    for path in sorted(folder.glob("**/oracle-feed-*.json")):
+        found = True
+        report = json.loads(path.read_text(encoding="utf-8"))
+        lines.append(
+            f"| {report['language']} | {report['reference']} | {report['queries']} | "
+            f"{len(report['disagreements'])} |"
+        )
+    if not found:
+        return ["### Vendor differentials\n", "No oracle reported."]
+    for path in sorted(folder.glob("**/oracle-feed-*.json")):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        rows = report["disagreements"]
+        if rows:
+            lines += [
+                "",
+                f"#### {report['language']} against {report['reference']}",
+                "",
+                "| Entry | Engine | Reference |",
+                "|---|---|---|",
+            ]
+            for row in rows[:40]:
+                lines.append(f"| `{row['id']}` | {row['ours']} | {row['theirs']} |")
+            if len(rows) > 40:
+                lines.append(f"\n({len(rows) - 40} more in `{path.name}`.)")
+    return lines
+
+
+def summary_command(args: argparse.Namespace) -> int:
+    lines = vendor_rows(args.reports) if args.reports else []
+    summarise("\n".join(lines) + "\n")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("mutants-plan", help="the sample and its shards")
+    p.add_argument("--out", type=Path, default=Path("replay-plan"))
+    p.add_argument("--root", type=Path, default=Path())
+    p.add_argument("--per-crate", type=int, default=PER_CRATE)
+    p.add_argument("--crates", default="", help="comma-separated parser crates (default: all)")
+    p.add_argument("--seed", default="", help="the sample's seed (default: the ISO week)")
+    p = commands.add_parser("mutants-args", help="one shard's arguments, one a line")
+    p.add_argument("--plan", type=Path, default=Path("replay-plan"))
+    p.add_argument("--shard", type=int, required=True)
+    p = commands.add_parser(
+        "mutants-report", help="the score, and an issue per crate with survivors"
+    )
+    p.add_argument("--shards", type=Path, required=True)
+    p.add_argument("--shard-count", type=int, required=True)
+    p.add_argument("--plan", type=Path, default=Path("replay-plan"))
+    p.add_argument("--head", default="")
+    p.add_argument("--corpus-run", default="")
+    p.add_argument("--root", type=Path, default=Path())
+    p.add_argument("--metadata", type=Path)
+    p.add_argument("--file-issues", action="store_true")
+    p.add_argument("--known", action="store_true", help="read the known keys anyway")
+    p.add_argument("--dry-run-dir", type=Path)
+    commands.add_parser("corpus-runs", help="the runs of this week's and last week's corpus")
+    p = commands.add_parser("new-entries", help="the week's new corpus entries, rendered")
+    p.add_argument("--corpus", type=Path, required=True)
+    p.add_argument("--previous", type=Path)
+    p.add_argument("--render", type=Path, required=True, help="the fuzz-render binary")
+    p.add_argument("--out", type=Path, default=Path("fuzz-feed"))
+    p.add_argument("--per-target", type=int, default=PER_TARGET)
+    p.add_argument("--seed", default="")
+    p = commands.add_parser("release", help="fetch the pinned last release and check its SHA-256")
+    p.add_argument("--out", type=Path, default=Path("release-bin"))
+    p.add_argument("--pin", type=Path, default=PIN_FILE)
+    p = commands.add_parser(
+        "compare", help="the queries through the last release and the current binary"
+    )
+    p.add_argument("--queries", type=Path, required=True)
+    p.add_argument("--old", type=Path, required=True)
+    p.add_argument("--new", type=Path, required=True)
+    p.add_argument("--tag", default="the last release")
+    p.add_argument("--out", type=Path, default=Path("release-differential.json"))
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--jobs", type=int, default=4)
+    p = commands.add_parser("summary", help="the vendor feed's reports, in the summary")
+    p.add_argument("--reports", type=Path)
+    args = parser.parse_args(argv)
+    handlers: dict[str, Callable[[argparse.Namespace], int]] = {
+        "mutants-plan": plan_mutants,
+        "mutants-args": mutants_args,
+        "mutants-report": mutants_report,
+        "corpus-runs": corpus_runs_command,
+        "new-entries": new_entries,
+        "release": fetch_release,
+        "compare": compare_command,
+        "summary": summary_command,
+    }
+    return handlers[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

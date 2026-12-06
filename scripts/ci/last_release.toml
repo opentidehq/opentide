@@ -1,0 +1,13 @@
+# The release `scripts/ci/weekly_fuzz.py compare` runs the current `opentide` against
+# (.github/workflows/engine-fuzz-weekly.yml, #2783): `validate query --json` on the
+# week's new fuzz inputs, through this binary and the one the workflow builds.
+#
+# Pinned: the asset's SHA-256 is checked before the file is made executable, so a
+# replaced release asset fails the job and never runs. After each release, set the
+# tag, the asset (the `x86_64-unknown-linux-gnu` binary) and its line of the
+# release's `SHA256SUMS` here (`gh release view <tag> --json assets`); the summary
+# says when the latest release is newer than this pin. `tests/test_ci/test_weekly_fuzz.py`
+# holds the file's shape.
+tag = "v1.2.0"
+asset = "opentide-v1.2.0-x86_64-unknown-linux-gnu"
+sha256 = "ffcd2183a43549d7c06cebc2ce468d7a8652bbdcea879761619c70e7f8644752"

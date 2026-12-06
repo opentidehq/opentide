@@ -36,6 +36,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -50,6 +51,8 @@ CORPORA = [
 YARA_X = "1.23.0"  # the yara-x wheel
 
 sys.path.insert(0, str(ROOT / "scripts" / "engine"))
+sys.path.insert(0, str(ROOT / "scripts" / "engine" / "oracles"))
+import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
 from sync_yara_conformance import verdicts  # noqa: E402
 
 
@@ -99,12 +102,37 @@ def disagreement(verdict: str, error: bool) -> str | None:
     return "yara_x" if error != (verdict == "error") else None
 
 
+def fed(binary: pathlib.Path) -> int:
+    """The weekly feed (scripts/engine/oracles/feed.py): the fed entries through the engine
+    and YARA-X; the verdicts that differ are reported, never failed."""
+    rows: list[dict[str, str]] = []
+    entries = feed.entries("yara", ("yar", "yara"))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in entries:
+            path = pathlib.Path(tmp) / name
+            path.write_text(text, encoding="utf-8")
+            verdict = verdicts(text)["yara_x"]
+            error, codes = engine(binary, path)
+            if disagreement(verdict, error):
+                rows.append(
+                    {
+                        "id": name,
+                        "ours": f"{'error' if error else 'no error'} {sorted(codes)}",
+                        "theirs": verdict,
+                    }
+                )
+    feed.write_report("yara", f"YARA-X {YARA_X}", len(entries), rows)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", type=pathlib.Path, default=ROOT / "target/debug/opentide-lsp")
     ap.add_argument("--report", type=pathlib.Path)
     args = ap.parse_args()
     check_pins()
+    if feed.feed_dir() is not None:
+        return fed(args.binary)
     known = ledger()
     failures: list[str] = []
     report: dict[str, dict] = {}

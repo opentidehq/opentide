@@ -1,0 +1,886 @@
+"""scripts/ci/weekly_fuzz.py: the weekly fuzz checks (engine-fuzz-weekly.yml, #2783).
+
+The mutation score of the replay: the sample, its shards, one issue per crate. The
+differentials: the week's new corpus entries, the pinned last release, and the comparison
+of its `validate query --json` with the current binary's, on fixture outputs. gh and
+cargo are fakes that answer from a table; the binaries are fakes that print recorded JSON.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_SPEC = importlib.util.spec_from_file_location(
+    "weekly_fuzz", ROOT / "scripts" / "ci" / "weekly_fuzz.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+wf: ModuleType = importlib.util.module_from_spec(_SPEC)
+sys.modules.setdefault("weekly_fuzz", wf)
+_SPEC.loader.exec_module(wf)
+nm = wf.nm
+
+
+def entry(file: str, line: int, description: str, *, package: str, fn: str = "f") -> dict:
+    return {
+        "name": f"{file}:{line}:5: {description}",
+        "package": package,
+        "file": file,
+        "span": {"start": {"line": line, "column": 5}},
+        "function": {"function_name": fn},
+        "diff": f"--- a\n+++ b\n@@ -{line} @@\n-old\n+new\n",
+    }
+
+
+# --- Names and the sample ----------------------------------------------------------
+
+
+def test_a_names_regex_matches_that_name_and_no_other() -> None:
+    name = "crates/opentide-kuery/src/lib.rs:116:9: replace <impl Q for E>::f -> Vec<X> with vec![]"
+    pattern = wf.rust_regex(name)
+    assert pattern.startswith("^") and pattern.endswith("$")
+    assert re.fullmatch(pattern, name)
+    # A look-alike differs in one character the escapes keep literal.
+    assert not re.search(
+        wf.rust_regex("a.rs:1:1: replace f -> u8 with 0"), "a.rs:1:1: replace f -> u8 with 01"
+    )
+    assert not re.search(wf.rust_regex("a+b"), "aab")
+    # Spaces, colons and arrows stay readable: only operators are escaped.
+    assert wf.rust_regex("a b: c -> d") == "^a b: c \\-> d$"
+
+
+@pytest.mark.parametrize("operator", list("\\.+*?()|[]{}^$#&~-"))
+def test_every_regex_operator_is_escaped(operator: str) -> None:
+    assert wf.rust_regex(f"x{operator}y") == f"^x\\{operator}y$"
+
+
+def test_a_sample_is_bounded_ordered_and_the_same_for_the_same_seed() -> None:
+    names = [f"m{i:03d}" for i in range(50)]
+    first = wf.sample(names, 10, "2026-W49:c")
+    assert len(first) == 10 and first == sorted(first) and set(first) <= set(names)
+    assert wf.sample(list(reversed(names)), 10, "2026-W49:c") == first
+    assert wf.sample(names, 10, "2026-W50:c") != first
+    assert wf.sample(names, 200, "s") == names
+
+
+def test_the_week_is_the_iso_week() -> None:
+    import datetime
+
+    assert wf.week_seed(datetime.date(2026, 12, 6)) == "2026-W49"
+    assert wf.week_seed(datetime.date(2027, 1, 1)) == "2026-W53"
+
+
+def test_every_parser_crate_is_a_workspace_crate_and_a_fuzz_target_reads_it() -> None:
+    crates = {p.name for p in (ROOT / "crates").iterdir() if (p / "Cargo.toml").is_file()}
+    assert set(wf.PARSER_CRATES) <= crates
+    assert len(set(wf.PARSER_CRATES)) == len(wf.PARSER_CRATES)
+
+
+# --- Shards ------------------------------------------------------------------------
+
+
+def test_the_sample_is_packed_and_a_crate_over_the_budget_is_sliced_without_loss() -> None:
+    samples = {"big": [f"b{i}" for i in range(10)], "a": ["a1", "a2"], "b": ["b1"]}
+    shards = wf.plan_replay_shards(samples, budget=300, seconds=100.0)
+    assert len(shards) >= 3
+    for crate, names in samples.items():
+        got = [n for s in shards for n in s.names.get(crate, [])]
+        assert sorted(got) == sorted(names), crate
+    assert all(s.seconds <= 300 + 1e-6 for s in shards)
+    # Two small crates share a shard.
+    small = [s for s in shards if "a" in s.names]
+    assert small and "b" in small[0].names
+
+
+def test_a_shards_arguments_name_the_crates_the_replay_and_each_mutant() -> None:
+    shard = wf.ReplayShard(
+        {
+            "opentide-lucene": ["a.rs:1:1: replace f -> u8 with 0"],
+            "opentide-kql": ["b.rs:2:2: delete !"],
+        },
+        10.0,
+    )
+    argv = shard.arguments()
+    assert argv[:4] == ["--package", "opentide-kql", "--package", "opentide-lucene"]
+    assert argv[4:6] == ["--test-package", "opentide-fuzz"]
+    assert [argv[i + 1] for i, a in enumerate(argv) if a == "--re"] == [
+        wf.rust_regex("b.rs:2:2: delete !"),
+        wf.rust_regex("a.rs:1:1: replace f -> u8 with 0"),
+    ]
+    assert wf.ReplayShard.from_json(shard.to_json()) == shard
+
+
+def plan_args(tmp_path: Path, **over: Any) -> argparse.Namespace:
+    values = {
+        "out": tmp_path / "plan",
+        "root": tmp_path,
+        "per_crate": 3,
+        "crates": "opentide-kql,opentide-lucene",
+        "seed": "s",
+    }
+    return argparse.Namespace(**{**values, **over})
+
+
+def listing(crate: str, count: int) -> str:
+    return json.dumps(
+        [
+            entry(f"crates/{crate}/src/lib.rs", i + 1, f"replace {i} with {i + 1}", package=crate)
+            for i in range(count)
+        ]
+    )
+
+
+def test_the_plan_samples_each_crate_and_writes_the_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    asked: list[Sequence[str]] = []
+
+    def cargo(*argv: str, cwd: Path | None = None) -> str:
+        asked.append(argv)
+        return listing(argv[argv.index("--package") + 1], 8)
+
+    assert wf.plan_mutants(plan_args(tmp_path), cargo=cargo) == 0
+    assert [a[a.index("--package") + 1] for a in asked] == ["opentide-kql", "opentide-lucene"]
+    shards = json.loads((tmp_path / "plan" / wf.SHARDS_FILE).read_text())
+    assert sum(len(v) for s in shards for v in s["names"].values()) == 6
+    assert dict(line.split("=", 1) for line in outputs.read_text().splitlines())[
+        "shard-count"
+    ] == str(len(shards))
+    assert "opentide-kql | 8 | 3" in (tmp_path / "summary.md").read_text()
+
+
+def test_the_plan_refuses_a_crate_that_is_not_a_parser_and_one_with_no_mutant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    with pytest.raises(ValueError, match="not parser crates: opentide-cli"):
+        wf.plan_mutants(plan_args(tmp_path, crates="opentide-cli"), cargo=lambda *a, **k: "[]")
+    with pytest.raises(ValueError, match="lists no mutant"):
+        wf.plan_mutants(plan_args(tmp_path, crates="opentide-kql"), cargo=lambda *a, **k: "[]")
+
+
+# --- The report --------------------------------------------------------------------
+
+
+class FakeGh:
+    """gh: the issues already labelled `fuzz-mutants`, and what is filed."""
+
+    def __init__(self, existing: Sequence[str] = ()) -> None:
+        self.existing = list(existing)
+        self.filed: list[dict[str, Any]] = []
+        self.labels: list[str] = []
+        self.queried: list[str] = []
+
+    def __call__(self, *argv: str, stdin: str | None = None) -> str:
+        if argv[:2] == ("api", "-X"):
+            payload = json.loads(stdin or "{}")
+            if argv[3].endswith("/labels"):
+                self.labels.append(payload["name"])
+                return ""
+            self.filed.append(payload)
+            return f"https://github.com/o/r/issues/{len(self.filed)}\n"
+        if "/labels/" in argv[1]:
+            raise subprocess.CalledProcessError(1, argv, stderr="HTTP 404: Not Found")
+        if "/issues?labels=" in argv[1]:
+            self.queried.append(argv[1])
+            page = int(argv[1].rsplit("page=", 1)[1])
+            return "".join(
+                json.dumps(b) + "\n" for b in self.existing[(page - 1) * 100 : page * 100]
+            )
+        return ""
+
+
+def write_shard(
+    folder: Path, listed: list[dict], outcomes: dict[str, list[str]], status: int
+) -> None:
+    out = folder / "mutants.out"
+    out.mkdir(parents=True)
+    (out / "mutants.json").write_text(json.dumps(listed), encoding="utf-8")
+    for outcome, names in outcomes.items():
+        (out / f"{outcome}.txt").write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
+    (folder / "status").write_text(f"{status}\n", encoding="utf-8")
+
+
+@pytest.fixture
+def week(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Two crates: kql with two survivors, lucene with one and one Windows-only; one kql
+    survivor is already held by an issue."""
+    root = tmp_path / "repo"
+    (root / "crates/opentide-kql/src").mkdir(parents=True)
+    (root / "crates/opentide-lucene/src").mkdir(parents=True)
+    (root / "crates/opentide-kql/src/lib.rs").write_text("fn a() {}\nfn b() {}\n")
+    (root / "crates/opentide-lucene/src/lib.rs").write_text(
+        "fn c() {}\n#[cfg(windows)]\nfn w() {}\n"
+    )
+    a = entry(
+        "crates/opentide-kql/src/lib.rs", 1, "replace a with ()", package="opentide-kql", fn="a"
+    )
+    held = entry(
+        "crates/opentide-kql/src/lib.rs", 2, "replace b with ()", package="opentide-kql", fn="b"
+    )
+    c = entry(
+        "crates/opentide-lucene/src/lib.rs",
+        1,
+        "replace c with ()",
+        package="opentide-lucene",
+        fn="c",
+    )
+    w = entry(
+        "crates/opentide-lucene/src/lib.rs",
+        3,
+        "replace w with ()",
+        package="opentide-lucene",
+        fn="w",
+    )
+    caught = entry(
+        "crates/opentide-lucene/src/lib.rs", 1, "delete c", package="opentide-lucene", fn="c"
+    )
+    every = [a, held, c, w, caught]
+    key = nm.keys([nm.Mutant.from_json(e) for e in every])[held["name"]]
+    shards = tmp_path / "shards"
+    write_shard(shards / "replay-shard-0", [a, held], {"missed": [a["name"], held["name"]]}, 2)
+    write_shard(
+        shards / "replay-shard-1",
+        [c, w, caught],
+        {"missed": [c["name"], w["name"]], "caught": [caught["name"]]},
+        2,
+    )
+    (tmp_path / "plan").mkdir()
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps(
+            {
+                "packages": [
+                    {"name": "opentide-kql", "features": {}},
+                    {"name": "opentide-lucene", "features": {}},
+                ]
+            }
+        )
+    )
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    def cargo(*argv: str, cwd: Path | None = None) -> str:
+        files = {argv[i + 1] for i, x in enumerate(argv) if x == "-f"}
+        return json.dumps([e for e in every if e["file"] in files])
+
+    args = argparse.Namespace(
+        shards=shards,
+        shard_count=2,
+        plan=tmp_path / "plan",
+        head="abc",
+        corpus_run="42",
+        root=root,
+        metadata=metadata,
+        file_issues=True,
+        known=False,
+        dry_run_dir=None,
+    )
+    return {
+        "args": args,
+        "cargo": cargo,
+        "summary": summary,
+        "gh": FakeGh([f"x <!-- fuzz-mutants-keys: {key} -->"]),
+        "held": held,
+        "a": a,
+    }
+
+
+def report(week: dict[str, Any]) -> FakeGh:
+    wf.mutants_report(week["args"], run_gh=week["gh"], cargo=week["cargo"])
+    return week["gh"]
+
+
+def test_the_report_files_one_issue_per_crate_for_new_survivors_only(week: dict[str, Any]) -> None:
+    gh = report(week)
+    titles = sorted(i["title"] for i in gh.filed)
+    assert titles == [
+        "Fuzz replay mutation testing: 1 survivor in opentide-kql",
+        "Fuzz replay mutation testing: 1 survivor in opentide-lucene",
+    ]
+    for issue in gh.filed:
+        assert issue["labels"] == ["area:fuzzing", "fuzz-mutants"]
+        assert re.search(r"<!-- fuzz-mutants-keys: [0-9a-f ]+ -->\n$", issue["body"])
+        assert (
+            "--test-package opentide-fuzz" in issue["body"] and "-- --test replay" in issue["body"]
+        )
+        assert "run 42" in issue["body"]
+    kql = next(i for i in gh.filed if "opentide-kql" in i["title"])
+    assert "replace a with ()" in kql["body"] and "replace b with ()" not in kql["body"]
+    assert gh.labels == ["fuzz-mutants", "area:fuzzing"]
+    # Its keys are looked up under its own label, not the nightly's `mutants`.
+    assert all("labels=fuzz-mutants" in q for q in gh.queried)
+    text = week["summary"].read_text()
+    assert "Replay mutation score" in text
+    assert "1 already reported, 2 new" in text and "left out by a `cfg`" in text
+    assert "caught" in text and "missed" in text
+
+
+def test_a_second_report_of_the_same_week_files_nothing(week: dict[str, Any]) -> None:
+    first = report(week)
+    keys = " ".join(
+        re.search(r"fuzz-mutants-keys: ([0-9a-f ]+) -->", i["body"]).group(1) for i in first.filed
+    )
+    again = FakeGh([f"<!-- fuzz-mutants-keys: {keys} -->", week["gh"].existing[0]])
+    week["gh"] = again
+    report(week)
+    assert again.filed == []
+
+
+def test_the_nightlys_label_does_not_hold_the_replays_keys(week: dict[str, Any]) -> None:
+    key = nm.keys([nm.Mutant.from_json(week["a"]), nm.Mutant.from_json(week["held"])])[
+        week["a"]["name"]
+    ]
+    # An issue of the nightly (its marker) holding a's key is no reason to skip the replay's.
+    week["gh"].existing.append(f"y <!-- mutants-keys: {key} -->")
+    gh = report(week)
+    assert any("opentide-kql" in i["title"] for i in gh.filed)
+
+
+def test_off_development_nothing_is_filed_and_the_issues_are_written(
+    week: dict[str, Any], tmp_path: Path
+) -> None:
+    week["args"].file_issues = False
+    week["args"].known = True
+    week["args"].dry_run_dir = tmp_path / "dry"
+    gh = report(week)
+    assert gh.filed == [] and gh.labels == []
+    assert sorted(p.name for p in (tmp_path / "dry").iterdir()) == [
+        "opentide-kql.md",
+        "opentide-lucene.md",
+    ]
+    assert "not filed" in week["summary"].read_text()
+
+
+def test_a_shard_that_did_not_report_is_named(week: dict[str, Any], tmp_path: Path) -> None:
+    (tmp_path / "shards" / "replay-shard-1" / "status").unlink()
+    report(week)
+    assert "Shard(s) 1 did not report" in week["summary"].read_text()
+
+
+def test_groups_past_the_cap_fold_into_one_issue_that_names_its_crates() -> None:
+    groups = [
+        nm.Group(title="", reference=f"c{i}", mutants=[object()] * (20 - i)) for i in range(12)
+    ]
+    folded = wf.fold_groups(groups, 10)
+    assert len(folded) == 10
+    assert folded[-1].reference == "3 more crates"
+    assert folded[-1].title == "c9, c10, c11"
+    assert len(folded[-1].mutants) == 11 + 10 + 9
+    assert wf.fold_groups(groups[:4], 10) == groups[:4]
+
+
+# --- The week's new corpus entries -------------------------------------------------
+
+
+def corpus(root: Path, files: dict[str, bytes]) -> Path:
+    for rel, data in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return root
+
+
+def test_new_entries_are_those_last_weeks_corpus_does_not_hold_by_content(tmp_path: Path) -> None:
+    now = corpus(
+        tmp_path / "now", {"kql/a": b"1", "kql/b": b"2", "yara/c": b"3", "kql/.lock": b"x"}
+    )
+    before = corpus(tmp_path / "before", {"kql/renamed": b"1", "yara/c": b"3"})
+    found = wf.new_inputs(now, before, 10, "s", ["kql", "yara", "spl"])
+    assert {t: [p.name for p in files] for t, files in found.items()} == {"kql": ["b"]}
+
+
+def test_without_last_weeks_corpus_every_entry_is_new_and_a_target_is_capped(
+    tmp_path: Path,
+) -> None:
+    now = corpus(tmp_path / "now", {f"kql/{i}": str(i).encode() for i in range(30)})
+    everything = wf.new_inputs(now, None, 100, "s", ["kql"])
+    assert len(everything["kql"]) == 30
+    capped = wf.new_inputs(now, None, 7, "s", ["kql"])
+    assert len(capped["kql"]) == 7
+    assert capped == wf.new_inputs(now, None, 7, "s", ["kql"])
+
+
+def test_a_grown_corpus_is_read_through_its_corpus_folder(tmp_path: Path) -> None:
+    now = corpus(tmp_path / "now", {"kql/corpus/a": b"1", "kql/crashes/z": b"2"})
+    assert [p.name for p in wf.target_inputs(now, "kql")] == ["a"]
+
+
+def test_the_vendor_feed_holds_the_five_languages_by_content_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    now = corpus(tmp_path / "now", {"kql/a": b"a", "spl/b": b"b", "yara/c": b"c"})
+    rows = {
+        "kql/a": {
+            "target": "kql",
+            "id": "a" * 64,
+            "platform": "",
+            "profile": "file",
+            "text": "T | take 1",
+            "path": "kql/a",
+        },
+        "spl/b": {
+            "target": "spl",
+            "id": "b" * 64,
+            "platform": "",
+            "profile": "file",
+            "text": "index=a",
+            "path": "spl/b",
+        },
+        "yara/c": {
+            "target": "yara",
+            "id": "c" * 64,
+            "platform": "",
+            "profile": "file",
+            "text": "  ",
+            "path": "yara/c",
+        },
+    }
+    binary = tmp_path / "fuzz-render"
+    script = (
+        "#!/usr/bin/env python3\nimport sys, json\n"
+        f"rows = json.load(open({str(tmp_path / 'rows.json')!r}))\n"
+        "for line in sys.stdin:\n    print(json.dumps(rows[line.strip()]))\n"
+    )
+    binary.write_text(script)
+    binary.chmod(0o755)
+    (tmp_path / "rows.json").write_text(json.dumps(rows))
+    args = argparse.Namespace(
+        corpus=now, previous=None, render=binary, out=tmp_path / "out", per_target=10, seed="s"
+    )
+    assert wf.new_entries(args) == 0
+    queries = [
+        json.loads(line) for line in (tmp_path / "out/queries.jsonl").read_text().splitlines()
+    ]
+    # A blank query is not fed; spl is compared with the release, not a vendor.
+    assert sorted(q["target"] for q in queries) == ["kql", "spl"]
+    assert [p.name for p in (tmp_path / "out/feed/kql").iterdir()] == ["a" * 16 + ".kql"]
+    assert not (tmp_path / "out/feed/spl").exists()
+    assert "no last week: all new" in (tmp_path / "summary.md").read_text()
+
+
+def test_the_corpus_runs_are_the_newest_and_the_newest_a_week_older() -> None:
+    def artifact(run: int, created: str, branch: str = "development", expired: bool = False) -> str:
+        return json.dumps({"expired": expired, "run": run, "branch": branch, "created": created})
+
+    listing = "\n".join(
+        [
+            artifact(5, "2026-12-06T03:00:00Z"),
+            artifact(4, "2026-12-05T03:00:00Z"),
+            artifact(3, "2026-11-29T02:00:00Z"),
+            artifact(2, "2026-11-28T03:00:00Z"),
+            artifact(9, "2026-11-20T03:00:00Z", branch="other"),
+            artifact(8, "2026-11-29T01:00:00Z", expired=True),
+        ]
+    )
+    assert wf.corpus_runs(lambda *a, **k: listing, "o/r", "development") == ("5", "3")
+    assert wf.corpus_runs(
+        lambda *a, **k: artifact(5, "2026-12-06T03:00:00Z"), "o/r", "development"
+    ) == ("5", "")
+    assert wf.corpus_runs(lambda *a, **k: "", "o/r", "development") == ("", "")
+
+
+# --- The last release --------------------------------------------------------------
+
+
+def test_the_pinned_release_is_well_formed() -> None:
+    pin = wf.read_pin()
+    assert re.fullmatch(r"[0-9a-f]{64}", pin.sha256)
+    assert pin.tag.startswith("v") and pin.tag.lstrip("v") in pin.asset
+    assert pin.asset.endswith("x86_64-unknown-linux-gnu")
+
+
+def test_a_pin_whose_asset_is_not_its_tag_or_whose_digest_is_short_is_refused(
+    tmp_path: Path,
+) -> None:
+    pin = tmp_path / "pin.toml"
+    pin.write_text('tag = "v1.2.0"\nasset = "opentide-v1.1.0-x"\nsha256 = "' + "a" * 64 + '"\n')
+    with pytest.raises(ValueError, match="is not the tag"):
+        wf.read_pin(pin)
+    pin.write_text('tag = "v1.2.0"\nasset = "opentide-v1.2.0-x"\nsha256 = "abc"\n')
+    with pytest.raises(ValueError, match="64 hex digits"):
+        wf.read_pin(pin)
+
+
+def test_a_binary_whose_sha256_is_not_the_pins_is_refused(tmp_path: Path) -> None:
+    binary = tmp_path / "opentide"
+    binary.write_bytes(b"release")
+    wf.verify(binary, hashlib.sha256(b"release").hexdigest())
+    wf.verify(binary, hashlib.sha256(b"release").hexdigest().upper())
+    with pytest.raises(ValueError, match="the pin says"):
+        wf.verify(binary, hashlib.sha256(b"replaced").hexdigest())
+
+
+def release_gh(content: bytes, latest: str = "v1.2.0"):
+    calls: list[tuple[str, ...]] = []
+
+    def fake(*argv: str, stdin: str | None = None) -> str:
+        calls.append(argv)
+        if argv[:2] == ("release", "download"):
+            out = Path(argv[argv.index("--dir") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / argv[argv.index("--pattern") + 1]).write_bytes(content)
+            return ""
+        if argv[0] == "api":
+            return latest + "\n"
+        return ""
+
+    return fake, calls
+
+
+def pin_file(tmp_path: Path, content: bytes) -> Path:
+    pin = tmp_path / "pin.toml"
+    digest = hashlib.sha256(content).hexdigest()
+    asset = "opentide-v1.2.0-x86_64-unknown-linux-gnu"
+    pin.write_text(f'tag = "v1.2.0"\nasset = "{asset}"\nsha256 = "{digest}"\n')
+    return pin
+
+
+def test_the_release_is_downloaded_checked_and_made_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    fake, calls = release_gh(b"binary")
+    args = argparse.Namespace(out=tmp_path / "bin", pin=pin_file(tmp_path, b"binary"))
+    assert wf.fetch_release(args, run_gh=fake) == 0
+    binary = tmp_path / "bin" / "opentide-release"
+    assert binary.read_bytes() == b"binary" and binary.stat().st_mode & 0o111
+    assert calls[0][:3] == ("release", "download", "v1.2.0")
+    assert "verified" in (tmp_path / "summary.md").read_text()
+    assert "update `scripts/ci/last_release.toml`" not in (tmp_path / "summary.md").read_text()
+
+
+def test_a_replaced_asset_never_becomes_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    fake, _ = release_gh(b"tampered")
+    args = argparse.Namespace(out=tmp_path / "bin", pin=pin_file(tmp_path, b"binary"))
+    with pytest.raises(ValueError, match="the pin says"):
+        wf.fetch_release(args, run_gh=fake)
+    assert not (tmp_path / "bin" / "opentide-release").exists()
+
+
+def test_a_newer_release_than_the_pin_is_said_in_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    fake, _ = release_gh(b"binary", latest="v1.3.0")
+    wf.fetch_release(
+        argparse.Namespace(out=tmp_path / "bin", pin=pin_file(tmp_path, b"binary")), run_gh=fake
+    )
+    assert "The latest release is v1.3.0" in (tmp_path / "summary.md").read_text()
+
+
+# --- The comparison: fixture outputs ----------------------------------------------
+
+
+def output(exit_code: int, *codes: tuple[str, str]) -> str:
+    """What `opentide --json validate query` prints, as the versions print it."""
+    return json.dumps(
+        {
+            "exit_code": exit_code,
+            "ok": exit_code == 0,
+            "diagnostics": [{"code": c, "severity": s, "message": "m"} for s, c in codes],
+            "failure": None,
+        }
+    )
+
+
+ROW = {"id": "i" * 64, "target": "kql", "platform": "", "text": "T | where"}
+OLD_CODES = frozenset({"kql_parse_error", "kql_unknown_table", "kql_old_name", "kql_dropped"})
+NEW_CODES = frozenset({"kql_parse_error", "kql_unknown_table", "kql_new_name", "kql_added"})
+
+
+def outcome(exit_code: int, *codes: tuple[str, str]) -> Any:
+    return wf.Outcome.read(exit_code, output(exit_code, *codes))
+
+
+def test_an_outcome_reads_the_exit_status_and_each_findings_severity_and_code() -> None:
+    got = outcome(
+        1,
+        ("error", "kql_parse_error"),
+        ("warning", "kql_where_not_first"),
+        ("error", "kql_parse_error"),
+    )
+    assert got.exit == 1 and not got.accepted
+    assert got.codes == {"error:kql_parse_error", "warning:kql_where_not_first"}
+    assert outcome(0).accepted and outcome(0).codes == frozenset()
+    assert wf.Outcome.read(1, "not json").failure == "not json"
+    assert wf.Outcome.read(1, "[]").failure == "not an object"
+    failed = wf.Outcome.read(1, json.dumps({"failure": {"code": "command_failed"}, "ok": False}))
+    assert failed.failure == "command_failed" and failed.codes == frozenset()
+
+
+def test_two_versions_that_say_the_same_agree() -> None:
+    same = outcome(1, ("error", "kql_parse_error"))
+    assert (
+        wf.compare_outcomes(
+            ROW, same, outcome(1, ("error", "kql_parse_error")), OLD_CODES, NEW_CODES
+        )
+        is None
+    )
+    assert wf.compare_outcomes(ROW, outcome(0), outcome(0), OLD_CODES, NEW_CODES) is None
+
+
+def test_a_change_of_acceptance_not_explained_by_the_catalogs_is_a_disagreement() -> None:
+    old, new = outcome(0), outcome(1, ("error", "kql_parse_error"))
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and found.kind == "acceptance" and not found.explained
+    assert found.added == {"error:kql_parse_error"} and found.removed == frozenset()
+    # The other way round: the last release rejected what the current accepts.
+    found = wf.compare_outcomes(ROW, new, old, OLD_CODES, NEW_CODES)
+    assert found is not None and found.kind == "acceptance" and not found.explained
+
+
+def test_the_same_verdict_with_other_codes_is_a_codes_difference() -> None:
+    old = outcome(1, ("error", "kql_parse_error"))
+    new = outcome(1, ("error", "kql_parse_error"), ("warning", "kql_unknown_table"))
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and found.kind == "codes" and not found.explained
+    assert found.added == {"warning:kql_unknown_table"}
+
+
+def test_a_severity_that_moved_is_a_difference() -> None:
+    old, new = (
+        outcome(1, ("error", "kql_unknown_table")),
+        outcome(1, ("warning", "kql_unknown_table"), ("error", "kql_parse_error")),
+    )
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and found.removed == {"error:kql_unknown_table"}
+    assert found.added == {"warning:kql_unknown_table", "error:kql_parse_error"}
+
+
+def test_a_code_new_in_the_current_version_explains_a_difference() -> None:
+    old = outcome(0)
+    new = outcome(1, ("error", "kql_added"))
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and found.kind == "acceptance" and found.explained
+
+
+def test_a_code_the_last_release_had_and_the_current_lacks_explains_a_difference() -> None:
+    old = outcome(1, ("error", "kql_dropped"))
+    found = wf.compare_outcomes(ROW, old, outcome(0), OLD_CODES, NEW_CODES)
+    assert found is not None and found.explained and found.removed == {"error:kql_dropped"}
+
+
+def test_a_renamed_code_is_explained_only_when_both_names_are_the_catalogs() -> None:
+    old = outcome(1, ("error", "kql_old_name"))
+    new = outcome(1, ("error", "kql_new_name"))
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and found.kind == "codes" and found.explained
+    # The release's catalog never had the old name: the code vanished from nowhere.
+    odd = wf.compare_outcomes(ROW, outcome(1, ("error", "kql_ghost")), new, OLD_CODES, NEW_CODES)
+    assert odd is not None and not odd.explained
+    # The current catalog lacks the new name: the binary reports a code it does not explain.
+    undocumented = wf.compare_outcomes(
+        ROW, old, outcome(1, ("error", "kql_secret")), OLD_CODES, NEW_CODES
+    )
+    assert undocumented is not None and not undocumented.explained
+
+
+def test_a_difference_is_not_explained_when_only_part_of_it_is() -> None:
+    old = outcome(1, ("error", "kql_old_name"))
+    new = outcome(1, ("error", "kql_new_name"), ("warning", "kql_unknown_table"))
+    found = wf.compare_outcomes(ROW, old, new, OLD_CODES, NEW_CODES)
+    assert found is not None and not found.explained
+
+
+def test_a_failure_that_only_one_version_reports_is_a_difference() -> None:
+    plain = wf.Outcome(1, frozenset(), "")
+    timed_out = wf.Outcome(124, frozenset(), "timeout")
+    found = wf.compare_outcomes(ROW, plain, timed_out, OLD_CODES, NEW_CODES)
+    assert found is not None and not found.explained
+    assert (
+        wf.compare_outcomes(
+            ROW, plain, wf.Outcome(1, frozenset(), "command_failed"), OLD_CODES, NEW_CODES
+        )
+        is not None
+    )
+
+
+def test_a_catalog_is_the_codes_explain_lists() -> None:
+    class Done:
+        def __init__(self, stdout: str) -> None:
+            self.stdout, self.returncode = stdout, 0
+
+    listed = json.dumps({"codes": [{"code": "a", "meaning": "x"}, {"code": "b", "meaning": "y"}]})
+    assert wf.catalog(Path("opentide"), call=lambda argv, **k: Done(listed)) == {"a", "b"}
+    assert wf.catalog(Path("opentide"), call=lambda argv, **k: Done(json.dumps(["x", "y"]))) == {
+        "x",
+        "y",
+    }
+    assert wf.catalog(Path("opentide"), call=lambda argv, **k: Done("nope")) == frozenset()
+
+
+class FakeBinaries:
+    """Two binaries that print recorded JSON: the last release and the current."""
+
+    def __init__(self) -> None:
+        self.asked: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str], cwd: Path | None = None, timeout: float = 0) -> Any:
+        self.asked.append(list(argv))
+        who = "old" if "release" in argv[0] else "new"
+        if argv[1:3] == ["--json", "explain"]:
+            codes = OLD_CODES if who == "old" else NEW_CODES
+            out = json.dumps({"codes": [{"code": c} for c in sorted(codes)]})
+        else:
+            text = Path(argv[argv.index("--file") + 1]).read_text(encoding="utf-8")
+            out = TABLE[(who, text)]
+        return subprocess.CompletedProcess(argv, int(json.loads(out).get("exit_code", 0)), out, "")
+
+
+TABLE = {
+    # Both accept.
+    ("old", "T | take 1"): output(0),
+    ("new", "T | take 1"): output(0),
+    # Both reject, the same finding.
+    ("old", "T | wher"): output(1, ("error", "kql_parse_error")),
+    ("new", "T | wher"): output(1, ("error", "kql_parse_error")),
+    # The current rejects what the last release accepted: a regression.
+    ("old", "T | where x"): output(0),
+    ("new", "T | where x"): output(1, ("error", "kql_parse_error")),
+    # Renamed code, and a code new in the current version.
+    ("old", "T | renamed"): output(1, ("error", "kql_old_name")),
+    ("new", "T | renamed"): output(1, ("error", "kql_new_name")),
+    ("old", "T | newer"): output(0),
+    ("new", "T | newer"): output(1, ("error", "kql_added")),
+}
+
+
+def rows_for(*texts: str) -> list[dict[str, Any]]:
+    return [
+        {"id": hashlib.sha256(t.encode()).hexdigest(), "target": "kql", "platform": "", "text": t}
+        for t in texts
+    ]
+
+
+def test_every_query_goes_through_both_binaries_and_the_differences_are_sorted(
+    tmp_path: Path,
+) -> None:
+    fake = FakeBinaries()
+    rows = rows_for("T | take 1", "T | wher", "T | where x", "T | renamed", "T | newer")
+    result = wf.compare_all(
+        rows, Path("release/opentide"), Path("target/opentide-cli"), tmp_path, jobs=2, call=fake
+    )
+    assert result.total == 5 and result.by_target == {"kql": 5}
+    assert [d.id for d in result.disagreements] == [rows[2]["id"]]
+    assert sorted(d.id for d in result.explained) == sorted([rows[3]["id"], rows[4]["id"]])
+    checks = [a for a in fake.asked if "validate" in a]
+    assert len(checks) == 10
+    # The checks run in the scratch folder, so the binaries' paths are absolute.
+    assert all(Path(a[0]).is_absolute() for a in fake.asked)
+    assert all(
+        a[1:4] == ["--json", "validate", "query"] and a[a.index("--file") + 1].endswith(".kql")
+        for a in checks
+    )
+    assert not any(tmp_path.iterdir()), "no query file is left behind"
+
+
+def test_a_platform_is_passed_and_a_language_names_its_extension(tmp_path: Path) -> None:
+    fake = FakeBinaries()
+    row = {"id": "y" * 64, "target": "yara", "platform": "harfanglab", "text": "T | take 1"}
+    wf.check_query(Path("opentide"), row, tmp_path, call=fake)
+    (argv,) = fake.asked
+    assert argv[argv.index("--platform") + 1] == "harfanglab"
+    assert argv[argv.index("--file") + 1].endswith(".yar")
+    assert set(wf.QUERY_TARGETS.values()) >= {"kql", "yar", "yaral", "falco", "lucene"}
+
+
+def test_a_query_that_times_out_is_an_outcome_not_a_crash(tmp_path: Path) -> None:
+    def slow(argv: Sequence[str], cwd: Path | None = None, timeout: float = 0) -> Any:
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    got = wf.check_query(Path("opentide"), rows_for("T")[0], tmp_path, call=slow)
+    assert got.exit == 124 and got.failure == "timeout"
+
+
+def test_the_summary_lists_disagreements_before_what_the_catalogs_explain(tmp_path: Path) -> None:
+    rows = rows_for("T | take 1", "T | where x", "T | renamed")
+    result = wf.compare_all(
+        rows, Path("release/opentide"), Path("target/opentide-cli"), tmp_path, call=FakeBinaries()
+    )
+    text = wf.render_comparison(result, "v1.2.0")
+    assert "Differential against v1.2.0" in text
+    assert "3 queries" in text and "1 disagreement(s), 1 explained" in text
+    assert text.index("#### Disagreements") < text.index("#### Explained")
+    assert "accepts; no findings" in text and "rejects (exit 1); `error:kql_parse_error`" in text
+    assert "`error:kql_old_name`" in text and "`error:kql_new_name`" in text
+
+
+def test_a_clean_comparison_says_so(tmp_path: Path) -> None:
+    result = wf.compare_all(
+        rows_for("T | take 1"),
+        Path("release/opentide"),
+        Path("target/opentide-cli"),
+        tmp_path,
+        call=FakeBinaries(),
+    )
+    text = wf.render_comparison(result, "v1.2.0")
+    assert "0 disagreement(s), 0 explained" in text and "####" not in text
+
+
+def test_the_compare_command_writes_the_json_and_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(wf, "_call", FakeBinaries())
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text("".join(json.dumps(r) + "\n" for r in rows_for("T | take 1", "T | where x")))
+    args = argparse.Namespace(
+        queries=queries,
+        old=Path("release/opentide"),
+        new=Path("target/opentide-cli"),
+        tag="v1.2.0",
+        out=tmp_path / "out" / "diff.json",
+        limit=0,
+        jobs=1,
+    )
+    assert wf.compare_command(args) == 0
+    document = json.loads((tmp_path / "out" / "diff.json").read_text())
+    assert document["queries"] == 2 and document["tag"] == "v1.2.0"
+    assert [d["kind"] for d in document["disagreements"]] == ["acceptance"]
+    assert document["disagreements"][0]["added"] == ["error:kql_parse_error"]
+    assert "1 disagreement(s)" in (tmp_path / "summary.md").read_text()
+
+
+# --- The vendor feed's reports -----------------------------------------------------
+
+
+def test_the_summary_lists_each_oracles_disagreements(tmp_path: Path) -> None:
+    for language, reference, rows in (
+        ("kql", "Kusto.Language", [{"id": "a.kql", "ours": "accepts", "theirs": "rejects (x)"}]),
+        ("yara", "YARA-X 1.23.0", []),
+    ):
+        folder = tmp_path / f"oracle-feed-reports-{language}"
+        folder.mkdir()
+        (folder / f"oracle-feed-{language}.json").write_text(
+            json.dumps(
+                {"language": language, "reference": reference, "queries": 7, "disagreements": rows}
+            )
+        )
+    text = "\n".join(wf.vendor_rows(tmp_path))
+    assert "| kql | Kusto.Language | 7 | 1 |" in text and "| yara | YARA-X 1.23.0 | 7 | 0 |" in text
+    assert "| `a.kql` | accepts | rejects (x) |" in text
+    assert "No oracle reported" in "\n".join(wf.vendor_rows(tmp_path / "none"))
