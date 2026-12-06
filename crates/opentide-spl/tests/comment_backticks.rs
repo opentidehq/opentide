@@ -97,3 +97,37 @@ fn what_follows_an_unclosed_comment_is_live() {
     let text = "| x ` join a [ search b ] | join a [ search b ] \n `n` *bar* ";
     assert!(has(text, "spl_subsearch_truncation"), "{:?}", codes(text));
 }
+
+/// The note on unbalanced parentheses reads backticks as the lexer does (#2868): the `)` after a
+/// stray backtick closes the `(` before it, so the `(` is not reported as never closed (the note
+/// read the "macro" from the stray backtick to the next one and hid the `)`).
+#[test]
+fn a_stray_backtick_does_not_hide_the_parenthesis_that_closes_another() {
+    for text in ["( ` ) a b `", "x ( ``` ) y"] {
+        let messages: Vec<String> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect();
+        assert!(
+            !messages
+                .iter()
+                .any(|m| m.contains("never closed") && m.starts_with("unbalanced")),
+            "{text:?}: {messages:?}"
+        );
+    }
+    // An unclosed parenthesis is still reported as such, past a real macro or a closed comment.
+    for text in ["( `m(1)` x", "( ```c``` x"] {
+        let messages: Vec<String> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.starts_with("unbalanced parentheses")),
+            "{text:?}: {messages:?}"
+        );
+    }
+}
