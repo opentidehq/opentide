@@ -566,8 +566,9 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> (r: Option<us
         lemma_name_end(bytes@, i as int, stop as int);
     }
     while i < stop
-        && ((b'0' <= bytes[i] && bytes[i] <= b'9') || (b'A' <= bytes[i] && bytes[i] <= b'Z')
-            || (b'a' <= bytes[i] && bytes[i] <= b'z') || bytes[i] == b'_')
+        // Lower case first: the common byte of a macro's name ends the test soonest.
+        && ((b'a' <= bytes[i] && bytes[i] <= b'z') || bytes[i] == b'_'
+            || (b'0' <= bytes[i] && bytes[i] <= b'9') || (b'A' <= bytes[i] && bytes[i] <= b'Z'))
         invariant
             start + 1 <= i <= stop,
             stop <= bytes@.len(),
