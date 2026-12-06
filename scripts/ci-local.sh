@@ -36,8 +36,8 @@ Options:
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
                 ci), doctests, the editor against validate (lsp parity, the
                 nightly's), rustdoc, the crates' package and licence scan;
-                the WebAssembly build, the grammar drift check, the fuzz
-                smoke runs and, on Linux, the Rust fuzz engine's smoke test
+                the WebAssembly build, the grammar drift check and, on Linux,
+                the fuzz engine's smoke test
                 when their tools are installed (each says what it
                 skipped and why) — pre-push
   --coverage    Alias for --full
@@ -51,8 +51,8 @@ Options:
 
 Environment:
   FUZZ_SMOKE_SECONDS
-                  Seconds per fuzz target in --full's fuzz smoke run (default
-                  60); 0 skips it.
+                  0 skips --full's fuzz engine smoke test (any other value runs
+                  it: the test has its own time limits).
   OPENTIDE_GITLAB_CI_LINTERS_MIRROR
                   Where --full's GitLab CI lint gets glint and gitlab-ci-verify
                   without the release hosts: a base URL (or file:///folder)

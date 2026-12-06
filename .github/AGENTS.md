@@ -425,8 +425,8 @@ scripts/ci-local.sh --full     # + nextest ci, doctests, rustdoc, crate packages
                                #   smoke when their tools are installed: before push
 ```
 
-`--full` says which optional step it skipped and what to install for it. `FUZZ_SMOKE_SECONDS`
-(default 60) `0` skips the fuzz engine smoke.
+`--full` says which optional step it skipped and what to install for it. `FUZZ_SMOKE_SECONDS=0`
+skips the fuzz engine smoke.
 
 ## CodeQL, Dependabot
 
