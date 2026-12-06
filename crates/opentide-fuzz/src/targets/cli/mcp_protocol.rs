@@ -347,7 +347,7 @@ fn session(version: &str, lines: &[Vec<u8>]) {
             };
             // Wait for the response: woken by each line the server writes. A
             // response with no id is the server's answer to a request it could
-            // not name (a fault the oracle reports): the client does not wait
+            // not name (a fault the check reports): the client does not wait
             // on for one that carries the id.
             match tokio::time::timeout(HANG, wait_for(&written, &id, expected, base)).await {
                 Err(_) => {
