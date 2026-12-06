@@ -9,6 +9,7 @@ use crate::input::rest;
 mod fetch;
 mod jsonc;
 mod mcp;
+mod mcp_protocol;
 mod redact;
 
 /// The command line's targets.
@@ -27,6 +28,16 @@ pub const TARGETS: &[Target] = &[
         name: "mcp",
         format: 1,
         run: mcp::target,
+    },
+    Target {
+        name: "mcp_protocol",
+        format: 1,
+        run: mcp_protocol::protocol,
+    },
+    Target {
+        name: "mcp_framing",
+        format: 1,
+        run: mcp_protocol::framing,
     },
     Target {
         name: "jsonc",

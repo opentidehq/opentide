@@ -204,6 +204,8 @@ target! {
     mcp: mcp_saved, mcp_random;
     jsonc: jsonc_saved, jsonc_random;
     redact: redact_saved, redact_random;
+    mcp_protocol: mcp_protocol_saved, mcp_protocol_random;
+    mcp_framing: mcp_framing_saved, mcp_framing_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.
