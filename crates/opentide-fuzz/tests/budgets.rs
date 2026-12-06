@@ -1,6 +1,14 @@
-//! The n-sweep the work budgets (`oracles::budgets`) come from (#2792).
+//! The n-sweep the work budgets (`oracles::budgets`) are measured over (#2792): 1 byte to 64 KiB
+//! by powers of two, over the worst shapes the language crates' linearity guards use, and the
+//! replay's inputs. A counter over its budget fails, and so does a budget more than twice the
+//! sweep's worst case: the constants stay what the sweep shows, not an estimate.
+//!
+//! `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture` prints the
+//! table (`language, shape, bytes, work, work a byte`).
 
 use opentide_analysis::LanguageId;
+use opentide_fuzz::oracles::{Budget, budgets};
+use opentide_fuzz::saved;
 use opentide_fuzz::targets::lang::measured_work;
 
 type Shape = (&'static str, Box<dyn Fn(usize) -> String>);
@@ -195,6 +203,7 @@ fn sweep(language: LanguageId, shapes: &[Shape]) -> Vec<(&'static str, usize, u6
     rows
 }
 
+/// Deep nests need a stack the tests' threads do not have.
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(512 << 20)
@@ -204,18 +213,77 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
         .unwrap()
 }
 
+/// `(what, bytes, work)` for the sweep and for each replay input of `target`.
+fn measurements(
+    language: LanguageId,
+    target: &'static str,
+    shapes: fn() -> Vec<Shape>,
+) -> Vec<(String, usize, u64)> {
+    on_big_stack(move || {
+        let mut rows: Vec<(String, usize, u64)> = sweep(language, &shapes())
+            .into_iter()
+            .map(|(name, n, work)| (name.to_owned(), n, work))
+            .collect();
+        for input in saved::inputs(
+            target,
+            saved::corpus_from_environment().as_deref(),
+            &saved::known(),
+        ) {
+            let text = opentide_fuzz::input::valid_prefix(&input.bytes);
+            let work = measured_work(language, text).expect("a budgeted language");
+            rows.push((input.path.display().to_string(), text.len(), work));
+        }
+        rows
+    })
+}
+
+/// Every measurement is within the budget, and the budget is at most twice the worst case.
+fn hold(language: &str, budget: Budget, rows: &[(String, usize, u64)]) {
+    for (what, n, work) in rows {
+        assert!(
+            *work <= budget.allowed(*n),
+            "{language}: {what}: {work} steps on {n} bytes, over the {} the budget allows",
+            budget.allowed(*n)
+        );
+    }
+    let (what, n, work) = rows.iter().max_by_key(|row| row.2).unwrap();
+    assert!(
+        budget.allowed(*n) <= 2 * work,
+        "{language}: the budget allows {} on {n} bytes, over twice the worst case, {work} on {what}",
+        budget.allowed(*n)
+    );
+}
+
+#[test]
+fn eql_steps_are_within_the_budget_over_the_sweep() {
+    hold(
+        "EQL",
+        budgets::EQL_STEPS,
+        &measurements(LanguageId::Eql, "eql", eql_shapes),
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn spl_nested_scans_are_within_the_budget_over_the_sweep() {
+    hold(
+        "SPL",
+        budgets::SPL_NESTED,
+        &measurements(LanguageId::Spl, "spl", spl_shapes),
+    );
+}
+
 #[test]
 #[ignore = "prints the sweep"]
 fn print_sweep() {
-    for (language, shapes) in [
-        (LanguageId::Eql, eql_shapes as fn() -> Vec<Shape>),
-        (LanguageId::Spl, spl_shapes),
+    for (language, target, shapes) in [
+        (LanguageId::Eql, "eql", eql_shapes as fn() -> Vec<Shape>),
+        (LanguageId::Spl, "spl", spl_shapes),
     ] {
-        let rows = on_big_stack(move || sweep(language, &shapes()));
-        for (name, n, work) in rows {
+        for (what, n, work) in measurements(language, target, shapes) {
             println!(
-                "{language:?}\t{name}\t{n}\t{work}\t{:.3}",
-                work as f64 / n as f64
+                "{language:?}\t{what}\t{n}\t{work}\t{:.3}",
+                work as f64 / n.max(1) as f64
             );
         }
     }

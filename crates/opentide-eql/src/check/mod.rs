@@ -54,7 +54,15 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
         count_visit();
         match element {
             rowan::NodeOrToken::Node(node) => {
-                check_node(&node, &parsed, &mut translated, &mut edges, source, catalog, &mut out);
+                check_node(
+                    &node,
+                    &parsed,
+                    &mut translated,
+                    &mut edges,
+                    source,
+                    catalog,
+                    &mut out,
+                );
             }
             rowan::NodeOrToken::Token(token) => {
                 if depth.reading() && highlight::is_visible(&token) {
