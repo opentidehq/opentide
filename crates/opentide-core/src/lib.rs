@@ -1941,6 +1941,150 @@ pub fn end_on_last_line(
     }
 }
 
+/// The UTF-16 column of the code-point column `column` of `line` as a spec:
+/// the prefix of that many chars, or all of them.
+pub open spec fn column16(line: Seq<char>, column: nat) -> nat {
+    opentide_spec::utf16_len(
+        line.take(if column < line.len() { column as int } else { line.len() as int }),
+    )
+}
+
+/// The UTF-16 column of the code-point column `column` of `line`, within
+/// the line.
+fn column_in(line: &str, column: usize) -> (r: usize)
+    ensures
+        r == column16(line@, column as nat),
+        r <= opentide_spec::utf16_len(line@),
+{
+    let r = utf16_prefix(line, column);
+    proof {
+        let t = line@;
+        let k = if column < t.len() { column as int } else { t.len() as int };
+        opentide_spec::lemma_prefix_monotonic(t, k, t.len() as int);
+        assert(t.take(t.len() as int) =~= t);
+    }
+    r
+}
+
+/// The 0-based code-point column of a 1-based one: a column 0, which no
+/// loader reports, is the first.
+pub open spec fn zero_based(column: usize) -> nat {
+    if column > 0 {
+        (column - 1) as nat
+    } else {
+        0
+    }
+}
+
+/// The UTF-16 length of the whole `line`.
+fn utf16_whole(line: &str) -> (r: usize)
+    ensures
+        r == opentide_spec::utf16_len(line@),
+{
+    let n = byte_len(line);
+    proof {
+        opentide_spec::lemma_lengths_bounded(line@);
+    }
+    let r = utf16_prefix(line, n);
+    proof {
+        assert(line@.take(line@.len() as int) =~= line@);
+    }
+    r
+}
+
+/// The 0-based LSP range `(start_line, start, end_line, end)` of a finding
+/// in a text of `lines` (split at `\n`, a trailing `\r` already removed,
+/// never empty), from its 1-based `line` (at least 1) and code-point
+/// `column`s, `end_column` exclusive. Every position lies in the text, and
+/// the start is not after the end:
+///
+/// - a line past the last is the end of the last line (a loader reports an
+///   error at the end of its input as the line after it);
+/// - a position on a line of the text is its column clamped to the line's
+///   end, unchanged when already inside it;
+/// - an end before the start's line is the start's line; an end with no
+///   column is the start (a finding with a column), or the end of its line;
+/// - on one line the end is at least the start.
+///
+/// Line breaks are the caller's: it splits at `\n` (`\r\n` too, a lone
+/// `\r` does not break a line: LSP's does, tracked in #2849), so the contract
+/// is over the lines it hands over.
+#[expect(
+    clippy::manual_unwrap_or,
+    reason = "Verus has no specification of Option::unwrap_or: the match is what it reads"
+)]
+pub fn clamp_finding_range(
+    lines: &[&str],
+    line: usize,
+    column: Option<usize>,
+    end_line: Option<usize>,
+    end_column: Option<usize>,
+) -> (r: (usize, usize, usize, usize))
+    requires
+        lines.len() >= 1,
+        line >= 1,
+    ensures
+        r.0 < lines.len() && r.2 < lines.len(),
+        r.1 <= opentide_spec::utf16_len(lines@[r.0 as int]@),
+        r.3 <= opentide_spec::utf16_len(lines@[r.2 as int]@),
+        r.0 < r.2 || (r.0 == r.2 && r.1 <= r.3),
+        line > lines.len() ==> r.0 == lines.len() - 1 && r.1 == opentide_spec::utf16_len(
+            lines@[lines.len() - 1]@,
+        ),
+        line <= lines.len() && column is Some ==> r.0 == line - 1 && r.1 == column16(
+            lines@[line - 1]@,
+            zero_based(column->Some_0),
+        ),
+        line <= lines.len() && column is None ==> r.0 == line - 1 && r.1 == column16(
+            lines@[line - 1]@,
+            0,
+        ),
+        end_line is Some && end_line->Some_0 > lines.len() ==> r.2 == lines.len() - 1 && r.3
+            == opentide_spec::utf16_len(lines@[lines.len() - 1]@),
+{
+    let last = lines.len();
+    let past = line > last;
+    let line = if past { last } else { line };
+    let start_text = lines[line - 1];
+    let start = if past {
+        utf16_whole(start_text)
+    } else {
+        let c = match column {
+            Some(c) => c,
+            None => 1,
+        };
+        let m = if c > 0 { c - 1 } else { 0 };
+        column_in(start_text, m)
+    };
+    let named_end = match end_line {
+        Some(e) => if e > line { e } else { line },
+        None => line,
+    };
+    let end_past = named_end > last;
+    let end_line_at = if end_past { last } else { named_end };
+    let end_text = lines[end_line_at - 1];
+    let end = if end_past {
+        utf16_whole(end_text)
+    } else {
+        match end_column {
+            Some(c) => column_in(end_text, if c > 0 { c - 1 } else { 0 }),
+            None => {
+                if column.is_some() && end_line_at == line {
+                    start
+                } else {
+                    utf16_whole(end_text)
+                }
+            },
+        }
+    };
+    let end = if end_line_at == line && end < start {
+        start
+    } else {
+        end
+    };
+    (line - 1, start, end_line_at - 1, end)
+}
+
 /// The char where the line of the end of `s` starts: just after its last
 /// `\n`, or 0.
 pub open spec fn line_start(s: Seq<char>) -> nat
