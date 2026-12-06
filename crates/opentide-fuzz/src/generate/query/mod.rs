@@ -18,8 +18,16 @@
 
 pub mod catalog;
 pub mod combine;
+pub mod datadog;
+pub mod fieldcat;
+pub mod fieldquery;
 pub mod kql;
+pub mod kuery;
+pub mod lucene;
 pub mod spl;
+
+#[cfg(test)]
+mod field_validity;
 
 #[cfg(test)]
 mod tests {

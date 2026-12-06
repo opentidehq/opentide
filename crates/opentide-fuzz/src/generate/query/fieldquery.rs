@@ -1,0 +1,203 @@
+//! What the field-query generators share (#2771): the values a field of a kind
+//! takes, the boolean structure around terms, and the slip that makes a query
+//! slightly wrong (a dangling operator, an unclosed parenthesis or quote, a
+//! field with no value).
+//!
+//! Each language writes its own terms (its ranges, wildcards and phrases are
+//! its own); the structure of `and`, `or`, `not` and parentheses is the same
+//! shape in all four, with different spellings.
+
+use super::combine::{Depth, weighted};
+use super::fieldcat::{Field, Kind};
+use crate::generate::Draw;
+
+/// How many queries in a hundred have a slip.
+pub const SLIP_PERCENT: u8 = 8;
+
+/// What can be slightly wrong with a field query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slip {
+    /// The query ends in an operator (`a and`).
+    DanglingOperator,
+    /// A parenthesis is not closed.
+    UnclosedParen,
+    /// A quoted value is not closed.
+    UnclosedQuote,
+    /// A field has no value (`field:`).
+    NoValue,
+}
+
+/// The slip a query has, at most one: drawn before the query, applied at the
+/// first place that fits it ([`Slips::take`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Slips {
+    pending: Option<Slip>,
+}
+
+impl Slips {
+    /// Draws whether the query has a slip, and which.
+    pub fn draw(draw: &mut Draw<'_, '_>) -> Self {
+        if !draw.chance(SLIP_PERCENT, 100) {
+            return Self { pending: None };
+        }
+        let slip = *draw.pick_ref(&[
+            Slip::DanglingOperator,
+            Slip::UnclosedParen,
+            Slip::UnclosedQuote,
+            Slip::NoValue,
+        ]);
+        Self {
+            pending: Some(slip),
+        }
+    }
+
+    /// Whether the query's slip is `kind`: true once, and it is spent.
+    pub fn take(&mut self, kind: Slip) -> bool {
+        if self.pending == Some(kind) {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// How a language spells the boolean structure.
+pub struct Spelling {
+    /// What joins two clauses, each with its weight (a space is an implicit
+    /// operator in Lucene and Datadog).
+    pub joins: &'static [(u32, &'static str)],
+    /// What negates a clause: written before it.
+    pub nots: &'static [&'static str],
+}
+
+/// Everything a generator carries.
+pub struct Cx<'u, 'a> {
+    /// The bytes.
+    pub d: Draw<'u, 'a>,
+    /// The nesting left.
+    pub depth: Depth,
+    /// The query's slip.
+    pub slips: Slips,
+}
+
+impl<'u, 'a> Cx<'u, 'a> {
+    /// A context over `draw`, with a slip drawn.
+    pub fn new(mut draw: Draw<'u, 'a>, depth: u8) -> Self {
+        let slips = Slips::draw(&mut draw);
+        Self {
+            d: draw,
+            depth: Depth::new(depth),
+            slips,
+        }
+    }
+
+    /// One of `fields` (a plain word when there is none).
+    pub fn field<'f>(&mut self, fields: &'f [Field]) -> Option<&'f Field> {
+        if fields.is_empty() {
+            return None;
+        }
+        Some(self.d.pick_ref(fields))
+    }
+
+    /// A word.
+    pub fn word(&mut self) -> &'static str {
+        self.d.word()
+    }
+
+    /// A value of `kind`, unquoted and with no special character.
+    pub fn plain_value(&mut self, kind: Kind) -> String {
+        match kind {
+            Kind::Number => self.number(),
+            Kind::Boolean => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            Kind::Date => self.d.date(),
+            Kind::Ip => self.ip(),
+            Kind::Text => self.word().to_owned(),
+        }
+    }
+
+    /// A number, whole most of the time.
+    pub fn number(&mut self) -> String {
+        if self.d.chance(1, 8) {
+            format!("{}.{}", self.d.below(100), self.d.below(100))
+        } else {
+            self.d.below(70_000).to_string()
+        }
+    }
+
+    /// An IPv4 address.
+    pub fn ip(&mut self) -> String {
+        let octet = |d: &mut Draw<'_, '_>| d.below(256);
+        format!(
+            "{}.{}.{}.{}",
+            octet(&mut self.d),
+            octet(&mut self.d),
+            octet(&mut self.d),
+            octet(&mut self.d)
+        )
+    }
+
+    /// A word with a wildcard at its end or middle (`pow*`, `p?wer`).
+    pub fn wildcard(&mut self) -> String {
+        let word = self.word();
+        let at = self.d.below(word.len().max(1)).max(1).min(word.len());
+        let (head, tail) = word.split_at(at);
+        match self.d.below(3) {
+            0 => format!("{head}*"),
+            1 => format!("{head}*{tail}"),
+            _ => format!("{head}?{tail}"),
+        }
+    }
+
+    /// `text` quoted with `"`; its closing quote is the one a slip drops.
+    pub fn quoted(&mut self, text: &str) -> String {
+        if self.slips.take(Slip::UnclosedQuote) {
+            format!("\"{text}")
+        } else {
+            format!("\"{text}\"")
+        }
+    }
+
+    /// A phrase of one to three words, quoted.
+    pub fn phrase(&mut self) -> String {
+        let text = self.d.name();
+        self.quoted(&text)
+    }
+
+    /// A boolean expression of terms: clauses joined by the language's joins,
+    /// some negated, some parenthesised sub-expressions. `term` writes a term.
+    pub fn expression(
+        &mut self,
+        spelling: &Spelling,
+        term: &mut dyn FnMut(&mut Self) -> String,
+    ) -> String {
+        let clauses = 1 + *weighted(&mut self.d, &[(5, 0usize), (4, 1), (2, 2), (1, 3)]);
+        let mut out = String::new();
+        for index in 0..clauses {
+            if index > 0 {
+                out.push_str(*weighted(&mut self.d, spelling.joins));
+            }
+            if self.d.chance(1, 5) {
+                out.push_str(self.d.pick_ref(spelling.nots));
+            }
+            let grouped = self.depth.enter();
+            if grouped && self.d.chance(1, 3) {
+                let inner = self.expression(spelling, term);
+                out.push('(');
+                out.push_str(&inner);
+                if !self.slips.take(Slip::UnclosedParen) {
+                    out.push(')');
+                }
+            } else {
+                out.push_str(&term(self));
+            }
+            if grouped {
+                self.depth.leave();
+            }
+        }
+        if self.slips.take(Slip::DanglingOperator) {
+            out.push_str(*weighted(&mut self.d, spelling.joins));
+        }
+        out
+    }
+}
