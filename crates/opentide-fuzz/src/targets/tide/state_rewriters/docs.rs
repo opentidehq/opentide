@@ -222,7 +222,7 @@ fn is_the_source(source: &str, html: &str) {
 /// `page` without the Mermaid of Azure DevOps' `::: mermaid` containers,
 /// which its wiki draws and no Markdown reads. A label that ends one early
 /// leaves the rest of it in the page, as a reader sees it.
-fn without_containers(page: &str) -> String {
+pub(super) fn without_containers(page: &str) -> String {
     let mut out = String::with_capacity(page.len());
     let mut inside = false;
     for line in page.split_inclusive('\n') {
@@ -238,7 +238,7 @@ fn without_containers(page: &str) -> String {
     out
 }
 
-fn events(markdown: &str) -> Vec<Event<'_>> {
+pub(super) fn events(markdown: &str) -> Vec<Event<'_>> {
     // GitLab's pages open with a YAML front matter: a metadata block, not text.
     let options = CmarkOptions::ENABLE_TABLES
         | CmarkOptions::ENABLE_STRIKETHROUGH
@@ -436,6 +436,16 @@ const ATTACKS: &[&str] = &[
     "x\n:::\n<img src=x onerror=zq9>",
     "x\n```\n<img src=x onerror=zq9>",
     "plain zq9",
+    "<br>",
+    "x\n::: mermaid\n<img src=x onerror=zq9>",
+    "x\n- item zq9",
+    "x\n1. item zq9",
+    "x\n> quote zq9",
+    "x\n\n    code zq9",
+    "*em zq9*",
+    "_em zq9_",
+    "~~gone zq9~~",
+    "x\n---",
 ];
 
 /// An attack, or a string from the bytes, or both.
@@ -550,7 +560,7 @@ objective:
 ";
 
 /// The names the generated objects carry.
-struct Names {
+pub(super) struct Names {
     rule: String,
     author: String,
     org: String,
@@ -574,7 +584,7 @@ impl Names {
     }
 
     /// Plain names that nothing reads as markup.
-    fn plain() -> Self {
+    pub(super) fn plain() -> Self {
         let plain = || "Plain name".to_owned();
         Self {
             rule: plain(),
@@ -631,7 +641,14 @@ fn workspace(names: &Names) -> Option<(std::sync::Arc<MemoryFs>, Workspace)> {
 /// Every page, index page and export of the workspace of `names`, in the
 /// flavour `flavor`: each page reads without markup that a name made, and
 /// each export is JSON. `None` when the workspace does not render.
-fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, String> {
+/// What a render wrote: the pages by path, and the exports that failed.
+#[derive(Default)]
+pub(super) struct Rendered {
+    pub(super) pages: Vec<(String, String)>,
+    pub(super) export_errors: Vec<String>,
+}
+
+pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Rendered, String> {
     let (fs, workspace) = workspace(names).ok_or("the workspace does not open")?;
     let resolved = &workspace.configuration().resolved;
     let settings = Settings::resolve(
@@ -673,83 +690,53 @@ fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, Stri
         })
         .collect();
     let export_settings = exports::Settings::new(workspace.configuration(), workspace.root());
+    let mut export_errors = Vec::new();
     for target in exports::Target::ALL {
-        if let Ok(output) =
-            exports::export(target, workspace.index(), &export_settings, &vocabularies)
-        {
-            assert!(
+        match exports::export(target, workspace.index(), &export_settings, &vocabularies) {
+            Ok(output) => assert!(
                 serde_json::from_slice::<serde_json::Value>(&output.bytes).is_ok(),
                 "the {} export is not JSON: {}",
                 target.name(),
                 String::from_utf8_lossy(&output.bytes)
-            );
+            ),
+            Err(error) => export_errors.push(format!("{}: {}", target.name(), error.detail)),
         }
     }
-    Ok(written)
-}
-
-/// The HTML the pages write themselves, in every flavour, for plain names:
-/// what a name may not add to.
-fn own_html() -> &'static std::collections::BTreeSet<String> {
-    static OWN: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
-    OWN.get_or_init(|| {
-        let mut own = std::collections::BTreeSet::new();
-        for flavor in FLAVORS {
-            for (_, page) in render_all(&Names::plain(), flavor).unwrap_or_default() {
-                for event in events(&without_containers(&page)) {
-                    if let Event::Html(html) | Event::InlineHtml(html) = event {
-                        own.insert(html.to_string());
-                    }
-                }
-            }
-        }
-        own
+    Ok(Rendered {
+        pages: written,
+        export_errors,
     })
 }
 
-/// A page reads without HTML its own code did not write, and without a link or
-/// an image that goes where an attack says (a page's own links hold a slug
-/// of the name, which holds the nonce too, and go nowhere else).
-fn no_markup_from_a_name(path: &str, page: &str, names: &Names) {
-    let read = without_containers(page);
-    let own = own_html();
-    for event in events(&read) {
-        let (kind, text, bad) = match &event {
-            Event::Html(text) | Event::InlineHtml(text) => {
-                ("HTML", text.as_ref(), !own.contains(text.as_ref()))
-            }
-            Event::Start(Tag::Link { dest_url, .. }) => (
-                "a link",
-                dest_url.as_ref(),
-                dest_url.contains("javascript:") || dest_url.contains("zq9.example"),
-            ),
-            Event::Start(Tag::Image { dest_url, .. }) => (
-                "an image",
-                dest_url.as_ref(),
-                dest_url.contains("javascript:") || dest_url.contains("zq9.example"),
-            ),
-            _ => continue,
-        };
-        if bad {
-            let message = format!(
-                "{path}: a name became {kind}: {text:?}\nnames: {:?}\n{page}",
-                [
-                    &names.rule,
-                    &names.author,
-                    &names.org,
-                    &names.threat,
-                    &names.actor,
-                    &names.objective,
-                    &names.signal
-                ]
-            );
-            panic!("{message}");
-        }
+/// A page reads as the page of plain names does, in what a name can add
+/// (`page_structure::problems`): no block, no emphasis, no HTML, no link
+/// elsewhere, no container, no table row of another width.
+fn no_markup_from_a_name(flavor: &str, path: &str, page: &str, names: &Names, complete: bool) {
+    let problems = super::page_structure::problems(flavor, path, page, complete);
+    if problems.is_empty() {
+        return;
     }
+    let all = [
+        &names.rule,
+        &names.author,
+        &names.org,
+        &names.threat,
+        &names.actor,
+        &names.objective,
+        &names.signal,
+    ];
+    let message = format!(
+        "{path}: a name changed the page: {}\nnames: {all:?}\n{page}",
+        problems
+            .iter()
+            .map(|problem| problem.text.as_str())
+            .collect::<Vec<_>>()
+            .join("; "),
+    );
+    panic!("{message}");
 }
 
-const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
+pub(super) const FLAVORS: [&str; 4] = ["github", "gitlab", "azure-devops", "generic"];
 
 fn pages_and_exports(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let flavor = FLAVORS[usize::from(u.arbitrary::<u8>()?) % FLAVORS.len()];
@@ -791,9 +778,18 @@ fn check_pages(names: &Names, flavor: &str) {
         eprintln!("docs: {rendered} of {tried} workspaces rendered, {skipped} skipped");
     }
     match result {
-        Ok(written) => {
-            for (path, page) in &written {
-                no_markup_from_a_name(path, page, names);
+        Ok(rendered) => {
+            let written = &rendered.pages;
+            if !rendered.export_errors.is_empty() && EXPORT_ERRORS.fetch_add(1, Relaxed) == 0 {
+                eprintln!(
+                    "docs: an export failed: {}",
+                    rendered.export_errors.join("; ")
+                );
+            }
+            let paths: Vec<&str> = written.iter().map(|(path, _)| path.as_str()).collect();
+            let complete = super::page_structure::complete(flavor, &paths);
+            for (path, page) in written {
+                no_markup_from_a_name(flavor, path, page, names, complete);
             }
         }
         Err(why) => {
@@ -806,6 +802,8 @@ fn check_pages(names: &Names, flavor: &str) {
 
 /// How many workspaces `check_pages` rendered and skipped in this process.
 static RENDERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// How many renders had an export fail.
+static EXPORT_ERRORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
@@ -814,7 +812,13 @@ mod tests {
 
     #[test]
     fn the_plain_workspace_renders_its_pages() {
-        let written = render_all(&Names::plain(), "github").unwrap_or_else(|why| panic!("{why}"));
+        let rendered = render_all(&Names::plain(), "github").unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(
+            rendered.export_errors,
+            Vec::<String>::new(),
+            "the exports of plain names"
+        );
+        let written = rendered.pages;
         assert!(
             written.iter().any(|(path, _)| path.contains("rules/")),
             "{:?}",

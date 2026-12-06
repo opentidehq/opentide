@@ -274,7 +274,89 @@ fn migration(rule: &str) {
         again.removed.is_empty() && more.is_none(),
         "the stripped rule still holds ids: {again:?}"
     );
+    // What it should move, read from the rule apart from the plan: the ids of
+    // the platforms that keep them, by tenant.
+    let mut planned: Vec<(String, String, String)> = ids
+        .bindings
+        .iter()
+        .filter(|binding| MOVES_IDS.contains(&binding.platform.as_str()))
+        .map(|b| (b.platform.clone(), b.tenant.clone(), b.stored.clone()))
+        .collect();
+    planned.sort();
+    let mut wanted = expected_bindings(rule);
+    wanted.sort();
+    assert_eq!(
+        planned, wanted,
+        "the plan moves other ids than the rule holds:\n{rule:?}"
+    );
     migrates(rule, &ids.bindings, &edited);
+}
+
+/// The platforms whose ids move into a shard, written out here and not read
+/// from the product (`MIGRATED_PLATFORMS`): the model must not share the
+/// list it checks. The fixed layout is the migration's documented one
+/// (`docs/usage`: CrowdStrike and SentinelOne keep their ids in shards).
+const MOVES_IDS: [&str; 2] = ["crowdstrike", "sentinel_one"];
+
+/// The ids a rule holds for the platforms that keep them in a shard: for each
+/// `configurations.<platform>` of those, each `rule_id::<tenant>` key and each
+/// tenant of a `rule_id` or `rule_id_bundle` mapping, with its id as the text
+/// the shard stores (a string as it is, an integer as its decimal digits).
+/// Only what the plan accepts is listed, so the caller compares them when the
+/// plan found no failure.
+fn expected_bindings(rule: &str) -> Vec<(String, String, String)> {
+    use opentide_schema::node;
+    use opentide_schema::tree::Value;
+    let mut found = Vec::new();
+    let Ok(document) = node::load_keeping_repeated_keys(rule) else {
+        return found;
+    };
+    let Some(Value::Map(root)) = document.root_node().map(|root| root.value()) else {
+        return found;
+    };
+    let scalar = |value: &Value<'_>| match value {
+        Value::Str(text) => Some(text.to_string()),
+        Value::Int(number) => Some(number.to_string()),
+        _ => None,
+    };
+    for blocks in root
+        .iter()
+        .filter(|entry| entry.key.as_str() == Some("configurations"))
+    {
+        let Value::Map(platforms) = blocks.value.value() else {
+            continue;
+        };
+        for platform in platforms {
+            let name = platform.key.to_string();
+            if !MOVES_IDS.contains(&name.as_str()) {
+                continue;
+            }
+            let Value::Map(keys) = platform.value.value() else {
+                continue;
+            };
+            for entry in keys {
+                let Some(key) = entry.key.as_str() else {
+                    continue;
+                };
+                if let Some(tenant) = key.strip_prefix("rule_id::") {
+                    if let Some(id) = scalar(&entry.value.value()) {
+                        found.push((name.clone(), tenant.trim().to_owned(), id));
+                    }
+                } else if matches!(key, "rule_id" | "rule_id_bundle")
+                    && let Value::Map(tenants) = entry.value.value()
+                {
+                    for tenant in tenants {
+                        if let (Some(tenant_name), Some(id)) =
+                            (tenant.key.as_str(), scalar(&tenant.value.value()))
+                        {
+                            found.push((name.clone(), tenant_name.trim().to_owned(), id));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Runs the migration over a workspace of that one rule.
@@ -456,6 +538,29 @@ mod tests {
             "name: R\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
              sentinel_one:\n    rule_id::prod: 12345\n    query: q\n"
         );
+        migration(&rule);
+    }
+
+    #[test]
+    fn the_expected_bindings_are_read_from_each_key_form() {
+        let rule = format!(
+            "name: R\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
+             sentinel_one:\n    rule_id::prod: 12345\n    rule_id_bundle:\n      eu: 7\n  \
+             crowdstrike:\n    rule_id:\n      us: a1b2c3d4e5f60718293a4b5c6d7e8f90\n  \
+             sentinel:\n    rule_id::x: 5\n"
+        );
+        let mut got = expected_bindings(&rule);
+        got.sort();
+        let want = [
+            ("crowdstrike", "us", "a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+            ("sentinel_one", "eu", "7"),
+            ("sentinel_one", "prod", "12345"),
+        ];
+        let want: Vec<(String, String, String)> = want
+            .iter()
+            .map(|(a, b, c)| ((*a).to_owned(), (*b).to_owned(), (*c).to_owned()))
+            .collect();
+        assert_eq!(got, want);
         migration(&rule);
     }
 
