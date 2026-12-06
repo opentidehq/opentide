@@ -599,7 +599,7 @@ mod tests {
         out=$2\n\
         echo '{\"executions\":7,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1}' > \"$out/stats.json\"\n\
         echo kept > \"$out/corpus/entry\"\n\
-        exec sleep 1000\n";
+        exec sleep 20\n";
 
     #[test]
     fn a_worker_that_cannot_end_is_killed_at_the_deadline_plus_the_grace_and_its_work_is_kept() {
