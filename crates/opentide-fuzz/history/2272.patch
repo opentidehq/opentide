@@ -1,0 +1,16 @@
+diff --git a/crates/opentide-kql/src/schema/new_tree.rs b/crates/opentide-kql/src/schema/new_tree.rs
+index 4eb34be..ef274d5 100644
+--- a/crates/opentide-kql/src/schema/new_tree.rs
++++ b/crates/opentide-kql/src/schema/new_tree.rs
+@@ -1359,10 +1359,7 @@ impl<'a> Pass<'a> {
+                     // column, returns no column for `a` to name: the output
+                     // is unknown, as when the columns cannot be worked out
+                     // (#2272). `drop_by_keys` keeps the first column.
+-                    let Some(first) = columns.first_mut() else {
+-                        out.make_open();
+-                        continue;
+-                    };
++                    let first = &mut columns[0];
+                     first.name.clone_from(&names[0]);
+                     if let Some(node) = assigned_names(item).first() {
+                         self.define(span(node.syntax()), first);
