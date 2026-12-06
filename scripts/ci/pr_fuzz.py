@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
@@ -61,14 +62,15 @@ nightly = _load("nightly_fuzz")
 
 # --- The budget ------------------------------------------------------------------------------
 
-#: Targets a change fuzzes at most, and the runners they spread over.
+#: Targets a change fuzzes at most, and the runners they spread over: one target a runner, so a
+#: targeted run is a build and MINUTES of fuzzing on each (the build is cached by the crates it
+#: instruments, ci.yml's `fuzz-pr`).
 MAX_TARGETS = 8
-SHARDS = 4
-#: One target's run: cores and minutes. 8 targets on 4 runners is 2 a runner: 8 minutes of
-#: fuzzing besides the build (the warm `fuzz-smoke` sccache family). At most 4 runners x 2 cores.
+SHARDS = 8
+#: One target's run: cores and minutes. At most 8 runners x 2 cores x 3 minutes of fuzzing.
 CORES = 2
-MINUTES = 4.0
-#: The harness changed: every target (about 50), briefly, over the same 4 runners.
+MINUTES = 3.0
+#: The harness changed: every target (about 50), briefly, over the same 8 runners (6 each).
 FULL_MINUTES = 0.75
 
 #: Paths that change what every target runs on.
@@ -340,10 +342,17 @@ def shards_for(selection: Selection) -> list[dict[str, Any]]:
                 "minutes": selection.minutes,
                 "plateau_minutes": None,
                 # The fuzzing, plus a cold build and the triage: a hang past it is a failure.
-                "timeout": int(fuzzing) + 40,
+                "timeout": int(fuzzing) + 25,
             }
         )
     return shards
+
+
+def instrument_key(instrument: str) -> str:
+    """The cache key of an instrument list: a hash (a key may not hold a comma); `all` for none."""
+    if not instrument:
+        return "all"
+    return hashlib.sha256(instrument.encode()).hexdigest()[:12]
 
 
 def summary(selection: Selection) -> str:
@@ -412,6 +421,7 @@ def select_command(args: argparse.Namespace) -> int:
             "any": "true" if shards else "false",
             "shards": json.dumps(matrix, separators=(",", ":")),
             "instrument": selection.instrument,
+            "instrument-key": instrument_key(selection.instrument),
             "corpus-run": nightly_corpus_run(),
         }
     )

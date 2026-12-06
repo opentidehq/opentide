@@ -265,7 +265,7 @@ def test_grammar_files_in_a_crate_count_as_that_crate(config: dict[str, Any]) ->
 # --- The plan -----------------------------------------------------------------------------
 
 
-def test_the_shards_deal_the_targets_over_at_most_four_runners(config: dict[str, Any]) -> None:
+def test_the_shards_deal_the_targets_over_at_most_eight_runners(config: dict[str, Any]) -> None:
     out = pick(config, "crates/opentide-core/src/lib.rs")
     shards = pf.shards_for(out)
     assert len(shards) == min(pf.SHARDS, len(out.targets))
@@ -278,10 +278,10 @@ def test_the_shards_deal_the_targets_over_at_most_four_runners(config: dict[str,
 
 
 def test_the_budget_bounds_the_cost() -> None:
-    # Targeted: 8 targets x 4 min on 4 runners of 2 cores; harness: ~50 x 45 s over the same.
-    assert (pf.MAX_TARGETS, pf.SHARDS, pf.CORES, pf.MINUTES) == (8, 4, 2, 4.0)
-    assert pf.MAX_TARGETS * pf.MINUTES / pf.SHARDS == 8
-    assert 50 * pf.FULL_MINUTES / pf.SHARDS < 10
+    # Targeted: 8 targets x 3 min, one a runner of 2 cores; harness: ~50 x 45 s over the same 8.
+    assert (pf.MAX_TARGETS, pf.SHARDS, pf.CORES, pf.MINUTES) == (8, 8, 2, 3.0)
+    assert pf.MAX_TARGETS <= pf.SHARDS  # one target a runner
+    assert 50 * pf.FULL_MINUTES / pf.SHARDS < 6
 
 
 # --- The command ----------------------------------------------------------------------------
@@ -480,3 +480,14 @@ def test_known_classes_are_the_target_and_code_of_each_class_row(tmp_path: Path)
     # The real file parses, whatever it holds tonight.
     real = pf.known_classes(ROOT / "crates" / "opentide-fuzz" / "known.toml")
     assert all(isinstance(t, str) and isinstance(c, str) for t, c in real)
+
+
+def test_a_targeted_run_is_one_target_a_runner_and_the_cache_key_has_no_comma() -> None:
+    targets = pf.read_targets(CONFIG)
+    out = pf.select([("crates/opentide-kql/src/a.rs", 3)], targets, real_metadata())
+    shards = pf.shards_for(out)
+    assert [len(s["targets"]) for s in shards] == [1] * len(out.targets)
+    assert pf.instrument_key("") == "all"
+    key = pf.instrument_key("opentide-kql,opentide-highlight")
+    assert len(key) == 12 and "," not in key
+    assert key != pf.instrument_key("opentide-kql")

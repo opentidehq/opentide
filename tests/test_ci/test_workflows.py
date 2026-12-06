@@ -554,6 +554,10 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
         assert set(job["permissions"].values()) == {"read"}, job_id
         assert "secrets." not in json.dumps(job), job_id
         assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
+        # A cache is saved from a pull request of this repository only: a fork restores.
+        for step in job["steps"]:
+            if "actions/cache/save" in str(step.get("uses", "")):
+                assert "head.repo.full_name == github.repository" in str(step["if"]), job_id
     assert jobs["fuzz-pr-select"]["if"] == "github.event_name == 'pull_request'"
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text

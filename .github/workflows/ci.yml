@@ -1918,7 +1918,7 @@ jobs:
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
   # workflows select nothing, the harness or Cargo.lock every target for 45
-  # seconds. Budget: at most 8 targets, on up to 4 runners, 2 cores x 4 minutes
+  # seconds. Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
   # each (the rest wait for the nightly); the build instruments only the changed
   # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
   # `area:fuzzing` issue holds fails `fuzz-pr`, and its input is the job's
@@ -1938,6 +1938,7 @@ jobs:
       any: ${{ steps.select.outputs.any }}
       shards: ${{ steps.select.outputs.shards }}
       instrument: ${{ steps.select.outputs.instrument }}
+      instrument-key: ${{ steps.select.outputs.instrument-key }}
       corpus-run: ${{ steps.select.outputs.corpus-run }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -1989,12 +1990,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Restored, never saved from a pull request: `fuzz-smoke` on a push saves the family.
+      # The compiler cache is restored, never saved from a pull request: `fuzz-smoke` on a push saves it.
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
           tools: sccache@0.19.0
           cache: fuzz-smoke
+      # The build of this list of crates, cached by the list and the lock: the first pull request
+      # to instrument them builds cold, the next (or this one's next push) restores it. A fork
+      # restores and never saves. The default list (every crate) builds in `target/`, not cached.
+      - name: The instrumented build
+        id: build-cache
+        if: needs.fuzz-pr-select.outputs.instrument != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/fuzz-instrument
+          key: fuzz-pr-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ needs.fuzz-pr-select.outputs.instrument-key }}
+      # Separate build and fuzz seconds in the summary, so the wall time can be read.
+      - name: Build the engine
+        run: |
+          start=$(date +%s)
+          cargo xtask fuzz build
+          echo "build_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_ENV}"
+      - name: Save the instrumented build
+        if: >-
+          needs.fuzz-pr-select.outputs.instrument != ''
+          && steps.build-cache.outputs.cache-hit != 'true'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/fuzz-instrument
+          key: fuzz-pr-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ needs.fuzz-pr-select.outputs.instrument-key }}
       # No corpus (none yet, or expired) is the seeds and regressions alone.
       - name: The last night's corpus
         if: needs.fuzz-pr-select.outputs.corpus-run != ''
@@ -2012,7 +2038,16 @@ jobs:
       - name: Fuzz the shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-pr-plan --shard "${SHARD}" --carried fuzz-carried
+        run: |
+          start=$(date +%s)
+          python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-pr-plan --shard "${SHARD}" --carried fuzz-carried || status=$?
+          {
+            echo "### Fuzz (PR ${SHARD}) timing"
+            echo "- cache hit: \`${{ steps.build-cache.outputs.cache-hit || 'n/a' }}\`"
+            echo "- build: ${build_seconds} s"
+            echo "- fuzz and triage: $(( $(date +%s) - start )) s"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          exit "${status:-0}"
       - name: A crash that is new fails the job
         env:
           GH_TOKEN: ${{ github.token }}
