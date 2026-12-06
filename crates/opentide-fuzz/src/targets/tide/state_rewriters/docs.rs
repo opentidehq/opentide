@@ -42,7 +42,6 @@ use opentide_workspace::{Options as WorkspaceOptions, RootOptions, Workspace};
 use pulldown_cmark::{CodeBlockKind, Event, Options as CmarkOptions, Parser, Tag, TagEnd};
 
 use crate::input::text;
-use crate::known;
 
 /// The most a text of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
@@ -734,14 +733,6 @@ fn no_markup_from_a_name(flavor: &str, path: &str, page: &str, names: &Names, co
             .collect::<Vec<_>>()
             .join("; "),
     );
-    // Emphasis alone, from a name that holds `*`, `_` or `~`, is #2873
-    // (`markdown_text` leaves them): the class is tolerated in random runs,
-    // and nothing else is.
-    let marked = all.iter().any(|name| name.contains(['*', '_', '~']));
-    if marked && problems.iter().all(|problem| problem.emphasis) {
-        known::fail("name_emphasis", &format!("name_emphasis: {message}"));
-        return;
-    }
     panic!("{message}");
 }
 
