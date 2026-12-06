@@ -175,7 +175,7 @@ impl<'u, 'a> Cx<'u, 'a> {
         let mut out = String::new();
         for index in 0..clauses {
             if index > 0 {
-                out.push_str(*weighted(&mut self.d, spelling.joins));
+                out.push_str(weighted(&mut self.d, spelling.joins));
             }
             if self.d.chance(1, 5) {
                 out.push_str(self.d.pick_ref(spelling.nots));
@@ -196,7 +196,7 @@ impl<'u, 'a> Cx<'u, 'a> {
             }
         }
         if self.slips.take(Slip::DanglingOperator) {
-            out.push_str(*weighted(&mut self.d, spelling.joins));
+            out.push_str(weighted(&mut self.d, spelling.joins));
         }
         out
     }
