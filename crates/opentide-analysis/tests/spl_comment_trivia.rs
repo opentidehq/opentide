@@ -59,10 +59,25 @@ fn comments_never_change_the_findings_of_the_declared_and_data_model_lints() {
         "| from datamodel Endpont.Processes",
         "| tstats count from datamodel=Endpoint.Processes where nodename = Endpoint.Processes by Processes.proces_name",
         "| datamodel Endpont Processes search",
+        // #2842: a comment glued to `datamodel`, and a line break before `=`.
+        "| from datamodel```note``` Endpont.Processes",
+        "| from datamodel```note```:Endpont.Processes",
+        "| from datamodel```note```=Endpont.Processes",
+        "sourcetype\n=syslog",
+        "sourcetype\r\n!=syslog | head 1",
+        "sourcetype\tIN (syslog)",
+        "sourcetype\n\n= syslog",
     ];
     let mut firing = 0;
     for query in queries {
         let base = findings(query);
+        // A line break or a tab is a blank (#2842): the same text with each turned into a space
+        // has the same findings.
+        assert_eq!(
+            base,
+            findings(&query.replace(['\n', '\r', '\t'], " ")),
+            "{query:?} differs from its text with blanks for line breaks"
+        );
         firing += usize::from(
             base.iter()
                 .any(|(code, _)| code == "spl_dataset_not_declared" || code.contains("datamodel")),
@@ -96,6 +111,12 @@ fn comments_never_change_the_findings_of_the_declared_and_data_model_lints() {
             assert_eq!(blanked, base, "{query:?} became {blank:?} (blanks)");
         }
     }
+    // Not vacuous for the line break: the undeclared sourcetype is a finding across it.
+    assert!(
+        findings("sourcetype\n=syslog")
+            .iter()
+            .any(|(code, _)| code == "spl_dataset_not_declared")
+    );
     // The test would be vacuous where nothing fires.
     assert!(firing >= 8, "{firing} of the queries have a finding");
 }
