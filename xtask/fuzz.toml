@@ -2,6 +2,24 @@
 # .github/workflows/engine-fuzz.yml). A class says how a target of it runs: the cores
 # `cargo xtask fuzz run --cores` gets, the minutes of `--minutes`, and, when the run may stop
 # early, the minutes with no new corpus entry on any core after which it does (`--plateau-minutes`).
+# `floor_inputs` is the inputs a full run of the class should run (#2890): the nightly's summary
+# turns it into inputs a second over the class's time and lists a target below it as too slow
+# (a warning, not a failure).
+#
+# The floors are calibrated from a measurement, not the round numbers of #2764 (1 M, 1 M and 5 M
+# inputs), which kql (80 inputs a second), falco and the slowest structured targets would miss
+# every night. Source: a Run workflow of engine-fuzz.yml on ci/fuzz-nightly-throughput with every
+# target at `minutes` = 1, run 47636446247 (2026-12-06; ubuntu-latest, 4 cores for deep and
+# structured, 2 for decoders): each target's `fuzz_executions` / `fuzz_seconds`, the load of the
+# corpus left out. A class's floor is 50% of the rate where the class's typical targets start
+# (deep 218 inputs a second over its 30 minutes, structured 130 over 20, decoders 576 over 10),
+# rounded down. A target slower than that carries its own `floor_inputs`, 50% of its measured
+# rate over its class's minutes to two figures: kql, falco, cql, yara, exabeam, index, fix, lint
+# and mcp_protocol. A one-minute run is an estimate: the first nights' `fuzz-stats` are the next
+# measurement. A floor only rises (#2891): the PR gate (`cargo xtask fuzz-floors`, pull requests
+# only, against the base as of the event) fails a change that lowers one, so raise one from those
+# figures, not before. Deleting a target here deletes its floor with it, with no waiver: that is
+# how a target is retired. A target may carry its own `floor_inputs` under [target].
 # The planner packs a class's targets into shards of at most 75 minutes of wall time.
 #
 # Every target `cargo xtask fuzz list` names has an entry below, except `magic`, the engine's own
@@ -12,31 +30,34 @@
 # The query languages' parsers and the editor requests over them: the deepest code, never cut short.
 cores = 4
 minutes = 30
+floor_inputs = 190_000
 
 [class.structured]
 # Targets that build typed objects, workspaces, sessions and answers from the bytes.
 cores = 4
 minutes = 20
 plateau_minutes = 5
+floor_inputs = 77_000
 
 [class.decoders]
 # Targets that decode one format: they plateau fast, so they run on fewer cores.
 cores = 2
 minutes = 10
 plateau_minutes = 3
+floor_inputs = 170_000
 
 [target]
-kql = { class = "deep" }
+kql = { class = "deep", floor_inputs = 71_000 }
 spl = { class = "deep" }
 esql = { class = "deep" }
 eql = { class = "deep" }
 kuery = { class = "deep" }
 lucene = { class = "deep" }
-falco = { class = "deep" }
-cql = { class = "deep" }
+falco = { class = "deep", floor_inputs = 71_000 }
+cql = { class = "deep", floor_inputs = 75_000 }
 datadog = { class = "deep" }
-exabeam = { class = "deep" }
-yara = { class = "deep" }
+exabeam = { class = "deep", floor_inputs = 51_000 }
+yara = { class = "deep", floor_inputs = 68_000 }
 yaral = { class = "deep" }
 query_at = { class = "deep" }
 
@@ -60,15 +81,15 @@ extract = { class = "structured" }
 share = { class = "structured" }
 credentials = { class = "structured" }
 answers = { class = "structured" }
-lint = { class = "structured" }
-fix = { class = "structured" }
-index = { class = "structured" }
+lint = { class = "structured", floor_inputs = 29_000 }
+fix = { class = "structured", floor_inputs = 23_000 }
+index = { class = "structured", floor_inputs = 21_000 }
 
 protocol = { class = "decoders" }
 framing = { class = "decoders" }
 jsonc = { class = "decoders" }
 redact = { class = "decoders" }
 mcp_framing = { class = "decoders" }
-mcp_protocol = { class = "decoders" }
+mcp_protocol = { class = "decoders", floor_inputs = 58_000 }
 core = { class = "decoders" }
 catalogs = { class = "decoders" }

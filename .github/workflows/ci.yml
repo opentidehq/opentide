@@ -576,6 +576,22 @@ jobs:
       - name: Every query language is wired, and the docs' platform tables are the registry's
         run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs
 
+      # The fuzz floors only rise (#2891): xtask/coverage.toml's [fuzz.floor] and
+      # xtask/fuzz.toml's floor_inputs against the base's. A pull request that
+      # lowers one on purpose has the `fuzz-floor-lowered` label and a line of
+      # its description starting `Fuzz floor lowered:` with the reason; add the
+      # label last (it runs this again with the description as it is then: a
+      # re-run of the job keeps the description of the first run).
+      - name: The fuzz floors only rise
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FUZZ_FLOOR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          FUZZ_FLOOR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          cargo xtask fuzz-floors --base "${BASE_SHA}"
+
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save

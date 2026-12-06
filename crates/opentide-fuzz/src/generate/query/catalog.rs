@@ -194,6 +194,146 @@ pub fn spl() -> &'static Spl {
     })
 }
 
+/// An ES|QL command or function and the release lines that accept it, as the
+/// engine's catalog records them: what the Elastic stack setting (#2768) gates.
+#[derive(Debug, Clone)]
+pub struct Gated {
+    /// The name, as written; for a function its arity too.
+    pub function: Function,
+    /// The lines that accept it; `None` when the catalog records none.
+    pub available: Option<opentide_esql::Availability>,
+}
+
+impl Gated {
+    /// Whether a query on `stack` may use it: always when there is no stack
+    /// (the whole supported range is drawn from), else when the catalog's
+    /// lines for the name include the stack's.
+    #[must_use]
+    pub fn on(&self, stack: Option<opentide_esql::StackTarget>) -> bool {
+        match (self.available, stack) {
+            (Some(lines), Some(stack)) => lines.on(stack),
+            _ => true,
+        }
+    }
+}
+
+/// ES|QL's catalog, as far as the generator reads it: from
+/// `opentide_esql::Catalog`, with the lines each row is available on.
+#[derive(Debug)]
+pub struct Esql {
+    /// Scalar functions (`abs`, `concat`, ...), without aliases.
+    pub scalars: Vec<Gated>,
+    /// Aggregates of `STATS` (`count`, `avg`, `values`, ...).
+    pub aggregates: Vec<Gated>,
+    /// Grouping functions (`bucket`, `categorize`, ...).
+    pub groupings: Vec<Gated>,
+    /// Time-series aggregates (`rate`, `increase`, ...).
+    pub time_series: Vec<Gated>,
+    /// The processing and source commands by name (a name of one word).
+    pub commands: Vec<Gated>,
+    /// The types a `::type` cast names.
+    pub casts: Vec<String>,
+}
+
+/// The ES|QL catalog.
+pub fn esql() -> &'static Esql {
+    static CATALOG: OnceLock<Esql> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let engine = opentide_esql::Catalog::cached();
+        let mut out = Esql {
+            scalars: Vec::new(),
+            aggregates: Vec::new(),
+            groupings: Vec::new(),
+            time_series: Vec::new(),
+            commands: Vec::new(),
+            casts: engine
+                .types
+                .iter()
+                .map(|t| t.name.clone())
+                .filter(|name| callable(name))
+                .collect(),
+        };
+        for row in &engine.functions {
+            if row.snapshot_only || !callable(&row.name) {
+                continue;
+            }
+            let gated = Gated {
+                function: Function {
+                    name: row.name.clone(),
+                    required: row.parameters.iter().filter(|p| p.required).count(),
+                    parameters: row.parameters.len(),
+                },
+                available: row.availability(),
+            };
+            match row.kind.as_str() {
+                "agg" => out.aggregates.push(gated),
+                "grouping" => out.groupings.push(gated),
+                "time_series_agg" => out.time_series.push(gated),
+                _ => out.scalars.push(gated),
+            }
+        }
+        for row in &engine.commands {
+            if row.alias_of.is_some() || row.kind == "directive" || !callable(&row.name) {
+                continue;
+            }
+            out.commands.push(Gated {
+                function: Function {
+                    name: row.name.clone(),
+                    required: 0,
+                    parameters: 0,
+                },
+                available: row.availability(),
+            });
+        }
+        out
+    })
+}
+
+/// EQL's catalog, as far as the generator reads it.
+#[derive(Debug)]
+pub struct Eql {
+    /// The functions, with the argument counts the registry accepts; a
+    /// function with no upper bound takes 3 (`parameters`).
+    pub functions: Vec<EqlFunction>,
+    /// The pipes' names (`head`, `tail`).
+    pub pipes: Vec<String>,
+}
+
+/// A function of EQL's catalog.
+#[derive(Debug, Clone)]
+pub struct EqlFunction {
+    /// The name, as written (a case-insensitive one may take a `~`).
+    pub name: String,
+    /// Whether the registry has a `name~` form too.
+    pub case_insensitive: bool,
+    /// Fewest arguments.
+    pub min: usize,
+    /// Most arguments, or 3 when unbounded.
+    pub max: usize,
+}
+
+/// The EQL catalog.
+pub fn eql() -> &'static Eql {
+    static CATALOG: OnceLock<Eql> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let engine = opentide_eql::Catalog::cached();
+        Eql {
+            functions: engine
+                .functions
+                .iter()
+                .filter(|f| callable(&f.name))
+                .map(|f| EqlFunction {
+                    name: f.name.clone(),
+                    case_insensitive: f.case_insensitive,
+                    min: f.min_args.min(3),
+                    max: f.max_args.unwrap_or(3).clamp(f.min_args.min(3), 3),
+                })
+                .collect(),
+            pipes: engine.pipes.iter().map(|p| p.name.clone()).collect(),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +387,61 @@ mod tests {
             parameters: 0,
         };
         assert_eq!(none.arity(|n| n - 1), 0);
+    }
+
+    #[test]
+    fn the_esql_catalog_has_what_the_generator_reads() {
+        let catalog = esql();
+        assert!(catalog.scalars.len() > 100, "{}", catalog.scalars.len());
+        assert!(
+            catalog
+                .aggregates
+                .iter()
+                .any(|f| f.function.name == "count")
+        );
+        assert!(
+            catalog
+                .groupings
+                .iter()
+                .any(|f| f.function.name == "bucket")
+        );
+        assert!(!catalog.time_series.is_empty());
+        assert!(catalog.commands.iter().any(|c| c.function.name == "where"));
+        assert!(!catalog.casts.is_empty());
+    }
+
+    #[test]
+    fn a_name_is_gated_by_the_stack_the_catalog_records_for_it() {
+        let catalog = esql();
+        let dedup = catalog
+            .commands
+            .iter()
+            .find(|c| c.function.name == "dedup")
+            .expect("dedup is in the catalog");
+        let old = opentide_esql::StackTarget::parse("8.19");
+        let new = opentide_esql::StackTarget::parse("9.6");
+        assert!(!dedup.on(old), "dedup is 9.6 only");
+        assert!(dedup.on(new));
+        assert!(dedup.on(None), "no stack: everything");
+        let eval = catalog
+            .commands
+            .iter()
+            .find(|c| c.function.name == "eval")
+            .expect("eval is in the catalog");
+        assert!(eval.on(old) && eval.on(new));
+    }
+
+    #[test]
+    fn the_eql_catalog_has_what_the_generator_reads() {
+        let catalog = eql();
+        assert!(catalog.functions.iter().any(|f| f.name == "length"));
+        assert!(catalog.functions.iter().any(|f| f.name == "cidrMatch"));
+        assert!(catalog.pipes.iter().any(|p| p == "head"));
+        assert!(
+            catalog
+                .functions
+                .iter()
+                .all(|f| f.min <= f.max && f.max <= 3)
+        );
     }
 }

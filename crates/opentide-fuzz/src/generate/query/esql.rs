@@ -1,0 +1,1112 @@
+//! ES|QL queries (#2770): a source command and processing commands, over
+//! expressions that call the catalog's functions.
+//!
+//! Every command of the grammar is written (`where`, `eval`, `keep`, `drop`,
+//! `rename`, `sort`, `limit`, `stats`, `inline stats`, `dissect`, `grok`,
+//! `enrich`, `mv_expand`, the joins, `change_point`, `completion`, `sample`,
+//! `fork`, `rerank`, `fuse`, `uri_parts`, `registered_domain`, `user_agent`,
+//! `ip_location`, `metrics_info`, `ts_info`, `ts_collapse`, `dedup`, `mmr`,
+//! `highlight`, `dense_vector`, `fillnull`, and a command the catalog does not
+//! have), with the source commands (`from` with subqueries, `ts`, `row`, `show`,
+//! `explain`, `promql`) and the `set` directive.
+//!
+//! **The stack.** Which commands and functions an Elastic release accepts is the
+//! catalog's (`opentide_esql::Catalog`: each row's lines), and the stack a
+//! target draws (#2768's setting) picks the lines: on `9.2`, a query writes the
+//! commands and functions the catalog gives that line. With no stack, or one
+//! that does not parse (`"nine"`), a query draws from the whole range, so a name
+//! one release lacks is written too.
+//!
+//! About one query in eight has a [`Flaw`]: a call with no arguments, a command
+//! or a function or an index the catalog does not have, a list with nothing in
+//! it. These nearly all still parse: the engine's checks, not its parser, find
+//! what is wrong.
+
+use arbitrary::Unstructured;
+use opentide_esql::StackTarget;
+
+use super::catalog::{self, Gated};
+use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use crate::generate::Draw;
+
+/// How many queries in a hundred have a flaw.
+const FLAW_PERCENT: u8 = 12;
+
+/// Fields the queries read.
+const FIELDS: &[&str] = &[
+    "@timestamp",
+    "host.name",
+    "user.name",
+    "process.name",
+    "process.command_line",
+    "process.parent.name",
+    "source.ip",
+    "destination.ip",
+    "event.code",
+    "event.action",
+    "event.category",
+    "file.path",
+    "message",
+    "bytes",
+    "duration",
+];
+
+/// Index names, as one `source_text` token.
+const INDICES: &[&str] = &[
+    "logs-*",
+    "winlogbeat-*",
+    ".ds-logs-endpoint.events.process-default",
+    "metrics-system.cpu-default",
+    "filebeat-8.19.0",
+    "my_index",
+    "alpha",
+    "audit-*",
+];
+
+/// Units of an interval: `1 hour`, `5 minutes`.
+const UNITS: &[&str] = &[
+    "millisecond",
+    "second",
+    "seconds",
+    "minute",
+    "minutes",
+    "hour",
+    "hours",
+    "day",
+    "days",
+    "week",
+    "month",
+    "year",
+];
+
+/// Comparison operators.
+const COMPARISONS: &[&str] = &["==", "!=", "<", "<=", ">", ">="];
+
+/// A query drawn from `u`, for a target on `stack` (a `Setting.stack`: `"8.19"`,
+/// `"9.5"`, `"serverless"`, or one that does not parse, or none).
+pub fn query(u: &mut Unstructured<'_>, stack: Option<&str>) -> String {
+    let mut draw = Draw::new(u);
+    let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+    let style = *weighted(
+        &mut draw,
+        &[(5, Style::Upper), (4, Style::Lower), (1, Style::Mixed)],
+    );
+    Esql {
+        d: draw,
+        depth: Depth::new(3),
+        flaws,
+        stack: stack.and_then(StackTarget::parse),
+        style,
+        cat: catalog::esql(),
+    }
+    .query()
+}
+
+/// How the keywords of a query are cased (ES|QL's are case-insensitive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Upper,
+    Lower,
+    Mixed,
+}
+
+struct Esql<'u, 'a> {
+    d: Draw<'u, 'a>,
+    depth: Depth,
+    flaws: Flaws,
+    stack: Option<StackTarget>,
+    style: Style,
+    cat: &'static catalog::Esql,
+}
+
+impl Esql<'_, '_> {
+    fn query(&mut self) -> String {
+        let mut out = String::new();
+        if self.d.chance(1, 12) {
+            out.push_str(&self.set_directive());
+        }
+        out.push_str(&self.pipeline(0, 5));
+        out
+    }
+
+    /// A keyword, cased by the query's style.
+    fn kw(&mut self, word: &str) -> String {
+        match self.style {
+            Style::Upper => word.to_uppercase(),
+            Style::Lower => word.to_owned(),
+            Style::Mixed => {
+                if self.d.flip() {
+                    word.to_uppercase()
+                } else {
+                    word.to_owned()
+                }
+            }
+        }
+    }
+
+    fn word(&mut self) -> &'static str {
+        self.d.word()
+    }
+
+    /// Whether the command is one the stack accepts. A name the catalog does
+    /// not list is not gated.
+    fn command_ok(&self, name: &str) -> bool {
+        self.cat
+            .commands
+            .iter()
+            .find(|c| c.function.name == name)
+            .is_none_or(|c| c.on(self.stack))
+    }
+
+    // ---- names, constants ---------------------------------------------------
+
+    fn field(&mut self) -> String {
+        match *weighted(&mut self.d, &[(12, 0), (2, 1), (1, 2), (1, 3), (1, 4)]) {
+            0 => (*self.d.pick_ref(FIELDS)).to_owned(),
+            1 => self.word().to_owned(),
+            2 => format!("`{} {}`", self.word(), self.word()),
+            3 => format!("`{}``{}`", self.word(), self.word()),
+            _ => self.parameter(),
+        }
+    }
+
+    fn parameter(&mut self) -> String {
+        match self.d.below(4) {
+            0 => "?".to_owned(),
+            1 => format!("?{}", self.d.below(4)),
+            2 => format!("?{}", self.word()),
+            _ => format!("??{}", self.word()),
+        }
+    }
+
+    /// A pattern a `keep`, `drop` or `rename` takes: a field, or one with a wildcard.
+    fn pattern(&mut self) -> String {
+        match self.d.below(6) {
+            0 => "*".to_owned(),
+            1 => format!("{}.*", self.word()),
+            2 => format!("*{}", self.word()),
+            _ => self.field(),
+        }
+    }
+
+    fn patterns(&mut self, min: usize, max: usize) -> String {
+        let count = length(&mut self.d, min, max);
+        (0..count)
+            .map(|_| self.pattern())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn fields(&mut self, min: usize, max: usize) -> String {
+        let count = length(&mut self.d, min, max);
+        (0..count)
+            .map(|_| self.field())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn string(&mut self) -> String {
+        let word = self.word();
+        match *weighted(
+            &mut self.d,
+            &[
+                (8, 0),
+                (2, 1),
+                (1, 2),
+                (1, 3),
+                (1, 4),
+                (1, 5),
+                (1, 6),
+                (1, 7),
+            ],
+        ) {
+            0 => format!("\"{word}\""),
+            1 => "\"\"".to_owned(),
+            2 => format!("\"{word}\\\"{word}\""),
+            3 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            4 => format!("\"\"\"{word} \"quoted\" {word}\"\"\""),
+            5 => format!("\"C:\\\\Users\\\\{word}.exe\""),
+            6 => format!("\"{word}\\n\\t{word}\""),
+            _ => format!("\"{word}*\""),
+        }
+    }
+
+    fn number(&mut self) -> String {
+        match self.d.below(5) {
+            0 => format!("{}.{}", self.d.below(100), self.d.below(100)),
+            1 => format!("{}e{}", self.d.below(10) + 1, self.d.below(5)),
+            2 => format!("0x{:X}", self.d.below(4096)),
+            _ => self.d.below(10_000).to_string(),
+        }
+    }
+
+    fn constant(&mut self) -> String {
+        match *weighted(
+            &mut self.d,
+            &[(8, 0), (8, 1), (1, 2), (1, 3), (2, 4), (1, 5), (1, 6)],
+        ) {
+            0 => self.number(),
+            1 => self.string(),
+            2 => "null".to_owned(),
+            3 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            4 => format!("{} {}", self.d.below(90) + 1, self.d.pick_ref(UNITS)),
+            5 => self.parameter(),
+            _ => self.array(),
+        }
+    }
+
+    /// `[1, 2]`, `["a", "b"]`, `[true]`: one kind, with signs on the numbers.
+    fn array(&mut self) -> String {
+        let count = length(&mut self.d, 1, 3);
+        let kind = self.d.below(3);
+        let items: Vec<String> = (0..count)
+            .map(|_| match kind {
+                0 => {
+                    let sign = *self.d.pick_ref(&["", "-", "+"]);
+                    format!("{sign}{}", self.d.below(100))
+                }
+                1 => self.string(),
+                _ => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            })
+            .collect();
+        format!("[{}]", items.join(", "))
+    }
+
+    // ---- expressions --------------------------------------------------------
+
+    /// A boolean expression: a leaf past the depth bound, else any of the forms.
+    fn boolean(&mut self) -> String {
+        if !self.depth.enter() {
+            return self.value();
+        }
+        let text = match *weighted(
+            &mut self.d,
+            &[
+                (6, 0),
+                (2, 1),
+                (3, 2),
+                (2, 3),
+                (3, 4),
+                (2, 5),
+                (2, 6),
+                (2, 7),
+                (1, 8),
+                (1, 9),
+            ],
+        ) {
+            0 => self.value(),
+            1 => format!("{} {}", self.kw("not"), self.boolean()),
+            2 => {
+                let (a, b) = (self.boolean(), self.boolean());
+                let and = self.kw("and");
+                if self.d.chance(1, 4) {
+                    format!("{a} {and} {b} {and} {}", self.boolean())
+                } else {
+                    format!("{a} {and} {b}")
+                }
+            }
+            3 => {
+                let (a, b) = (self.boolean(), self.boolean());
+                format!("{a} {} {b}", self.kw("or"))
+            }
+            4 => self.in_expression(),
+            5 => {
+                let field = self.field();
+                let negated = if self.d.flip() {
+                    format!("{} ", self.kw("not"))
+                } else {
+                    String::new()
+                };
+                format!("{field} {} {negated}{}", self.kw("is"), self.kw("null"))
+            }
+            6 => self.like(),
+            7 => format!("{} : {}", self.field(), self.string()),
+            8 => {
+                let field = self.field();
+                let in_ = self.kw("in");
+                format!("{field} {in_} ({})", self.subquery_source())
+            }
+            _ => {
+                // A tuple compares only against a subquery.
+                let (a, b) = (self.value(), self.value());
+                let in_ = self.kw("in");
+                format!("({a}, {b}) {in_} ({})", self.subquery_source())
+            }
+        };
+        self.depth.leave();
+        text
+    }
+
+    fn in_expression(&mut self) -> String {
+        let field = self.field();
+        let not = if self.d.flip() {
+            format!("{} ", self.kw("not"))
+        } else {
+            String::new()
+        };
+        let count = length(&mut self.d, 1, 4);
+        let values: Vec<String> = (0..count).map(|_| self.constant()).collect();
+        format!("{field} {not}{} ({})", self.kw("in"), values.join(", "))
+    }
+
+    fn like(&mut self) -> String {
+        let field = self.field();
+        let not = if self.d.chance(1, 3) {
+            format!("{} ", self.kw("not"))
+        } else {
+            String::new()
+        };
+        let operator = if self.d.flip() {
+            self.kw("like")
+        } else {
+            self.kw("rlike")
+        };
+        let patterns = if self.d.chance(1, 3) {
+            let count = length(&mut self.d, 1, 3);
+            let list: Vec<String> = (0..count).map(|_| self.string()).collect();
+            format!("({})", list.join(", "))
+        } else {
+            self.string()
+        };
+        format!("{field} {not}{operator} {patterns}")
+    }
+
+    /// A comparison, or an operator expression.
+    fn value(&mut self) -> String {
+        if self.d.chance(2, 5) {
+            let (left, right) = (self.operand(), self.operand());
+            let operator = *self.d.pick_ref(COMPARISONS);
+            format!("{left} {operator} {right}")
+        } else {
+            self.operand()
+        }
+    }
+
+    /// Arithmetic, a unary sign, or a primary.
+    fn operand(&mut self) -> String {
+        if !self.depth.enter() {
+            return self.primary_leaf();
+        }
+        let text = match *weighted(&mut self.d, &[(6, 0), (1, 1), (3, 2), (1, 3)]) {
+            0 => self.primary(),
+            1 => format!("{}{}", self.d.pick_ref(&["-", "+"]), self.primary()),
+            2 => {
+                let count = length(&mut self.d, 2, 3);
+                let mut out = self.primary();
+                for _ in 1..count {
+                    let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
+                    out = format!("{out} {operator} {}", self.primary());
+                }
+                out
+            }
+            _ => format!("{} {}", self.primary(), self.interval_term()),
+        };
+        self.depth.leave();
+        text
+    }
+
+    fn interval_term(&mut self) -> String {
+        format!(
+            "{} {} {}",
+            self.d.pick_ref(&["+", "-"]),
+            self.d.below(90) + 1,
+            self.d.pick_ref(UNITS)
+        )
+    }
+
+    fn primary_leaf(&mut self) -> String {
+        if self.d.flip() {
+            self.field()
+        } else {
+            self.constant()
+        }
+    }
+
+    /// A constant, a name, a call, a parenthesised expression or a cast.
+    fn primary(&mut self) -> String {
+        match *weighted(&mut self.d, &[(5, 0), (5, 1), (6, 2), (1, 3), (2, 4)]) {
+            0 => self.constant(),
+            1 => self.field(),
+            2 => {
+                let cat = self.cat;
+                self.call(&cat.scalars)
+            }
+            3 => format!("({})", self.boolean()),
+            _ => {
+                let casts = &self.cat.casts;
+                let ty = casts
+                    .get(self.d.below(casts.len().max(1)))
+                    .cloned()
+                    .unwrap_or_else(|| "string".to_owned());
+                format!("{}::{ty}", self.primary_leaf())
+            }
+        }
+    }
+
+    /// A call of one of `functions` the stack accepts, with 0 to 3 arguments,
+    /// now and then a map as the last.
+    fn call(&mut self, functions: &[Gated]) -> String {
+        let allowed: Vec<&Gated> = functions.iter().filter(|f| f.on(self.stack)).collect();
+        let Some(function) = allowed.get(self.d.below(allowed.len().max(1))) else {
+            return "now()".to_owned();
+        };
+        let name = if self.flaws.take(Flaw::UnknownName) {
+            format!("{}_nosuch", function.function.name)
+        } else if self.style == Style::Upper && self.d.chance(1, 3) {
+            function.function.name.to_uppercase()
+        } else {
+            function.function.name.clone()
+        };
+        let mut arguments = function.function.arity(|n| self.d.below(n));
+        if self.flaws.take(Flaw::MissingArgument) {
+            arguments = 0;
+        }
+        let mut list: Vec<String> = (0..arguments).map(|_| self.boolean()).collect();
+        if arguments > 0 && self.d.chance(1, 14) {
+            list.push(self.map());
+        }
+        if arguments == 1 && self.d.chance(1, 10) {
+            return format!("{name}(*)");
+        }
+        format!("{name}({})", list.join(", "))
+    }
+
+    /// `{ "key": value, ... }`, with a nested map now and then; empty on the flaw.
+    fn map(&mut self) -> String {
+        if self.flaws.take(Flaw::EmptyList) {
+            return "{}".to_owned();
+        }
+        let count = length(&mut self.d, 1, 3);
+        let nested = self.depth.enter();
+        let entries: Vec<String> = (0..count)
+            .map(|_| {
+                let key = self.word();
+                let value = if nested && self.d.chance(1, 5) {
+                    self.map()
+                } else {
+                    self.constant()
+                };
+                format!("\"{key}\": {value}")
+            })
+            .collect();
+        if nested {
+            self.depth.leave();
+        }
+        format!("{{ {} }}", entries.join(", "))
+    }
+
+    // ---- sources ------------------------------------------------------------
+
+    fn index_pattern(&mut self) -> String {
+        if self.flaws.take(Flaw::UnknownName) {
+            return format!("no-such-{}", self.d.below(100));
+        }
+        // A quoted name takes neither a cluster nor a selector.
+        if self.d.chance(1, 6) {
+            return format!("\"{}\"", self.d.pick_ref(INDICES));
+        }
+        let name = (*self.d.pick_ref(INDICES)).to_owned();
+        let cluster = if self.d.chance(1, 8) {
+            format!("{}:", self.word())
+        } else {
+            String::new()
+        };
+        let selector = if self.d.chance(1, 8) {
+            format!("::{}", self.d.pick_ref(&["data", "failures"]))
+        } else {
+            String::new()
+        };
+        format!("{cluster}{name}{selector}")
+    }
+
+    /// The text of a `from` or a `ts` over one to three sources, some of them
+    /// subqueries, with a `metadata` clause now and then.
+    fn source_list(&mut self) -> String {
+        let count = length(&mut self.d, 1, 3);
+        let sources: Vec<String> = (0..count)
+            .map(|_| {
+                if self.d.chance(1, 10) && self.depth.enter() {
+                    let text = format!("({})", self.subquery_source());
+                    self.depth.leave();
+                    text
+                } else {
+                    self.index_pattern()
+                }
+            })
+            .collect();
+        let mut out = sources.join(", ");
+        if self.d.chance(1, 5) {
+            let fields = *self
+                .d
+                .pick_ref(&["_id", "_index", "_version", "_id, _index"]);
+            let metadata = self.kw("metadata");
+            if self.d.chance(1, 4) {
+                out.push_str(&format!(" [{metadata} {fields}]"));
+            } else {
+                out.push_str(&format!(" {metadata} {fields}"));
+            }
+        }
+        out
+    }
+
+    /// A `from`, a `ts` or a `row`, then processing commands: a subquery's text.
+    fn subquery_source(&mut self) -> String {
+        let source = match self.d.below(6) {
+            0 if self.command_ok("ts") => format!("{} {}", self.kw("ts"), self.source_list()),
+            1 => format!("{} {}", self.kw("row"), self.assignments(1, 2)),
+            _ => format!("{} {}", self.kw("from"), self.source_list()),
+        };
+        let mut out = source;
+        let count = length(&mut self.d, 0, 2);
+        for _ in 0..count {
+            let command = self.simple_command();
+            out.push_str(" | ");
+            out.push_str(&command);
+        }
+        out
+    }
+
+    fn source_command(&mut self) -> String {
+        match *weighted(
+            &mut self.d,
+            &[(14, 0), (2, 1), (3, 2), (1, 3), (1, 4), (1, 5)],
+        ) {
+            1 if self.command_ok("ts") => {
+                format!("{} {}", self.kw("ts"), self.source_list())
+            }
+            2 => format!("{} {}", self.kw("row"), self.assignments(1, 3)),
+            3 => format!("{} {}", self.kw("show"), self.kw("info")),
+            4 if self.depth.enter() => {
+                let inner = self.pipeline(0, 2);
+                self.depth.leave();
+                format!("{} ({inner})", self.kw("explain"))
+            }
+            5 if self.command_ok("promql") => {
+                let words = length(&mut self.d, 1, 3);
+                let list: Vec<String> = (0..words)
+                    .map(|_| match self.d.below(3) {
+                        0 => format!("step={}", self.d.below(9) + 1),
+                        1 => self.string(),
+                        _ => self.word().to_owned(),
+                    })
+                    .collect();
+                format!("{} {}", self.kw("promql"), list.join(" "))
+            }
+            _ => format!("{} {}", self.kw("from"), self.source_list()),
+        }
+    }
+
+    /// `SET name = value;`, once or twice: each setting is a statement of its own.
+    fn set_directive(&mut self) -> String {
+        let count = length(&mut self.d, 1, 2);
+        let mut out = String::new();
+        for _ in 0..count {
+            let value = if self.d.chance(1, 5) {
+                self.map()
+            } else {
+                self.constant()
+            };
+            let set = self.kw("set");
+            out.push_str(&format!("{set} {} = {value};\n", self.word()));
+        }
+        out
+    }
+
+    /// A source command and `min` to `max` processing commands.
+    fn pipeline(&mut self, min: usize, max: usize) -> String {
+        let mut out = self.source_command();
+        let count = length(&mut self.d, min, max);
+        for _ in 0..count {
+            let command = self.processing();
+            if self.d.chance(3, 4) {
+                out.push_str("\n| ");
+            } else {
+                out.push_str(" | ");
+            }
+            out.push_str(&command);
+        }
+        out
+    }
+
+    // ---- processing commands ------------------------------------------------
+
+    fn assignments(&mut self, min: usize, max: usize) -> String {
+        let count = length(&mut self.d, min, max);
+        (0..count)
+            .map(|_| {
+                if self.d.chance(3, 4) {
+                    format!("{} = {}", self.field(), self.boolean())
+                } else {
+                    self.boolean()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// A command a subquery or a `fork` branch holds: the simple ones.
+    fn simple_command(&mut self) -> String {
+        match self.d.below(5) {
+            0 => format!("{} {}", self.kw("where"), self.boolean()),
+            1 => format!("{} {}", self.kw("eval"), self.assignments(1, 2)),
+            2 => format!("{} {}", self.kw("keep"), self.patterns(1, 3)),
+            3 => format!("{} {}", self.kw("limit"), self.d.below(100) + 1),
+            _ => format!("{} {}", self.kw("sort"), self.order(1, 2)),
+        }
+    }
+
+    fn order(&mut self, min: usize, max: usize) -> String {
+        let count = length(&mut self.d, min, max);
+        (0..count)
+            .map(|_| {
+                let mut out = self.boolean();
+                if self.d.flip() {
+                    out.push(' ');
+                    let direction = if self.d.flip() { "asc" } else { "desc" };
+                    out.push_str(&self.kw(direction));
+                }
+                if self.d.chance(1, 3) {
+                    let nulls = self.kw("nulls");
+                    let end = if self.d.flip() { "first" } else { "last" };
+                    let which = self.kw(end);
+                    out.push_str(&format!(" {nulls} {which}"));
+                }
+                out
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn stats_fields(&mut self) -> String {
+        if self.flaws.take(Flaw::EmptyList) {
+            return String::new();
+        }
+        let count = length(&mut self.d, 1, 3);
+        let fields: Vec<String> = (0..count).map(|_| self.aggregate()).collect();
+        fields.join(", ")
+    }
+
+    /// `[name =] aggregate [WHERE filter]`.
+    fn aggregate(&mut self) -> String {
+        let mut out = String::new();
+        if self.d.flip() {
+            out.push_str(&format!("{} = ", self.field()));
+        }
+        let cat = self.cat;
+        let list = if self.d.chance(1, 8) {
+            &cat.time_series
+        } else {
+            &cat.aggregates
+        };
+        if self.d.chance(1, 5) {
+            out.push_str(&format!("{}(*)", self.d.pick_ref(&["count", "COUNT"])));
+        } else {
+            out.push_str(&self.call(list));
+        }
+        if self.d.chance(1, 5) {
+            out.push_str(&format!(" {} {}", self.kw("where"), self.boolean()));
+        }
+        out
+    }
+
+    /// A `by` clause's keys: fields, assignments, now and then a grouping function.
+    fn group_keys(&mut self) -> String {
+        let count = length(&mut self.d, 1, 3);
+        (0..count)
+            .map(|_| match self.d.below(4) {
+                0 => {
+                    let cat = self.cat;
+                    format!("{} = {}", self.field(), self.call(&cat.groupings))
+                }
+                1 => {
+                    let cat = self.cat;
+                    self.call(&cat.groupings)
+                }
+                _ => self.field(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn options(&mut self) -> String {
+        let count = length(&mut self.d, 1, 2);
+        let options: Vec<String> = (0..count)
+            .map(|_| {
+                let name = *self.d.pick_ref(&["append_separator", "mode", "order"]);
+                format!("{name}={}", self.string())
+            })
+            .collect();
+        options.join(", ")
+    }
+
+    /// `WITH { ... }` for the commands that take named parameters.
+    fn named_parameters(&mut self) -> String {
+        if self.d.chance(2, 3) {
+            format!(" {} {}", self.kw("with"), self.map())
+        } else {
+            String::new()
+        }
+    }
+
+    /// A processing command; the stack's accepted ones.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each command of the grammar"
+    )]
+    fn processing(&mut self) -> String {
+        let pick = *weighted(
+            &mut self.d,
+            &[
+                (10, "where"),
+                (8, "eval"),
+                (4, "keep"),
+                (3, "drop"),
+                (3, "rename"),
+                (5, "sort"),
+                (4, "limit"),
+                (12, "stats"),
+                (2, "inline stats"),
+                (2, "dissect"),
+                (2, "grok"),
+                (2, "enrich"),
+                (2, "mv_expand"),
+                (3, "join"),
+                (1, "change_point"),
+                (1, "completion"),
+                (1, "sample"),
+                (2, "fork"),
+                (1, "rerank"),
+                (1, "fuse"),
+                (1, "uri_parts"),
+                (1, "registered_domain"),
+                (1, "user_agent"),
+                (1, "ip_location"),
+                (1, "metrics_info"),
+                (1, "ts_info"),
+                (1, "ts_collapse"),
+                (1, "dedup"),
+                (1, "mmr"),
+                (1, "highlight"),
+                (1, "dense_vector"),
+                (1, "fillnull"),
+                (1, "unknown"),
+            ],
+        );
+        // A command the stack does not accept is a `where`; an unknown one is
+        // the flaw's, and otherwise a rare draw.
+        let name = pick.split(' ').next().unwrap_or(pick);
+        let gated = pick != "unknown" && !self.command_ok(name);
+        let pick = if gated { "where" } else { pick };
+        match pick {
+            "eval" => format!("{} {}", self.kw("eval"), self.assignments(1, 3)),
+            "keep" => format!("{} {}", self.kw("keep"), self.patterns(1, 3)),
+            "drop" => format!("{} {}", self.kw("drop"), self.patterns(1, 3)),
+            "rename" => {
+                let count = length(&mut self.d, 1, 2);
+                let clauses: Vec<String> = (0..count)
+                    .map(|_| {
+                        let (old, new) = (self.pattern(), self.pattern());
+                        if self.d.flip() {
+                            format!("{old} {} {new}", self.kw("as"))
+                        } else {
+                            format!("{new} = {old}")
+                        }
+                    })
+                    .collect();
+                format!("{} {}", self.kw("rename"), clauses.join(", "))
+            }
+            "sort" => format!("{} {}", self.kw("sort"), self.order(1, 3)),
+            "limit" => {
+                let mut out = format!("{} {}", self.kw("limit"), self.d.below(1000) + 1);
+                if self.d.chance(1, 5) {
+                    out.push_str(&format!(" {} {}", self.kw("by"), self.fields(1, 2)));
+                }
+                out
+            }
+            "stats" => {
+                let mut out = format!("{} {}", self.kw("stats"), self.stats_fields());
+                if self.d.chance(2, 3) {
+                    out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
+                }
+                out
+            }
+            "inline stats" => {
+                let head = match self.d.below(3) {
+                    0 => format!("{} {}", self.kw("inline"), self.kw("stats")),
+                    _ => self.kw("inlinestats"),
+                };
+                let mut out = format!("{head} {}", self.stats_fields_nonempty());
+                if self.d.chance(1, 2) {
+                    out.push_str(&format!(" {} {}", self.kw("by"), self.group_keys()));
+                }
+                out
+            }
+            "dissect" => {
+                let mut out = format!(
+                    "{} {} \"%{{{}}} %{{{}}}\"",
+                    self.kw("dissect"),
+                    self.field(),
+                    self.word(),
+                    self.word()
+                );
+                if self.d.chance(1, 3) {
+                    out.push(' ');
+                    out.push_str(&self.options());
+                }
+                out
+            }
+            "grok" => format!(
+                "{} {} \"%{{IP:{}}} %{{WORD:{}}}\"",
+                self.kw("grok"),
+                self.field(),
+                self.word(),
+                self.word()
+            ),
+            "enrich" => self.enrich(),
+            "mv_expand" => format!("{} {}", self.kw("mv_expand"), self.qualified()),
+            "join" => self.join(),
+            "change_point" => {
+                let mut out = format!("{} {}", self.kw("change_point"), self.field());
+                if self.d.flip() {
+                    out.push_str(&format!(" {} {}", self.kw("on"), self.field()));
+                }
+                if self.d.flip() {
+                    out.push_str(&format!(
+                        " {} {}, {}",
+                        self.kw("as"),
+                        self.word(),
+                        self.word()
+                    ));
+                }
+                out
+            }
+            "completion" => {
+                let target = if self.d.flip() {
+                    format!("{} = ", self.field())
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{} {target}{} {} {}",
+                    self.kw("completion"),
+                    self.string(),
+                    self.kw("with"),
+                    self.map()
+                )
+            }
+            "sample" => format!("{} 0.{}", self.kw("sample"), self.d.below(99) + 1),
+            "fork" => self.fork(),
+            "rerank" => {
+                let target = if self.d.flip() {
+                    format!("{} = ", self.qualified())
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{} {target}{} {} {}{}",
+                    self.kw("rerank"),
+                    self.string(),
+                    self.kw("on"),
+                    self.assignments(1, 2),
+                    self.named_parameters()
+                )
+            }
+            "fuse" => self.fuse(),
+            "uri_parts" | "registered_domain" => {
+                format!(
+                    "{} {} = {}",
+                    self.kw(pick),
+                    self.qualified(),
+                    self.primary_leaf()
+                )
+            }
+            "user_agent" | "ip_location" => format!(
+                "{} {} = {}{}",
+                self.kw(pick),
+                self.qualified(),
+                self.primary_leaf(),
+                self.named_parameters()
+            ),
+            "metrics_info" | "ts_info" | "ts_collapse" | "dedup" => self.kw(pick),
+            "mmr" => {
+                let mut out = self.kw("mmr");
+                if self.d.flip() {
+                    out.push_str(&format!(" {}", self.primary_leaf()));
+                }
+                out.push_str(&format!(
+                    " {} {} {} {}",
+                    self.kw("on"),
+                    self.field(),
+                    self.kw("limit"),
+                    self.d.below(9) + 1
+                ));
+                out.push_str(&self.named_parameters());
+                out
+            }
+            "highlight" => {
+                let mut out = self.kw("highlight");
+                if self.d.flip() {
+                    out.push_str(&format!(" {}", self.boolean()));
+                }
+                if self.d.flip() {
+                    out.push_str(&format!(" {} {}", self.kw("on"), self.patterns(1, 2)));
+                }
+                out.push_str(&self.named_parameters());
+                out
+            }
+            "dense_vector" => {
+                let mut out = self.kw("dense_vector");
+                if self.d.flip() {
+                    out.push_str(&format!(" {}", self.primary_leaf()));
+                }
+                out.push_str(&self.named_parameters());
+                out
+            }
+            "fillnull" => format!(
+                "{} {} {} {}",
+                self.kw("fillnull"),
+                self.constant(),
+                self.kw("on"),
+                self.patterns(1, 2)
+            ),
+            "unknown" => self.unknown_command(),
+            _ => format!("{} {}", self.kw("where"), self.boolean()),
+        }
+    }
+
+    fn stats_fields_nonempty(&mut self) -> String {
+        let count = length(&mut self.d, 1, 3);
+        (0..count)
+            .map(|_| self.aggregate())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// A dotted name: `a.b.c`.
+    fn qualified(&mut self) -> String {
+        let count = length(&mut self.d, 1, 3);
+        (0..count)
+            .map(|_| {
+                if self.d.chance(1, 8) {
+                    format!("`{}`", self.word())
+                } else {
+                    self.word().to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    fn enrich(&mut self) -> String {
+        let policy = match self.d.below(4) {
+            0 => format!("\"{}\"", self.word()),
+            1 => format!(
+                "{}:{}",
+                self.d.pick_ref(&["_any", "_coordinator", "_remote"]),
+                self.word()
+            ),
+            _ => self.word().to_owned(),
+        };
+        let mut out = format!("{} {policy}", self.kw("enrich"));
+        if self.d.flip() {
+            out.push_str(&format!(" {} {}", self.kw("on"), self.pattern()));
+        }
+        if self.d.flip() {
+            let count = length(&mut self.d, 1, 2);
+            let clauses: Vec<String> = (0..count)
+                .map(|_| {
+                    if self.d.flip() {
+                        format!("{} = {}", self.pattern(), self.pattern())
+                    } else {
+                        self.pattern()
+                    }
+                })
+                .collect();
+            out.push_str(&format!(" {} {}", self.kw("with"), clauses.join(", ")));
+        }
+        out
+    }
+
+    fn join(&mut self) -> String {
+        let kind = *self.d.pick_ref(&["lookup", "left", "right", "full"]);
+        let qualifier = if self.d.chance(1, 3) {
+            let word = self.word();
+            if self.d.flip() {
+                format!(" {} {word}", self.kw("as"))
+            } else {
+                format!(" {word}")
+            }
+        } else {
+            String::new()
+        };
+        let count = length(&mut self.d, 1, 2);
+        let conditions: Vec<String> = (0..count)
+            .map(|_| {
+                let (a, b) = (self.field(), self.field());
+                format!("{a} == {b}")
+            })
+            .collect();
+        format!(
+            "{} {} {}{qualifier} {} {}",
+            self.kw(kind),
+            self.kw("join"),
+            self.index_pattern(),
+            self.kw("on"),
+            conditions.join(", ")
+        )
+    }
+
+    fn fork(&mut self) -> String {
+        let mut out = self.kw("fork");
+        let branches = if self.flaws.take(Flaw::EmptyList) {
+            0
+        } else {
+            length(&mut self.d, 1, 3)
+        };
+        for _ in 0..branches {
+            let count = length(&mut self.d, 1, 2);
+            let commands: Vec<String> = (0..count).map(|_| self.simple_command()).collect();
+            out.push_str(&format!(" ({})", commands.join(" | ")));
+        }
+        out
+    }
+
+    fn fuse(&mut self) -> String {
+        let mut out = self.kw("fuse");
+        if self.d.flip() {
+            out.push(' ');
+            out.push_str(self.d.pick_ref(&["rrf", "linear"]));
+        }
+        for key in ["score", "key", "group"] {
+            if self.d.chance(1, 4) {
+                out.push_str(&format!(
+                    " {} {} {}",
+                    self.kw(key),
+                    self.kw("by"),
+                    self.qualified()
+                ));
+            }
+        }
+        out.push_str(&self.named_parameters());
+        out
+    }
+
+    /// A command the catalog does not have, with strings and bare words: the
+    /// parser reads any name there as a command of unknown kind. The flaw names
+    /// one; it is also a rare draw.
+    fn unknown_command(&mut self) -> String {
+        let name = format!("no_such_{}", self.word());
+        let count = length(&mut self.d, 0, 3);
+        let args: Vec<String> = (0..count)
+            .map(|_| {
+                if self.d.flip() {
+                    self.string()
+                } else {
+                    self.word().to_owned()
+                }
+            })
+            .collect();
+        let _ = self.flaws.take(Flaw::UnknownName);
+        format!("{name} {}", args.join(" "))
+    }
+}
