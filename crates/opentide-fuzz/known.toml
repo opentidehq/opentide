@@ -5,6 +5,6 @@ issue = 2961
 
 [[class]]
 target = "yara"
-code = "reparses"
+code = "format_of_broken_text"
 issue = 2961
-reason = "yara::format rewrites a text the analysis reports as yara_parse_error (an empty text string)"
+reason = "yara::format rewrites a text the analysis refuses (an empty text string, which only the checker reports as yara_parse_error)"
