@@ -391,6 +391,13 @@ fn limited(query: &str, limit: usize, kind: Kind) {
         );
     }
     let block_comment = kind == Kind::Kql && query.contains("/*");
+    // The CQL lexer reads `'` and a backtick as quotes of strings, and the
+    // model reads only `"` strings (and comments and regex literals): a head
+    // inside one of the others is a stage to the model and none to the tree.
+    // So the exact comparison skips such a query until the model reads them;
+    // the reparse and the idempotence check still run. `seeds/rewriters/
+    // cql-single-quote` and `cql-backtick` hold it: the skip comes out when
+    // they are modelled.
     let cql_quotes = kind == Kind::Cql && query.contains(['\'', '`']);
     if well_formed && !control && !block_comment && !cql_quotes {
         let expected = kind.expected(query, limit);
