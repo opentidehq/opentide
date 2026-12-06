@@ -361,11 +361,14 @@ fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
+        let mut chars = rest.chars();
+        chars.next();
+        let after_c = chars.as_str();
         match c {
             '`' => {
                 let after = rest.trim_start_matches('`');
                 let run = rest.len() - after.len();
-                out.push_str(&rest[..run]);
+                out.extend(std::iter::repeat_n('`', run));
                 rest = after;
                 // A span is code unless a blank line ends the paragraph in it.
                 if let Some((code, tail)) = closing_code_span(after, run)
@@ -377,23 +380,25 @@ fn escape_inline(text: &str) -> String {
             }
             '\\' => {
                 out.push('\\');
-                rest = &rest[1..];
+                rest = after_c;
                 if let Some(next) = rest.chars().next() {
                     out.push(next);
-                    rest = &rest[next.len_utf8()..];
+                    let mut chars = rest.chars();
+                    chars.next();
+                    rest = chars.as_str();
                 }
             }
-            '<' if rest[1..]
+            '<' if after_c
                 .chars()
                 .next()
                 .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
             {
                 out.push_str("&lt;");
-                rest = &rest[1..];
+                rest = after_c;
             }
             _ => {
                 out.push(c);
-                rest = &rest[c.len_utf8()..];
+                rest = after_c;
             }
         }
     }
