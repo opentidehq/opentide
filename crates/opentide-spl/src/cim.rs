@@ -388,7 +388,10 @@ fn from_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let mut j = i + "datamodel".len();
     if j < end && (bytes[j] == b':' || bytes[j] == b'=') {
         j += 1;
-    } else if j < end && !bytes[j].is_ascii_whitespace() && skip_comment(source, j, end).is_none() {
+    } else if j < end
+        && !bytes[j].is_ascii_whitespace()
+        && crate::hidden::comment_end_at(source, j, end).is_none()
+    {
         // The keyword runs on into more text (`datamodelx`), not into a blank or a comment.
         return Vec::new();
     }
