@@ -682,9 +682,6 @@ language! {
     raw {
         esql: "esql" => Esql,
         eql: "eql" => Eql,
-        falco: "falco" => Falco,
-        cql: "cql" => Cql,
-        exabeam: "exabeam" => Exabeam,
         yara: "yara" => Yara,
         yaral: "yaral" => Yaral,
     }
@@ -694,6 +691,9 @@ language! {
         kuery: "kuery" => Kuery via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kuery::query(u),
         lucene: "lucene" => Lucene via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::lucene::query(u, s.platform),
         datadog: "datadog" => Datadog via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::datadog::query(u),
+        falco: "falco" => Falco via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::falco::query(u),
+        cql: "cql" => Cql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::cql::query(u),
+        exabeam: "exabeam" => Exabeam via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::exabeam::query(u),
     }
 }
 

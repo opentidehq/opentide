@@ -18,7 +18,10 @@
 
 pub mod catalog;
 pub mod combine;
+pub mod cql;
 pub mod datadog;
+pub mod exabeam;
+pub mod falco;
 pub mod fieldcat;
 pub mod fieldquery;
 pub mod kql;
@@ -28,6 +31,8 @@ pub mod spl;
 
 #[cfg(test)]
 mod field_validity;
+#[cfg(test)]
+mod validity;
 
 #[cfg(test)]
 mod tests {
