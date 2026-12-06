@@ -32,7 +32,7 @@ use tokio::sync::Notify;
 
 use super::mcp::{arguments, corpus_server, string, uri};
 use crate::input::rest;
-use crate::oracles;
+use crate::{known, oracles};
 
 /// The longest the client waits for an answer: a bound that says the server
 /// hung, never a model of anything.
@@ -225,6 +225,14 @@ fn check_line(line: &str) {
     if let Some(error) = message.get("error") {
         assert_ne!(error["code"], -32603, "an internal error: {line}");
     }
+    // A response names the request it answers: its id, or null when there is
+    // none to name (JSON-RPC 2.0 section 5).
+    if (has("result") || has("error")) && !has("id") {
+        known::fail(
+            "mcp_response_without_id",
+            &format!("mcp_response_without_id: a response with no `id` member: {line}"),
+        );
+    }
 }
 
 /// What the server has written, shared with the task that reads it.
@@ -235,6 +243,18 @@ struct Written {
 }
 
 impl Written {
+    /// How many responses (a `result` or an `error`) have no `id` member.
+    fn headless(&self) -> usize {
+        let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
+        lines
+            .iter()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|m| {
+                (m.get("result").is_some() || m.get("error").is_some()) && m.get("id").is_none()
+            })
+            .count()
+    }
+
     /// How many responses (no `method`) carry `id`.
     fn responses_to(&self, id: &Value) -> usize {
         let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
@@ -283,10 +303,15 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         });
         let mut sent: HashMap<String, usize> = HashMap::new();
         let mut hung = None;
+        let mut sent_lines: Vec<String> = Vec::new();
+        let mut unnamed = false;
         let mut all: Vec<Vec<u8>> = vec![initialize.into_bytes()];
         all.push(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec());
         all.extend(lines);
         for line in all {
+            // Counted before the line is written: the server may answer at once.
+            let base = written.headless();
+            sent_lines.push(String::from_utf8_lossy(&line).into_owned());
             let mut framed = line.clone();
             framed.push(b'\n');
             if client_write.write_all(&framed).await.is_err() {
@@ -300,30 +325,40 @@ fn session(version: &str, lines: &[Vec<u8>]) {
                 *count += 1;
                 *count
             };
-            // Wait for the response: woken by each line the server writes.
+            // Wait for the response: woken by each line the server writes. A
+            // response with no id is the server's answer to a request it could
+            // not name (a fault the oracle reports): the client does not wait
+            // on for one that carries the id.
             let waiting = async {
                 loop {
                     let woken = written.wake.notified();
                     tokio::pin!(woken);
                     woken.as_mut().enable();
                     if written.responses_to(&id) >= expected {
-                        return;
+                        return false;
+                    }
+                    if written.headless() > base {
+                        return true;
                     }
                     woken.await;
                 }
             };
-            if tokio::time::timeout(HANG, waiting).await.is_err() {
-                hung = Some(String::from_utf8_lossy(&line).into_owned());
-                break;
+            match tokio::time::timeout(HANG, waiting).await {
+                Err(_) => {
+                    hung = Some(String::from_utf8_lossy(&line).into_owned());
+                    break;
+                }
+                Ok(true) => unnamed = true,
+                Ok(false) => {}
             }
         }
         let _closed = client_write.shutdown().await;
         drop(client_write);
         let served = tokio::time::timeout(HANG, serving).await;
         let _collected = tokio::time::timeout(HANG, collecting).await;
-        (hung, served.is_ok(), sent)
+        (hung, served.is_ok(), sent, unnamed, sent_lines)
     });
-    let Ok((hung, ended, sent)) = outcome else {
+    let Ok((hung, ended, sent, unnamed, sent_lines)) = outcome else {
         panic!("the runtime refused the session");
     };
     let lines = written.lines.lock().map(|l| l.clone()).unwrap_or_default();
@@ -331,16 +366,18 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         check_line(line);
     }
     if let Some(request) = hung {
-        panic!("no response to {request}: the server wrote {lines:#?}");
+        panic!(
+            "no response to {request}: the client sent {sent_lines:#?} and the server wrote {lines:#?}"
+        );
     }
     assert!(ended, "the server did not stop at the end of input");
-    exactly_once(&sent, &lines);
+    exactly_once(&sent, &lines, unnamed);
     oracles::no_secret(&[CREDENTIAL], &lines.join("\n"));
 }
 
 /// Each request that was sent got as many responses as it was sent times, and
 /// nothing answered an id no request had.
-fn exactly_once(sent: &HashMap<String, usize>, lines: &[String]) {
+fn exactly_once(sent: &HashMap<String, usize>, lines: &[String], unnamed: bool) {
     let mut seen: HashMap<String, usize> = HashMap::new();
     for line in lines {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(line) else {
@@ -356,12 +393,15 @@ fn exactly_once(sent: &HashMap<String, usize>, lines: &[String]) {
     }
     for (id, count) in &seen {
         let asked = sent.get(id).copied().unwrap_or(0);
-        // `initialize` has id 0 and is sent apart from `sent`.
-        let asked = if id == "0" { asked + 1 } else { asked };
         assert_eq!(
             *count, asked,
             "id {id} was answered {count} times, asked {asked}: {lines:#?}"
         );
+    }
+    // A request answered by a response with no id (a tolerated fault) is
+    // not answered by its own: the count of the others is all that is held.
+    if unnamed {
+        return;
     }
     for (id, asked) in sent {
         assert!(
@@ -414,14 +454,17 @@ mod tests {
     #[test]
     fn the_checks_see_a_lost_a_doubled_and_a_malformed_answer() {
         let one = |id: i64| json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string();
-        let sent: HashMap<String, usize> = HashMap::from([("1".to_owned(), 1)]);
+        let sent: HashMap<String, usize> =
+            HashMap::from([("0".to_owned(), 1), ("1".to_owned(), 1)]);
         // Fine: initialize (id 0) and the request (id 1), one answer each.
-        exactly_once(&sent, &[one(0), one(1)]);
-        let lost = std::panic::catch_unwind(|| exactly_once(&sent, &[one(0)]));
+        exactly_once(&sent, &[one(0), one(1)], false);
+        let lost = std::panic::catch_unwind(|| exactly_once(&sent, &[one(0)], false));
         assert!(lost.is_err());
-        let doubled = std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(1)]));
+        let doubled =
+            std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(1)], false));
         assert!(doubled.is_err());
-        let strange = std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(7)]));
+        let strange =
+            std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(7)], false));
         assert!(strange.is_err());
         assert!(std::panic::catch_unwind(|| check_line("plain text")).is_err());
         assert!(
