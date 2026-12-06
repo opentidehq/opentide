@@ -23,7 +23,8 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 
 | Area | Targets | What each does with its input |
 |------|---------|-------------------------------|
-| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | The input's text (up to its first invalid UTF-8 byte) goes through `analyze()`, then hover, completion and signature help at four offsets. No parse may take a repair (`opentide_parse::repairs`) |
+| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | Three setting bytes (the platform, which picks the dialect; the profile; the ES\|QL stack), then the input's text (up to its first invalid UTF-8 byte). It goes through `analyze()` and, under the drawn setting, the engine; then hover, completion and signature help at twelve offsets drawn from the text and its token edges, semantic tokens (checked against the highlight tokens), `compiled_kql` and `compiled_spl` (re-parse), and for YARA `format` (idempotent, re-parses), `rename`, `references`, `definition` and `folding`. KQL, SPL, ES\|QL and EQL queries that parse are also rewritten (comments, whitespace, a renamed `let`, parentheses) and must keep their diagnostic codes. No parse may take a repair (`opentide_parse::repairs`). The requests of the language server host that are not the analysis crate's (`documentHighlight`, `selectionRange`, `documentSymbol`, `prepareRename`, `codeAction`, `completionItem/resolve`, `inlayHint`, `codeLens`, `documentLink`) are driven by the `session` target of #2777, which sends every request the server advertises. `tide` takes no setting. |
+| `lang` | `query_at` | Four bytes (language, platform, position, stack), then a query: `analyze_query_at`, `validate_position` and `StackTarget::parse`; a rule with no platform is refused alone; an ES\|QL stack that does not parse checks every stack; at the rule position the findings have the codes of the same query in its platform's rule block, for the 14 pairs of platform and language that have a block holding one query (sentinel and defender KQL, splunk, crowdstrike, carbon black, graylog and elastic Lucene, elastic ES\|QL, EQL and Kibana KQL, datadog, exabeam, sysdig Falco, bitdefender YARA), not for YARA-L or HarfangLab's YARA, with the codes a block raises from its other fields left out (`BLOCK_ONLY`); the work counters hold it like a language target's |
 | `tide` | `tide` | The same, for a Tide YAML file (raw bytes, or an object from the generators), and its index, outline, links, lens and inlay hints |
 | `tide` | `from_node` | An object file (raw, or generated) converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
 | `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
@@ -159,6 +160,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
   tolerant one, and the replay opens a tolerant one for seeds and corpora and a **strict** one for each
   known input and each `regressions/` input. With no scope open, nothing is tolerated, so each check's own
   tests are strict.
+- A row tolerates its code for every input of its target, so a target narrows what it tolerates itself: it runs the checks that must stay strict inside a strict `known::Scope`.
 - A known input must still fail, tolerated or not, and `every_class_row_has_a_known_input_that_reproduces_it`
   fails when a class has no `[[known]]` input of its target that fails with a message containing its
   `code`. The fix removes both rows and moves the input to `regressions/<target>/`.
@@ -169,7 +171,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774): they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`.
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774: they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`), and the language targets, at format 2 (three setting bytes in front of the text: saved inputs of `crates/testdata` get `0 0 0` in front when read, and the files of `seeds/` and `regressions/` were rewritten with them).
 
 ## Adding a target
 

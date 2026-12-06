@@ -57,6 +57,10 @@ pub struct Directory {
     /// Whether the files are text a Windows checkout may have converted to
     /// CRLF: read with `\n` line ends, as `parser_baseline.rs` reads them.
     pub text: bool,
+    /// Whether the files are shared with others (`crates/testdata`), and so
+    /// are in the format they were written in: a target whose format moved
+    /// puts what it needs in front when they are read.
+    pub in_testdata: bool,
 }
 
 /// The directories that can hold `target`'s inputs, whether they exist or
@@ -69,21 +73,25 @@ pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
             path: testdata.join("corpus").join(target),
             tagged: true,
             text: true,
+            in_testdata: true,
         },
         Directory {
             path: testdata.join("conformance/external").join(target),
             tagged: false,
             text: true,
+            in_testdata: true,
         },
         Directory {
             path: own.join("seeds").join(target),
             tagged: false,
             text: false,
+            in_testdata: false,
         },
         Directory {
             path: own.join("regressions").join(target),
             tagged: false,
             text: false,
+            in_testdata: false,
         },
     ];
     if let Some(corpus) = corpus {
@@ -91,6 +99,7 @@ pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
             path: corpus.join(target),
             tagged: false,
             text: false,
+            in_testdata: false,
         });
     }
     directories
@@ -171,6 +180,12 @@ pub fn inputs(target: &str, corpus: Option<&Path>, known: &[Known]) -> Vec<Input
             };
             let bytes = if directory.tagged {
                 without_first_line(&bytes).to_vec()
+            } else {
+                bytes
+            };
+            // A language corpus is text: a target with a setting reads it first.
+            let bytes = if directory.in_testdata {
+                [crate::targets::lang::corpus_prefix(target), &bytes].concat()
             } else {
                 bytes
             };
