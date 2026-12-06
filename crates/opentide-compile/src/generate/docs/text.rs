@@ -311,7 +311,7 @@ where
 ///
 /// What is left as written is only what is certainly not Markdown or HTML in
 /// every renderer: a fenced code block that opens at the start of a line
-/// (CommonMark's fence rules, [`fence_marker`]), a code span on one line, a
+/// (CommonMark's fence rules), a code span on one line, a
 /// backslash-escaped `<`, and a `<` that opens nothing (`a < b`). When the
 /// structure is open to doubt the `<` is escaped, which shows as the same
 /// text in prose and as `&lt;` in code, never as markup: a span that runs
