@@ -278,10 +278,10 @@ impl Written {
 
 /// Waits until the server has written `expected` responses with `id` (false), or,
 /// when `forgivable`, an error `-32600` that names no request after the `base` before
-/// the request was written (true). A request that is well formed is answered by
-/// its id: the transport's answer to an unreadable line, which names nothing
-/// (`rmcp` drops the id of the line it refuses), is not an answer to it, and
-/// one that arrives late for an earlier line is waited through.
+/// the request was written (true). A request whose id can be read is answered by
+/// that id, a valid one or not: an error that names nothing is not an answer to it,
+/// and one that arrives late for an earlier line is waited through. Only a
+/// request whose id cannot be read is `forgivable`.
 async fn wait_for(
     written: &Written,
     id: &Value,
@@ -308,22 +308,13 @@ async fn wait_for(
     }
 }
 
-/// Whether `line` is a request as the protocol defines one: a JSON-RPC 2.0
-/// object with a string `method`, an `id` that is a string or a number, and
-/// `params` that are absent, null or an object. Such a request is answered
-/// with its id.
-fn well_formed(line: &[u8]) -> bool {
-    let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
-        return false;
-    };
-    message.get("jsonrpc") == Some(&json!("2.0"))
-        && message.get("method").is_some_and(Value::is_string)
-        && message
-            .get("id")
-            .is_some_and(|id| id.is_string() || id.is_i64() || id.is_u64())
-        && message
-            .get("params")
-            .is_none_or(|params| params.is_null() || params.is_object())
+/// Whether `id` is one the server can echo: a string or an integer. A request
+/// that carries one is answered with it, whatever else is wrong with the line
+/// (an invalid request is answered `-32600` with that id, #2880); an id of any
+/// other kind (a fraction, an object, a boolean) cannot be read, and the
+/// answer to that line names nothing (`id: null`).
+fn readable_id(id: &Value) -> bool {
+    id.is_string() || id.is_i64() || id.is_u64()
 }
 
 /// Runs a session: `initialize` with `version`, `initialized`, then each of
@@ -396,7 +387,7 @@ fn session(version: &str, lines: &[Vec<u8>]) {
             // stops waiting for the id's answer, and says so (`forgiven`).
             match tokio::time::timeout(
                 HANG,
-                wait_for(&written, &id, expected, base, !well_formed(&line)),
+                wait_for(&written, &id, expected, base, !readable_id(&id)),
             )
             .await
             {
@@ -616,30 +607,15 @@ mod tests {
         assert_eq!(written.headless(), 2);
     }
 
-    /// A request that is well formed is answered by its id; only one that is
-    /// not may be answered by the unreadable-line error.
+    /// A request whose id is a string or an integer is answered with it; an id
+    /// of another kind cannot be echoed.
     #[test]
-    fn a_well_formed_request_is_told_from_one_the_transport_refuses() {
-        for good in [
-            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.as_slice(),
-            br#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":null}"#,
-            br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x"}}"#,
-        ] {
-            assert!(well_formed(good), "{}", String::from_utf8_lossy(good));
+    fn only_a_string_or_an_integer_id_is_one_the_server_echoes() {
+        for good in [json!(1), json!("a"), json!(0), json!(-4), json!(u64::MAX)] {
+            assert!(readable_id(&good), "{good}");
         }
-        for bad in [
-            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]}"#.as_slice(),
-            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":7}"#,
-            br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
-            br#"{"id":1,"method":"ping"}"#,
-            br#"{"jsonrpc":"2.0","id":1,"method":7}"#,
-            br#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
-            // A fractional id is one the transport refuses.
-            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
-            br#"{"jsonrpc":"2.0","method":"ping"}"#,
-            b"not json",
-        ] {
-            assert!(!well_formed(bad), "{}", String::from_utf8_lossy(bad));
+        for bad in [json!(1.5), json!({}), json!([1]), json!(true), json!(null)] {
+            assert!(!readable_id(&bad), "{bad}");
         }
     }
 }

@@ -5,10 +5,7 @@
 #
 # Scope: the workspace in the root Cargo.toml and its Cargo.lock, for every
 # target (the fuzzing engine's LibAFL tree, Linux-only, included: ADR 0020).
-# `fuzz/` (its own workspace and lock, never distributed) is checked
-# by the same job with this file: `cargo deny --manifest-path fuzz/Cargo.toml
-# check advisories bans sources`. Its licences are not: nothing from fuzz/ is
-# shipped. The crate that reserves `opentide` on crates.io
+# The crate that reserves `opentide` on crates.io
 # (publishing/placeholders/crates/opentide, its own workspace and lock) is
 # published, so the job runs every check on it.
 

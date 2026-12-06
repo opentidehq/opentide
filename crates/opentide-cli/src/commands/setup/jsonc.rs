@@ -22,14 +22,133 @@ fn options() -> ParseOptions {
     }
 }
 
+/// Moves past the rest of a string whose opening quote is read: a raw
+/// control character in it is an error at its position.
+fn scan_string(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    line: &mut usize,
+    column: &mut usize,
+) -> Result<(), String> {
+    let fail = |line: usize, column: usize| {
+        Err(format!(
+            "A control character in a string must be escaped on line {line} column {column}"
+        ))
+    };
+    let mut escaped = false;
+    for next in chars.by_ref() {
+        if next < '\u{20}' {
+            return fail(*line, *column);
+        }
+        *column += 1;
+        if escaped {
+            escaped = false;
+        } else if next == '\\' {
+            escaped = true;
+        } else if next == '"' {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// What the parser behind [`options`] reads that JSON with comments does
+/// not, found before it reads the text: a single-quoted string, a raw
+/// control character (a line break included) in a string, and a missing
+/// comma between two values (#2869, #2855, #2841). The error names the
+/// line and column, counted in characters from 1 as the parser's own do.
+fn check_strict(body: &str) -> Result<(), String> {
+    /// What the last token was.
+    #[derive(PartialEq)]
+    enum Last {
+        /// Nothing, or a `,`, `:` or an opening bracket.
+        Open,
+        /// A string, a number, a keyword or a closing bracket.
+        Value,
+    }
+    let fail = |what: &str, line: usize, column: usize| {
+        Err(format!("{what} on line {line} column {column}"))
+    };
+    let mut chars = body.chars().peekable();
+    let (mut line, mut column) = (1_usize, 1_usize);
+    let mut last = Last::Open;
+    // Advances the position over `ch`.
+    let step = |ch: char, line: &mut usize, column: &mut usize| {
+        if ch == '\n' {
+            *line += 1;
+            *column = 1;
+        } else {
+            *column += 1;
+        }
+    };
+    while let Some(ch) = chars.next() {
+        let (at_line, at_column) = (line, column);
+        step(ch, &mut line, &mut column);
+        match ch {
+            c if c.is_whitespace() => {}
+            '/' if chars.peek() == Some(&'/') => {
+                for next in chars.by_ref() {
+                    step(next, &mut line, &mut column);
+                    if next == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                step('*', &mut line, &mut column);
+                chars.next();
+                let mut previous = '\0';
+                for next in chars.by_ref() {
+                    step(next, &mut line, &mut column);
+                    if previous == '*' && next == '/' {
+                        break;
+                    }
+                    previous = next;
+                }
+            }
+            '\'' => return fail("Single-quoted strings are not allowed", at_line, at_column),
+            '"' => {
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                scan_string(&mut chars, &mut line, &mut column)?;
+                last = Last::Value;
+            }
+            ',' | ':' => last = Last::Open,
+            '{' | '[' => {
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                last = Last::Open;
+            }
+            '}' | ']' => last = Last::Value,
+            _ => {
+                // A number, a keyword or a bare word: the parser judges it.
+                if last == Last::Value {
+                    return fail("Expected a comma", at_line, at_column);
+                }
+                while let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || ",:{}[]\"'/".contains(next) {
+                        break;
+                    }
+                    step(next, &mut line, &mut column);
+                    chars.next();
+                }
+                last = Last::Value;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `text` (a file's, a byte-order mark allowed) as a value, comments and
 /// trailing commas allowed.
 ///
 /// # Errors
 ///
-/// The text is not JSON with comments: the parser's message.
+/// The text is not JSON with comments: the message names the line and column.
 pub fn parse(text: &str) -> Result<serde_json::Value, String> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
+    check_strict(body)?;
     match jsonc_parser::parse_to_serde_value(body, &options()) {
         Ok(Some(value)) => Ok(value),
         Ok(None) => Err("the file is empty".to_owned()),
@@ -129,6 +248,7 @@ fn merge_with(
         Some(body) => (BOM, body),
         None => ("", text),
     };
+    check_strict(body).map_err(MergeError::Invalid)?;
     let root = CstRootNode::parse(body, &options())
         .map_err(|error| MergeError::Invalid(error.to_string()))?;
     let object = root_object(&root)?;
@@ -246,6 +366,7 @@ pub fn edit(
         Some(body) => (BOM, body),
         None => ("", text),
     };
+    check_strict(body).map_err(MergeError::Invalid)?;
     let root = CstRootNode::parse(body, &options())
         .map_err(|error| MergeError::Invalid(error.to_string()))?;
     let object = root_object(&root)?;
@@ -259,6 +380,7 @@ pub fn edit(
 /// and trailing commas allowed; `None` when it is not JSON with comments.
 pub fn ordered(text: &str) -> Option<Json> {
     let body = text.strip_prefix(BOM).unwrap_or(text);
+    check_strict(body).ok()?;
     let root = CstRootNode::parse(body, &options()).ok()?;
     node_json(&root.value()?)
 }
@@ -497,5 +619,90 @@ mod tests {
         let value = parse("\u{feff}{/* a */ \"a\": [1, 2,], // b\n}").unwrap();
         assert_eq!(value, serde_json::json!({"a": [1, 2]}));
         assert!(parse("{a: 1}").is_err());
+    }
+
+    #[test]
+    fn a_missing_comma_is_refused_with_its_position() {
+        for (text, at) in [
+            ("[1 2]", "line 1 column 4"),
+            ("[1\n2]", "line 2 column 1"),
+            ("{\"a\":1 \"b\":2}", "line 1 column 8"),
+            ("{\"a\":1\n\"b\":2}", "line 2 column 1"),
+            ("[[1] [2]]", "line 1 column 6"),
+            ("[\"a\" {}]", "line 1 column 6"),
+            ("[/* c */null/* c */,false \n-1,]", "line 2 column 1"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("comma") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_quoted_string_is_refused_with_its_position() {
+        for (text, at) in [
+            ("'abc'", "line 1 column 1"),
+            ("{'a': 1}", "line 1 column 2"),
+            ("{\"a\": 'b'}", "line 1 column 7"),
+            ("[\"x\",\n 'y']", "line 2 column 2"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("Single-quoted") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_control_character_in_a_string_is_refused_with_its_position() {
+        for (text, at) in [
+            ("\"a\nb\"", "line 1 column 3"),
+            ("\"a\rb\"", "line 1 column 3"),
+            ("\"a\u{1}b\"", "line 1 column 3"),
+            ("\"a\tb\"", "line 1 column 3"),
+            ("{\"k\": \"a\nb\"}", "line 1 column 9"),
+            ("[1,\n\"a\tb\"]", "line 2 column 3"),
+            ("\"a\\\nb\"", "line 1 column 4"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains("control character") && error.ends_with(at),
+                "{text:?}: {error}"
+            );
+            assert!(
+                matches!(merge(text, &template()), Err(MergeError::Invalid(_))),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_text_the_strict_check_must_not_refuse_still_parses() {
+        let text = "\u{feff}{\n  // it's a 'comment', with a \"quote\n  \"a\": [1 /* 'x' */, 2.5e3, 7, true, null,],\n  /* two\n lines */ \"b\": \"tab\\t nl\\n nul\\u0000 q\\\" bs\\\\ it's // not a comment\",\r\n  \"c\": {\"d\": []},\n}\n";
+        let value = parse(text).unwrap();
+        assert_eq!(value["a"], serde_json::json!([1, 2500.0, 7, true, null]));
+        assert_eq!(
+            value["b"],
+            "tab\t nl\n nul\u{0} q\" bs\\ it's // not a comment"
+        );
+        assert_eq!(value["c"], serde_json::json!({"d": []}));
+        assert!(ordered(text).is_some());
+        assert!(ordered("[1 2]").is_none());
+        // Non-ASCII text, and a comma on the next line, are no fault.
+        assert_eq!(
+            parse("[\"caf\u{e9}\"\n, 1]").unwrap(),
+            serde_json::json!(["caf\u{e9}", 1])
+        );
     }
 }
