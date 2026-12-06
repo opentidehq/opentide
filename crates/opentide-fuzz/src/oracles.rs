@@ -79,9 +79,8 @@ pub fn lossless(text: &str, tree: &str) {
     );
 }
 
-/// Whether tokens must cover every byte, or only keep their order. `Whole` has
-/// a caller for KQL's and YARA-L's lexemes only; the other lexers that promise
-/// it are #2804's.
+/// Whether tokens must cover every byte, or only keep their order. `Whole` is the
+/// promise of every language's lexer (`targets/lang.rs`, `lexeme_spans`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     /// Highlight tokens: only the parts of the text that mean something have
