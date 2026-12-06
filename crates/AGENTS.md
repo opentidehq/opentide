@@ -27,7 +27,7 @@ Engines are I/O-free. Hosts (`opentide-lsp`, the WASM crate, the TypeScript pack
 
 ## Crates and layers
 
-One workspace (root `Cargo.toml`, one `Cargo.lock`; `fuzz/` keeps its own). A crate depends only on crates of a lower layer, or of a lower tier of its own layer; `cargo xtask check-layers` enforces [`xtask/layers.toml`](../xtask/layers.toml), the one copy of the table (plan §4), and a new crate fails it until it is placed there.
+One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on crates of a lower layer, or of a lower tier of its own layer; `cargo xtask check-layers` enforces [`xtask/layers.toml`](../xtask/layers.toml), the one copy of the table (plan §4), and a new crate fails it until it is placed there.
 
 | Layer, tier | Crates (each with an `AGENTS.md`) |
 | --- | --- |
@@ -42,7 +42,7 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`; `fuzz/` keeps its own). A cr
 | application 0, 1 | [`opentide-lsp`](opentide-lsp/AGENTS.md), then [`opentide-cli`](opentide-cli/AGENTS.md) (the command line, UC-3.3, which hosts the language server: `lsp start`) |
 | facade | [`opentide`](opentide/AGENTS.md): the Rust SDK, the only crate with a stability promise (UC-5.1, #836) |
 | bindings | [`opentide-native`](../bindings/python/AGENTS.md) (`bindings/python/`), [`opentide-wasm`](opentide-wasm/AGENTS.md), [`opentide-node`](../bindings/node/AGENTS.md) (`bindings/node`, the npm package `@opentide/opentide`, UC-5.3) |
-| tooling 0 | [`opentide-fuzz`](opentide-fuzz/AGENTS.md) (the fuzz targets as functions, replayed under nextest, #2760; `fuzz/` keeps cargo-fuzz's wrappers until #2765), beside `xtask-verus` |
+| tooling 0 | [`opentide-fuzz`](opentide-fuzz/AGENTS.md) (the fuzz targets as functions, replayed under nextest, #2760, and fuzzed by the engine of #2761), beside `xtask-verus` |
 | tooling 1 | [`opentide-fuzz-engine`](opentide-fuzz-engine/AGENTS.md) (the fuzzing engine, LibAFL's core with SanitizerCoverage hooks in Rust, Linux only, ADR 0020; it links `opentide-fuzz`) |
 | tooling 2 | [`xtask`](../xtask/AGENTS.md) |
 

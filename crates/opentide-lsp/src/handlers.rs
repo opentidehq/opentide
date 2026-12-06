@@ -132,7 +132,7 @@ pub mod custom {
 
     /// Debug builds: a handler that panics, for the isolation test. These
     /// test hooks are left out of fuzz builds (`--cfg fuzzing`, which
-    /// cargo-fuzz sets with debug assertions on): a fuzzer that finds
+    /// `cargo xtask fuzz` sets with debug assertions on): a fuzzer that finds
     /// `opentide/__panic` or a long `opentide/__sleep` reports the hook, not a
     /// bug.
     #[cfg(all(debug_assertions, not(fuzzing)))]

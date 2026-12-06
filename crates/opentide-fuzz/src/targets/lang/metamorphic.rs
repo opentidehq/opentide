@@ -183,7 +183,9 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             let lower = text.to_ascii_lowercase();
             let at = lower.rfind("| where ")?;
             let (head, condition) = text.split_at(at + "| where ".len());
-            (!condition.contains('|')).then(|| format!("{head}({condition}\n)"))
+            // A `]` is the end of a subsearch the condition is inside of: the
+            // closing parenthesis would land after it.
+            (!condition.contains(['|', ']'])).then(|| format!("{head}({condition}\n)"))
         }
         LanguageId::Eql if !text.contains('|') => {
             let lower = text.to_ascii_lowercase();
@@ -196,5 +198,23 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             .then(|| format!("{head}({condition}\n)"))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_that_ends_a_subsearch_is_not_wrapped() {
+        // Wrapping from the `where` of the subsearch to the end of the text
+        // would put the closing parenthesis after the `]`.
+        let query = "a=1 | where x=1 | appendcols [search b | where y=2 AND z < 3]";
+        assert_eq!(parenthesised(LanguageId::Spl, query), None);
+        let plain = "a=1 | where y=2 AND z < 3";
+        assert_eq!(
+            parenthesised(LanguageId::Spl, plain).as_deref(),
+            Some("a=1 | where (y=2 AND z < 3\n)")
+        );
     }
 }

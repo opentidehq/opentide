@@ -654,14 +654,16 @@ fn a_blocking_client_gets_each_answer_before_its_next_read() {
             b"{\"jsonrpc\":\"2.0\",\"id\":5.0,\"method\":\"ping\"}\n".to_vec(),
             Some(json!(5)),
         ),
-        // Requests rmcp cannot read as one: refused without an id.
+        // An id that cannot be read (too large for an integer): refused with
+        // `id: null`.
         (
             b"{\"jsonrpc\":\"2.0\",\"id\":99999999999999999999,\"method\":\"ping\"}\n".to_vec(),
             Some(Value::Null),
         ),
+        // An invalid request with an id that can be read: refused with it (#2880).
         (
             line(json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": 5})),
-            Some(Value::Null),
+            Some(json!(6)),
         ),
         // A byte-order mark, which the transport skips.
         (
@@ -719,7 +721,7 @@ fn a_blocking_client_gets_each_answer_before_its_next_read() {
             json!(4),
             json!(5),
             Value::Null,
-            Value::Null,
+            json!(6),
             json!(7),
             json!(8),
             json!(9)
@@ -1898,7 +1900,7 @@ fn session_output(server: Server, input: &str) -> Vec<Value> {
 
 /// #2880: the transport answers a line that is JSON but not a request with an
 /// error that has no `id`; JSON-RPC 2.0 requires the member, `null` when the
-/// id cannot be named.
+/// id cannot be named; an id that can be read is echoed.
 #[test]
 fn an_invalid_request_is_answered_with_an_id_member() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1918,16 +1920,14 @@ fn an_invalid_request_is_answered_with_an_id_member() {
     let out = session_output(server(&ws), &input);
     // `initialize`, three answers to what is no request, and the ping's.
     assert_eq!(out.len(), 5, "{out:?}");
-    let nameless: Vec<&Value> = out
+    // Each request with an id that can be read is answered with it; the line
+    // that is no request at all, with `null` (the member is always there).
+    let ids: Vec<&Value> = out
         .iter()
         .filter(|m| m["error"]["code"] == -32600)
+        .map(|m| m.as_object().unwrap().get("id").expect("no id member"))
         .collect();
-    assert_eq!(nameless.len(), 3, "{out:?}");
-    for answer in nameless {
-        let message = answer.as_object().unwrap();
-        assert!(message.contains_key("id"), "no id member: {answer}");
-        assert_eq!(message["id"], Value::Null, "{answer}");
-    }
+    assert_eq!(ids, [&json!(2), &json!(3), &Value::Null], "{out:?}");
     // The answers of the server's own keep the id of their request.
     assert!(
         out.iter().any(|m| m["id"] == 4 && m["result"].is_object()),

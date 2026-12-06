@@ -3,10 +3,10 @@
 //! A [`Target`] is a name, an input [`format`](Target::format) and a function
 //! over [`arbitrary::Unstructured`]: it reads what it needs from the bytes
 //! and runs the code under test, and a panic is the failure. Nothing here
-//! knows how the bytes are produced, so three drivers run the same function:
+//! knows how the bytes are produced, so two drivers run the same function:
 //! nextest replays every saved input and runs [arbtest](random) on each
-//! (`tests/replay.rs`), cargo-fuzz's wrappers in `fuzz/` hand it libFuzzer's
-//! bytes, and the engine of #2761 hands it its own.
+//! (`tests/replay.rs`), and the engine of #2761 (`cargo xtask fuzz`) hands it
+//! its own bytes.
 //!
 //! [`all`] lists every target, [`find`] looks one up by name. The targets are
 //! grouped by what they exercise in [`targets`]; [`saved`] finds the inputs
@@ -32,7 +32,7 @@ pub mod targets;
 pub struct Target {
     /// The target's name: its directories (`seeds/<name>/`,
     /// `regressions/<name>/`), its replay tests (`<name>_saved`,
-    /// `<name>_random`) and its cargo-fuzz binary. Lower case, no spaces.
+    /// `<name>_random`) and its class in `xtask/fuzz.toml`. Lower case, no spaces.
     pub name: &'static str,
     /// The version of how `run` reads its bytes. A change to that (a field
     /// moved, a byte's meaning changed) bumps it, and converts the target's

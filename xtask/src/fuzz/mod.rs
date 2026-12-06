@@ -424,14 +424,65 @@ pub fn run_engine(
     })
 }
 
-/// The folders that start a target's corpus: its `seeds/` and `regressions/` in the harness crate,
-/// the ones that exist.
-fn saved_seeds(root: &Path, target: &str) -> Vec<PathBuf> {
-    ["seeds", "regressions"]
-        .iter()
-        .map(|kind| root.join("crates/opentide-fuzz").join(kind).join(target))
-        .filter(|dir| dir.is_dir())
-        .collect()
+/// Raw object files of `crates/testdata` that also start a target's corpus, each with the byte
+/// the target reads first (`tide`'s mode byte: `0` is a raw file). The old shell wrapper passed
+/// these folders; the replay does not read them.
+const RAW_SEED_FOLDERS: &[(&str, &str, &[u8])] = &[
+    ("tide", "crates/testdata/objects", &[0]),
+    (
+        "tide",
+        "crates/testdata/workspaces/tide_corpus/objects",
+        &[0],
+    ),
+];
+
+/// What starts a target's corpus: every input the replay reads for it (`saved::inputs`: the
+/// language corpora of `crates/testdata`, `seeds/` and `regressions/`, each as the target reads
+/// it: the metadata line of a corpus file dropped, line ends normalised, the setting prefixed),
+/// then [`RAW_SEED_FOLDERS`]. Named by index, so two files of one name stay apart.
+fn seed_inputs(root: &Path, target: &str) -> Vec<(String, Vec<u8>)> {
+    let mut found: Vec<(String, Vec<u8>)> =
+        opentide_fuzz::saved::inputs(target, None, &opentide_fuzz::saved::known())
+            .into_iter()
+            .map(|input| {
+                let name = input
+                    .path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                (name, input.bytes)
+            })
+            .collect();
+    for (_, folder, prefix) in RAW_SEED_FOLDERS.iter().filter(|(name, ..)| *name == target) {
+        for path in opentide_fuzz::saved::files(&root.join(folder)) {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let text = opentide_fuzz::saved::with_lf_line_ends(&bytes);
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                found.push((name, [*prefix, &text].concat()));
+            }
+        }
+    }
+    found
+}
+
+/// The folder of a target's starting corpus, written fresh under `scratch`; none when the target
+/// has no saved input.
+fn saved_seeds(root: &Path, scratch: &Path, target: &str) -> Result<Option<PathBuf>> {
+    let inputs = seed_inputs(root, target);
+    if inputs.is_empty() {
+        return Ok(None);
+    }
+    let dir = scratch.join("fuzz-seeds").join(target);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).with_context(|| dir.display().to_string())?;
+    }
+    std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
+    for (index, (name, bytes)) in inputs.iter().enumerate() {
+        let path = dir.join(format!("{index:05}-{name}"));
+        std::fs::write(&path, bytes).with_context(|| path.display().to_string())?;
+    }
+    Ok(Some(dir))
 }
 
 /// The engine's `run` arguments for `args`, `out` and the seed folders.
@@ -476,7 +527,10 @@ fn run_target(args: &RunArgs) -> Result<u8> {
             .join("fuzz-out")
             .join(&args.target)
     });
-    let mut seeds = saved_seeds(&workspace.root, &args.target);
+    let mut seeds: Vec<PathBuf> =
+        saved_seeds(&workspace.root, &workspace.target_directory, &args.target)?
+            .into_iter()
+            .collect();
     seeds.extend(args.seeds.iter().cloned());
     let status = Command::new(&binary)
         .args(run_arguments(args, &out, &seeds))
@@ -691,17 +745,61 @@ mod tests {
     }
 
     #[test]
-    fn a_targets_saved_seeds_are_the_folders_that_exist() {
-        let root = tempfile::tempdir().expect("a temporary directory");
-        let harness = root.path().join("crates/opentide-fuzz");
-        std::fs::create_dir_all(harness.join("seeds/kql")).expect("make seeds");
-        std::fs::create_dir_all(harness.join("regressions/spl")).expect("make regressions");
-        assert_eq!(saved_seeds(root.path(), "kql"), [harness.join("seeds/kql")]);
-        assert_eq!(
-            saved_seeds(root.path(), "spl"),
-            [harness.join("regressions/spl")]
+    fn a_targets_seeds_are_what_the_replay_reads_and_the_raw_folders() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let kql = seed_inputs(&root, "kql");
+        let replay = opentide_fuzz::saved::inputs("kql", None, &opentide_fuzz::saved::known());
+        assert_eq!(kql.len(), replay.len());
+        assert!(
+            kql.len() > 100,
+            "the language corpus seeds kql: {}",
+            kql.len()
         );
-        assert!(saved_seeds(root.path(), "eql").is_empty());
+        // Every saved directory of the target that holds a file contributes one.
+        for directory in opentide_fuzz::saved::directories("kql", None) {
+            let files = opentide_fuzz::saved::files(&directory.path);
+            let Some(first) = files.first().and_then(|path| path.file_name()) else {
+                continue;
+            };
+            let first = first.to_string_lossy();
+            assert!(
+                kql.iter().any(|(name, _)| *name == *first),
+                "{}: no seed from it",
+                directory.path.display()
+            );
+        }
+        // The corpus files' metadata line is gone, the setting is in front.
+        let prefix = opentide_fuzz::targets::lang::corpus_prefix("kql");
+        assert!(kql.iter().any(|(_, bytes)| bytes.starts_with(prefix)));
+        // Tide's raw object files come with the mode byte `0` in front.
+        let tide = seed_inputs(&root, "tide");
+        assert!(tide.len() > replay_count("tide"), "raw folders add seeds");
+        assert!(
+            tide.iter()
+                .any(|(name, bytes)| name == "rule-1.0.yaml" && bytes.first() == Some(&0))
+        );
+    }
+
+    fn replay_count(target: &str) -> usize {
+        opentide_fuzz::saved::inputs(target, None, &opentide_fuzz::saved::known()).len()
+    }
+
+    #[test]
+    fn the_seed_folder_is_written_fresh_and_a_target_without_seeds_has_none() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let scratch = tempfile::tempdir().expect("a temporary directory");
+        let dir = saved_seeds(&root, scratch.path(), "kql")
+            .expect("write the seeds")
+            .expect("kql has seeds");
+        let count = opentide_fuzz::saved::files(&dir).len();
+        assert_eq!(count, seed_inputs(&root, "kql").len());
+        // A second run replaces the folder, it does not add to it.
+        saved_seeds(&root, scratch.path(), "kql").expect("write again");
+        assert_eq!(opentide_fuzz::saved::files(&dir).len(), count);
+        assert_eq!(
+            saved_seeds(&root, scratch.path(), "no_such_target").expect("no seeds"),
+            None
+        );
     }
 
     #[test]
