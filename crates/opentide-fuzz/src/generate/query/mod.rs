@@ -31,6 +31,7 @@ pub mod spl;
 
 #[cfg(test)]
 mod field_validity;
+#[cfg(test)]
 mod validity;
 
 #[cfg(test)]
