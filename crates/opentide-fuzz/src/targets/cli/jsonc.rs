@@ -281,10 +281,6 @@ impl Lenient {
     }
 }
 
-/// An independent reader of JSON with comments: comments and trailing commas
-/// stripped by a scan of its own, then `serde_json`. `None` when the text is
-/// not that. `lenient` says which of `jsonc-parser`'s known leniencies it
-/// shares; the default shares none.
 /// `text` without its comments (and byte-order mark); a single-quoted string
 /// is written as a double-quoted one when `lenient` shares that leniency.
 /// `None` when a comment or a string is not closed.
@@ -412,6 +408,10 @@ fn drop_trailing_commas(stripped: &str) -> String {
     out
 }
 
+/// An independent reader of JSON with comments: comments and trailing commas
+/// stripped by a scan of its own, then `serde_json`. `None` when the text is
+/// not that. `lenient` says which of `jsonc-parser`'s known leniencies it
+/// shares; the default shares none.
 fn model(text: &str, lenient: Lenient) -> Option<Value> {
     let stripped = strip_comments(text, lenient)?;
     let out = drop_trailing_commas(&stripped);

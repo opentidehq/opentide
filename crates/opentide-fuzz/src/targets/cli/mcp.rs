@@ -111,7 +111,7 @@ const STRINGS: &[&str] = &[
     "rule_unknown_field",
 ];
 
-fn string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+pub(super) fn string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     // One in eight is text of the input's own.
     if u.ratio(1, 8)? {
         let len = u.int_in_range(0..=40)?;
@@ -121,7 +121,7 @@ fn string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     Ok((*u.choose(STRINGS)?).to_owned())
 }
 
-fn value(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Value> {
+pub(super) fn value(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Value> {
     let top = if depth == 0 { 7 } else { 5 };
     Ok(match u.int_in_range(0..=top)? {
         0..=2 => Value::String(string(u)?),
@@ -138,7 +138,10 @@ fn value(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Value> {
     })
 }
 
-fn arguments(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Map<String, Value>> {
+pub(super) fn arguments(
+    u: &mut Unstructured<'_>,
+    depth: u32,
+) -> arbitrary::Result<Map<String, Value>> {
     let mut map = Map::new();
     for _ in 0..u.int_in_range(0..=4)? {
         let key = (*u.choose(KEYS)?).to_owned();
@@ -148,7 +151,7 @@ fn arguments(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<Map<Stri
 }
 
 /// A resource URI: a fixed one, a template with a variable, or text.
-fn uri(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+pub(super) fn uri(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     const FIXED: &[&str] = &[
         "opentide://index",
         "opentide://rules",
@@ -234,18 +237,9 @@ pub fn parse_line(line: &str) -> Option<Operation> {
 /// Runs `operations` on a server over a copy of the corpus workspace, and
 /// checks each answer.
 pub fn exercise(operations: &[Operation], credential: &str) {
-    let Ok(scratch) = tempfile::tempdir() else {
+    let Some((_scratch, server)) = corpus_server(credential) else {
         return;
     };
-    let ws = scratch.path().join("ws");
-    super::copy_workspace(&ws);
-    let shown = ws.to_string_lossy().into_owned();
-    let env = opentide_cli::env::Env::from_pairs([
-        ("OPENTIDE_REPO_ROOT", shown.clone()),
-        ("OPENTIDE_TIDE_WORKSPACE", shown),
-        ("OPENTIDE_API_TOKEN", credential.to_owned()),
-    ]);
-    let server = Server::new(env, Some(ws), None, "1.0.0", None);
     for operation in operations {
         match operation {
             Operation::Call(name, arguments) => {
@@ -260,6 +254,23 @@ pub fn exercise(operations: &[Operation], credential: &str) {
             }
         }
     }
+}
+
+/// A server over a copy of the corpus workspace (kept by the returned folder),
+/// given `credential` in a variable named like a secret. `None` when there is
+/// no scratch folder to make it in.
+pub fn corpus_server(credential: &str) -> Option<(tempfile::TempDir, Server)> {
+    let scratch = tempfile::tempdir().ok()?;
+    let ws = scratch.path().join("ws");
+    super::copy_workspace(&ws);
+    let shown = ws.to_string_lossy().into_owned();
+    let env = opentide_cli::env::Env::from_pairs([
+        ("OPENTIDE_REPO_ROOT", shown.clone()),
+        ("OPENTIDE_TIDE_WORKSPACE", shown),
+        ("OPENTIDE_API_TOKEN", credential.to_owned()),
+    ]);
+    let server = Server::new(env, Some(ws), None, "1.0.0", None);
+    Some((scratch, server))
 }
 
 /// The credential the server was given is in no answer.
