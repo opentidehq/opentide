@@ -1,45 +1,101 @@
-//! The frames the server writes: an error answer that names no request gets the
-//! `id` JSON-RPC 2.0 requires (#2880).
+//! The frames of the stdio stream that name a request wrongly (#2880).
 //!
 //! `rmcp`'s transport answers a line that is JSON but not a request (params
-//! that are not an object, a wrong `jsonrpc` version, no `method`...) with
-//! `{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}`:
+//! that are not an object, a wrong `jsonrpc` version, a `method` that is not a
+//! string...) with `{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}`:
 //! no `id` member at all. JSON-RPC 2.0 section 5 makes the member REQUIRED:
 //! the request's id, or `null` when it could not be read. The transport drops
 //! the id of the line it refuses, and which line a reply answers cannot be told
-//! from outside it, so this writes `null`: the member is there, and a client
-//! that takes it for the answer to nothing in particular is right.
+//! from outside it, so the two sides of the stream are wrapped:
 //!
-//! [`NullId`] wraps the stream the frames go to. A frame is a line; each line
-//! is passed on as it was, but an error with no `id` (and no `method`), which
-//! is never a frame of the server's own (a handler's error carries its id),
-//! gets `"id":null`.
+//! - [`Refuse`] reads the client's lines before `rmcp` does. A line with a `method`
+//!   that `rmcp` would refuse (it is not a [`ClientJsonRpcMessage`]) and an id it can
+//!   read (a string or an integer) is answered here, with `-32600` and that id, and is
+//!   not passed on. Every other line goes through as it was: one with no id to read
+//!   (a notification of an invalid shape too) is still refused by `rmcp`, and
+//!   answered with `"id": null` by [`Frames`].
+//! - [`Frames`] is the writer of the frames. Each line is passed on as it was, but
+//!   an error with no `id` (and no `method`), which is never a frame of the
+//!   server's own (a handler's error carries its id), gets `"id":null`.
+//!
+//! Both write through one task that owns the stream, a whole frame at a time, so an
+//! answer given here is never cut into a frame of `rmcp`'s. The task is fed through
+//! a bounded queue: a client that never reads what the server writes stops the
+//! server's writes (and, through them, its reads) instead of filling memory. An
+//! answer given here goes out when `Refuse` reads the line, which can be before
+//! `rmcp` has answered an earlier line of the same read: JSON-RPC does not order
+//! responses, and each carries the id of its request.
+//!
+//! A line is held until its newline, as `rmcp` holds it, up to the 16 MiB `rmcp`
+//! allows; a longer line is passed on unread, for `rmcp` to discard.
 
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
-use serde_json::Value;
-use tokio::io::AsyncWrite;
+use rmcp::model::ClientJsonRpcMessage;
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::sync::mpsc::{Receiver, channel};
+use tokio::task::JoinHandle;
+use tokio_util::sync::PollSender;
 
-/// The writer of the frames, in front of `inner`.
-pub struct NullId<W> {
-    inner: W,
-    /// Bytes of a line that is not complete yet.
-    partial: Vec<u8>,
-    /// Bytes ready for `inner` that it has not taken yet.
-    pending: Vec<u8>,
+/// Frames waiting for the stream: a client that does not read stops the server
+/// writing when this many are queued.
+const QUEUE: usize = 64;
+
+/// The longest line `rmcp` reads (`DEFAULT_MAX_LINE_LENGTH`); one longer is not parsed here.
+const MAX_LINE: usize = 16 * 1024 * 1024;
+
+/// What the task that owns the stream is told.
+enum Message {
+    /// A whole frame, newline included.
+    Frame(Vec<u8>),
+    /// Nothing more is written: shut the stream.
+    Close,
 }
 
-impl<W> NullId<W> {
-    /// Frames to `inner`, an error with no id given a null one.
-    pub fn new(inner: W) -> Self {
-        Self {
-            inner,
-            partial: Vec::new(),
-            pending: Vec::new(),
+/// The task that writes the frames to `inner`, in the order they were sent.
+fn spawn_writer<W>(mut inner: W, mut frames: Receiver<Message>) -> JoinHandle<io::Result<()>>
+where
+    W: AsyncWrite + Send + Unpin + 'static,
+{
+    tokio::spawn(async move {
+        while let Some(Message::Frame(frame)) = frames.recv().await {
+            inner.write_all(&frame).await?;
+            inner.flush().await?;
         }
-    }
+        inner.shutdown().await
+    })
+}
+
+/// The writer of the frames and the reader of the client's lines, in front of
+/// `inner` (the stream) and `input`.
+pub fn pair<W, R>(inner: W, input: R) -> (Frames, Refuse<R>)
+where
+    W: AsyncWrite + Send + Unpin + 'static,
+{
+    let (sender, receiver) = channel(QUEUE);
+    let task = spawn_writer(inner, receiver);
+    (
+        Frames {
+            sender: PollSender::new(sender.clone()),
+            partial: Vec::new(),
+            task: Some(task),
+            closed: false,
+        },
+        Refuse::new(input, PollSender::new(sender)),
+    )
+}
+
+/// The writer of the frames: an error with no id gets a null one.
+pub struct Frames {
+    sender: PollSender<Message>,
+    /// Bytes of a line that is not complete yet.
+    partial: Vec<u8>,
+    task: Option<JoinHandle<io::Result<()>>>,
+    closed: bool,
 }
 
 /// `line` (no newline) as it goes out: with `"id":null` when it is an error
@@ -61,61 +117,238 @@ fn fixed(line: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&Value::Object(message)).unwrap_or_else(|_| line.to_vec())
 }
 
-impl<W: AsyncWrite + Unpin> NullId<W> {
-    /// Hands `inner` what is pending, as much as it takes.
-    fn drain(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while !self.pending.is_empty() {
-            let written = ready!(Pin::new(&mut self.inner).poll_write(cx, &self.pending))?;
-            if written == 0 {
-                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
-            }
-            self.pending.drain(..written);
-        }
-        Poll::Ready(Ok(()))
-    }
+fn broken<T>(_: T) -> io::Error {
+    io::Error::from(io::ErrorKind::BrokenPipe)
 }
 
-impl<W: AsyncWrite + Unpin> AsyncWrite for NullId<W> {
+impl AsyncWrite for Frames {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = &mut *self;
-        // What an earlier write left is the inner writer's before more is taken.
-        ready!(this.drain(cx))?;
-        for byte in buf {
-            if *byte == b'\n' {
-                let line = std::mem::take(&mut this.partial);
-                this.pending.extend(fixed(&line));
-                this.pending.push(b'\n');
-            } else {
-                this.partial.push(*byte);
-            }
-        }
-        // Taken whole: what the inner writer has not yet taken is drained by the
-        // next write or flush; an error it gives now is this write's.
-        if let Poll::Ready(Err(error)) = this.drain(cx) {
-            return Poll::Ready(Err(error));
-        }
-        Poll::Ready(Ok(buf.len()))
+        // One line at a time: a write that ends in one waits for room in the queue,
+        // and nothing of it is taken before there is.
+        let Some(end) = buf.iter().position(|byte| *byte == b'\n') else {
+            this.partial.extend_from_slice(buf);
+            return Poll::Ready(Ok(buf.len()));
+        };
+        ready!(this.sender.poll_reserve(cx)).map_err(broken)?;
+        this.partial.extend_from_slice(&buf[..end]);
+        let line = std::mem::take(&mut this.partial);
+        let mut frame = fixed(&line);
+        frame.push(b'\n');
+        this.sender
+            .send_item(Message::Frame(frame))
+            .map_err(broken)?;
+        Poll::Ready(Ok(end + 1))
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = &mut *self;
-        ready!(this.drain(cx))?;
-        Pin::new(&mut this.inner).poll_flush(cx)
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        // The task flushes after each frame; one it could not write is the
+        // shutdown's error, and a later write's.
+        Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;
-        // A last frame without its newline goes out as it is.
-        if !this.partial.is_empty() {
-            let line = std::mem::take(&mut this.partial);
-            this.pending.extend(fixed(&line));
+        if !this.closed {
+            // A last frame without its newline goes out as it is, then the close.
+            // A task that is gone has nothing to be told: its error is read below.
+            if !this.partial.is_empty() {
+                match this.sender.poll_reserve(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Ok(())) => {
+                        let line = std::mem::take(&mut this.partial);
+                        let _gone = this.sender.send_item(Message::Frame(fixed(&line)));
+                    }
+                    Poll::Ready(Err(_)) => this.partial.clear(),
+                }
+            }
+            match this.sender.poll_reserve(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Ok(())) => {
+                    let _gone = this.sender.send_item(Message::Close);
+                }
+                Poll::Ready(Err(_)) => {}
+            }
+            this.closed = true;
         }
-        ready!(this.drain(cx))?;
-        Pin::new(&mut this.inner).poll_shutdown(cx)
+        let Some(task) = this.task.as_mut() else {
+            return Poll::Ready(Ok(()));
+        };
+        let outcome = match Pin::new(task).poll(cx) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(outcome) => outcome,
+        };
+        this.task = None;
+        Poll::Ready(outcome.unwrap_or_else(|error| Err(io::Error::other(error))))
+    }
+}
+
+/// The id of the request `line` is, when `rmcp` would refuse it and the id is one
+/// it could have answered: a string or an integer. A response of the client's
+/// (no `method`, a `result` or an `error`) is never answered; a line that is
+/// neither a request nor a response is an invalid request, answered by its id.
+fn refused_id(line: &[u8]) -> Option<Value> {
+    if line.iter().all(u8::is_ascii_whitespace)
+        || serde_json::from_slice::<ClientJsonRpcMessage>(line).is_ok()
+    {
+        return None;
+    }
+    let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
+        return None;
+    };
+    // A response of the client's (a `result` or an `error`, and no `method`) is
+    // never answered, a malformed one included.
+    if !message.contains_key("method")
+        && (message.contains_key("result") || message.contains_key("error"))
+    {
+        return None;
+    }
+    let id = message.get("id")?;
+    (id.is_string() || id.is_i64() || id.is_u64()).then(|| id.clone())
+}
+
+/// The client's stream, in front of `inner`: a line `rmcp` would refuse and
+/// whose id can be read is answered here and not passed on.
+pub struct Refuse<R> {
+    inner: R,
+    replies: PollSender<Message>,
+    /// What was read and not yet looked at, from `at` on.
+    chunk: Vec<u8>,
+    at: usize,
+    /// Bytes of a line that is not complete yet.
+    partial: Vec<u8>,
+    /// The rest of a line longer than [`MAX_LINE`] goes on unread.
+    oversized: bool,
+    /// What the line being finished is, when it waits for room to be answered.
+    decided: Option<Value>,
+    /// Bytes to hand `rmcp`, from `taken` on.
+    ready: Vec<u8>,
+    taken: usize,
+    eof: bool,
+}
+
+impl<R> Refuse<R> {
+    fn new(inner: R, replies: PollSender<Message>) -> Self {
+        Self {
+            inner,
+            replies,
+            chunk: Vec::new(),
+            at: 0,
+            partial: Vec::new(),
+            oversized: false,
+            decided: None,
+            ready: Vec::new(),
+            taken: 0,
+            eof: false,
+        }
+    }
+
+    /// Finishes the line held in `partial` (`newline` ends it): answered here, or
+    /// passed on. Pending while the answer waits for room in the queue.
+    fn finish(&mut self, cx: &mut Context<'_>, newline: &[u8]) -> Poll<()> {
+        let id = self.decided.take().or_else(|| refused_id(&self.partial));
+        match id {
+            Some(id) => {
+                if self.replies.poll_reserve(cx).is_pending() {
+                    self.decided = Some(id);
+                    return Poll::Pending;
+                }
+                let mut frame = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32600, "message": "Invalid request"},
+                }))
+                .unwrap_or_default();
+                frame.push(b'\n');
+                // A stream that is gone has no one to answer.
+                let _gone = self.replies.send_item(Message::Frame(frame));
+                self.partial.clear();
+            }
+            None => {
+                let line = std::mem::take(&mut self.partial);
+                self.ready.extend(line);
+                self.ready.extend(newline);
+            }
+        }
+        Poll::Ready(())
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Refuse<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        loop {
+            if this.taken < this.ready.len() {
+                let count = buf.remaining().min(this.ready.len() - this.taken);
+                buf.put_slice(&this.ready[this.taken..this.taken + count]);
+                this.taken += count;
+                if this.taken == this.ready.len() {
+                    this.ready.clear();
+                    this.taken = 0;
+                }
+                return Poll::Ready(Ok(()));
+            }
+            if this.at < this.chunk.len() {
+                let byte = this.chunk[this.at];
+                if byte == b'\n' {
+                    if this.oversized {
+                        this.oversized = false;
+                        this.ready.push(b'\n');
+                    } else if this.finish(cx, b"\n").is_pending() {
+                        return Poll::Pending;
+                    }
+                } else if this.oversized {
+                    this.ready.push(byte);
+                } else if this.partial.len() >= MAX_LINE {
+                    // Too long for `rmcp` too: it discards the line; so it goes on unread.
+                    this.oversized = true;
+                    let line = std::mem::take(&mut this.partial);
+                    this.ready.extend(line);
+                    this.ready.push(byte);
+                } else {
+                    this.partial.push(byte);
+                }
+                this.at += 1;
+                continue;
+            }
+            if this.eof {
+                // A last line without its newline is read as it is.
+                if !this.oversized && (!this.partial.is_empty() || this.decided.is_some()) {
+                    if this.finish(cx, b"").is_pending() {
+                        return Poll::Pending;
+                    }
+                    continue;
+                }
+                return Poll::Ready(Ok(()));
+            }
+            this.chunk.resize(4096, 0);
+            let mut read = ReadBuf::new(&mut this.chunk);
+            match Pin::new(&mut this.inner).poll_read(cx, &mut read) {
+                Poll::Pending => {
+                    this.chunk.clear();
+                    this.at = 0;
+                    return Poll::Pending;
+                }
+                Poll::Ready(Err(error)) => {
+                    this.chunk.clear();
+                    this.at = 0;
+                    return Poll::Ready(Err(error));
+                }
+                Poll::Ready(Ok(())) => {}
+            }
+            let filled = read.filled().len();
+            this.chunk.truncate(filled);
+            this.at = 0;
+            this.eof = filled == 0;
+        }
     }
 }
 
@@ -128,14 +361,14 @@ mod tests {
     const HEADLESS: &str =
         r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#;
 
-    /// What `NullId` writes for `writes`, each a separate write.
+    /// What `Frames` writes for `writes`, each a separate write.
     async fn through(writes: &[&[u8]], capacity: usize) -> String {
         let (inner, mut peer) = tokio::io::duplex(capacity);
         let reader = tokio::spawn(async move {
             let mut bytes = Vec::new();
             peer.read_to_end(&mut bytes).await.map(|_| bytes)
         });
-        let mut frames = NullId::new(inner);
+        let (mut frames, _input) = pair(inner, tokio::io::empty());
         for write in writes {
             frames.write_all(write).await.unwrap();
         }
@@ -223,11 +456,174 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_write_the_pipe_refuses_is_an_error_of_that_write() {
-        let mut frames = NullId::new(Refusing);
-        let outcome = frames
+    async fn a_pipe_that_refuses_the_frames_is_an_error_of_the_shutdown() {
+        let (mut frames, _input) = pair(Refusing, tokio::io::empty());
+        frames
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
-            .await;
+            .await
+            .unwrap();
+        let outcome = frames.shutdown().await;
         assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    fn pair_over<R>(writer: tokio::io::DuplexStream, input: R) -> (Frames, Refuse<R>) {
+        pair(writer, input)
+    }
+
+    /// What `Refuse` hands on and what it answered, for `input` in chunks of
+    /// `chunk` bytes.
+    async fn refused(input: &str, chunk: usize) -> (String, Vec<Value>) {
+        let (inner, mut peer) = tokio::io::duplex(1 << 16);
+        let (writer, mut answers) = tokio::io::duplex(1 << 16);
+        let (frames, mut reader) = pair_over(writer, inner);
+        let bytes = input.as_bytes().to_vec();
+        let feeding = tokio::spawn(async move {
+            for part in bytes.chunks(chunk) {
+                peer.write_all(part).await.unwrap();
+            }
+            peer.shutdown().await.unwrap();
+        });
+        let mut passed = String::new();
+        reader.read_to_string(&mut passed).await.unwrap();
+        feeding.await.unwrap();
+        drop(reader);
+        let mut frames = frames;
+        frames.shutdown().await.unwrap();
+        let mut text = String::new();
+        answers.read_to_string(&mut text).await.unwrap();
+        let answers = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (passed, answers)
+    }
+
+    const VALID: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    const NOTIFICATION: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    /// `params` that is not an object: rmcp refuses the line.
+    const INVALID_WITH_ID: &str = r#"{"jsonrpc":"2.0","id":7,"method":"ping","params":5}"#;
+
+    #[tokio::test]
+    async fn an_invalid_request_with_an_id_is_answered_with_that_id_and_not_passed_on() {
+        let (passed, answers) = refused(&format!("{INVALID_WITH_ID}\n"), 4096).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["id"], 7);
+        assert_eq!(answers[0]["error"]["code"], -32600);
+        assert_eq!(answers[0]["jsonrpc"], "2.0");
+    }
+
+    #[tokio::test]
+    async fn a_string_id_is_echoed_as_the_string() {
+        let line = r#"{"jsonrpc":"2.0","id":"abc","method":"ping","params":[]}"#;
+        let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers[0]["id"], "abc");
+    }
+
+    #[tokio::test]
+    async fn an_invalid_request_with_no_readable_id_goes_on_to_rmcp() {
+        for line in [
+            r#"{"jsonrpc":"2.0","method":"ping","params":5}"#,
+            r#"{"jsonrpc":"2.0","id":1.5,"method":"ping","params":5}"#,
+            r#"{"jsonrpc":"2.0","id":{},"method":"ping","params":5}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"ping","params":5}"#,
+            "not json",
+            "[1,2]",
+        ] {
+            let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+            assert_eq!(passed, format!("{line}\n"), "{line}");
+            assert!(answers.is_empty(), "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_valid_request_and_a_valid_notification_are_passed_on_as_they_were() {
+        let input = format!("{VALID}\n{NOTIFICATION}\n\n");
+        let (passed, answers) = refused(&input, 4096).await;
+        assert_eq!(passed, input);
+        assert!(answers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_interleaved_session_keeps_each_line_with_its_own_answer() {
+        let invalid_two = r#"{"jsonrpc":"2.0","id":"two","method":"tools/list","params":1}"#;
+        let input = format!("{VALID}\n{INVALID_WITH_ID}\n{NOTIFICATION}\n{invalid_two}\n{VALID}\n");
+        for chunk in [1, 7, 4096] {
+            let (passed, answers) = refused(&input, chunk).await;
+            assert_eq!(passed, format!("{VALID}\n{NOTIFICATION}\n{VALID}\n"));
+            let ids: Vec<&Value> = answers.iter().map(|a| &a["id"]).collect();
+            assert_eq!(ids, [&json!(7), &json!("two")], "chunk {chunk}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_last_invalid_request_without_its_newline_is_answered_too() {
+        let (passed, answers) = refused(INVALID_WITH_ID, 4096).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers[0]["id"], 7);
+    }
+
+    #[tokio::test]
+    async fn a_response_that_is_malformed_is_not_answered() {
+        // No `method`: a response of the client's, which is never answered.
+        let line = r#"{"jsonrpc":"2.0","id":3,"error":"x"}"#;
+        let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+        assert_eq!(passed, format!("{line}\n"));
+        assert!(answers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_line_longer_than_rmcp_reads_is_passed_on_unread() {
+        // `rmcp` discards it; it is not held (or answered) here.
+        let long = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"ping","params":5,"pad":"{}"}}"#,
+            "x".repeat(MAX_LINE + 10)
+        );
+        let input = format!("{long}\n{INVALID_WITH_ID}\n");
+        let (passed, answers) = refused(&input, 1 << 16).await;
+        assert_eq!(passed, format!("{long}\n"));
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["id"], 7);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_read_stops_the_writes_instead_of_filling_memory() {
+        // Nothing reads the other end of a 1-byte pipe: the task blocks on the
+        // first frame, and the queue (QUEUE frames) then holds the writer back.
+        let (writer, _unread) = tokio::io::duplex(1);
+        let (mut frames, _input) = pair(writer, tokio::io::empty());
+        let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        let mut written = 0;
+        let blocked = tokio::time::timeout(std::time::Duration::from_millis(300), async {
+            for _ in 0..(QUEUE * 4) {
+                frames.write_all(frame).await.unwrap();
+                written += 1;
+            }
+        })
+        .await;
+        assert!(blocked.is_err(), "{written} frames were all taken");
+        assert!(written <= QUEUE + 2, "{written} frames were taken");
+    }
+
+    #[tokio::test]
+    async fn a_line_with_neither_method_nor_result_is_an_invalid_request_with_its_id() {
+        let line = r#"{"jsonrpc":"2.0","id":3}"#;
+        let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["id"], 3);
+        assert_eq!(answers[0]["error"]["code"], -32600);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_response_with_a_result_is_not_answered_either() {
+        for line in [
+            r#"{"jsonrpc":"2.0","id":3,"result":"x"}"#,
+            r#"{"jsonrpc":"2.0","id":3,"error":5}"#,
+        ] {
+            let (_passed, answers) = refused(&format!("{line}\n"), 4096).await;
+            assert!(answers.is_empty(), "{line}");
+        }
     }
 }
