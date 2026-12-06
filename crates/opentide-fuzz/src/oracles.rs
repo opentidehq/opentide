@@ -380,7 +380,7 @@ pub mod budgets {
     };
     /// `opentide_spl::nested_scans` (debug builds).
     ///
-    /// Measured (the sweep, 28 shapes): every shape that closes its subsearches takes none; an
+    /// Measured (the sweep, 27 shapes): every shape that closes its subsearches takes none; an
     /// unclosed `[search ` takes 2 a level, exactly a quarter of a step a byte minus 2 (16,382
     /// on 65,537 bytes, 254 on 1,024), and `a [ search ` 0.18 a byte. Fit: 0.375 a byte, 1.5
     /// times the worst case, and k = 16.

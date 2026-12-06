@@ -6,6 +6,13 @@
 //! `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture` prints the
 //! table (`language, shape, bytes, work, work a byte`).
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_precision_loss,
+    reason = "a test: a panic is a failure, and the ratio printed is for a reader"
+)]
+
 use opentide_analysis::LanguageId;
 use opentide_fuzz::oracles::{Budget, budgets};
 use opentide_fuzz::saved;
