@@ -181,12 +181,34 @@ impl Falco<'_, '_> {
 
     /// A field, perhaps behind a transformer.
     fn lhs(&mut self) -> (String, Kind) {
+        if self.d.chance(1, 14) {
+            return (self.transformer_list(), Kind::String);
+        }
         let (field, kind) = self.field();
         if self.d.chance(1, 8) && !field.contains('[') {
             let transformer = *self.d.pick_ref(TRANSFORMERS);
             return (format!("{transformer}({field})"), Kind::String);
         }
         (field, kind)
+    }
+
+    /// A transformer that takes a list: `join`, `concat`, `getopt`, `len(())`.
+    fn transformer_list(&mut self) -> String {
+        let count = length(&mut self.d, 0, 3);
+        let items: Vec<String> = (0..count)
+            .map(|_| match self.d.below(3) {
+                0 => self.field().0,
+                1 => format!("\"{}\"", self.word()),
+                _ => self.d.below(100).to_string(),
+            })
+            .collect();
+        let list = format!("({})", items.join(", "));
+        match self.d.below(4) {
+            0 => format!("join(\",\", {list})"),
+            1 => format!("concat({})", items.join(", ")).replace("concat()", "concat(proc.name)"),
+            2 => format!("getopt({}, \"nt:\")[t]", self.field().0),
+            _ => "len(())".to_owned(),
+        }
     }
 
     fn value(&mut self, kind: Kind) -> String {

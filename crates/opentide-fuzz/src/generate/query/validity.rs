@@ -305,3 +305,95 @@ fn regenerate_seeds() {
         println!("wrote {name}");
     }
 }
+
+/// A node kind's name as the grammars spell it, comparable: `NotList`,
+/// `not_list` and `notlist` are one.
+fn normal(kind: &str) -> String {
+    kind.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The kinds of a text's tree.
+type KindsOf = fn(&str) -> Vec<String>;
+
+/// The node kinds each grammar declares, and the kinds of a text's tree.
+fn grammar(language: LanguageId) -> (Vec<String>, KindsOf) {
+    match language {
+        LanguageId::Falco => (opentide_falco::debug_node_kinds(), |t| {
+            opentide_falco::debug_kinds(t).1
+        }),
+        LanguageId::Cql => (opentide_cql::debug_productions(), |t| {
+            opentide_cql::debug_kinds(t).1
+        }),
+        _ => (opentide_exabeam::debug_node_kinds(), |t| {
+            opentide_exabeam::debug_kinds(t).1
+        }),
+    }
+}
+
+/// Productions a generator does not write on purpose, each with its reason.
+/// (A fragment of a rule that is not a condition of its own, and the node of a
+/// text that does not parse.)
+fn left_out(language: LanguageId) -> &'static [&'static str] {
+    match language {
+        // `append_fragment` is a tuning's `append` text, which starts with a
+        // connector; the condition of a rule never does.
+        LanguageId::Falco => &["appendfragment"],
+        _ => &[],
+    }
+}
+
+/// Every production of each grammar is drawn at least once in 10,000 draws, so a
+/// generator that stops reaching one (a catalog that changed, a branch that was
+/// lost) is found here and not by a fuzzing run that never gets there.
+#[test]
+fn every_node_kind_of_each_grammar_is_drawn() {
+    for language in LANGUAGES {
+        let (all, kinds) = grammar(language);
+        let mut drawn = std::collections::BTreeSet::new();
+        for bytes in buffers(DRAWS, SEED ^ 4) {
+            for kind in kinds(&generated(language, &bytes)) {
+                drawn.insert(normal(&kind));
+            }
+        }
+        let missing: Vec<&String> = all
+            .iter()
+            .filter(|kind| {
+                let kind = normal(kind);
+                !drawn.contains(&kind) && !left_out(language).contains(&kind.as_str())
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{language:?}: no draw of {DRAWS} reaches {missing:?}"
+        );
+    }
+}
+
+/// The awkward values a query holds: an escape, an inner quote, a character
+/// outside ASCII (two bytes, and four), a path with backslashes, a value with a
+/// space, a quoted word that looks like a keyword.
+#[test]
+fn the_draws_hold_escapes_inner_quotes_and_non_ascii_values() {
+    for (language, needles) in [
+        (LanguageId::Falco, &["\\\"", "\u{e9}", "\u{1F600}", "'"][..]),
+        (
+            LanguageId::Cql,
+            &["\\\"", "\u{e9}", "\u{1F600}", "\\\\"][..],
+        ),
+        (LanguageId::Exabeam, &["\\\\", "\"", "\u{1F600}"][..]),
+    ] {
+        let texts: Vec<String> = buffers(DRAWS, SEED ^ 5)
+            .iter()
+            .map(|bytes| generated(language, bytes))
+            .collect();
+        for needle in needles {
+            assert!(
+                texts.iter().any(|text| text.contains(needle)),
+                "{language:?}: no draw of {DRAWS} has {needle:?}"
+            );
+        }
+    }
+}

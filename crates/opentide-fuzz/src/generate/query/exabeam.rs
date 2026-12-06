@@ -82,9 +82,22 @@ const AGGREGATES: &[&str] = &["COUNT", "MAX", "MIN", "SUM", "AVG", "DISTINCT_COU
 impl Exabeam<'_, '_> {
     fn statement(&mut self) -> String {
         if self.d.chance(1, 3) {
-            return self.select();
+            let mut out = self.select();
+            // An alias after the whole statement.
+            if self.d.chance(1, 8) {
+                out.push_str(&format!(" AS {}", self.word()));
+            }
+            return out;
         }
         let mut out = self.expression();
+        if self.d.chance(1, 8) {
+            // For each value of a field, a statement about it.
+            let (field, inner) = (self.field(), self.select());
+            let other = self.field();
+            out.push_str(&format!(
+                " | FOREACH {field} [ {inner} WHERE {other}: @{field} ]"
+            ));
+        }
         if self.d.chance(1, 6) {
             out.push_str(&format!(" LIMIT {}", 1 + self.d.below(500)));
         }
@@ -214,7 +227,17 @@ impl Exabeam<'_, '_> {
     fn value(&mut self) -> String {
         match *weighted(
             &mut self.d,
-            &[(5, 0), (3, 1), (2, 2), (1, 3), (1, 4), (1, 5)],
+            &[
+                (5, 0),
+                (3, 1),
+                (2, 2),
+                (1, 3),
+                (1, 4),
+                (1, 5),
+                (1, 6),
+                (1, 7),
+                (1, 8),
+            ],
         ) {
             0 => format!("\"{}\"", self.word()),
             1 => self.word(),
@@ -227,7 +250,10 @@ impl Exabeam<'_, '_> {
                 self.d.below(256)
             ),
             4 => (*self.d.pick_ref(&["true", "false", "null"])).to_owned(),
-            _ => format!("{}*", self.word()),
+            5 => format!("{}*", self.word()),
+            6 => "\"\u{e9}\u{1F600}\"".to_owned(),
+            7 => format!("\"C:\\\\Users\\\\{}\"", self.word()),
+            _ => format!("\"{} \\\"{}\\\"\"", self.word(), self.word()),
         }
     }
 

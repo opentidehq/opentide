@@ -138,16 +138,33 @@ impl Cql<'_, '_> {
     }
 
     fn stage(&mut self) -> String {
-        match *weighted(
+        let stage = match *weighted(
             &mut self.d,
-            &[(4, 0), (3, 1), (3, 2), (1, 3), (1, 4), (1, 5)],
+            &[
+                (4, 0),
+                (3, 1),
+                (3, 2),
+                (1, 3),
+                (1, 4),
+                (1, 5),
+                (1, 6),
+                (1, 7),
+            ],
         ) {
             0 => self.filter_stage(),
             1 => self.call_stage(),
             2 => self.assignment(),
             3 => self.case(),
             4 => self.shorthand(),
-            _ => self.saved_query(),
+            5 => self.saved_query(),
+            6 => self.field_shorthand(),
+            _ => self.matching(),
+        };
+        // A comment after the stage, or a block comment before it.
+        match self.d.below(12) {
+            0 => format!("{stage} // {}", self.word()),
+            1 => format!("/* {} */ {stage}", self.word()),
+            _ => stage,
         }
     }
 
@@ -269,14 +286,15 @@ impl Cql<'_, '_> {
     fn value(&mut self) -> String {
         match *weighted(
             &mut self.d,
-            &[(5, 0), (4, 1), (2, 2), (2, 3), (1, 4), (1, 5)],
+            &[(5, 0), (4, 1), (2, 2), (2, 3), (1, 4), (1, 5), (1, 6)],
         ) {
             0 => self.word(),
             1 => self.string(),
             2 => self.d.below(100_000).to_string(),
             3 => format!("*{}*", self.word()),
             4 => self.regex(),
-            _ => format!("?{}", self.word()),
+            5 => format!("?{}", self.word()),
+            _ => format!("?{{{}={}}}", self.word(), self.string()),
         }
     }
 
@@ -315,13 +333,14 @@ impl Cql<'_, '_> {
     fn argument(&mut self) -> String {
         let value = match *weighted(
             &mut self.d,
-            &[(4, 0), (3, 1), (2, 2), (2, 3), (1, 4), (1, 5)],
+            &[(4, 0), (3, 1), (2, 2), (2, 3), (1, 4), (1, 5), (1, 6)],
         ) {
             0 => self.field(),
             1 => self.string(),
             2 => self.d.below(1_000).to_string(),
             3 => self.array(),
             4 => self.aggregate_call(),
+            5 => format!("!{}", self.field()),
             _ => self.subquery(),
         };
         if self.d.chance(1, 2) {
@@ -367,7 +386,10 @@ impl Cql<'_, '_> {
     }
 
     fn expression(&mut self) -> String {
-        match *weighted(&mut self.d, &[(4, 0), (2, 1), (2, 2), (1, 3), (1, 4)]) {
+        match *weighted(
+            &mut self.d,
+            &[(4, 0), (2, 1), (2, 2), (1, 3), (1, 4), (1, 5), (1, 6)],
+        ) {
             0 => self.field(),
             1 => self.string(),
             2 => self.d.below(1_000).to_string(),
@@ -375,6 +397,11 @@ impl Cql<'_, '_> {
                 let (a, b) = (self.field(), self.field());
                 let operator = *self.d.pick_ref(&["+", "-", "*", "/", "%"]);
                 format!("{a} {operator} {b}")
+            }
+            4 => format!("-{} + 1", self.field()),
+            5 => {
+                let (a, b) = (self.field(), self.field());
+                format!("({a} + {b}) * 2")
             }
             _ => self.call(false),
         }
@@ -390,6 +417,33 @@ impl Cql<'_, '_> {
         let count = length(&mut self.d, 1, 3);
         let items: Vec<String> = (0..count).map(|_| self.aggregate_call()).collect();
         format!("[{}]", items.join(", "))
+    }
+
+    /// `field =~ function(...)`: a field shorthand.
+    fn field_shorthand(&mut self) -> String {
+        let field = self.field();
+        let negated = if self.d.chance(1, 4) { "!" } else { "" };
+        let call = self.call(false);
+        format!("{field} =~ {negated}{call}")
+    }
+
+    /// `field match { pattern => stage ; * => * }`.
+    fn matching(&mut self) -> String {
+        let field = self.field();
+        let count = length(&mut self.d, 1, 3);
+        let mut branches: Vec<String> = (0..count)
+            .map(|_| {
+                let pattern = if self.d.flip() {
+                    self.string()
+                } else {
+                    self.regex()
+                };
+                let then = self.assignment();
+                format!("{pattern} => {then} ;")
+            })
+            .collect();
+        branches.push("* => * ;".to_owned());
+        format!("{field} match {{ {} }}", branches.join(" "))
     }
 
     fn saved_query(&mut self) -> String {
@@ -414,15 +468,29 @@ impl Cql<'_, '_> {
         format!("case {{ {} }}", branches.join(" "))
     }
 
-    /// `correlate(...)`: named subqueries, a link between them, and the options.
+    /// `correlate(...)`: named subqueries, a link between them (and what to
+    /// include), an aggregation with `after:` and `before:`, and the options.
     fn correlation(&mut self) -> String {
         let first = self.filter_stage();
         let second = self.filter_stage();
         let key = self.field();
         let within = *self.d.pick_ref(&["5m", "15m", "1h", "1d"]);
         let sequence = *self.d.pick_ref(&["true", "false"]);
+        let include = if self.d.flip() {
+            format!(" include: [{key}, {}]", self.field())
+        } else {
+            String::new()
+        };
+        let aggregation = if self.d.chance(1, 3) {
+            let (name, filter) = (self.word(), self.filter_stage());
+            format!(
+                ", aggregation = [ {name}: {{ {filter} | {key} <=> First.{key} | count() }} after: \"First\" before: \"Second\" ]"
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "correlate(First: {{ {first} }}, Second: {{ {second} | {key} <=> First.{key} }}, sequence={sequence}, within={within})"
+            "correlate(First: {{ {first} }}, Second: {{ {second} | {key} <=> First.{key} }}{include}{aggregation}, sequence={sequence}, within={within})"
         )
     }
 }
