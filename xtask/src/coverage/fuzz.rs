@@ -744,8 +744,27 @@ fn llvm_cov(root: &Path, envs: &[(&str, String)], args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The replay, instrumented, over `target` alone or, `None`, over every target.
-fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
+/// The corpus folder as an absolute path.
+///
+/// A corpus that was asked for and is not there is a typo: a seeds-only reach
+/// would look like a fall against a grown corpus's (the harness refuses it the
+/// same way).
+///
+/// # Errors
+///
+/// The path is not a directory.
+pub fn absolute_corpus(corpus: &Path) -> Result<PathBuf> {
+    match std::fs::canonicalize(corpus) {
+        Ok(path) if path.is_dir() => Ok(path),
+        _ => bail!(
+            "--corpus / OPENTIDE_FUZZ_CORPUS names {}, which is not a directory",
+            corpus.display()
+        ),
+    }
+}
+
+/// The environment of one replay run: `target` alone or, `None`, every target.
+fn replay_envs(args: &MeasureArgs, target: Option<&str>) -> Vec<(&'static str, String)> {
     let mut envs = vec![
         // Coverage must not move with random inputs (coverage.yml).
         ("ARBTEST_BUDGET_MS", "0".to_owned()),
@@ -762,6 +781,12 @@ fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
     if let Some(target) = target {
         envs.push(("OPENTIDE_FUZZ_TARGET", target.to_owned()));
     }
+    envs
+}
+
+/// The replay, instrumented, over `target` alone or, `None`, over every target.
+fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
+    let envs = replay_envs(args, target);
     llvm_cov(
         root,
         &envs,
@@ -788,15 +813,13 @@ fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
 ///
 /// A run failed, or its exports do not agree.
 pub fn measure(args: &MeasureArgs, root: &Path, members: &[Member]) -> Result<Reach> {
-    // A corpus that was asked for and is not there is a typo: a seeds-only
-    // reach would look like a fall against a grown corpus's (the harness
-    // refuses it the same way).
-    if let Some(corpus) = args.corpus.as_ref().filter(|dir| !dir.is_dir()) {
-        bail!(
-            "--corpus / OPENTIDE_FUZZ_CORPUS names {}, which is not a directory",
-            corpus.display()
-        );
-    }
+    // The replay's tests run from the harness crate's folder, so a relative
+    // corpus path would name another folder there: it goes down absolute.
+    let resolved = MeasureArgs {
+        corpus: args.corpus.as_deref().map(absolute_corpus).transpose()?,
+        ..args.clone()
+    };
+    let args = &resolved;
     let scope = Scope::new(root.to_path_buf(), members, &[HARNESS]);
     // Only this run's maps: one from a target since removed, or from an
     // earlier run, must not sit beside them.
@@ -1138,6 +1161,51 @@ end_of_record
             .unwrap()
             .failure
             .as_deref()
+    }
+
+    #[test]
+    fn a_relative_corpus_reaches_the_replay_as_an_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("reach-corpus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A path relative to the working directory: climb to the root, then down.
+        let depth = std::env::current_dir().unwrap().components().count() - 1;
+        let climbing: PathBuf = std::iter::repeat_n("..", depth)
+            .collect::<PathBuf>()
+            .join(dir.strip_prefix("/").unwrap());
+        assert!(climbing.is_relative());
+        let resolved = absolute_corpus(&climbing).unwrap();
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, std::fs::canonicalize(&dir).unwrap());
+        let args = MeasureArgs {
+            out: PathBuf::from("out"),
+            corpus: Some(resolved.clone()),
+            targets: vec![],
+        };
+        let envs = replay_envs(&args, Some("kql"));
+        assert!(envs.contains(&("OPENTIDE_FUZZ_CORPUS", resolved.display().to_string())));
+        assert!(envs.contains(&("OPENTIDE_FUZZ_TARGET", "kql".to_owned())));
+        assert!(
+            !replay_envs(
+                &MeasureArgs {
+                    corpus: None,
+                    ..args
+                },
+                None
+            )
+            .iter()
+            .any(|(key, _)| key.starts_with("OPENTIDE_FUZZ_"))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_corpus_that_is_missing_or_a_file_is_refused() {
+        let missing = std::env::temp_dir().join("reach-corpus-does-not-exist");
+        assert!(absolute_corpus(&missing).is_err());
+        let file = std::env::temp_dir().join(format!("reach-corpus-file-{}", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        assert!(absolute_corpus(&file).is_err());
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]
