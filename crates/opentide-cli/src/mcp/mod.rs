@@ -23,6 +23,7 @@ mod catalog;
 mod deploy;
 #[cfg(any(target_os = "wasi", test))]
 pub(crate) mod fetch;
+mod frames;
 mod graph;
 #[cfg_attr(
     not(any(target_os = "wasi", test)),

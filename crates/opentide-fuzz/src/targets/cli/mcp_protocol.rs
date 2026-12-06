@@ -32,7 +32,7 @@ use tokio::sync::Notify;
 
 use super::mcp::{arguments, corpus_server, string, uri};
 use crate::input::rest;
-use crate::{known, oracles};
+use crate::oracles;
 
 /// The longest the client waits for an answer: a bound that says the server
 /// hung, never a model of anything.
@@ -225,25 +225,19 @@ fn check_line(line: &str) {
     if let Some(error) = message.get("error") {
         assert_ne!(error["code"], -32603, "an internal error: {line}");
     }
-    // A response names the request it answers (JSON-RPC 2.0 section 5). With
-    // no request to name (an unreadable message) the id is null, and the answer
-    // is an error: -32600 or -32700. A `result`, or any other error, with no
-    // request to name is an answer to something that asked for none.
+    // A response names the request it answers (JSON-RPC 2.0 section 5), with an
+    // `id` member in every case. With no request to name (an unreadable message)
+    // the id is null, and the answer is an error: -32600 or -32700. A `result`,
+    // or any other error, with no request to name is an answer to something
+    // that asked for none.
     if has("result") || has("error") {
-        let named = message.get("id").is_some_and(|id| !id.is_null());
-        if !named {
+        assert!(has("id"), "a response with no `id` member: {line}");
+        if message["id"].is_null() {
             let code = message["error"]["code"].as_i64();
             assert!(
                 matches!(code, Some(-32600 | -32700)),
                 "a response with no request to name that is not an unreadable-message error: {line}"
             );
-            // The member itself missing is the one fault the class hides (#2880).
-            if !has("id") {
-                known::fail(
-                    "mcp_response_without_id",
-                    &format!("mcp_response_without_id: a response with no `id` member: {line}"),
-                );
-            }
         }
     }
 }
@@ -256,14 +250,18 @@ struct Written {
 }
 
 impl Written {
-    /// How many responses are an error `-32600` with no `id` member: the one
-    /// answer the known fault (#2880) is made of.
+    /// How many responses are an error `-32600` that names no request: what
+    /// the transport answers a line that is JSON but not a request.
     fn headless(&self) -> usize {
         let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
         lines
             .iter()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|m| m.get("id").is_none() && m["error"]["code"] == -32600)
+            .filter(|m| {
+                m.get("id").is_none_or(Value::is_null)
+                    && m.get("method").is_none()
+                    && m["error"]["code"] == -32600
+            })
             .count()
     }
 
@@ -278,9 +276,20 @@ impl Written {
     }
 }
 
-/// Waits until the server has written `expected` responses with `id` (false), or a
-/// response with no id after the `base` before the request was written (true).
-async fn wait_for(written: &Written, id: &Value, expected: usize, base: usize) -> bool {
+/// Waits until the server has written `expected` responses with `id` (false), or,
+/// when `forgivable`, an error `-32600` that names no request after the `base` before
+/// the request was written (true). A request that is well formed is answered by
+/// its id: the transport's answer to an unreadable line, which names nothing
+/// (`rmcp` drops the id of the line it refuses), is not an answer to it, and
+/// one that arrives late for an earlier line is waited through.
+async fn wait_for(
+    written: &Written,
+    id: &Value,
+    expected: usize,
+    base: usize,
+    forgivable: bool,
+) -> bool {
+    let mut base = base;
     loop {
         let woken = written.wake.notified();
         tokio::pin!(woken);
@@ -288,11 +297,33 @@ async fn wait_for(written: &Written, id: &Value, expected: usize, base: usize) -
         if written.responses_to(id) >= expected {
             return false;
         }
-        if written.headless() > base {
-            return true;
+        let unnamed = written.headless();
+        if unnamed > base {
+            if forgivable {
+                return true;
+            }
+            base = unnamed;
         }
         woken.await;
     }
+}
+
+/// Whether `line` is a request as the protocol defines one: a JSON-RPC 2.0
+/// object with a string `method`, an `id` that is a string or a number, and
+/// `params` that are absent, null or an object. Such a request is answered
+/// with its id.
+fn well_formed(line: &[u8]) -> bool {
+    let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    message.get("jsonrpc") == Some(&json!("2.0"))
+        && message.get("method").is_some_and(Value::is_string)
+        && message
+            .get("id")
+            .is_some_and(|id| id.is_string() || id.is_i64() || id.is_u64())
+        && message
+            .get("params")
+            .is_none_or(|params| params.is_null() || params.is_object())
 }
 
 /// Runs a session: `initialize` with `version`, `initialized`, then each of
@@ -363,7 +394,12 @@ fn session(version: &str, lines: &[Vec<u8>]) {
             // server may answer with the known response that has no id (#2880)
             // instead of one that carries the request's id: then the client
             // stops waiting for the id's answer, and says so (`forgiven`).
-            match tokio::time::timeout(HANG, wait_for(&written, &id, expected, base)).await {
+            match tokio::time::timeout(
+                HANG,
+                wait_for(&written, &id, expected, base, !well_formed(&line)),
+            )
+            .await
+            {
                 Err(_) => {
                     hung = Some(String::from_utf8_lossy(&line).into_owned());
                     break;
@@ -489,8 +525,10 @@ mod tests {
         ids.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect()
     }
 
+    /// What the transport answers a line that is JSON but not a request, once
+    /// the frames' writer has given it its `id`.
     const HEADLESS: &str =
-        r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#;
+        r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request"}}"#;
 
     #[test]
     fn the_checks_see_a_lost_a_doubled_and_an_unknown_answer() {
@@ -541,35 +579,67 @@ mod tests {
         exactly_once(&sent, &[one(0), HEADLESS.to_owned()], 0, &forgiven);
     }
 
-    /// Only `-32600` with no id is the known fault: every other response that
-    /// names nothing fails inside a tolerant scope, with the class row loaded.
+    /// A response has an `id` member, and one that names no request is an error
+    /// that answers an unreadable line (`-32600`, `-32700`).
     #[test]
-    fn the_class_hides_a_headless_invalid_request_and_nothing_else() {
-        let _scope = crate::known::Scope::enter("mcp_protocol", false);
+    fn a_response_needs_an_id_member_and_a_nameless_one_is_an_unreadable_error() {
         check_line(HEADLESS);
-        check_line(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x"}}"#);
         check_line(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#);
+        check_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
         for bad in [
+            // No `id` member at all (what the transport wrote, #2880).
+            r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#,
             r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
             r#"{"jsonrpc":"2.0","result":{}}"#,
             r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"x"}}"#,
             r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"x"}}"#,
-            r#"{"jsonrpc":"2.0","error":{"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"message":"x"}}"#,
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"x"}}"#,
             "plain text",
         ] {
             let outcome = std::panic::catch_unwind(|| check_line(bad));
-            assert!(outcome.is_err(), "{bad} was tolerated");
+            assert!(outcome.is_err(), "{bad} passed");
         }
-        // Only the error with no id counts for the client's wait.
+        // What the client counts for its wait: an error -32600 that names nothing.
         let written = Written::default();
         if let Ok(mut lines) = written.lines.lock() {
             lines.push(HEADLESS.to_owned());
+            lines.push(r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}"#.to_owned());
             lines.push(r#"{"jsonrpc":"2.0","result":{}}"#.to_owned());
             lines.push(
-                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x"}}"#.to_owned(),
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#.to_owned(),
+            );
+            lines.push(
+                r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"x"}}"#.to_owned(),
             );
         }
-        assert_eq!(written.headless(), 1);
+        assert_eq!(written.headless(), 2);
+    }
+
+    /// A request that is well formed is answered by its id; only one that is
+    /// not may be answered by the unreadable-line error.
+    #[test]
+    fn a_well_formed_request_is_told_from_one_the_transport_refuses() {
+        for good in [
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":null}"#,
+            br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x"}}"#,
+        ] {
+            assert!(well_formed(good), "{}", String::from_utf8_lossy(good));
+        }
+        for bad in [
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":7}"#,
+            br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+            br#"{"id":1,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":7}"#,
+            br#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            // A fractional id is one the transport refuses.
+            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","method":"ping"}"#,
+            b"not json",
+        ] {
+            assert!(!well_formed(bad), "{}", String::from_utf8_lossy(bad));
+        }
     }
 }
