@@ -333,21 +333,22 @@ fn counted(language: LanguageId) -> Option<u64> {
     }
 }
 
-/// The most work of one of the phases [`exercise_with`] holds to the budget, for the
-/// counter `budgets` has for `language` (`None` for a language with none): the analysis,
-/// the analysis read as the setting says, each window of two offsets of the positional
-/// requests through the document API and then the engine, and the whole-document requests.
+/// The most work of the phases [`exercise_with`] holds to the budget that matter, for the
+/// counter `budgets` has for `language` (`None` for a language with none): the analysis, the
+/// positional requests at the two offsets inside the text that the target always asks
+/// (`len / 3` and `len / 2`) through the document API, and the whole-document requests.
 /// What `tests/budgets.rs` sweeps to measure and hold the budgets.
+///
+/// Measured against the target's twelve offsets and both the document API and the engine
+/// (4 KiB texts of the shapes that cost most): the engine's requests take exactly the
+/// document API's work, the offsets drawn from the tokens take within 15% of these two, and the
+/// first two offsets (`0` and the end) take less. A request re-parses the text, so the full set
+/// costs 70 analyses and this one 10.
 #[must_use]
 pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
     counted(language)?;
     let host = MemoryWorkspace {
         files: vec![(QUERY_PATH.to_string(), text.to_string())],
-    };
-    let setting = Setting {
-        platform: "",
-        profile: Profile::File,
-        stack: None,
     };
     let mut worst = 0u64;
     let mut phase = |f: &mut dyn FnMut()| {
@@ -366,26 +367,13 @@ pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
             },
         ));
     });
-    phase(&mut || read_as(language, text, &setting));
     let tokens = response.map(|r| r.tokens).unwrap_or_default();
-    for window in requests::offsets(
-        text,
-        &tokens,
-        if text.len() <= EXTRA_MAX_INPUT { 12 } else { 4 },
-    )
-    .chunks(2)
-    {
-        phase(&mut || {
-            for &offset in window {
-                requests::positional_document(&host, language, text, offset);
-            }
-        });
-        phase(&mut || {
-            for &offset in window {
-                requests::positional_engine(language, text, offset, &setting);
-            }
-        });
-    }
+    let offsets = requests::offsets(text, &tokens, 4);
+    phase(&mut || {
+        for &offset in offsets.iter().skip(2) {
+            requests::positional_document(&host, language, text, offset);
+        }
+    });
     if text.len() <= EXTRA_MAX_INPUT {
         phase(&mut || requests::whole(language, text));
     }

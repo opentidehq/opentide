@@ -326,12 +326,18 @@ pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
 }
 
 /// What a language target's counters may take. The two that vary with the input (EQL's steps,
-/// SPL's nested scans) are **measured** by `tests/budgets.rs`: an n-sweep of 1 byte to 64 KiB by
-/// powers of two over the worst shapes the language crates' guards use (`tests/linear_ranges.rs`,
-/// `analysis_runs.rs`, `long_runs.rs`, `subsearch_depth.rs`), and the replay's inputs. That test
-/// fails when a counter passes its budget, and when a budget is more than twice the sweep's worst
-/// case. Re-measure with `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored
-/// --nocapture`.
+/// SPL's nested scans) are **measured** by `tests/budgets.rs`: an n-sweep over the worst shapes
+/// the language crates' guards use (`analysis_runs.rs`, `long_runs.rs`, `subsearch_depth.rs`,
+/// `many_findings.rs`, `linear_ranges.rs`) and the replay's inputs, of 1 byte to 8 KiB by powers
+/// of two, and to 64 KiB for the shape that costs most. A measurement is the most work of the
+/// phases the target holds to its budget that matter (`targets::lang::measured_work`: the
+/// analysis, hover, completion and signature help at the two inner offsets, the whole-document
+/// requests). The test fails when a counter passes its budget, when a budget is more than twice
+/// the sweep's worst case, and when a shape's work grows faster than its size from 4 KiB up
+/// (twice the bytes, at most 2.5 times the work: a quadratic of any constant, which the budget's
+/// room for the worst shape lets through; EQL's n·log n shapes are named exceptions). Re-measure
+/// with `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture`
+/// (`OPENTIDE_SWEEP_FULL=1` takes every shape to 64 KiB, slowly).
 ///
 /// - KQL, ES|QL: the replay corpus took at most 2 and 1 parses
 ///   (`tests/parse_once.rs`, `tests/entry_points.rs` hold one parse a text).
@@ -349,27 +355,24 @@ pub mod budgets {
         per_kib: 0,
         fixed: 2,
     };
-    /// `opentide_eql::steps`, over the analysis and hover, completion and signature help at
-    /// four offsets (`targets::lang::measured_work`).
+    /// `opentide_eql::steps`.
     ///
-    /// Measured (the sweep, 1 B to 64 KiB, 21 shapes): most shapes take 0.2 to 4.1 steps a
-    /// byte, flat from 1 KiB to 64 KiB. Two grow by a constant for each doubling of the text,
-    /// which is n·log n, by design: each problem's token is found by a binary search (a call
-    /// with 20,000 empty arguments, a doubled `or`), 44 to 69 and 18 to 29 steps a byte from
-    /// 1 to 64 KiB; the worst case is 4.51 million steps on 65,542 bytes of `foo(, , , a)`
-    /// (68.8 a byte). Unclosed nesting around a run (depth and width grow together) is 4 to 11
-    /// a byte. The worst a short text takes is 94,000 steps on 1,024 bytes of `(`, 92 a byte.
+    /// Measured (21 shapes, 1 B to 8 KiB, and 64 KiB for the worst): most shapes take 0.2 to 6.4
+    /// steps a byte, flat from 1 KiB. Four grow by a constant for each doubling of the text,
+    /// which is n·log n, by design: each problem's token is found by a binary search. The worst
+    /// is a call with empty arguments, `foo(, , , a)`: 22 steps a byte at 1 KiB, 35 at 64 KiB,
+    /// 2,282,224 steps on 65,536 bytes. The worst short text is 1,024 nested `(`, 48,735 steps
+    /// (48 a byte). The replay's 63 inputs took at most 187 steps on 538 bytes.
     ///
-    /// Fit: `c·n + k` with c = 100 steps a byte, 1.45 times the 68.8 of the worst case at 64 KiB
-    /// and 1.1 times the 92 of the worst short text, and k = 1,000, the cost of a short text
-    /// (a text of 16 bytes takes 100). The old flat 2 million let a quadratic cost through below
-    /// 1.4 KB: over-deep nesting took 1.07 million steps before it was refused, a quadratic
-    /// walk of the edges at each level of the path (hover) and of each expression (analysis).
-    /// Those are linear now (`opentide-eql`'s `tests/analysis_runs.rs`): a refused text takes
-    /// about a step a byte (8,000 on 2 KiB, 62,000 on 64 KiB), so `k` is a short text's cost
-    /// and no longer covers a refusal.
+    /// Fit: `c·n + k` with c = 60 steps a byte, 1.72 times the worst case and 1.28 times the
+    /// worst short text, and k = 1,000, the cost of a short text. The old flat 2 million let a
+    /// quadratic cost through below 1.4 KB: over-deep nesting took 1.07 million steps before it
+    /// was refused, from quadratic walks of the edges at each level of a path (hover), of each
+    /// expression (analysis) and of each sign (typing). Those are linear now
+    /// (`opentide-eql`'s `tests/analysis_runs.rs`): a refused text takes about a step a byte, so
+    /// `k` is a short text's cost and covers no refusal.
     pub const EQL_STEPS: Budget = Budget {
-        per_kib: 100 * 1024,
+        per_kib: 60 * 1024,
         fixed: 1_000,
     };
     /// `opentide_core::scans_from_the_start`.
@@ -379,12 +382,16 @@ pub mod budgets {
     };
     /// `opentide_spl::nested_scans` (debug builds).
     ///
-    /// Measured (the sweep, 27 shapes): every shape that closes its subsearches takes none; an
-    /// unclosed `[search ` takes 2 a level, exactly a quarter of a step a byte minus 2 (16,382
-    /// on 65,537 bytes, 254 on 1,024), and `a [ search ` 0.18 a byte. Fit: 0.375 a byte, 1.5
-    /// times the worst case, and k = 16.
+    /// Measured (27 shapes): every shape that closes its subsearches takes none. An unclosed
+    /// `[search ` takes two a level: a quarter of a step a byte in the analysis, and three times
+    /// that in the whole-document requests (semantic tokens and the compiled form, each an
+    /// analysis), 0.75 a byte, 24,570 steps on 32,769 bytes, the worst case (above 64 KiB the
+    /// target skips the whole-document requests). `a [ search ` takes 0.55 a byte. The
+    /// replay's 123 inputs took none.
+    ///
+    /// Fit: 1.125 a byte, 1.5 times the worst case, and k = 16.
     pub const SPL_NESTED: Budget = Budget {
-        per_kib: 384,
+        per_kib: 1152,
         fixed: 16,
     };
 }

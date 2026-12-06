@@ -4,7 +4,7 @@
 //! sweep's worst case: the constants stay what the sweep shows, not an estimate.
 //!
 //! `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture` prints the
-//! table (`language, shape, bytes, work, work a byte`).
+//! table (`language, shape, bytes, work, work a byte`) of what the tests sweep.
 
 #![expect(
     clippy::unwrap_used,
@@ -18,13 +18,21 @@ use opentide_fuzz::oracles::{Budget, budgets};
 use opentide_fuzz::saved;
 use opentide_fuzz::targets::lang::measured_work;
 
-type Shape = (&'static str, Box<dyn Fn(usize) -> String>);
+/// A shape's name, how to build it from a repeat count, and the largest size the test sweeps it
+/// to, as a power of two: 8 KiB, and 64 KiB for the shape that costs most (`print_sweep` takes
+/// all to 64 KiB).
+type Shape = (&'static str, Box<dyn Fn(usize) -> String>, u32);
 
 fn eql_shapes() -> Vec<Shape> {
     let mut v: Vec<Shape> = Vec::new();
     macro_rules! s {
         ($n:expr, $f:expr) => {
-            v.push(($n, Box::new($f)));
+            v.push(($n, Box::new($f), 13));
+        };
+    }
+    macro_rules! l {
+        ($n:expr, $f:expr) => {
+            v.push(($n, Box::new($f), 16));
         };
     }
     s!("and chain", |k| format!(
@@ -56,7 +64,7 @@ fn eql_shapes() -> Vec<Shape> {
         "process where {} or true",
         vec!["a == b"; k].join(" or ")
     ));
-    s!("empty args", |k| format!(
+    l!("empty args", |k| format!(
         "process where foo({}a)",
         ", ".repeat(k)
     ));
@@ -122,7 +130,12 @@ fn spl_shapes() -> Vec<Shape> {
     let mut v: Vec<Shape> = Vec::new();
     macro_rules! s {
         ($n:expr, $f:expr) => {
-            v.push(($n, Box::new($f)));
+            v.push(($n, Box::new($f), 13));
+        };
+    }
+    macro_rules! l {
+        ($n:expr, $f:expr) => {
+            v.push(($n, Box::new($f), 16));
         };
     }
     let nest = |open: &'static str, inner: &'static str, k: usize| {
@@ -148,7 +161,7 @@ fn spl_shapes() -> Vec<Shape> {
         "index=x a == b {}",
         nest("[search a == b NOT ", "c", k)
     ));
-    s!("unclosed [search", |k| format!(
+    l!("unclosed [search", |k| format!(
         "index=x {}a",
         "[search ".repeat(k)
     ));
@@ -193,16 +206,31 @@ fn spl_shapes() -> Vec<Shape> {
 }
 
 /// `(shape, bytes, work)` for each shape at each size of the sweep: 1 byte to
-/// 64 KiB by powers of two (the first repeat count that reaches it).
-fn sweep(language: LanguageId, shapes: &[Shape]) -> Vec<(&'static str, usize, u64)> {
+/// 64 KiB by powers of two (the first repeat count that reaches it), each shape to its own
+/// largest size unless `full`. (A measurement is ten analyses of the text, each a parse, and a
+/// 64 KiB text takes about ten seconds.)
+fn sweep(language: LanguageId, shapes: &[Shape], full: bool) -> Vec<(&'static str, usize, u64)> {
     let mut rows = Vec::new();
-    for (name, make) in shapes {
-        let (base, one) = (make(0).len(), make(1).len());
-        let unit = (one - base).max(1);
-        for power in 0..=16 {
+    for (name, make, max_power) in shapes {
+        for power in 0..=if full { 16 } else { *max_power } {
             let n = 1usize << power;
-            let k = (n.saturating_sub(base)).div_ceil(unit).max(1);
-            let text = make(k);
+            // The smallest repeat count that reaches `n` bytes: doubled to pass it, then
+            // searched (the length is not linear in the count for a shape whose depth or digits
+            // grow with it).
+            let mut high = 1;
+            while make(high).len() < n && high < 1 << 20 {
+                high *= 2;
+            }
+            let mut low = high / 2;
+            while low + 1 < high {
+                let middle = usize::midpoint(low, high);
+                if make(middle).len() < n {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            let text = make(high);
             let work = measured_work(language, &text).expect("a budgeted language");
             rows.push((*name, text.len(), work));
         }
@@ -225,9 +253,10 @@ fn measurements(
     language: LanguageId,
     target: &'static str,
     shapes: fn() -> Vec<Shape>,
+    full: bool,
 ) -> Vec<(String, usize, u64)> {
     on_big_stack(move || {
-        let mut rows: Vec<(String, usize, u64)> = sweep(language, &shapes())
+        let mut rows: Vec<(String, usize, u64)> = sweep(language, &shapes(), full)
             .into_iter()
             .map(|(name, n, work)| (name.to_owned(), n, work))
             .collect();
@@ -244,7 +273,18 @@ fn measurements(
     })
 }
 
-/// Every measurement is within the budget, and the budget is at most twice the worst case.
+/// Shapes whose work is n·log n by design: each problem's token is found by a binary search.
+const LOG_LINEAR: [&str; 4] = [
+    "empty args",
+    "doubled or",
+    "unclosed ( over run",
+    "unclosed f( over run",
+];
+
+/// Every measurement is within the budget, the budget is at most twice the worst case, and no
+/// shape's work grows faster than its size from 4 KiB up: doubling the bytes at most 2.5 times
+/// the work (a quadratic of any constant fails that, which the budget's room for the worst
+/// shape would let through below its line; the shapes in [`LOG_LINEAR`] are left out).
 fn hold(language: &str, budget: Budget, rows: &[(String, usize, u64)]) {
     for (what, n, work) in rows {
         assert!(
@@ -259,6 +299,26 @@ fn hold(language: &str, budget: Budget, rows: &[(String, usize, u64)]) {
         "{language}: the budget allows {} on {n} bytes, over twice the worst case, {work} on {what}",
         budget.allowed(*n)
     );
+    let mut by_shape: std::collections::BTreeMap<&str, Vec<(usize, u64)>> =
+        std::collections::BTreeMap::default();
+    for (what, n, work) in rows {
+        by_shape.entry(what).or_default().push((*n, *work));
+    }
+    for (shape, points) in by_shape {
+        if LOG_LINEAR.contains(&shape) {
+            continue;
+        }
+        for pair in points.windows(2) {
+            let ((small_n, small), (large_n, large)) = (pair[0], pair[1]);
+            // Twice the bytes, at most 2.5 times the work: a ratio of 1.25 over linear.
+            if small_n >= 4096 && small >= 1000 && large_n <= 3 * small_n {
+                assert!(
+                    (large as f64) * (small_n as f64) <= 1.25 * (small as f64) * (large_n as f64),
+                    "{language}: {shape}: {small} steps on {small_n} bytes, {large} on {large_n}: not linear"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -266,7 +326,7 @@ fn eql_steps_are_within_the_budget_over_the_sweep() {
     hold(
         "EQL",
         budgets::EQL_STEPS,
-        &measurements(LanguageId::Eql, "eql", eql_shapes),
+        &measurements(LanguageId::Eql, "eql", eql_shapes, false),
     );
 }
 
@@ -276,18 +336,19 @@ fn spl_nested_scans_are_within_the_budget_over_the_sweep() {
     hold(
         "SPL",
         budgets::SPL_NESTED,
-        &measurements(LanguageId::Spl, "spl", spl_shapes),
+        &measurements(LanguageId::Spl, "spl", spl_shapes, false),
     );
 }
 
 #[test]
-#[ignore = "prints the sweep"]
+#[ignore = "prints the sweep; OPENTIDE_SWEEP_FULL=1 takes every shape to 64 KiB (slow)"]
 fn print_sweep() {
     for (language, target, shapes) in [
         (LanguageId::Eql, "eql", eql_shapes as fn() -> Vec<Shape>),
         (LanguageId::Spl, "spl", spl_shapes),
     ] {
-        for (what, n, work) in measurements(language, target, shapes) {
+        let full = std::env::var_os("OPENTIDE_SWEEP_FULL").is_some();
+        for (what, n, work) in measurements(language, target, shapes, full) {
             println!(
                 "{language:?}\t{what}\t{n}\t{work}\t{:.3}",
                 work as f64 / n.max(1) as f64
