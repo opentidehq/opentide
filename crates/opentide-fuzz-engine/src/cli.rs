@@ -319,6 +319,11 @@ fn work(args: &WorkerArgs) -> ExitCode {
             options.tokens.len()
         );
     }
+    // The targets run tolerantly, as every driver of them does: a fault class `known.toml` lists
+    // does not stop a run that is looking for others (`opentide_fuzz::known::Scope`; the loop runs
+    // on this thread).
+    let _scope = opentide_fuzz::find(&args.target)
+        .map(|target| opentide_fuzz::known::Scope::enter(target.name, false));
     match engine::fuzz(&options) {
         Ok(report) => {
             if !args.quiet {
@@ -442,6 +447,8 @@ fn trace(args: &TraceArgs) -> ExitCode {
     let Some(run) = targets::find(&args.target) else {
         return unknown(&args.target);
     };
+    let _scope = opentide_fuzz::find(&args.target)
+        .map(|target| opentide_fuzz::known::Scope::enter(target.name, false));
     match cmin::trace_child(run, &args.list, args.from, &args.sidecar, args.rss_limit_mb) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&error),
