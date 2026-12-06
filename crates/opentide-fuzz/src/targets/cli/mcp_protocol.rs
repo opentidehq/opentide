@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arbitrary::Unstructured;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Notify;
 
@@ -225,13 +225,26 @@ fn check_line(line: &str) {
     if let Some(error) = message.get("error") {
         assert_ne!(error["code"], -32603, "an internal error: {line}");
     }
-    // A response names the request it answers: its id, or null when there is
-    // none to name (JSON-RPC 2.0 section 5).
-    if (has("result") || has("error")) && !has("id") {
-        known::fail(
-            "mcp_response_without_id",
-            &format!("mcp_response_without_id: a response with no `id` member: {line}"),
-        );
+    // A response names the request it answers (JSON-RPC 2.0 section 5). With
+    // no request to name (an unreadable message) the id is null, and the answer
+    // is an error: -32600 or -32700. A `result`, or any other error, with no
+    // request to name is an answer to something that asked for none.
+    if has("result") || has("error") {
+        let named = message.get("id").is_some_and(|id| !id.is_null());
+        if !named {
+            let code = message["error"]["code"].as_i64();
+            assert!(
+                matches!(code, Some(-32600 | -32700)),
+                "a response with no request to name that is not an unreadable-message error: {line}"
+            );
+            // The member itself missing is the one fault the class hides (#2880).
+            if !has("id") {
+                known::fail(
+                    "mcp_response_without_id",
+                    &format!("mcp_response_without_id: a response with no `id` member: {line}"),
+                );
+            }
+        }
     }
 }
 
@@ -243,15 +256,14 @@ struct Written {
 }
 
 impl Written {
-    /// How many responses (a `result` or an `error`) have no `id` member.
+    /// How many responses are an error `-32600` with no `id` member: the one
+    /// answer the known fault (#2880) is made of.
     fn headless(&self) -> usize {
         let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
         lines
             .iter()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|m| {
-                (m.get("result").is_some() || m.get("error").is_some()) && m.get("id").is_none()
-            })
+            .filter(|m| m.get("id").is_none() && m["error"]["code"] == -32600)
             .count()
     }
 
@@ -304,6 +316,9 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     let reader_side = Arc::clone(&written);
     let turns = Arc::clone(&written);
     let lines = lines.to_vec();
+    // Lines of the input that are no request: each may be answered by one error
+    // that names nothing.
+    let others = lines.iter().filter(|l| request_id(l).is_none()).count();
     let outcome = opentide_connectors::runtime::block_on(async move {
         let written = turns;
         let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
@@ -321,7 +336,6 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         let mut sent: HashMap<String, usize> = HashMap::new();
         let mut hung = None;
         let mut sent_lines: Vec<String> = Vec::new();
-        let mut unnamed = false;
         let mut forgiven: HashMap<String, usize> = HashMap::new();
         let mut all: Vec<Vec<u8>> = vec![initialize.into_bytes()];
         all.push(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec());
@@ -345,17 +359,16 @@ fn session(version: &str, lines: &[Vec<u8>]) {
                 // is not one a later request with the same id waits behind.
                 count.saturating_sub(forgiven.get(&id.to_string()).copied().unwrap_or(0))
             };
-            // Wait for the response: woken by each line the server writes. A
-            // response with no id is the server's answer to a request it could
-            // not name (a fault the check reports): the client does not wait
-            // on for one that carries the id.
+            // Wait for the response: woken by each line the server writes. The
+            // server may answer with the known response that has no id (#2880)
+            // instead of one that carries the request's id: then the client
+            // stops waiting for the id's answer, and says so (`forgiven`).
             match tokio::time::timeout(HANG, wait_for(&written, &id, expected, base)).await {
                 Err(_) => {
                     hung = Some(String::from_utf8_lossy(&line).into_owned());
                     break;
                 }
                 Ok(true) => {
-                    unnamed = true;
                     *forgiven.entry(id.to_string()).or_default() += 1;
                 }
                 Ok(false) => {}
@@ -365,9 +378,9 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         drop(client_write);
         let stopped = tokio::time::timeout(HANG, serving).await;
         let _collected = tokio::time::timeout(HANG, collecting).await;
-        (hung, stopped.is_ok(), sent, unnamed, sent_lines)
+        (hung, stopped.is_ok(), sent, forgiven, sent_lines)
     });
-    let Ok((hung, ended, sent, unnamed, sent_lines)) = outcome else {
+    let Ok((hung, ended, sent, forgiven, sent_lines)) = outcome else {
         panic!("the runtime refused the session");
     };
     let lines = written.lines.lock().map(|l| l.clone()).unwrap_or_default();
@@ -380,14 +393,25 @@ fn session(version: &str, lines: &[Vec<u8>]) {
         );
     }
     assert!(ended, "the server did not stop at the end of input");
-    exactly_once(&sent, &lines, unnamed);
+    exactly_once(&sent, &lines, others, &forgiven);
     oracles::no_secret(&[CREDENTIAL], &lines.join("\n"));
 }
 
-/// Each request that was sent got as many responses as it was sent times, and
-/// nothing answered an id no request had.
-fn exactly_once(sent: &HashMap<String, usize>, lines: &[String], unnamed: bool) {
+/// What the server wrote answers what was sent, and nothing else: each id got
+/// at most as many responses as requests carried it, and all of them but the
+/// `forgiven` ones (requests whose answer was the known response with no id,
+/// #2880); and a response that names no request (null or no id) is one error
+/// answering a line that is no request, or a forgiven request, and no more.
+/// So an answer to a notification is a fault, and a dropped answer is not
+/// hidden by an unrelated line.
+fn exactly_once(
+    sent: &HashMap<String, usize>,
+    lines: &[String],
+    others: usize,
+    forgiven: &HashMap<String, usize>,
+) {
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut unnamed = 0;
     for line in lines {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -395,41 +419,31 @@ fn exactly_once(sent: &HashMap<String, usize>, lines: &[String], unnamed: bool) 
         if message.contains_key("method") {
             continue;
         }
-        let Some(id) = message.get("id").filter(|id| !id.is_null()) else {
-            continue;
-        };
-        *seen.entry(id.to_string()).or_default() += 1;
+        match message.get("id").filter(|id| !id.is_null()) {
+            Some(id) => *seen.entry(id.to_string()).or_default() += 1,
+            None => unnamed += 1,
+        }
     }
     for (id, count) in &seen {
         let asked = sent.get(id).copied().unwrap_or(0);
-        // After a tolerated response with no id, a request may have had that one
-        // for its answer: no id is answered more often than it was asked.
-        let ok = if unnamed {
-            *count <= asked
-        } else {
-            *count == asked
-        };
         assert!(
-            ok,
+            *count <= asked,
             "id {id} was answered {count} times, asked {asked}: {lines:#?}"
         );
     }
-    // A request answered by a response with no id (a tolerated fault) is
-    // not answered by its own: the count of the others is all that is held.
-    if unnamed {
-        return;
-    }
     for (id, asked) in sent {
+        let owed = asked.saturating_sub(forgiven.get(id).copied().unwrap_or(0));
         assert!(
-            seen.get(id).copied().unwrap_or(0) >= *asked,
+            seen.get(id).copied().unwrap_or(0) >= owed,
             "id {id} was not answered: {lines:#?}"
         );
     }
+    let allowed = others + forgiven.values().sum::<usize>();
+    assert!(
+        unnamed <= allowed,
+        "{unnamed} responses name no request, at most {allowed} lines could have had one: {lines:#?}"
+    );
 }
-
-/// The messages of the examples a unit test reads: kept small and plain.
-#[allow(dead_code, reason = "named for the unit tests below")]
-type Message = Map<String, Value>;
 
 #[cfg(test)]
 mod tests {
@@ -467,28 +481,95 @@ mod tests {
         );
     }
 
+    fn one(id: i64) -> String {
+        json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string()
+    }
+
+    fn asked(ids: &[(&str, usize)]) -> HashMap<String, usize> {
+        ids.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect()
+    }
+
+    const HEADLESS: &str =
+        r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#;
+
     #[test]
-    fn the_checks_see_a_lost_a_doubled_and_a_malformed_answer() {
-        let one = |id: i64| json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string();
-        let sent: HashMap<String, usize> =
-            HashMap::from([("0".to_owned(), 1), ("1".to_owned(), 1)]);
+    fn the_checks_see_a_lost_a_doubled_and_an_unknown_answer() {
+        let sent = asked(&[("0", 1), ("1", 1)]);
+        let none = HashMap::new();
         // Fine: initialize (id 0) and the request (id 1), one answer each.
-        exactly_once(&sent, &[one(0), one(1)], false);
-        let lost = std::panic::catch_unwind(|| exactly_once(&sent, &[one(0)], false));
-        assert!(lost.is_err());
-        let doubled =
-            std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(1)], false));
-        assert!(doubled.is_err());
-        let strange =
-            std::panic::catch_unwind(|| exactly_once(&sent, &[one(0), one(1), one(7)], false));
-        assert!(strange.is_err());
-        assert!(std::panic::catch_unwind(|| check_line("plain text")).is_err());
-        assert!(
-            std::panic::catch_unwind(|| check_line(
-                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"x"}}"#
-            ))
-            .is_err()
-        );
-        assert!(std::panic::catch_unwind(|| check_line(r#"{"id":1,"result":{}}"#)).is_err());
+        exactly_once(&sent, &[one(0), one(1)], 0, &none);
+        for bad in [
+            vec![one(0)],
+            vec![one(0), one(1), one(1)],
+            vec![one(0), one(1), one(7)],
+        ] {
+            let sent = sent.clone();
+            let none = none.clone();
+            let outcome = std::panic::catch_unwind(move || exactly_once(&sent, &bad, 0, &none));
+            assert!(outcome.is_err());
+        }
+    }
+
+    /// A response that names no request is an error answering a line that is
+    /// no request (or a request the known fault answered), and the count holds:
+    /// a reply to a notification, and a headless line next to a dropped answer,
+    /// both fail.
+    #[test]
+    fn a_reply_to_a_notification_and_a_masked_drop_are_seen() {
+        let sent = asked(&[("0", 1), ("1", 1)]);
+        let none = HashMap::new();
+        let null_error = |code: i64| {
+            json!({"jsonrpc":"2.0","id":null,"error":{"code":code,"message":"x"}}).to_string()
+        };
+        // One unreadable line, one error that names nothing: fine.
+        exactly_once(&sent, &[one(0), one(1), null_error(-32700)], 1, &none);
+        exactly_once(&sent, &[one(0), one(1), HEADLESS.to_owned()], 1, &none);
+        // No unreadable line: the same error answers a notification.
+        for extra in [null_error(-32700), HEADLESS.to_owned()] {
+            let (sent, none) = (sent.clone(), none.clone());
+            let lines = vec![one(0), one(1), extra];
+            let outcome = std::panic::catch_unwind(move || exactly_once(&sent, &lines, 0, &none));
+            assert!(outcome.is_err(), "an answer to a notification passed");
+        }
+        // A dropped answer is not hidden by a headless line that nothing explains.
+        let (sent2, none2) = (sent.clone(), none.clone());
+        let lines = vec![one(0), HEADLESS.to_owned()];
+        let outcome = std::panic::catch_unwind(move || exactly_once(&sent2, &lines, 0, &none2));
+        assert!(outcome.is_err(), "a dropped answer was hidden");
+        // It is, when the client saw that request answered that way.
+        let forgiven = asked(&[("1", 1)]);
+        exactly_once(&sent, &[one(0), HEADLESS.to_owned()], 0, &forgiven);
+    }
+
+    /// Only `-32600` with no id is the known fault: every other response that
+    /// names nothing fails inside a tolerant scope, with the class row loaded.
+    #[test]
+    fn the_class_hides_a_headless_invalid_request_and_nothing_else() {
+        let _scope = crate::known::Scope::enter("mcp_protocol", false);
+        check_line(HEADLESS);
+        check_line(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x"}}"#);
+        check_line(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#);
+        for bad in [
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","result":{}}"#,
+            r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","error":{"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"x"}}"#,
+            "plain text",
+        ] {
+            let outcome = std::panic::catch_unwind(|| check_line(bad));
+            assert!(outcome.is_err(), "{bad} was tolerated");
+        }
+        // Only the error with no id counts for the client's wait.
+        let written = Written::default();
+        if let Ok(mut lines) = written.lines.lock() {
+            lines.push(HEADLESS.to_owned());
+            lines.push(r#"{"jsonrpc":"2.0","result":{}}"#.to_owned());
+            lines.push(
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x"}}"#.to_owned(),
+            );
+        }
+        assert_eq!(written.headless(), 1);
     }
 }
