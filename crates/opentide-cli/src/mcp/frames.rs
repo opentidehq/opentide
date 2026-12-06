@@ -156,7 +156,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#,
             "not json at all",
         ];
-        let text: String = frames.iter().map(|f| format!("{f}\n")).collect();
+        let text = format!("{}\n", frames.join("\n"));
         assert_eq!(through(&[text.as_bytes()], 4096).await, text);
     }
 
