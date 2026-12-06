@@ -11,9 +11,9 @@ use lsp_server::{ErrorCode, Request, Response};
 use lsp_types as lsp;
 use lsp_types::notification::Notification as _;
 use opentide_analysis::{
-    VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl, completions,
-    configuration_completions, configuration_hover, declare_dataset, hover, signature_help,
-    workspace_index,
+    DatasetDeclaration, VISIBILITY_CONFIGURATION, WorkspaceHost, codes, compiled_kql, compiled_spl,
+    completions, configuration_completions, configuration_hover, declare_dataset, hover,
+    signature_help, workspace_index,
 };
 use opentide_core::{ByteSpan, LanguageId, LineIndex, Position, Range, span_to_range};
 use opentide_highlight::encode_lsp_semantic_tokens;
@@ -611,6 +611,10 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
             && edit
                 .and_then(|e| e.resource_operations.as_ref())
                 .is_some_and(|ops| ops.contains(&lsp::ResourceOperationKind::Rename)),
+        disabled_code_actions: text
+            .and_then(|t| t.code_action.as_ref())
+            .and_then(|c| c.disabled_support)
+            .unwrap_or(false),
         code_description: publish
             .and_then(|p| p.code_description_support)
             .unwrap_or(false),
@@ -2631,7 +2635,27 @@ fn declare_actions(
         if !seen.insert((platform, name.clone())) {
             continue;
         }
-        let edit = declare_dataset(existing.as_deref(), platform, &name);
+        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+            DatasetDeclaration::Edit(edit) => edit,
+            // Declared already (the diagnostic is stale): nothing to add.
+            DatasetDeclaration::AlreadyDeclared => continue,
+            // The file cannot be edited safely (#2795): say why, where the
+            // client shows a disabled action; otherwise offer nothing.
+            DatasetDeclaration::Refused(reason) => {
+                if session.caps.disabled_code_actions {
+                    actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
+                        title: format!(
+                            "Add a [[logsources]] entry declaring '{name}' to visibility.toml"
+                        ),
+                        kind: Some(lsp::CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![finding.diagnostic.clone()]),
+                        disabled: Some(lsp::CodeActionDisabled { reason }),
+                        ..Default::default()
+                    }));
+                }
+                continue;
+            }
+        };
         let text_edit = lsp::TextEdit {
             range: lsp_range(edit.range),
             new_text: edit.new_text,
@@ -2989,44 +3013,56 @@ fn handle_inlay(
     )
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "LSP positions are u32 (lines, UTF-16 units); a document past 4 GiB is out of scope (#843)"
-)]
 fn handle_selection_range(
     session: &mut Session,
     params: lsp::SelectionRangeParams,
 ) -> Option<Vec<lsp::SelectionRange>> {
     let doc = session.docs.get(params.text_document.uri.as_str())?;
-    let lines: Vec<&str> = doc.text.lines().collect();
-    let width = |line: usize| {
-        lines
-            .get(line)
-            .map_or(0, |l| l.encode_utf16().count() as u32)
-    };
     Some(
         params
             .positions
             .iter()
-            .map(|p| {
-                let line = p.line as usize;
-                let (parent_start, parent_end) = enclosing_block(&lines, line);
-                lsp::SelectionRange {
-                    range: lsp::Range::new(
-                        lsp::Position::new(p.line, 0),
-                        lsp::Position::new(p.line, width(line)),
-                    ),
-                    parent: Some(Box::new(lsp::SelectionRange {
-                        range: lsp::Range::new(
-                            lsp::Position::new(parent_start, 0),
-                            lsp::Position::new(parent_end, width(parent_end as usize)),
-                        ),
-                        parent: None,
-                    })),
-                }
-            })
+            .map(|p| selection_range_at(&doc.text, *p))
             .collect(),
     )
+}
+
+/// The selection chain at `position`: the line, then the indented block that
+/// encloses it. Every parent contains its child (LSP 3.17, `SelectionRange`),
+/// at every position. Lines are the server's own (`opentide_core`'s proved
+/// position model, which every other answer uses): they end at `\n`, and a
+/// `\r` is a column of its line, so a text that ends in a line break has a
+/// last, empty line, and a caret there is answered by that empty range alone
+/// (nothing on earlier lines contains it). A position past the end of the
+/// text is clamped to its last line. A parent equal to its child is left out.
+fn selection_range_at(text: &str, position: lsp::Position) -> lsp::SelectionRange {
+    let lines: Vec<&str> = text.split('\n').collect();
+    // The byte span of each line, `\n` excluded.
+    let mut spans = Vec::with_capacity(lines.len());
+    let mut start = 0;
+    for line in &lines {
+        spans.push(ByteSpan::new(start, start + line.len()));
+        start += line.len() + 1;
+    }
+    let line = (position.line as usize).min(lines.len() - 1);
+    let range = span_range(text, spans[line]);
+    let (block_start, block_end) = enclosing_block(&lines, line);
+    // `enclosing_block` ends at its last non-blank line, which can precede a
+    // blank `line`: the parent still has to reach it.
+    let block_end = (block_end as usize).max(line);
+    let block = span_range(
+        text,
+        ByteSpan::new(spans[block_start as usize].start, spans[block_end].end),
+    );
+    lsp::SelectionRange {
+        range,
+        parent: (block != range).then(|| {
+            Box::new(lsp::SelectionRange {
+                range: block,
+                parent: None,
+            })
+        }),
+    }
 }
 
 #[expect(
@@ -3240,6 +3276,71 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contains(outer: lsp::Range, inner: lsp::Range) -> bool {
+        outer.start <= inner.start && inner.end <= outer.end
+    }
+
+    /// Every parent contains its child, and the innermost range holds the
+    /// position when the position lies within the text.
+    fn assert_nested(text: &str, p: lsp::Position) {
+        let chain = selection_range_at(text, p);
+        let mut child = chain.range;
+        let mut parent = chain.parent.as_deref();
+        while let Some(up) = parent {
+            assert!(
+                contains(up.range, child),
+                "{text:?} at {p:?}: {:?} does not contain {child:?}",
+                up.range
+            );
+            child = up.range;
+            parent = up.parent.as_deref();
+        }
+    }
+
+    #[test]
+    fn selection_range_at_the_end_of_a_text_ending_in_a_line_break() {
+        let end = selection_range_at("\n", lsp::Position::new(1, 0));
+        assert_eq!(
+            end.range,
+            lsp::Range::new(lsp::Position::new(1, 0), lsp::Position::new(1, 0))
+        );
+        assert!(end.parent.is_none(), "nothing before it contains it");
+        let rule = "rule a { condition: true }\n";
+        let end = selection_range_at(rule, lsp::Position::new(1, 0));
+        assert_eq!(end.range.start, lsp::Position::new(1, 0));
+        assert!(end.parent.is_none());
+        // The line before still answers its own line and block.
+        let line = selection_range_at(rule, lsp::Position::new(0, 3));
+        assert_eq!(line.range.end, lsp::Position::new(0, 26));
+    }
+
+    #[test]
+    fn selection_ranges_nest_at_every_position() {
+        let texts = [
+            "",
+            "\n",
+            "\n\n",
+            "T\n",
+            "T",
+            "a\r\nb\r\n",
+            "a\rb",
+            "a\r",
+            "a\r\n",
+            "\r\n",
+            "name: \u{1F600}x\n  child: \u{1F600}\n\n  other\nlast\n",
+            "metadata:\n  uuid: a\n\n  schema: b\nname: x",
+            "rule a { condition: true }\n",
+        ];
+        for text in texts {
+            let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
+            for line in 0..lines + 2 {
+                for character in 0..40 {
+                    assert_nested(text, lsp::Position::new(line, character));
+                }
+            }
+        }
+    }
 
     /// A pull the server cannot answer is `ServerCancelled` (-32802) with
     /// `data.retriggerRequest`: a client that reads either asks again, and

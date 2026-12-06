@@ -1513,6 +1513,118 @@ fn an_undeclared_table_has_a_code_action_that_declares_it() {
     assert_eq!(edits[0]["range"]["start"]["character"], 0);
 }
 
+/// The declare quick fix for a `visibility.toml` it cannot edit safely (#2795):
+/// `logsources` holds an entry that is not a table. With `disabledSupport` the
+/// action is listed disabled, with the reason and no edit; without it, nothing
+/// is offered. A name that is declared already gets no action either.
+#[test]
+fn the_declare_quick_fix_is_disabled_or_absent_where_the_file_cannot_take_it() {
+    let visibility = "logsources = [{ name = \"NTANetAnalytics\", system = \"sentinel\" }, 1]\n";
+    let declare_actions = |disabled_support: bool,
+                           query: &str,
+                           file: &str|
+     -> Vec<serde_json::Value> {
+        let scratch = Scratch::new("declare-refused");
+        let root = &scratch.0;
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        std::fs::write(root.join(".opentide/configurations/visibility.toml"), file).unwrap();
+        let uri = file_uri(&root.join("hunt.kql"));
+        let mut lsp = Lsp::spawn();
+        lsp.request(
+            "initialize",
+            json!({
+                "capabilities": { "textDocument": { "codeAction": { "disabledSupport": disabled_support } } },
+                "rootUri": file_uri(root)
+            }),
+        );
+        published_codes(&mut lsp, &uri, "kql", query);
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("visibility.toml"))
+            })
+            .cloned()
+            .collect()
+    };
+
+    // Refused, and the client shows disabled actions: the reason, no edit.
+    let actions = declare_actions(true, "NTAIpDetails | take 1", visibility);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert!(actions[0]["edit"].is_null(), "{}", actions[0]);
+    let reason = actions[0]["disabled"]["reason"].as_str().unwrap();
+    assert!(reason.contains("logsources"), "{reason}");
+
+    // Refused, and the client does not: no action.
+    assert!(declare_actions(false, "NTAIpDetails | take 1", visibility).is_empty());
+
+    // Declared already: the diagnostic is stale (a watching client has not
+    // told the server of the new file), so the action is offered to the
+    // finding and `declare_dataset` answers `AlreadyDeclared`: no action.
+    let scratch = Scratch::new("declare-already");
+    let root = &scratch.0;
+    let file = root.join(".opentide/configurations/visibility.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let before = "[[logsources]]\nname = \"NTANetAnalytics\"\nsystem = \"sentinel\"\n";
+    std::fs::write(&file, before).unwrap();
+    let uri = file_uri(&root.join("hunt.kql"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({
+            "capabilities": { "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } },
+            "rootUri": file_uri(root)
+        }),
+    );
+    lsp.notify("initialized", json!({}));
+    let register = lsp.read();
+    assert_eq!(
+        register["method"], "client/registerCapability",
+        "{register}"
+    );
+    lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));
+    let codes = published_codes(&mut lsp, &uri, "kql", "NTAIpDetails | take 1");
+    assert_eq!(codes, vec!["kql_table_not_declared".to_string()]);
+    let ask = |lsp: &mut Lsp| {
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } },
+                "context": { "diagnostics": [] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| {
+                a["title"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("NTAIpDetails"))
+            })
+            .count()
+    };
+    // Undeclared: the action is there (so the absence below is not vacuous).
+    assert_eq!(ask(&mut lsp), 1);
+    // The file now declares it, behind the server's back.
+    let after =
+        format!("{before}\n[[logsources]]\nname = \"NTAIpDetails\"\nsystem = \"sentinel\"\n");
+    std::fs::write(&file, after).unwrap();
+    assert_eq!(ask(&mut lsp), 0);
+}
+
 #[test]
 fn an_undeclared_splunk_sourcetype_has_a_code_action_that_adds_it() {
     let scratch = Scratch::new("declare-index");

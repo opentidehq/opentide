@@ -1,0 +1,422 @@
+//! The node tree's [`Builder`], which the Python binding's reader
+//! (`models/read.rs`) feeds up to the depth limit [`MAX_DEPTH`].
+//!
+//! Two runs. A value drawn from the bytes (a model, up to the depth limit and
+//! a little past it) is built and read back through the handles, and held to
+//! what the tree says of its own size. A stream of calls drawn from the bytes,
+//! misuse included, is run beside a reference of the builder's rules, and the
+//! first misuse is the error `finish` gives.
+
+use arbitrary::{Result, Unstructured};
+use opentide_core::json::Json;
+use opentide_core::node::{MAX_DEPTH, Mark};
+use opentide_core::tree::{BuildError, Builder, Node, NodeRef, Scalar, Value};
+
+pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+    if u.arbitrary::<bool>()? {
+        built(u)
+    } else {
+        stream(u)
+    }
+}
+
+/// A value to build: what a tree holds.
+#[derive(Debug, Clone)]
+enum Model {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Datetime(String),
+    Seq(Vec<Model>),
+    /// Keys are scalars, and unique by their text: a tree's mapping has
+    /// unique keys.
+    Map(Vec<(Model, Model)>),
+}
+
+impl Model {
+    /// The nodes a walk meets: a mapping's keys are nodes.
+    fn nodes(&self) -> u64 {
+        1 + match self {
+            Model::Seq(items) => items.iter().map(Model::nodes).sum::<u64>(),
+            Model::Map(entries) => entries.iter().map(|(k, v)| k.nodes() + v.nodes()).sum(),
+            _ => 0,
+        }
+    }
+
+    /// The JSON a mapping's key is written as.
+    fn key_text(&self) -> String {
+        match self {
+            Model::Str(text) | Model::Datetime(text) => text.clone(),
+            Model::Int(n) => n.to_string(),
+            Model::Bool(flag) => flag.to_string(),
+            Model::Null => "null".to_owned(),
+            Model::Float(f) => {
+                serde_json::Number::from_f64(*f).map_or_else(|| f.to_string(), |n| n.to_string())
+            }
+            Model::Seq(_) | Model::Map(_) => unreachable!("a key is a scalar"),
+        }
+    }
+
+    /// The JSON of the value, as `Json::from_node` makes it.
+    fn json(&self) -> Json {
+        match self {
+            Model::Null => Json::Null,
+            Model::Bool(flag) => Json::Bool(*flag),
+            Model::Int(n) => Json::Int(*n),
+            Model::Float(f) => Json::Float(*f),
+            Model::Str(text) | Model::Datetime(text) => Json::Str(text.clone()),
+            Model::Seq(items) => Json::Array(items.iter().map(Model::json).collect()),
+            Model::Map(entries) => Json::object(
+                entries
+                    .iter()
+                    .map(|(key, value)| (key.key_text(), value.json())),
+            ),
+        }
+    }
+}
+
+/// A scalar from the bytes.
+fn scalar(u: &mut Unstructured<'_>) -> Result<Model> {
+    Ok(match u.int_in_range(0..=6)? {
+        0 => Model::Null,
+        1 => Model::Bool(u.arbitrary()?),
+        2 => Model::Int(u.arbitrary()?),
+        3 => Model::Float(f64::from_bits(u.arbitrary()?)),
+        4 => Model::Datetime("1979-05-27T07:32:00Z".to_owned()),
+        _ => Model::Str(u.arbitrary()?),
+    })
+}
+
+/// A value from the bytes, `depth` levels down, with `rest` more levels allowed.
+fn model(u: &mut Unstructured<'_>, rest: usize) -> Result<Model> {
+    if rest == 0 || u.int_in_range(0..=3)? == 0 {
+        return scalar(u);
+    }
+    Ok(if u.arbitrary::<bool>()? {
+        let mut items = Vec::new();
+        for _ in 0..u.int_in_range(0..=4)? {
+            items.push(model(u, rest - 1)?);
+        }
+        Model::Seq(items)
+    } else {
+        let mut seen = Vec::new();
+        let mut entries = Vec::new();
+        for _ in 0..u.int_in_range(0..=4)? {
+            let key = if u.int_in_range(0..=3)? == 0 {
+                scalar(u)?
+            } else {
+                Model::Str(u.arbitrary()?)
+            };
+            let text = key.key_text();
+            if seen.contains(&text) {
+                continue;
+            }
+            seen.push(text);
+            entries.push((key, model(u, rest - 1)?));
+        }
+        Model::Map(entries)
+    })
+}
+
+/// A chain of `depth` collections, each holding the next, and a scalar at the
+/// bottom.
+fn chain(u: &mut Unstructured<'_>, depth: usize) -> Result<Model> {
+    let mut at = scalar(u)?;
+    for level in 0..depth {
+        at = if level % 2 == 0 {
+            Model::Seq(vec![at])
+        } else {
+            Model::Map(vec![(Model::Str("k".to_owned()), at)])
+        };
+    }
+    Ok(at)
+}
+
+/// `model` as the next node of `builder`.
+fn feed(builder: &mut Builder, model: &Model) {
+    match model {
+        Model::Null => {
+            builder.scalar(Scalar::Null);
+        }
+        Model::Bool(flag) => {
+            builder.scalar(Scalar::Bool(*flag));
+        }
+        Model::Int(n) => {
+            builder.scalar(Scalar::Int(*n));
+        }
+        Model::Float(f) => {
+            builder.scalar(Scalar::Float(*f));
+        }
+        Model::Str(text) => {
+            builder.scalar(Scalar::Str(text));
+        }
+        Model::Datetime(text) => {
+            builder.scalar(Scalar::Datetime(text));
+        }
+        Model::Seq(items) => {
+            builder.seq();
+            for item in items {
+                feed(builder, item);
+            }
+            builder.end();
+        }
+        Model::Map(entries) => {
+            builder.map();
+            for (key, value) in entries {
+                feed(builder, key);
+                feed(builder, value);
+            }
+            builder.end();
+        }
+    }
+}
+
+/// The nodes a walk from `node` meets.
+fn walk(node: Node<'_>) -> u64 {
+    1 + match node.value() {
+        Value::Seq(items) => items.iter().map(walk).sum::<u64>(),
+        Value::Map(entries) => entries.iter().map(|e| walk(e.key) + walk(e.value)).sum(),
+        _ => 0,
+    }
+}
+
+/// `node` holds `model`, at `mark` throughout.
+fn same(node: Node<'_>, model: &Model, mark: (usize, usize)) {
+    let at = |at: Mark| (at.line(), at.column());
+    assert_eq!(
+        (at(node.start()), at(node.end())),
+        (mark, mark),
+        "{model:?}"
+    );
+    match (node.value(), model) {
+        (Value::Null, Model::Null) => {}
+        (Value::Bool(a), Model::Bool(b)) => assert_eq!(a, *b),
+        (Value::Int(a), Model::Int(b)) => assert_eq!(a, *b),
+        (Value::Float(a), Model::Float(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+        (Value::Str(a), Model::Str(b)) => assert_eq!(a, b),
+        (Value::Datetime(a), Model::Datetime(b)) => assert_eq!(a, b),
+        (Value::Seq(items), Model::Seq(expected)) => {
+            assert_eq!(items.len(), expected.len());
+            for (item, expected) in items.iter().zip(expected) {
+                same(item, expected, mark);
+            }
+        }
+        (Value::Map(entries), Model::Map(expected)) => {
+            assert_eq!(entries.len(), expected.len());
+            for (entry, (key, value)) in entries.iter().zip(expected) {
+                same(entry.key, key, mark);
+                same(entry.value, value, mark);
+            }
+        }
+        (got, expected) => panic!("a tree holds {got:?}, the model {expected:?}"),
+    }
+}
+
+/// A tree drawn from the bytes: every node is where and what it was built as,
+/// the tree's bound covers a walk of it, and a graft of it counts again.
+fn built(u: &mut Unstructured<'_>) -> Result<()> {
+    let depth = match u.int_in_range(0..=5)? {
+        0 => MAX_DEPTH,
+        1 => MAX_DEPTH - 1,
+        // A little past the limit: the reader refuses it, and nothing below
+        // reads it again.
+        2 => MAX_DEPTH + 1,
+        3 => u.int_in_range(0..=MAX_DEPTH + 8)?,
+        _ => 0,
+    };
+    let drawn = if depth > 0 {
+        chain(u, depth)?
+    } else {
+        let rest = u.int_in_range(0..=6)?;
+        model(u, rest)?
+    };
+    let mark = (u.int_in_range(0..=999)?, u.int_in_range(0..=999)?);
+    let mut builder = Builder::new();
+    builder.at(Mark::new(0, mark.0, mark.1));
+    feed(&mut builder, &drawn);
+    let tree = builder.finish().expect("a model builds");
+    let root = tree.node();
+    let nodes = drawn.nodes();
+    assert!(
+        root.expansion_bound() >= nodes,
+        "the bound {} is under the {nodes} nodes a walk meets",
+        root.expansion_bound()
+    );
+    // Past the limit the reader refuses a tree, and nothing walks it.
+    let limit = MAX_DEPTH + 1;
+    if depth < limit {
+        same(root, &drawn, mark);
+        assert_eq!(walk(root), nodes);
+        assert_eq!(
+            Json::from_node(root).to_compact(),
+            drawn.json().to_compact(),
+            "{drawn:?}"
+        );
+        let held: NodeRef = root.to_ref();
+        assert_eq!(held, tree, "a held handle is the tree");
+        assert!(root.same_value(held.node()));
+        assert_eq!(root.type_name(), held.node().type_name());
+        let _ = format!("{root:?}");
+    }
+    if depth < limit - 1 {
+        // A graft copies the tree each time and the bound counts each copy.
+        let mut again = Builder::new();
+        again.seq().graft(root).graft(root).end();
+        let twice = again.finish().expect("a graft builds");
+        assert!(
+            twice.node().expansion_bound() > 2 * nodes,
+            "{} for two grafts of {nodes} nodes",
+            twice.node().expansion_bound()
+        );
+        if depth < limit - 2 {
+            assert_eq!(walk(twice.node()), 2 * nodes + 1);
+            let json = Json::from_node(twice.node());
+            assert_eq!(
+                json.to_compact(),
+                Json::Array(vec![drawn.json(), drawn.json()]).to_compact()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// One call of a builder.
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    Scalar,
+    Seq,
+    Map,
+    End,
+    GraftScalar,
+    GraftCollection,
+    At,
+}
+
+/// What a builder says of its calls, as the doc says it: the first misuse is
+/// kept and `finish` returns it.
+#[derive(Default)]
+struct Reference {
+    /// Each open collection: whether it is a mapping, and how many children it has.
+    open: Vec<(bool, usize)>,
+    root: bool,
+    error: Option<BuildError>,
+}
+
+impl Reference {
+    fn fail(&mut self, error: BuildError) {
+        self.error.get_or_insert(error);
+    }
+
+    /// A node, `collection` or not, made at this place.
+    fn attach(&mut self, collection: bool) {
+        match self.open.last_mut() {
+            None if self.root => self.fail(BuildError::SecondRoot),
+            None => self.root = true,
+            Some((map, children)) => {
+                if *map && *children % 2 == 0 && collection {
+                    self.fail(BuildError::KeyNotScalar);
+                } else {
+                    *children += 1;
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, op: Op) {
+        match op {
+            Op::Scalar | Op::GraftScalar => self.attach(false),
+            Op::GraftCollection => self.attach(true),
+            Op::Seq => self.open.push((false, 0)),
+            Op::Map => self.open.push((true, 0)),
+            Op::At => {}
+            Op::End => match self.open.pop() {
+                None => self.fail(BuildError::NothingOpen),
+                Some((map, children)) => {
+                    if map && children % 2 == 1 {
+                        self.fail(BuildError::KeyWithoutValue);
+                    }
+                    self.attach(true);
+                }
+            },
+        }
+    }
+
+    fn finish(&self) -> Option<BuildError> {
+        if let Some(error) = self.error {
+            Some(error)
+        } else if !self.open.is_empty() {
+            Some(BuildError::Unfinished)
+        } else if !self.root {
+            Some(BuildError::Empty)
+        } else {
+            None
+        }
+    }
+}
+
+/// A stream of calls, run on a builder and on the reference.
+fn stream(u: &mut Unstructured<'_>) -> Result<()> {
+    let mut donor = Builder::new();
+    donor.scalar(Scalar::Int(1));
+    let scalar_donor = donor.finish().expect("a scalar builds");
+    let mut donor = Builder::new();
+    donor.seq().scalar(Scalar::Int(1)).end();
+    let collection_donor = donor.finish().expect("a sequence builds");
+
+    let mut builder = Builder::new();
+    let mut reference = Reference::default();
+    for _ in 0..u.int_in_range(0..=48)? {
+        let op = match u.int_in_range(0..=9)? {
+            0..=2 => Op::Scalar,
+            3 => Op::Seq,
+            4 => Op::Map,
+            5 | 6 => Op::End,
+            7 => Op::GraftScalar,
+            8 => Op::GraftCollection,
+            _ => Op::At,
+        };
+        reference.call(op);
+        match op {
+            Op::Scalar => {
+                builder.scalar(Scalar::Str("s"));
+            }
+            Op::Seq => {
+                builder.seq();
+            }
+            Op::Map => {
+                builder.map();
+            }
+            Op::End => {
+                builder.end();
+            }
+            Op::GraftScalar => {
+                builder.graft(scalar_donor.node());
+            }
+            Op::GraftCollection => {
+                builder.graft(collection_donor.node());
+            }
+            Op::At => {
+                builder.at(Mark::new(1, 2, 3));
+            }
+        }
+    }
+    let expected = reference.finish();
+    match (builder.finish(), expected) {
+        (Ok(tree), None) => {
+            let root = tree.node();
+            let nodes = walk(root);
+            assert!(
+                root.expansion_bound() >= nodes,
+                "the bound {} is under the {nodes} nodes a walk meets",
+                root.expansion_bound()
+            );
+            let _ = format!("{root:?}");
+            let _ = Json::from_node(root).to_compact();
+        }
+        (Err(got), Some(expected)) => assert_eq!(got, expected),
+        (got, expected) => panic!("the builder gave {got:?}, the rules say {expected:?}"),
+    }
+    Ok(())
+}

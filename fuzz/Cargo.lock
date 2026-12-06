@@ -3129,6 +3129,7 @@ dependencies = [
  "opentide-esql",
  "opentide-exabeam",
  "opentide-falco",
+ "opentide-highlight",
  "opentide-kql",
  "opentide-kuery",
  "opentide-lsp",
