@@ -143,7 +143,6 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("vendor/*", ("deny", "wasm"), ALL),
     ("crates/testdata/*", (), ALL),
     ("crates/*.md", ("docs",), ()),
-    ("fuzz/*", ("deny",), ()),
     ("deny.toml", ("deny",), ()),
     ("publishing/*", ("deny", "python"), ()),
     ("about.toml", ("deny",), ()),
@@ -288,14 +287,14 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # the workflows and this file are EVERYTHING.
     "wiring": (
         "scripts/engine/wasm-smoke.mjs",
-        "scripts/engine/fuzz.sh",
         "scripts/engine/check-io-free.sh",
         "scripts/engine/oracles/README.md",
         "highlights/generated/*",
         "docs/engine/LANGUAGE.md",
         "docs/engine/THROUGHPUT.md",
         "packages/lsp-client/*",
-        "fuzz/*",
+        # The classes `check-languages` holds each language to.
+        "xtask/fuzz.toml",
         "editors/*",
         "src/opentide/_native/__init__.pyi",
         "tests/bench/instructions.toml",

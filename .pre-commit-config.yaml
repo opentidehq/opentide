@@ -4,9 +4,9 @@
 # pre-push    — scripts/ci-local.sh --full when code/CI config changes (matches CI:
 #               lint + pytest + coverage gate from pyproject.toml, and the Rust
 #               jobs). Do not swap for pytest --no-cov or the coverage threshold
-#               will only fail on CI. With nightly and cargo-fuzz installed it
-#               also fuzzes each target for 60 s: `FUZZ_SMOKE_SECONDS=0 git push`
-#               skips that (CI runs it).
+#               will only fail on CI. On Linux it also runs the fuzzing engine's
+#               smoke check (about two minutes once built): `FUZZ_SMOKE_SECONDS=0
+#               git push` skips that (CI runs it).
 #
 # CodeQL is intentionally NOT a hook — full analysis rebuilds the DB each run (~40–60s
 # locally, minutes in CI). Use .github/workflows/codeql.yml + scripts/codeql-local.sh.

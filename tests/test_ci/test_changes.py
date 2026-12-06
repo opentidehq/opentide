@@ -535,9 +535,8 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("xtask/src/bench/mod.rs", set()),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
-        ("scripts/engine/fuzz.sh", {"wiring"}),
+        ("xtask/fuzz.toml", {"wiring"}),
         ("packages/lsp-client/src/index.ts", {"wiring"}),
-        ("fuzz/fuzz_targets/kql.rs", {"wiring"}),
         ("editors/zed/opentide.json", {"wiring"}),
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),

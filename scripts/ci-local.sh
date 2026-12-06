@@ -143,21 +143,10 @@ rust_jobs() {
   fi
 
   local seconds="${FUZZ_SMOKE_SECONDS:-60}"
-  if [[ "$seconds" == "0" ]]; then
-    skip "fuzz smoke: FUZZ_SMOKE_SECONDS=0"
-  elif ! rustup run "$(cat fuzz/NIGHTLY)" cargo fuzz --version >/dev/null 2>&1; then
-    skip "fuzz smoke: rustup toolchain install $(cat fuzz/NIGHTLY) && cargo +$(cat fuzz/NIGHTLY) install cargo-fuzz --locked"
-  else
-    local target
-    for target in fuzz/fuzz_targets/*.rs; do
-      target="$(basename "$target" .rs)"
-      echo "==> Fuzz smoke: $target (${seconds}s)"
-      bash scripts/engine/fuzz.sh "$target" "$seconds"
-    done
-  fi
-
-  # The Rust engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
-  # once built, Linux only.
+  # The fuzzing engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
+  # once built, Linux only. The targets' seeds and saved crashes are replayed by the
+  # nextest run above (`opentide-fuzz`'s tests); the nightly runs them for minutes
+  # (engine-fuzz.yml).
   if [[ "$seconds" == "0" ]]; then
     skip "fuzz engine smoke: FUZZ_SMOKE_SECONDS=0"
   elif [[ "$(uname -s)" != "Linux" ]]; then
