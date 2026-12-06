@@ -188,8 +188,9 @@ impl AsyncWrite for Frames {
 }
 
 /// The id of the request `line` is, when `rmcp` would refuse it and the id is one
-/// it could have answered: a string or an integer. A line with no `method` is a
-/// response (or nothing), which is never answered.
+/// it could have answered: a string or an integer. A response of the client's
+/// (no `method`, a `result` or an `error`) is never answered; a line that is
+/// neither a request nor a response is an invalid request, answered by its id.
 fn refused_id(line: &[u8]) -> Option<Value> {
     if line.iter().all(u8::is_ascii_whitespace)
         || serde_json::from_slice::<ClientJsonRpcMessage>(line).is_ok()
@@ -199,7 +200,13 @@ fn refused_id(line: &[u8]) -> Option<Value> {
     let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
         return None;
     };
-    message.get("method")?;
+    // A response of the client's (a `result` or an `error`, and no `method`) is
+    // never answered, a malformed one included.
+    if !message.contains_key("method")
+        && (message.contains_key("result") || message.contains_key("error"))
+    {
+        return None;
+    }
     let id = message.get("id")?;
     (id.is_string() || id.is_i64() || id.is_u64()).then(|| id.clone())
 }
@@ -597,5 +604,26 @@ mod tests {
         .await;
         assert!(blocked.is_err(), "{written} frames were all taken");
         assert!(written <= QUEUE + 2, "{written} frames were taken");
+    }
+
+    #[tokio::test]
+    async fn a_line_with_neither_method_nor_result_is_an_invalid_request_with_its_id() {
+        let line = r#"{"jsonrpc":"2.0","id":3}"#;
+        let (passed, answers) = refused(&format!("{line}\n"), 4096).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["id"], 3);
+        assert_eq!(answers[0]["error"]["code"], -32600);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_response_with_a_result_is_not_answered_either() {
+        for line in [
+            r#"{"jsonrpc":"2.0","id":3,"result":"x"}"#,
+            r#"{"jsonrpc":"2.0","id":3,"error":5}"#,
+        ] {
+            let (_passed, answers) = refused(&format!("{line}\n"), 4096).await;
+            assert!(answers.is_empty(), "{line}");
+        }
     }
 }
