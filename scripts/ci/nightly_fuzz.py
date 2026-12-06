@@ -21,6 +21,9 @@ workflow adds around it. Nothing here runs on a pull request.
             shard produced this night, carries the last night's forward, so a
             failed shard never loses a corpus. The result is the next night's
             `fuzz-corpus` artifact. The grown corpus is never committed.
+            With `--weekly` it plans the weekly deep run instead (#2782): the
+            six `deep` targets of this week's row of `xtask/fuzz.toml`'s
+            `[weekly] rotation` and the `weekly.long` targets, one shard each.
     report  Reads the shards' triage files and opens one issue per crash
             signature no open issue holds (a hidden marker in the body), with the
             signature, the target, the reproducer and the input as base64,
@@ -49,6 +52,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -67,14 +71,14 @@ SHARD_MINUTES = 75
 MARKER = re.compile(r"<!-- fuzz-signature: ([0-9a-f]{16}) -->")
 
 
-def marker_of(body: str) -> str | None:
+def marker_of(body: str, pattern: re.Pattern[str] = MARKER) -> str | None:
     """The signature key on the body's last line, or None.
 
     Only the last line: the fenced message above it is the target's own text, which
     could hold a marker of another crash.
     """
     lines = body.rstrip().splitlines()
-    found = MARKER.fullmatch(lines[-1].strip()) if lines else None
+    found = pattern.fullmatch(lines[-1].strip()) if lines else None
     return found.group(1) if found else None
 
 
@@ -186,6 +190,70 @@ def plan_shards(
     return shards
 
 
+@dataclass(frozen=True)
+class Weekly:
+    """`[weekly]` of `xtask/fuzz.toml`: the deep rotation and the long targets."""
+
+    rotation: list[list[str]]
+    deep_cores: int
+    deep_minutes: float
+    long_targets: list[str]
+    long_cores: int
+    long_minutes: float
+
+
+def read_weekly(path: Path) -> Weekly:
+    """The weekly run's settings from `xtask/fuzz.toml`."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))["weekly"]
+    return Weekly(
+        [list(row) for row in data["rotation"]],
+        int(data["deep"]["cores"]),
+        float(data["deep"]["minutes"]),
+        list(data["long"]["targets"]),
+        int(data["long"]["cores"]),
+        float(data["long"]["minutes"]),
+    )
+
+
+def week_of(today: datetime | None = None) -> int:
+    """Weeks since the epoch (a Thursday: the rows turn over on Thursdays, UTC)."""
+    now = today or datetime.now(UTC)
+    return (now - datetime(1970, 1, 1, tzinfo=UTC)).days // 7
+
+
+def plan_weekly(
+    weekly: Weekly,
+    class_of: Mapping[str, str],
+    week: int,
+    minutes: float | None = None,
+    only: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """The weekly shards of `week`: one per target, never cut short (no plateau).
+
+    The row is `week` modulo the rotation's length; `minutes` replaces both times for a
+    manual run, `only` keeps the named targets.
+    """
+    row = weekly.rotation[week % len(weekly.rotation)]
+    wanted = [(t, "deep", weekly.deep_cores, weekly.deep_minutes) for t in row] + [
+        (t, "long", weekly.long_cores, weekly.long_minutes) for t in weekly.long_targets
+    ]
+    missing = sorted({t for t, *_ in wanted} - set(class_of))
+    if missing:
+        raise ValueError(f"no class in xtask/fuzz.toml for: {', '.join(missing)}")
+    return [
+        {
+            "name": f"weekly-{target}",
+            "class": kind,
+            "targets": [target],
+            "cores": cores,
+            "minutes": minutes if minutes is not None else time,
+            "plateau_minutes": None,
+        }
+        for target, kind, cores, time in wanted
+        if not only or target in only
+    ]
+
+
 def select_targets(listed: Sequence[str], only: str) -> list[str]:
     """`listed`, or the comma- or space-separated names of `only` (each must exist)."""
     wanted = [name for name in re.split(r"[,\s]+", only.strip()) if name]
@@ -197,11 +265,11 @@ def select_targets(listed: Sequence[str], only: str) -> list[str]:
     return sorted(set(wanted))
 
 
-def corpus_run(run_gh: Run, repo: str, branch: str) -> str:
-    """The id of the run holding the newest kept `fuzz-corpus` artifact of `branch`, or ''."""
+def corpus_run(run_gh: Run, repo: str, branch: str, artifact: str = CORPUS_ARTIFACT) -> str:
+    """The id of the run holding the newest kept `artifact` of `branch`, or ''."""
     listed = run_gh(
         "api",
-        f"repos/{repo}/actions/artifacts?name={CORPUS_ARTIFACT}&per_page=30",
+        f"repos/{repo}/actions/artifacts?name={artifact}&per_page=30",
         "--jq",
         ".artifacts | map({expired, run: .workflow_run.id, "
         "branch: .workflow_run.head_branch, created: .created_at}) | .[] | @json",
@@ -248,9 +316,15 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
         args.targets_file.read_text(encoding="utf-8").split() if args.targets_file
         else sorted(class_of)
     )  # fmt: skip
-    targets = select_targets(listed, args.only)
     minutes = float(args.minutes) if str(args.minutes).strip() else None
-    shards = plan_shards(classes, class_of, targets, minutes)
+    week = int(args.week) if str(args.week).strip() else week_of()
+    if args.weekly:
+        only = select_targets(listed, args.only) if args.only.strip() else []
+        shards = plan_weekly(read_weekly(args.config), class_of, week, minutes, only)
+        targets = [t for s in shards for t in s["targets"]]
+    else:
+        targets = select_targets(listed, args.only)
+        shards = plan_shards(classes, class_of, targets, minutes)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
     previous = ""
@@ -270,8 +344,21 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
         f"| {s['name']} | {', '.join(s['targets'])} | {s['cores']} | {s['minutes']:g} |\n"
         for s in shards
     )
+    rotation = ""
+    if args.weekly:
+        rows_of = read_weekly(args.config).rotation
+        current = week % len(rows_of)
+        lines = [
+            f"- **{n + 1}: {', '.join(row)}**" if n == current else f"- {n + 1}: {', '.join(row)}"
+            for n, row in enumerate(rows_of)
+        ]
+        rotation = (
+            f"Weekly rotation, week {current + 1} of {len(rows_of)} "
+            "(the row this run fuzzes in bold):\n\n" + "\n".join(lines) + "\n\n"
+        )
     summarise(
-        f"### Fuzz plan: {len(targets)} targets in {len(shards)} shards\n\n"
+        f"### Fuzz plan{' (weekly)' if args.weekly else ''}: {len(targets)} targets in "
+        f"{len(shards)} shards\n\n{rotation}"
         f"Corpus carried from run: {previous or 'none (the seeds only)'}\n\n"
         f"| Shard | Targets | Cores | Minutes each |\n|---|---|---|---|\n{rows}"
     )
@@ -441,8 +528,8 @@ def read_triage(folder: Path) -> list[Crash]:
     return list(found.values())
 
 
-def known_issues(run_gh: Run, repo: str) -> dict[str, int]:
-    """The open issues labelled `area:fuzzing`: each signature marker's issue number."""
+def known_issues(run_gh: Run, repo: str, pattern: re.Pattern[str] = MARKER) -> dict[str, int]:
+    """The open issues labelled `area:fuzzing`: each marker's (of `pattern`) issue number."""
     found: dict[str, int] = {}
     page = 1
     while True:
@@ -454,7 +541,7 @@ def known_issues(run_gh: Run, repo: str) -> dict[str, int]:
         )
         issues = [json.loads(line) for line in text.splitlines() if line.strip()]
         for issue in issues:
-            key = marker_of(issue["body"])
+            key = marker_of(issue["body"], pattern)
             if key:
                 found.setdefault(key, issue["number"])
         if len(issues) < 100:
@@ -625,6 +712,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning.add_argument("--only", default="", help="targets to fuzz (default: all)")
     planning.add_argument("--minutes", default="", help="minutes per target, over the class's")
     planning.add_argument("--out", type=Path, default=Path("fuzz-plan"))
+    planning.add_argument("--weekly", action="store_true", help="plan the weekly deep run")
+    planning.add_argument("--week", default="", help="the rotation's week (default: this one)")
     planning.add_argument("--no-corpus", action="store_true", help="do not look for a corpus")
     sharding = commands.add_parser("shard", help="fuzz one shard's targets")
     sharding.add_argument("--plan", type=Path, default=Path("fuzz-plan"))

@@ -21,6 +21,18 @@ name: Engine fuzz
 # another branch prints what it would file. Jobs state their permissions: only
 # `report` writes (issues), only `plan` and `merge` read other runs' artifacts.
 #
+# The weekly deep run and the bug-history benchmark (#2782) are fuzz-weekly.yml's
+# schedule (Sundays; a workflow ci.yml calls has none of its own), or Run workflow
+# here with `mode` weekly. The plan then takes
+# six `deep` targets of this week's row of xtask/fuzz.toml's `[weekly] rotation`
+# (4 cores for 4 hours, never cut short) and `session`, `serve` and `mcp` (2
+# hours), a shard each, through the same shards, merge and report as the nights.
+# The `history` jobs put each fixed bug of crates/opentide-fuzz/history/*.patch
+# back in a temporary worktree and time the engine to its first crash (30
+# minutes at most); `history-report` adds the times to `history.json`, carried
+# from week to week as the `fuzz-history` artifact (never committed), prints them
+# in the summary, and opens one capped, deduped issue per bug not found.
+#
 # Not yet here (#2764's follow-ups): the reach merge and its gate (#2763's
 # `cargo xtask coverage fuzz` over the merged corpus), the inputs-a-second
 # summary against a floor, and the engine built once with the crates each class
@@ -36,6 +48,18 @@ on:
         description: "Targets to fuzz, comma-separated (empty: all)"
         type: string
         default: ""
+      mode:
+        description: "nightly (every target by class) or weekly (the rotation's deep targets, the long ones and the bug history)"
+        type: string
+        default: "nightly"
+      week:
+        description: "Weekly: the rotation's row to fuzz, counted from 0 (empty: this week's)"
+        type: string
+        default: ""
+      history-minutes:
+        description: "Weekly: minutes each fixed bug may take to be found (empty: 30)"
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       minutes:
@@ -44,6 +68,18 @@ on:
         default: ""
       targets:
         description: "Targets to fuzz, comma-separated (empty: all)"
+        type: string
+        default: ""
+      mode:
+        description: "nightly (every target by class) or weekly (the rotation's deep targets, the long ones and the bug history)"
+        type: string
+        default: "nightly"
+      week:
+        description: "Weekly: the rotation's row to fuzz, counted from 0 (empty: this week's)"
+        type: string
+        default: ""
+      history-minutes:
+        description: "Weekly: minutes each fixed bug may take to be found (empty: 30)"
         type: string
         default: ""
 
@@ -62,19 +98,32 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       shard-count: ${{ steps.plan.outputs.shard-count }}
       corpus-run: ${{ steps.plan.outputs.corpus-run }}
+      mode: ${{ steps.mode.outputs.mode }}
     env:
       GH_TOKEN: ${{ github.token }}
       # A branch carries its own corpus: development's nights, development's.
       BASE_BRANCH: ${{ github.ref_name }}
       MINUTES: ${{ inputs.minutes }}
       TARGETS: ${{ inputs.targets }}
+      WEEK: ${{ inputs.week }}
+      MODE: ${{ inputs.mode || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The mode
+        id: mode
+        run: |
+          case "${MODE}" in
+            nightly | weekly) echo "mode=${MODE}" >> "${GITHUB_OUTPUT}" ;;
+            *) echo "::error::mode is nightly or weekly, not '${MODE}'"; exit 1 ;;
+          esac
       - name: The shards and the corpus to start from
         id: plan
-        run: python3 scripts/ci/nightly_fuzz.py plan --minutes "${MINUTES}" --only "${TARGETS}" --out fuzz-plan
+        run: |
+          weekly=()
+          if [[ "${MODE}" == "weekly" ]]; then weekly=(--weekly --week "${WEEK}"); fi
+          python3 scripts/ci/nightly_fuzz.py plan "${weekly[@]}" --minutes "${MINUTES}" --only "${TARGETS}" --out fuzz-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-plan
@@ -233,3 +282,104 @@ jobs:
           else
             python3 scripts/ci/nightly_fuzz.py report --triage fuzz-triage --dry-run --known
           fi
+
+  # The bug-history benchmark (scripts/ci/fuzz_history.py): each fixed bug of
+  # crates/opentide-fuzz/history/*.patch put back in a temporary worktree, and
+  # the time the engine takes to its first crash (30 minutes at most). A bug
+  # per runner: the engine is built with the patch, so no two share a build.
+  history:
+    name: History (#${{ matrix.issue }})
+    needs: plan
+    if: needs.plan.outputs.mode == 'weekly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # One per history/<issue>.patch (tests/test_ci/test_workflows.py holds the two).
+        issue: ["2272", "1926", "1927", "1928"]
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      MINUTES: ${{ inputs.history-minutes || '30' }}
+      ISSUE: ${{ matrix.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      - name: Put the bug back and hunt it
+        run: python3 scripts/ci/fuzz_history.py run --issue "${ISSUE}" --minutes "${MINUTES}" --out fuzz-history-result
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-history-result-${{ matrix.issue }}
+          path: fuzz-history-result
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The times, the record carried to next week, and the issues.
+  history-report:
+    name: Fuzz history
+    needs: [plan, history]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'weekly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two reports at once would both read the open issues before either files.
+    concurrency:
+      group: fuzz-history-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # last week's fuzz-history artifact
+      issues: write # an issue per bug not found
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Last week's record
+        id: previous
+        run: python3 scripts/ci/fuzz_history.py previous
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.previous.outputs.history-run != ''
+        with:
+          name: fuzz-history
+          path: fuzz-history-previous
+          run-id: ${{ steps.previous.outputs.history-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-history-result-*
+          path: fuzz-history-results
+          merge-multiple: true
+      - name: Record the times and open the issues
+        run: |
+          mkdir -p fuzz-history-results
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            mode=(--file-issues)
+          else
+            mode=(--dry-run --known)
+          fi
+          python3 scripts/ci/fuzz_history.py report --results fuzz-history-results \
+            --previous fuzz-history-previous/history.json --out fuzz-history "${mode[@]}"
+      - name: Upload the record for next week
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-history
+          path: fuzz-history/history.json
+          if-no-files-found: error
+          retention-days: 90

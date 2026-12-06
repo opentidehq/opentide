@@ -13,7 +13,8 @@
 //!
 //! It builds a second instrumented workspace, which takes minutes, so it is
 //! `#[ignore]`: `cargo test -p opentide-fuzz --test bug_history -- --ignored
-//! --nocapture`. #2782 runs it every week. `OPENTIDE_HISTORY_TARGET` names the
+//! --nocapture`. #2782 times every patch each week (`scripts/ci/fuzz_history.py`,
+//! `engine-fuzz.yml`'s `history` jobs): the first crash, in 30 minutes at most. `OPENTIDE_HISTORY_TARGET` names the
 //! Cargo target directory of the copy, to keep it from build to build.
 
 use std::path::{Path, PathBuf};
@@ -239,6 +240,66 @@ fn first_crash(crashes: &Path, started: std::time::SystemTime) -> Option<Duratio
 #[ignore = "builds the engine in a copy of the workspace, which takes minutes (#2782 runs it weekly)"]
 fn the_engine_finds_2272_on_kql_in_a_minute() {
     finds(2272, "kql");
+}
+
+#[test]
+#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
+fn the_engine_finds_1926_on_semantic_in_a_minute() {
+    finds(1926, "semantic");
+}
+
+#[test]
+#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
+fn the_engine_finds_1927_on_semantic_in_a_minute() {
+    finds(1927, "semantic");
+}
+
+#[test]
+#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
+fn the_engine_finds_1928_on_semantic_in_a_minute() {
+    finds(1928, "semantic");
+}
+
+#[test]
+fn every_history_patch_has_its_inputs_and_a_target() {
+    let history = repository().join("crates/opentide-fuzz/history");
+    let table: toml::Table = std::fs::read_to_string(history.join("targets.toml"))
+        .unwrap_or_else(|error| panic!("history/targets.toml: {error}"))
+        .parse()
+        .unwrap_or_else(|error| panic!("history/targets.toml is TOML: {error}"));
+    let mut patches = Vec::new();
+    for entry in
+        std::fs::read_dir(&history).unwrap_or_else(|error| panic!("the history folder: {error}"))
+    {
+        let path = entry
+            .unwrap_or_else(|error| panic!("an entry: {error}"))
+            .path();
+        if path.extension().is_some_and(|e| e == "patch") {
+            let issue = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            patches.push(issue.to_owned());
+        }
+    }
+    patches.sort();
+    let mut listed: Vec<String> = table.keys().cloned().collect();
+    listed.sort();
+    assert_eq!(
+        patches, listed,
+        "history/targets.toml names every patch's issue"
+    );
+    for issue in &patches {
+        assert!(
+            history.join(format!("{issue}.inputs")).is_file(),
+            "history/{issue}.inputs is missing"
+        );
+        let target = table[issue].as_str().unwrap_or_default();
+        assert!(
+            opentide_fuzz::find(target).is_some(),
+            "#{issue}: {target} is no fuzz target"
+        );
+    }
 }
 
 #[test]

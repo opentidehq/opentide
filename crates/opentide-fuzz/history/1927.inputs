@@ -1,0 +1,2 @@
+# The saved inputs that reproduce #1927 with the patch applied (see 2272.inputs).
+crates/opentide-fuzz/seeds/semantic/nested-alias-expansion.yaml
