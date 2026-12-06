@@ -18,7 +18,7 @@
 use super::Catalog;
 use super::scan::{
     HiddenRule, Order, base_search, closing_bracket, command_word, count_nested_scan, cut,
-    end_of_macro, end_quoted, read_word, skip_comment, skip_ws_and_comments, walk_pipelines,
+    end_quoted, macro_end, read_word, skip_comment, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use std::collections::HashSet;
@@ -217,7 +217,11 @@ fn search_terms(source: &str, start: usize, end: usize) -> Vec<Term> {
             continue;
         }
         if bytes[i] == b'`' {
-            let next = end_of_macro(bytes, i, end);
+            // A backtick that opens no macro is a stray character to the lexer: no term.
+            let Some(next) = macro_end(bytes, i, end) else {
+                i += 1;
+                continue;
+            };
             if brackets == 0 {
                 out.push(Term {
                     start: i,

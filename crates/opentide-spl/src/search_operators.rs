@@ -414,19 +414,23 @@ fn is_field(source: &str, at: usize, end: usize) -> bool {
 /// (ADR 0014 §5). The two were copies of one rule.
 pub(crate) use super::scan::skip_hidden;
 
-/// This module's own copy of [`skip_hidden`], as it was: what the tests hold
-/// the shared rule to.
+/// This module's own copy of [`skip_hidden`] (the lexer's comment and macro rules, #2828,
+/// #2840): what the tests hold the shared rule to.
 #[cfg(test)]
 pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     if i >= end {
         return None;
     }
-    if bytes[i..end].starts_with(b"```") {
-        let close = bytes[i + 3..end]
-            .windows(3)
-            .position(|run| run == b"```")
-            .map_or(end, |at| i + 3 + at + 3);
+    // A comment ends after the whole run of backticks that closes it; one that never closes is
+    // no comment (its backticks are read one by one, as the lexer does).
+    if bytes[i..end].starts_with(b"```")
+        && let Some(at) = bytes[i + 3..end].windows(3).position(|run| run == b"```")
+    {
+        let mut close = i + 3 + at + 3;
+        while close < end && bytes[close] == b'`' {
+            close += 1;
+        }
         return Some(close);
     }
     match bytes[i] {
@@ -445,12 +449,26 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             }
             Some(end)
         }
-        b'`' => Some(
-            bytes[i + 1..end]
+        // A macro is a name, then a closing backtick or `(` arguments ending in `)` and a closing
+        // backtick; any other backtick hides nothing.
+        b'`' => {
+            let name = bytes[i + 1..end]
                 .iter()
-                .position(|b| *b == b'`')
-                .map_or(end, |at| i + 1 + at + 1),
-        ),
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            let after = i + 1 + name;
+            if name == 0 || after >= end {
+                return None;
+            }
+            match bytes[after] {
+                b'`' => Some(after + 1),
+                b'(' => {
+                    let close = bytes[after..end].iter().position(|b| *b == b'`')? + after;
+                    (close > after + 1 && bytes[close - 1] == b')').then_some(close + 1)
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

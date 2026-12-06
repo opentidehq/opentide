@@ -156,10 +156,28 @@ pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
     }
 }
 
-/// The reference comment scan: the end of the ```` ``` ```` comment at `i`.
+/// Whether a closing run of three backticks starts at or after `j`, before `stop`.
+pub open spec fn comment_shut(b: Seq<u8>, j: int, stop: int) -> bool
+    decreases stop - j,
+{
+    if stop - j >= 3 && j >= 0 {
+        if ticks(b, j) {
+            true
+        } else {
+            comment_shut(b, j + 1, stop)
+        }
+    } else {
+        false
+    }
+}
+
+/// The reference comment scan at `i`: the end of the ```` ``` ```` comment, and `None` for a
+/// comment that never closes: the lexer (`scan_tick`) reads no comment there either, but stray
+/// backticks (one of them can still open a macro) and then the text after them as any other
+/// (#2840).
 pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
     let stop = stop_at(b, end);
-    if 0 <= i && stop - i >= 3 && ticks(b, i) {
+    if 0 <= i && stop - i >= 3 && ticks(b, i) && comment_shut(b, i + 3, stop) {
         Some(comment_close(b, i + 3, stop))
     } else {
         None
@@ -196,26 +214,61 @@ pub open spec fn quoted_ref(b: Seq<u8>, start: int, end: int) -> int {
     }
 }
 
-/// The end of a macro's body from `j`: after the first backtick, or `stop`.
-pub open spec fn macro_close(b: Seq<u8>, j: int, stop: int) -> int
+/// Whether `c` is a byte of a macro's name (`[A-Za-z0-9_]`).
+pub open spec fn is_name_byte(c: u8) -> bool {
+    (0x30u8 <= c && c <= 0x39u8) || (0x41u8 <= c && c <= 0x5Au8) || (0x61u8 <= c && c <= 0x7Au8)
+        || c == 0x5Fu8
+}
+
+/// The end of the run of name bytes that starts at `j`, no further than `stop`.
+pub open spec fn name_end(b: Seq<u8>, j: int, stop: int) -> int
     decreases stop - j,
 {
-    if j < 0 || j >= stop || stop > b.len() {
-        stop
-    } else if b[j] == 0x60u8 {
-        j + 1
+    if 0 <= j < stop && stop <= b.len() && is_name_byte(b[j]) {
+        name_end(b, j + 1, stop)
     } else {
-        macro_close(b, j + 1, stop)
+        j
     }
 }
 
-/// The reference macro scan from the backtick at `start`.
-pub open spec fn macro_ref(b: Seq<u8>, start: int, end: int) -> int {
-    let stop = stop_at(b, end);
-    if start < 0 || start >= stop {
-        stop
+/// The first backtick at or after `j` and before `stop`, or `stop`.
+pub open spec fn first_tick(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() {
+        if b[j] == 0x60u8 {
+            j
+        } else {
+            first_tick(b, j + 1, stop)
+        }
     } else {
-        macro_close(b, start + 1, stop)
+        stop
+    }
+}
+
+/// The reference macro scan at the backtick at `start`, the lexer's rule (`scan_tick`): a name
+/// (`[A-Za-z0-9_]+`), then a closing backtick, or `(` arguments with no backtick that end in `)`
+/// and a closing backtick. `None` where the lexer reads no macro (a stray backtick).
+pub open spec fn macro_ref(b: Seq<u8>, start: int, end: int) -> Option<int> {
+    let stop = stop_at(b, end);
+    if start < 0 || start >= stop || b[start] != 0x60u8 {
+        None
+    } else {
+        let n = name_end(b, start + 1, stop);
+        if n == start + 1 || n >= stop {
+            None
+        } else if b[n] == 0x60u8 {
+            Some(n + 1)
+        } else if b[n] == 0x28u8 {
+            let c = first_tick(b, n + 1, stop);
+            if c < stop && c > n + 1 && b[c - 1] == 0x29u8 {
+                Some(c + 1)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 }
 
@@ -229,7 +282,7 @@ pub open spec fn skip_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
     } else if b[i] == 0x22u8 || b[i] == 0x27u8 {
         Some(quoted_ref(b, i, stop))
     } else if b[i] == 0x60u8 {
-        Some(macro_ref(b, i, stop))
+        macro_ref(b, i, stop)
     } else {
         None
     }
@@ -289,16 +342,42 @@ proof fn lemma_quote_close(b: Seq<u8>, j: int, stop: int, quote: u8)
     }
 }
 
-proof fn lemma_macro_close(b: Seq<u8>, j: int, stop: int)
+proof fn lemma_name_end(b: Seq<u8>, j: int, stop: int)
     requires
-        0 <= j,
+        0 <= j <= stop,
     ensures
-        j <= stop ==> j <= macro_close(b, j, stop) <= stop,
-        j > stop ==> macro_close(b, j, stop) == stop,
+        j <= name_end(b, j, stop) <= stop,
     decreases stop - j,
 {
-    if 0 <= j < stop && stop <= b.len() && b[j] != 0x60u8 {
-        lemma_macro_close(b, j + 1, stop);
+    if j < stop && stop <= b.len() && is_name_byte(b[j]) {
+        lemma_name_end(b, j + 1, stop);
+    }
+}
+
+proof fn lemma_first_tick(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j <= stop,
+    ensures
+        j <= first_tick(b, j, stop) <= stop,
+    decreases stop - j,
+{
+    if j < stop && stop <= b.len() && b[j] != 0x60u8 {
+        lemma_first_tick(b, j + 1, stop);
+    }
+}
+
+proof fn lemma_macro_ref(b: Seq<u8>, start: int, end: int)
+    ensures
+        macro_ref(b, start, end) matches Some(r) ==> 0 <= start < r && r <= stop_at(b, end)
+            && r <= b.len(),
+{
+    let stop = stop_at(b, end);
+    if 0 <= start < stop && b[start] == 0x60u8 {
+        lemma_name_end(b, start + 1, stop);
+        let n = name_end(b, start + 1, stop);
+        if n < stop && n > start + 1 && b[n] == 0x28u8 {
+            lemma_first_tick(b, n + 1, stop);
+        }
     }
 }
 
@@ -314,7 +393,7 @@ pub proof fn lemma_skip_ref(b: Seq<u8>, i: int, end: int)
         lemma_comment_close(b, i + 3, stop);
     } else if 0 <= i < stop {
         lemma_quote_close(b, i + 1, stop, b[i]);
-        lemma_macro_close(b, i + 1, stop);
+        lemma_macro_ref(b, i, stop);
     }
 }
 
@@ -355,13 +434,13 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> (r: Option<usiz
         return Some(end_quoted(bytes, i, stop));
     }
     if bytes[i] == b'`' {
-        return Some(end_of_macro(bytes, i, stop));
+        return macro_end(bytes, i, stop);
     }
     None
 }
 
-/// The end of the ```` ``` ```` comment that starts at `i`, or `end` if it
-/// is not closed before; `None` if none starts there.
+/// The end of the ```` ``` ```` comment that starts at `i`; `None` if no run of three starts
+/// there, or the comment is not closed before `end` (the lexer reads none either: #2840).
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usize>)
     ensures
         opt(r) == comment_ref(source.spec_bytes(), i as int, end as int),
@@ -380,6 +459,11 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
                 comment_close(bytes@, j as int, stop as int) == comment_close(
                     bytes@,
                     i + 3,
+                    stop as int,
+                ),
+                comment_shut(bytes@, j as int, stop as int) == comment_shut(
+                    bytes@,
+                    i as int + 3,
                     stop as int,
                 ),
             decreases stop - j,
@@ -410,7 +494,8 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> (r: Option<usi
             }
             return Some(k);
         }
-        return Some(stop);
+        // No closing run: no comment (the lexer reads none either).
+        return None;
     }
     None
 }
@@ -461,40 +546,71 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> (r: usize)
     stop
 }
 
-/// The end of the macro that starts at the backtick at `start`, or `end` if
-/// it is not closed before.
-pub(crate) fn end_of_macro(bytes: &[u8], start: usize, end: usize) -> (r: usize)
+/// The end of the macro that starts at the backtick at `start`, before `end`: the lexer's rule
+/// (a name, then a closing backtick or `(` arguments ending in `)` and a closing backtick).
+/// `None` for a backtick that opens no macro: the lexer reads it as a stray character.
+pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> (r: Option<usize>)
     ensures
-        r == macro_ref(bytes@, start as int, end as int),
-        r <= end,
-        start < end && start < bytes@.len() ==> start < r,
+        opt(r) == macro_ref(bytes@, start as int, end as int),
+        r matches Some(n) ==> start < n <= end && n <= bytes@.len(),
 {
     let stop = within(bytes, end);
-    if start >= stop {
-        return stop;
+    proof {
+        lemma_macro_ref(bytes@, start as int, end as int);
+    }
+    if start >= stop || bytes[start] != b'`' {
+        return None;
     }
     let mut i = start + 1;
     proof {
-        lemma_macro_close(bytes@, i as int, stop as int);
+        lemma_name_end(bytes@, i as int, stop as int);
     }
-    while i < stop && bytes[i] != b'`'
+    while i < stop
+        && ((b'0' <= bytes[i] && bytes[i] <= b'9') || (b'A' <= bytes[i] && bytes[i] <= b'Z')
+            || (b'a' <= bytes[i] && bytes[i] <= b'z') || bytes[i] == b'_')
         invariant
-            start < i <= stop,
+            start + 1 <= i <= stop,
             stop <= bytes@.len(),
-            macro_close(bytes@, i as int, stop as int) == macro_close(
+            name_end(bytes@, i as int, stop as int) == name_end(
                 bytes@,
-                start + 1,
+                start as int + 1,
                 stop as int,
             ),
         decreases stop - i,
     {
         i += 1;
     }
-    if i < stop {
-        i + 1
-    } else {
-        stop
+    if i == start + 1 || i >= stop {
+        return None;
     }
+    if bytes[i] == b'`' {
+        return Some(i + 1);
+    }
+    if bytes[i] != b'(' {
+        return None;
+    }
+    let open = i;
+    let mut j = open + 1;
+    proof {
+        lemma_first_tick(bytes@, j as int, stop as int);
+    }
+    while j < stop && bytes[j] != b'`'
+        invariant
+            open + 1 <= j <= stop,
+            stop <= bytes@.len(),
+            first_tick(bytes@, j as int, stop as int) == first_tick(
+                bytes@,
+                open as int + 1,
+                stop as int,
+            ),
+        decreases stop - j,
+    {
+        j += 1;
+    }
+    if j >= stop || j <= open + 1 || bytes[j - 1] != b')' {
+        return None;
+    }
+    Some(j + 1)
 }
 
 } // verus!
