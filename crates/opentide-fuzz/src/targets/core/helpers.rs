@@ -1,0 +1,318 @@
+//! The small functions of `opentide-core` the engines lean on, each held to a
+//! reference: `word_start`, `strip_bom_at`, `nonempty_range`,
+//! `end_on_last_line`, `CharLines` and the masking functions, and `shell_word`
+//! against a POSIX unquoter.
+
+use arbitrary::{Result, Unstructured};
+use opentide_core::mask::{mask_identifiers, mask_secrets};
+use opentide_core::text::{shell_line, shell_word};
+use opentide_core::{
+    CharLines, end_on_last_line, nonempty_range, strip_bom, strip_bom_at, word_start,
+};
+
+use crate::input::text;
+
+pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+    match u.arbitrary::<u8>()? % 6 {
+        0 => words(u),
+        1 => ranges(u),
+        2 => lines(u),
+        3 => secrets(u),
+        4 => identifiers(u),
+        _ => shell(u),
+    }
+}
+
+/// A text made of what these functions tell apart.
+fn piece(u: &mut Unstructured<'_>, max: usize) -> Result<String> {
+    let mut out = String::new();
+    for _ in 0..u.int_in_range(0..=max)? {
+        out.push_str(match u.int_in_range(0..=9)? {
+            0 => "a",
+            1 => "b1",
+            2 => "é",
+            3 => "😀",
+            4 => " ",
+            5 => "\n",
+            6 => "-",
+            7 => "_",
+            8 => "\u{feff}",
+            _ => "*",
+        });
+    }
+    Ok(out)
+}
+
+fn words(u: &mut Unstructured<'_>) -> Result<()> {
+    let text = piece(u, 16)?;
+    let predicates: [fn(char) -> bool; 3] = [
+        char::is_alphanumeric,
+        |c| c.is_ascii_alphanumeric() || c == '_',
+        |c| !c.is_whitespace(),
+    ];
+    let keep = predicates[usize::from(u.int_in_range(0..=2u8)?)];
+    let start = word_start(&text, keep);
+    assert!(text.is_char_boundary(start), "{start} in {text:?}");
+    assert!(text[start..].chars().all(keep), "{start} in {text:?}");
+    assert!(
+        text[..start].chars().next_back().is_none_or(|c| !keep(c)),
+        "{start} in {text:?}: the run goes on to the left"
+    );
+
+    // The mark of a mark: a BOM is not a column.
+    let offset = match u.int_in_range(0..=2)? {
+        0 => usize::MAX,
+        _ => usize::from(u.arbitrary::<u8>()?),
+    };
+    let (stripped, moved) = strip_bom_at(&text, offset);
+    assert_eq!(stripped, strip_bom(&text));
+    let shift = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    assert_eq!(stripped, &text[shift..]);
+    assert_eq!(moved, offset.saturating_sub(shift));
+    Ok(())
+}
+
+/// A coordinate: small, at the edge, or anywhere.
+fn coordinate(u: &mut Unstructured<'_>) -> Result<usize> {
+    Ok(match u.int_in_range(0..=3)? {
+        0 => usize::MAX - usize::from(u.int_in_range(0..=2u8)?),
+        1 => usize::from(u.int_in_range(0..=3u8)?),
+        2 => usize::from(u.arbitrary::<u8>()?),
+        _ => u.arbitrary::<usize>()?,
+    })
+}
+
+/// Whether `(line, column)` comes after `(start_line, start_column)`.
+fn after(line: usize, column: usize, start_line: usize, start_column: usize) -> bool {
+    (line, column) > (start_line, start_column)
+}
+
+fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
+    let [line, column, end_line, end_column] = [
+        coordinate(u)?,
+        coordinate(u)?,
+        coordinate(u)?,
+        coordinate(u)?,
+    ];
+    // A range that marks at least one character.
+    let (l, c, el, ec) = nonempty_range(line, column, end_line, end_column);
+    assert_eq!((l, c), (line, column));
+    if after(end_line, end_column, line, column) {
+        assert_eq!((el, ec), (end_line, end_column));
+    } else {
+        assert_eq!((el, ec), (line, column.saturating_add(1)));
+    }
+    if column < usize::MAX {
+        assert!(after(el, ec, line, column));
+    }
+
+    // The end of a span on the line of its last character.
+    let last_length = if u.arbitrary::<bool>()? {
+        Some(coordinate(u)?)
+    } else {
+        None
+    };
+    let (rl, rc) = end_on_last_line(line, column, end_line, end_column, last_length);
+    assert!(
+        rl <= end_line,
+        "{line} {column} {end_line} {end_column} {last_length:?}"
+    );
+    if end_column != 1 || end_line <= line {
+        assert_eq!((rl, rc), (end_line, end_column));
+    }
+    if after(end_line, end_column, line, column) && column < usize::MAX {
+        assert!(
+            after(rl, rc, line, column),
+            "{line} {column} {end_line} {end_column} {last_length:?}: {rl} {rc}"
+        );
+    }
+    Ok(())
+}
+
+/// `CharLines`, held to a pass over the characters.
+fn lines(u: &mut Unstructured<'_>) -> Result<()> {
+    let source = piece(u, 24)?;
+    let table = CharLines::new(&source);
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    for line in 0..starts.len() + 2 {
+        let expected = starts.get(line).copied().unwrap_or(0);
+        assert_eq!(
+            table.line_start_byte(line),
+            expected,
+            "line {line} of {source:?}"
+        );
+    }
+    let asked = usize::from(u.arbitrary::<u8>()?);
+    for offset in (0..=source.len() + 2).chain([asked, usize::MAX]) {
+        let (index, line, column) = table.mark(&source, offset);
+        let end = source.floor_char_boundary(offset.min(source.len()));
+        let before = &source[..end];
+        assert_eq!(
+            index,
+            before.chars().count(),
+            "offset {offset} of {source:?}"
+        );
+        assert_eq!(
+            line,
+            before.matches('\n').count(),
+            "offset {offset} of {source:?}"
+        );
+        let line_chars = before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+        assert_eq!(column, line_chars, "offset {offset} of {source:?}");
+    }
+    Ok(())
+}
+
+/// Secrets, and what masking them says.
+fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
+    let body = piece(u, 20)?;
+    let mut secrets: Vec<String> = Vec::new();
+    for _ in 0..u.int_in_range(0..=3)? {
+        secrets.push(piece(u, 4)?);
+    }
+    let mask = ["***", "*", "", "é", "<x>"][usize::from(u.int_in_range(0..=4u8)?)];
+    let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    let out = mask_secrets(&body, &refs, mask);
+
+    // A secret longer than the mask cannot be formed again from what is left:
+    // none of them is in the output (an empty secret is none).
+    let live: Vec<&&str> = refs.iter().filter(|s| !s.is_empty()).collect();
+    if refs.iter().all(|s| s.len() > mask.len()) {
+        for secret in &live {
+            assert!(
+                !out.contains(**secret),
+                "{secret:?} is in {out:?} (from {body:?}, masked by {mask:?}, {refs:?})"
+            );
+        }
+    }
+    // Nothing to mask, nothing changed.
+    if live.iter().all(|secret| !body.contains(**secret)) {
+        assert_eq!(out, body, "{refs:?}");
+    }
+    assert_eq!(mask_secrets(&body, &[], mask), body);
+    Ok(())
+}
+
+/// Whether `c` is a character a word is made of.
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+/// `mask_identifiers`, read by hand: left to right, at each position the
+/// first identifier of the list that starts there with no word character
+/// before it and none after it is replaced.
+fn masked_by_hand(text: &str, identifiers: &[&str], mask: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while at < text.len() {
+        let before = text[..at].chars().next_back();
+        let found = identifiers.iter().find(|id| {
+            !id.is_empty()
+                && text[at..].starts_with(**id)
+                && !before.is_some_and(word_char)
+                && !text[at + id.len()..].chars().next().is_some_and(word_char)
+        });
+        if let Some(id) = found {
+            out.push_str(mask);
+            at += id.len();
+        } else {
+            let c = text[at..].chars().next().expect("a character");
+            out.push(c);
+            at += c.len_utf8();
+        }
+    }
+    out
+}
+
+fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
+    let body = piece(u, 20)?;
+    let mut ids: Vec<String> = Vec::new();
+    for _ in 0..u.int_in_range(0..=3)? {
+        let id = piece(u, 3)?;
+        if !id.is_empty() {
+            ids.push(id);
+        }
+    }
+    let mask = ["***", "*", "", "é"][usize::from(u.int_in_range(0..=3u8)?)];
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(
+        mask_identifiers(&body, &refs, mask),
+        masked_by_hand(&body, &refs, mask),
+        "{refs:?} in {body:?} by {mask:?}"
+    );
+    Ok(())
+}
+
+/// A POSIX shell's reading of a line into words: whitespace separates,
+/// single quotes keep everything, double quotes keep everything but `\` before
+/// `"`, `\`, `$`, backtick or a newline, and `\` outside quotes keeps the next
+/// character. `None` for a line with an open quote.
+fn unquote(line: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => words.extend(word.take()),
+            '\'' => {
+                let current = word.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => current.push(c),
+                    }
+                }
+            }
+            '"' => {
+                let current = word.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => match chars.next()? {
+                            c @ ('"' | '\\' | '$' | '`') => current.push(c),
+                            '\n' => {}
+                            c => {
+                                current.push('\\');
+                                current.push(c);
+                            }
+                        },
+                        c => current.push(c),
+                    }
+                }
+            }
+            '\\' => match chars.next()? {
+                '\n' => {}
+                c => word.get_or_insert_with(String::new).push(c),
+            },
+            c => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word);
+    Some(words)
+}
+
+fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+    let mut words: Vec<String> = Vec::new();
+    for _ in 0..u.int_in_range(1..=4)? {
+        words.push(match u.int_in_range(0..=5)? {
+            0 => String::new(),
+            1 => "it's \"quoted\" $HOME `x` \\ end".to_owned(),
+            2 => " lead\ttab\nline ".to_owned(),
+            3 => piece(u, 6)?,
+            _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
+        });
+    }
+    for word in &words {
+        assert_eq!(
+            unquote(&shell_word(word)),
+            Some(vec![word.clone()]),
+            "{word:?} quoted as {}",
+            shell_word(word)
+        );
+    }
+    let line = shell_line(words.iter().map(String::as_str));
+    assert_eq!(unquote(&line), Some(words.clone()), "{words:?} as {line}");
+    Ok(())
+}

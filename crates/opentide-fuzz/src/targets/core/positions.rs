@@ -1,0 +1,198 @@
+//! Positions: byte offsets and LSP positions, whose columns count UTF-16
+//! units. A reference reads the text a character at a time and every
+//! conversion is held to it, with and without a line table.
+
+use arbitrary::{Result, Unstructured};
+use opentide_core::{
+    ByteSpan, LineIndex, Position, char_offset, line_index_installed, offset_to_position,
+    position_to_offset, scans_from_the_start, span_to_range, utf16_len, utf16_prefix,
+    utf16_to_points, with_line_index,
+};
+
+use crate::input::text;
+use crate::oracles::{self, budgets};
+
+/// The longest text read: the reference is a pass over it for each offset.
+const MAX_TEXT: usize = 1536;
+
+/// The position of the char boundary at or before `offset`, by reading the
+/// text: the line counts `\n`, the column the UTF-16 units since the last.
+fn position_by_hand(text: &str, offset: usize) -> Position {
+    let end = text.floor_char_boundary(offset.min(text.len()));
+    let (mut line, mut column) = (0u32, 0u32);
+    for c in text[..end].chars() {
+        if c == '\n' {
+            line += 1;
+            column = 0;
+        } else {
+            column += c.len_utf16() as u32;
+        }
+    }
+    Position::new(line, column)
+}
+
+/// The offset of a position, by reading the text: a line past the end is the
+/// text's end, a column past the end of its line is the line's end, and a
+/// column inside a surrogate pair is after the character.
+fn offset_by_hand(text: &str, position: Position) -> usize {
+    let mut start = 0;
+    for _ in 0..position.line {
+        match text[start..].find('\n') {
+            Some(at) => start += at + 1,
+            None => return text.len(),
+        }
+    }
+    let line = text[start..].split('\n').next().unwrap_or("");
+    let mut units = 0;
+    for (at, c) in line.char_indices() {
+        if units >= position.character {
+            return start + at;
+        }
+        units += c.len_utf16() as u32;
+    }
+    start + line.len()
+}
+
+pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+    // Positions to ask for, then the text.
+    let asked: Vec<(u8, u8)> = (0..u.int_in_range(0..=8)?)
+        .map(|_| Ok((u.arbitrary::<u8>()?, u.arbitrary::<u8>()?)))
+        .collect::<Result<_>>()?;
+    let text = text(u);
+    let text = &text[..text.floor_char_boundary(MAX_TEXT)];
+
+    assert_eq!(
+        utf16_len(text) as usize,
+        text.encode_utf16().count(),
+        "{text:?}"
+    );
+
+    let index = LineIndex::new(text);
+    let mut boundaries = vec![0];
+    boundaries.extend(text.char_indices().skip(1).map(|(at, _)| at));
+    if !text.is_empty() {
+        boundaries.push(text.len());
+    }
+    let mut last = Position::default();
+    for &offset in &boundaries {
+        let position = offset_to_position(text, offset);
+        assert_eq!(
+            position,
+            position_by_hand(text, offset),
+            "offset {offset} of {text:?}"
+        );
+        assert!(
+            (position.line, position.character) >= (last.line, last.character),
+            "positions go forward: {text:?}"
+        );
+        last = position;
+        // The inverse, on every character boundary.
+        assert_eq!(
+            position_to_offset(text, position),
+            offset,
+            "{position:?} of {text:?}"
+        );
+        // The table answers as the scan does.
+        assert_eq!(
+            index.position(offset),
+            position,
+            "offset {offset} of {text:?}"
+        );
+        assert_eq!(index.offset(position), offset, "{position:?} of {text:?}");
+    }
+    // An offset inside a character counts from the character's start.
+    for offset in 0..=text.len() {
+        let by_hand = position_by_hand(text, offset);
+        assert_eq!(
+            offset_to_position(text, offset),
+            by_hand,
+            "offset {offset} of {text:?}"
+        );
+        assert_eq!(
+            index.position(offset),
+            by_hand,
+            "offset {offset} of {text:?}"
+        );
+    }
+    // Any position: past the end of a line, of the text, inside a pair.
+    let lines = text.matches('\n').count() as u32 + 1;
+    let mut positions: Vec<Position> = asked
+        .iter()
+        .map(|&(line, column)| Position::new(u32::from(line) % (lines + 2), u32::from(column)))
+        .collect();
+    positions.push(Position::new(u32::MAX, u32::MAX));
+    positions.push(Position::new(0, u32::MAX));
+    for position in positions {
+        let offset = position_to_offset(text, position);
+        assert_eq!(
+            offset,
+            offset_by_hand(text, position),
+            "{position:?} of {text:?}"
+        );
+        assert!(text.is_char_boundary(offset), "{position:?} of {text:?}");
+        assert_eq!(index.offset(position), offset, "{position:?} of {text:?}");
+    }
+
+    // Spans: converted in one table, none by a scan from the start, and each
+    // range ends on a character in UTF-8 and UTF-16.
+    let spans: Vec<ByteSpan> = boundaries
+        .windows(2)
+        .map(|pair| ByteSpan::new(pair[0], pair[1]))
+        .chain([ByteSpan::new(0, text.len())])
+        .collect();
+    let before = scans_from_the_start();
+    let ranges: Vec<_> = with_line_index(text, || {
+        assert!(line_index_installed(text));
+        spans
+            .iter()
+            .map(|span| span_to_range(text, *span))
+            .collect()
+    });
+    oracles::linear_work(
+        "scans of the text from its start",
+        text.len(),
+        (scans_from_the_start() - before) as u64,
+        budgets::SCANS,
+    );
+    oracles::ranges_valid(text, &ranges);
+    for (span, range) in spans.iter().zip(&ranges) {
+        assert_eq!(*range, span_to_range(text, *span), "{span:?} of {text:?}");
+        assert_eq!(*range, index.range(*span), "{span:?} of {text:?}");
+    }
+
+    lines_of(text, &asked);
+    Ok(())
+}
+
+/// The per-line conversions: UTF-16 columns and code points.
+fn lines_of(text: &str, asked: &[(u8, u8)]) {
+    for line in text.split('\n') {
+        for &(units, points) in asked {
+            let (units, points) = (u32::from(units), usize::from(points));
+            // The fewest chars that reach the column.
+            let mut taken = 0;
+            let mut reached = 0;
+            for c in line.chars() {
+                if reached >= units {
+                    break;
+                }
+                reached += c.len_utf16() as u32;
+                taken += 1;
+            }
+            assert_eq!(utf16_to_points(line, units), taken, "{units} in {line:?}");
+            let at = line
+                .char_indices()
+                .nth(points)
+                .map_or(line.len(), |(at, _)| at);
+            assert_eq!(char_offset(line, points), at, "{points} in {line:?}");
+            assert_eq!(
+                utf16_prefix(line, points),
+                line.chars()
+                    .take(points)
+                    .map(char::len_utf16)
+                    .sum::<usize>(),
+                "{points} in {line:?}"
+            );
+        }
+    }
+}
