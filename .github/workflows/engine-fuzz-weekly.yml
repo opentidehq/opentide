@@ -48,6 +48,10 @@ on:
         description: "The nextest filter of the replay (empty: the saved inputs of every target)"
         type: string
         default: ""
+      corpus-branch:
+        description: "The branch whose nightly corpus to read (empty: this branch's, else development's)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -70,7 +74,7 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
     env:
       GH_TOKEN: ${{ github.token }}
-      BASE_BRANCH: ${{ github.ref_name }}
+      BASE_BRANCH: ${{ inputs.corpus-branch || github.ref_name }}
       PER_CRATE: ${{ inputs.per-crate || '200' }}
       CRATES: ${{ inputs.crates }}
       # `cargo mutants --list` reads the manifests only: the runner's stable cargo.

@@ -498,6 +498,29 @@ def test_the_corpus_runs_are_the_newest_and_the_newest_a_week_older() -> None:
     assert wf.corpus_runs(lambda *a, **k: "", "o/r", "development") == ("", "")
 
 
+def test_a_branch_without_a_nightly_reads_developments_corpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("BASE_BRANCH", "ci/some-change")
+    listing = "\n".join(
+        json.dumps({"expired": False, "run": run, "branch": branch, "created": created})
+        for run, branch, created in (
+            (7, "development", "2026-12-06T03:00:00Z"),
+            (6, "development", "2026-11-29T03:00:00Z"),
+        )
+    )
+    assert wf.corpus_runs_command(argparse.Namespace(), run_gh=lambda *a, **k: listing) == 0
+    outputs = dict(line.split("=", 1) for line in (tmp_path / "outputs").read_text().splitlines())
+    assert outputs == {"corpus-run": "7", "previous-run": "6"}
+    # A branch with a nightly of its own reads that.
+    monkeypatch.setenv("BASE_BRANCH", "development")
+    assert wf.corpus_runs_command(argparse.Namespace(), run_gh=lambda *a, **k: "") == 0
+    assert "No `fuzz-corpus` artifact" in (tmp_path / "summary.md").read_text()
+
+
 # --- The last release --------------------------------------------------------------
 
 

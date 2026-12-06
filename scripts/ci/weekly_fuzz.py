@@ -114,6 +114,8 @@ MAX_ISSUES = 10
 #: The epic every issue names.
 EPIC = "#2759"
 SHARDS_FILE = "shards.json"
+#: The branch whose nightly corpus a run on another branch reads when that branch has none.
+DEFAULT_BRANCH = "development"
 
 #: The query languages the fuzz targets read, and the extension `validate query --file`
 #: reads each in (a language of `docs/cli/validate.md`).
@@ -500,6 +502,9 @@ def corpus_runs_command(args: argparse.Namespace, run_gh: Run = gh) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     branch = os.environ.get("BASE_BRANCH", "development")
     current, previous = corpus_runs(run_gh, repo, branch)
+    if not current and branch != DEFAULT_BRANCH:
+        # A branch under test has no nightly of its own: development's corpus will do.
+        current, previous = corpus_runs(run_gh, repo, DEFAULT_BRANCH)
     summarise(
         "### Corpora\n\n"
         + (
