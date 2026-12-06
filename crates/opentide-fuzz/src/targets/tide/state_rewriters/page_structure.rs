@@ -113,7 +113,10 @@ fn baseline() -> &'static BTreeMap<(String, String), Shape> {
     BASE.get_or_init(|| {
         let mut base = BTreeMap::new();
         for flavor in FLAVORS {
-            for (path, page) in render_all(&Names::plain(), flavor).unwrap_or_default() {
+            for (path, page) in render_all(&Names::plain(), flavor)
+                .unwrap_or_default()
+                .pages
+            {
                 if let Some(place) = place(&path) {
                     base.insert((flavor.to_owned(), place), shape(&page));
                 }
@@ -252,7 +255,10 @@ mod tests {
     #[test]
     fn a_plain_page_has_nothing_more_than_itself() {
         for flavor in FLAVORS {
-            for (path, page) in render_all(&Names::plain(), flavor).unwrap_or_default() {
+            for (path, page) in render_all(&Names::plain(), flavor)
+                .unwrap_or_default()
+                .pages
+            {
                 assert_eq!(
                     problems(flavor, &path, &page, true),
                     Vec::<Problem>::new(),

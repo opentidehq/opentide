@@ -642,7 +642,14 @@ fn workspace(names: &Names) -> Option<(std::sync::Arc<MemoryFs>, Workspace)> {
 /// Every page, index page and export of the workspace of `names`, in the
 /// flavour `flavor`: each page reads without markup that a name made, and
 /// each export is JSON. `None` when the workspace does not render.
-pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, String)>, String> {
+/// What a render wrote: the pages by path, and the exports that failed.
+#[derive(Default)]
+pub(super) struct Rendered {
+    pub(super) pages: Vec<(String, String)>,
+    pub(super) export_errors: Vec<String>,
+}
+
+pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Rendered, String> {
     let (fs, workspace) = workspace(names).ok_or("the workspace does not open")?;
     let resolved = &workspace.configuration().resolved;
     let settings = Settings::resolve(
@@ -684,19 +691,22 @@ pub(super) fn render_all(names: &Names, flavor: &str) -> Result<Vec<(String, Str
         })
         .collect();
     let export_settings = exports::Settings::new(workspace.configuration(), workspace.root());
+    let mut export_errors = Vec::new();
     for target in exports::Target::ALL {
-        if let Ok(output) =
-            exports::export(target, workspace.index(), &export_settings, &vocabularies)
-        {
-            assert!(
+        match exports::export(target, workspace.index(), &export_settings, &vocabularies) {
+            Ok(output) => assert!(
                 serde_json::from_slice::<serde_json::Value>(&output.bytes).is_ok(),
                 "the {} export is not JSON: {}",
                 target.name(),
                 String::from_utf8_lossy(&output.bytes)
-            );
+            ),
+            Err(error) => export_errors.push(format!("{}: {}", target.name(), error.detail)),
         }
     }
-    Ok(written)
+    Ok(Rendered {
+        pages: written,
+        export_errors,
+    })
 }
 
 /// A page reads as the page of plain names does, in what a name can add
@@ -777,10 +787,17 @@ fn check_pages(names: &Names, flavor: &str) {
         eprintln!("docs: {rendered} of {tried} workspaces rendered, {skipped} skipped");
     }
     match result {
-        Ok(written) => {
+        Ok(rendered) => {
+            let written = &rendered.pages;
+            if !rendered.export_errors.is_empty() && EXPORT_ERRORS.fetch_add(1, Relaxed) == 0 {
+                eprintln!(
+                    "docs: an export failed: {}",
+                    rendered.export_errors.join("; ")
+                );
+            }
             let paths: Vec<&str> = written.iter().map(|(path, _)| path.as_str()).collect();
             let complete = super::page_structure::complete(flavor, &paths);
-            for (path, page) in &written {
+            for (path, page) in written {
                 no_markup_from_a_name(flavor, path, page, names, complete);
             }
         }
@@ -794,6 +811,8 @@ fn check_pages(names: &Names, flavor: &str) {
 
 /// How many workspaces `check_pages` rendered and skipped in this process.
 static RENDERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// How many renders had an export fail.
+static EXPORT_ERRORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
@@ -802,7 +821,13 @@ mod tests {
 
     #[test]
     fn the_plain_workspace_renders_its_pages() {
-        let written = render_all(&Names::plain(), "github").unwrap_or_else(|why| panic!("{why}"));
+        let rendered = render_all(&Names::plain(), "github").unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(
+            rendered.export_errors,
+            Vec::<String>::new(),
+            "the exports of plain names"
+        );
+        let written = rendered.pages;
         assert!(
             written.iter().any(|(path, _)| path.contains("rules/")),
             "{:?}",

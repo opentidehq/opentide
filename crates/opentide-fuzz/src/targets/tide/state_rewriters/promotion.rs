@@ -18,12 +18,13 @@
 //! changed, and one that writes nothing has nothing to move.
 
 use arbitrary::Unstructured;
-use opentide_compile::promotion::{promote_block_statuses, splice_spans};
+use opentide_compile::promotion::{Error, promote_block_statuses, replacement, splice_spans};
 use opentide_schema::configuration::merge::to_json;
 use opentide_schema::node;
 use serde_json::Value;
 
 use crate::input::rest;
+use crate::known;
 
 /// The most a rule file of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
@@ -200,8 +201,105 @@ fn promote(target: &str, statuses: &[String], text: &str) {
             }
         }
         Ok(None) => assert!(!moves, "a status to promote was left as it was:\n{text:?}"),
-        Err(_) => {}
+        // A promotion that fails says why, and only these are the file's: a
+        // target that is no YAML, an anchor, an alias or a merge key, a platform
+        // key that is not a plain string. Anything else is a refusal of a file
+        // the promotion could have written.
+        Err(error) => {
+            // An anchor-only target is written plain and refused when read
+            // back (#2875); the class is that case and no other.
+            let anchor_only = matches!(error, Error::Refused(_))
+                && target.starts_with('&')
+                && replacement(target).is_ok_and(|written| written == target);
+            // A target with a flow indicator is written plain into a flow
+            // mapping (#2877): the class is that, for a file that has one.
+            let flow_target = matches!(error, Error::Refused(_) | Error::Unreadable(_))
+                && target.contains([',', '[', ']', '{', '}'])
+                && text.contains('{')
+                && replacement(target).is_ok_and(|written| written == target);
+            if flow_target {
+                known::fail(
+                    "promotion_flow_target",
+                    &format!(
+                        "promotion_flow_target: {target:?} is written plain into a flow mapping: {error:?}"
+                    ),
+                );
+                return;
+            }
+            if anchor_only {
+                known::fail(
+                    "promotion_anchor_target",
+                    &format!("promotion_anchor_target: {target:?} is written unquoted: {error:?}"),
+                );
+                return;
+            }
+            assert!(
+                error_is_expected(&error, &document, target, text),
+                "an unexpected {error:?} promoting {statuses:?} to {target:?} in {text:?}"
+            );
+        }
     }
+}
+
+/// Whether `error` is one a file like this may give.
+fn error_is_expected(error: &Error, document: &node::Document, target: &str, text: &str) -> bool {
+    match error {
+        // The target, or the text promoted from it, does not read.
+        // (or a block scalar status, which the read-back may find is no YAML).
+        Error::Unreadable(_) => node::load(target).is_err() || block_scalar_status(text),
+        // An anchor, an alias or a merge key is in the file.
+        Error::Refused(_) => {
+            text.contains("<<")
+                || text.contains('&')
+                || text.contains('*')
+                || block_scalar_status(text)
+        }
+        Error::NonStringKey(_) => platform_key_is_no_plain_string(document),
+    }
+}
+
+/// The file has a block scalar status (`status: |` or `>-`). The promotion
+/// replaces the text inside it and keeps its header, so a quoted target is
+/// text there, and a literal block's trailing line break is part of the
+/// value: the read-back check finds a different value and refuses (or finds
+/// no YAML), which is the check doing its work, so such a file may be refused.
+fn block_scalar_status(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.contains("status") && line.trim_end().ends_with(['|', '>', '-', '+']))
+}
+
+/// A key of `configurations` that YAML 1.1 reads as something else than a
+/// string, or that is not a scalar at all: a number, a boolean, null, a
+/// timestamp, a collection. Conservative: any key that is not a word of
+/// letters, digits, `_`, `-` or `.`, or is one of the words that are values.
+fn platform_key_is_no_plain_string(document: &node::Document) -> bool {
+    use opentide_schema::tree::Value as Yaml;
+    let Some(Yaml::Map(entries)) = document.root_node().map(|root| root.value()) else {
+        return false;
+    };
+    entries
+        .iter()
+        .filter(|entry| entry.key.as_str() == Some("configurations"))
+        .any(|entry| {
+            let Yaml::Map(platforms) = entry.value.value() else {
+                return false;
+            };
+            platforms.iter().any(|platform| {
+                let Some(key) = platform.key.as_str() else {
+                    return true;
+                };
+                let word = !key.is_empty()
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                    && key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+                let value = matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "y" | "n" | "yes" | "no" | "on" | "off" | "true" | "false" | "null"
+                );
+                !word || value
+            })
+        })
 }
 
 /// What a generated rule file's pieces are drawn from.
