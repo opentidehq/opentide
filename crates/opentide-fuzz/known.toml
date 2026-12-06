@@ -30,3 +30,14 @@ target = "jsonc"
 code = "jsonc_single_quote"
 issue = 2869
 reason = "jsonc::parse reads a single-quoted string as a string"
+
+[[known]]
+target = "yara"
+input = "known/yara/empty-text-string"
+issue = 2961
+
+[[class]]
+target = "yara"
+code = "reparses"
+issue = 2961
+reason = "yara::format rewrites a text the analysis reports as yara_parse_error (an empty text string)"
