@@ -79,9 +79,8 @@ pub fn lossless(text: &str, tree: &str) {
     );
 }
 
-/// Whether tokens must cover every byte, or only keep their order. `Whole` has
-/// a caller for KQL's and YARA-L's lexemes only; the other lexers that promise
-/// it are #2804's.
+/// Whether tokens must cover every byte, or only keep their order. `Whole` is the
+/// promise of every language's lexer (`targets/lang.rs`, `lexeme_spans`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     /// Highlight tokens: only the parts of the text that mean something have
@@ -359,22 +358,6 @@ pub mod budgets {
     pub const SCANS: Budget = Budget {
         per_byte: 0,
         fixed: 0,
-    };
-    /// The same for a Tide YAML file only (`targets::lang::Work::check` picks it
-    /// for `LanguageId::TideYaml`). The Tide target asks `analyze` and then
-    /// hover, completion and signature help at four offsets: each of the twelve
-    /// requests converts its offset with `position_to_offset`, which always
-    /// scans the text from its start (it has no table of its own). Measured
-    /// under #2774: 12 to 16 scans on inputs of 166 to 4537 bytes, the same
-    /// count whatever the size, so the work is a constant number of linear
-    /// scans, not one scan a finding. 16 is the measured maximum; a count that
-    /// grows with the text, or one more scan a request, fails.
-    ///
-    /// A known deviation from the zero budget above, tracked in #2825; the
-    /// exit condition is to fix the requests and delete this budget (temporary).
-    pub const TIDE_SCANS: Budget = Budget {
-        per_byte: 0,
-        fixed: 16,
     };
     /// `opentide_spl::nested_scans` (debug builds).
     pub const SPL_NESTED: Budget = Budget {

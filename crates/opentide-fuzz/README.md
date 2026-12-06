@@ -23,7 +23,8 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 
 | Area | Targets | What each does with its input |
 |------|---------|-------------------------------|
-| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | The input's text (up to its first invalid UTF-8 byte) goes through `analyze()`, then hover, completion and signature help at four offsets. No parse may take a repair (`opentide_parse::repairs`) |
+| `lang` | `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `datadog`, `exabeam`, `yara`, `yaral` | Three setting bytes (the platform, which picks the dialect; the profile; the ES\|QL stack), then the input's text (up to its first invalid UTF-8 byte). It goes through `analyze()` and, under the drawn setting, the engine; then hover, completion and signature help at twelve offsets drawn from the text and its token edges, semantic tokens (checked against the highlight tokens), `compiled_kql` and `compiled_spl` (re-parse), and for YARA `format` (idempotent, re-parses), `rename`, `references`, `definition` and `folding`. KQL, SPL, ES\|QL and EQL queries that parse are also rewritten (comments, whitespace, a renamed `let`, parentheses) and must keep their diagnostic codes. No parse may take a repair (`opentide_parse::repairs`). The requests of the language server host that are not the analysis crate's (`documentHighlight`, `selectionRange`, `documentSymbol`, `prepareRename`, `codeAction`, `completionItem/resolve`, `inlayHint`, `codeLens`, `documentLink`) are driven by the `session` target of #2777, which sends every request the server advertises. `tide` takes no setting. |
+| `lang` | `query_at` | Four bytes (language, platform, position, stack), then a query: `analyze_query_at`, `validate_position` and `StackTarget::parse`; a rule with no platform is refused alone; an ES\|QL stack that does not parse checks every stack; at the rule position the findings have the codes of the same query in its platform's rule block, for the 14 pairs of platform and language that have a block holding one query (sentinel and defender KQL, splunk, crowdstrike, carbon black, graylog and elastic Lucene, elastic ES\|QL, EQL and Kibana KQL, datadog, exabeam, sysdig Falco, bitdefender YARA), not for YARA-L or HarfangLab's YARA, with the codes a block raises from its other fields left out (`BLOCK_ONLY`); the work counters hold it like a language target's |
 | `tide` | `tide` | The same, for a Tide YAML file (raw bytes, or an object from the generators), and its index, outline, links, lens and inlay hints |
 | `tide` | `from_node` | An object file (raw, or generated) converted into every model; each error's span lies in the document and a value that converts writes back and reads back equal |
 | `tide` | `config` | Configuration TOML: the first byte picks the file, then the buffer, then `\0`-separated field paths placed as findings; hover and completion walk the schemas |
@@ -31,8 +32,10 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `tide` | `revisions` | An object file through `revisions::dispatch::{select, read}` (they agree), `load_keeping_repeated_keys` (it loses no entry), and, when it reads, `migration::{path, chain}` and `migrate_to`: a migrated object validates (written and read back it is the same) and migrating twice changes nothing |
 | `tide` | `config_resolve` | Configuration folders: `configuration::{toml::parse, resolve, merge_layers, checks}`, `parse_lint_config` and `merge_sharing`. Every finding names a key of the document it is about, the merge keeps every layer's keys |
 | `tide` | `vocabularies` | `Vocabulary::{parse, from_file}` and `version::parse_version`: a version reads back from what it prints, a valid vocabulary reads with every key at its versions |
-| `lsp` | `protocol` | `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
-| `lsp` | `framing` | The bytes as a client's raw stream, headers included |
+| `lsp` | `protocol` | A drawn `initialize` (as `session`'s), then `\0`-separated message bodies framed as an LSP session; no handler may answer `-32603` |
+| `lsp` | `framing` | The bytes as a client's raw stream, headers included, after a framed `initialize` when the draw asks for one |
+| `lsp` | `session` | A drawn client (workspace or none, UTF-8 positions, push or pull, watching, supplied workspace) and a drawn sequence of typed operations (open, edit a range, save, rename, files changed, `opentide/didChangeWorkspace`, cancel, every advertised request) as one batch through `serve`. A server told every change must agree with a fresh one on the final files (diagnostics, document symbols, semantic tokens, formatting); every range lies in its document; no `-32603`. All its disk changes are made before the server starts, so `message_session` carries the stale-cache check |
+| `lsp` | `message_session` | The same session, one message at a time through `MessageSession::handle` (the WASM host's entry), each disk change just before its message. Both targets draw a small share of odd operations: an edit of a buffer that is not open, a stale version, an end column past the line, two changes in one notification, a repeated `didOpen`, a `didClose` of nothing. Not drawn: a position inside a surrogate pair, a line past the end, a request after `shutdown` |
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
 | `tide` | `state` | A deployment state shard (`Shard::from_file`/`load`/`render`), a rule file's vendor ids (`migrate::plan`, then `migrate-state` over a workspace in memory) and a review window (`Window::parse`). A shard that loads renders to itself; a migration leaves every id in its shard, strips whole lines and does nothing the second time |
@@ -54,7 +57,7 @@ answer.
 
 | Oracle | Statement | Used by |
 |--------|-----------|---------|
-| `lossless(text, tree)` | the tree prints back the input | every language target but SPL (#2791: its parser is private): the tree's text; for YARA only a tiling check, its CST token spans laid end to end |
+| `lossless(text, tree)` | the tree prints back the input | every language target: the tree's text (SPL's through `opentide_spl::syntax::parse`); for YARA only a tiling check, its CST token spans laid end to end |
 | `tokens_tile(text, spans, cover)` | sorted, in bounds, on characters, no overlap; no gap with `Cover::Whole` | every language target (highlight tokens, `Sparse`; KQL's and YARA-L's lexemes, `Whole`); a token's range is also held to its span's place |
 | `ranges_valid(text, ranges)`, `spans_valid` | both ends in the text, start <= end, on characters in UTF-8 and UTF-16 | every language target: diagnostics and tokens |
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
@@ -161,6 +164,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
   tolerant one, and the replay opens a tolerant one for seeds and corpora and a **strict** one for each
   known input and each `regressions/` input. With no scope open, nothing is tolerated, so each check's own
   tests are strict.
+- A row tolerates its code for every input of its target, so a target narrows what it tolerates itself: it runs the checks that must stay strict inside a strict `known::Scope`.
 - A known input must still fail, tolerated or not, and `every_class_row_has_a_known_input_that_reproduces_it`
   fails when a class has no `[[known]]` input of its target that fails with a message containing its
   `code`. The fix removes both rows and moves the input to `regressions/<target>/`.
@@ -171,7 +175,7 @@ reason = "the tree drops a byte after a lone surrogate escape"
 is split, what a `\0` means. Saved inputs are bytes, so a change to the reading changes what they
 exercise. A change to how a target reads its bytes bumps its `format` and converts its saved inputs in
 the same pull request. A saved bug's input must still fail with the bug put back (check it by hand:
-revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774): they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`. The targets of `state_rewriters` (`state`, `promotion`, `rewriters`, `docs`) read a mode byte first too, then what their module's header says; the modes that take text take it as it is, so a saved input is readable apart from its first byte or two.
+revert the fix, run `<target>_saved`, restore the fix). Every target is at format 1 but `tide`, `from_node` and `semantic`, at format 2 (#2774: they read a mode byte first, and a saved input of format 1 is the same bytes after a `0`), and the language targets, at format 2 (three setting bytes in front of the text: saved inputs of `crates/testdata` get `0 0 0` in front when read, and the files of `seeds/` and `regressions/` were rewritten with them). The targets of `state_rewriters` (`state`, `promotion`, `rewriters`, `docs`) read a mode byte first too, then what their module's header says; the modes that take text take it as it is, so a saved input is readable apart from its first byte or two.
 
 ## Adding a target
 

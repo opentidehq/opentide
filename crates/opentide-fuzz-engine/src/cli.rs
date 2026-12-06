@@ -75,6 +75,11 @@ pub fn run(args: &Args) -> ExitCode {
         hooks::regions().counters(),
         hooks::regions().snapshot().len()
     );
+    // The targets run tolerantly, as every driver of them does: a fault class
+    // `known.toml` lists does not stop a run that is looking for others
+    // (`opentide_fuzz::known::Scope`; the loop runs on this thread).
+    let _scope = opentide_fuzz::find(name)
+        .map(|target| opentide_fuzz::known::Scope::enter(target.name, false));
     match engine::fuzz(&options) {
         Ok(report) => {
             print_report(&report);
