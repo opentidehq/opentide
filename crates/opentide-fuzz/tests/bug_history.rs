@@ -1,11 +1,14 @@
 //! The bug-history check (#2769): the engine finds a bug that was fixed, put
 //! back, in a minute.
 //!
-//! `history/<issue>.patch` puts one fixed bug back. The test applies it in a
-//! copy of the workspace (a `git worktree`, so the real tree is never touched),
-//! builds the engine there once, and runs `cargo xtask fuzz run <target> --seed S
-//! --minutes 1` for several seeds. Each run must end on a crash (exit status 1)
-//! within 60 s, and its crashing input must be in the run's `crashes` folder.
+//! `history/<issue>.patch` puts one fixed bug back, and `history/<issue>.inputs`
+//! lists the saved inputs that reproduce it (the engine starts from `regressions/`:
+//! a fuzzer that was given the bug's own input would find it at once). The test
+//! applies the patch in a copy of the workspace (a `git worktree`, so the real
+//! tree is never touched), removes those inputs there, builds the engine once, and
+//! runs `cargo xtask fuzz run <target> --cores N --seed S --minutes 1` for several
+//! seeds. `fuzz run` goes on after a crash until the time is up, so each run is
+//! timed to its **first crash file**, which must come within 60 s of its start.
 //!
 //! It builds a second instrumented workspace, which takes minutes, so it is
 //! `#[ignore]`: `cargo test -p opentide-fuzz --test bug_history -- --ignored
@@ -14,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The seeds: five different ones.
 const SEEDS: [u64; 5] = [1, 2, 3, 5, 8];
@@ -49,6 +52,20 @@ impl Copy {
             .unwrap_or_else(|error| panic!("git runs: {error}"));
         assert!(made.success(), "git worktree add failed");
         Self { root, repository }
+    }
+
+    /// Removes the files `list` names, one a line (`#` starts a comment).
+    fn remove(&self, list: &Path) {
+        let text = std::fs::read_to_string(list)
+            .unwrap_or_else(|error| panic!("{}: {error}", list.display()));
+        for path in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            std::fs::remove_file(self.root.join(path))
+                .unwrap_or_else(|error| panic!("{path}: {error}"));
+        }
     }
 
     fn apply(&self, patch: &Path) {
@@ -89,7 +106,9 @@ impl Drop for Copy {
 fn finds(issue: u32, target: &str) {
     let parent = tempfile::tempdir().unwrap_or_else(|error| panic!("a scratch folder: {error}"));
     let copy = Copy::make(parent.path());
-    copy.apply(&repository().join(format!("crates/opentide-fuzz/history/{issue}.patch")));
+    let history = repository().join("crates/opentide-fuzz/history");
+    copy.apply(&history.join(format!("{issue}.patch")));
+    copy.remove(&history.join(format!("{issue}.inputs")));
     let target_dir = std::env::var_os("OPENTIDE_HISTORY_TARGET")
         .map_or_else(|| parent.path().join("target"), PathBuf::from);
 
@@ -102,16 +121,19 @@ fn finds(issue: u32, target: &str) {
         "the engine does not build with #{issue} put back"
     );
 
+    let cores = cores();
     let mut times = Vec::new();
     for seed in SEEDS {
         let out = parent.path().join(format!("out-{seed}"));
-        let started = Instant::now();
+        let started = std::time::SystemTime::now();
         let status = copy
             .xtask(
                 &target_dir,
                 &[
                     "run",
                     target,
+                    "--cores",
+                    &cores.to_string(),
                     "--seed",
                     &seed.to_string(),
                     "--minutes",
@@ -122,24 +144,50 @@ fn finds(issue: u32, target: &str) {
             )
             .status()
             .unwrap_or_else(|error| panic!("cargo runs: {error}"));
-        let took = started.elapsed();
-        eprintln!("#{issue} on {target}, seed {seed}: exit {status}, {took:.1?}");
+        let first = first_crash(&out.join("crashes"), started);
+        eprintln!(
+            "#{issue} on {target}, seed {seed}, {cores} cores: exit {status}, first crash after {first:?}"
+        );
         assert_eq!(
             status.code(),
             Some(1),
-            "seed {seed}: the run did not end on a crash (exit {status})"
+            "seed {seed}: no crash was kept (exit {status})"
         );
-        let crashes = std::fs::read_dir(out.join("crashes"))
-            .map(|entries| entries.count())
-            .unwrap_or(0);
-        assert!(crashes > 0, "seed {seed}: a crash and no input saved");
+        let took = first.unwrap_or_else(|| {
+            panic!(
+                "seed {seed}: a crash was kept and no input is in {}",
+                out.display()
+            )
+        });
         assert!(
             took < LIMIT,
             "seed {seed}: found in {took:.1?}, not under {LIMIT:?}"
         );
         times.push(took);
     }
-    eprintln!("#{issue} found on {target} for every seed: {times:.1?}");
+    eprintln!("#{issue} found on {target} with {cores} cores for every seed: {times:.1?}");
+}
+
+/// The cores a run uses: `OPENTIDE_HISTORY_CORES`, else what the machine has (at
+/// most 8).
+fn cores() -> usize {
+    std::env::var("OPENTIDE_HISTORY_CORES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+        .clamp(1, 8)
+}
+
+/// How long after `started` the first input in `crashes` was written: the
+/// earliest modification time of a file that is not a `.json` report.
+fn first_crash(crashes: &Path, started: std::time::SystemTime) -> Option<Duration> {
+    std::fs::read_dir(crashes)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_none_or(|e| e != "json"))
+        .filter_map(|entry| entry.metadata().ok()?.modified().ok())
+        .filter_map(|written| written.duration_since(started).ok())
+        .min()
 }
 
 #[test]
