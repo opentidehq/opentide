@@ -789,17 +789,21 @@ mod tests {
         );
     }
 
-    /// With the rows of the two known leniencies loaded and a tolerant scope,
-    /// a disagreement that is neither still fails: the rows hide those two
-    /// and nothing else.
+    /// The three leniencies of #2841, #2855 and #2869 are fixed and have no row
+    /// in `known.toml`: a tolerant scope hides none of them, nor any other
+    /// disagreement.
     #[test]
-    fn the_rows_hide_the_known_leniencies_and_no_other_disagreement() {
+    fn no_disagreement_is_hidden_by_a_row() {
         let _scope = crate::known::Scope::enter("jsonc", false);
-        compare("[1 2]", &value("[1,2]"));
-        compare("\"a\nb\"", &value("\"a\\nb\""));
-        compare("'abc'", &value("\"abc\""));
-        let other = std::panic::catch_unwind(|| compare("[1,2]", &value("[1,3]")));
-        assert!(other.is_err(), "a different value was tolerated");
+        for (text, lenient_reading) in [
+            ("[1 2]", "[1,2]"),
+            ("\"a\nb\"", "\"a\\nb\""),
+            ("'abc'", "\"abc\""),
+            ("[1,2]", "[1,3]"),
+        ] {
+            let result = std::panic::catch_unwind(|| compare(text, &value(lenient_reading)));
+            assert!(result.is_err(), "{text:?}: a disagreement was tolerated");
+        }
         let other = std::panic::catch_unwind(|| compare("{\"a\":1}", &Err("refused".into())));
         assert!(other.is_err(), "a refusal was tolerated");
     }
