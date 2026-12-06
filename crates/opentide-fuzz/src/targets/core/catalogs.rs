@@ -13,8 +13,8 @@
 
 use arbitrary::{Result, Unstructured};
 use opentide_analysis::{
-    AnalyzeRequest, Catalog, LanguageId, MemoryWorkspace, analyze, catalog_is_workspace,
-    check_visibility, declare_dataset, enter_catalog, install_catalog,
+    AnalyzeRequest, Catalog, DatasetDeclaration, LanguageId, MemoryWorkspace, analyze,
+    catalog_is_workspace, check_visibility, declare_dataset, enter_catalog, install_catalog,
 };
 use opentide_core::datasets::{DatasetKind, Declaration, DeclaredDatasets, glob_matches};
 use opentide_core::json::{Json, TomlTable};
@@ -362,38 +362,30 @@ fn applied(text: &str, range: Range, new_text: &str) -> String {
     format!("{}{new_text}{}", &text[..start], &text[end..])
 }
 
-/// Whether `text` assigns `logsources` as a static array (`logsources = [..]`)
-/// at the top level, as opposed to writing `[[logsources]]` tables: the shape
-/// #2795 is about. Top-level keys come before the first table header, so the
-/// scan stops at a line that starts one, and it skips what a multi-line
-/// string (`"""` or `'''`) holds.
-fn has_static_logsources(text: &str) -> bool {
-    let mut open: Option<&str> = None;
-    for line in text.lines() {
-        if let Some(quote) = open {
-            if line.contains(quote) {
-                open = None;
-            }
-            continue;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('[') {
-            return false;
-        }
-        if trimmed
-            .strip_prefix("logsources")
-            .is_some_and(|rest| rest.trim_start().starts_with('='))
-        {
-            return true;
-        }
-        // A multi-line string opened here and not closed on the line.
-        for quote in ["\"\"\"", "'''"] {
-            if line.matches(quote).count() % 2 == 1 {
-                open = Some(quote);
-            }
-        }
+/// Whether `declare_dataset` may refuse to edit `base`, as #2846 refuses, and
+/// no more:
+///
+/// 1. the file is not TOML (`ImDocument::parse` fails; `toml` is the same
+///    parser, so one read stands for it);
+/// 2. `DeclaredDatasets::from_visibility` errs: its one error is the file not
+///    being TOML, so it is case 1 (an entry with no name, a name that is not a
+///    string, or an entry that is not a table is left out, never an error);
+/// 3. `logsources` is there and is neither an array of tables (`[[logsources]]`)
+///    nor a static array: a value of another type, an inline table, or a
+///    `[logsources]` table;
+/// 4. `insert_into_array` errs, which it does for a static array that holds
+///    an entry that is not an inline table, and when the array's span cannot
+///    be located, which a document read from the text always has (that one is
+///    a finding if it fires).
+fn refusal_is_justified(base: &str) -> bool {
+    let Ok(table) = toml::from_str::<TomlTable>(base) else {
+        return true;
+    };
+    match table.0.member("logsources") {
+        None => false,
+        Some(Json::Array(items)) => items.iter().any(|item| item.as_object().is_none()),
+        Some(_) => true,
     }
-    false
 }
 
 fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
@@ -419,37 +411,47 @@ fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
         }),
         _ => Some(text(u).to_owned()),
     };
-    let edit = declare_dataset(old.as_deref(), &platform, &name);
-    assert!(!edit.title.is_empty());
-
     // The editor's range is in the text without its mark.
     let base = old.as_deref().map_or("", opentide_core::strip_bom);
+    let edit = match declare_dataset(old.as_deref(), &platform, &name) {
+        DatasetDeclaration::Edit(edit) => edit,
+        DatasetDeclaration::AlreadyDeclared => {
+            // The file declares it already: nothing to add, and it says so.
+            let declared = DeclaredDatasets::from_visibility(base).unwrap_or_else(|error| {
+                panic!("declared already, and not TOML: {error}\n{base:?}")
+            });
+            assert!(
+                declared.names(&platform).iter().any(|n| n == name.trim()),
+                "declare_dataset says {name:?} is declared for {platform}, and it is not\n{base:?}"
+            );
+            return Ok(());
+        }
+        DatasetDeclaration::Refused(reason) => {
+            assert!(!reason.is_empty(), "a refusal with no reason\n{base:?}");
+            assert!(
+                refusal_is_justified(base),
+                "declare_dataset refuses a file it can edit: {reason}\n{base:?}"
+            );
+            return Ok(());
+        }
+    };
+    assert!(!edit.title.is_empty());
     oracles::ranges_valid(base, &[edit.range]);
     assert!(
         (edit.range.start.line, edit.range.start.character)
             <= (edit.range.end.line, edit.range.end.character)
     );
     let after = applied(base, edit.range, &edit.new_text);
-    assert!(after.starts_with(base) || edit.range.start != edit.range.end);
 
     // A file that was TOML is still, and declares the name too.
     if toml::from_str::<TomlTable>(base).is_err() {
         return Ok(());
     }
-    let Ok(now_declared) = DeclaredDatasets::from_visibility(&after) else {
-        let message = format!("the edit makes the file not TOML\n{base:?}\n{after:?}");
-        if has_static_logsources(base) {
-            // #2795: the edit to a file with a static `logsources` array. The
-            // comparison below needs a file that parses, so this input stops.
-            crate::known::fail(
-                "declare_dataset_toml",
-                &format!("declare_dataset_toml: {message}"),
-            );
-            return Ok(());
-        }
-        // Any other file: a new finding, which no class row covers.
-        panic!("declare_dataset_valid: {message}");
-    };
+    let now_declared = DeclaredDatasets::from_visibility(&after).unwrap_or_else(|error| {
+        panic!(
+            "declare_dataset_valid: the edit makes the file not TOML: {error}\n{base:?}\n{after:?}"
+        )
+    });
     let was = DeclaredDatasets::from_visibility(base).expect("it was TOML");
     let declares = DatasetKind::of_system(&platform).is_some() && trimmed(&name).is_some();
     for system in SYSTEMS.iter().chain([&platform.as_str()]) {
@@ -796,40 +798,90 @@ fn installed(u: &mut Unstructured<'_>) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The class #2795 covers is a static `logsources` array, and nothing else.
+    /// A refusal is justified for a file that is not TOML, or whose
+    /// `logsources` is not an array of tables, and for nothing else.
     #[test]
-    fn the_known_class_is_gated_on_a_static_logsources_array() {
-        assert!(has_static_logsources("logsources = []\n"));
-        assert!(has_static_logsources(
-            "# c\n  logsources=[{name = \"A\"}]\n"
+    fn a_refusal_is_justified_only_for_a_file_that_cannot_be_edited() {
+        assert!(refusal_is_justified("[[logsources\n"));
+        assert!(refusal_is_justified("logsources = 1\n"));
+        assert!(refusal_is_justified("logsources = [1]\n"));
+        assert!(refusal_is_justified("[logsources]\nname = \"A\"\n"));
+        assert!(!refusal_is_justified(""));
+        assert!(!refusal_is_justified("logsources = []\n"));
+        assert!(!refusal_is_justified(
+            "logsources = [{ name = \"A\", system = \"sentinel\" }]\n"
         ));
-        assert!(!has_static_logsources("[[logsources]]\nname = \"A\"\n"));
-        assert!(!has_static_logsources("other_logsources = []\n"));
-        assert!(!has_static_logsources(""));
-        // Only a top-level key: not under another table, not in a string.
-        assert!(!has_static_logsources("[x]\nlogsources = []\n"));
-        assert!(!has_static_logsources(
-            "a = \"\"\"\nlogsources = []\n\"\"\"\n"
-        ));
-        assert!(!has_static_logsources(
-            "a = \'\'\'\nlogsources = []\n\'\'\'\n"
-        ));
-        assert!(has_static_logsources(
-            "a = \"\"\"\nx\n\"\"\"\nlogsources = []\n"
-        ));
-        assert!(has_static_logsources("a = 1\nlogsources = []\n[x]\n"));
+        assert!(!refusal_is_justified("[[logsources]]\nname = \"A\"\n"));
+        assert!(!refusal_is_justified("other = 1\n"));
     }
 
-    /// Outside that shape the edit still parses, so the strict panic is not
-    /// reachable for what the generators write.
+    /// Refusal is for exactly what #2846 refuses, and an edit for the rest:
+    /// each base the outcome and `refusal_is_justified` agree on.
     #[test]
-    fn an_edit_to_array_of_tables_parses() {
-        let base = "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n";
-        let edit = declare_dataset(Some(base), "splunk", "x\ny");
-        let after = applied(base, edit.range, &edit.new_text);
-        assert!(
-            DeclaredDatasets::from_visibility(&after).is_ok(),
-            "{after:?}"
-        );
+    fn declare_dataset_refuses_what_the_justification_says() {
+        for base in [
+            // Case 1 and 2: not TOML.
+            "[[logsources\n",
+            "logsources = [\n",
+            // Case 3: not an array of tables, nor a static array.
+            "logsources = 1\n",
+            "logsources = \"x\"\n",
+            "logsources = { name = \"A\" }\n",
+            "[logsources]\nname = \"A\"\n",
+            // Case 4: a static array with an entry that is not a table.
+            "logsources = [1]\n",
+            "logsources = [{ name = \"A\", system = \"splunk\" }, \"x\"]\n",
+            // Edited: TOML that `from_visibility` reads, leaving entries out.
+            "[[logsources]]\nname = 1\n",
+            "[[logsources]]\nsystem = \"splunk\"\n",
+            "logsources = [{ name = 1 }]\n",
+            "logsources = []\n",
+            "logsources = [{ name = \"A\", system = \"splunk\" }]\n",
+            "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n",
+            "other = 1\n",
+            "",
+        ] {
+            let refused = matches!(
+                declare_dataset(Some(base), "splunk", "x"),
+                DatasetDeclaration::Refused(_)
+            );
+            assert_eq!(refused, refusal_is_justified(base), "{base:?}");
+            assert_eq!(
+                refused,
+                DeclaredDatasets::from_visibility(base).is_err()
+                    || toml::from_str::<TomlTable>(base).is_ok_and(|t| t
+                        .0
+                        .member("logsources")
+                        .is_some_and(|v| match v {
+                            Json::Array(items) => items.iter().any(|i| i.as_object().is_none()),
+                            _ => true,
+                        })),
+                "{base:?}"
+            );
+        }
+    }
+
+    /// The edit parses and declares the name, for the shapes of `logsources`
+    /// a file has, a static array (#2795) among them.
+    #[test]
+    fn an_edit_parses_and_declares_the_name() {
+        for base in [
+            "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n",
+            "logsources = []\n",
+            "logsources = [{ name = \"A\", system = \"splunk\" }]\n",
+            "",
+        ] {
+            let DatasetDeclaration::Edit(edit) = declare_dataset(Some(base), "splunk", "x\ny")
+            else {
+                panic!("an edit for {base:?}");
+            };
+            let after = applied(base, edit.range, &edit.new_text);
+            let declared = DeclaredDatasets::from_visibility(&after)
+                .unwrap_or_else(|error| panic!("{after:?}: {error}"));
+            assert!(
+                declared.names("splunk").iter().any(|n| n == "x\ny"),
+                "{after:?}"
+            );
+        }
     }
 }
