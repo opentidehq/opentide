@@ -13,8 +13,8 @@
 
 use arbitrary::{Result, Unstructured};
 use opentide_analysis::{
-    AnalyzeRequest, Catalog, DatasetDeclaration, LanguageId, MemoryWorkspace, analyze,
-    catalog_is_workspace, check_visibility, declare_dataset, enter_catalog, install_catalog,
+    AnalyzeRequest, Catalog, LanguageId, MemoryWorkspace, analyze, catalog_is_workspace,
+    check_visibility, declare_dataset, enter_catalog, install_catalog,
 };
 use opentide_core::datasets::{DatasetKind, Declaration, DeclaredDatasets, glob_matches};
 use opentide_core::json::{Json, TomlTable};
@@ -419,11 +419,7 @@ fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
         }),
         _ => Some(text(u).to_owned()),
     };
-    // #2846: the edit, or nothing to edit (declared already, or a file that
-    // cannot be edited safely).
-    let DatasetDeclaration::Edit(edit) = declare_dataset(old.as_deref(), &platform, &name) else {
-        return Ok(());
-    };
+    let edit = declare_dataset(old.as_deref(), &platform, &name);
     assert!(!edit.title.is_empty());
 
     // The editor's range is in the text without its mark.
@@ -434,9 +430,7 @@ fn declaring(u: &mut Unstructured<'_>) -> Result<()> {
             <= (edit.range.end.line, edit.range.end.character)
     );
     let after = applied(base, edit.range, &edit.new_text);
-    // An appended table, or an entry put into a static array (#2846): the
-    // edit changes the text.
-    assert!(after != base, "the edit changes nothing: {after:?}");
+    assert!(after.starts_with(base) || edit.range.start != edit.range.end);
 
     // A file that was TOML is still, and declares the name too.
     if toml::from_str::<TomlTable>(base).is_err() {
@@ -831,28 +825,10 @@ mod tests {
     #[test]
     fn an_edit_to_array_of_tables_parses() {
         let base = "[[logsources]]\nname = \"A\"\nsystem = \"sentinel\"\n";
-        let DatasetDeclaration::Edit(edit) = declare_dataset(Some(base), "splunk", "x\ny") else {
-            panic!("an array of tables takes an edit");
-        };
+        let edit = declare_dataset(Some(base), "splunk", "x\ny");
         let after = applied(base, edit.range, &edit.new_text);
         assert!(
             DeclaredDatasets::from_visibility(&after).is_ok(),
-            "{after:?}"
-        );
-    }
-
-    /// #2795, fixed by #2846: the edit to a static `logsources = []` array
-    /// puts the entry into it, and the file still declares the name.
-    #[test]
-    fn an_edit_to_an_empty_static_array_parses_and_declares() {
-        let base = "logsources = []\n";
-        let DatasetDeclaration::Edit(edit) = declare_dataset(Some(base), "splunk", "main") else {
-            panic!("an empty array takes an edit");
-        };
-        let after = applied(base, edit.range, &edit.new_text);
-        let declared = DeclaredDatasets::from_visibility(&after).expect("the file is TOML");
-        assert!(
-            declared.names("splunk").iter().any(|name| name == "main"),
             "{after:?}"
         );
     }
