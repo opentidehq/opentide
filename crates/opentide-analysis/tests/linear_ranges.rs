@@ -91,3 +91,27 @@ fn a_long_in_list_in_a_rule_is_placed_through_one_table() {
         .count();
     assert_eq!(comparisons, n, "{:?}", result.diagnostics.first());
 }
+
+/// The Tide editor requests (hover, completion, signature help) answer a byte
+/// offset of a large rule without scanning it from its start: whatever they
+/// place in the text goes through a line table (#2825).
+#[test]
+fn tide_editor_requests_do_not_scan_from_the_start() {
+    use opentide_analysis::{LanguageId, MemoryWorkspace, completions, hover, signature_help};
+    let source = rule_with_repeated_exceptions(300);
+    let host = MemoryWorkspace {
+        files: vec![("objects/rules/rule.yaml".into(), source.clone())],
+    };
+    let before = scans_from_the_start();
+    for offset in [0, source.len() / 3, source.len() / 2, source.len()] {
+        let offset = source.floor_char_boundary(offset);
+        let _ = hover(&host, LanguageId::TideYaml, &source, offset);
+        let _ = completions(&host, LanguageId::TideYaml, &source, offset);
+        let _ = signature_help(&host, LanguageId::TideYaml, &source, offset);
+    }
+    assert_eq!(
+        scans_from_the_start(),
+        before,
+        "a Tide editor request scanned the rule from its start"
+    );
+}
