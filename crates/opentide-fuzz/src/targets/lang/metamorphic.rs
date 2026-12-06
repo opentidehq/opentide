@@ -213,8 +213,8 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             // A `]` is the end of a subsearch the condition is inside of, and a
             // `)` its parentheses had not closed yet (an ES|QL subquery source):
             // the closing parenthesis would land after it.
-            let balanced = parentheses_balance(condition);
-            (!condition.contains(['|', ']']) && balanced).then(|| format!("{head}({condition}\n)"))
+            (!condition.contains(['|', ']']) && parentheses_balance(condition))
+                .then(|| format!("{head}({condition}\n)"))
         }
         LanguageId::Eql if !text.contains('|') => {
             let lower = text.to_ascii_lowercase();

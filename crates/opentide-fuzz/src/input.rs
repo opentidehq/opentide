@@ -1,6 +1,6 @@
 //! Reading a target's input from `Unstructured`.
 //!
-//! The targets of cargo-fuzz's days took the whole input as bytes, or as text
+//! The targets of the libFuzzer days took the whole input as bytes, or as text
 //! when it was valid UTF-8; these two helpers keep that, so a saved input
 //! means the same under every driver.
 

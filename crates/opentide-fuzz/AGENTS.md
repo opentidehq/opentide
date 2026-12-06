@@ -24,8 +24,7 @@ replay, `known.toml`, `FORMAT`.
 ## Place
 
 tooling layer, beside `xtask-verus` (`xtask/layers.toml`): it calls into any crate under test and no
-crate depends on it. The engine's driver crate (#2761) is the tier above. cargo-fuzz's wrappers in
-`fuzz/` (a workspace of its own, until #2765) depend on this crate.
+crate depends on it. The engine's driver crate (#2761) is the tier above.
 
 ## Rules
 

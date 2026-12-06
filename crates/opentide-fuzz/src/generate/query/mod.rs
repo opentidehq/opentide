@@ -1,4 +1,4 @@
-//! Generators for query languages (#2769, #2770): a query of KQL, SPL, ES|QL or EQL drawn from the
+//! Generators for query languages (#2769): a query of KQL or SPL drawn from the
 //! bytes of an input, so that a fuzzer that mutates the bytes mutates a query's
 //! structure and not its characters.
 //!
@@ -20,13 +20,25 @@
 
 pub mod catalog;
 pub mod combine;
+pub mod cql;
+pub mod datadog;
 pub mod eql;
 pub mod esql;
+pub mod exabeam;
+pub mod falco;
+pub mod fieldcat;
+pub mod fieldquery;
 pub mod kql;
+pub mod kuery;
+pub mod lucene;
 pub mod spl;
 
 #[cfg(test)]
 mod elastic;
+#[cfg(test)]
+mod field_validity;
+#[cfg(test)]
+mod validity;
 
 #[cfg(test)]
 mod tests {

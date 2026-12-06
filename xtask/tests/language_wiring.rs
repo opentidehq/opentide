@@ -57,6 +57,32 @@ fn every_query_language_is_wired() {
     assert_eq!(report.waived, EXCEPTIONS.len());
 }
 
+/// The text-level check above reads the `language!` list; this one holds it to the harness itself:
+/// every query language has a target in `opentide_fuzz::all()` and a class in `xtask/fuzz.toml`
+/// (which `crates/opentide-fuzz/tests/classes.rs` holds to the same list).
+#[test]
+fn every_query_language_has_a_fuzz_target_and_class() {
+    let (query_languages, _) = languages::repository_inputs();
+    let classes = read("xtask/fuzz.toml");
+    let targets = classes
+        .split_once("\n[target]")
+        .expect("xtask/fuzz.toml has a [target] table")
+        .1;
+    for language in &query_languages {
+        let id = language.id;
+        assert!(
+            opentide_fuzz::find(id).is_some(),
+            "{id}: no target in opentide_fuzz::all() (crates/opentide-fuzz/src/targets/lang.rs)"
+        );
+        assert!(
+            targets.lines().any(|line| line
+                .split_once('=')
+                .is_some_and(|(key, _)| key.trim() == id)),
+            "{id}: no class under [target] in xtask/fuzz.toml"
+        );
+    }
+}
+
 /// The registry's query files and its offline languages say the same thing:
 /// each suffix `validate query` accepts for a platform is in a language the
 /// platform checks offline, and each of those languages has a suffix.
