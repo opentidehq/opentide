@@ -77,8 +77,8 @@ def test_the_config_gives_every_target_a_class_that_fits_a_shard() -> None:
     assert set(classes) == {"deep", "structured", "decoders"}
     assert class_of["kql"] == "deep" and class_of["protocol"] == "decoders"
     assert classes["deep"].plateau_minutes is None  # never stops early
-    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0)
-    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0)
+    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0, 1_000_000)
+    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0, 5_000_000)
     shards = nf.plan_shards(classes, class_of, sorted(class_of))
     planned = [t for shard in shards for t in shard["targets"]]
     assert sorted(planned) == sorted(class_of), "each target in exactly one shard"
@@ -542,3 +542,106 @@ def test_the_marker_counts_only_on_the_bodys_last_line() -> None:
 def test_a_shards_time_box_grows_with_a_longer_run() -> None:
     assert nf.timeout_minutes({"targets": ["a", "b"], "minutes": 30.0}) == 120
     assert nf.timeout_minutes({"targets": ["a"], "minutes": 180.0}) == 240
+
+
+# --- Throughput (#2890) ----------------------------------------------------------
+
+
+def stats_file(folder: Path, target: str, **over: Any) -> None:
+    figures: dict[str, Any] = {
+        "target": target, "class_": "deep", "executions": 3_600_000, "seconds": 1800.0,
+        "edges": 900, "corpus": 40, "minutes": 30, "floor_inputs": 1_000_000,
+    }  # fmt: skip
+    figures.update(over)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{target}.json").write_text(json.dumps(figures))
+
+
+def test_the_config_has_a_floor_for_every_target() -> None:
+    floors = nf.read_floors(CONFIG)
+    _, class_of = nf.read_classes(CONFIG)
+    assert set(floors) == set(class_of)
+    assert {floors[t] for t in class_of if class_of[t] == "decoders"} == {5_000_000}
+
+
+def test_a_target_may_override_its_classs_floor(tmp_path: Path) -> None:
+    config = tmp_path / "fuzz.toml"
+    config.write_text(
+        "[class.a]\ncores = 1\nminutes = 1\nfloor_inputs = 100\n"
+        '[target]\nx = { class = "a" }\ny = { class = "a", floor_inputs = 7 }\n'
+    )
+    assert nf.read_floors(config) == {"x": 100, "y": 7}
+
+
+def test_the_plan_carries_each_targets_floor_to_its_shard() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    floors = nf.read_floors(CONFIG)
+    shards = nf.plan_shards(classes, class_of, ["kql", "tide"], None, floors)
+    assert {t: f for s in shards for t, f in s["floors"].items()} == {
+        "kql": floors["kql"], "tide": floors["tide"],
+    }  # fmt: skip
+
+
+def test_a_shard_keeps_each_runs_figures_with_its_floor_and_time(tmp_path: Path) -> None:
+    class Call(FakeCall):
+        def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+            if argv[3] == "run" and argv[4] == "kql":
+                out = Path(argv[argv.index("--out") + 1])
+                out.mkdir(parents=True)
+                (out / "summary.json").write_text(
+                    json.dumps({"executions": 10, "seconds": 2.0, "edges": 5, "corpus": 3})
+                )
+            return super().__call__(argv, stdout_path)
+
+    args = shard_args(tmp_path)
+    shards = json.loads((args.plan / "shards.json").read_text())
+    shards[0]["floors"] = {"kql": 99}
+    (args.plan / "shards.json").write_text(json.dumps(shards))
+    nf.shard(args, Call({}))
+    kept = json.loads((tmp_path / "work/stats/kql.json").read_text())
+    assert kept["executions"] == 10 and kept["floor_inputs"] == 99
+    assert kept["target"] == "kql" and kept["minutes"] == SHARD["minutes"]
+    assert not (tmp_path / "work/stats/tide.json").exists()  # no summary: no figures
+
+
+def test_inputs_a_second_is_judged_against_the_floor_over_the_classs_time(tmp_path: Path) -> None:
+    stats_file(tmp_path, "fast")  # 2,000/s against 1,000,000 / 1800 = 556/s
+    stats_file(tmp_path, "datadog", executions=121 * 1800)  # 121/s
+    stats_file(tmp_path, "nofloor", floor_inputs=None, executions=1)
+    stats_file(tmp_path, "short", executions=10_000, seconds=60.0, minutes=1)  # 167/s vs 16,667/s
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["fast"].per_second == pytest.approx(2000)
+    assert not rows["fast"].too_slow
+    assert rows["datadog"].too_slow
+    assert rows["nofloor"].floor_per_second is None and not rows["nofloor"].too_slow
+    assert rows["short"].too_slow
+
+
+def test_a_plateau_that_cut_the_run_short_is_not_slow_by_its_input_count(tmp_path: Path) -> None:
+    stats_file(tmp_path, "early", executions=2_000_000, seconds=300.0)  # 6,667/s, 5 min of 30
+    assert not nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_the_summary_lists_the_slow_targets_and_those_without_figures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    stats = tmp_path / "stats"
+    stats_file(stats, "datadog", executions=121 * 1800)
+    stats_file(stats, "kql")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["datadog", "kql", "gone"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0  # never a failure
+    text = summary.read_text()
+    assert "| datadog | deep | 217,800 | 121 | 556 | 900 | 40 | too slow |" in text
+    assert "| kql | deep | 3,600,000 | 2,000 | 556 | 900 | 40 | ok |" in text
+    assert "**Too slow (1):** datadog" in text and "No figures for: gone" in text
+    out = capsys.readouterr().out
+    assert "::warning title=Fuzz target too slow::datadog ran 121 inputs a second" in out
+    assert "::warning" not in out.replace("::warning title=Fuzz target too slow::datadog", "")
+
+
+def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
+    assert nf.throughput(argparse.Namespace(stats=tmp_path / "none", plan=None)) == 0

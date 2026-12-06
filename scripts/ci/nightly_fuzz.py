@@ -115,6 +115,8 @@ class FuzzClass:
     cores: int
     minutes: float
     plateau_minutes: float | None
+    #: Inputs a run of the class should run in its time (#2890); `None`: no floor.
+    floor_inputs: int | None = None
 
 
 def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
@@ -127,6 +129,7 @@ def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
             int(entry["cores"]),
             float(entry["minutes"]),
             float(entry["plateau_minutes"]) if "plateau_minutes" in entry else None,
+            int(entry["floor_inputs"]) if "floor_inputs" in entry else None,
         )
     targets: dict[str, str] = {}
     for name, entry in data["target"].items():
@@ -134,6 +137,22 @@ def read_classes(path: Path) -> tuple[dict[str, FuzzClass], dict[str, str]]:
             raise ValueError(f"target {name}: no class {entry['class']!r}")
         targets[name] = entry["class"]
     return classes, targets
+
+
+def read_floors(path: Path) -> dict[str, int]:
+    """Each target's floor in inputs: its own `floor_inputs`, else its class's (#2890).
+
+    A target whose class has no floor and none of its own is left out.
+    """
+    classes, class_of = read_classes(path)
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    floors: dict[str, int] = {}
+    for name, cls_name in class_of.items():
+        own = data["target"][name].get("floor_inputs")
+        floor = int(own) if own is not None else classes[cls_name].floor_inputs
+        if floor is not None:
+            floors[name] = floor
+    return floors
 
 
 def pack(minutes_by_target: Mapping[str, float], limit: float = SHARD_MINUTES) -> list[list[str]]:
@@ -157,8 +176,9 @@ def plan_shards(
     class_of: Mapping[str, str],
     targets: Sequence[str],
     minutes: float | None = None,
+    floors: Mapping[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """The shards for `targets`, each with its class's settings.
+    """The shards for `targets`, each with its class's settings and its targets' floors.
 
     Every target must have a class (the harness grows targets, `xtask/fuzz.toml`
     must grow with it). `minutes` overrides the class's time for a manual run.
@@ -168,6 +188,7 @@ def plan_shards(
         raise ValueError(
             f"no class in xtask/fuzz.toml for: {', '.join(missing)}: add each under [target.*]"
         )
+    floors = floors or {}
     shards: list[dict[str, Any]] = []
     for name, cls in classes.items():
         own = {t: (minutes if minutes is not None else cls.minutes) for t in targets
@@ -181,6 +202,7 @@ def plan_shards(
                     "cores": cls.cores,
                     "minutes": minutes if minutes is not None else cls.minutes,
                     "plateau_minutes": cls.plateau_minutes,
+                    "floors": {t: floors[t] for t in names if t in floors},
                 }
             )
     return shards
@@ -250,7 +272,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     )  # fmt: skip
     targets = select_targets(listed, args.only)
     minutes = float(args.minutes) if str(args.minutes).strip() else None
-    shards = plan_shards(classes, class_of, targets, minutes)
+    shards = plan_shards(classes, class_of, targets, minutes, read_floors(args.config))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
     previous = ""
@@ -328,6 +350,7 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
         # is a finding, not a failure of the night.
         if code not in (0, 1) and not crashed:
             failed.append(f"{target}: run exited {code}")
+        keep_stats(chosen, target, out, args.work)
         corpus = out / "corpus"
         if corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
             # The unminimised corpus is better than none.
@@ -341,6 +364,24 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     for line in failed:
         sys.stdout.write(f"::error::{line}\n")
     return 1 if failed else 0
+
+
+def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> None:
+    """Copy the run's `summary.json` to `<work>/stats/<target>.json` with its floor and time."""
+    try:
+        figures = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # no figures (the run did not get that far): the table says so
+    if not isinstance(figures, dict):
+        return
+    figures.update(
+        target=target,
+        class_=shard["class"],
+        minutes=shard["minutes"],
+        floor_inputs=shard.get("floors", {}).get(target),
+    )
+    (work / "stats").mkdir(parents=True, exist_ok=True)
+    (work / "stats" / f"{target}.json").write_text(json.dumps(figures) + "\n", encoding="utf-8")
 
 
 def _call(argv: Sequence[str], stdout_path: Path | None = None) -> int:
@@ -379,6 +420,103 @@ def merge(args: argparse.Namespace) -> int:
         f"### Fuzz corpus: {len(rows)} targets\n\n| Target | Inputs | From |\n|---|---|---|\n"
         + "".join(rows)
     )
+    return 0
+
+
+# --- Throughput ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Throughput:
+    """One target's night: inputs, rate, edges, corpus and the floor (`stats/<target>.json`)."""
+
+    target: str
+    fuzz_class: str
+    inputs: int
+    seconds: float
+    edges: int
+    corpus: int
+    floor_inputs: int | None
+    #: Seconds a full run of the class lasts (`minutes` of the shard): the floor's time base.
+    planned_seconds: float
+
+    @property
+    def per_second(self) -> float:
+        return self.inputs / self.seconds if self.seconds > 0 else 0.0
+
+    @property
+    def floor_per_second(self) -> float | None:
+        """The rate that reaches `floor_inputs` in a full run of the class."""
+        if self.floor_inputs is None or self.planned_seconds <= 0:
+            return None
+        return self.floor_inputs / self.planned_seconds
+
+    @property
+    def too_slow(self) -> bool:
+        floor = self.floor_per_second
+        return floor is not None and self.per_second < floor
+
+
+def read_throughput(folder: Path) -> list[Throughput]:
+    """Every `*.json` under `folder` (the shards' `stats` artifacts), by target."""
+    rows: list[Throughput] = []
+    for path in sorted(folder.rglob("*.json")) if folder.is_dir() else []:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        floor = raw.get("floor_inputs")
+        rows.append(
+            Throughput(
+                target=str(raw["target"]),
+                fuzz_class=str(raw.get("class_", "")),
+                inputs=int(raw["executions"]),
+                seconds=float(raw["seconds"]),
+                edges=int(raw.get("edges", 0)),
+                corpus=int(raw.get("corpus", 0)),
+                floor_inputs=int(floor) if floor is not None else None,
+                planned_seconds=float(raw.get("minutes", 0)) * 60,
+            )
+        )
+    return sorted(rows, key=lambda row: row.target)
+
+
+def render_throughput(rows: Sequence[Throughput], missing: Sequence[str] = ()) -> str:
+    """The step summary: a table per target, the slow ones named under it."""
+    lines = [
+        f"### Fuzz throughput: {len(rows)} targets\n\n",
+        "| Target | Class | Inputs | Inputs/s | Floor/s | Edges | Corpus | |\n",
+        "|---|---|---|---|---|---|---|---|\n",
+    ]
+    for row in rows:
+        floor = row.floor_per_second
+        lines.append(
+            f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {row.per_second:,.0f} "
+            f"| {'-' if floor is None else f'{floor:,.0f}'} | {row.edges:,} | {row.corpus:,} "
+            f"| {'too slow' if row.too_slow else 'ok'} |\n"
+        )
+    slow = [row for row in rows if row.too_slow]
+    if slow:
+        lines.append(f"\n**Too slow ({len(slow)}):** {', '.join(row.target for row in slow)}\n")
+    if missing:
+        lines.append(f"\nNo figures for: {', '.join(missing)}\n")
+    return "".join(lines)
+
+
+def throughput(args: argparse.Namespace) -> int:
+    """Write the table and warn for each target below its floor; never a failure."""
+    rows = read_throughput(args.stats)
+    missing: list[str] = []
+    if args.plan and (args.plan / "shards.json").is_file():
+        planned = {
+            t for s in json.loads((args.plan / "shards.json").read_text(encoding="utf-8"))
+            for t in s["targets"]
+        }  # fmt: skip
+        missing = sorted(planned - {row.target for row in rows})
+    summarise(render_throughput(rows, missing))
+    for row in rows:
+        if row.too_slow:
+            sys.stdout.write(
+                f"::warning title=Fuzz target too slow::{row.target} ran {row.per_second:,.0f} "
+                f"inputs a second, below its floor of {row.floor_per_second:,.0f}\n"
+            )
     return 0
 
 
@@ -635,6 +773,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     merging.add_argument("--shards", type=Path, required=True)
     merging.add_argument("--previous", type=Path)
     merging.add_argument("--out", type=Path, default=Path("fuzz-corpus"))
+    rating = commands.add_parser("throughput", help="inputs a second per target against its floor")
+    rating.add_argument("--stats", type=Path, required=True, help="the shards' stats artifacts")
+    rating.add_argument("--plan", type=Path, help="the plan, to name targets with no figures")
     reporting = commands.add_parser("report", help="open an issue per new crash signature")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")
@@ -647,6 +788,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return shard(args)
     if args.command == "merge":
         return merge(args)
+    if args.command == "throughput":
+        return throughput(args)
     return report(args)
 
 

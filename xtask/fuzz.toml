@@ -2,6 +2,10 @@
 # .github/workflows/engine-fuzz.yml). A class says how a target of it runs: the cores
 # `cargo xtask fuzz run --cores` gets, the minutes of `--minutes`, and, when the run may stop
 # early, the minutes with no new corpus entry on any core after which it does (`--plateau-minutes`).
+# `floor_inputs` is the inputs a full run of the class should run (#2890): the nightly's summary
+# turns it into inputs a second over the class's time and lists a target below it as too slow
+# (a warning, not a failure). A target may carry its own `floor_inputs` under [target]. A floor
+# only rises (#2891): the PR gate fails a change that lowers one.
 # The planner packs a class's targets into shards of at most 75 minutes of wall time.
 #
 # Every target `cargo xtask fuzz list` names has an entry below, except `magic`, the engine's own
@@ -12,18 +16,21 @@
 # The query languages' parsers and the editor requests over them: the deepest code, never cut short.
 cores = 4
 minutes = 30
+floor_inputs = 1_000_000
 
 [class.structured]
 # Targets that build typed objects, workspaces, sessions and answers from the bytes.
 cores = 4
 minutes = 20
 plateau_minutes = 5
+floor_inputs = 1_000_000
 
 [class.decoders]
 # Targets that decode one format: they plateau fast, so they run on fewer cores.
 cores = 2
 minutes = 10
 plateau_minutes = 3
+floor_inputs = 5_000_000
 
 [target]
 kql = { class = "deep" }

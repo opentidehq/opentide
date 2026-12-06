@@ -282,6 +282,11 @@ fn supervise(args: &RunArgs) -> ExitCode {
     match supervisor::run(&options) {
         Ok(report) => {
             eprint!("{}", supervisor::render(&report));
+            // A figure the nightly reads: a failure to write it costs the figure only.
+            let _ = std::fs::write(
+                out_of(args.out.as_ref(), &args.target).join("summary.json"),
+                supervisor::summary_json(&report),
+            );
             if report.ended == supervisor::Ended::RestartsExhausted {
                 eprintln!("fuzz: the restarts were used up before the time was");
                 ExitCode::from(2)

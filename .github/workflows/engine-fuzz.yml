@@ -21,9 +21,12 @@ name: Engine fuzz
 # another branch prints what it would file. Jobs state their permissions: only
 # `report` writes (issues), only `plan` and `merge` read other runs' artifacts.
 #
+# `throughput` writes each target's inputs a second against its class's floor
+# (xtask/fuzz.toml `floor_inputs`) to the step summary and warns for a target
+# below it; it never fails the night.
+#
 # Not yet here (#2764's follow-ups): the reach merge and its gate (#2763's
-# `cargo xtask coverage fuzz` over the merged corpus), the inputs-a-second
-# summary against a floor, and the engine built once with the crates each class
+# `cargo xtask coverage fuzz` over the merged corpus) and the engine built once with the crates each class
 # reaches instrumented.
 on:
   workflow_call:
@@ -151,6 +154,15 @@ jobs:
           path: fuzz-work/triage
           if-no-files-found: ignore
           retention-days: 30
+      # Each target's inputs, seconds, edges and corpus (`summary.json`): the throughput table.
+      - name: Upload the run's figures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-stats-${{ matrix.shard }}
+          path: fuzz-work/stats
+          if-no-files-found: ignore
+          retention-days: 30
       # The raw crashes, when triage itself failed.
       - name: Upload the raw crashes
         if: failure()
@@ -198,6 +210,35 @@ jobs:
           path: fuzz-corpus
           if-no-files-found: error
           retention-days: 30
+
+  # Inputs a second per target against its class's floor (xtask/fuzz.toml, #2890):
+  # a table in the step summary and a warning annotation per target below its
+  # floor. A slow target is a finding, not a failure of the night.
+  throughput:
+    name: Fuzz throughput
+    needs: [plan, fuzz]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-plan
+          path: fuzz-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-stats-*
+          path: fuzz-stats
+          merge-multiple: true
+      - name: The table and the warnings
+        run: |
+          mkdir -p fuzz-stats
+          python3 scripts/ci/nightly_fuzz.py throughput --stats fuzz-stats --plan fuzz-plan
 
   # One issue per new crash signature (scripts/ci/nightly_fuzz.py, `report`).
   report:
