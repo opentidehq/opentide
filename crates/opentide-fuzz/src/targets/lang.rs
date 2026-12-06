@@ -321,6 +321,65 @@ fn read_as(language: LanguageId, text: &str, setting: &Setting) {
     }
 }
 
+/// The work counter `budgets` holds `language` to, read now: EQL's analysis steps, SPL's
+/// nested scans (debug builds), `None` for a language with no such budget.
+fn counted(language: LanguageId) -> Option<u64> {
+    let work = Work::read(language);
+    match language {
+        LanguageId::Eql => Some(work.steps as u64),
+        #[cfg(debug_assertions)]
+        LanguageId::Spl => Some(work.nested as u64),
+        _ => None,
+    }
+}
+
+/// The most work of the phases [`exercise_with`] holds to the budget that matter, for the
+/// counter `budgets` has for `language` (`None` for a language with none): the analysis, the
+/// positional requests at the two offsets inside the text that the target always asks
+/// (`len / 3` and `len / 2`) through the document API, and the whole-document requests.
+/// What `tests/budgets.rs` sweeps to measure and hold the budgets.
+///
+/// Measured against the target's twelve offsets and both the document API and the engine
+/// (4 KiB texts of the shapes that cost most): the engine's requests take exactly the
+/// document API's work, the offsets drawn from the tokens take within 15% of these two, and the
+/// first two offsets (`0` and the end) take less. A request re-parses the text, so the full set
+/// costs 70 analyses and this one 10.
+#[must_use]
+pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
+    counted(language)?;
+    let host = MemoryWorkspace {
+        files: vec![(QUERY_PATH.to_string(), text.to_string())],
+    };
+    let mut worst = 0u64;
+    let mut phase = |f: &mut dyn FnMut()| {
+        let before = counted(language).unwrap_or(0);
+        f();
+        worst = worst.max(counted(language).unwrap_or(0).saturating_sub(before));
+    };
+    let mut response = None;
+    phase(&mut || {
+        response = Some(opentide_analysis::analyze(
+            &host,
+            AnalyzeRequest {
+                uri: QUERY_PATH.to_string(),
+                language,
+                text: text.to_string(),
+            },
+        ));
+    });
+    let tokens = response.map(|r| r.tokens).unwrap_or_default();
+    let offsets = requests::offsets(text, &tokens, 4);
+    phase(&mut || {
+        for &offset in offsets.iter().skip(2) {
+            requests::positional_document(&host, language, text, offset);
+        }
+    });
+    if text.len() <= EXTRA_MAX_INPUT {
+        phase(&mut || requests::whole(language, text));
+    }
+    Some(worst)
+}
+
 /// What the analysis of `text` answers, as a value two runs can be compared
 /// by: each finding's code, range and message, and each token's span and capture.
 type Answer = (Vec<(String, Range, String)>, Vec<(ByteSpan, String)>);
