@@ -45,6 +45,11 @@ impl<W> NullId<W> {
 /// `line` (no newline) as it goes out: with `"id":null` when it is an error
 /// answer with no `id` member, and as it was otherwise.
 fn fixed(line: &[u8]) -> Vec<u8> {
+    // The transport writes the key as it is (never escaped), so a frame without
+    // those bytes is not an error answer: a large result is not parsed for nothing.
+    if !line.windows(7).any(|window| window == b"\"error\"") {
+        return line.to_vec();
+    }
     let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(line) else {
         return line.to_vec();
     };
@@ -89,8 +94,10 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for NullId<W> {
             }
         }
         // Taken whole: what the inner writer has not yet taken is drained by the
-        // next write or flush.
-        let _started = this.drain(cx);
+        // next write or flush; an error it gives now is this write's.
+        if let Poll::Ready(Err(error)) = this.drain(cx) {
+            return Poll::Ready(Err(error));
+        }
         Poll::Ready(Ok(buf.len()))
     }
 
@@ -183,5 +190,44 @@ mod tests {
         let out = through(&[HEADLESS.as_bytes()], 4096).await;
         let message: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(message["id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn error_bytes_inside_a_string_of_a_frame_change_nothing() {
+        // A result whose text holds a whole error frame, quotes escaped.
+        let inner = HEADLESS.replace('"', "\\\"");
+        let frame = format!(r#"{{"jsonrpc":"2.0","id":9,"result":{{"text":"{inner}"}}}}"#);
+        let out = through(&[frame.as_bytes(), b"\n"], 4096).await;
+        assert_eq!(out, format!("{frame}\n"));
+        let message: Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(message["id"], 9);
+    }
+
+    /// A pipe that refuses every write.
+    struct Refusing;
+
+    impl AsyncWrite for Refusing {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed")))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_the_pipe_refuses_is_an_error_of_that_write() {
+        let mut frames = NullId::new(Refusing);
+        let outcome = frames
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+            .await;
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 }

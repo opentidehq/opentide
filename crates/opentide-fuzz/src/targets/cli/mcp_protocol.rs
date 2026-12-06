@@ -320,7 +320,7 @@ fn well_formed(line: &[u8]) -> bool {
         && message.get("method").is_some_and(Value::is_string)
         && message
             .get("id")
-            .is_some_and(|id| id.is_string() || id.is_number())
+            .is_some_and(|id| id.is_string() || id.is_i64() || id.is_u64())
         && message
             .get("params")
             .is_none_or(|params| params.is_null() || params.is_object())
@@ -634,6 +634,8 @@ mod tests {
             br#"{"id":1,"method":"ping"}"#,
             br#"{"jsonrpc":"2.0","id":1,"method":7}"#,
             br#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            // A fractional id is one the transport refuses.
+            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
             br#"{"jsonrpc":"2.0","method":"ping"}"#,
             b"not json",
         ] {
