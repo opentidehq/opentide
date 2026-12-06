@@ -6,11 +6,23 @@
 #[cfg(target_os = "linux")]
 mod cli;
 #[cfg(target_os = "linux")]
+mod cmin;
+#[cfg(target_os = "linux")]
+mod crashes;
+#[cfg(target_os = "linux")]
 mod engine;
+#[cfg(target_os = "linux")]
+mod guard;
 #[cfg(target_os = "linux")]
 mod hooks;
 #[cfg(target_os = "linux")]
+mod probe;
+#[cfg(target_os = "linux")]
+mod supervisor;
+#[cfg(target_os = "linux")]
 mod targets;
+#[cfg(target_os = "linux")]
+mod triage;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {

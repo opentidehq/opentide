@@ -238,10 +238,11 @@ fn end_of_term(source: &str, mut i: usize, end: usize) -> usize {
 )]
 fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize)>, bool)>, usize) {
     let bytes = source.as_bytes();
-    // Blanks and comments (trivia) between the field and its operator.
+    // Blanks (any white space, a line break included: Splunk reads `sourcetype\n=x` as
+    // `sourcetype=x`) and comments (trivia) between the field and its operator.
     let mut j = i;
     loop {
-        while j < end && bytes[j] == b' ' {
+        while j < end && bytes[j].is_ascii_whitespace() {
             j += 1;
         }
         match crate::hidden::comment_end_at(source, j, end) {

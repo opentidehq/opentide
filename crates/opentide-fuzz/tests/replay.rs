@@ -201,6 +201,9 @@ target! {
     extract: extract_saved, extract_random;
     share: share_saved, share_random;
     credentials: credentials_saved, credentials_random;
+    mcp: mcp_saved, mcp_random;
+    jsonc: jsonc_saved, jsonc_random;
+    redact: redact_saved, redact_random;
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.

@@ -1,0 +1,6 @@
+read opentide://rules/00000000-0000-4000-8003-000000000001
+read opentide://threats/00000000-0000-4000-8001-000000000001
+read opentide://objectives/00000000-0000-4000-8002-000000000001
+read opentide://schemas/rule
+read opentide://templates/rule
+read opentide://vocabularies/att&ck
