@@ -2,8 +2,6 @@
 // run it (packages/wasi-host's tests use it): the host's root is the guest's root, the
 // environment is passed in whole, and the module's exit code is this
 // process's. A local stand-in for wasmtime, not a host for users.
-// (`opentide mcp start`'s frames go through a spawned writer task here, #2880: its
-// WASI tests in packages/wasi-host hold that this host still answers each request.)
 //
 //   node --no-turbo-fast-api-calls scripts/engine/wasi-run.mjs [--poll-oneoff=vscode] <module.wasm> [args...]
 //
