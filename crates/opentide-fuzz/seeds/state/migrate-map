@@ -1,0 +1,11 @@
+name: Rule
+metadata:
+  uuid: 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b
+  schema: rule::1.1
+configurations:
+  crowdstrike:
+    rule_id:
+      eu: a1b2c3d4e5f60718293a4b5c6d7e8f90
+      us: a1b2c3d4e5f60718293a4b5c6d7e8f91
+    query: q
+detection_model: x

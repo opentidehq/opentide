@@ -189,6 +189,10 @@ target! {
     message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
+    state: state_saved, state_random;
+    promotion: promotion_saved, promotion_random;
+    rewriters: rewriters_saved, rewriters_random;
+    docs: docs_saved, docs_random;
     // Needs tokio's paused clock: the feature that turns it on.
     #[cfg(feature = "paused-clock")]
     answers: answers_saved, answers_random;

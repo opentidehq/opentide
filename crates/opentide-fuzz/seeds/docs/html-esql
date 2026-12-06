@@ -1,0 +1,1 @@
+FROM idx | WHERE a == "<script>"
