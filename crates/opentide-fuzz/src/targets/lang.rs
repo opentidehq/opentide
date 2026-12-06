@@ -157,20 +157,89 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
     })
 }
 
-/// The lexemes of `text`, trivia included, for the languages whose crate gives
-/// them.
+/// The lexemes of `text`, trivia included, for the languages whose lexer
+/// promises to tile the whole text (whitespace and comments are tokens, and
+/// there is no gap), as its own corpus test holds it to (`lexer_corpus.rs`).
+///
+/// Every language has an arm or a reason:
+///
+/// - KQL, YARA-L: the lexemes, `lex_spans`.
+/// - SPL, ES|QL, EQL, CQL: the lexemes of `lex`.
+/// - Kibana KQL, Lucene (one lexer for every dialect: the dialect is the
+///   parser's), Falco, Exabeam, Datadog: `debug_lex`, the lexemes the parser
+///   reads.
+/// - YARA: the CST's tokens (`yara-x-parser`); its own lexer is not public,
+///   and the CST keeps whitespace and comments as tokens.
+///
+/// No language is left out: each lexer's tests say it tiles (an unknown byte
+/// is an error lexeme, not a gap). A language without a lexer of its own
+/// would be `None` here, with its reason.
 fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
-    let spans = match language {
-        LanguageId::Kql => opentide_kql::inspect::lex_spans(text),
-        LanguageId::Yaral => opentide_yaral::parse_facts::lex_spans(text),
-        _ => return None,
-    };
-    Some(
-        spans
+    fn of(lexemes: &[opentide_parse::Lexeme]) -> Vec<ByteSpan> {
+        lexemes
+            .iter()
+            .map(|l| {
+                let range = std::ops::Range::<usize>::from(l.range);
+                ByteSpan {
+                    start: range.start,
+                    end: range.end,
+                }
+            })
+            .collect()
+    }
+    fn ranges<T>(lexemes: Vec<(T, std::ops::Range<usize>)>) -> Vec<ByteSpan> {
+        lexemes
             .into_iter()
-            .map(|(start, end, _)| ByteSpan { start, end })
-            .collect(),
-    )
+            .map(|(_, r)| ByteSpan {
+                start: r.start,
+                end: r.end,
+            })
+            .collect()
+    }
+    Some(match language {
+        LanguageId::Kql => {
+            return Some(
+                opentide_kql::inspect::lex_spans(text)
+                    .into_iter()
+                    .map(|(start, end, _)| ByteSpan { start, end })
+                    .collect(),
+            );
+        }
+        LanguageId::Yaral => {
+            return Some(
+                opentide_yaral::parse_facts::lex_spans(text)
+                    .into_iter()
+                    .map(|(start, end, _)| ByteSpan { start, end })
+                    .collect(),
+            );
+        }
+        LanguageId::Spl => of(&opentide_spl::syntax::lex(text)),
+        LanguageId::Esql => of(&opentide_esql::lexer::lex(text)),
+        LanguageId::Eql => of(&opentide_eql::lexer::lex(text)),
+        LanguageId::Cql => of(&opentide_cql::lexer::lex(text)),
+        LanguageId::Kuery => ranges(opentide_kuery::debug_lex(text)),
+        LanguageId::Lucene => ranges(opentide_lucene::debug_lex(text)),
+        LanguageId::Falco => ranges(opentide_falco::debug_lex(text)),
+        LanguageId::Exabeam => ranges(opentide_exabeam::debug_lex(text)),
+        LanguageId::Datadog => ranges(opentide_datadog::debug_lex(text)),
+        LanguageId::Yara => yara_token_spans(text),
+        _ => return None,
+    })
+}
+
+/// YARA's CST token spans, in order.
+fn yara_token_spans(text: &str) -> Vec<ByteSpan> {
+    use yara_x_parser::cst::{CST, Event};
+    CST::from(text)
+        .iter()
+        .filter_map(|event| match event {
+            Event::Token { span, .. } => Some(ByteSpan {
+                start: span.start(),
+                end: span.end(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// YARA's CST token spans laid end to end, copied from the source. This is a
