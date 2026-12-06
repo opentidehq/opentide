@@ -1,0 +1,7 @@
+# What a copy of the workspace loses with the bug put back: the saved inputs that
+# reproduce it. They are the engine's starting corpus (`regressions/` is), and a
+# fuzzer that was never given them has to find the bug.
+crates/opentide-fuzz/regressions/kql/kql-named-arg-max-star-over-unknown-table
+crates/opentide-fuzz/regressions/kql/kql-named-arg-max-with-no-arguments
+crates/opentide-fuzz/regressions/kql/kql-named-arg-min-left-open
+crates/opentide-fuzz/regressions/kql/kql-parenthesised-name-arg-max-with-no-arguments
