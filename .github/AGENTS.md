@@ -162,8 +162,9 @@ through `validate` and the language server, ~4 min of debug binary, so not in `b
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
 oracles, with the Carbon Black Cloud tenant: `secrets: inherit` on both calls) and `fuzz`
-([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target for ten minutes, the nightly's one
-fuzz pass), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
+([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
+fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus and `report`, which opens one issue per
+new crash signature and alone holds `issues: write`; below), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
 `mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
 [`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
 on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
@@ -197,8 +198,8 @@ Every Rust job in `ci.yml` sets Rust up with one composite action,
 (`rustup toolchain install` with no name, never floating `stable`), then its `targets` with
 `rustup target add` (that install drops `--target` and `--component` silently), its prebuilt
 `tools` (taiki-e/install-action) and, given a `cache` family, the compiler cache restored (below). `changes` alone
-uses the runner's stable cargo, for `cargo metadata --no-deps`. Only the fuzz jobs name a
-toolchain, the dated nightly `fuzz/NIGHTLY` pins. The npm addons are stricter
+uses the runner's stable cargo, for `cargo metadata --no-deps`. Only the cargo-fuzz jobs of `fuzz/` (until #2765) name a
+toolchain, the dated nightly `fuzz/NIGHTLY` pins; the engine's jobs build on the pinned stable. The npm addons are stricter
 (`release-pipeline.yml`'s `native`): `scripts/build/install-rust.sh` installs the pinned release by name with
 the minimal profile and names it in `RUSTUP_TOOLCHAIN`; the wheels' maturin-action installs
 `rust-toolchain.toml`'s release (in the manylinux container on Linux) and sets it as the
@@ -225,7 +226,7 @@ so its next push is warm; `wasm` (the `wasm` job's wasm32 compiles) under the sa
 the other `facade-*` jobs and the nightly's Linux Rust jobs restore it). The release pipeline restores none: it
 builds as a release does, and its critical path is macOS and Windows anyway. **Linux only**: macOS and Windows build cold (their
 caches crowded the Linux families out of the 10 GB GitHub keeps). **A pull request saves no
-cache** but that bootstrap copy. The one rust-cache left: `fuzz` (engine-fuzz.yml, saved by one cell of the scheduled run), plus coverage.yml's and
+cache** but that bootstrap copy. The only rust-caches left are coverage.yml's and
 oracle.yml's own. uv's cache (setup-uv) is keyed on `uv.lock`.
 
 **Coverage:** gate on Python **3.14** only (`COVERAGE_PYTHON`); the Code Quality upload is
@@ -311,9 +312,18 @@ trigger stays harmless.
   with a version runs it alone, which needs a publisher naming `npm-dist-tags.yml`.
 - [`nightly.yml`](workflows/nightly.yml): the nightly set (above), which ci.yml's `nightly` job
   calls; Run workflow runs it alone (its `features` input is changes.py's, which ci.yml passes).
-- [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target (`seconds`, ten minutes by
-  default) with the corpus it keeps, and uploads what crashed; in the nightly (nightly.yml calls
-  it) and on demand, no schedule of its own.
+- [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target on the engine
+  ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), "The nightly"), in the nightly
+  (nightly.yml calls it) and on demand (`minutes`, `targets`), no schedule of its own and never on a
+  pull request. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
+  logic; `xtask/fuzz.toml` gives each target its class.
+
+  | Job | What | Permissions |
+  |---|---|---|
+  | `plan` | `nightly_fuzz.py plan`: packs the targets into shards of at most 75 minutes by class (`deep` 4 cores × 30 min, `structured` 4 × 20, `decoders` 2 × 10; the last two stop on a plateau), names the run of the newest `fuzz-corpus` artifact on the branch | `actions: read` |
+  | `fuzz` (a matrix of shards, 8 at a time, a time box from the plan) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
+  | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
+  | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
 - [`bench.yml`](workflows/bench.yml), in the nightly (nightly.yml calls it) and on demand (Run
   workflow on a branch measures a change): `cargo xtask bench` for the `rust` engine (the
   `opentide` binary, the language server, the workspace load; the `python` engine, the frozen
@@ -417,7 +427,7 @@ scripts/ci-local.sh --full     # + nextest ci, doctests, rustdoc, crate packages
 ```
 
 `--full` says which optional step it skipped and what to install for it. `FUZZ_SMOKE_SECONDS`
-(default 60; the nightly's engine-fuzz.yml runs 600) sets the fuzz smoke's time per target; `0` skips it.
+(default 60) sets the fuzz smoke's time per target; `0` skips it.
 
 ## CodeQL, Dependabot
 
