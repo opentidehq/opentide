@@ -26,12 +26,19 @@
 //! `rmcp` has answered an earlier line of the same read: JSON-RPC does not order
 //! responses, and each carries the id of its request.
 //!
+//! The task outlives the session's transport: `rmcp` closes its transport by
+//! dropping the writer, never by shutting it down, and the frames still queued
+//! (the answer to the last request, when the client's input ended right after
+//! it) are written after that. [`Drain::finish`] waits for them; a server that
+//! returned without it could end the process before they were written (#2974).
+//!
 //! A line is held until its newline, as `rmcp` holds it, up to the 16 MiB `rmcp`
 //! allows; a longer line is passed on unread, for `rmcp` to discard.
 
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
 
 use rmcp::model::ClientJsonRpcMessage;
@@ -70,23 +77,57 @@ where
     })
 }
 
+/// The task that writes the frames, shared by [`Frames`] (its shutdown waits
+/// for it) and [`Drain`].
+type Task = Arc<Mutex<Option<JoinHandle<io::Result<()>>>>>;
+
 /// The writer of the frames and the reader of the client's lines, in front of
-/// `inner` (the stream) and `input`.
-pub fn pair<W, R>(inner: W, input: R) -> (Frames, Refuse<R>)
+/// `inner` (the stream) and `input`, and the handle that waits for the writer.
+pub fn pair<W, R>(inner: W, input: R) -> (Frames, Refuse<R>, Drain)
 where
     W: AsyncWrite + Send + Unpin + 'static,
 {
     let (sender, receiver) = channel(QUEUE);
-    let task = spawn_writer(inner, receiver);
+    let task: Task = Arc::new(Mutex::new(Some(spawn_writer(inner, receiver))));
     (
         Frames {
             sender: PollSender::new(sender.clone()),
             partial: Vec::new(),
-            task: Some(task),
+            task: Arc::clone(&task),
             closed: false,
         },
         Refuse::new(input, PollSender::new(sender)),
+        Drain { task },
     )
+}
+
+/// Waits until every frame given to [`Frames`] and [`Refuse`] has been written.
+pub struct Drain {
+    task: Task,
+}
+
+impl Drain {
+    /// Returns once the writer has written what was queued and shut the
+    /// stream. Call it after the [`Frames`] and the [`Refuse`] are dropped
+    /// (the queue is then closed, and the writer ends when it is empty); one
+    /// whose shutdown already finished the task has nothing left to wait for.
+    ///
+    /// # Errors
+    ///
+    /// The stream refused a frame or its shutdown.
+    pub async fn finish(self) -> io::Result<()> {
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match task {
+            Some(task) => task
+                .await
+                .unwrap_or_else(|error| Err(io::Error::other(error))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The writer of the frames: an error with no id gets a null one.
@@ -94,7 +135,7 @@ pub struct Frames {
     sender: PollSender<Message>,
     /// Bytes of a line that is not complete yet.
     partial: Vec<u8>,
-    task: Option<JoinHandle<io::Result<()>>>,
+    task: Task,
     closed: bool,
 }
 
@@ -175,14 +216,15 @@ impl AsyncWrite for Frames {
             }
             this.closed = true;
         }
-        let Some(task) = this.task.as_mut() else {
+        let mut slot = this.task.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(task) = slot.as_mut() else {
             return Poll::Ready(Ok(()));
         };
         let outcome = match Pin::new(task).poll(cx) {
             Poll::Pending => return Poll::Pending,
             Poll::Ready(outcome) => outcome,
         };
-        this.task = None;
+        *slot = None;
         Poll::Ready(outcome.unwrap_or_else(|error| Err(io::Error::other(error))))
     }
 }
@@ -368,12 +410,42 @@ mod tests {
             let mut bytes = Vec::new();
             peer.read_to_end(&mut bytes).await.map(|_| bytes)
         });
-        let (mut frames, _input) = pair(inner, tokio::io::empty());
+        let (mut frames, _input, _drain) = pair(inner, tokio::io::empty());
         for write in writes {
             frames.write_all(write).await.unwrap();
         }
         frames.shutdown().await.unwrap();
         String::from_utf8(reader.await.unwrap().unwrap()).unwrap()
+    }
+
+    /// `rmcp` closes the transport by dropping the writer, with no shutdown:
+    /// what was queued is still written, and `Drain::finish` waits for it.
+    #[tokio::test]
+    async fn drain_waits_for_the_frames_of_a_writer_that_was_dropped() {
+        let (inner, mut peer) = tokio::io::duplex(8);
+        let (mut frames, input, drain) = pair(inner, tokio::io::empty());
+        let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        for _ in 0..3 {
+            frames.write_all(frame).await.unwrap();
+        }
+        drop((frames, input));
+        // A reader that starts late: the 8-byte pipe holds the task back.
+        let reader = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let mut bytes = Vec::new();
+            peer.read_to_end(&mut bytes).await.map(|_| bytes)
+        });
+        drain.finish().await.unwrap();
+        let out = String::from_utf8(reader.await.unwrap().unwrap()).unwrap();
+        assert_eq!(out, String::from_utf8(frame.repeat(3)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn drain_after_a_shutdown_has_nothing_to_wait_for() {
+        let (inner, _peer) = tokio::io::duplex(4096);
+        let (mut frames, _input, drain) = pair(inner, tokio::io::empty());
+        frames.shutdown().await.unwrap();
+        drain.finish().await.unwrap();
     }
 
     #[tokio::test]
@@ -457,7 +529,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_pipe_that_refuses_the_frames_is_an_error_of_the_shutdown() {
-        let (mut frames, _input) = pair(Refusing, tokio::io::empty());
+        let (mut frames, _input, _drain) = pair(Refusing, tokio::io::empty());
         frames
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
             .await
@@ -467,7 +539,8 @@ mod tests {
     }
 
     fn pair_over<R>(writer: tokio::io::DuplexStream, input: R) -> (Frames, Refuse<R>) {
-        pair(writer, input)
+        let (frames, refuse, _drain) = pair(writer, input);
+        (frames, refuse)
     }
 
     /// What `Refuse` hands on and what it answered, for `input` in chunks of
@@ -592,7 +665,7 @@ mod tests {
         // Nothing reads the other end of a 1-byte pipe: the task blocks on the
         // first frame, and the queue (QUEUE frames) then holds the writer back.
         let (writer, _unread) = tokio::io::duplex(1);
-        let (mut frames, _input) = pair(writer, tokio::io::empty());
+        let (mut frames, _input, _drain) = pair(writer, tokio::io::empty());
         let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
         let mut written = 0;
         let blocked = tokio::time::timeout(std::time::Duration::from_millis(300), async {
