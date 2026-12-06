@@ -1,0 +1,74 @@
+# The nightly's fuzz classes and each target's class (#2764, scripts/ci/nightly_fuzz.py,
+# .github/workflows/engine-fuzz.yml). A class says how a target of it runs: the cores
+# `cargo xtask fuzz run --cores` gets, the minutes of `--minutes`, and, when the run may stop
+# early, the minutes with no new corpus entry on any core after which it does (`--plateau-minutes`).
+# The planner packs a class's targets into shards of at most 75 minutes of wall time.
+#
+# Every target `cargo xtask fuzz list` names has an entry below, except `magic`, the engine's own
+# check (`cargo xtask fuzz smoke`): `crates/opentide-fuzz/tests/classes.rs` holds the two to each
+# other, so a PR that adds a target adds its class here.
+
+[class.deep]
+# The query languages' parsers and the editor requests over them: the deepest code, never cut short.
+cores = 4
+minutes = 30
+
+[class.structured]
+# Targets that build typed objects, workspaces, sessions and answers from the bytes.
+cores = 4
+minutes = 20
+plateau_minutes = 5
+
+[class.decoders]
+# Targets that decode one format: they plateau fast, so they run on fewer cores.
+cores = 2
+minutes = 10
+plateau_minutes = 3
+
+[target]
+kql = { class = "deep" }
+spl = { class = "deep" }
+esql = { class = "deep" }
+eql = { class = "deep" }
+kuery = { class = "deep" }
+lucene = { class = "deep" }
+falco = { class = "deep" }
+cql = { class = "deep" }
+datadog = { class = "deep" }
+exabeam = { class = "deep" }
+yara = { class = "deep" }
+yaral = { class = "deep" }
+query_at = { class = "deep" }
+
+tide = { class = "structured" }
+from_node = { class = "structured" }
+config = { class = "structured" }
+semantic = { class = "structured" }
+revisions = { class = "structured" }
+config_resolve = { class = "structured" }
+vocabularies = { class = "structured" }
+state = { class = "structured" }
+promotion = { class = "structured" }
+rewriters = { class = "structured" }
+docs = { class = "structured" }
+session = { class = "structured" }
+message_session = { class = "structured" }
+cli = { class = "structured" }
+serve = { class = "structured" }
+mcp = { class = "structured" }
+extract = { class = "structured" }
+share = { class = "structured" }
+credentials = { class = "structured" }
+answers = { class = "structured" }
+lint = { class = "structured" }
+fix = { class = "structured" }
+index = { class = "structured" }
+
+protocol = { class = "decoders" }
+framing = { class = "decoders" }
+jsonc = { class = "decoders" }
+redact = { class = "decoders" }
+mcp_framing = { class = "decoders" }
+mcp_protocol = { class = "decoders" }
+core = { class = "decoders" }
+catalogs = { class = "decoders" }

@@ -81,9 +81,7 @@ The targets themselves are functions in `crates/opentide-fuzz` (#2760); each
 `fuzz_targets/<name>.rs` here only hands libFuzzer's bytes to one of them
 (`opentide_fuzz::find("<name>")`). cargo-fuzz goes with this directory in #2765.
 
-`.github/workflows/engine-fuzz.yml` runs every target for ten minutes in CI's
-nightly (ci.yml calls it through nightly.yml; Run workflow runs it alone), keeps
-each target's corpus in the Actions cache, and uploads what crashed: a panic or
-a timeout fails the nightly, which opens its `nightly-failure` issue.
-`tests/test_ci/test_workflows.py` fails when a target is missing from its
-matrix.
+`.github/workflows/engine-fuzz.yml` fuzzes every target on the Rust engine in CI's
+nightly (ci.yml calls it through nightly.yml; Run workflow runs it alone), not with
+cargo-fuzz: see `crates/opentide-fuzz/README.md`, "The nightly". It does not read this
+directory's corpus or `fuzz/NIGHTLY`.
