@@ -15,6 +15,7 @@
 //!   platform): tenants, modifiers, deploy strategies, environment
 //!   references and Elastic stacks, with the same one-field-wrong rate.
 //! - [`vocab`]: a vocabulary document and the versions its keys name.
+//! - [`query`]: queries of KQL and SPL, drawn from the engines' catalogs (#2769).
 //! - [`workspace`]: a Tide workspace in memory: objects with the references
 //!   between them drawn over the whole set, a configuration folder, a
 //!   `lint.toml`, and files that are not objects (#2775).
@@ -29,6 +30,7 @@ pub mod draw;
 pub mod fault;
 pub mod objects;
 pub mod pools;
+pub mod query;
 pub mod render;
 pub mod vocab;
 pub mod workspace;
