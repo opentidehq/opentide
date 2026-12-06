@@ -378,10 +378,8 @@ fn held_to_spans(text: &str, set: &[(Range, String)], what: &str) {
     oracles::edits_in_spans(text, &spans, &after);
 }
 
-/// A selection range nests inside its parent. A range at the very end of the
-/// text is its own code (`selection_range_at_end`): #2830 is that, and the
-/// class rows of `known.toml` tolerate it only.
-fn nested(text: &str, value: &Value) {
+/// A selection range nests inside its parent.
+fn nested(value: &Value) {
     let Some(range) = value.get("range").and_then(range_of) else {
         return;
     };
@@ -391,20 +389,14 @@ fn nested(text: &str, value: &Value) {
                 <= (range.start.line, range.start.character)
                 && (outer.end.line, outer.end.character) >= (range.end.line, range.end.character);
             if !inside {
-                let at_end = range.start == position_at(text, text.len());
-                let code = if at_end {
-                    "selection_range_at_end"
-                } else {
-                    "selection_range"
-                };
                 crate::known::fail(
-                    code,
-                    &format!("{code}: {range:?} is not inside its parent {outer:?}"),
+                    "selection_range",
+                    &format!("selection_range: {range:?} is not inside its parent {outer:?}"),
                 );
                 return;
             }
         }
-        nested(text, parent);
+        nested(parent);
     }
 }
 
@@ -443,11 +435,7 @@ pub fn drive(language: LanguageId, text: &str, offsets: &[usize]) -> BTreeSet<St
         collect(result, &mut ranges);
         match method.as_str() {
             "textDocument/selectionRange" => {
-                result
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .for_each(|range| nested(text, range));
+                result.as_array().into_iter().flatten().for_each(nested);
             }
             "textDocument/rename" => {
                 for set in edits(result) {
