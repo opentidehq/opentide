@@ -18,13 +18,12 @@
 //! changed, and one that writes nothing has nothing to move.
 
 use arbitrary::Unstructured;
-use opentide_compile::promotion::{Error, promote_block_statuses, replacement, splice_spans};
+use opentide_compile::promotion::{Error, promote_block_statuses, splice_spans};
 use opentide_schema::configuration::merge::to_json;
 use opentide_schema::node;
 use serde_json::Value;
 
 use crate::input::rest;
-use crate::known;
 
 /// The most a rule file of an input may be: more only slows a run.
 const MAX_TEXT: usize = 8 * 1024;
@@ -204,43 +203,12 @@ fn promote(target: &str, statuses: &[String], text: &str) {
         // key that is not a plain string. Anything else is a refusal of a file
         // the promotion could have written.
         Err(error) => {
-            // A refusal the file explains is no fault, whatever the target.
-            if !error_is_expected(&error, &document, target, text)
-                && let Some(class) = known_class(&error, target, text)
-            {
-                known::fail(
-                    class,
-                    &format!("{class}: {target:?} is written unquoted: {error:?}"),
-                );
-                return;
-            }
             assert!(
                 error_is_expected(&error, &document, target, text),
                 "an unexpected {error:?} promoting {statuses:?} to {target:?} in {text:?}"
             );
         }
     }
-}
-
-/// The filed fault that explains a failure the file does not: the target is
-/// written plain where plain is not its text, and the read-back check fails.
-///
-/// - `promotion_anchor_target` (#2875): a target that starts with `&`, which
-///   reads back as null, refused.
-/// - `promotion_flow_target` (#2877): a target with `, [ ] { }` in a file that
-///   has a `status` inside a flow mapping, refused or unreadable.
-fn known_class(error: &Error, target: &str, text: &str) -> Option<&'static str> {
-    let plain = replacement(target).is_ok_and(|written| written == target);
-    if !plain {
-        return None;
-    }
-    if matches!(error, Error::Refused(_)) && target.starts_with('&') {
-        return Some("promotion_anchor_target");
-    }
-    (matches!(error, Error::Refused(_) | Error::Unreadable(_))
-        && target.contains([',', '[', ']', '{', '}'])
-        && flow_status(text))
-    .then_some("promotion_flow_target")
 }
 
 /// Whether `error` is one a file like this may give.
@@ -283,49 +251,6 @@ fn block_scalar_status(text: &str) -> bool {
         };
         rest.trim_start().starts_with(['|', '>'])
     })
-}
-
-/// The file has a `status` key inside a flow mapping (`{status: A, ...}`),
-/// possibly across lines: braces and brackets are counted outside quotes and
-/// comments, and a `status:` at a depth above zero counts.
-fn flow_status(text: &str) -> bool {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    let mut chars = text.char_indices().peekable();
-    let mut previous = '\n';
-    while let Some((at, c)) = chars.next() {
-        match quote {
-            Some(open) => {
-                if c == open {
-                    quote = None;
-                }
-            }
-            None => match c {
-                '"' | '\'' => quote = Some(c),
-                '#' if previous.is_whitespace() => {
-                    for (_, rest) in chars.by_ref() {
-                        if rest == '\n' {
-                            break;
-                        }
-                    }
-                }
-                '{' | '[' => depth += 1,
-                '}' | ']' => depth = depth.saturating_sub(1),
-                's' if depth > 0
-                    && !previous.is_alphanumeric()
-                    && text.get(at..).is_some_and(|rest| {
-                        rest.strip_prefix("status")
-                            .is_some_and(|after| after.trim_start().starts_with(':'))
-                    }) =>
-                {
-                    return true;
-                }
-                _ => {}
-            },
-        }
-        previous = c;
-    }
-    false
 }
 
 /// A key of `configurations` that YAML 1.1 reads as something else than a
@@ -456,35 +381,6 @@ mod tests {
             spliced(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
             Some(b"aXYcdXYef".to_vec())
         );
-    }
-
-    #[test]
-    fn a_class_needs_its_cause_in_the_file() {
-        let spurious = || Error::Refused("planted".to_owned());
-        let block = "# {\nconfigurations:\n  s:\n    status: A\n";
-        let flow = "configurations:\n  s: {status: A}\n";
-        // A comma target refused in a block-style file with a `{` in a comment.
-        assert_eq!(known_class(&spurious(), "a, b", block), None);
-        assert_eq!(
-            known_class(&spurious(), "a, b", flow),
-            Some("promotion_flow_target")
-        );
-        // A target that is written quoted has no fault to blame.
-        assert_eq!(
-            known_class(&spurious(), "&x", block),
-            Some("promotion_anchor_target")
-        );
-        assert_eq!(known_class(&spurious(), "x y", flow), None);
-    }
-
-    #[test]
-    fn a_flow_status_is_a_status_inside_braces() {
-        assert!(flow_status("s: {status: A, query: x}\n"));
-        assert!(flow_status("s: {\n  query: x,\n  status: A\n}\n"));
-        // A brace elsewhere, in a comment or a string, is no flow mapping.
-        assert!(!flow_status("# {\nconfigurations:\n  s:\n    status: A\n"));
-        assert!(!flow_status("name: '{'\ns:\n  status: A\n"));
-        assert!(!flow_status("s: {query: x}\nstatus: A\n"));
     }
 
     #[test]
