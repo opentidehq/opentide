@@ -367,6 +367,89 @@ pub(crate) mod stdio {
     pub fn reserve_stdout() -> std::io::Result<Reserved> {
         Ok(Reserved {})
     }
+
+    /// What `reserve_stdout` holds: descriptor 1 points at stderr while the frames
+    /// have a stream of their own, and a write that does not go through Rust's
+    /// `stdout` (a process the server starts, which inherits descriptor 1; a raw
+    /// write) lands on stderr, not in the frames' stream (#2893).
+    ///
+    /// A `println!` of a handler does not reach descriptor 1 at all while a server
+    /// runs: `app::main` holds the `stdout` lock for the whole command, so the print of
+    /// any thread but the main one waits for it for ever, and the answer it
+    /// belongs to stalls (the failure `tests/mcp_stdio.rs` shows, with or without
+    /// the `dup2`). This test is the one that holds the `dup2`: it runs in a child
+    /// of this test binary, with descriptor 1 a pipe, and what it writes to
+    /// descriptor 1 must be on stderr.
+    #[cfg(all(test, unix))]
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test: a stream that cannot be set up is a failure"
+    )]
+    mod tests {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        const CHILD: &str = "OPENTIDE_STDIO_TEST_CHILD";
+
+        fn raw(descriptor: std::os::fd::BorrowedFd<'_>, text: &str) {
+            let mut file = std::fs::File::from(descriptor.try_clone_to_owned().unwrap());
+            file.write_all(text.as_bytes()).unwrap();
+        }
+
+        /// The child: a no-op in a normal run.
+        #[test]
+        fn reserved_stdout_child() {
+            if std::env::var_os(CHILD).is_none() {
+                return;
+            }
+            let reserved = super::reserve_stdout().unwrap();
+            // A process that inherits descriptor 1, as a tool's `git` or a
+            // plugin would.
+            assert!(
+                Command::new("sh")
+                    .args(["-c", "echo LEAK-FROM-A-CHILD"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            // A write to descriptor 1 that is not Rust's `stdout`.
+            raw(rustix::stdio::stdout(), "LEAK-RAW\n");
+            reserved.writer().unwrap().write_all(b"FRAME\n").unwrap();
+            reserved.restore().unwrap();
+            raw(rustix::stdio::stdout(), "AFTER\n");
+        }
+
+        #[test]
+        fn what_else_writes_to_descriptor_one_goes_to_stderr_not_to_the_frames() {
+            let exe = std::env::current_exe().unwrap();
+            let output = Command::new(exe)
+                .args([
+                    "--exact",
+                    "mcp::stdio::tests::reserved_stdout_child",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            assert!(
+                !stdout.contains("LEAK"),
+                "a line reached the frames' stream: {stdout}"
+            );
+            assert!(stdout.contains("FRAME"), "{stdout}");
+            assert!(
+                stdout.contains("AFTER"),
+                "descriptor 1 was not restored: {stdout}"
+            );
+            for leak in ["LEAK-FROM-A-CHILD", "LEAK-RAW"] {
+                assert!(stderr.contains(leak), "{leak} is not on stderr: {stderr}");
+            }
+        }
+    }
 }
 
 /// The server on a blocking reader and writer (WASI: no `io-std`, no threads).

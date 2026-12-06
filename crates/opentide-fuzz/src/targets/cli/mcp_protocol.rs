@@ -308,6 +308,22 @@ async fn wait_for(
     }
 }
 
+/// Whether `line` is a notification as the protocol defines one: a JSON-RPC 2.0
+/// object with a string `method`, no `id` and `params` that are absent, null or an
+/// object. The server answers it with nothing, so it is no line a response that
+/// names no request could answer.
+fn notification(line: &[u8]) -> bool {
+    let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    message.get("jsonrpc") == Some(&json!("2.0"))
+        && message.get("method").is_some_and(Value::is_string)
+        && !message.contains_key("id")
+        && message
+            .get("params")
+            .is_none_or(|params| params.is_null() || params.is_object())
+}
+
 /// Whether `id` is one the server can echo: a string or an integer. A request
 /// that carries one is answered with it, whatever else is wrong with the line
 /// (an invalid request is answered `-32600` with that id, #2880); an id of any
@@ -340,7 +356,12 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     let lines = lines.to_vec();
     // Lines of the input that are no request: each may be answered by one error
     // that names nothing.
-    let others = lines.iter().filter(|l| request_id(l).is_none()).count();
+    // Only an unreadable line may be answered with a response that names no request:
+    // not a request, and not a notification as the protocol defines one.
+    let others = lines
+        .iter()
+        .filter(|l| request_id(l).is_none() && !notification(l))
+        .count();
     let outcome = opentide_connectors::runtime::block_on(async move {
         let written = turns;
         let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
@@ -617,5 +638,57 @@ mod tests {
         for bad in [json!(1.5), json!({}), json!([1]), json!(true), json!(null)] {
             assert!(!readable_id(&bad), "{bad}");
         }
+    }
+
+    /// A notification as the protocol defines one is told from a line the server
+    /// may refuse.
+    #[test]
+    fn a_notification_is_told_from_an_unreadable_line() {
+        for good in [
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#,
+            br#"{"jsonrpc":"2.0","method":"notifications/x","params":null}"#,
+        ] {
+            assert!(notification(good), "{}", String::from_utf8_lossy(good));
+        }
+        for bad in [
+            br#"{"jsonrpc":"2.0","method":"notifications/x","params":5}"#.as_slice(),
+            br#"{"jsonrpc":"1.0","method":"notifications/x"}"#,
+            br#"{"method":"notifications/x"}"#,
+            br#"{"jsonrpc":"2.0","method":7}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            b"not json",
+            b"[]",
+        ] {
+            assert!(!notification(bad), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    /// The allowance is the unreadable lines alone: an error with a null id that
+    /// answers a drawn `notifications/cancelled` is a fault (#2893).
+    #[test]
+    fn an_error_answering_a_valid_notification_fails() {
+        let sent = asked(&[("0", 1)]);
+        let none = HashMap::new();
+        let input: Vec<Vec<u8>> = vec![
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9}}"#
+                .to_vec(),
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#.to_vec(),
+        ];
+        let others = input
+            .iter()
+            .filter(|l| request_id(l).is_none() && !notification(l))
+            .count();
+        assert_eq!(others, 0);
+        let null_error = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x"}});
+        let lines = vec![one(0), null_error.to_string()];
+        let outcome = std::panic::catch_unwind(move || exactly_once(&sent, &lines, others, &none));
+        assert!(outcome.is_err(), "a reply to a notification passed");
+        // The same line is allowed for a line that is not a notification.
+        let sent = asked(&[("0", 1)]);
+        let unreadable = br#"{"jsonrpc":"2.0","method":"notifications/x","params":5}"#;
+        assert!(request_id(unreadable).is_none() && !notification(unreadable));
+        exactly_once(&sent, &[one(0), null_error.to_string()], 1, &HashMap::new());
     }
 }
