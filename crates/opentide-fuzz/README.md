@@ -119,6 +119,9 @@ Each target has two tests:
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
 
+`cargo xtask fuzz replay <target|--all> [--dir DIR]` is that replay over a folder a run wrote (a
+`<target>/corpus/` is read, a `<target>/crashes/` is not).
+
 Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
@@ -133,6 +136,22 @@ every target and exclusively around a target in `global::WRITERS`: `catalogs` ru
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin
 is a pipe that never closes.
+
+## Fuzzing: cores, minimising, triage
+
+`cargo xtask fuzz` runs the coverage-guided engine on these targets ([ADR 0020](../../docs/internal/adr/0020-fuzzing-engine.md),
+`crates/opentide-fuzz-engine/AGENTS.md`):
+
+```bash
+cargo xtask fuzz run kql --cores 4 --minutes 30       # restarts after a crash; --plateau-minutes M stops early
+cargo xtask fuzz cmin kql --out min/                  # the smallest input for each edge (never in place on seeds/)
+cargo xtask fuzz triage target/fuzz-out/kql           # crashes grouped by signature, one shrunk input each
+cargo xtask fuzz replay --all --dir target/fuzz-out   # the grown corpus through the replay above
+```
+
+A run writes `target/fuzz-out/<target>/{corpus,crashes}`; each crash has a `<sha>.json` saying what
+failed and where. The language targets get a dictionary of their keywords and function names
+(`src/dictionary.rs`). Nothing a run grows is committed.
 
 ## `known.toml`: a bug found and not yet fixed
 

@@ -47,6 +47,7 @@ pub use markdown::highlight_markdown_line;
 use tide_model::Repr;
 pub use tide_model::{Choices, TideField, TideSchemaRoot};
 use tide_model::{StoredCatalog, TideFieldsFile};
+pub use tm_extras::builtins as function_names;
 
 pub fn spec_toml() -> &'static str {
     opentide_dataset::text!("highlights/spec.toml")
