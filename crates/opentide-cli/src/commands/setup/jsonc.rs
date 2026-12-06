@@ -126,10 +126,18 @@ fn check_strict(body: &str) -> Result<(), String> {
                 if last == Last::Value {
                     return fail("Expected a comma", at_line, at_column);
                 }
+                // A number ends at a `-` or `+` that is not an exponent's
+                // sign, so `1-2` and `-0.25-2` are two values (#2967).
+                let numeric = ch == '-' || ch.is_ascii_digit();
+                let mut previous = ch;
                 while let Some(&next) = chars.peek() {
                     if next.is_whitespace() || ",:{}[]\"'/".contains(next) {
                         break;
                     }
+                    if numeric && matches!(next, '-' | '+') && !matches!(previous, 'e' | 'E') {
+                        break;
+                    }
+                    previous = next;
                     step(next, &mut line, &mut column);
                     chars.next();
                 }
@@ -459,6 +467,26 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_comma_after_a_number_is_refused_with_its_position() {
+        for (text, position) in [
+            ("[1-2]", "line 1 column 3"),
+            ("[-0.25-2]", "line 1 column 7"),
+            ("[1 -2]", "line 1 column 4"),
+            ("[\n  1\n  -2]", "line 3 column 3"),
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("Expected a comma"), "{text}: {error}");
+            assert!(error.contains(position), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn exponent_signs_and_negative_numbers_are_accepted() {
+        let value = parse("[1e-2, -0.5, 2E+3]").unwrap();
+        assert_eq!(value, serde_json::json!([0.01, -0.5, 2000.0]));
+    }
 
     #[test]
     fn dumps_writes_utf8_with_the_files_newline() {
