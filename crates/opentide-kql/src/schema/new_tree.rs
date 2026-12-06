@@ -2074,4 +2074,3 @@ mod tests {
         assert!(outer.function("T").is_none());
     }
 }
-// temporary #2766 PR-tier check, reverted next
