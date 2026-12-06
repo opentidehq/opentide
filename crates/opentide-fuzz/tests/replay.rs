@@ -17,8 +17,9 @@ use opentide_fuzz::known::{self, Scope};
 use opentide_fuzz::saved::{self, Input, Known};
 use opentide_fuzz::{Target, all, find, random};
 
-/// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more.
-const BUDGET: Duration = Duration::from_secs(30);
+/// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more. A random run's
+/// watchdog allows an input the same.
+const BUDGET: Duration = random::INPUT_DEADLINE;
 
 /// Runs `target` on `bytes`; what it panicked with, when it did.
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
