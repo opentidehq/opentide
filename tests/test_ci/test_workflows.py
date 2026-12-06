@@ -558,7 +558,20 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
         for step in job["steps"]:
             if "actions/cache/save" in str(step.get("uses", "")):
                 assert "head.repo.full_name == github.repository" in str(step["if"]), job_id
-    assert jobs["fuzz-pr-select"]["if"] == "github.event_name == 'pull_request'"
+    # Opt-in (#2958): the `fuzz` label on a pull request, or Run workflow with `fuzz-base`.
+    gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
+    assert gate == (
+        "(github.event_name == 'pull_request' && "
+        "contains(github.event.pull_request.labels.*.name, 'fuzz')) "
+        "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
+    )
+    triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
+    assert "labeled" in triggers["pull_request"]["types"]  # labelling starts the run
+    assert triggers["workflow_dispatch"]["inputs"]["fuzz-base"]["default"] == ""
+    # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
+    assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
+        "fuzz-pr"
+    ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
     # The build instruments the changed crates, from the selection.
@@ -576,3 +589,15 @@ def test_the_selection_budget_is_what_the_workflow_and_the_guide_say() -> None:
     budget = f"{pf.MAX_TARGETS} targets, {pf.SHARDS} runners, {pf.CORES} cores x {pf.MINUTES:g} min"
     assert budget in guide
     assert f"at most {pf.MAX_TARGETS} targets" in CI.read_text(encoding="utf-8")
+
+
+def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
+    """Never a hard-coded path: the select step reads the change from its base and head."""
+    steps = ci_jobs()["fuzz-pr-select"]["steps"]
+    select = next(s for s in steps if s.get("id") == "select")
+    assert 'select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
+    assert select["env"]["BASE_SHA"] == (
+        "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
+    )
+    assert select["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"

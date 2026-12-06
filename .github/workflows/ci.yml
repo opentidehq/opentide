@@ -65,6 +65,10 @@ on:
         type: choice
         options: [full, release, nightly]
         default: full
+      fuzz-base:
+        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as the `fuzz` label does for a pull request"
+        type: string
+        default: ""
   schedule:
     # Nightly on the default branch (development).
     - cron: "11 1 * * *"
@@ -1913,7 +1917,9 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py): only the
+  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py), opt-in: a pull
+  # request with the `fuzz` label, or Run workflow with `fuzz-base` (the build is 9-13
+  # minutes cold, so the tier does not fit the 10 minutes #2766 asks for). Only the
   # targets the change reaches, from the seeds, the regressions and the last
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
@@ -1928,7 +1934,11 @@ jobs:
   # without a false alarm (.github/AGENTS.md, "PR fuzzing").
   fuzz-pr-select:
     name: Fuzz selection
-    if: github.event_name == 'pull_request'
+    # Opt-in: a pull request with the `fuzz` label, or Run workflow with `fuzz-base`. The build is
+    # 9-13 minutes cold (#2958), so a pull request that does not ask for it pays nothing.
+    if: >-
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
+      || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1942,7 +1952,7 @@ jobs:
       corpus-run: ${{ steps.select.outputs.corpus-run }}
     env:
       GH_TOKEN: ${{ github.token }}
-      BASE_BRANCH: ${{ github.base_ref }}
+      BASE_BRANCH: ${{ github.base_ref || 'development' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1952,11 +1962,11 @@ jobs:
       - name: The targets this change reaches
         id: select
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # The runner's stable cargo reads the manifests: no toolchain install.
           RUSTUP_TOOLCHAIN: stable
-        run: python3 scripts/ci/pr_fuzz.py select --paths crates/opentide-kql/src/schema/new_tree.rs:3 --out fuzz-pr-plan # TEMPORARY #2766 measurement (warm run 3)
+        run: python3 scripts/ci/pr_fuzz.py select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:
@@ -2020,7 +2030,7 @@ jobs:
           needs.fuzz-pr-select.outputs.instrument != ''
           && steps.build-cache.outputs.cache-hit != 'true'
           && matrix.shard == '1'
-          && github.event.pull_request.head.repo.full_name == github.repository
+          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/fuzz-instrument
