@@ -1,11 +1,10 @@
-
 [[known]]
-target = "credentials"
-input = "known/credentials/http-client-debug-proxy-password"
-issue = 2832
+target = "catalogs"
+input = "known/catalogs/declare-empty-logsources-array"   # declare_dataset on `logsources = []`
+issue = 2795
 
 [[class]]
-target = "credentials"
-code = "no_secret_http_client_debug"
-issue = 2832
-reason = "HttpClient's Debug prints a proxy URL with its password (ProxySettings derives Debug); only the HttpClient Debug check uses this code"
+target = "catalogs"
+code = "declare_dataset_toml"
+issue = 2795
+reason = "declare_dataset on a visibility.toml with a static `logsources = []` writes a file that is not TOML; only the comparison of sources after the edit is skipped for such an input"

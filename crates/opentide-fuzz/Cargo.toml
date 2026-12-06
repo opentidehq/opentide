@@ -14,6 +14,17 @@ description = "opentide's fuzz targets as functions over arbitrary::Unstructured
 [lints]
 workspace = true
 
+[features]
+# The `answers` target (#2779) runs the connectors on a paused clock, so a
+# retry's wait costs nothing: tokio's `test-util`. A feature of this crate
+# only: as a feature of a normal dependency of the connectors it would unify
+# into every workspace build (see `changes.py`'s `ANCHORS` comment). On by
+# default, since the replay needs it (this crate is `publish = false` and
+# test-only); a build that does not run the target
+# (`--no-default-features`) leaves it out.
+default = ["paused-clock"]
+paused-clock = ["tokio/test-util"]
+
 [dependencies]
 arbitrary.workspace = true
 arbtest.workspace = true
@@ -26,13 +37,16 @@ opentide-analysis = { workspace = true, features = ["queries"] }
 # `terminal`: the command line as a user runs it (the workspace entry turns the defaults off).
 opentide-cli = { workspace = true, features = ["terminal"] }
 opentide-compile.workspace = true
-opentide-core.workspace = true
+# `shell` and `digest`: `text::shell_word` and `text::sha256_hex`, which the `core` target reads.
+opentide-core = { workspace = true, features = ["digest", "shell"] }
 # The engines whose trees and work counters these checks read (#2767): the
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
 opentide-datadog.workspace = true
 opentide-eql.workspace = true
 opentide-esql.workspace = true
+# `install_tide_fields`, which the `catalogs` target calls on its own (#2781).
+opentide-highlight.workspace = true
 opentide-exabeam.workspace = true
 opentide-falco.workspace = true
 opentide-kuery.workspace = true
@@ -48,6 +62,8 @@ opentide-workspace.workspace = true
 opentide-yaral.workspace = true
 yara-x-parser.workspace = true
 serde.workspace = true
+# The `core` target holds `Json` to serde_json's own reading.
+serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 # Declared now, so a later issue adds targets without touching this file
@@ -55,6 +71,12 @@ toml.workspace = true
 opentide = { path = "../opentide" }
 opentide-cassette.workspace = true
 opentide-connectors.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+jiff.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
 # The connectors' cancellation token, which a tenant's context holds (#2780).
 tokio-util = { workspace = true, features = ["rt"] }
+url.workspace = true

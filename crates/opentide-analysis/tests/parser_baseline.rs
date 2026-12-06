@@ -32,6 +32,9 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
+#[path = "support/corpus.rs"]
+mod corpus;
+
 use opentide_analysis::{AnalyzeRequest, MemoryWorkspace, analyze};
 use opentide_core::LanguageId;
 use std::fmt::Write as _;
@@ -80,9 +83,9 @@ fn files(language: LanguageId) -> Vec<(String, String)> {
             // taken on the committed (LF) bytes on every OS.
             let text = fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
             // A corpus fixture's first line is its `prod:` tag, not query text
-            // in every language (Kibana KQL and Lucene have no comments).
+            // (`tests/support/corpus.rs`).
             let text = if rel.starts_with("corpus/") {
-                text.lines().skip(1).collect::<Vec<_>>().join("\n")
+                corpus::body(&text)
             } else {
                 text
             };

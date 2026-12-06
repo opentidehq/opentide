@@ -114,7 +114,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
     clippy::struct_excessive_bools,
     reason = "the root's flags, one field each, as the command line has them"
 )]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Globals {
     /// `--json`.
     pub json: bool,
@@ -138,6 +138,24 @@ pub struct Globals {
     pub proxy: Option<String>,
     /// `--data`, as typed on the command line (not from the environment).
     pub data: Option<String>,
+}
+
+impl std::fmt::Debug for Globals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Globals")
+            .field("json", &self.json)
+            .field("no_color", &self.no_color)
+            .field("debug", &self.debug)
+            .field("quiet", &self.quiet)
+            .field("verbose", &self.verbose)
+            .field("version", &self.version)
+            .field("install_completion", &self.install_completion)
+            .field("show_completion", &self.show_completion)
+            .field("repo", &self.repo)
+            .field("proxy", &crate::redact::proxy_shown(self.proxy.as_deref()))
+            .field("data", &self.data)
+            .finish()
+    }
 }
 
 /// `args` parsed as far as clap can: the global flags, the root's options and

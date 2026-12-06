@@ -16,7 +16,7 @@
 pub use opentide_core::datasets::{
     DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource,
 };
-pub use visibility::{DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
+pub use visibility::{DatasetDeclaration, DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
 
 mod visibility;
 

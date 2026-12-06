@@ -1,0 +1,14 @@
+[[logsources]]
+name = "SecurityEvent"
+system = "sentinel"
+
+[logsources.columns]
+Actor_s = { type = "string", description = "UPN" }
+
+[[logsources]]
+name = "win*"
+system = "splunk"
+
+[[logsources]]
+name = "logs-*"
+system = "elastic"

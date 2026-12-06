@@ -60,7 +60,7 @@ index=wineventlog EventCode=4688 ```process create```
 ## opentide engine notes
 
 - Authored comments must remain in the source buffer (no stripping before highlight/analyze unless a future pipeline documents it).
-- The grammar's `comment` token opens with a run of three or more backticks, may span lines, and ends at the next run of three or more. A single-backtick pair is always a macro.
+- The grammar's `comment` token opens with a run of three or more backticks, may span lines, and ends at the next run of three or more, which it takes whole (a closing run of four backticks is all comment, so a macro glued to it loses its opening backtick). A single-backtick pair is always a macro.
 
 ## Related
 

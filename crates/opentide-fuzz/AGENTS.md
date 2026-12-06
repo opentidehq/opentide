@@ -9,7 +9,7 @@ replay, `known.toml`, `FORMAT`.
 | Path | What |
 |------|------|
 | `src/lib.rs` | `Target { name, format, run }`, `all()`, `find()`: the whole API the drivers use |
-| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs`, `src/targets/tide/objects.rs` (the mode byte; `revisions`, `config_resolve`, `vocabularies`) | The targets by area, each a `pub const TARGETS`; `connectors` and `core` are empty until #2779 and #2781 |
+| `src/targets/{lang,tide,lsp,cli,connectors,core}.rs`, `src/targets/tide/objects.rs` (the mode byte; `revisions`, `config_resolve`, `vocabularies`) | The targets by area, each a `pub const TARGETS`; `connectors` is empty until #2779 |
 | `src/generate/` | Public generators (#2774): `objects` (rules for the 14 platforms, threat, objective), `config` (a configuration folder), `vocab`, `fault` (one field wrong), `render` (YAML, TOML), `pools` (fixture blocks, vocabularies), `Draw` (the choices). #2775 builds on them; `tests/generators.rs` holds them to the models |
 | `src/dictionary.rs` | The tokens of a language target (the engines' keyword tables and catalog function names) for the engine's token mutations (#2762); none for other targets |
 | `src/input.rs` | `rest` and `text`: how a target reads its bytes (the longest valid UTF-8 prefix for text) |

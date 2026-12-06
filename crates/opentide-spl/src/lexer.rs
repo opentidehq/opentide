@@ -6128,6 +6128,47 @@ mod tests {
         assert_eq!(kinds("``x`")[0].0, K::ERROR_TOKEN);
     }
 
+    /// A comment ends where the lexer ends it, for the text scanners too: the lint and
+    /// the scans of `scan` hide a comment's bytes by `skip_comment`, and a closing run of
+    /// four or more backticks is one lexeme, so a macro glued to it is not its opener
+    /// (#2828: `skip_comment` ended after the first three and read `` `m` `` as a macro).
+    #[test]
+    fn skip_comment_ends_a_comment_where_the_lexer_does() {
+        let bodies = ["", "a", " x ", "a`", "a``", "`a"];
+        let tails = ["", "x", "`m` *foo*", " `m`", "````"];
+        let mut checked = 0;
+        for open in 3..=8 {
+            for close in 0..=8 {
+                for body in bodies {
+                    for tail in tails {
+                        let text = format!("{}{body}{}{tail}", "`".repeat(open), "`".repeat(close));
+                        let Some((Tick::Comment, end)) = scan_tick(&text) else {
+                            continue;
+                        };
+                        assert_eq!(
+                            crate::scan::skip_comment(&text, 0, text.len()),
+                            Some(end),
+                            "{text:?}"
+                        );
+                        // Bounded by a stage's end inside the comment: no further than it.
+                        for stop in 0..=text.len() {
+                            let bounded = crate::scan::skip_comment(&text, 0, stop);
+                            assert!(bounded.is_none_or(|n| n <= stop), "{text:?} up to {stop}");
+                            if stop >= end {
+                                assert_eq!(bounded, Some(end), "{text:?} up to {stop}");
+                            }
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 500, "{checked} comments compared");
+        // The tree agrees: the macro glued to a four-backtick close is no macro.
+        let tokens = kinds("```note````m` x");
+        assert_eq!(tokens[0], (K::COMMENT, "```note````"), "{tokens:?}");
+    }
+
     #[test]
     fn a_directive_takes_raw_text() {
         let tokens = kinds("TERM(EventID=4688) x=1");

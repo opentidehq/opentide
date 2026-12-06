@@ -598,12 +598,24 @@ pub enum LinkError {
 }
 
 /// The pages of one listing, from its first page's URL.
-#[derive(Debug)]
+///
+/// Its `Debug` shows each URL without its query, userinfo and fragment: a
+/// next-page link carries a cursor, and a first page may carry a key (#2847).
 pub struct NextLinks {
     first: Url,
     current: Url,
     /// The pages taken and the links followed ([`Followed`], proved).
     followed: Followed,
+}
+
+impl std::fmt::Debug for NextLinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NextLinks")
+            .field("first", &crate::transport::url_shown(&self.first))
+            .field("current", &crate::transport::url_shown(&self.current))
+            .field("followed", &self.followed)
+            .finish()
+    }
 }
 
 impl NextLinks {
