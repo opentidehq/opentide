@@ -1,0 +1,8 @@
+read opentide://rules/not-a-uuid
+read opentide://rules/
+read opentide://rules/a/b
+read opentide://schemas/nope
+read opentide://templates/%zz
+read opentide://vocabularies/
+read nope://x
+read 

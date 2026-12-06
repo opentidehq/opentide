@@ -1,0 +1,6 @@
+call validate_query {"query": "SecurityEvent | take 1", "platform": "sentinel", "live": true}
+call run_query {"query": "SecurityEvent | take 1", "platform": "sentinel", "live": true}
+call run_query {"query": "index=main", "platform": "splunk", "live": true, "tenant": "default"}
+call deploy_rule {"uuid": "00000000-0000-4000-8003-000000000001", "platform": "sentinel", "dry_run": false}
+call deploy_rule {"uuid": "00000000-0000-4000-8003-000000000001", "dry_run": false}
+call validate_query {"query": "x", "platform": "crowdstrike", "live": true}
