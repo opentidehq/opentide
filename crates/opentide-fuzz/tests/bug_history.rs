@@ -46,7 +46,7 @@ impl Copy {
             .arg(&root)
             .arg("HEAD")
             .status()
-            .expect("git runs");
+            .unwrap_or_else(|error| panic!("git runs: {error}"));
         assert!(made.success(), "git worktree add failed");
         Self { root, repository }
     }
@@ -57,7 +57,7 @@ impl Copy {
             .arg("apply")
             .arg(patch)
             .status()
-            .expect("git runs");
+            .unwrap_or_else(|error| panic!("git runs: {error}"));
         assert!(applied.success(), "{} does not apply", patch.display());
     }
 
@@ -87,7 +87,7 @@ impl Drop for Copy {
 /// Puts the bug of `history/<issue>.patch` back and checks that the engine finds
 /// it with `target` in under a minute, for every seed.
 fn finds(issue: u32, target: &str) {
-    let parent = tempfile::tempdir().expect("a scratch folder");
+    let parent = tempfile::tempdir().unwrap_or_else(|error| panic!("a scratch folder: {error}"));
     let copy = Copy::make(parent.path());
     copy.apply(&repository().join(format!("crates/opentide-fuzz/history/{issue}.patch")));
     let target_dir = std::env::var_os("OPENTIDE_HISTORY_TARGET")
@@ -96,7 +96,7 @@ fn finds(issue: u32, target: &str) {
     let built = copy
         .xtask(&target_dir, &["build"])
         .status()
-        .expect("cargo runs");
+        .unwrap_or_else(|error| panic!("cargo runs: {error}"));
     assert!(
         built.success(),
         "the engine does not build with #{issue} put back"
@@ -121,7 +121,7 @@ fn finds(issue: u32, target: &str) {
                 ],
             )
             .status()
-            .expect("cargo runs");
+            .unwrap_or_else(|error| panic!("cargo runs: {error}"));
         let took = started.elapsed();
         eprintln!("#{issue} on {target}, seed {seed}: exit {status}, {took:.1?}");
         assert_eq!(
@@ -152,8 +152,12 @@ fn the_engine_finds_2272_on_kql_in_a_minute() {
 fn every_history_patch_applies_to_the_workspace() {
     let history = repository().join("crates/opentide-fuzz/history");
     let mut seen = 0;
-    for entry in std::fs::read_dir(&history).expect("the history folder") {
-        let path = entry.expect("an entry").path();
+    for entry in
+        std::fs::read_dir(&history).unwrap_or_else(|error| panic!("the history folder: {error}"))
+    {
+        let path = entry
+            .unwrap_or_else(|error| panic!("an entry: {error}"))
+            .path();
         if path.extension().is_none_or(|e| e != "patch") {
             continue;
         }
@@ -162,7 +166,7 @@ fn every_history_patch_applies_to_the_workspace() {
             .args(["apply", "--check", "--reverse"])
             .arg(&path)
             .status()
-            .expect("git runs");
+            .unwrap_or_else(|error| panic!("git runs: {error}"));
         // A patch puts a fixed bug back: it applies to the tree as it is, and
         // would not apply in reverse (the bug is not in the tree).
         let forward = Command::new("git")
@@ -170,7 +174,7 @@ fn every_history_patch_applies_to_the_workspace() {
             .args(["apply", "--check"])
             .arg(&path)
             .status()
-            .expect("git runs");
+            .unwrap_or_else(|error| panic!("git runs: {error}"));
         assert!(
             forward.success() && !checked.success(),
             "{}: the patch does not put a fixed bug back into this tree",
