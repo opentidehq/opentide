@@ -52,7 +52,7 @@ answer.
 
 | Oracle | Statement | Used by |
 |--------|-----------|---------|
-| `lossless(text, tree)` | the tree prints back the input | every language target but SPL (#2791: its parser is private): the tree's text; for YARA only a tiling check, its CST token spans laid end to end |
+| `lossless(text, tree)` | the tree prints back the input | every language target: the tree's text (SPL's through `opentide_spl::syntax::parse`); for YARA only a tiling check, its CST token spans laid end to end |
 | `tokens_tile(text, spans, cover)` | sorted, in bounds, on characters, no overlap; no gap with `Cover::Whole` | every language target (highlight tokens, `Sparse`; KQL's and YARA-L's lexemes, `Whole`); a token's range is also held to its span's place |
 | `ranges_valid(text, ranges)`, `spans_valid` | both ends in the text, start <= end, on characters in UTF-8 and UTF-16 | every language target: diagnostics and tokens |
 | `deterministic(key, f)` | the same input, the same answer; run twice on 1 input in 16 (chosen by the input's bytes) | every language target |
