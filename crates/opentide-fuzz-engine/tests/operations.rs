@@ -647,6 +647,43 @@ fn a_run_writes_its_figures_under_stats_and_triage_does_not_take_them_for_a_cras
 }
 
 #[test]
+fn the_figures_count_fuzzing_apart_from_the_load_of_the_corpus() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let dir = out.path().join("run");
+    let dir_arg = dir.to_str().expect("UTF-8");
+    let figures = |seed: &str| {
+        let run = engine(&[
+            "run",
+            "plant-bytes",
+            "--seconds",
+            "3",
+            "--seed",
+            seed,
+            "--out",
+            dir_arg,
+        ]);
+        assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+        let bytes = std::fs::read(dir.join("stats/summary.json")).expect("stats/summary.json");
+        serde_json::from_slice::<serde_json::Value>(&bytes).expect("JSON")
+    };
+    let first = figures("2");
+    // The second run starts from the first's corpus: it runs every entry once before it fuzzes.
+    let second = figures("3");
+    let loaded = first["corpus"].as_u64().expect("a corpus");
+    assert!(loaded > 0);
+    let all = second["executions"].as_u64().expect("executions");
+    let fuzzing = second["fuzz_executions"].as_u64().expect("fuzz_executions");
+    assert!(fuzzing > 0, "{second}");
+    assert!(
+        all >= fuzzing + loaded,
+        "the load ({loaded} inputs) is in `executions` and not in `fuzz_executions`: {second}"
+    );
+    let wall = second["seconds"].as_f64().expect("seconds");
+    let loop_seconds = second["fuzz_seconds"].as_f64().expect("fuzz_seconds");
+    assert!(loop_seconds > 0.0 && loop_seconds <= wall, "{second}");
+}
+
+#[test]
 fn triage_says_when_a_crash_does_not_reproduce() {
     let out = tempfile::tempdir().expect("a temporary directory");
     let dir = out.path().join("crashes");

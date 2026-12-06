@@ -637,8 +637,8 @@ def test_the_summary_lists_the_slow_targets_and_those_without_figures(
     (plan / "shards.json").write_text(json.dumps([{"targets": ["datadog", "kql", "gone"]}]))
     assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0  # never a failure
     text = summary.read_text()
-    assert "| datadog | deep | 217,800 | 121 | 556 | 900 | 40 | too slow |" in text
-    assert "| kql | deep | 3,600,000 | 2,000 | 556 | 900 | 40 | ok |" in text
+    assert "| datadog | deep | 217,800 | - | 1,800 | 121 | 556 | 900 | 40 | too slow |" in text
+    assert "| kql | deep | 3,600,000 | - | 1,800 | 2,000 | 556 | 900 | 40 | ok |" in text
     assert "**Too slow (1):** datadog" in text and "the run did not finish?):** gone" in text
     out = capsys.readouterr().out
     assert "::warning title=Fuzz target too slow::datadog ran 121 inputs a second" in out
@@ -710,11 +710,38 @@ def test_a_row_without_a_floor_says_so_and_a_met_floor_says_ok(
     stats_file(stats, "fast")
     assert nf.throughput(argparse.Namespace(stats=stats, plan=None)) == 0
     out = capsys.readouterr().out
-    assert "| free | deep | 3,600,000 | 2,000 | - | 900 | 40 | no floor |" in out
-    assert "| fast | deep | 3,600,000 | 2,000 | 556 | 900 | 40 | ok |" in out
+    assert "| free | deep | 3,600,000 | - | 1,800 | 2,000 | - | 900 | 40 | no floor |" in out
+    assert "| fast | deep | 3,600,000 | - | 1,800 | 2,000 | 556 | 900 | 40 | ok |" in out
 
 
 def test_a_manual_minutes_override_keeps_the_classs_own_minutes_for_the_floor() -> None:
     classes, class_of = nf.read_classes(CONFIG)
     shards = nf.plan_shards(classes, class_of, ["kql"], 2.0, nf.read_floors(CONFIG))
     assert shards[0]["minutes"] == 2.0 and shards[0]["class_minutes"] == 30.0
+
+
+def test_a_slow_start_is_not_a_slow_target(tmp_path: Path) -> None:
+    """A large corpus to load takes most of the run: judged on the whole run, 300,000 inputs in
+    900 s is 333/s, under the floor of 556/s; judged on the fuzzing, 2,000/s."""
+    stats_file(tmp_path, "slowstart", executions=300_000, seconds=900.0,
+               fuzz_executions=1_200_000, fuzz_seconds=600.0)  # fmt: skip
+    stats_file(tmp_path, "oldfigures", executions=300_000, seconds=900.0)  # no fuzz_* keys
+    rows = {row.target: row for row in nf.read_throughput(tmp_path)}
+    assert rows["slowstart"].per_second == pytest.approx(2000)
+    assert not rows["slowstart"].too_slow
+    assert rows["oldfigures"].too_slow  # without the split, the whole run counts
+
+
+def test_a_run_that_fuzzed_for_no_time_is_slow_not_a_division_by_zero(tmp_path: Path) -> None:
+    stats_file(tmp_path, "stuck", fuzz_executions=0, fuzz_seconds=0.0)
+    assert nf.read_throughput(tmp_path)[0].too_slow
+
+
+def test_the_table_shows_the_fuzzing_time_beside_the_wall_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats_file(tmp_path, "kql", seconds=264.0, fuzz_executions=60_000, fuzz_seconds=60.0)
+    assert nf.throughput(argparse.Namespace(stats=tmp_path, plan=None)) == 0
+    assert "| kql | deep | 3,600,000 | 60 | 264 | 1,000 | 556 | 900 | 40 | ok |" in (
+        capsys.readouterr().out
+    )

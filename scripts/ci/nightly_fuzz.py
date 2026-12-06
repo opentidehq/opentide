@@ -440,9 +440,16 @@ class Throughput:
     floor_inputs: int | None
     #: Seconds a full run of the class lasts (not a manual run's `minutes`): the floor's time base.
     planned_seconds: float
+    #: Inputs and seconds of the fuzzing loops alone, the load of the seeds and the corpus left
+    #: out (a figures file from before the engine wrote them has none: the whole run counts).
+    fuzz_inputs: int | None = None
+    fuzz_seconds: float | None = None
 
     @property
     def per_second(self) -> float:
+        """Inputs a second while fuzzing: a slow start is not a slow target."""
+        if self.fuzz_inputs is not None and self.fuzz_seconds is not None:
+            return self.fuzz_inputs / self.fuzz_seconds if self.fuzz_seconds > 0 else 0.0
         return self.inputs / self.seconds if self.seconds > 0 else 0.0
 
     @property
@@ -479,6 +486,8 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
                     corpus=int(raw.get("corpus", 0)),
                     floor_inputs=int(floor) if floor is not None else None,
                     planned_seconds=float(raw.get("minutes", 0)) * 60,
+                    fuzz_inputs=int(raw["fuzz_executions"]) if "fuzz_executions" in raw else None,
+                    fuzz_seconds=float(raw["fuzz_seconds"]) if "fuzz_seconds" in raw else None,
                 )
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -495,14 +504,17 @@ def render_throughput(
     """The step summary: a table per target, the slow ones and the gaps named under it."""
     lines = [
         f"### Fuzz throughput: {len(rows)} targets\n\n",
-        "| Target | Class | Inputs | Inputs/s | Floor/s | Edges | Corpus | |\n",
-        "|---|---|---|---|---|---|---|---|\n",
+        "| Target | Class | Inputs | Fuzzing s | Wall s | Inputs/s | Floor/s | Edges | Corpus |"
+        " |\n",
+        "|---|---|---|---|---|---|---|---|---|---|\n",
     ]
     for row in rows:
         floor = row.floor_per_second
         verdict = "no floor" if floor is None else "too slow" if row.too_slow else "ok"
+        looped = "-" if row.fuzz_seconds is None else f"{row.fuzz_seconds:,.0f}"
         lines.append(
-            f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {row.per_second:,.0f} "
+            f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {looped} | {row.seconds:,.0f} "
+            f"| {row.per_second:,.0f} "
             f"| {'-' if floor is None else f'{floor:,.0f}'} | {row.edges:,} | {row.corpus:,} "
             f"| {verdict} |\n"
         )
