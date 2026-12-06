@@ -203,7 +203,7 @@ For every command path in `opentide --json commands`, every output mode (`human`
 - The heavy workspace generator (seeded; 300/300/500 by default, scalable to 10× for benchmarks).
 - The fault catalogue: at least one fault kind per diagnostic code in `VALIDATION_CODES`, `LINT_CODES`, configuration and query codes, each in at least five files, plus combinations; today's 16 kinds are the start.
 - Real-world corpora the team can share.
-- Generated objects: proptest strategies derived from the models, and cargo-fuzz targets for the derive, the YAML/TOML layers and every query parser.
+- Generated objects: proptest strategies derived from the models, and fuzz targets (`crates/opentide-fuzz`, run by the engine of ADR 0020) for the derive, the YAML/TOML layers and every query parser.
 
 ### 5.4 Layered tests
 
@@ -213,7 +213,7 @@ For every command path in `opentide --json commands`, every output mode (`human`
 | Snapshot | insta | Every diagnostic code's message, help and frame; every renderer |
 | CLI | trycmd + goldens | Every command, mode and fixture |
 | Property | proptest | Round trip (parse → serialise → parse), migration idempotence and totality, revision dispatch, fix safety (`is_safe_replacement`) |
-| Fuzz | cargo-fuzz | Parsers, derive, configuration, never panic |
+| Fuzz | `opentide-fuzz` and its engine | Parsers, derive, configuration, never panic |
 | HTTP | recorded cassettes | Connectors: method, URL, headers (secrets redacted) and body byte-equal to the Python client's; replayed with wiremock |
 | Payload | byte-equality | Deploy compile output per platform and rule |
 | Conformance | cross-SDK | The same corpus through Rust, Python and Node: identical documents |
