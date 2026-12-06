@@ -1,0 +1,6 @@
+call search {"query": "sentinel"}
+call get_chaining {"uuid": "00000000-0000-4000-8003-000000000001", "depth": 2}
+call coverage {"technique": "T1059"}
+call graph {"detail": "summary"}
+call validate_rule {"uuid": "00000000-0000-4000-8003-000000000001"}
+call validation_report {"uuid": "00000000-0000-4000-8003-000000000001", "queries": "true"}
