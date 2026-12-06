@@ -64,6 +64,7 @@ opentide-spec.workspace = true
 rustix = { workspace = true, features = ["std", "event", "fs"] }
 
 [dev-dependencies]
+proptest.workspace = true
 # The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
 shlex.workspace = true
 snapbox.workspace = true
