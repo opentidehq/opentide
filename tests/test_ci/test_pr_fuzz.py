@@ -281,7 +281,7 @@ def test_the_budget_bounds_the_cost() -> None:
     # Targeted: 8 targets x 3 min, one a runner of 2 cores; harness: ~50 x 45 s over the same 8.
     assert (pf.MAX_TARGETS, pf.SHARDS, pf.CORES, pf.MINUTES) == (8, 8, 2, 3.0)
     assert pf.MAX_TARGETS <= pf.SHARDS  # one target a runner
-    assert 50 * pf.FULL_MINUTES / pf.SHARDS < 6
+    assert pf.FULL_MINUTES == 0.5  # 30 s a target: the harness tier is not held to 10 minutes
 
 
 # --- The command ----------------------------------------------------------------------------
@@ -491,3 +491,46 @@ def test_a_targeted_run_is_one_target_a_runner_and_the_cache_key_has_no_comma() 
     key = pf.instrument_key("opentide-kql,opentide-highlight")
     assert len(key) == 12 and "," not in key
     assert key != pf.instrument_key("opentide-kql")
+
+
+@pytest.mark.parametrize("kind", ["timeout", "out-of-memory"])
+def test_a_timeout_or_an_out_of_memory_is_a_warning_and_does_not_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    slow = pf.nightly.Crash(
+        "sig-t", kind, "mcp_protocol", "a run took too long", None, True, Path("t")
+    )
+    write_triage(tmp_path / "triage", [slow])
+
+    def gh(*argv: str, **_: Any) -> str:
+        return ""
+
+    code = pf.classify_command(
+        Args(tmp_path / "triage", ROOT / "crates/opentide-fuzz/known.toml"), gh
+    )
+    assert code == 0
+    assert f"::warning::fuzz target mcp_protocol: {kind}" in capsys.readouterr().out
+    assert "does not fail the PR tier" in summary.read_text(encoding="utf-8")
+
+
+def test_a_panic_still_fails_beside_a_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    slow = pf.nightly.Crash("sig-t", "timeout", "spl", "slow", None, True, Path("t"))
+    bad = pf.nightly.Crash(
+        "sig-p", "panic", "kql", "index out of bounds", "a.rs:1:1", True, Path("p")
+    )
+    write_triage(tmp_path / "triage", [slow, bad])
+
+    def gh(*argv: str, **_: Any) -> str:
+        return ""
+
+    code = pf.classify_command(
+        Args(tmp_path / "triage", ROOT / "crates/opentide-fuzz/known.toml"), gh
+    )
+    assert code == 1

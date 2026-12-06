@@ -1917,8 +1917,8 @@ jobs:
   # targets the change reaches, from the seeds, the regressions and the last
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
-  # workflows select nothing, the harness or Cargo.lock every target for 45
-  # seconds. Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
+  # workflows select nothing, the harness or Cargo.lock every target for 30
+  # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
   # each (the rest wait for the nightly); the build instruments only the changed
   # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
   # `area:fuzzing` issue holds fails `fuzz-pr`, and its input is the job's

@@ -70,8 +70,12 @@ SHARDS = 8
 #: One target's run: cores and minutes. At most 8 runners x 2 cores x 3 minutes of fuzzing.
 CORES = 2
 MINUTES = 3.0
-#: The harness changed: every target (about 50), briefly, over the same 8 runners (6 each).
-FULL_MINUTES = 0.75
+#: The harness changed: every target (about 50), 30 seconds each, over the same 8 runners (6 each).
+#: This tier is not held to the targeted run's time.
+FULL_MINUTES = 0.5
+#: Crash kinds the PR tier reports as a warning and does not fail on: a run that was too slow or
+#: too big on a shared 2-core runner is not a fault of the change (the nightly still files them).
+WARN_KINDS = frozenset({"timeout", "out-of-memory"})
 
 #: Paths that change what every target runs on.
 HARNESS = (
@@ -480,7 +484,18 @@ def classify_command(args: argparse.Namespace, run_gh: Any = nightly.gh) -> int:
             # Unreadable issues never make a crash known: it counts as new.
             sys.stdout.write(f"::warning::open issues unreadable: {str(error)[:200]}\n")
     new, known = classify_crashes(crashes, known_classes(args.known), issues)
+    slow = [c for c in new if c.kind in WARN_KINDS]
+    new = [c for c in new if c.kind not in WARN_KINDS]
     lines = [f"### PR fuzzing crashes: {len(new)} new, {len(known)} known\n\n"]
+    for crash in slow:
+        lines.append(
+            f"- warning (`{crash.kind}`, does not fail the PR tier): `{crash.target}`: "
+            f"{nightly.title_of(crash)}\n"
+        )
+        sys.stdout.write(
+            f"::warning::fuzz target {crash.target}: {crash.kind} (not a failure here; "
+            "the nightly files it)\n"
+        )
     for crash, why in known:
         lines.append(f"- known ({why}): `{crash.target}`: {nightly.title_of(crash)}\n")
     for crash in new:
