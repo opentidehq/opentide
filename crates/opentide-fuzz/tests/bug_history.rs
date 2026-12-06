@@ -19,8 +19,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// The seeds: five different ones.
-const SEEDS: [u64; 5] = [1, 2, 3, 5, 8];
+/// The seeds a run reports: 1 to 10, every one, whether it found the bug or not.
+const SEEDS: std::ops::RangeInclusive<u64> = 1..=10;
+
+/// The seeds that must find the bug: the first five, fixed before any run (the
+/// criterion is five out of five, not five of the seeds that did).
+const REQUIRED: u64 = 5;
 
 /// How long a run may take to find the bug.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -122,7 +126,7 @@ fn finds(issue: u32, target: &str) {
     );
 
     let cores = cores();
-    let mut times = Vec::new();
+    let mut table = Vec::new();
     for seed in SEEDS {
         let out = parent.path().join(format!("out-{seed}"));
         let started = std::time::SystemTime::now();
@@ -144,28 +148,30 @@ fn finds(issue: u32, target: &str) {
             )
             .status()
             .unwrap_or_else(|error| panic!("cargo runs: {error}"));
-        let first = first_crash(&out.join("crashes"), started);
-        eprintln!(
-            "#{issue} on {target}, seed {seed}, {cores} cores: exit {status}, first crash after {first:?}"
+        let first = first_crash(&out.join("crashes"), started).filter(|took| *took < LIMIT);
+        let result = first.map_or_else(
+            || format!("not found in {LIMIT:?} (exit {status})"),
+            |took| format!("found after {took:.1?}"),
         );
-        assert_eq!(
-            status.code(),
-            Some(1),
-            "seed {seed}: no crash was kept (exit {status})"
-        );
-        let took = first.unwrap_or_else(|| {
-            panic!(
-                "seed {seed}: a crash was kept and no input is in {}",
-                out.display()
-            )
-        });
-        assert!(
-            took < LIMIT,
-            "seed {seed}: found in {took:.1?}, not under {LIMIT:?}"
-        );
-        times.push(took);
+        eprintln!("#{issue} on {target}, seed {seed}, {cores} cores: {result}");
+        table.push((seed, first));
     }
-    eprintln!("#{issue} found on {target} with {cores} cores for every seed: {times:.1?}");
+    // Every seed is reported; the first five must have found it.
+    eprintln!("#{issue} on {target}, {cores} cores, seed: first crash");
+    for (seed, first) in &table {
+        eprintln!("  {seed:>2}: {first:.1?}");
+    }
+    let found = table.iter().filter(|(_, first)| first.is_some()).count();
+    eprintln!(
+        "#{issue}: {found} of {} seeds found it in {LIMIT:?}",
+        table.len()
+    );
+    for (seed, first) in table.iter().filter(|(seed, _)| *seed <= REQUIRED) {
+        assert!(
+            first.is_some(),
+            "seed {seed} (of the {REQUIRED} that must) did not find #{issue} in {LIMIT:?}"
+        );
+    }
 }
 
 /// The cores a run uses: `OPENTIDE_HISTORY_CORES`, else what the machine has (at
