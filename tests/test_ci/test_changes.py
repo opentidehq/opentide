@@ -217,6 +217,14 @@ def test_documentation_cannot_reach_a_package_so_it_runs_no_licence_scan() -> No
     assert plan("docs/usage/configuration.md")["licence"] == "false"
 
 
+def test_the_fuzz_classes_run_the_harness_test_that_holds_them() -> None:
+    """xtask/fuzz.toml is read by crates/opentide-fuzz/tests/classes.rs, and xtask is no
+    dependency of the harness: the file marks the harness too."""
+    outputs = plan("xtask/fuzz.toml")
+    assert {"xtask", "opentide-fuzz"} <= set(outputs["crates"].split())
+    assert "package(=opentide-fuzz)" in outputs["filter"]
+
+
 def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     outputs = plan("crates/opentide-parse/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_PARSE
@@ -535,9 +543,8 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("xtask/src/bench/mod.rs", set()),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
-        ("scripts/engine/fuzz.sh", {"wiring"}),
+        ("xtask/fuzz.toml", {"wiring"}),
         ("packages/lsp-client/src/index.ts", {"wiring"}),
-        ("fuzz/fuzz_targets/kql.rs", {"wiring"}),
         ("editors/zed/opentide.json", {"wiring"}),
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),

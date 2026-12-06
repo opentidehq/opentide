@@ -91,15 +91,13 @@ const PIECES: &[Piece] = &[
     ("docs/engine/THROUGHPUT.md", None, "| Language | parse |\n|---|---:|\n"),
     ("docs/engine/THROUGHPUT.md", Some(Artefact::ThroughputDoc), "| Demo † | 1.0 |\n"),
     ("tests/bench/instructions.toml", Some(Artefact::Budgets), "[demo]\n"),
-    ("fuzz/fuzz_targets/demo.rs", Some(Artefact::FuzzTarget), "fuzz_target!(|d| ());\n"),
-    ("fuzz/Cargo.toml", Some(Artefact::FuzzTarget), "[[bin]]\nname = \"demo\"\n"),
+    ("crates/opentide-fuzz/src/targets/lang.rs", None, "language! {\n    kql: \"kql\" => Kql,\n"),
+    ("crates/opentide-fuzz/src/targets/lang.rs", Some(Artefact::FuzzTarget), "    demo: \"demo\" => Demo,\n"),
+    ("crates/opentide-fuzz/src/targets/lang.rs", None, "}\n"),
     ("xtask/fuzz.toml", None, "[class.deep]\ncores = 4\n\n[target]\nkql = { class = \"deep\" }\n"),
     ("xtask/fuzz.toml", Some(Artefact::FuzzClass), "demo = { class = \"deep\" }\n"),
     ("xtask/fuzz.toml", None, "tide = { class = \"structured\" }\n"),
-    ("scripts/engine/fuzz.sh", None, "seeds=()\ncase \"$target\" in\n  kql"),
-    ("scripts/engine/fuzz.sh", Some(Artefact::FuzzScript), "|demo"),
-    ("scripts/engine/fuzz.sh", None, ")\n"),
-    ("fuzz/README.md", Some(Artefact::FuzzSeeds), "| `demo` | corpus |\n"),
+    ("crates/opentide-fuzz/seeds/demo/seed", Some(Artefact::FuzzSeeds), "demo\n"),
 ];
 
 /// The registry artefacts of the fixture, unless `without` is one.

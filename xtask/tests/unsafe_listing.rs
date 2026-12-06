@@ -20,16 +20,15 @@ fn root() -> PathBuf {
 }
 
 /// The directories whose Rust the listing covers: the workspace's members,
-/// `fuzz/` and the publishing placeholders (workspaces of their own, also
-/// ours).
-const DIRECTORIES: &[&str] = &["crates", "bindings", "xtask", "fuzz", "publishing"];
+/// and the publishing placeholders (a workspace of its own, also ours).
+const DIRECTORIES: &[&str] = &["crates", "bindings", "xtask", "publishing"];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
     for entry in std::fs::read_dir(dir).map_err(|err| format!("{}: {err}", dir.display()))? {
         let path = entry?.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
-            // Build output, libFuzzer's corpora and crash artifacts.
+            // Build output, fuzz corpora and crash artifacts.
             if !matches!(name, "target" | "corpus" | "artifacts" | "node_modules")
                 && !name.starts_with('.')
             {
