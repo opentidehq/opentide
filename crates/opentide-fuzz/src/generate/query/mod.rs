@@ -70,8 +70,8 @@ mod tests {
             })
     }
 
-    /// The share of the draws that parse, and the first that do not.
-    fn validity(language: LanguageId) -> (f64, Vec<String>) {
+    /// The draws that parse, in tenths of a percent, and the first that do not.
+    fn validity(language: LanguageId) -> (usize, Vec<String>) {
         let mut valid = 0usize;
         let mut invalid = Vec::new();
         for bytes in buffers(DRAWS, SEED) {
@@ -84,17 +84,18 @@ mod tests {
                 valid += 1;
             }
         }
-        (valid as f64 / DRAWS as f64, invalid)
+        (valid * 1000 / DRAWS, invalid)
     }
 
     #[test]
     fn at_least_four_kql_queries_in_five_parse() {
         let (rate, invalid) = validity(LanguageId::Kql);
-        eprintln!("kql: {:.1}% of {DRAWS} draws parse", rate * 100.0);
+        eprintln!("kql: {}.{}% of {DRAWS} draws parse", rate / 10, rate % 10);
         assert!(
-            rate >= 0.80,
-            "{:.1}% of {DRAWS} KQL draws parse; some that do not:\n{}",
-            rate * 100.0,
+            rate >= 800,
+            "{}.{}% of {DRAWS} KQL draws parse; some that do not:\n{}",
+            rate / 10,
+            rate % 10,
             invalid.join("\n---\n")
         );
     }
@@ -102,11 +103,12 @@ mod tests {
     #[test]
     fn at_least_four_spl_queries_in_five_parse() {
         let (rate, invalid) = validity(LanguageId::Spl);
-        eprintln!("spl: {:.1}% of {DRAWS} draws parse", rate * 100.0);
+        eprintln!("spl: {}.{}% of {DRAWS} draws parse", rate / 10, rate % 10);
         assert!(
-            rate >= 0.80,
-            "{:.1}% of {DRAWS} SPL draws parse; some that do not:\n{}",
-            rate * 100.0,
+            rate >= 800,
+            "{}.{}% of {DRAWS} SPL draws parse; some that do not:\n{}",
+            rate / 10,
+            rate % 10,
             invalid.join("\n---\n")
         );
     }

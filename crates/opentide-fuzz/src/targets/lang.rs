@@ -41,19 +41,29 @@ pub const SETTING_BYTES: usize = 3;
 /// (text only) is given in front, so it runs as it always did.
 pub const DEFAULT_SETTING: [u8; SETTING_BYTES] = [0; SETTING_BYTES];
 
+/// What a generating target (`kql`, `spl`: format 3) reads first, the mode
+/// byte (`0`, or none: the rest is text; any other: [`generated`], 3 in 4 of
+/// the bytes) and then the setting. The default of both.
+pub const DEFAULT_GENERATED: [u8; 1 + SETTING_BYTES] = [0; 1 + SETTING_BYTES];
+
 /// The saved inputs of the corpora in `crates/testdata` are text, as they
-/// were before the setting: `saved::inputs` puts the default setting in
-/// front of them. A target of another area has no setting.
+/// were before the setting and the mode: `saved::inputs` puts the default of
+/// both in front of them. A target of another area has no setting.
 #[must_use]
 pub fn corpus_prefix(target: &str) -> &'static [u8] {
-    if TARGETS
-        .iter()
-        .any(|t| t.name == target && t.name != "query_at")
-    {
-        &DEFAULT_SETTING
-    } else {
-        &[]
+    match TARGETS.iter().find(|t| t.name == target) {
+        Some(t) if t.name == "query_at" => &[],
+        Some(t) if t.format >= 3 => &DEFAULT_GENERATED,
+        Some(_) => &DEFAULT_SETTING,
+        None => &[],
     }
+}
+
+/// Whether a generating target reads a drawn query from the rest of its input,
+/// and not text: the first byte says, and 3 values in 4 say yes (`0`, and no
+/// byte, are text, so a saved input of format 2 is the same bytes after a `0`).
+pub fn generated(u: &mut Unstructured<'_>) -> bool {
+    u.arbitrary::<u8>().is_ok_and(|byte| byte % 4 != 0)
 }
 
 /// What a language target draws before the query: the dialect or profile the
@@ -541,10 +551,16 @@ impl Work {
     }
 }
 
-/// One target for a language: the setting, then the input's text, up to its
-/// first invalid byte (`FORMAT` 2: format 1 was the text alone).
+/// The targets of the languages. The ones of `raw` read the setting, then the
+/// input's text up to its first invalid byte (format 2: format 1 was the text
+/// alone). The ones of `generated` read a mode byte first and then the setting
+/// ([`generated`]): the text, or a query the language's generator draws from the
+/// rest (format 3).
 macro_rules! language {
-    ($($function:ident: $name:literal => $language:ident,)*) => {
+    (
+        raw { $($function:ident: $name:literal => $language:ident,)* }
+        generated { $($gfunction:ident: $gname:literal => $glanguage:ident via $generator:path,)* }
+    ) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
                 let setting = draw(u, LanguageId::$language);
@@ -552,10 +568,24 @@ macro_rules! language {
                 Ok(())
             }
         )*
+        $(
+            fn $gfunction(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+                let drawn = generated(u);
+                let setting = draw(u, LanguageId::$glanguage);
+                if drawn {
+                    let query = $generator(u);
+                    exercise_with(LanguageId::$glanguage, &query, &setting);
+                } else {
+                    exercise_with(LanguageId::$glanguage, text(u), &setting);
+                }
+                Ok(())
+            }
+        )*
 
         /// The language targets, in the order cargo-fuzz's binaries had, and
         /// `query_at`.
         pub const TARGETS: &[Target] = &[
+            $(Target { name: $gname, format: 3, run: $gfunction },)*
             $(Target { name: $name, format: 2, run: $function },)*
             Target { name: "query_at", format: 1, run: query_at::run },
         ];
@@ -563,18 +593,22 @@ macro_rules! language {
 }
 
 language! {
-    kql: "kql" => Kql,
-    spl: "spl" => Spl,
-    esql: "esql" => Esql,
-    eql: "eql" => Eql,
-    kuery: "kuery" => Kuery,
-    lucene: "lucene" => Lucene,
-    falco: "falco" => Falco,
-    cql: "cql" => Cql,
-    datadog: "datadog" => Datadog,
-    exabeam: "exabeam" => Exabeam,
-    yara: "yara" => Yara,
-    yaral: "yaral" => Yaral,
+    raw {
+        esql: "esql" => Esql,
+        eql: "eql" => Eql,
+        kuery: "kuery" => Kuery,
+        lucene: "lucene" => Lucene,
+        falco: "falco" => Falco,
+        cql: "cql" => Cql,
+        datadog: "datadog" => Datadog,
+        exabeam: "exabeam" => Exabeam,
+        yara: "yara" => Yara,
+        yaral: "yaral" => Yaral,
+    }
+    generated {
+        kql: "kql" => Kql via crate::generate::query::kql::query,
+        spl: "spl" => Spl via crate::generate::query::spl::query,
+    }
 }
 
 #[cfg(test)]

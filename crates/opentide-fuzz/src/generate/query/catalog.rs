@@ -97,7 +97,6 @@ pub struct Kql {
 }
 
 fn parsed<T: for<'de> Deserialize<'de>>(what: &str, text: &str) -> T {
-    #[expect(clippy::expect_used, reason = "a catalog file of this repository")]
     toml::from_str(text).unwrap_or_else(|error| panic!("{what}: {error}"))
 }
 

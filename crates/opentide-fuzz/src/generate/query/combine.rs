@@ -87,9 +87,9 @@ impl Depth {
             return None;
         }
         self.left -= 1;
-        let built = build(self);
+        let made = build(self);
         self.left += 1;
-        Some(built)
+        Some(made)
     }
 }
 

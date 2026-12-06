@@ -288,7 +288,7 @@ impl Spl<'_, '_> {
     }
 
     fn command(&mut self) -> String {
-        match *weighted(
+        let choice = *weighted(
             &mut self.d,
             &[
                 (6, 0),
@@ -312,7 +312,17 @@ impl Spl<'_, '_> {
                 (1, 18),
                 (3, 19),
             ],
-        ) {
+        );
+        if choice < 10 {
+            self.command_a(choice)
+        } else {
+            self.command_b(choice)
+        }
+    }
+
+    /// The first ten commands of [`Spl::command`]'s table.
+    fn command_a(&mut self, choice: u8) -> String {
+        match choice {
             0 => {
                 let keyword = *self.d.pick_ref(&["stats", "eventstats", "streamstats"]);
                 format!("{keyword} {}{}", self.aggregates(), self.by())
@@ -353,6 +363,13 @@ impl Spl<'_, '_> {
                 format!("rename {} {keyword} {}", self.field(), self.word())
             }
             9 => format!("rex field={} \"(?<{}>[a-z]+)\"", self.field(), self.word()),
+            _ => self.catalog_command(),
+        }
+    }
+
+    /// The rest of [`Spl::command`]'s table.
+    fn command_b(&mut self, choice: u8) -> String {
+        match choice {
             10 => format!(
                 "{} limit={} {}{}",
                 self.d.pick_ref(&["top", "rare"]),
