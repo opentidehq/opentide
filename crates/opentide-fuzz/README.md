@@ -38,10 +38,11 @@ nextest (below), cargo-fuzz through the wrappers in `fuzz/` until #2765, and the
 | `cli` | `cli` | `\0`-separated arguments through the whole `opentide` command line, in-process in a scratch folder: no `error[internal]`, an exit code of 0 to 2 |
 | `cli` | `serve` | The bytes as a client's stdin to `opentide serve`, served to the end with runs that run nothing |
 | `connectors` | `answers` | A platform (all 14), one thing to do with it (deploy a rule, run a query, check one live, probe, list) and a script of answers for a fake transport (`opentide_connectors::transport::install`): a recorded body of `tests/cassettes/` (`src/targets/connectors/bodies.json`) mutated as JSON, a drawn status, `Retry-After`, a failure of the wire, an echo of the request. Retries run on a paused tokio clock (feature `paused-clock`, on by default; without it the target is left out). Every answer is a result or a typed error, its virtual wait stays under 130 s a request, no planted credential (nor its percent, form, JSON and base64 forms, nor the minted access token) is in an error, a result or a log line, and a listing in honest pages comes back whole for every client that follows `paging.rs` (Sentinel, Defender, Datadog, Carbon Black Cloud) |
+| `core` | `core` | The first byte picks a facet: `Json` (parse, write, typed read, numbers to the bit, TOML), `text` and `text_bound`, `ids`, `duration`, positions with UTF-16 against a reference, the node tree's `Builder` up to its depth limit against a reference of its rules, and the SDK's `Workspace::from_files` over edited corpus files |
+| `core` | `catalogs` | The first byte picks a facet: `glob_matches` against a reference on patterns made to be slow, `DeclaredDatasets::from_visibility` and `elastic_tenants` on text and on a model written as TOML, `declare_dataset` (its edit applied is a file that declares the name), `install_tide_fields`, and `install_catalog` followed by one language analysis under the catalog |
 | `connectors` | `extract` | An op byte, then a generated listing (Sentinel, Defender, Elastic: keys and strings from the platforms' own) through the import plans, the renderers, `sanitize_filename` and `rule_yaml`: every file stem is one safe path component, no two files of a run share a name, every file's YAML reads back, and a document written as YAML reads back as itself |
 | `connectors` | `share` | MISP's `decode`, the sharing ledger (any bytes load, save and load as the same ledger; put records come back), `share/document::load` (a body written as YAML loads as itself) and the vulnerability service's `parse_payload` and `parse_epss`; no failure repeats the body or the key |
 | `connectors` | `credentials` | `credentials::resolve`, `Tenant::from_setup` and `entra::source`, Google SecOps credentials (a key as JSON or a path, ADC), `tls::read_bundle`, `proxy::parse`, and `opentide_compile::git` on a repository of two commits with the CI platforms' variables, a GitHub event file and any rev spec: errors are typed and no planted secret is in a message |
-| `core` | none yet | |
 
 ## Oracles
 
@@ -112,6 +113,13 @@ Each target has two tests:
 Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never committed: the nightly
 (#2764) keeps it as a workflow artifact, and you replay a downloaded copy with
 `OPENTIDE_FUZZ_CORPUS=<folder with one folder a target>`.
+
+The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
+and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
+`Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
+every target and exclusively around a target in `global::WRITERS`: `catalogs` runs alone, and
+`tests/global.rs` holds another target to never seeing its catalog (only under `cargo test`, whose tests share a process: nextest runs each test in its own, so it never exercises the lock). A driver calls `Target::call`, not
+`target.run`.
 
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin

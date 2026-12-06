@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **`scan::skip_comment` ends a comment after its whole closing run of backticks** ([#2828](https://github.com/opentidehq/opentide/issues/2828)). The lexer takes the run as one lexeme (`scan_tick`), while the scan stopped after three backticks, so `` ```note````m *foo* `` read the fourth as a macro's opening for `spl_wildcard`, the data model and declared-dataset checks. `comment_close` (proved) gains the run, and a test holds the scan to the lexer on runs of 3 to 8 backticks.

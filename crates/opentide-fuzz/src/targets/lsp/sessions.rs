@@ -955,7 +955,7 @@ fn advertised(init: &Init) -> Vec<&'static str> {
 
 /// The messages of `plan` over `base`, the model left at the end, and the
 /// final pulls: `initialize` to `exit`.
-fn build(plan: &Plan, base: &Path, warm: bool) -> Model {
+fn build(plan: &Plan, base: &Path) -> Model {
     let root = plan.workspace.then(|| base.to_path_buf());
     let mut model = Model {
         base: base.to_path_buf(),
@@ -979,16 +979,6 @@ fn build(plan: &Plan, base: &Path, warm: bool) -> Model {
         previous: false,
     });
     model.notify("initialized", json!({}), Vec::new());
-    if warm {
-        // The server loads the workspace on a thread of its own: a workspace
-        // pull joins that load before the first disk change (the rerun for
-        // #2839 asks for it).
-        model.request(
-            "workspace/diagnostic",
-            json!({ "previousResultIds": [] }),
-            Kind::Other,
-        );
-    }
     for op in &plan.ops {
         model.apply(op);
     }
@@ -1673,66 +1663,23 @@ fn catalogs_still_arriving(difference: &Difference) -> bool {
         && !CALM.load(Ordering::Relaxed)
 }
 
-/// The codes the race of #2839 produced: a file made or changed while the
-/// server loads the workspace is sometimes never seen (`nested_object_file` of
-/// a saved new file; `yaml_parse` of an open document).
-const LOAD_CODES: &[&str] = &["nested_object_file", "yaml_parse"];
-
-/// How many times a plan was run again with the load joined.
-static LOAD_RERUNS: AtomicU64 = AtomicU64::new(0);
-
 /// Whether a session of this process had a catalog-dependent finding: only
 /// then does an agreement show that the catalogs have arrived.
 static SAW_CATALOG: AtomicBool = AtomicBool::new(false);
 
-/// Whether the race of #2839 can happen in a run: stepwise (a batch makes
-/// every disk change before the server starts), with a workspace folder, and a
-/// plan that changes a file on disk.
-// remove with #2839
-fn load_race_possible(plan: &Plan, mode: Mode) -> bool {
-    mode == Mode::Stepwise
-        && plan.workspace
-        && plan.ops.iter().any(|op| {
-            matches!(
-                op,
-                Op::Save { .. } | Op::Write { .. } | Op::Delete { .. } | Op::Rename { .. }
-            )
-        })
-}
-
-/// Whether a disagreement is only what the race of #2839 produced: a code of
-/// [`LOAD_CODES`], with at most the catalog-dependent codes beside it (a
-/// document that fails to parse has none of its schema findings), and no
-/// answer. The codes are counted, so the same code at another range (the
-/// fault of #2797) is no difference here.
-// remove with #2839
-fn load_race(difference: &Difference) -> bool {
-    !difference.answers
-        && difference
-            .codes
-            .iter()
-            .any(|code| LOAD_CODES.contains(&code.as_str()))
-        && difference.codes.iter().all(|code| {
-            LOAD_CODES.contains(&code.as_str()) || CATALOG_CODES.contains(&code.as_str())
-        })
-}
-
 /// Runs `plan` and panics when the server that was told every change
 /// disagrees with a fresh one.
 ///
-/// Two races of the server are known, and each has one narrow rerun, printed
-/// and counted. The first servers of a process can analyse before the field
+/// The first servers of a process can analyse before the generated field
 /// catalogs arrive (#2814): until a session that had catalog findings has
 /// agreed, a disagreement in those codes alone is run again (up to
-/// [`WARM_UP_RERUNS`] times, waiting longer each time). A file made or changed
-/// while the workspace loads is sometimes never seen (#2839): a disagreement
-/// in [`LOAD_CODES`] alone is run once more with a workspace pull that joins
-/// the load before the first disk change. Nothing else is run again, and a
-/// disagreement that survives its rerun is reported. `OPENTIDE_FUZZ_NO_RERUN`
-/// switches both off, to see the races.
+/// [`WARM_UP_RERUNS`] times, waiting longer each time), whole and on a new
+/// disk. Every rerun is printed and counted ([`RERUNS`]). Nothing else is run
+/// again, and a disagreement that survives its rerun is reported.
+/// `OPENTIDE_FUZZ_NO_RERUN` switches it off, to see the race.
 fn check(plan: &Plan, mode: Mode) {
     let off = std::env::var_os("OPENTIDE_FUZZ_NO_RERUN").is_some();
-    let mut found = attempt_of(plan, mode, None, false);
+    let mut found = attempt_of(plan, mode, None);
     for round in 1..=WARM_UP_RERUNS {
         if off || !found.as_ref().is_some_and(catalogs_still_arriving) {
             break;
@@ -1743,15 +1690,7 @@ fn check(plan: &Plan, mode: Mode) {
             found.as_ref().map(|difference| &difference.codes)
         );
         std::thread::sleep(Duration::from_millis(200 * round));
-        found = attempt_of(plan, mode, None, false);
-    }
-    if !off && load_race_possible(plan, mode) && found.as_ref().is_some_and(load_race) {
-        let n = LOAD_RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
-        eprintln!(
-            "{mode:?}: load rerun {n} (#2839): {:?} differ; once more with the load joined",
-            found.as_ref().map(|difference| &difference.codes)
-        );
-        found = attempt_of(plan, mode, None, true);
+        found = attempt_of(plan, mode, None);
     }
     match found {
         None => {
@@ -1789,14 +1728,14 @@ fn check(plan: &Plan, mode: Mode) {
 /// One run of `plan` on a disk of its own: what differs between the client of
 /// the server that was told every change and the client of a fresh server.
 /// With `skip`, a stepwise server is not told of the notifications of that method.
-fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>, warm: bool) -> Option<Difference> {
+fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference> {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let scratch = tempfile::tempdir().ok()?;
     let base = scratch.path().join("ws");
     prepare(&base, plan);
-    let mut model = build(plan, &base, warm);
+    let mut model = build(plan, &base);
     finish(&mut model);
     let run = match mode {
         Mode::Batch => run_batch(&model),
@@ -1989,65 +1928,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_load_race_codes_and_no_answer_are_the_load_race() {
-        let base = Path::new("/ws");
-        let empty = (BTreeMap::new(), BTreeMap::new());
-        let nested = difference(&views("nested_object_file"), &empty, base).expect("a difference");
-        assert!(load_race(&nested));
-        let yaml = difference(&views("yaml_parse"), &empty, base).expect("a difference");
-        assert!(load_race(&yaml));
-        let other = difference(&views("duplicate_id"), &empty, base).expect("a difference");
-        assert!(!load_race(&other));
-        // A document that fails to parse has none of its schema findings: the
-        // catalog codes beside a load code are the same difference.
-        let mut mixed = views("yaml_parse");
-        mixed.0.insert(
-            "file:///ws/b.yaml".to_string(),
-            vec![json!({ "code": "schema_validation" })],
-        );
-        let both = difference(&mixed, &empty, base).expect("a difference");
-        assert!(load_race(&both));
-        let catalog_only =
-            difference(&views("schema_validation"), &empty, base).expect("a difference");
-        assert!(!load_race(&catalog_only));
-        let mut kept = views("nested_object_file");
-        kept.1.insert("k".to_string(), json!(1));
-        let with_answer = difference(&kept, &empty, base).expect("a difference");
-        assert!(!load_race(&with_answer));
-    }
-
-    #[test]
-    fn the_same_code_at_another_range_is_not_the_load_race() {
-        let base = Path::new("/ws");
-        let at = |line: u32| {
-            let finding = json!({ "code": "yaml_parse", "range": { "start": { "line": line } } });
-            (
-                BTreeMap::from([("file:///ws/a.yaml".to_string(), vec![finding])]),
-                BTreeMap::new(),
-            )
-        };
-        let found = difference(&at(0), &at(1), base).expect("a difference");
-        assert!(found.codes.is_empty() && !load_race(&found));
-    }
-
-    #[test]
-    fn the_load_race_needs_a_stepwise_run_with_a_workspace_and_a_disk_change() {
-        let mut plan = Plan {
-            init: Init::default(),
-            workspace: true,
-            disk: vec![None; 6],
-            ops: vec![Op::Delete { file: 0 }],
-        };
-        assert!(load_race_possible(&plan, Mode::Stepwise));
-        assert!(!load_race_possible(&plan, Mode::Batch));
-        plan.workspace = false;
-        assert!(!load_race_possible(&plan, Mode::Stepwise));
-        plan.workspace = true;
-        plan.ops = vec![Op::Pull { file: None }];
-        assert!(!load_race_possible(&plan, Mode::Stepwise));
-    }
-
-    #[test]
     fn a_column_inside_a_surrogate_pair_is_after_the_pair() {
         // `a😀b`: the emoji is columns 1 and 2.
         assert_eq!(model_offset("a😀b", 0, 0), 0);
@@ -2090,7 +1970,7 @@ mod tests {
         };
         // The server's own text is compared with the client's first.
         let caught = std::panic::catch_unwind(|| {
-            attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"), false)
+            attempt_of(&plan, Mode::Stepwise, Some("textDocument/didChange"))
         });
         let payload = caught.expect_err("a server that missed the edit is caught");
         let message = payload
@@ -2101,6 +1981,6 @@ mod tests {
             message.contains("another text than the client sent"),
             "{message}"
         );
-        assert!(attempt_of(&plan, Mode::Stepwise, None, false).is_none());
+        assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
     }
 }

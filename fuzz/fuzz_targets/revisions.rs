@@ -8,5 +8,5 @@ fuzz_target!(|data: &[u8]| {
     // The target is `opentide_fuzz::find("revisions")`: the function nextest replays
     // and the engine of #2761 runs (crates/opentide-fuzz).
     let target = opentide_fuzz::find("revisions").expect("a revisions target");
-    let _ = (target.run)(&mut Unstructured::new(data));
+    let _ = target.call(&mut Unstructured::new(data));
 });

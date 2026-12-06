@@ -1,0 +1,7 @@
+[[tenants]]
+name = "prod"
+[tenants.setup]
+version = "9.2.0"
+
+[[tenants]]
+name = "dev"
