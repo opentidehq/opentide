@@ -582,6 +582,15 @@ mod tests {
             if name.starts_with("workspace-") {
                 assert_eq!(bytes.first(), Some(&1), "{name}");
                 assert!(usize::from(bytes[1]) + 4 <= bytes.len(), "{name}");
+                // The workspace it draws holds objects.
+                let drawn = &bytes[2..2 + usize::from(bytes[1])];
+                let generated = crate::generate::workspace::workspace(
+                    &mut crate::generate::Draw::new(&mut Unstructured::new(drawn)),
+                );
+                assert!(
+                    generated.entries.iter().any(|entry| entry.kind.is_some()),
+                    "{name}: its workspace holds no object"
+                );
                 seen += 1;
             } else {
                 assert_eq!(

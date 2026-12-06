@@ -407,10 +407,33 @@ fn byte_at(text: &str, line: usize, column: usize) -> Option<usize> {
         .or_else(|| (rest.chars().count() == column - 1).then_some(text.len()))
 }
 
+/// `text` in lines, each with its break (`\r\n`, `\n` or a lone `\r`): the
+/// harness's own, so a fault in the product's splitter is not shared.
+fn lines_keeping_breaks(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let end = match c {
+            '\n' => at + 1,
+            '\r' if chars.peek().is_some_and(|(_, next)| *next == '\n') => {
+                chars.next();
+                at + 2
+            }
+            '\r' => at + 1,
+            _ => continue,
+        };
+        lines.extend(text.get(start..end));
+        start = end;
+    }
+    lines.extend(text.get(start..).filter(|rest| !rest.is_empty()));
+    lines
+}
+
 /// A unified diff applied to `before`: the text it leads to, or why it does
 /// not apply.
 pub fn apply_diff(before: &str, diff: &str) -> Result<String, String> {
-    let old = opentide_workspace::fix::split_keeping_breaks(before);
+    let old = lines_keeping_breaks(before);
     let mut out = String::new();
     let mut at = 0usize;
     let mut lines = diff.split_inclusive('\n').peekable();
@@ -570,6 +593,12 @@ pub fn fix_check(generated: &Generated, reach: &mut Reach) {
         plan.diff().len()
     );
     for (path, file) in &plan.files {
+        if file.before.starts_with('\u{feff}') {
+            reach.mark("planned-bom");
+        }
+        if file.before.contains("\r\n") {
+            reach.mark("planned-crlf");
+        }
         planned_file_check(&fs, &plan, path, file);
     }
     write_check(&fs, &plan);
@@ -619,6 +648,23 @@ fn planned_file_check(
         current == file.before,
         "fix_plan_text: the plan for {} was made from other text than the file holds",
         file.path
+    );
+    // The byte-order mark is no span of a fix: the file keeps it or lacks it.
+    check!(
+        "fix_bom",
+        file.before.starts_with('\u{feff}') == file.after.starts_with('\u{feff}'),
+        "fix_bom: {} {} a byte-order mark before its fixes and {} after",
+        file.path,
+        if file.before.starts_with('\u{feff}') {
+            "had"
+        } else {
+            "had no"
+        },
+        if file.after.starts_with('\u{feff}') {
+            "has one"
+        } else {
+            "has none"
+        }
     );
     let before = opentide_core::strip_bom(&file.before);
     let after = opentide_core::strip_bom(&file.after);
@@ -816,6 +862,11 @@ fn lint_fix_check(generated: &Generated, reach: &mut Reach) {
     );
     if shares_a_stem(generated) {
         reach.mark("shared-stem");
+    }
+    if first.findings.iter().any(|finding| {
+        finding.code() == codes::FILENAME && finding.entry.message.contains("--fix skipped")
+    }) {
+        reach.mark("rename-skipped");
     }
     let renamed = first
         .findings
@@ -1426,6 +1477,9 @@ mod tests {
                 "fixed",
                 "renamed",
                 "shared-stem",
+                "rename-skipped",
+                "planned-bom",
+                "planned-crlf",
             ],
         ),
         (

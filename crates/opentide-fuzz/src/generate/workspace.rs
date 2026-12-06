@@ -521,6 +521,47 @@ fn share_a_stem(draw: &mut Draw<'_, '_>, values: &mut [(ObjectKind, Json)]) -> V
     members
 }
 
+/// A file moved onto the name another object's file should have: lint then
+/// finds the other file misnamed and cannot rename it (the name is taken), one
+/// workspace in six.
+fn swap_names(draw: &mut Draw<'_, '_>, entries: &mut [Entry]) {
+    if entries.len() < 2 || !draw.chance(1, 6) {
+        return;
+    }
+    let (a, b) = (draw.below(entries.len()), draw.below(entries.len()));
+    if a == b {
+        return;
+    }
+    let folder = |entry: &Entry| entry.path.split('/').nth(1).map(str::to_owned);
+    let name = |entry: &Entry| {
+        let text = String::from_utf8_lossy(&entry.bytes);
+        let line = text
+            .lines()
+            .find_map(|line| line.trim_start_matches('\u{feff}').strip_prefix("name:"))?;
+        Some(
+            line.trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_owned(),
+        )
+    };
+    let (Some(folder_a), Some(folder_b)) = (folder(&entries[a]), folder(&entries[b])) else {
+        return;
+    };
+    let Some(wanted) = name(&entries[b])
+        .and_then(|name| opentide_workspace::lint::stems::expected_stem(&name, "slug"))
+        .filter(|stem| !stem.is_empty())
+    else {
+        return;
+    };
+    let path = format!("objects/{folder_b}/{wanted}.yaml");
+    if folder_a == folder_b
+        && entries[a].kind.is_some()
+        && entries.iter().all(|entry| entry.path != path)
+    {
+        entries[a].path = path;
+    }
+}
+
 /// The stem of a file among those [`share_a_stem`] made: the plain one, the
 /// one with the UUID prefix, one with a counter after it, or any other.
 fn collision_stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
@@ -597,6 +638,7 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
             fault,
         });
     }
+    swap_names(draw, &mut entries);
     for _ in 0..draw.below(3) {
         let (path, bytes): (&str, &[u8]) = match draw.below(6) {
             0 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
