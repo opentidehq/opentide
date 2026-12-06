@@ -68,6 +68,19 @@ fn eql_shapes() -> Vec<Shape> {
         "f(".repeat(k / 100),
         vec!["a == 1"; k].join(" or ")
     ));
+    s!("not, no operand", |k| format!(
+        "process where {}",
+        "not ".repeat(k)
+    ));
+    s!("minus chain", |k| format!(
+        "process where {}1 == 1",
+        "- ".repeat(k)
+    ));
+    s!("not over or run", |k| format!(
+        "process where {}{}",
+        "not ".repeat(k / 50),
+        vec!["a == 1"; k].join(" or ")
+    ));
     s!("deep parens", |k| format!(
         "process where {}a == 1",
         "(".repeat(k)
