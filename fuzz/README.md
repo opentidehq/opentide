@@ -15,7 +15,7 @@ past `-timeout`, is a failure.
 
 | Target | Seeds |
 | --- | --- |
-| `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `yara`, `exabeam`, `yaral`, `datadog` | `crates/testdata/corpus/<lang>/`, `crates/testdata/conformance/external/<lang>/` |
+| `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `yara`, `exabeam`, `yaral`, `datadog`, `query_at` | `crates/testdata/corpus/<lang>/`, `crates/testdata/conformance/external/<lang>/` |
 | `tide` | `crates/testdata/objects/`, `crates/testdata/workspaces/tide_corpus/objects/` |
 | `protocol` | `crates/opentide-fuzz/seeds/protocol/` |
 | `framing` | `crates/opentide-fuzz/seeds/framing/` (the protocol seeds, framed) |

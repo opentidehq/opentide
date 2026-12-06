@@ -12,7 +12,8 @@ use opentide_fuzz::targets::{lang, tide};
 fn no_corpus_seed_reaches_a_target_with_its_metadata_line() {
     let corpus = crate_dir().join("../testdata/corpus");
     let mut checked = 0;
-    for target in lang::TARGETS {
+    // `query_at` is no language: it has no corpus.
+    for target in lang::TARGETS.iter().filter(|t| t.name != "query_at") {
         let dir = corpus.join(target.name);
         let on_disk = files(&dir);
         assert!(
@@ -35,9 +36,16 @@ fn no_corpus_seed_reaches_a_target_with_its_metadata_line() {
                 .iter()
                 .find(|input| input.path == path)
                 .unwrap_or_else(|| panic!("{}: not replayed", path.display()));
-            assert_eq!(input.bytes, without_first_line(&text), "{}", path.display());
+            // A language target reads its setting first: the default's, in front.
+            let prefix = lang::corpus_prefix(target.name);
+            assert_eq!(
+                input.bytes,
+                [prefix, without_first_line(&text)].concat(),
+                "{}",
+                path.display()
+            );
             assert!(
-                !input.bytes.starts_with(tag),
+                !input.bytes[prefix.len()..].starts_with(tag),
                 "{}: replayed with its metadata line",
                 path.display()
             );
@@ -62,7 +70,11 @@ fn the_external_conformance_sets_are_replayed_whole() {
                 .unwrap_or_else(|| panic!("{}: not replayed", path.display()));
             assert_eq!(
                 input.bytes,
-                with_lf_line_ends(&std::fs::read(&path).unwrap()),
+                [
+                    lang::corpus_prefix(target.name),
+                    &with_lf_line_ends(&std::fs::read(&path).unwrap())
+                ]
+                .concat(),
                 "{}",
                 path.display()
             );

@@ -5,10 +5,135 @@ use arbitrary::Unstructured;
 use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
 
 use opentide_core::{ByteSpan, Range, scans_from_the_start};
+use opentide_highlight::Profile;
 
 use crate::Target;
 use crate::input::text;
 use crate::oracles::{self, Cover, budgets};
+
+mod metamorphic;
+mod query_at;
+mod requests;
+pub mod server;
+pub use requests::offsets;
+
+/// Past this many bytes of text a language target keeps to what it asked before
+/// the editor requests were added (the analysis, four offsets, the work
+/// budgets): the corpora hold files of hundreds of kilobytes (Datadog's
+/// published rules are 789 KB), and a replay holds each input to 30 s on a
+/// slow runner. The extra requests, the whole-document ones, the language
+/// server's session and the rewrites cost far more than the analysis: such a
+/// text gets them on a sample of its lines (`SAMPLED_LINES`).
+pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
+
+/// How many lines of a text over [`EXTRA_MAX_INPUT`] get the extras
+/// themselves: a corpus file that big is a list of queries (Datadog's published
+/// rules, `published.jsonl`, 789 KB: the one file of the saved inputs that is),
+/// and each line is one.
+const SAMPLED_LINES: usize = 32;
+
+/// The bytes at the front of a language target's input that pick its
+/// [`Setting`]: the platform (its dialect), the profile and the ES|QL stack,
+/// one byte each. A missing byte is 0, and 0 is each choice's default.
+pub const SETTING_BYTES: usize = 3;
+
+/// The bytes that pick the default setting: what a saved input of format 1
+/// (text only) is given in front, so it runs as it always did.
+pub const DEFAULT_SETTING: [u8; SETTING_BYTES] = [0; SETTING_BYTES];
+
+/// The saved inputs of the corpora in `crates/testdata` are text, as they
+/// were before the setting: `saved::inputs` puts the default setting in
+/// front of them. A target of another area has no setting.
+#[must_use]
+pub fn corpus_prefix(target: &str) -> &'static [u8] {
+    if TARGETS
+        .iter()
+        .any(|t| t.name == target && t.name != "query_at")
+    {
+        &DEFAULT_SETTING
+    } else {
+        &[]
+    }
+}
+
+/// What a language target draws before the query: the dialect or profile the
+/// query is read in. Drawn from the front of the input ([`draw`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setting {
+    /// The platform, as a `configurations` key, or `""`: it names the dialect
+    /// (Defender or Sentinel KQL, Carbon Black or Graylog Lucene, HarfangLab
+    /// or Bitdefender YARA).
+    pub platform: &'static str,
+    /// Where the text sits: a file, a search, or a rule block's query (CQL
+    /// correlation, Exabeam and Datadog rule, YARA-L sections).
+    pub profile: Profile,
+    /// The Elastic stack an ES|QL query runs on; `"nine"` is one that does not
+    /// parse and checks every stack.
+    pub stack: Option<&'static str>,
+}
+
+impl Setting {
+    /// The setting the engines call theirs.
+    pub fn engine(&self) -> opentide_highlight::Setting<'_> {
+        opentide_highlight::Setting {
+            platform: self.platform,
+            profile: self.profile,
+            stack: self.stack,
+        }
+    }
+}
+
+/// The platforms a language's queries run on, whose dialect or checks differ:
+/// the first is none. Every language has at least that one.
+#[must_use]
+pub fn platforms(language: LanguageId) -> &'static [&'static str] {
+    match language {
+        LanguageId::Kql => &["", "sentinel", "microsoft_defender"],
+        LanguageId::Lucene => &["", "elastic", "carbon_black_cloud", "graylog"],
+        LanguageId::Yara => &["", "harfanglab", "bitdefender"],
+        LanguageId::Spl => &["", "splunk"],
+        LanguageId::Esql | LanguageId::Eql | LanguageId::Kuery => &["", "elastic"],
+        LanguageId::Cql => &["", "crowdstrike"],
+        LanguageId::Exabeam => &["", "exabeam"],
+        LanguageId::Datadog => &["", "datadog"],
+        LanguageId::Yaral => &["", "google_secops"],
+        LanguageId::Falco => &["", "sysdig"],
+        _ => &[""],
+    }
+}
+
+/// The stacks a target draws from; the first is none.
+pub const STACKS: [Option<&str>; 6] = [
+    None,
+    Some("8.19"),
+    Some("9.1"),
+    Some("9.5"),
+    Some("serverless"),
+    Some("nine"),
+];
+
+const PROFILES: [Profile; 3] = [Profile::File, Profile::Search, Profile::Rule];
+
+/// Reads the setting from the front of the input: [`SETTING_BYTES`] bytes,
+/// each taken modulo the number of its choices.
+pub fn draw(u: &mut Unstructured<'_>, language: LanguageId) -> Setting {
+    let mut byte = || {
+        u.bytes(1)
+            .ok()
+            .and_then(<[u8]>::first)
+            .copied()
+            .unwrap_or(0)
+    };
+    let all = platforms(language);
+    let platform = all.get(byte() as usize % all.len().max(1)).copied();
+    let profile = PROFILES.get(byte() as usize % PROFILES.len()).copied();
+    let stack = STACKS.get(byte() as usize % STACKS.len()).copied();
+    Setting {
+        platform: platform.unwrap_or(""),
+        profile: profile.unwrap_or_default(),
+        stack: stack.flatten(),
+    }
+}
 
 /// What a file's path is called in the in-memory workspace a target builds.
 const QUERY_PATH: &str = "/w/fuzz.query";
@@ -16,14 +141,30 @@ const QUERY_PATH: &str = "/w/fuzz.query";
 /// The path of a Tide object file in that workspace.
 const TIDE_PATH: &str = "/w/objects/rules/fuzz.yaml";
 
+/// Everything an editor asks of a document, for the text alone: [`exercise_with`]
+/// under the default setting. Tide YAML takes this one.
+pub fn exercise(language: LanguageId, text: &str) {
+    let default = Setting {
+        platform: "",
+        profile: Profile::File,
+        stack: None,
+    };
+    exercise_with(language, text, &default);
+}
+
 /// Everything an editor asks of a document: analysis, hover, completion and
-/// signature help at a few offsets, and for Tide its index, outline, links,
+/// signature help at offsets drawn from the text, semantic tokens, and each
+/// language's own requests (the `requests` module); for Tide its index, outline, links,
 /// lens and inlay hints. A panic or a run past the fuzzer's `-timeout` is
 /// the failure, and so is a parse whose events took a repair
 /// (`opentide_parse::repairs`): a grammar's bug, which `build` survives,
 /// and so is a scalar map or an assembled injection that took one
 /// (`opentide_analysis::tide::repairs`): a decoder's bug.
-pub fn exercise(language: LanguageId, text: &str) {
+///
+/// `setting` is what the query is read as: the engines take it for the
+/// analysis, hover, completion and signature help, so the Defender or the Graylog
+/// dialect, the rule profile and an ES|QL stack are all reached.
+pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     let path = match language {
         LanguageId::TideYaml => TIDE_PATH,
         _ => QUERY_PATH,
@@ -34,7 +175,14 @@ pub fn exercise(language: LanguageId, text: &str) {
     let repairs = opentide_parse::repairs();
     let mended = opentide_analysis::tide::repairs();
     let work = Work::read(language);
-    let response = ask(&host, path, language, text);
+    let response = opentide_analysis::analyze(
+        &host,
+        AnalyzeRequest {
+            uri: path.to_string(),
+            language,
+            text: text.to_string(),
+        },
+    );
     // What a client is given is right, not only present: every range ends in
     // the text on a character (UTF-8 and UTF-16), the tokens tile it, the
     // tree is the text.
@@ -56,9 +204,36 @@ pub fn exercise(language: LanguageId, text: &str) {
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
-    // The work is read before the answer is asked for a second time, so that
-    // an input run twice carries no more counts than the others.
+    // The work of the analysis in the default dialect, which the document API
+    // reads.
     work.check(language, text.len());
+    // The same text read as the drawn setting says: the findings and tokens
+    // are as right as the default's.
+    let work = Work::read(language);
+    read_as(language, text, setting);
+    work.check(language, text.len());
+    // Twelve offsets, drawn from the text, in windows of two: each window asks
+    // the document API (the default dialect) and then the engine (the drawn
+    // setting), and holds each to the work budget of one analysis and twelve
+    // requests under the platform it ran with.
+    for window in offsets(
+        text,
+        &response.tokens,
+        if text.len() <= EXTRA_MAX_INPUT { 12 } else { 4 },
+    )
+    .chunks(2)
+    {
+        let work = Work::read(language);
+        for &offset in window {
+            requests::positional_document(&host, language, text, offset);
+        }
+        work.check(language, text.len());
+        let work = Work::read(language);
+        for &offset in window {
+            requests::positional_engine(language, text, offset, setting);
+        }
+        work.check(language, text.len());
+    }
     // A token's range is its span's place in the text. (After the work is
     // checked: building the line table counts as a table built, and a scan per
     // token would be quadratic.)
@@ -73,6 +248,21 @@ pub fn exercise(language: LanguageId, text: &str) {
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
+    let small = text.len() <= EXTRA_MAX_INPUT;
+    if !small {
+        sampled_lines(language, text, setting);
+    }
+    if small {
+        let work = Work::read(language);
+        requests::whole(language, text);
+        work.check(language, text.len());
+    }
+    // The host's own dispatch, over a session: after the work is checked, as
+    // the host converts the client's positions by a scan of the text.
+    if small && language != LanguageId::TideYaml {
+        let offsets = offsets(text, &response.tokens, 3);
+        server::drive(language, text, &offsets);
+    }
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
             .into_iter()
@@ -81,6 +271,9 @@ pub fn exercise(language: LanguageId, text: &str) {
         let _ = opentide_analysis::tide::document_links(text, &index);
         let _ = opentide_analysis::tide::reference_lens(text, &index);
         let _ = opentide_analysis::tide::inlay_hints(text, &index);
+    }
+    if small {
+        metamorphic::exercise(language, text, setting);
     }
     assert_eq!(
         opentide_parse::repairs(),
@@ -94,50 +287,109 @@ pub fn exercise(language: LanguageId, text: &str) {
     );
 }
 
-/// Every request an editor makes of `text`, as the targets make them: the
-/// analysis, then hover, completion and signature help at four offsets. What
-/// the work budgets (`oracles::budgets`) are measured over.
-fn ask(
-    host: &MemoryWorkspace,
-    path: &str,
-    language: LanguageId,
-    text: &str,
-) -> opentide_analysis::AnalyzeResponse {
-    let response = opentide_analysis::analyze(
-        host,
-        AnalyzeRequest {
-            uri: path.to_string(),
-            language,
-            text: text.to_string(),
-        },
-    );
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
-        let _ = opentide_analysis::hover(host, language, text, offset);
-        let _ = opentide_analysis::completions(host, language, text, offset);
-        let _ = opentide_analysis::signature_help(host, language, text, offset);
+/// The extras on lines drawn from a text over [`EXTRA_MAX_INPUT`], by a hash of
+/// its bytes: the same text, the same lines.
+fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut state = oracles::fingerprint(text.as_bytes()) | 1;
+    for _ in 0..SAMPLED_LINES.min(lines.len()) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let at = usize::try_from(state % lines.len() as u64).unwrap_or(0);
+        if let Some(line) = lines.get(at).filter(|l| l.len() <= EXTRA_MAX_INPUT) {
+            exercise_with(language, line, setting);
+        }
     }
-    response
 }
 
-/// The work counter `budgets` holds `language` to, grown over the requests of
-/// one input (`ask`, as [`exercise`] makes them): EQL's analysis steps, SPL's
+/// The text read as the drawn setting says: the findings and tokens are as
+/// right as the default's.
+fn read_as(language: LanguageId, text: &str, setting: &Setting) {
+    if let Some(engine) = opentide_analysis::engines::engine(language) {
+        let found = engine.analyze_for(text, &setting.engine());
+        let ranges: Vec<Range> = found
+            .diagnostics
+            .iter()
+            .map(|d| d.range)
+            .chain(found.tokens.iter().map(|t| t.range))
+            .collect();
+        oracles::ranges_valid(text, &ranges);
+        let spans: Vec<ByteSpan> = found.tokens.iter().map(|t| t.span).collect();
+        oracles::spans_valid(text, &spans);
+        oracles::tokens_tile(text, &spans, Cover::Sparse);
+    }
+}
+
+/// The work counter `budgets` holds `language` to, read now: EQL's analysis steps, SPL's
 /// nested scans (debug builds), `None` for a language with no such budget.
-/// What `tests/budgets.rs` sweeps to measure the budgets.
+fn counted(language: LanguageId) -> Option<u64> {
+    let work = Work::read(language);
+    match language {
+        LanguageId::Eql => Some(work.steps as u64),
+        #[cfg(debug_assertions)]
+        LanguageId::Spl => Some(work.nested as u64),
+        _ => None,
+    }
+}
+
+/// The most work of one of the phases [`exercise_with`] holds to the budget, for the
+/// counter `budgets` has for `language` (`None` for a language with none): the analysis,
+/// the analysis read as the setting says, each window of two offsets of the positional
+/// requests through the document API and then the engine, and the whole-document requests.
+/// What `tests/budgets.rs` sweeps to measure and hold the budgets.
 #[must_use]
 pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
+    counted(language)?;
     let host = MemoryWorkspace {
         files: vec![(QUERY_PATH.to_string(), text.to_string())],
     };
-    let before = Work::read(language);
-    let _ = ask(&host, QUERY_PATH, language, text);
-    let now = Work::read(language);
-    match language {
-        LanguageId::Eql => Some(now.steps.saturating_sub(before.steps) as u64),
-        #[cfg(debug_assertions)]
-        LanguageId::Spl => Some(now.nested.saturating_sub(before.nested) as u64),
-        _ => None,
+    let setting = Setting {
+        platform: "",
+        profile: Profile::File,
+        stack: None,
+    };
+    let mut worst = 0u64;
+    let mut phase = |f: &mut dyn FnMut()| {
+        let before = counted(language).unwrap_or(0);
+        f();
+        worst = worst.max(counted(language).unwrap_or(0).saturating_sub(before));
+    };
+    let mut response = None;
+    phase(&mut || {
+        response = Some(opentide_analysis::analyze(
+            &host,
+            AnalyzeRequest {
+                uri: QUERY_PATH.to_string(),
+                language,
+                text: text.to_string(),
+            },
+        ));
+    });
+    phase(&mut || read_as(language, text, &setting));
+    let tokens = response.map(|r| r.tokens).unwrap_or_default();
+    for window in requests::offsets(
+        text,
+        &tokens,
+        if text.len() <= EXTRA_MAX_INPUT { 12 } else { 4 },
+    )
+    .chunks(2)
+    {
+        phase(&mut || {
+            for &offset in window {
+                requests::positional_document(&host, language, text, offset);
+            }
+        });
+        phase(&mut || {
+            for &offset in window {
+                requests::positional_engine(language, text, offset, &setting);
+            }
+        });
     }
+    if text.len() <= EXTRA_MAX_INPUT {
+        phase(&mut || requests::whole(language, text));
+    }
+    Some(worst)
 }
 
 /// What the analysis of `text` answers, as a value two runs can be compared
@@ -294,7 +546,7 @@ fn yara_token_spans_text(text: &str) -> String {
 /// input, so that the work it took is compared to the input's size
 /// ([`oracles::linear_work`]). The counters are thread-local: this is read on
 /// the thread that does the work.
-struct Work {
+pub(crate) struct Work {
     scans: usize,
     parses: u64,
     steps: usize,
@@ -302,7 +554,7 @@ struct Work {
 }
 
 impl Work {
-    fn read(language: LanguageId) -> Self {
+    pub(crate) fn read(language: LanguageId) -> Self {
         let mut work = Self {
             scans: scans_from_the_start(),
             parses: 0,
@@ -321,7 +573,7 @@ impl Work {
     }
 
     /// Holds what the input took since [`Work::read`] to the language's budget.
-    fn check(&self, language: LanguageId, n: usize) {
+    pub(crate) fn check(&self, language: LanguageId, n: usize) {
         let now = Self::read(language);
         let grew = |after: u64, before: u64| after.saturating_sub(before);
         oracles::linear_work(
@@ -360,19 +612,23 @@ impl Work {
     }
 }
 
-/// One target for a language: the input's text, up to its first invalid byte.
+/// One target for a language: the setting, then the input's text, up to its
+/// first invalid byte (`FORMAT` 2: format 1 was the text alone).
 macro_rules! language {
     ($($function:ident: $name:literal => $language:ident,)*) => {
         $(
             fn $function(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-                exercise(LanguageId::$language, text(u));
+                let setting = draw(u, LanguageId::$language);
+                exercise_with(LanguageId::$language, text(u), &setting);
                 Ok(())
             }
         )*
 
-        /// The language targets, in the order cargo-fuzz's binaries had.
+        /// The language targets, in the order cargo-fuzz's binaries had, and
+        /// `query_at`.
         pub const TARGETS: &[Target] = &[
-            $(Target { name: $name, format: 1, run: $function },)*
+            $(Target { name: $name, format: 2, run: $function },)*
+            Target { name: "query_at", format: 1, run: query_at::run },
         ];
     };
 }
