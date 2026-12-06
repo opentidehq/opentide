@@ -22,6 +22,8 @@ const SPELLING: Spelling = Spelling {
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
     let mut cx = Cx::new(Draw::new(u), 3);
+    // What Kibana's KQL escapes: its operators' characters.
+    cx.escapes = &["\\:", "\\(", "\\*", "\\\\"];
     cx.expression(&SPELLING, &mut term)
 }
 
@@ -59,7 +61,13 @@ fn term(cx: &mut Cx<'_, '_>) -> String {
         // A list of values.
         1 => {
             let count = 2 + cx.d.below(2);
-            let values: Vec<String> = (0..count).map(|_| cx.plain_value(kind)).collect();
+            let values: Vec<String> = (0..count)
+                .map(|_| {
+                    let negated = cx.d.chance(1, 4);
+                    let v = cx.plain_value(kind);
+                    if negated { format!("not {v}") } else { v }
+                })
+                .collect();
             let join = *cx.d.pick_ref(&[" or ", " and ", " OR "]);
             format!("{name}: ({})", values.join(join))
         }

@@ -116,18 +116,21 @@ pub fn datadog() -> &'static [Field] {
     static FIELDS: OnceLock<Vec<Field>> = OnceLock::new();
     FIELDS.get_or_init(|| {
         let catalog = opentide_datadog::catalog::Catalog::cached();
-        let kind = |ty: &str| match ty {
+        // The catalog types an address `string`: an attribute named `ip`, or
+        // ending in `.ip` or `_ip`, holds one.
+        let kind = |name: &str, ty: &str| match ty {
             "number" | "integer" => Some(Kind::Number),
             "boolean" => Some(Kind::Boolean),
+            "string" if name.rsplit(['.', '_']).next() == Some("ip") => Some(Kind::Ip),
             "string" => Some(Kind::Text),
             _ => None,
         };
         let reserved = catalog
             .reserved
             .iter()
-            .filter_map(|a| field(&a.name, kind(&a.ty)?));
+            .filter_map(|a| field(&a.name, kind(&a.name, &a.ty)?));
         let standard = catalog.attributes.iter().filter_map(|a| {
-            let mut found = field(&a.name, kind(&a.ty)?)?;
+            let mut found = field(&a.name, kind(&a.name, &a.ty)?)?;
             found.name.insert(0, '@');
             Some(found)
         });
@@ -156,6 +159,10 @@ mod tests {
         assert!(graylog().iter().any(|f| f.name == "message"));
         assert!(datadog().iter().any(|f| f.name == "host"));
         assert!(datadog().iter().any(|f| f.name.starts_with('@')));
+        assert!(
+            datadog().iter().any(|f| f.kind == Kind::Ip),
+            "no Datadog attribute holds an address"
+        );
         for fields in [ecs(), carbon_black(), graylog(), datadog()] {
             assert!(fields.iter().any(|f| f.kind == Kind::Text));
         }

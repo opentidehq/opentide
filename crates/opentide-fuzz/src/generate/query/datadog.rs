@@ -48,6 +48,11 @@ fn term(cx: &mut Cx<'_, '_>) -> String {
             (1, 6),
             (1, 7),
             (1, 8),
+            (1, 9),
+            (1, 10),
+            (1, 11),
+            (1, 12),
+            (2, 13),
         ],
     ) {
         0 => {
@@ -92,6 +97,49 @@ fn term(cx: &mut Cx<'_, '_>) -> String {
         6 => format!("{name}:*"),
         // A word, and a phrase, with no attribute.
         7 => cx.word().to_owned(),
-        _ => cx.phrase(),
+        8 => cx.phrase(),
+        // Every event.
+        9 => "*:*".to_owned(),
+        // A value in any attribute.
+        10 => {
+            let v = cx.plain_value(Kind::Text);
+            format!("*:{v}")
+        }
+        // A quoted attribute name (Observability Pipelines).
+        11 => {
+            let quoted = cx.quoted(name.trim_start_matches('@'));
+            let v = cx.plain_value(kind);
+            format!("{quoted}:{v}")
+        }
+        // A calculated field.
+        12 => {
+            let field = cx.word();
+            let v = cx.plain_value(Kind::Number);
+            format!("#{field}:{v}")
+        }
+        _ => cidr(cx),
     }
+}
+
+/// `CIDR(@network.client.ip, 10.0.0.0/8, fc00::/7)`: an attribute that holds
+/// an address, then one to three blocks.
+fn cidr(cx: &mut Cx<'_, '_>) -> String {
+    let addresses: Vec<&fieldcat::Field> = fieldcat::datadog()
+        .iter()
+        .filter(|f| f.kind == Kind::Ip)
+        .collect();
+    let name = if addresses.is_empty() {
+        "@network.client.ip".to_owned()
+    } else {
+        cx.d.pick_ref(&addresses).name.clone()
+    };
+    let count = 1 + cx.d.below(3);
+    let blocks: Vec<String> = (0..count)
+        .map(|_| match cx.d.below(3) {
+            0 => format!("{}/{}", cx.ip(), 8 + cx.d.below(24)),
+            1 => format!("fc{:02x}::/{}", cx.d.below(256), 7 + cx.d.below(9)),
+            _ => format!("2001:db8:{:x}::/{}", cx.d.below(4096), 32 + cx.d.below(32)),
+        })
+        .collect();
+    format!("CIDR({name}, {})", blocks.join(", "))
 }

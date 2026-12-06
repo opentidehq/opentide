@@ -79,6 +79,9 @@ pub struct Cx<'u, 'a> {
     pub depth: Depth,
     /// The query's slip.
     pub slips: Slips,
+    /// What a language lets a backslash escape in a value, written out
+    /// (`\-`, `\ `): an awkward value uses one.
+    pub escapes: &'static [&'static str],
 }
 
 impl<'u, 'a> Cx<'u, 'a> {
@@ -89,6 +92,7 @@ impl<'u, 'a> Cx<'u, 'a> {
             d: draw,
             depth: Depth::new(depth),
             slips,
+            escapes: &["\\-", "\\ "],
         }
     }
 
@@ -112,7 +116,24 @@ impl<'u, 'a> Cx<'u, 'a> {
             Kind::Boolean => (*self.d.pick_ref(&["true", "false"])).to_owned(),
             Kind::Date => self.d.date(),
             Kind::Ip => self.ip(),
-            Kind::Text => self.word().to_owned(),
+            Kind::Text => self.text_value(),
+        }
+    }
+
+    /// A word, now and then an awkward one: with a non-ASCII letter or a
+    /// character a language escapes.
+    fn text_value(&mut self) -> String {
+        let word = self.word();
+        if !self.d.chance(1, 10) {
+            return word.to_owned();
+        }
+        match self.d.below(3) {
+            0 => "caf\u{e9}".to_owned(),
+            1 => {
+                let escape = *self.d.pick_ref(self.escapes);
+                format!("{word}{escape}{word}")
+            }
+            _ => "\u{1F600}x".to_owned(),
         }
     }
 
@@ -158,9 +179,18 @@ impl<'u, 'a> Cx<'u, 'a> {
         }
     }
 
-    /// A phrase of one to three words, quoted.
+    /// A phrase of one to three words, quoted; now and then an awkward one: empty,
+    /// with a quote inside it, or with non-ASCII letters.
     pub fn phrase(&mut self) -> String {
-        let text = self.d.name();
+        let text = if self.d.chance(1, 10) {
+            match self.d.below(3) {
+                0 => String::new(),
+                1 => format!("{} \\\"{}\\\" {}", self.word(), self.word(), self.word()),
+                _ => "caf\u{e9} \u{1F600}".to_owned(),
+            }
+        } else {
+            self.d.name()
+        };
         self.quoted(&text)
     }
 

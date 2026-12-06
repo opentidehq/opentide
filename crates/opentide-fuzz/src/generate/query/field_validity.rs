@@ -228,3 +228,129 @@ fn each_dialect_reads_its_own_catalog() {
     assert!(texts(&CASES[1]).contains("process.name"));
     assert!(texts(&CASES[4]).contains("@http."));
 }
+
+/// A node kind's name as the three grammars spell it, comparable: `NotList`,
+/// `not_list` and `notlist` are one.
+fn normal(kind: &str) -> String {
+    kind.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The kinds of a text's tree.
+type KindsOf = fn(&str) -> Vec<String>;
+
+/// The node kinds of a language's grammar, and the kinds of `text`'s tree.
+fn grammar(language: LanguageId) -> (Vec<String>, KindsOf) {
+    match language {
+        LanguageId::Kuery => (opentide_kuery::debug_node_kinds(), |t| {
+            opentide_kuery::debug_kinds(t).1
+        }),
+        LanguageId::Lucene => (opentide_lucene::debug_node_kinds(), |t| {
+            opentide_lucene::debug_kinds(t).1
+        }),
+        _ => (opentide_datadog::debug_node_kinds(), |t| {
+            opentide_datadog::debug_kinds(t).1
+        }),
+    }
+}
+
+/// Every production of each grammar is drawn at least once in 10,000 draws, so
+/// that a generator that stops reaching one (a catalog that changed, a branch
+/// that was lost) is found here and not by a fuzzing run that never gets there.
+/// What a generator cannot write on purpose is listed with its reason.
+#[test]
+fn every_node_kind_of_each_grammar_is_drawn() {
+    for case in CASES {
+        let (all, kinds) = grammar(case.language);
+        let mut drawn = std::collections::BTreeSet::new();
+        for bytes in buffers(DRAWS, SEED ^ 4) {
+            for kind in kinds(&case.text(&bytes)) {
+                drawn.insert(normal(&kind));
+            }
+        }
+        let missing: Vec<&String> = all
+            .iter()
+            .filter(|kind| !drawn.contains(&normal(kind)))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{}: no draw of {DRAWS} reaches {missing:?}",
+            case.name
+        );
+    }
+}
+
+/// The construct each generated seed is named for, so that a seed that no
+/// longer draws it (the catalogs it is read through changed) is found here.
+const SEED_CONSTRUCTS: &[(&str, &str, &str, usize)] = &[
+    // (target, seed, what its query has, the case that draws it)
+    ("kuery", "range", " >= ", 0),
+    ("kuery", "exists", ": *", 0),
+    ("kuery", "nested", ": {", 0),
+    ("kuery", "list", ": (", 0),
+    ("kuery", "not-list", ": (not ", 0),
+    ("kuery", "phrase", ": \"", 0),
+    ("lucene", "elastic-range", " TO ", 1),
+    ("lucene", "elastic-regexp", ":/", 1),
+    ("lucene", "elastic-fuzzy", "~", 1),
+    ("lucene", "elastic-exists", "_exists_:", 1),
+    ("lucene", "carbon-black-process", "process_name:", 2),
+    ("lucene", "carbon-black-range", " TO ", 2),
+    ("lucene", "graylog-message", "message:", 3),
+    ("lucene", "graylog-source", "source:", 3),
+    ("datadog", "attribute", "@http.", 4),
+    ("datadog", "range", ":[", 4),
+    ("datadog", "comparison", ":>", 4),
+    ("datadog", "list", ":(", 4),
+    ("datadog", "negated", "-@", 4),
+    ("datadog", "cidr", "CIDR(", 4),
+    ("datadog", "match-all", "*:*", 4),
+    ("datadog", "quoted-field", "\":", 4),
+];
+
+#[test]
+fn each_generated_seed_has_the_construct_it_is_named_for() {
+    let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds");
+    for (target, name, needle, index) in SEED_CONSTRUCTS {
+        let path = seeds.join(target).join(format!("generated-{name}"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // The mode byte, then the setting, as the target reads them.
+        let mut u = Unstructured::new(&bytes);
+        assert!(
+            crate::targets::lang::generated(&mut u),
+            "{name}: a text seed"
+        );
+        let setting = crate::targets::lang::draw(&mut u, CASES[*index].language);
+        let text = (CASES[*index].draw)(&mut u, setting.platform);
+        assert!(
+            text.contains(needle),
+            "{target}/generated-{name} draws {text:?}, which has no `{needle}`"
+        );
+    }
+    // And no seed is left unlisted.
+    for target in ["kuery", "lucene", "datadog"] {
+        let dir = seeds.join(target);
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if let Some(name) = file.strip_prefix("generated-") {
+                assert!(
+                    SEED_CONSTRUCTS
+                        .iter()
+                        .any(|(t, n, ..)| *t == target && *n == name),
+                    "{target}/{file} is not in SEED_CONSTRUCTS"
+                );
+            }
+        }
+    }
+}
+
+/// The values are not all plain words: some have a non-ASCII letter, an escape,
+/// an empty quoted string, a quote inside a quoted one.
+#[test]
+fn awkward_values_are_drawn() {
+    for case in CASES {
+        covers(case, &["caf\u{e9}", "\u{1F600}", "\"\"", "\\\"", "\\"]);
+    }
+}
