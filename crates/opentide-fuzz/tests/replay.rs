@@ -172,6 +172,8 @@ target! {
     semantic: semantic_saved, semantic_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
+    session: session_saved, session_random;
+    message_session: message_session_saved, message_session_random;
     cli: cli_saved, cli_random;
     serve: serve_saved, serve_random;
     // Needs tokio's paused clock: the feature that turns it on.
