@@ -292,6 +292,19 @@ fn hover_in_a_deep_chain_of_not_is_linear() {
     );
 }
 
+/// A chain of `not` the parser found a problem in (no operand) is spanned once per `not` to
+/// see whether the problem is in it, each a walk down the rest of the chain: quadratic in the
+/// depth, a flat 530,000 steps at the parser's limit (#2792). The walk's edges are remembered.
+#[test]
+fn a_broken_chain_of_not_is_linear() {
+    assert_steps_linear(
+        "broken chain of not",
+        100,
+        |n| format!("process where {}", "not ".repeat(n)),
+        |q| drop(analyze(q)),
+    );
+}
+
 /// Unclosed calls around a long run: a span's end is found from the end of each node's
 /// children, and hover spans only the child that holds the offset.
 #[test]

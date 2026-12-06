@@ -65,10 +65,11 @@ fn edge(node: &SyntaxNode, first: bool) -> usize {
 
 /// The edges [`edge`] found, by node: every node a walk passed ends at the same place, so the
 /// span of a node below one already spanned is a lookup, not a walk of its own. `hover` spans
-/// one node at each level of a path, and each was a walk down the rest of it: quadratic in the
-/// depth of a query nested to the parser's limit.
+/// one node at each level of a path, and the analysis one expression at each level of a nest
+/// the parser found a problem in; each was a walk down the rest of it: quadratic in the depth
+/// of a query nested to the parser's limit.
 #[derive(Default)]
-struct Edges(HashMap<(SyntaxNode, bool), usize>);
+pub(crate) struct Edges(HashMap<(SyntaxNode, bool), usize>);
 
 impl Edges {
     fn edge(&mut self, node: &SyntaxNode, first: bool) -> usize {
@@ -91,7 +92,7 @@ impl Edges {
         at
     }
 
-    fn span(&mut self, node: &SyntaxNode) -> ByteSpan {
+    pub(crate) fn span(&mut self, node: &SyntaxNode) -> ByteSpan {
         if node.kind() == K::SOURCE_FILE {
             return ByteSpan::new(0, usize::from(node.text_range().end()));
         }

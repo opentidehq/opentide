@@ -1,0 +1,2 @@
+#### `opentide-eql`
+- **Hover and analysis of a deeply nested EQL query take linear work** ([opentide#2792](https://github.com/opentidehq/opentide/issues/2792)). A chain of `not`, unary `-` or nested calls spanned one node at each level, each a walk down the rest of the chain, so hover (and the analysis of a query the parser found a problem in) did work quadratic in the depth, about 530,000 steps at the parser's limit. The walks are remembered by node; hover and diagnostics are unchanged.

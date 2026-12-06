@@ -45,6 +45,7 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
     let depth_at = out.len();
     let mut depth = highlight::DepthScan::new(source.as_bytes());
     let mut translated = semantics::Translated::default();
+    let mut edges = nav::Edges::default();
     semantics::forget_types();
     // One walk over every element: the checks read the nodes, the highlight
     // the tokens (ADR 0014 §5a).
@@ -53,7 +54,7 @@ pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
         count_visit();
         match element {
             rowan::NodeOrToken::Node(node) => {
-                check_node(&node, &parsed, &mut translated, source, catalog, &mut out);
+                check_node(&node, &parsed, &mut translated, &mut edges, source, catalog, &mut out);
             }
             rowan::NodeOrToken::Token(token) => {
                 if depth.reading() && highlight::is_visible(&token) {
@@ -171,6 +172,7 @@ fn check_node(
     node: &SyntaxNode,
     parsed: &parsed::Parsed,
     translated: &mut semantics::Translated,
+    edges: &mut nav::Edges,
     source: &str,
     catalog: &Catalog,
     out: &mut Vec<Diagnostic>,
@@ -187,7 +189,7 @@ fn check_node(
     // An expression the parser could not finish (`startsWith(a, `) is not checked further: its
     // arity and types are those of a fragment, and the syntax error already says what is wrong.
     // (A span is a walk down the node's edges: worth it only when the parser found a problem.)
-    if expression && parsed.has_problems() && parsed.broken(nav::span(node)) {
+    if expression && parsed.has_problems() && parsed.broken(edges.span(node)) {
         return;
     }
     match kind {
