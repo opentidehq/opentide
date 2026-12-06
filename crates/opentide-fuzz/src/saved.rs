@@ -10,7 +10,9 @@
 //! - `seeds/<target>/`, written by hand;
 //! - `regressions/<target>/`, one for each bug the fuzzer found;
 //! - `$OPENTIDE_FUZZ_CORPUS/<target>/` when that variable is set: a corpus
-//!   the nightly (or a local run) grew, which git never holds.
+//!   the nightly (or a local run) grew, which git never holds. A folder a run
+//!   of `cargo xtask fuzz run` wrote (`<target>/corpus`, `<target>/crashes`, ...)
+//!   is read through its `corpus/` only: its crashes fail by design.
 //!
 //! An input `known.toml` lists is left out: it is expected to fail
 //! ([`Known`]).
@@ -95,8 +97,10 @@ pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
         },
     ];
     if let Some(corpus) = corpus {
+        let root = corpus.join(target);
+        let grown = root.join("corpus");
         directories.push(Directory {
-            path: corpus.join(target),
+            path: if grown.is_dir() { grown } else { root },
             tagged: false,
             text: false,
             in_testdata: false,
@@ -130,7 +134,8 @@ pub fn with_lf_line_ends(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Every file below `dir`, in path order; none when `dir` does not exist.
-/// A folder's `.gitattributes` is not an input.
+/// A hidden file is not an input: `.gitattributes`, and the lock files LibAFL keeps beside a
+/// corpus.
 pub fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -144,7 +149,7 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
                 pending.push(path);
             } else if path
                 .file_name()
-                .is_some_and(|name| name != ".gitattributes")
+                .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
             {
                 found.push(path);
             }
@@ -356,6 +361,25 @@ mod tests {
         assert_eq!(grown.len(), 5);
         assert_eq!(grown[4].path, Path::new("/grown/spl"));
         assert!(!grown[4].tagged);
+    }
+
+    #[test]
+    fn a_runs_folder_is_read_through_its_corpus_and_a_hidden_file_is_no_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("kql");
+        std::fs::create_dir_all(run.join("corpus")).unwrap();
+        std::fs::create_dir_all(run.join("crashes")).unwrap();
+        std::fs::write(run.join("corpus/entry"), "T | take 1").unwrap();
+        std::fs::write(run.join("corpus/.entry"), "1").unwrap();
+        std::fs::write(run.join("crashes/boom"), "T | boom").unwrap();
+        let grown = directories("kql", Some(dir.path()));
+        assert_eq!(grown[4].path, run.join("corpus"));
+        let names: Vec<_> = inputs("kql", Some(dir.path()), &[])
+            .into_iter()
+            .filter(|input| input.path.starts_with(dir.path()))
+            .map(|input| input.path.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["entry"]);
     }
 
     #[test]

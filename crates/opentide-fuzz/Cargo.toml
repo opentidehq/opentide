@@ -45,7 +45,8 @@ opentide-cql.workspace = true
 opentide-datadog.workspace = true
 opentide-eql.workspace = true
 opentide-esql.workspace = true
-# `install_tide_fields`, which the `catalogs` target calls on its own (#2781).
+# `install_tide_fields`, which the `catalogs` target calls on its own (#2781), and `keywords`
+# and `function_names`: the dictionaries of #2762 are read from the engines' tables.
 opentide-highlight.workspace = true
 opentide-exabeam.workspace = true
 opentide-falco.workspace = true
