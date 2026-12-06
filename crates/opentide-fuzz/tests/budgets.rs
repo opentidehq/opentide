@@ -273,18 +273,12 @@ fn measurements(
     })
 }
 
-/// Shapes whose work is n·log n by design: each problem's token is found by a binary search.
-const LOG_LINEAR: [&str; 4] = [
-    "empty args",
-    "doubled or",
-    "unclosed ( over run",
-    "unclosed f( over run",
-];
-
 /// Every measurement is within the budget, the budget is at most twice the worst case, and no
 /// shape's work grows faster than its size from 4 KiB up: doubling the bytes at most 2.5 times
 /// the work (a quadratic of any constant fails that, which the budget's room for the worst
-/// shape would let through below its line; the shapes in [`LOG_LINEAR`] are left out).
+/// shape would let through below its line). EQL's n·log n shapes (a binary search finds each
+/// problem's token) grow 1.05 to 1.16 times linear for a doubling, under the 1.25 allowed, so
+/// none is exempt: a quadratic cannot hide in them.
 fn hold(language: &str, budget: Budget, rows: &[(String, usize, u64)]) {
     for (what, n, work) in rows {
         assert!(
@@ -305,9 +299,6 @@ fn hold(language: &str, budget: Budget, rows: &[(String, usize, u64)]) {
         by_shape.entry(what).or_default().push((*n, *work));
     }
     for (shape, points) in by_shape {
-        if LOG_LINEAR.contains(&shape) {
-            continue;
-        }
         for pair in points.windows(2) {
             let ((small_n, small), (large_n, large)) = (pair[0], pair[1]);
             // Twice the bytes, at most 2.5 times the work: a ratio of 1.25 over linear.

@@ -335,7 +335,8 @@ pub fn linear_work(what: &str, n: usize, count: u64, budget: Budget) {
 /// requests). The test fails when a counter passes its budget, when a budget is more than twice
 /// the sweep's worst case, and when a shape's work grows faster than its size from 4 KiB up
 /// (twice the bytes, at most 2.5 times the work: a quadratic of any constant, which the budget's
-/// room for the worst shape lets through; EQL's n·log n shapes are named exceptions). Re-measure
+/// room for the worst shape lets through; EQL's n·log n shapes grow 1.05 to 1.16 times linear
+/// for a doubling, so none is exempt). Re-measure
 /// with `cargo test -p opentide-fuzz --test budgets print_sweep -- --ignored --nocapture`
 /// (`OPENTIDE_SWEEP_FULL=1` takes every shape to 64 KiB, slowly).
 ///
