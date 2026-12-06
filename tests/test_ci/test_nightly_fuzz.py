@@ -57,7 +57,11 @@ class FakeGh:
         if "/issues?" in path:
             page = int(path.rsplit("page=", 1)[1])
             chunk = self.issues[(page - 1) * 100 : page * 100]
-            return "".join(json.dumps(body) + "\n" for body in chunk)
+            start = (page - 1) * 100
+            return "".join(
+                json.dumps({"number": start + i + 1, "body": body}) + "\n"
+                for i, body in enumerate(chunk)
+            )
         raise AssertionError(argv)
 
 
@@ -397,7 +401,33 @@ def test_a_signature_an_open_issue_holds_is_not_filed_again(
     assert payload["title"].startswith(f"fuzz({new.target}):")
     assert f"fuzz-signature: {new.key}" in payload["body"]
     out = capsys.readouterr().out
-    assert "1 new" in out and "known:" in out
+    assert "1 new" in out and "known (#1):" in out
+    # The known signature's issue (the first listed) gets a comment, not a second issue.
+    comments = [(path, payload) for path, payload in fake.posted if path.endswith("/comments")]
+    assert [path for path, _ in comments] == ["repos/o/r/issues/1/comments"]
+    assert "Seen again in" in comments[0][1]["body"]
+
+
+def test_a_dry_run_comments_on_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "old", b"a")
+    (crash,) = nf.read_triage(tmp_path)
+    fake = FakeGh(issues=[issue_body(crash.key)])
+    args = argparse.Namespace(triage=tmp_path, file_issues=False, dry_run=True, known=True)
+    assert nf.report(args, fake) == 0
+    assert fake.posted == []
+
+
+def test_a_huge_message_and_signature_are_capped_and_fenced(tmp_path: Path) -> None:
+    message = "assertion failed: ``` input `" + "A" * 50_000 + "`"
+    write_crash(tmp_path, "kql", "S" * 3_000, b"q", message=message)
+    (crash,) = nf.read_triage(tmp_path)
+    _, body = nf.render_issue(crash, "run")
+    assert len(body) < 10_000
+    assert "more characters left out" in body
+    assert "A" * 3_000 not in body and "S" * 600 not in body
+    assert "````" in body, "the fence outgrows the backticks in the text"
 
 
 def test_known_keys_page_through_every_open_issue() -> None:

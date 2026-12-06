@@ -60,10 +60,15 @@ extract = { class = "structured" }
 share = { class = "structured" }
 credentials = { class = "structured" }
 answers = { class = "structured" }
+lint = { class = "structured" }
+fix = { class = "structured" }
+index = { class = "structured" }
 
 protocol = { class = "decoders" }
 framing = { class = "decoders" }
 jsonc = { class = "decoders" }
 redact = { class = "decoders" }
+mcp_framing = { class = "decoders" }
+mcp_protocol = { class = "decoders" }
 core = { class = "decoders" }
 catalogs = { class = "decoders" }

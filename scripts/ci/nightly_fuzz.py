@@ -67,6 +67,10 @@ MARKER = re.compile(r"<!-- fuzz-signature: ([0-9a-f]{16}) -->")
 #: An input above this many bytes is not inlined in an issue (a body is 65,536
 #: characters at most); it is an artifact of the run.
 INLINE_BYTES = 12_000
+#: The most characters of a signature and of a panic message in an issue (an assertion
+#: prints the whole input).
+SIGNATURE_CHARS = 500
+MESSAGE_CHARS = 2_000
 #: The title's longest message.
 TITLE_MESSAGE = 90
 
@@ -400,23 +404,43 @@ def read_triage(folder: Path) -> list[Crash]:
     return list(found.values())
 
 
-def known_keys(run_gh: Run, repo: str) -> set[str]:
-    """The signatures of every open issue labelled `area:fuzzing`."""
-    keys: set[str] = set()
+def known_issues(run_gh: Run, repo: str) -> dict[str, int]:
+    """The open issues labelled `area:fuzzing`: each signature marker's issue number."""
+    found: dict[str, int] = {}
     page = 1
     while True:
         text = run_gh(
             "api",
             f"repos/{repo}/issues?labels=area:fuzzing&state=open&per_page=100&page={page}",
             "--jq",
-            '.[] | select(.pull_request | not) | .body // "" | @json',
+            '.[] | select(.pull_request | not) | {number, body: (.body // "")} | @json',
         )
-        bodies = [json.loads(line) for line in text.splitlines() if line.strip()]
-        for body in bodies:
-            keys.update(MARKER.findall(body))
-        if len(bodies) < 100:
-            return keys
+        issues = [json.loads(line) for line in text.splitlines() if line.strip()]
+        for issue in issues:
+            for key in MARKER.findall(issue["body"]):
+                found.setdefault(key, issue["number"])
+        if len(issues) < 100:
+            return found
         page += 1
+
+
+def known_keys(run_gh: Run, repo: str) -> set[str]:
+    """The signatures of every open issue labelled `area:fuzzing`."""
+    return set(known_issues(run_gh, repo))
+
+
+def comment_on(run_gh: Run, repo: str, number: int, text: str) -> None:
+    run_gh(
+        "api", "-X", "POST", f"repos/{repo}/issues/{number}/comments", "--input", "-",
+        stdin=json.dumps({"body": text}),
+    )  # fmt: skip
+
+
+def capped(text: str, limit: int) -> str:
+    """`text`, cut to `limit` characters with a note of how many were left out."""
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n... ({len(text) - limit} more characters left out)"
 
 
 def title_of(crash: Crash) -> str:
@@ -471,11 +495,11 @@ def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
 
 Signature (the grouping key of the engine's triage):
 
-{_fence(crash.signature)}
+{_fence(capped(crash.signature, SIGNATURE_CHARS))}
 
 Message:
 
-{_fence(crash.message)}
+{_fence(capped(crash.message, MESSAGE_CHARS))}
 
 {input_part}
 Reproduce (Linux, from a checkout):
@@ -517,7 +541,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
     crashes = read_triage(args.triage)
-    known = known_keys(run_gh, repo) if args.file_issues or args.known else set()
+    known = known_issues(run_gh, repo) if args.file_issues or args.known else {}
     new = [c for c in crashes if c.key not in known]
     lines = [f"### Fuzz crashes: {len(crashes)} signatures, {len(new)} new\n\n"]
     for crash in new:
@@ -531,7 +555,10 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
                 sys.stdout.write(f"\n===== {title}\n{body}\n")
     for crash in crashes:
         if crash.key in known:
-            lines.append(f"- known: {title_of(crash)}\n")
+            number = known[crash.key]
+            if args.file_issues:
+                comment_on(run_gh, repo, number, f"Seen again in {run_url}.")
+            lines.append(f"- known (#{number}): {title_of(crash)}\n")
     summarise("".join(lines))
     return 0
 
