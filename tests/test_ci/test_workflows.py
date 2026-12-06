@@ -582,6 +582,7 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     assert set(jobs) == {
         "plan",
         "fuzz",
+        "baseline",
         "merge",
         "throughput",
         "reach",
@@ -589,6 +590,14 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
         "history",
         "history-report",
     }
+    # The narrowed instrument set comes from the last night's reach (#2892); the baseline runs
+    # after the shards (the account's concurrent-job limit), reads artifacts and writes none.
+    plan_step = next(s for s in jobs["plan"]["steps"] if "nightly_fuzz.py plan" in s.get("run", ""))
+    assert "--fetch-reach" in plan_step["run"]
+    assert jobs["plan"]["permissions"]["actions"] == "read"
+    assert jobs["baseline"]["needs"] == ["plan", "fuzz"]
+    assert jobs["baseline"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert "baseline" in jobs["throughput"]["needs"]
     # The throughput table only warns: it reads the shards' figures and writes nothing.
     assert jobs["throughput"]["permissions"] == {"contents": "read"}
     assert jobs["fuzz"]["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"

@@ -29,6 +29,9 @@ workflow adds around it. Nothing here runs on a pull request.
             signature, the target, the reproducer and the input as base64,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
+    baseline  Runs the targets whose shard has a narrowed instrument set once more on the
+            engine with every crate instrumented, for a minute each, so `throughput`
+            can set each target's rate against it (#2892).
     reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
             coverage fuzz`, #2763), holds the per-crate reach to the floors and the
             ratchet of `xtask/coverage.toml`'s `[fuzz]` table (`coverage gate
@@ -37,6 +40,11 @@ workflow adds around it. Nothing here runs on a pull request.
             and `reach-by-target/` are the `fuzz-reach` artifact. The replay runs the
             corpus's inputs, so its job holds no write token. `--dry-run` prints the
             commands and runs none.
+
+The engine is built once for each group of targets of a class, with only the crates the
+group's reach maps touch instrumented (`OPENTIDE_FUZZ_INSTRUMENT`, #2892): `plan --reach` reads
+the last night's `reach.json` and `reach-by-target/`; a target without a usable map keeps
+every crate instrumented.
 
 Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
 ``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
@@ -169,6 +177,133 @@ def read_floors(path: Path) -> dict[str, int]:
     return floors
 
 
+# --- Instrumentation narrowed by reach (#2892) ---------------------------------
+
+#: Crates every build instruments, whatever the maps say: the harness's own glue is in no
+#: target's map (the reach job leaves it out) and the default build instruments it.
+ALWAYS_INSTRUMENTED = frozenset({"opentide-fuzz"})
+#: Targets share a build when the union of their sets is at most this much larger than the
+#: larger of the two: a build with a few more crates costs little, one per target costs a
+#: build each.
+GROUP_GROWTH = 1.25
+#: Minutes the baseline run gives each narrowed target, on the engine with every crate
+#: instrumented (a manual run's shorter `minutes` wins).
+BASELINE_MINUTES = 1.0
+
+#: A set of crate names to instrument, or None: every crate.
+CrateSet = frozenset[str] | None
+
+
+def workspace_dirs(root: Path) -> dict[str, str]:
+    """Each workspace member's directory (from `root`, with `/`) and its package name."""
+    members = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"][
+        "members"
+    ]
+    dirs: dict[str, str] = {}
+    for member in members:
+        manifest = tomllib.loads((root / member / "Cargo.toml").read_text(encoding="utf-8"))
+        dirs[str(member).strip("/")] = str(manifest["package"]["name"])
+    return dirs
+
+
+def map_crates(path: Path, dirs: Mapping[str, str]) -> frozenset[str] | None:
+    """The crates one `reach-by-target/<target>.json` touches; None when it cannot be trusted.
+
+    A missing, unreadable or malformed map, one with no file in it (a replay that reached
+    nothing is a failed replay, not a target that needs no code) and one with a file under no
+    workspace member are all None: the target then keeps every crate instrumented.
+    """
+    try:
+        files = json.loads(path.read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(files, dict) or not files:
+        return None
+    crates: set[str] = set()
+    for name in files:
+        owner = max((d for d in dirs if str(name).startswith(f"{d}/")), key=len, default=None)
+        if owner is None:
+            return None
+        crates.add(dirs[owner])
+    return frozenset(crates)
+
+
+def known_crates(reach_json: Path) -> frozenset[str] | None:
+    """The crates the last night's replay measured (`reach.json`); None without it."""
+    try:
+        crates = json.loads(reach_json.read_text(encoding="utf-8"))["crates"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return frozenset(crates) if isinstance(crates, dict) else None
+
+
+def instrument_sets(
+    targets: Sequence[str], reach_dir: Path | None, dirs: Mapping[str, str]
+) -> dict[str, CrateSet]:
+    """Each target's crates to instrument, from the last night's reach (None: every crate).
+
+    A narrowed set is the crates of the target's map, the harness, and every workspace crate
+    the last night's `reach.json` does not know (one added since: no map can say what it
+    reaches, so it stays instrumented). Without a `reach.json` nothing is narrowed: what the
+    night measured is not known, so a map cannot be told from a stale one.
+    """
+    if reach_dir is None:
+        return dict.fromkeys(targets)
+    known = known_crates(reach_dir / "reach.json")
+    if known is None:
+        return dict.fromkeys(targets)
+    added = frozenset(dirs.values()) - known
+    out: dict[str, CrateSet] = {}
+    for target in targets:
+        crates = map_crates(reach_dir / "reach-by-target" / f"{target}.json", dirs)
+        out[target] = None if crates is None else crates | ALWAYS_INSTRUMENTED | added
+    return out
+
+
+def group_targets(sets: Mapping[str, CrateSet]) -> list[tuple[CrateSet, list[str]]]:
+    """Targets that can share one engine build: a group's set holds every member's.
+
+    The targets with no set are one group (every crate). The others, the largest set first,
+    join the group whose set grows least, unless the union would exceed GROUP_GROWTH times the
+    larger of the two sets; then they start a group of their own. Deterministic.
+    """
+    everything = sorted(t for t, crates in sets.items() if crates is None)
+    narrowed: list[tuple[frozenset[str], list[str]]] = []
+    for target, crates in sorted(
+        ((t, c) for t, c in sets.items() if c is not None), key=lambda kv: (-len(kv[1]), kv[0])
+    ):
+        best: tuple[int, int] | None = None
+        for index, (have, _) in enumerate(narrowed):
+            union = have | crates
+            fits = len(union) <= math.ceil(GROUP_GROWTH * max(len(have), len(crates)))
+            if fits and (best is None or len(union) - len(have) < best[0]):
+                best = (len(union) - len(have), index)
+        if best is None:
+            narrowed.append((crates, [target]))
+        else:
+            have, names = narrowed[best[1]]
+            narrowed[best[1]] = (have | crates, [*names, target])
+    groups: list[tuple[CrateSet, list[str]]] = [(c, sorted(n)) for c, n in narrowed]
+    if everything:
+        groups.append((None, everything))
+    return groups
+
+
+def instrument_value(crates: CrateSet) -> str:
+    """`OPENTIDE_FUZZ_INSTRUMENT`'s value for a set; '' leaves every crate instrumented."""
+    return "" if crates is None else ",".join(sorted(crates))
+
+
+def crate_count(instrument: str) -> str:
+    """How many crates a shard instruments: `all` for the empty list."""
+    return str(len([c for c in instrument.split(",") if c])) if instrument else "all"
+
+
+def with_instrument(command: list[str], instrument: str) -> list[str]:
+    """`command` run with `OPENTIDE_FUZZ_INSTRUMENT` set (unchanged for every crate)."""
+    return ["env", f"OPENTIDE_FUZZ_INSTRUMENT={instrument}", *command] if instrument else command
+
+
 def pack(minutes_by_target: Mapping[str, float], limit: float = SHARD_MINUTES) -> list[list[str]]:
     """First-fit packing of one class's targets into shards of at most `limit` minutes.
 
@@ -191,11 +326,15 @@ def plan_shards(
     targets: Sequence[str],
     minutes: float | None = None,
     floors: Mapping[str, int] | None = None,
+    sets: Mapping[str, CrateSet] | None = None,
 ) -> list[dict[str, Any]]:
     """The shards for `targets`, each with its class's settings and its targets' floors.
 
     Every target must have a class (the harness grows targets, `xtask/fuzz.toml`
-    must grow with it). `minutes` overrides the class's time for a manual run.
+    must grow with it). `minutes` overrides the class's time for a manual run. `sets` are the
+    crates each target needs instrumented (None or missing: every crate): a shard holds the
+    targets of one class and one build group, and names the crates in `instrument` ('' for
+    every crate), so its engine is built once.
     """
     missing = sorted(set(targets) - set(class_of))
     if missing:
@@ -203,23 +342,28 @@ def plan_shards(
             f"no class in xtask/fuzz.toml for: {', '.join(missing)}: add each under [target.*]"
         )
     floors = floors or {}
+    sets = sets or {}
     shards: list[dict[str, Any]] = []
     for name, cls in classes.items():
-        own = {t: (minutes if minutes is not None else cls.minutes) for t in targets
-               if class_of[t] == name}  # fmt: skip
-        for part, names in enumerate(pack(own), start=1):
-            shards.append(
-                {
-                    "name": f"{name}-{part}",
-                    "class": name,
-                    "targets": names,
-                    "cores": cls.cores,
-                    "minutes": minutes if minutes is not None else cls.minutes,
-                    "plateau_minutes": cls.plateau_minutes,
-                    "class_minutes": cls.minutes,
-                    "floors": {t: floors[t] for t in names if t in floors},
-                }
-            )
+        mine = [t for t in targets if class_of[t] == name]
+        part = 0
+        for crates, group in group_targets({t: sets.get(t) for t in mine}):
+            own = dict.fromkeys(group, minutes if minutes is not None else cls.minutes)
+            for names in pack(own):
+                part += 1
+                shards.append(
+                    {
+                        "name": f"{name}-{part}",
+                        "class": name,
+                        "targets": names,
+                        "cores": cls.cores,
+                        "minutes": minutes if minutes is not None else cls.minutes,
+                        "plateau_minutes": cls.plateau_minutes,
+                        "class_minutes": cls.minutes,
+                        "floors": {t: floors[t] for t in names if t in floors},
+                        "instrument": instrument_value(crates),
+                    }
+                )
     return shards
 
 
@@ -314,6 +458,20 @@ def corpus_run(run_gh: Run, repo: str, branch: str, artifact: str = CORPUS_ARTIF
     return str(max(found, key=lambda a: a["created"])["run"])
 
 
+def fetch_reach(run_gh: Run, repo: str, run: str, dest: Path) -> Path | None:
+    """The `fuzz-reach` artifact of `run` in `dest`; None when it cannot be had.
+
+    The run that left the corpus may have left no reach (the job failed, or the artifact
+    expired): the night then instruments every crate, which only costs speed.
+    """
+    try:
+        run_gh("run", "download", run, "--repo", repo, "--name", REACH_ARTIFACT, "--dir", str(dest))
+    except (subprocess.CalledProcessError, OSError) as error:
+        sys.stdout.write(f"::notice::no reach from run {run} ({error}): every crate instrumented\n")
+        return None
+    return dest
+
+
 def write_outputs(values: Mapping[str, str]) -> None:
     target = os.environ.get("GITHUB_OUTPUT")
     lines = "".join(f"{key}={value}\n" for key, value in values.items())
@@ -351,19 +509,29 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     )  # fmt: skip
     minutes = float(args.minutes) if str(args.minutes).strip() else None
     week = int(args.week) if str(args.week).strip() else week_of()
+    previous = ""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not args.no_corpus:
+        previous = corpus_run(run_gh, repo, os.environ.get("BASE_BRANCH", "development"))
     if args.weekly:
+        # The weekly deep runs keep every crate instrumented: what they find is the point.
         only = select_targets(listed, args.only) if args.only.strip() else []
         shards = plan_weekly(read_weekly(args.config), class_of, week, minutes, only)
         targets = [t for s in shards for t in s["targets"]]
     else:
         targets = select_targets(listed, args.only)
-        shards = plan_shards(classes, class_of, targets, minutes, read_floors(args.config))
+        reach_dir = getattr(args, "reach", None)
+        fetch = getattr(args, "fetch_reach", None)
+        if reach_dir is None and fetch is not None and previous:
+            reach_dir = fetch_reach(run_gh, repo, previous, fetch)
+        sets = {}
+        if reach_dir is not None:
+            sets = instrument_sets(
+                targets, reach_dir, workspace_dirs(getattr(args, "root", Path()))
+            )
+        shards = plan_shards(classes, class_of, targets, minutes, read_floors(args.config), sets)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
-    previous = ""
-    if not args.no_corpus:
-        repo = os.environ["GITHUB_REPOSITORY"]
-        previous = corpus_run(run_gh, repo, os.environ.get("BASE_BRANCH", "development"))
     matrix = {"include": [{"shard": s["name"], "timeout": timeout_minutes(s)} for s in shards]}
     write_outputs(
         {
@@ -371,10 +539,13 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
             "shard-count": str(len(shards)),
             "target-count": str(len(targets)),
             "corpus-run": previous,
+            "baseline-count": str(len(baseline_targets(shards))),
+            "baseline-timeout": str(baseline_timeout(shards)),
         }
     )
     rows = "".join(
-        f"| {s['name']} | {', '.join(s['targets'])} | {s['cores']} | {s['minutes']:g} |\n"
+        f"| {s['name']} | {', '.join(s['targets'])} | {s['cores']} | {s['minutes']:g} "
+        f"| {crate_count(s.get('instrument', ''))} |\n"
         for s in shards
     )
     rotation = ""
@@ -393,7 +564,8 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
         f"### Fuzz plan{' (weekly)' if args.weekly else ''}: {len(targets)} targets in "
         f"{len(shards)} shards\n\n{rotation}"
         f"Corpus carried from run: {previous or 'none (the seeds only)'}\n\n"
-        f"| Shard | Targets | Cores | Minutes each |\n|---|---|---|---|\n{rows}"
+        f"| Shard | Targets | Cores | Minutes each | Instrumented crates |\n"
+        f"|---|---|---|---|---|\n{rows}"
     )
     return 0
 
@@ -418,14 +590,18 @@ def shard_commands(
         command += ["--plateau-minutes", f"{shard['plateau_minutes']:g}"]
     if carried is not None and (carried / target).is_dir():
         command += ["--seeds", str(carried / target)]
+    instrument = str(shard.get("instrument", ""))
+    cmin = xtask(
+        "cmin", target, "--dir", str(out / "corpus"), "--out", str(work / "corpus" / target)
+    )
+    triage = xtask(
+        "triage", str(out), "--target", target, "--json", "--out", str(work / "triage" / target)
+    )
+    # Every command builds the engine: all three get the shard's list, or each would build another.
     return {
-        "run": command,
-        "cmin": xtask(
-            "cmin", target, "--dir", str(out / "corpus"), "--out", str(work / "corpus" / target)
-        ),
-        "triage": xtask(
-            "triage", str(out), "--target", target, "--json", "--out", str(work / "triage" / target)
-        ),
+        "run": with_instrument(command, instrument),
+        "cmin": with_instrument(cmin, instrument),
+        "triage": with_instrument(triage, instrument),
     }
 
 
@@ -478,9 +654,56 @@ def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> 
         minutes=shard.get("class_minutes", shard["minutes"]),
         run_minutes=shard["minutes"],
         floor_inputs=shard.get("floors", {}).get(target),
+        instrument=shard.get("instrument", ""),
     )
     (work / "stats").mkdir(parents=True, exist_ok=True)
     (work / "stats" / f"{target}.json").write_text(json.dumps(figures) + "\n", encoding="utf-8")
+
+
+# --- The baseline: every crate instrumented ------------------------------------
+
+
+def baseline_targets(shards: Sequence[Mapping[str, Any]]) -> list[tuple[str, Mapping[str, Any]]]:
+    """The targets whose shard narrows the instrument set, each with its shard.
+
+    A target on every crate is its own baseline: it has no speedup to show.
+    """
+    return [(t, s) for s in shards if s.get("instrument") for t in s["targets"]]
+
+
+def baseline_minutes(shard: Mapping[str, Any]) -> float:
+    return min(BASELINE_MINUTES, float(shard["minutes"]))
+
+
+def baseline_timeout(shards: Sequence[Mapping[str, Any]]) -> int:
+    """The baseline job's time box: its runs, and the overhead (a cold full build)."""
+    return (
+        math.ceil(sum(baseline_minutes(s) for _, s in baseline_targets(shards))) + OVERHEAD_MINUTES
+    )
+
+
+def baseline(args: argparse.Namespace, call: Callable[..., int] | None = None) -> int:
+    """Run each narrowed target again on the full build; keep its figures in `<work>/stats`.
+
+    Started from the same carried corpus as the shard's run, for a minute: only the rate is
+    kept (`fuzz_executions` over `fuzz_seconds`, the loops alone). Crashes and a failing run
+    are not this job's: the shard files them, and the table says when no figures came.
+    """
+    shards = json.loads((args.plan / "shards.json").read_text(encoding="utf-8"))
+    carried = args.carried if args.carried and args.carried.is_dir() else None
+    runner = call or _call
+    for target, chosen in baseline_targets(shards):
+        full = {**chosen, "minutes": baseline_minutes(chosen), "plateau_minutes": None,
+                "instrument": ""}  # fmt: skip
+        out = args.work / "out" / target
+        sys.stdout.write(f"::group::baseline {target}\n")
+        code = runner(shard_commands(full, target, args.work, carried)["run"])
+        sys.stdout.write("::endgroup::\n")
+        if code not in (0, 1, 2):
+            sys.stdout.write(f"::warning::{target}: baseline run exited {code}\n")
+        keep_stats(full, target, out, args.work)
+        shutil.rmtree(out, ignore_errors=True)  # the corpus and crashes are the shard's, not ours
+    return 0
 
 
 def _call(argv: Sequence[str], stdout_path: Path | None = None) -> int:
@@ -545,6 +768,8 @@ class Throughput:
     #: Seconds the run was given (`--minutes`), and why it ended (`time`, `plateau`, `restarts`).
     run_seconds: float = 0.0
     ended: str = ""
+    #: The crates the run's engine instrumented: '' for every crate (#2892).
+    instrument: str = ""
 
     @property
     def per_second(self) -> float:
@@ -601,6 +826,7 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
                     fuzz_seconds=float(raw["fuzz_seconds"]) if "fuzz_seconds" in raw else None,
                     run_seconds=float(raw.get("run_minutes", 0)) * 60,
                     ended=str(raw.get("ended", "")),
+                    instrument=str(raw.get("instrument", "")),
                 )
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -609,17 +835,35 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
     return sorted(rows, key=lambda row: row.target)
 
 
+def speedup(row: Throughput, baseline: Mapping[str, Throughput]) -> float | None:
+    """The rate over the full build's, minus one (+0.46 is 46% more inputs a second).
+
+    None for a target on every crate (it is the baseline), or without a usable baseline.
+    """
+    base = baseline.get(row.target)
+    if not row.instrument or base is None or base.per_second <= 0:
+        return None
+    return row.per_second / base.per_second - 1
+
+
 def render_throughput(
     rows: Sequence[Throughput],
     missing: Sequence[str] = (),
     problems: Sequence[str] = (),
+    baseline: Mapping[str, Throughput] | None = None,
 ) -> str:
-    """The step summary: a table per target, the slow ones and the gaps named under it."""
+    """The step summary: a table per target, the slow ones and the gaps named under it.
+
+    With a `baseline` (the narrowed targets on the engine with every crate instrumented, a
+    minute each) the table adds the crates instrumented, the baseline's rate and the gain.
+    """
+    extra = baseline is not None
     lines = [
         f"### Fuzz throughput: {len(rows)} targets\n\n",
-        "| Target | Class | Inputs | Fuzzing s | Wall s | Inputs/s | Floor/s | Edges | Corpus |"
-        " |\n",
-        "|---|---|---|---|---|---|---|---|---|---|\n",
+        "| Target | Class | Inputs | Fuzzing s | Wall s | Inputs/s | Floor/s |"
+        + (" Crates | Full build/s | Gain |" if extra else "")
+        + " Edges | Corpus | |\n",
+        "|---|---|---|---|---|---|---|" + ("---|---|---|" if extra else "") + "---|---|---|\n",
     ]
     for row in rows:
         floor = row.floor_per_second
@@ -627,15 +871,32 @@ def render_throughput(
         if row.mostly_loading:
             verdict += ", mostly loading"
         looped = "-" if row.fuzz_seconds is None else f"{row.fuzz_seconds:,.0f}"
+        cells = ""
+        if baseline is not None:
+            base = baseline.get(row.target)
+            gain = speedup(row, baseline)
+            cells = (
+                f"| {crate_count(row.instrument)} "
+                f"| {'-' if base is None else f'{base.per_second:,.0f}'} "
+                f"| {'-' if gain is None else f'{gain:+.0%}'} "
+            )
         lines.append(
             f"| {row.target} | {row.fuzz_class} | {row.inputs:,} | {looped} | {row.seconds:,.0f} "
             f"| {row.per_second:,.0f} "
-            f"| {'-' if floor is None else f'{floor:,.0f}'} | {row.edges:,} | {row.corpus:,} "
-            f"| {verdict} |\n"
+            f"| {'-' if floor is None else f'{floor:,.0f}'} {cells}| {row.edges:,} "
+            f"| {row.corpus:,} | {verdict} |\n"
         )
     slow = [row for row in rows if row.too_slow]
     if slow:
         lines.append(f"\n**Too slow ({len(slow)}):** {', '.join(row.target for row in slow)}\n")
+    if baseline is not None:
+        gains = [g for r in rows if (g := speedup(r, baseline)) is not None]
+        if gains:
+            lines.append(
+                f"\n**Narrowed instrumentation:** {len(gains)} targets measured against the "
+                f"full build, mean gain {sum(gains) / len(gains):+.0%} (the baseline ran "
+                f"{BASELINE_MINUTES:g} minute each, from the same corpus).\n"
+            )
     if missing:
         lines.append(f"\n**No figures (the run did not finish?):** {', '.join(missing)}\n")
     if problems:
@@ -666,7 +927,12 @@ def throughput(args: argparse.Namespace) -> int:
     # An unreadable `<target>.json` is already in `problems`: not also missing.
     broken = {p.split(".json:", 1)[0] for p in problems if ".json:" in p}
     missing = sorted(planned - seen - broken)
-    summarise(render_throughput(rows, missing, problems))
+    base_rows = None
+    if getattr(args, "baseline", None) is not None:
+        base_problems: list[str] = []
+        base_rows = {r.target: r for r in read_throughput(args.baseline, base_problems)}
+        problems += [f"baseline {p}" for p in base_problems]
+    summarise(render_throughput(rows, missing, problems, base_rows))
     for row in rows:
         if row.too_slow:
             sys.stdout.write(
@@ -1031,6 +1297,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning.add_argument("--out", type=Path, default=Path("fuzz-plan"))
     planning.add_argument("--weekly", action="store_true", help="plan the weekly deep run")
     planning.add_argument("--week", default="", help="the rotation's week (default: this one)")
+    planning.add_argument("--reach", type=Path, help="the last night's fuzz-reach folder")
+    planning.add_argument("--fetch-reach", type=Path, metavar="DIR", help="download its reach")
+    planning.add_argument("--root", type=Path, default=Path(), help="the workspace root")
     planning.add_argument("--no-corpus", action="store_true", help="do not look for a corpus")
     sharding = commands.add_parser("shard", help="fuzz one shard's targets")
     sharding.add_argument("--plan", type=Path, default=Path("fuzz-plan"))
@@ -1044,6 +1313,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     rating = commands.add_parser("throughput", help="inputs a second per target against its floor")
     rating.add_argument("--stats", type=Path, required=True, help="the shards' stats artifacts")
     rating.add_argument("--plan", type=Path, help="the plan, to name targets with no figures")
+    rating.add_argument("--baseline", type=Path, help="the baseline's stats, for the gain")
+    basing = commands.add_parser("baseline", help="the narrowed targets on the full build")
+    basing.add_argument("--plan", type=Path, default=Path("fuzz-plan"))
+    basing.add_argument("--work", type=Path, default=Path("fuzz-work"))
+    basing.add_argument("--carried", type=Path, help="the last night's corpus")
     reporting = commands.add_parser("report", help="open an issue per new crash signature")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")
@@ -1061,6 +1335,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return plan(args)
     if args.command == "shard":
         return shard(args)
+    if args.command == "baseline":
+        return baseline(args)
     if args.command == "merge":
         return merge(args)
     if args.command == "throughput":

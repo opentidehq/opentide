@@ -45,8 +45,14 @@ name: Engine fuzz
 # from week to week as the `fuzz-history` artifact (never committed), prints them
 # in the summary, and opens one capped, deduped issue per bug not found.
 #
-# Not yet here (#2764's follow-ups): the engine built once with the crates each class
-# reaches instrumented (#2892).
+#
+# The engine is built once for each group of targets of a class with only the crates the
+# group's reach maps touch instrumented (#2892): `plan` downloads the last night's
+# `fuzz-reach` (from the run of the corpus it carries) and gives each shard an `instrument`
+# list, which every `cargo xtask fuzz` command of the shard gets as OPENTIDE_FUZZ_INSTRUMENT. A
+# target without a usable map, the first night and a crate no reach.json knows keep every
+# crate. `baseline` runs the narrowed targets once more, a minute each, on the build with
+# every crate instrumented, and `throughput` shows each target's rate beside it.
 on:
   workflow_call:
     inputs:
@@ -103,12 +109,14 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # the last night's fuzz-corpus artifact (gh api)
+      actions: read # the last night's fuzz-corpus and fuzz-reach artifacts (gh)
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       shard-count: ${{ steps.plan.outputs.shard-count }}
       corpus-run: ${{ steps.plan.outputs.corpus-run }}
       mode: ${{ steps.mode.outputs.mode }}
+      baseline-count: ${{ steps.plan.outputs.baseline-count }}
+      baseline-timeout: ${{ steps.plan.outputs.baseline-timeout }}
     env:
       GH_TOKEN: ${{ github.token }}
       # A branch carries its own corpus: development's nights, development's.
@@ -133,7 +141,7 @@ jobs:
         run: |
           weekly=()
           if [[ "${MODE}" == "weekly" ]]; then weekly=(--weekly --week "${WEEK}"); fi
-          python3 scripts/ci/nightly_fuzz.py plan "${weekly[@]}" --minutes "${MINUTES}" --only "${TARGETS}" --out fuzz-plan
+          python3 scripts/ci/nightly_fuzz.py plan "${weekly[@]}" --minutes "${MINUTES}" --only "${TARGETS}" --fetch-reach fuzz-reach-previous --out fuzz-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-plan
@@ -267,12 +275,64 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The narrowed targets once more on the engine with every crate instrumented, for the
+  # gain in the throughput table (#2892). Targets on every crate are their own baseline.
+  baseline:
+    name: Fuzz baseline
+    # After the shards, not beside them: their 8 runners and the mutants' 12 already fill the
+    # account's concurrent-job limit.
+    needs: [plan, fuzz]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.baseline-count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.baseline-timeout) }}
+    permissions:
+      contents: read
+      actions: read # download-artifact of the last night's corpus
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      - name: The last night's corpus
+        if: needs.plan.outputs.corpus-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-corpus
+          path: fuzz-carried
+          run-id: ${{ needs.plan.outputs.corpus-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-plan
+          path: fuzz-plan
+      - name: Run the narrowed targets on the full build
+        run: python3 scripts/ci/nightly_fuzz.py baseline --plan fuzz-plan --carried fuzz-carried
+      - name: Upload the baseline's figures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-baseline
+          path: fuzz-work/stats
+          if-no-files-found: ignore
+          retention-days: 30
+
   # Inputs a second per target against its class's floor (xtask/fuzz.toml, #2890):
   # a table in the step summary and a warning annotation per target below its
   # floor. A slow target is a finding, not a failure of the night.
   throughput:
     name: Fuzz throughput
-    needs: [plan, fuzz]
+    needs: [plan, fuzz, baseline]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -291,10 +351,15 @@ jobs:
           pattern: fuzz-stats-*
           path: fuzz-stats
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-baseline
+          path: fuzz-baseline
+        continue-on-error: true # no narrowed target, or the baseline did not run
       - name: The table and the warnings
         run: |
-          mkdir -p fuzz-stats
-          python3 scripts/ci/nightly_fuzz.py throughput --stats fuzz-stats --plan fuzz-plan
+          mkdir -p fuzz-stats fuzz-baseline
+          python3 scripts/ci/nightly_fuzz.py throughput --stats fuzz-stats --plan fuzz-plan --baseline fuzz-baseline
 
   # The merged corpus's reach, and its gate (scripts/ci/nightly_fuzz.py, `reach`).
   # The replay runs fuzz inputs: read-only token, no write permission in this job.

@@ -12,6 +12,7 @@ import argparse
 import base64
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -1012,3 +1013,270 @@ def test_the_reach_commands_name_absolute_paths(
     assert replay[replay.index("--corpus") + 1] == str(tmp_path / "corpus")
     assert replay[replay.index("--out") + 1] == str(tmp_path / "out")
     assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")
+
+
+# --- The instrument set narrowed by the last night's reach (#2892) -------------
+
+MEMBERS = {
+    "opentide-core": "crates/opentide-core",
+    "opentide-parse": "crates/opentide-parse",
+    "opentide-kql": "crates/opentide-kql",
+    "opentide-spl": "crates/opentide-spl",
+    "opentide-yara": "crates/opentide-yara",
+    "opentide-fuzz": "crates/opentide-fuzz",
+}
+
+
+def workspace(root: Path, members: dict[str, str] = MEMBERS) -> Path:
+    """A workspace whose members are listed, each with a package name."""
+    root.mkdir(parents=True, exist_ok=True)
+    listed = ", ".join(f'"{d}"' for d in members.values())
+    (root / "Cargo.toml").write_text(f"[workspace]\nmembers = [{listed}]\n")
+    for name, directory in members.items():
+        (root / directory).mkdir(parents=True, exist_ok=True)
+        (root / directory / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n')
+    return root
+
+
+def reach_folder(root: Path, maps: dict[str, list[str] | None], known: list[str] | None) -> Path:
+    """`fuzz-reach`: `reach.json` of `known` crates and a map per target (None: no map)."""
+    folder = root / "fuzz-reach"
+    (folder / "reach-by-target").mkdir(parents=True)
+    if known is not None:
+        crates = {name: {"lines": 1, "reached": 1, "files": {}} for name in known}
+        (folder / "reach.json").write_text(json.dumps({"version": 1, "crates": crates}))
+    for target, files in maps.items():
+        if files is not None:
+            body = {"version": 1, "target": target, "files": {f: [[1, 2]] for f in files}}
+            (folder / "reach-by-target" / f"{target}.json").write_text(json.dumps(body))
+    return folder
+
+
+ALL = [n for n in MEMBERS if n != "opentide-fuzz"]
+KQL = ["crates/opentide-kql/src/lib.rs", "crates/opentide-parse/src/lib.rs"]
+
+
+def test_a_target_is_instrumented_with_the_crates_its_map_touches(tmp_path: Path) -> None:
+    dirs = nf.workspace_dirs(workspace(tmp_path))
+    folder = reach_folder(tmp_path, {"kql": KQL}, ALL)
+    sets = nf.instrument_sets(["kql"], folder, dirs)
+    assert sets["kql"] == {"opentide-kql", "opentide-parse", "opentide-fuzz"}
+
+
+def test_a_target_without_a_map_keeps_every_crate(tmp_path: Path) -> None:
+    dirs = nf.workspace_dirs(workspace(tmp_path))
+    folder = reach_folder(tmp_path, {"kql": KQL, "spl": None}, ALL)
+    sets = nf.instrument_sets(["kql", "spl"], folder, dirs)
+    assert sets["spl"] is None and sets["kql"] is not None
+
+
+def test_an_empty_or_unreadable_map_keeps_every_crate(tmp_path: Path) -> None:
+    dirs = nf.workspace_dirs(workspace(tmp_path))
+    folder = reach_folder(tmp_path, {"kql": [], "spl": ["crates/opentide-spl/src/a.rs"]}, ALL)
+    (folder / "reach-by-target" / "yara.json").write_text("{not json")
+    (folder / "reach-by-target" / "esql.json").write_text('{"files": [1]}')
+    sets = nf.instrument_sets(["kql", "yara", "esql", "spl"], folder, dirs)
+    assert sets["kql"] is None, "a replay that reached nothing is a failed replay"
+    assert sets["yara"] is None and sets["esql"] is None
+    assert sets["spl"] is not None
+
+
+def test_a_file_under_no_member_keeps_every_crate(tmp_path: Path) -> None:
+    dirs = nf.workspace_dirs(workspace(tmp_path))
+    folder = reach_folder(tmp_path, {"kql": [*KQL, "vendor/odd/src/lib.rs"]}, ALL)
+    assert nf.instrument_sets(["kql"], folder, dirs)["kql"] is None
+
+
+def test_a_crate_added_since_the_last_night_stays_instrumented(tmp_path: Path) -> None:
+    members = {**MEMBERS, "opentide-datadog": "crates/opentide-datadog"}
+    dirs = nf.workspace_dirs(workspace(tmp_path, members))
+    # The last night's reach.json knows no `opentide-datadog`: no map can say what it reaches.
+    folder = reach_folder(tmp_path, {"kql": KQL}, ALL)
+    narrowed = nf.instrument_sets(["kql"], folder, dirs)["kql"]
+    assert narrowed is not None and "opentide-datadog" in narrowed
+    assert "opentide-yara" not in narrowed, "a known crate the map does not touch is dropped"
+
+
+def test_without_the_last_reach_json_nothing_is_narrowed(tmp_path: Path) -> None:
+    dirs = nf.workspace_dirs(workspace(tmp_path))
+    folder = reach_folder(tmp_path, {"kql": KQL}, None)
+    assert nf.instrument_sets(["kql"], folder, dirs) == {"kql": None}
+    assert nf.instrument_sets(["kql"], None, dirs) == {"kql": None}
+    assert nf.instrument_sets(["kql"], tmp_path / "gone", dirs) == {"kql": None}
+
+
+def test_a_group_holds_every_crate_each_member_needs() -> None:
+    sets: dict[str, frozenset[str] | None] = {
+        "kql": frozenset({"a", "b", "c", "d"}),
+        "spl": frozenset({"a", "b", "c", "e"}),
+        "yara": frozenset({"x", "y", "z", "w"}),
+        "tide": None,
+    }
+    groups = nf.group_targets(sets)
+    placed = {t: crates for crates, names in groups for t in names}
+    assert set(placed) == set(sets), "every target is in exactly one group"
+    assert sum(len(names) for _, names in groups) == len(sets)
+    for target, crates in sets.items():
+        if crates is None:
+            assert placed[target] is None
+        else:
+            assert placed[target] is not None and crates <= placed[target]
+    assert placed["kql"] == placed["spl"], "near-identical sets share a build"
+    assert placed["yara"] != placed["kql"], "a far-off set does not widen the other's build"
+
+
+def test_the_plan_names_the_crates_each_shard_instruments() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    sets: dict[str, frozenset[str] | None] = {
+        "kql": frozenset({"opentide-kql", "opentide-parse"}),
+        "spl": frozenset({"opentide-spl", "opentide-esql", "opentide-eql"}),
+        "yara": None,
+    }
+    shards = nf.plan_shards(classes, class_of, ["kql", "spl", "yara"], None, None, sets)
+    by_target = {t: s for s in shards for t in s["targets"]}
+    assert by_target["kql"]["instrument"] == "opentide-kql,opentide-parse"
+    assert by_target["yara"]["instrument"] == ""
+    assert len({s["name"] for s in shards}) == len(shards), "shard names stay unique"
+    assert sorted(t for t, _ in nf.baseline_targets(shards)) == ["kql", "spl"]
+
+
+def test_a_shards_commands_all_carry_its_instrument_list(tmp_path: Path) -> None:
+    narrowed = {**SHARD, "instrument": "opentide-kql,opentide-parse"}
+    commands = nf.shard_commands(narrowed, "kql", tmp_path, None)
+    for command in commands.values():
+        assert command[:3] == [
+            "env",
+            "OPENTIDE_FUZZ_INSTRUMENT=opentide-kql,opentide-parse",
+            "cargo",
+        ]
+    plain = nf.shard_commands({**SHARD, "instrument": ""}, "kql", tmp_path, None)
+    assert all(command[0] == "cargo" for command in plain.values())
+
+
+def test_the_plan_command_narrows_from_the_last_reach(tmp_path: Path) -> None:
+    root = workspace(tmp_path / "ws")
+    folder = reach_folder(tmp_path, {"kql": KQL}, ALL)
+    out = tmp_path / "plan"
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/nightly_fuzz.py"), "plan", "--no-corpus",
+         "--only", "kql,spl", "--out", str(out), "--config", str(CONFIG),
+         "--reach", str(folder), "--root", str(root)],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    shards = json.loads((out / "shards.json").read_text())
+    by_target = {t: s["instrument"] for s in shards for t in s["targets"]}
+    assert by_target["kql"] == "opentide-fuzz,opentide-kql,opentide-parse"
+    assert by_target["spl"] == "", "spl has no map: every crate"
+    assert "baseline-count=1" in done.stdout
+
+
+def test_the_baseline_runs_each_narrowed_target_on_the_full_build(tmp_path: Path) -> None:
+    ran: list[list[str]] = []
+
+    def call(argv: Sequence[str], stdout_path: Path | None = None) -> int:
+        ran.append(list(argv))
+        out = Path(argv[argv.index("--out") + 1])
+        (out / "stats").mkdir(parents=True)
+        (out / "stats" / "summary.json").write_text(
+            json.dumps({"executions": 60, "seconds": 60.0, "edges": 1, "corpus": 1,
+                        "fuzz_executions": 60, "fuzz_seconds": 60.0})
+        )  # fmt: skip
+        return 0
+
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    shards = [
+        {**SHARD, "name": "a", "targets": ["kql"], "instrument": "opentide-kql", "class": "deep"},
+        {**SHARD, "name": "b", "targets": ["tide"], "instrument": "", "class": "structured"},
+    ]
+    (plan / "shards.json").write_text(json.dumps(shards))
+    args = argparse.Namespace(plan=plan, work=tmp_path / "work", carried=None)
+    assert nf.baseline(args, call) == 0
+    assert len(ran) == 1 and ran[0][:2] == ["cargo", "xtask"], "full build: no env prefix"
+    assert "OPENTIDE_FUZZ_INSTRUMENT" not in " ".join(ran[0])
+    assert (
+        ran[0][ran[0].index("--minutes") + 1] == f"{min(nf.BASELINE_MINUTES, SHARD['minutes']):g}"
+    )
+    kept = json.loads((tmp_path / "work/stats/kql.json").read_text())
+    assert kept["instrument"] == "" and kept["target"] == "kql"
+
+
+def test_the_table_shows_each_targets_rate_beside_the_full_builds(tmp_path: Path) -> None:
+    stats_file(tmp_path / "s", "kql", executions=3000, instrument="opentide-kql,opentide-parse")
+    stats_file(tmp_path / "s", "tide", executions=2000)
+    stats_file(tmp_path / "b", "kql", executions=2000)
+    rows = nf.read_throughput(tmp_path / "s")
+    base = {r.target: r for r in nf.read_throughput(tmp_path / "b")}
+    kql = next(r for r in rows if r.target == "kql")
+    assert nf.speedup(kql, base) == pytest.approx(0.5)
+    tide = next(r for r in rows if r.target == "tide")
+    assert nf.speedup(tide, base) is None, "a full build is its own baseline"
+    text = nf.render_throughput(rows, baseline=base)
+    assert "+50%" in text and "Full build/s" in text and "mean gain +50%" in text
+    assert "Full build/s" not in nf.render_throughput(rows)
+
+
+def test_a_target_without_a_baseline_run_shows_no_gain(tmp_path: Path) -> None:
+    stats_file(tmp_path / "s", "kql", instrument="opentide-kql")
+    rows = nf.read_throughput(tmp_path / "s")
+    assert nf.speedup(rows[0], {}) is None
+    assert "| - | - |" in nf.render_throughput(rows, baseline={})
+
+
+def test_the_plan_downloads_the_corpus_runs_reach_and_narrows_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    root = workspace(tmp_path / "ws")
+    source = reach_folder(tmp_path, {"kql": KQL}, ALL)
+    asked: list[tuple[str, ...]] = []
+
+    class Gh(FakeGh):
+        def __call__(self, *argv: str, **kw: Any) -> str:
+            if argv[:2] == ("run", "download"):
+                asked.append(argv)
+                dest = Path(argv[argv.index("--dir") + 1])
+                shutil.copytree(source, dest)
+                return ""
+            return super().__call__(*argv, **kw)
+
+    artifacts = "\n".join(
+        [
+            json.dumps(
+                {"expired": False, "run": 77, "branch": "development", "created": "2026-12-05"}
+            )
+        ]
+    )
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
+        no_corpus=False, reach=None, fetch_reach=tmp_path / "prev", root=root,
+    )  # fmt: skip
+    assert nf.plan(args, Gh(artifacts=artifacts)) == 0
+    assert asked and asked[0][2] == "77" and "fuzz-reach" in asked[0]
+    shards = json.loads((tmp_path / "plan" / "shards.json").read_text())
+    assert shards[0]["instrument"] == "opentide-fuzz,opentide-kql,opentide-parse"
+
+
+def test_a_corpus_run_with_no_reach_instruments_every_crate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+
+    class Gh(FakeGh):
+        def __call__(self, *argv: str, **kw: Any) -> str:
+            if argv[:2] == ("run", "download"):
+                raise subprocess.CalledProcessError(1, "gh")
+            return super().__call__(*argv, **kw)
+
+    artifacts = json.dumps(
+        {"expired": False, "run": 77, "branch": "development", "created": "2026-12-05"}
+    )
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
+        no_corpus=False, reach=None, fetch_reach=tmp_path / "prev", root=tmp_path,
+    )  # fmt: skip
+    assert nf.plan(args, Gh(artifacts=artifacts)) == 0
+    shards = json.loads((tmp_path / "plan" / "shards.json").read_text())
+    assert shards[0]["instrument"] == ""
+    assert "every crate instrumented" in capsys.readouterr().out
