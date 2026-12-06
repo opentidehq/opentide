@@ -26,6 +26,14 @@ workflow adds around it. Nothing here runs on a pull request.
             signature, the target, the reproducer and the input as base64,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
+    reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
+            coverage fuzz`, #2763), holds the per-crate reach to the floors and the
+            ratchet of `xtask/coverage.toml`'s `[fuzz]` table (`coverage gate
+            --fuzz`, with the last night's `reach.json` as `--previous`), and puts the
+            gate's table and a per-target summary in the step summary. `reach.json`
+            and `reach-by-target/` are the `fuzz-reach` artifact. The replay runs the
+            corpus's inputs, so its job holds no write token. `--dry-run` prints the
+            commands and runs none.
 
 Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
 ``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
@@ -55,6 +63,8 @@ from typing import Any
 #: The artifact the merge leaves for the next night: the minimised corpus,
 #: `<target>/<input>` files.
 CORPUS_ARTIFACT = "fuzz-corpus"
+#: The artifact of the reach job: `reach.json` and `reach-by-target/<target>.json`.
+REACH_ARTIFACT = "fuzz-reach"
 #: What a crash issue carries: both labels exist in the repository.
 LABELS = ("area:fuzzing", "bug")
 #: The epic every issue names.
@@ -826,6 +836,102 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     return 1 if failures else 0
 
 
+# --- Reach over the merged corpus ----------------------------------------------
+
+
+def reach_commands(corpus: Path, out: Path, previous: Path | None) -> dict[str, list[str]]:
+    """The two commands of the reach job: the replay, and the gate over its `reach.json`."""
+    gate = ["cargo", "xtask", "coverage", "gate", "--fuzz", str(out / "reach.json")]
+    if previous is not None:
+        gate += ["--previous", str(previous)]
+    return {
+        "replay": [
+            "cargo",
+            "xtask",
+            "coverage",
+            "fuzz",
+            "--corpus",
+            str(corpus),
+            "--out",
+            str(out),
+        ],
+        "gate": gate,
+    }
+
+
+def target_rows(folder: Path) -> list[tuple[str, int, int, list[str]]]:
+    """Per target of `reach-by-target/`: (name, files, lines reached, crates), by name.
+
+    A map that cannot be read is skipped with an `::error::`: one bad file hides no other.
+    """
+    rows = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            files = json.loads(path.read_text(encoding="utf-8"))["files"]
+            lines = sum(last - first + 1 for ranges in files.values() for first, last in ranges)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sys.stdout.write(f"::error::{path.name}: not a target's reach map ({error})\n")
+            continue
+        # `crates/<dir>/...`: the directory is the crate's; anything else is its own top level.
+        crates = sorted({p.split("/")[1] if p.startswith("crates/") else p.split("/")[0]
+                         for p in files})  # fmt: skip
+        rows.append((path.stem, len(files), lines, crates))
+    return rows
+
+
+def target_summary(folder: Path) -> str:
+    """The per-target reach as Markdown: files and lines each target's inputs reach."""
+    rows = target_rows(folder)
+    if not rows:
+        return "### Fuzz reach per target\n\nNo target map was written.\n"
+    body = "".join(
+        f"| {name} | {files} | {lines} | {len(crates)} ({', '.join(crates)}) |\n"
+        for name, files, lines, crates in rows
+    )
+    return (
+        f"### Fuzz reach per target: {len(rows)} targets\n\n"
+        "| Target | Files | Lines reached | Crates |\n|---|---:|---:|---|\n" + body
+    )
+
+
+def reach(args: argparse.Namespace, call: Callable[..., int] | None = None) -> int:
+    """Replay the merged corpus, gate its reach, summarise. `call` as in `shard`.
+
+    The gate runs whenever the replay wrote a `reach.json`, so a night that falls below
+    a floor still leaves its files and its table. No previous `reach.json` (the first
+    night, or an expired artifact) is a gate on the floors alone.
+    """
+    previous = args.previous.resolve() / "reach.json" if args.previous else None
+    if previous is not None and not previous.is_file():
+        previous = None
+    # The replay's tests run from the harness crate's folder: a relative path would not be found.
+    commands = reach_commands(args.corpus.resolve(), args.out.resolve(), previous)
+    if args.dry_run:
+        for name, command in commands.items():
+            sys.stdout.write(f"{name}: {' '.join(command)}\n")
+        return 0
+    runner = call or _call
+    args.out.mkdir(parents=True, exist_ok=True)
+    sys.stdout.write("::group::replay the merged corpus\n")
+    code = runner(commands["replay"])
+    sys.stdout.write("::endgroup::\n")
+    if code != 0 or not (args.out / "reach.json").is_file():
+        sys.stdout.write(f"::error::coverage fuzz exited {code}: no reach to gate\n")
+        return 1
+    table = args.out / "gate.md"
+    code = runner(commands["gate"], stdout_path=table)
+    text = table.read_text(encoding="utf-8") if table.is_file() else ""
+    summarise(
+        text
+        + "\n"
+        + target_summary(args.out / "reach-by-target")
+        + f"\nPrevious reach: {previous or 'none (the floors only)'}\n"
+    )
+    if code != 0:
+        sys.stdout.write("::error::fuzz reach fell below a floor or the ratchet (table above)\n")
+    return 1 if code != 0 else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -854,7 +960,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     reporting.add_argument("--file-issues", action="store_true")
     reporting.add_argument("--dry-run", action="store_true", help="print the issues, file none")
     reporting.add_argument("--known", action="store_true", help="read open issues even so")
+    reaching = commands.add_parser("reach", help="the merged corpus's reach and its gate")
+    reaching.add_argument("--corpus", type=Path, required=True, help="the merged fuzz-corpus")
+    reaching.add_argument("--previous", type=Path, help="the last night's fuzz-reach folder")
+    reaching.add_argument("--out", type=Path, default=Path("fuzz-reach"))
+    reaching.add_argument("--dry-run", action="store_true", help="print the commands, run none")
     args = parser.parse_args(argv)
+    if args.command == "reach":
+        return reach(args)
     if args.command == "plan":
         return plan(args)
     if args.command == "shard":
