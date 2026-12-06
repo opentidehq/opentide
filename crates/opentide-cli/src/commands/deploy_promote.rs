@@ -856,29 +856,6 @@ mod tests {
         assert_eq!(after, [RULE.as_bytes(), keyed.as_bytes()]);
     }
 
-    /// Promoted text that does not read back fails the run, naming the
-    /// file; nothing is written.
-    #[test]
-    fn promoted_text_that_does_not_read_back_fails_the_run() {
-        let flow = "name: R\nconfigurations:\n  splunk: {status: STAGING, query: x}\n";
-        let settings = Settings {
-            target: Some("LIVE}".into()),
-            target_value: Setting::Str("LIVE}".into()),
-            valid: vec!["STAGING".into(), "LIVE}".into()],
-            non_promotable: vec!["LIVE}".into()],
-            enabled: true,
-        };
-        let (outcome, _, after) = promote(&settings, &[("a.yaml", flow.as_bytes())], false, false);
-        let Err(Stop::Failed(message)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert!(
-            message.contains("a.yaml: cannot promote its statuses: "),
-            "{message}"
-        );
-        assert_eq!(after[0], flow.as_bytes());
-    }
-
     #[test]
     fn an_anchored_status_is_left_as_it_is() {
         let anchored = RULE.replace("status: STAGING", "status: &s STAGING");

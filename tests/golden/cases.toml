@@ -320,13 +320,6 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` as a git checkout whose last commit, a push, gave a STAGING rule a platform block whose key is a number: the promotion fails the run with the oracle's KeyError (UC-6.2e)"
 pushed = [{ path = "objects/rules/splunk-a-create.yaml", find = "configurations:\n  splunk:\n", replace = "configurations:\n  1:\n    status: STAGING\n  splunk:\n" }]
 
-[fixtures.deploy-push-unreadable]
-kind = "copy"
-source = "tests/golden/fixtures/deploy-tenants"
-about = "`deploy-tenants` as a git checkout whose last commit, a push, wrote a STAGING block as a flow mapping, promoted to a status whose name closes one (`LIVE}`): the promoted text does not read back, which fails the run (UC-6.2e)"
-edits = [{ path = ".opentide/configurations/deployment.toml", find = "", replace = "[promotion]\nenabled = true\npromotion_target = \"LIVE}\"\n\n[[statuses]]\nname = \"STAGING\"\ndescription = \"Staging\"\nstrategy = \"PREVIEW\"\n\n[[statuses]]\nname = \"PRODUCTION\"\ndescription = \"Production\"\nstrategy = \"RELEASE\"\n\n[[statuses]]\nname = \"LIVE}\"\ndescription = \"Live\"\nstrategy = \"RELEASE\"\n\n[[statuses]]\nname = \"DISABLED\"\ndescription = \"Disabled\"\nstrategy = \"DISABLEMENT\"\n\n[[statuses]]\nname = \"REMOVED\"\ndescription = \"Removed\"\nstrategy = \"DELETION\"\n" }]
-pushed = [{ path = "objects/rules/splunk-a-create.yaml", find = "configurations:\n  splunk:\n", replace = "configurations:\n  sentinel: {status: STAGING}\n  splunk:\n" }]
-
 [fixtures.deploy-orphan]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2398,15 +2391,16 @@ args = ["deploy", "--platform", "splunk", "--strategy", "RELEASE"]
 fixtures = ["deploy-push"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential", GITHUB_ACTIONS = "true", GITHUB_EVENT_NAME = "push", GITHUB_REF = "refs/heads/main", GITHUB_SHA = "HEAD", GITHUB_WORKSPACE = "<WS>" }
 
-# UC-6.2e: a promotion target that is not a status name (a number), a
-# promoted block whose key is not a string, and promoted text that does not
-# read back: each ends the run as the oracle's promotion does.
+# UC-6.2e: a promotion target that is not a status name (a number) and a
+# promoted block whose key is not a string: each ends the run as the oracle's
+# promotion does. (Promoted text that does not read back no longer comes from
+# a target: one that closes a flow mapping is written quoted, #2877.)
 
 [[case]]
 command = "deploy"
 variant = "promote-fails"
 args = ["deploy", "--platform", "splunk", "--strategy", "RELEASE"]
-fixtures = ["deploy-push-no-target", "deploy-push-key", "deploy-push-unreadable"]
+fixtures = ["deploy-push-no-target", "deploy-push-key"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential", GITHUB_ACTIONS = "true", GITHUB_EVENT_NAME = "push", GITHUB_REF = "refs/heads/main", OPENTIDE_DEFAULT_BRANCH = "main", GITHUB_SHA = "HEAD", GITHUB_WORKSPACE = "<WS>" }
 
 [[case]]
