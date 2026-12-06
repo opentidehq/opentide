@@ -8,14 +8,28 @@
 //!
 //! arbtest's `seed` runs one input, so the fixed mode is a loop over seeds
 //! derived from the name, [`FIXED_INPUTS`] of them: the same inputs on every
-//! runner, whatever its speed. Only a budget of `0` changes it (no run).
+//! runner, whatever its speed. Only a budget of `0` changes it (no run). The
+//! search is the same loop over seeds from a base taken from the clock (printed
+//! at the start), until the budget is spent: every input has a seed that
+//! `ARBTEST_SEED` reproduces, which arbtest's own search does not give.
+//!
+//! An input that never returns is ended by a watchdog ([`INPUT_DEADLINE`]): a
+//! thread of the run that, when one input outlasts the deadline, prints its
+//! seed and size and aborts the process, so the test fails naming the input
+//! and not at nextest's kill of the whole run (#2834).
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::Target;
 
 /// The budget when `ARBTEST_BUDGET_MS` is not set.
 pub const DEFAULT_BUDGET: Duration = Duration::from_millis(2000);
+
+/// How long one input may run in a random run before the watchdog ends the process: what the
+/// replay allows a saved input (a debug build runs the fuzzer's own 10 s limit slower).
+pub const INPUT_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How many inputs a fixed run (`CI`) takes: a count, not a time, so the same
 /// inputs run on every runner, slow or fast, and the gate passes or fails the
@@ -116,11 +130,20 @@ pub fn run(target: &Target) {
     run_mode(target, mode, budget);
 }
 
-/// Runs `target` in `mode`, for `budget`.
+/// Runs `target` in `mode`, for `budget`, each input under [`INPUT_DEADLINE`].
 ///
 /// # Panics
 /// When the target does.
 pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
+    run_mode_within(target, mode, budget, INPUT_DEADLINE);
+}
+
+/// Runs `target` in `mode`, for `budget`, each input under `deadline`: one that is still running
+/// when it passes ends the process, after saying which input it was (`Watchdog`).
+///
+/// # Panics
+/// When the target does.
+pub fn run_mode_within(target: &Target, mode: Mode, budget: Duration, deadline: Duration) {
     // Random inputs run tolerantly: a fault class `known.toml` lists does not
     // stop a run that is looking for others (`known::Scope`).
     let _scope = crate::known::Scope::enter(target.name, false);
@@ -131,33 +154,145 @@ pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
         let _ = target.call(u);
         Ok(())
     };
-    match mode {
-        Mode::Skip => {}
-        Mode::Reproduce(seed) => {
+    if mode != Mode::Skip {
+        let watchdog = Watchdog::start(target.name, deadline);
+        // One input, by its seed: armed, run, disarmed.
+        let one = |seed: u64| {
+            watchdog.arm(seed);
             report_seed(target, seed, || arbtest::arbtest(property).seed(seed).run());
-        }
-        Mode::Search => {
-            arbtest::arbtest(property).budget(budget).run();
-            // What the run covered, for a log that says a 5-minute run was one.
-            eprintln!(
-                "{}: {} random inputs in {budget:?} (arbtest's own seeds)",
-                target.name,
-                ran.get()
-            );
-        }
-        Mode::Fixed(base) => {
-            for index in 0..FIXED_INPUTS {
-                let seed = seed_at(base, index);
-                report_seed(target, seed, || arbtest::arbtest(property).seed(seed).run());
+            watchdog.disarm();
+        };
+        match mode {
+            Mode::Skip => {}
+            Mode::Reproduce(seed) => one(seed),
+            Mode::Search => {
+                let base = search_base();
+                eprintln!(
+                    "{}: random search from seed base {base:#x}, for {budget:?}",
+                    target.name
+                );
+                let started = Instant::now();
+                let mut index = 0;
+                loop {
+                    one(seed_at(base, index));
+                    index += 1;
+                    if started.elapsed() >= budget {
+                        break;
+                    }
+                }
+                // What the run covered, for a log that says a 5-minute run was one.
+                eprintln!(
+                    "{}: {} random inputs in {budget:?} (seeds from {base:#x})",
+                    target.name,
+                    ran.get()
+                );
             }
-            eprintln!(
-                "{}: {FIXED_INPUTS} random inputs from seed {base:#x}",
-                target.name
-            );
+            Mode::Fixed(base) => {
+                for index in 0..FIXED_INPUTS {
+                    one(seed_at(base, index));
+                }
+                eprintln!(
+                    "{}: {FIXED_INPUTS} random inputs from seed {base:#x}",
+                    target.name
+                );
+            }
         }
     }
     // The classes `known.toml` listed that hid a failure in this run.
     crate::known::report(target.name);
+}
+
+/// The base of a search's seeds: the clock and the process, so two runs differ.
+fn search_base() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a hash input: the low 64 bits of the clock are enough"
+    )]
+    let clock = nanos as u64;
+    seed_at(clock ^ (u64::from(std::process::id()) << 32), 0)
+}
+
+/// The input a run has under way, for the watchdog to name.
+struct Running {
+    since: Instant,
+    seed: u64,
+}
+
+/// A thread of one random run that ends the process when an input outlasts the deadline.
+///
+/// A thread cannot be interrupted from another, so the watchdog does not try: it prints the
+/// seed and size of the input (the size is the low half of the seed) and the command that runs
+/// it again, then aborts, and the test fails with that in its output. An input that returns
+/// within the deadline never wakes it.
+struct Watchdog {
+    current: Arc<Mutex<Option<Running>>>,
+    done: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn start(name: &'static str, deadline: Duration) -> Self {
+        let current: Arc<Mutex<Option<Running>>> = Arc::new(Mutex::new(None));
+        let done = Arc::new(AtomicBool::new(false));
+        let tick = (deadline / 20).clamp(Duration::from_millis(5), Duration::from_millis(250));
+        let watched = (Arc::clone(&current), Arc::clone(&done));
+        // If no thread can be started the run goes on unwatched.
+        let thread = std::thread::Builder::new()
+            .name(format!("{name}-watchdog"))
+            .spawn(move || {
+                let (current, done) = watched;
+                while !done.load(Ordering::Relaxed) {
+                    std::thread::sleep(tick);
+                    if done.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let overdue = current
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .as_ref()
+                        .filter(|running| running.since.elapsed() > deadline)
+                        .map(|running| running.seed);
+                    if let Some(seed) = overdue {
+                        eprintln!(
+                            "{name}: the input of seed {seed:#x} ({} bytes) was still running \
+                             after {deadline:?}; run it again with \
+                             `ARBTEST_SEED={seed:#x} cargo nextest run -p opentide-fuzz {name}_random`",
+                            seed & 0xffff_ffff
+                        );
+                        std::process::abort();
+                    }
+                }
+            })
+            .ok();
+        Self {
+            current,
+            done,
+            thread,
+        }
+    }
+
+    fn arm(&self, seed: u64) {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(Running {
+            since: Instant::now(),
+            seed,
+        });
+    }
+
+    fn disarm(&self) {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// Runs `body`; when it panics, says how to run just this input again.

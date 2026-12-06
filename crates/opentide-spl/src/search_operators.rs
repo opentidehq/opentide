@@ -161,7 +161,7 @@ fn top_level_words(source: &str, start: usize, end: usize) -> Vec<(usize, usize)
     let mut depth = 0i32;
     let mut i = start;
     while i < end {
-        if let Some(next) = skip_hidden(source, i, end) {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
             i = next;
             continue;
         }
@@ -221,7 +221,7 @@ fn scan(
             continue;
         }
         if brackets == 0
-            && let Some(next) = skip_hidden(source, i, end)
+            && let Some(next) = crate::hidden::skip_hidden_at(source, i, end)
         {
             i = next;
             field_before = false;
@@ -251,7 +251,7 @@ fn scan(
             }
             _ if brackets > 0 => {
                 // A subsearch is its own query; `walk` reads it.
-                if let Some(next) = skip_hidden(source, i, end) {
+                if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
                     i = next;
                 } else {
                     i += 1;
@@ -409,12 +409,7 @@ fn is_field(source: &str, at: usize, end: usize) -> bool {
     i < end && is_op_byte(source.as_bytes()[i])
 }
 
-/// The end of a comment, quoted string or macro starting at `i`: the scan's
-/// own rule, so the analysis's one plan of the pipelines serves this walk too
-/// (ADR 0014 §5). The two were copies of one rule.
-pub(crate) use super::scan::skip_hidden;
-
-/// This module's own copy of [`skip_hidden`] (the lexer's comment and macro rules, #2828,
+/// This module's own copy of [`crate::scan::skip_hidden`] (the lexer's comment and macro rules, #2828,
 /// #2840): what the tests hold the shared rule to.
 #[cfg(test)]
 pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usize> {
@@ -481,7 +476,7 @@ fn skip_ws_and_comments(source: &str, mut i: usize, end: usize) -> usize {
         }
         if i < end
             && bytes[i..end].starts_with(b"```")
-            && let Some(next) = skip_hidden(source, i, end)
+            && let Some(next) = crate::hidden::skip_hidden_at(source, i, end)
         {
             i = next;
             continue;

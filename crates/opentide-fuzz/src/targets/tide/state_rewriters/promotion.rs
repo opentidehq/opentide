@@ -18,7 +18,7 @@
 //! changed, and one that writes nothing has nothing to move.
 
 use arbitrary::Unstructured;
-use opentide_compile::promotion::{promote_block_statuses, splice_spans};
+use opentide_compile::promotion::{Error, promote_block_statuses, splice_spans};
 use opentide_schema::configuration::merge::to_json;
 use opentide_schema::node;
 use serde_json::Value;
@@ -173,9 +173,7 @@ fn promote(target: &str, statuses: &[String], text: &str) {
                 text.split_inclusive('\n').collect(),
                 promoted.split_inclusive('\n').collect(),
             );
-            let block_status = text.lines().any(|line| {
-                line.contains("status") && line.trim_end().ends_with(['|', '>', '-', '+'])
-            });
+            let block_status = block_scalar_status(text);
             if before.len() == now.len() && !block_status {
                 for (was, is) in before.iter().zip(&now) {
                     assert!(
@@ -200,8 +198,93 @@ fn promote(target: &str, statuses: &[String], text: &str) {
             }
         }
         Ok(None) => assert!(!moves, "a status to promote was left as it was:\n{text:?}"),
-        Err(_) => {}
+        // A promotion that fails says why, and only these are the file's: a
+        // target that is no YAML, an anchor, an alias or a merge key, a platform
+        // key that is not a plain string. Anything else is a refusal of a file
+        // the promotion could have written.
+        Err(error) => {
+            assert!(
+                error_is_expected(&error, &document, target, text),
+                "an unexpected {error:?} promoting {statuses:?} to {target:?} in {text:?}"
+            );
+        }
     }
+}
+
+/// Whether `error` is one a file like this may give.
+///
+/// A refusal is read by the reason the product gives: a merge key, or a
+/// status that is an anchor or an alias (what the file has, not what its
+/// text happens to contain: a `*` or `&` in a comment or a description is
+/// neither). The read-back check's own refusal ("more than the platform
+/// statuses") is the file's only for a block scalar status.
+fn error_is_expected(error: &Error, document: &node::Document, target: &str, text: &str) -> bool {
+    match error {
+        // The target, or the text promoted from it, does not read.
+        // (or a block scalar status, which the read-back may find is no YAML).
+        Error::Unreadable(_) => node::load(target).is_err() || block_scalar_status(text),
+        Error::Refused(reason) => {
+            reason.contains("merge key")
+                || reason.contains("an anchor or an alias")
+                || block_scalar_status(text)
+        }
+        Error::NonStringKey(_) => platform_key_is_no_plain_string(document),
+    }
+}
+
+/// The file has a block scalar status: a `status` key whose value starts
+/// with `|` or `>` (a header such as `|-` or `>2+`). The promotion
+/// replaces the text inside it and keeps its header, so a quoted target is
+/// text there, and a literal block's trailing line break is part of the
+/// value: the read-back check finds a different value and refuses (or finds
+/// no YAML), which is the check doing its work, so such a file may be refused.
+/// A comment line, or a word that only holds "status", is not one.
+fn block_scalar_status(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
+        let Some(rest) = ["status:", "\"status\":", "'status':"]
+            .iter()
+            .find_map(|key| line.strip_prefix(key))
+        else {
+            return false;
+        };
+        rest.trim_start().starts_with(['|', '>'])
+    })
+}
+
+/// A key of `configurations` that YAML 1.1 reads as something else than a
+/// string, or that is not a scalar at all: a number, a boolean, null, a
+/// timestamp, a collection. Conservative: any key that is not a word of
+/// letters, digits, `_`, `-` or `.`, or is one of the words that are values.
+fn platform_key_is_no_plain_string(document: &node::Document) -> bool {
+    use opentide_schema::tree::Value as Yaml;
+    let Some(Yaml::Map(entries)) = document.root_node().map(|root| root.value()) else {
+        return false;
+    };
+    entries
+        .iter()
+        .filter(|entry| entry.key.as_str() == Some("configurations"))
+        .any(|entry| {
+            let Yaml::Map(platforms) = entry.value.value() else {
+                return false;
+            };
+            platforms.iter().any(|platform| {
+                let Some(key) = platform.key.as_str() else {
+                    return true;
+                };
+                let word = !key.is_empty()
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                    && key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+                let value = matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "y" | "n" | "yes" | "no" | "on" | "off" | "true" | "false" | "null"
+                );
+                !word || value
+            })
+        })
 }
 
 /// What a generated rule file's pieces are drawn from.
@@ -298,5 +381,38 @@ mod tests {
             spliced(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
             Some(b"aXYcdXYef".to_vec())
         );
+    }
+
+    #[test]
+    fn a_block_scalar_status_is_a_status_key_with_a_header() {
+        assert!(block_scalar_status("s:\n  status: |-\n    A\n"));
+        assert!(block_scalar_status("- status: >2+\n"));
+        // A comment, or a word that only holds status and ends in `-`.
+        assert!(!block_scalar_status("# status: |\ns:\n  status: A\n"));
+        assert!(!block_scalar_status("description: the status is -\n"));
+        assert!(!block_scalar_status("s:\n  status: A-\n"));
+    }
+
+    #[test]
+    fn a_refusal_is_the_files_by_its_reason_not_by_a_character_in_the_text() {
+        let text = "name: R&D *\n# &x *y <<\nconfigurations:\n  s:\n    status: A\n";
+        let document = node::load(text).unwrap();
+        let spurious =
+            Error::Refused("promotion would change more than the platform statuses".to_owned());
+        assert!(!error_is_expected(&spurious, &document, "B", text));
+        for reason in [
+            "configurations.s uses a merge key (<<)",
+            "configurations.s.status is an anchor or an alias",
+        ] {
+            assert!(error_is_expected(
+                &Error::Refused(reason.into()),
+                &document,
+                "B",
+                text
+            ));
+        }
+        let block = "configurations:\n  s:\n    status: |\n      A\n";
+        let document = node::load(block).unwrap();
+        assert!(error_is_expected(&spurious, &document, "B", block));
     }
 }

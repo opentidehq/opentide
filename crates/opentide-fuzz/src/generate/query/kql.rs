@@ -305,11 +305,11 @@ impl Kql<'_, '_> {
             .join(", ")
     }
 
-    /// A table, a bound table, or a made-up source.
+    /// A table, a bound table, a custom table, or a made-up source.
     fn source(&mut self) -> String {
         match *weighted(
             &mut self.d,
-            &[(8, 0), (2, 1), (1, 2), (1, 3), (1, 4), (1, 5)],
+            &[(8, 0), (2, 1), (1, 2), (1, 3), (1, 4), (1, 5), (3, 6)],
         ) {
             0 => self.table(),
             1 if !self.tabulars.is_empty() => self.d.pick_ref(&self.tabulars.clone()).clone(),
@@ -327,6 +327,9 @@ impl Kql<'_, '_> {
                 self.d.below(50) + 2
             ),
             5 => format!("union {}, {}", self.table(), self.table()),
+            // A custom log table of a workspace (`Name_CL`): one the catalog
+            // cannot know, as most real queries have.
+            6 => format!("{}_CL", self.word()),
             _ => self.table(),
         }
     }

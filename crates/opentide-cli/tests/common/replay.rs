@@ -143,7 +143,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-push-anchor",
     "deploy-push-no-target",
     "deploy-push-key",
-    "deploy-push-unreadable",
+    "deploy-push-flow-target",
     "share-misp",
     "share-misp-broken",
     "share-misp-push",
@@ -295,8 +295,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         "share-misp-push" | "share-misp-push-config" => pushed_from_cases(name, ws),
         // #1662: a checkout of one commit, a new repository's first push.
         "deploy-first-commit" | "share-misp-first-commit" => pushed_from_cases(name, ws),
-        // UC-6.2e: pushes the status promotion fails the run on.
-        "deploy-push-no-target" | "deploy-push-key" | "deploy-push-unreadable" => {
+        // UC-6.2e: pushes the status promotion fails the run on; #2877: one it promotes.
+        "deploy-push-no-target" | "deploy-push-key" | "deploy-push-flow-target" => {
             pushed_from_cases(name, ws);
         }
         // #1139: the vscode workspace with the edits cases.toml declares.
