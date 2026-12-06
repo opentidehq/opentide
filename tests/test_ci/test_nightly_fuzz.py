@@ -77,8 +77,8 @@ def test_the_config_gives_every_target_a_class_that_fits_a_shard() -> None:
     assert set(classes) == {"deep", "structured", "decoders"}
     assert class_of["kql"] == "deep" and class_of["protocol"] == "decoders"
     assert classes["deep"].plateau_minutes is None  # never stops early
-    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0, 1_000_000)
-    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0, 5_000_000)
+    assert classes["structured"] == nf.FuzzClass("structured", 4, 20.0, 5.0, 77_000)
+    assert classes["decoders"] == nf.FuzzClass("decoders", 2, 10.0, 3.0, 170_000)
     shards = nf.plan_shards(classes, class_of, sorted(class_of))
     planned = [t for shard in shards for t in shard["targets"]]
     assert sorted(planned) == sorted(class_of), "each target in exactly one shard"
@@ -561,7 +561,13 @@ def test_the_config_has_a_floor_for_every_target() -> None:
     floors = nf.read_floors(CONFIG)
     _, class_of = nf.read_classes(CONFIG)
     assert set(floors) == set(class_of)
-    assert {floors[t] for t in class_of if class_of[t] == "decoders"} == {5_000_000}
+    classes, _ = nf.read_classes(CONFIG)
+    # A target's floor is its own or its class's, and never above what the class asks.
+    for target, name in class_of.items():
+        assert 0 < floors[target] <= classes[name].floor_inputs  # type: ignore[operator]
+    # The slow ones carry their own, below the class's: kql runs 80 inputs a second.
+    assert floors["kql"] < classes["deep"].floor_inputs  # type: ignore[operator]
+    assert floors["spl"] == classes["deep"].floor_inputs
 
 
 def test_a_target_may_override_its_classs_floor(tmp_path: Path) -> None:
