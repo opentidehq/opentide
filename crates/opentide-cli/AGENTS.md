@@ -78,5 +78,5 @@ process and the filesystem, and hosts the language server (`lsp start`, UC-3.6b)
 cargo nextest run -p opentide-cli                       # unit, goldens, fuzz seeds
 cargo nextest run -p opentide-cli framework             # the framework's tests (UC-3.3)
 cargo nextest run -p opentide-cli render                # the renderers against their snapshots (UC-3.4)
-bash scripts/engine/fuzz.sh cli 60                      # the argv fuzz target (nightly)
+cargo xtask fuzz run cli --minutes 1                  # the argv fuzz target
 ```
