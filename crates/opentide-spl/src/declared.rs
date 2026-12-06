@@ -17,8 +17,8 @@
 
 use super::Catalog;
 use super::scan::{
-    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, end_quoted, macro_end,
-    skip_comment, skip_ws_and_comments, walk_pipelines,
+    HiddenRule, Order, base_search, command_word, cut, end_of_brackets, skip_ws_and_comments,
+    walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -146,7 +146,7 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
             i += 1;
             continue;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
@@ -170,12 +170,12 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
             }
             b'`' => {
                 // A macro, or a stray backtick (the lexer reads no macro there): skipped.
-                i = macro_end(bytes, i, end).unwrap_or(i + 1);
+                i = crate::hidden::macro_end_at(source, i, end).unwrap_or(i + 1);
                 negate_next = false;
                 continue;
             }
             b'"' | b'\'' => {
-                i = end_quoted(bytes, i, end);
+                i = crate::hidden::quote_end_at(source, i, end);
                 negate_next = false;
                 continue;
             }
@@ -187,7 +187,7 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
         }
         if word_start == i {
             // Punctuation or a term that does not start with a name.
-            i = end_of_term(bytes, i + 1, end);
+            i = end_of_term(source, i + 1, end);
             negate_next = false;
             continue;
         }
@@ -197,7 +197,7 @@ fn scan_terms(source: &str, start: usize, end: usize, out: &mut Vec<Read>) {
             continue;
         }
         if !word.eq_ignore_ascii_case("sourcetype") {
-            i = end_of_term(bytes, i, end);
+            i = end_of_term(source, i, end);
             negate_next = false;
             continue;
         }
@@ -219,10 +219,11 @@ fn is_term_char(b: u8) -> bool {
     !(b.is_ascii_whitespace() || matches!(b, b'(' | b')'))
 }
 
-fn end_of_term(bytes: &[u8], mut i: usize, end: usize) -> usize {
+fn end_of_term(source: &str, mut i: usize, end: usize) -> usize {
+    let bytes = source.as_bytes();
     while i < end {
         match bytes[i] {
-            b'"' | b'\'' => i = end_quoted(bytes, i, end),
+            b'"' | b'\'' => i = crate::hidden::quote_end_at(source, i, end),
             b if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'[' | b'`') => break,
             _ => i += 1,
         }
@@ -243,24 +244,24 @@ fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize
         while j < end && bytes[j] == b' ' {
             j += 1;
         }
-        match skip_comment(source, j, end) {
+        match crate::hidden::comment_end_at(source, j, end) {
             Some(next) => j = next,
             None => break,
         }
     }
     if j + 1 < end && bytes[j] == b'!' && bytes[j + 1] == b'=' {
-        let (_, next) = value(bytes, skip_ws_and_comments(source, j + 2, end), end);
+        let (_, next) = value(source, skip_ws_and_comments(source, j + 2, end), end);
         return (Some((Vec::new(), true)), next);
     }
     if j + 1 < end && bytes[j] == b':' && bytes[j + 1] == b':' {
-        let (v, next) = value(bytes, j + 2, end);
+        let (v, next) = value(source, j + 2, end);
         return (Some((v.into_iter().collect(), false)), next);
     }
     if j < end && bytes[j] == b'=' {
         if bytes.get(j + 1) == Some(&b'=') {
             return (None, j + 2);
         }
-        let (v, next) = value(bytes, skip_ws_and_comments(source, j + 1, end), end);
+        let (v, next) = value(source, skip_ws_and_comments(source, j + 1, end), end);
         return (Some((v.into_iter().collect(), false)), next);
     }
     if j + 2 <= end && bytes[j..j + 2].eq_ignore_ascii_case(b"in") {
@@ -274,7 +275,7 @@ fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize
                     k += 1;
                     continue;
                 }
-                let (v, next) = value(bytes, k, end);
+                let (v, next) = value(source, k, end);
                 values.extend(v);
                 if next == k {
                     k += 1;
@@ -285,16 +286,17 @@ fn term_values(source: &str, i: usize, end: usize) -> (Option<(Vec<(usize, usize
             return (Some((values, false)), (k + 1).min(end));
         }
     }
-    (None, end_of_term(bytes, i, end))
+    (None, end_of_term(source, i, end))
 }
 
 /// One value: quoted (the span inside the quotes) or bare.
-fn value(bytes: &[u8], i: usize, end: usize) -> (Option<(usize, usize)>, usize) {
+fn value(source: &str, i: usize, end: usize) -> (Option<(usize, usize)>, usize) {
+    let bytes = source.as_bytes();
     if i >= end {
         return (None, i);
     }
     if bytes[i] == b'"' || bytes[i] == b'\'' {
-        let close = end_quoted(bytes, i, end);
+        let close = crate::hidden::quote_end_at(source, i, end);
         let inner_end = if close > i + 1 && bytes[close - 1] == bytes[i] {
             close - 1
         } else {

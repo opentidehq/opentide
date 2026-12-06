@@ -20,8 +20,8 @@
 //! checked.
 
 use super::scan::{
-    HiddenRule, Order, command_word, cut, end_of_brackets, end_quoted, macro_end, skip_comment,
-    skip_hidden, skip_ws_and_comments, split_segments, walk_pipelines,
+    HiddenRule, Order, command_word, cut, end_of_brackets, skip_ws_and_comments, split_segments,
+    walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -318,7 +318,7 @@ fn plain_words(source: &str, start: usize, end: usize, limit: usize) -> Vec<(usi
         while i < end && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             continue;
         }
@@ -348,7 +348,7 @@ fn tstats_refs(source: &str, start: usize, end: usize) -> Vec<DatamodelRef> {
     let mut out = Vec::new();
     let mut i = start;
     while i < end {
-        if let Some(next) = skip_hidden(source, i, end) {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
             i = next;
             continue;
         }
@@ -402,7 +402,7 @@ fn value_at(source: &str, i: usize, end: usize) -> Option<DatamodelRef> {
         return None;
     }
     let (start, stop) = if bytes[i] == b'"' || bytes[i] == b'\'' {
-        let close = end_quoted(bytes, i, end);
+        let close = crate::hidden::quote_end_at(source, i, end);
         (i + 1, close.saturating_sub(1).max(i + 1))
     } else {
         let mut j = i;
@@ -599,21 +599,21 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             i += 1;
             continue;
         }
-        if let Some(next) = skip_comment(source, i, end) {
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
             prev_sig = b'`';
             prev_word_as = false;
             continue;
         }
         if b == b'"' || b == b'\'' {
-            i = end_quoted(bytes, i, end);
+            i = crate::hidden::quote_end_at(source, i, end);
             prev_sig = b'"';
             prev_word_as = false;
             continue;
         }
         if b == b'`' {
             // A macro, or (where the lexer reads none) a stray backtick: nothing.
-            if let Some(next) = macro_end(bytes, i, end) {
+            if let Some(next) = crate::hidden::macro_end_at(source, i, end) {
                 i = next;
                 prev_sig = b'`';
                 prev_word_as = false;
