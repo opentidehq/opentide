@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **`parens::unbalanced` reads a backtick through `scan::skip_hidden`** ([#2868](https://github.com/opentidehq/opentide/issues/2868)). It hid a lone backtick "to the next backtick or the end of the text" and an unclosed ```` ``` ```` to the end of the text, a reading of its own that #2840 left in the one pass that still had it; a backtick that opens no comment and no macro now hides nothing, as the lexer reads it.

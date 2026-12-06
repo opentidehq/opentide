@@ -29,8 +29,10 @@ fn scope(spec: &HighlightSpec, capture: &str, fallback: &str) -> String {
         .map_or_else(|| fallback.to_string(), |maps| maps.tm.clone())
 }
 
-/// The built-in function names of a language's catalog.
-fn builtins(language: LanguageId) -> &'static [&'static str] {
+/// The built-in function names of a language's catalog (empty for a language with no
+/// function catalog).
+#[must_use]
+pub fn builtins(language: LanguageId) -> &'static [&'static str] {
     match language {
         LanguageId::Kql => function_names::KQL,
         LanguageId::Esql => function_names::ESQL,

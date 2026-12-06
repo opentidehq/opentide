@@ -1,0 +1,6 @@
+call search {}
+call search {"query": 1}
+call get_chaining {"uuid": "not-a-uuid", "depth": -1}
+call validate_query {"query": "((((", "platform": "nope", "position": "rule"}
+call validation_report {"file": "../../etc/passwd"}
+call run_query {"query": "", "platform": "", "limit": 99999999999}

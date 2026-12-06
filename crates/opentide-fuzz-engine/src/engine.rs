@@ -4,11 +4,18 @@
 //! region, `MaxMapFeedback`). A crash or a run past two seconds is an objective. The
 //! mutations are CmpLog's input-to-state replacement, then havoc. The corpus is kept
 //! under `--out`. The loop stops at the first objective: the in-process executor writes
-//! the input to `<out>/crashes` and ends the process (#2762 restarts it).
+//! the input to `<out>/crashes` and ends the process; `supervisor` relaunches it from the
+//! on-disk corpus (#2762).
+//!
+//! The mutations add the language's dictionary (`TokenInsert`, `TokenReplace`), and the
+//! stages a `SyncFromDiskStage` over the other cores' corpora. `guard` gives each failure
+//! a signature and enforces the time and memory limits.
 
+use crate::guard::{self, EXEC_TIMEOUT};
 use crate::hooks::{self, GlobalCmpLog};
 use anyhow::{Context, Result, anyhow};
 use arbitrary::Unstructured;
+use libafl::HasMetadata;
 use libafl::HasNamedMetadata;
 use libafl::corpus::{Corpus, InMemoryOnDiskCorpus, OnDiskCorpus};
 use libafl::events::SimpleEventManager;
@@ -19,28 +26,30 @@ use libafl::fuzzer::{Fuzzer, StdFuzzer};
 use libafl::generators::RandBytesGenerator;
 use libafl::inputs::{BytesInput, HasTargetBytes};
 use libafl::monitors::SimpleMonitor;
-use libafl::mutators::{HavocScheduledMutator, I2SRandReplace, havoc_mutations::havoc_mutations};
+use libafl::mutators::{
+    HavocScheduledMutator, I2SRandReplace, Tokens, havoc_mutations::havoc_mutations,
+    tokens_mutations,
+};
 use libafl::observers::{CanTrack, HitcountsIterableMapObserver, MultiMapObserver, StdCmpObserver};
 use libafl::schedulers::QueueScheduler;
-use libafl::stages::{ShadowTracingStage, StdMutationalStage};
+use libafl::stages::{ShadowTracingStage, StdMutationalStage, SyncFromDiskStage};
 use libafl::state::{HasCorpus, HasExecutions, StdState};
 use libafl_bolts::ownedref::{OwnedMutSlice, OwnedRefMut};
 use libafl_bolts::rands::StdRand;
-use libafl_bolts::tuples::tuple_list;
+use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU8;
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
 pub type RunFn = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
 
-/// A run longer than this is a timeout, and an objective like a crash.
-pub const EXEC_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// The one counter a build with no instrumented module is given, so that the loop
-/// still has a map to observe: a target (or a test) may bump it.
-pub static STAND_IN: AtomicU8 = AtomicU8::new(0);
+/// The counters a build with no instrumented module is given, so that the loop still has a map
+/// to observe: a target (or a test) may bump them. 256, one for each byte value, so that the
+/// planted targets' inputs have edges of their own.
+pub static STAND_IN: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 
 /// What to run.
 pub struct Options {
@@ -52,8 +61,53 @@ pub struct Options {
     pub seed: Option<u64>,
     /// Where `corpus/` and `crashes/` go.
     pub out: PathBuf,
-    /// Files whose contents start the corpus; with none, random bytes do.
+    /// Files and folders whose contents start the corpus; with none (and no corpus left by
+    /// an earlier run in `out`), random bytes do.
     pub seeds: Vec<PathBuf>,
+    /// The other cores' corpus folders, whose new entries this run takes in.
+    pub sync: Vec<PathBuf>,
+    /// The dictionary: what `TokenInsert` and `TokenReplace` put into inputs.
+    pub tokens: Vec<Vec<u8>>,
+    /// The target's name, for the signature of a failure.
+    pub name: String,
+    /// The resident-set cap in megabytes (0: none).
+    pub rss_limit_mb: u64,
+    /// Leave out of the observer the counters no input touches (see [`fuzz`]).
+    pub prune: bool,
+    /// The size of the pieces the counters are pruned in.
+    pub chunk: usize,
+    /// How many inputs a pruned round runs before the counters are looked at again.
+    pub recheck_execs: u64,
+    /// The entries one comparison site may put in the comparison log (0: no bound).
+    pub cmp_per_site: u8,
+}
+
+/// The pieces counters are pruned in, unless told otherwise.
+pub const DEFAULT_CHUNK: usize = 256;
+
+/// The inputs a pruned round runs before every counter is observed again.
+pub const DEFAULT_RECHECK_EXECS: u64 = 100_000;
+
+impl Options {
+    /// The options of a run of `run` for `duration` into `out`, with the defaults of the rest.
+    #[must_use]
+    pub fn new(run: RunFn, duration: Duration, out: PathBuf) -> Self {
+        Self {
+            run,
+            duration,
+            seed: None,
+            out,
+            seeds: Vec::new(),
+            sync: Vec::new(),
+            tokens: Vec::new(),
+            name: String::from("target"),
+            rss_limit_mb: guard::DEFAULT_RSS_LIMIT_MB,
+            prune: true,
+            chunk: DEFAULT_CHUNK,
+            recheck_execs: DEFAULT_RECHECK_EXECS,
+            cmp_per_site: hooks::DEFAULT_PER_SITE,
+        }
+    }
 }
 
 /// What a run did.
@@ -71,6 +125,8 @@ pub struct Report {
     pub end_edges: usize,
     /// How long the loop ran.
     pub elapsed: Duration,
+    /// Counters the last round observed (all of `instrumented` unless pruned).
+    pub observed: usize,
 }
 
 impl Report {
@@ -82,26 +138,72 @@ impl Report {
     }
 }
 
-/// The counter regions as maps, or the stand-in when nothing is instrumented.
-fn maps() -> Vec<OwnedMutSlice<'static, u8>> {
+/// The counter regions: `(address, length)`, or the stand-in when nothing is instrumented.
+pub fn regions() -> Vec<(usize, usize)> {
     let mut regions = hooks::regions().snapshot();
     if regions.is_empty() {
-        regions.push((STAND_IN.as_ptr() as usize, 1));
+        regions.push((STAND_IN.as_ptr() as usize, STAND_IN.len()));
     }
     regions
-        .into_iter()
-        .map(|(start, length)| {
+}
+
+/// The counter regions as maps.
+pub fn maps() -> Vec<OwnedMutSlice<'static, u8>> {
+    maps_of(&regions())
+}
+
+/// `regions` as maps.
+fn maps_of(regions: &[(usize, usize)]) -> Vec<OwnedMutSlice<'static, u8>> {
+    regions
+        .iter()
+        .map(|&(start, length)| {
             #[expect(
                 unsafe_code,
                 reason = "the counters are registered as addresses by the hooks"
             )]
-            // SAFETY: each region is a counter array that the instrumented module (or the
-            // `STAND_IN` static) owns for the whole process, and the engine builds the only
-            // slice over it: the target writes through raw counters.
+            // SAFETY: each region, and each piece of one, is part of a counter array that the
+            // instrumented module (or the `STAND_IN` static) owns for the whole process, and the
+            // engine builds the only slice over it: the target writes through raw counters.
             let map = unsafe { OwnedMutSlice::from_raw_parts_mut(start as *mut u8, length) };
             map
         })
         .collect()
+}
+
+/// `regions` cut into pieces of at most `size` counters.
+fn chunks(regions: &[(usize, usize)], size: usize) -> Vec<(usize, usize)> {
+    let size = size.max(1);
+    let mut pieces = Vec::new();
+    for &(start, length) in regions {
+        let mut at = 0;
+        while at < length {
+            let len = size.min(length - at);
+            pieces.push((start + at, len));
+            at += len;
+        }
+    }
+    pieces
+}
+
+/// The pieces of `pieces` that some input touched: those with a non-zero counter in the
+/// feedback's history (laid out in the order of the observer's maps, which is `pieces`').
+fn touched<S: HasNamedMetadata>(state: &S, pieces: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let Ok(metadata) = state.named_metadata::<MapFeedbackMetadata<u8>>("edges") else {
+        return pieces.to_vec();
+    };
+    let mut kept = Vec::new();
+    let mut at = 0;
+    for &(start, length) in pieces {
+        let hit = metadata
+            .history_map
+            .get(at..)
+            .is_some_and(|rest| rest.iter().take(length).any(|&hits| hits > 0));
+        if hit {
+            kept.push((start, length));
+        }
+        at += length;
+    }
+    kept
 }
 
 /// Edges with a non-zero history, from the feedback's metadata.
@@ -117,23 +219,123 @@ fn covered<S: HasNamedMetadata>(state: &S) -> usize {
         })
 }
 
-/// Fuzzes `options.run` until `options.duration` has passed.
-///
-/// # Errors
-/// When the corpus directories cannot be made or LibAFL refuses a step.
-pub fn fuzz(options: &Options) -> Result<Report> {
+/// Whether `error` is a file that was there when listed and gone when read: another core's
+/// corpus is written while this one syncs from it.
+fn is_vanished_file(error: &libafl::Error) -> bool {
+    matches!(error, libafl::Error::OsError(io, _, _) if io.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// How often the stage that takes in the other cores' entries looks.
+const SYNC_EVERY: Duration = Duration::from_secs(3);
+
+/// How often the loop writes `stats.json`.
+const STATS_EVERY: Duration = Duration::from_millis(250);
+
+/// What `<out>/stats.json` holds: the figures of the run so far, for the supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stats {
+    /// Inputs run.
+    pub executions: u64,
+    /// Milliseconds the loop has run.
+    pub elapsed_ms: u64,
+    /// Inputs kept.
+    pub corpus: usize,
+    /// Edges covered.
+    pub edges: usize,
+}
+
+/// Writes `<out>/stats.json`, atomically; a failure only costs the figures.
+fn write_stats<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
+    out: &Path,
+    state: &S,
+    before: u64,
+    elapsed: Duration,
+) {
+    let figures = Stats {
+        executions: before + *state.executions(),
+        elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        corpus: state.corpus().count(),
+        edges: covered(state),
+    };
+    if let Ok(text) = serde_json::to_string(&figures) {
+        let partial = out.join("stats.partial");
+        if std::fs::write(&partial, text).is_ok() {
+            let _ = std::fs::rename(&partial, out.join("stats.json"));
+        }
+    }
+}
+
+/// Reads `<out>/stats.json`.
+#[must_use]
+pub fn read_stats(out: &Path) -> Option<Stats> {
+    serde_json::from_slice(&std::fs::read(out.join("stats.json")).ok()?).ok()
+}
+
+/// The folders and files the corpus starts from: what an earlier process left in `out`'s corpus
+/// folder, then the seeds that exist.
+fn initial_inputs(options: &Options, with_seeds: bool) -> Vec<PathBuf> {
+    let own = options.out.join("corpus");
+    let mut initial = Vec::new();
+    let has_entries = std::fs::read_dir(&own).is_ok_and(|mut entries| {
+        entries.any(|entry| {
+            entry.is_ok_and(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        })
+    });
+    if has_entries {
+        initial.push(own);
+    }
+    if with_seeds || initial.is_empty() {
+        initial.extend(options.seeds.iter().filter(|path| path.exists()).cloned());
+    }
+    initial
+}
+
+/// What one round is to do.
+struct Plan<'a> {
+    /// The counters it observes.
+    observed: &'a [(usize, usize)],
+    /// How long it may fuzz after loading the corpus (nothing: a scan).
+    budget: Duration,
+    /// The most inputs it runs, the load included.
+    max_execs: Option<u64>,
+    /// Whether the seeds start it (the first round) or only the corpus a round left.
+    with_seeds: bool,
+    /// Inputs earlier rounds ran, for `stats.json`.
+    before: u64,
+    /// When the process began fuzzing, for `stats.json`.
+    began: Instant,
+}
+
+/// What one round did.
+struct Round {
+    report: Report,
+    /// The pieces of the observed counters some input touched.
+    touched: Vec<(usize, usize)>,
+}
+
+/// Loads the corpus under `plan.observed` and fuzzes for `plan.budget`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one LibAFL set-up, whose types are named where they are made"
+)]
+fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let run = options.run;
     let mut harness = |input: &BytesInput| {
         let bytes = input.target_bytes();
-        let _ = run(&mut Unstructured::new(bytes.to_slice()));
+        let bytes = bytes.to_slice();
+        hooks::clear_log();
+        guard::enter(bytes);
+        let _ = run(&mut Unstructured::new(bytes));
+        guard::leave();
         ExitKind::Ok
     };
 
-    let maps = maps();
+    let maps = maps_of(plan.observed);
+    let observed: usize = maps.iter().map(|map| map.len()).sum();
     let instrumented = if hooks::regions().snapshot().is_empty() {
         0
     } else {
-        maps.iter().map(|map| map.len()).sum()
+        observed
     };
     let edges =
         HitcountsIterableMapObserver::new(MultiMapObserver::new("edges", maps)).track_indices();
@@ -141,8 +343,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut objective = feedback_or_fast!(CrashFeedback::new(), TimeoutFeedback::new());
 
     let lib = |error: libafl::Error| anyhow!("{error}");
-    let corpus = InMemoryOnDiskCorpus::new(options.out.join("corpus")).map_err(lib)?;
-    let solutions = OnDiskCorpus::new(options.out.join("crashes")).map_err(lib)?;
+    let corpus = InMemoryOnDiskCorpus::no_meta(options.out.join("corpus")).map_err(lib)?;
+    let solutions = OnDiskCorpus::no_meta(options.out.join("crashes")).map_err(lib)?;
     let seed = options.seed.unwrap_or_else(current_nanos);
     let mut state = StdState::new(
         StdRand::with_seed(seed),
@@ -160,14 +362,24 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         .fuzzer(&mut fuzzer)
         .state(&mut state)
         .event_mgr(&mut manager)
-        .timeout(EXEC_TIMEOUT)
+        // The monitor of `guard` ends a run at `EXEC_TIMEOUT` with its signature; this is the
+        // backstop for a run it cannot reach.
+        .timeout(EXEC_TIMEOUT + Duration::from_secs(1))
         .build()
         .map_err(lib)?;
     let cmplog = StdCmpObserver::new("cmplog", OwnedRefMut::Owned(Box::new(GlobalCmpLog)), true);
     let mut executor = ShadowExecutor::new(executor, tuple_list!(cmplog));
 
+    if !options.tokens.is_empty() {
+        state.add_metadata(Tokens::from(options.tokens.iter()));
+    }
+
+    // What an earlier process left in the corpus folder starts this one (LibAFL keeps a counter
+    // for a name it saves again, and writes it once, so loading from the folder it saves to
+    // makes no copies), then the seeds that are there.
+    let initial = initial_inputs(options, plan.with_seeds);
     // Forced: an input that finds no new edge still starts a corpus, and the scheduler needs one.
-    if options.seeds.is_empty() {
+    if initial.is_empty() {
         state
             .generate_initial_inputs_forced(
                 &mut fuzzer,
@@ -179,7 +391,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             .map_err(lib)?;
     } else {
         state
-            .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &options.seeds)
+            .load_initial_inputs_forced(&mut fuzzer, &mut executor, &mut manager, &initial)
             .context("load the seeds")
             .map_err(|error| anyhow!("{error:#}"))?;
     }
@@ -188,24 +400,142 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let replace = StdMutationalStage::new(HavocScheduledMutator::new(tuple_list!(
         I2SRandReplace::new()
     )));
-    let havoc = StdMutationalStage::new(HavocScheduledMutator::new(havoc_mutations()));
-    let mut stages = tuple_list!(ShadowTracingStage::new(), replace, havoc);
+    // Dictionary tokens join the havoc mutations; with an empty dictionary they skip.
+    let havoc = StdMutationalStage::new(HavocScheduledMutator::new(
+        havoc_mutations().merge(tokens_mutations()),
+    ));
+    let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
+    let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = Instant::now();
-    while started.elapsed() < options.duration {
+    let mut written = None::<Instant>;
+    let mut vanished = 0u32;
+    while started.elapsed() < plan.budget
+        && plan.max_execs.is_none_or(|most| *state.executions() < most)
+    {
+        if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
+            write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+            written = Some(Instant::now());
+        }
         // One corpus entry through every stage, then the clock: the run ends within the
         // time the slowest entry takes, not a batch of them.
-        fuzzer
-            .fuzz_one(&mut stages, &mut executor, &mut state, &mut manager)
-            .map_err(lib)?;
+        match fuzzer.fuzz_one(&mut stages, &mut executor, &mut state, &mut manager) {
+            Ok(_) => vanished = 0,
+            // The sync stage lists another core's corpus while that core writes into it: a
+            // file it listed is renamed before it is read. The stage goes on at its next turn.
+            Err(error) if is_vanished_file(&error) && !options.sync.is_empty() && vanished < 50 => {
+                vanished += 1;
+            }
+            Err(error) => return Err(lib(error)),
+        }
     }
-    Ok(Report {
+    write_stats(&options.out, &state, plan.before, plan.began.elapsed());
+    Ok(Round {
+        report: report(
+            &state,
+            instrumented,
+            start_edges,
+            started.elapsed(),
+            observed,
+        ),
+        touched: touched(&state, plan.observed),
+    })
+}
+
+/// Fuzzes `options.run` until `options.duration` has passed.
+///
+/// Every input costs time in proportion to the counters observed (about 0.67 ns each: the
+/// observer resets them, classifies the hit counts and the feedback scans them), and one binary
+/// carries the counters of every target. With `options.prune`, a **scan** round loads the corpus
+/// over every counter, in pieces of `options.chunk`; the rounds that fuzz then observe only the
+/// pieces some input touched, and after `options.recheck_execs` inputs the next scan looks at
+/// every counter again, so code that became reachable is not left out for good. The corpus is on
+/// disk, so each round loads it again.
+///
+/// # Errors
+/// When the corpus directories cannot be made or LibAFL refuses a step.
+pub fn fuzz(options: &Options) -> Result<Report> {
+    guard::install(guard::Config {
+        target: options.name.clone(),
+        sink: guard::Sink::Beside(options.out.join("crashes")),
+        rss_limit_mb: options.rss_limit_mb,
+        timeout: EXEC_TIMEOUT,
+    })
+    .context("start the monitor")?;
+    hooks::set_per_site(options.cmp_per_site);
+    let began = Instant::now();
+    let all = regions();
+    if !options.prune {
+        let plan = Plan {
+            observed: &all,
+            budget: options.duration,
+            max_execs: None,
+            with_seeds: true,
+            before: 0,
+            began,
+        };
+        return Ok(round(options, &plan)?.report);
+    }
+    let pieces = chunks(&all, options.chunk);
+    let mut before = 0;
+    let mut first = true;
+    let mut start_edges = 0;
+    loop {
+        let scan = Plan {
+            observed: &pieces,
+            budget: Duration::ZERO,
+            max_execs: None,
+            with_seeds: first,
+            before,
+            began,
+        };
+        let scanned = round(options, &scan)?;
+        if first {
+            start_edges = scanned.report.start_edges;
+            first = false;
+        }
+        before += scanned.report.executions;
+        let left = options.duration.saturating_sub(began.elapsed());
+        let keep = if scanned.touched.is_empty() {
+            pieces.clone()
+        } else {
+            scanned.touched
+        };
+        let fuzzing = Plan {
+            observed: &keep,
+            budget: left,
+            max_execs: Some(options.recheck_execs),
+            with_seeds: false,
+            before,
+            began,
+        };
+        let mut done = round(options, &fuzzing)?;
+        before += done.report.executions;
+        if began.elapsed() >= options.duration {
+            done.report.executions = before;
+            done.report.start_edges = start_edges;
+            done.report.elapsed = began.elapsed();
+            return Ok(done.report);
+        }
+    }
+}
+
+/// What a run did, from its state at the end.
+fn report<S: HasCorpus<BytesInput> + HasExecutions + HasNamedMetadata>(
+    state: &S,
+    instrumented: usize,
+    start_edges: usize,
+    elapsed: Duration,
+    observed: usize,
+) -> Report {
+    Report {
         instrumented,
         executions: *state.executions(),
         corpus: state.corpus().count(),
         start_edges,
-        end_edges: covered(&state),
-        elapsed: started.elapsed(),
-    })
+        end_edges: covered(state),
+        elapsed,
+        observed,
+    }
 }
 
 /// LibAFL's in-process executor is a process-wide singleton: two loops at once, as threads of
@@ -219,12 +549,97 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering::Relaxed;
 
+    /// How many executions began with a comparison log that was not empty.
+    static DIRTY_STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Notes whether the log held anything when it began, then logs two comparisons.
+    fn logs_two(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        if hooks::log_len() != 0 {
+            DIRTY_STARTS.fetch_add(1, Relaxed);
+        }
+        hooks::log_comparison(1, 2);
+        hooks::log_comparison(3, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn every_execution_starts_with_an_empty_comparison_log() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(logs_two, Duration::from_millis(500), out.path().join("a"));
+        options.seed = Some(2);
+        options.cmp_per_site = 0;
+        DIRTY_STARTS.store(0, Relaxed);
+        let report = fuzz(&options).expect("the loop runs");
+        assert!(report.executions > 5, "{report:?}");
+        assert_eq!(
+            DIRTY_STARTS.load(Relaxed),
+            0,
+            "an execution began with the entries of an earlier one"
+        );
+    }
+
+    #[test]
+    fn counters_are_cut_into_pieces_and_the_touched_ones_found() {
+        let pieces = chunks(&[(1000, 5), (2000, 2)], 2);
+        assert_eq!(pieces, [(1000, 2), (1002, 2), (1004, 1), (2000, 2)]);
+        assert_eq!(
+            chunks(&[(0, 3)], 0),
+            [(0, 1), (1, 1), (2, 1)],
+            "a size of 0 is 1"
+        );
+        assert!(chunks(&[], 4).is_empty());
+    }
+
+    /// Counts bytes below 16 only: one piece of a 16-counter cut is ever touched.
+    fn low(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let bytes = input.peek_bytes(input.len()).unwrap_or_default().to_vec();
+        for byte in bytes {
+            STAND_IN[usize::from(byte % 16)].fetch_add(1, Relaxed);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pruning_observes_only_the_pieces_an_input_touched_and_rechecks() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(low, Duration::from_secs(2), out.path().join("a"));
+        options.seed = Some(3);
+        options.chunk = 16;
+        options.recheck_execs = 300;
+        let pruned = fuzz(&options).expect("the loop runs");
+        // 256 stand-in counters in 16 pieces, of which only the first is touched.
+        assert_eq!(pruned.observed, 16, "{pruned:?}");
+        assert!(
+            pruned.executions > 300,
+            "more than one round ran: {pruned:?}"
+        );
+        options.prune = false;
+        options.out = out.path().join("b");
+        let whole = fuzz(&options).expect("the loop runs");
+        assert_eq!(whole.observed, 256, "{whole:?}");
+    }
+
+    #[test]
+    fn only_a_missing_file_is_a_vanished_one() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(is_vanished_file(&libafl::Error::os_error(missing, "read")));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!is_vanished_file(&libafl::Error::os_error(denied, "read")));
+        assert!(!is_vanished_file(&libafl::Error::unknown("x")));
+    }
+
     /// Bumps the stand-in counter as often as the first byte says: a different hit-count
     /// bucket is new coverage to `MaxMapFeedback`.
     fn bump(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let times: u8 = input.arbitrary()?;
         for _ in 0..times % 16 {
-            STAND_IN.fetch_add(1, Relaxed);
+            STAND_IN[0].fetch_add(1, Relaxed);
         }
         Ok(())
     }
@@ -236,11 +651,8 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = tempfile::tempdir().expect("a temporary directory");
         let options = Options {
-            run: bump,
-            duration: Duration::from_secs(1),
             seed: Some(7),
-            out: out.path().to_path_buf(),
-            seeds: Vec::new(),
+            ..Options::new(bump, Duration::from_secs(1), out.path().to_path_buf())
         };
         let report = fuzz(&options).expect("the loop runs");
         // An uninstrumented test binary registers no region of its own (another test of this
