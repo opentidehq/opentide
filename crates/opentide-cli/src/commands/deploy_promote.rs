@@ -871,7 +871,7 @@ mod tests {
         };
         let (outcome, _, after) = promote(&settings, &[("a.yaml", flow.as_bytes())], false, false);
         assert!(outcome.is_ok(), "{outcome:?}");
-        let written = String::from_utf8(after[0].to_vec()).unwrap();
+        let written = String::from_utf8(after[0].clone()).unwrap();
         assert_eq!(
             written,
             "name: R\nconfigurations:\n  splunk: {status: \"LIVE}\", query: x}\n"
