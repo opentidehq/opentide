@@ -369,6 +369,17 @@ def test_off_development_nothing_is_filed_and_the_issues_are_written(
     assert "not filed" in week["summary"].read_text()
 
 
+def test_a_single_shard_downloaded_straight_into_the_folder_is_read(
+    week: dict[str, Any], tmp_path: Path
+) -> None:
+    only = tmp_path / "only"
+    (tmp_path / "shards" / "replay-shard-0").rename(only)
+    week["args"].shards = only
+    week["args"].shard_count = 1
+    report(week)
+    assert "2 mutants sampled in 1 shard(s)" in week["summary"].read_text()
+
+
 def test_a_shard_that_did_not_report_is_named(week: dict[str, Any], tmp_path: Path) -> None:
     (tmp_path / "shards" / "replay-shard-1" / "status").unlink()
     report(week)

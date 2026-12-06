@@ -100,9 +100,9 @@ PARSER_CRATES = (
 TEST_PACKAGE = "opentide-fuzz"
 #: Mutants drawn from each crate.
 PER_CRATE = 200
-#: Seconds a mutant of the replay takes (the crate and the harness rebuild, then the
-#: replay), until a week's report has measured it: the plan's estimate.
-REPLAY_SECONDS = 90.0
+#: Seconds a mutant of the replay takes (the crate and the harness rebuild, then the replay;
+#: the first run's log: 60 to 330 of build and 120 of test): the plan's estimate.
+REPLAY_SECONDS = 180.0
 #: The label of the issues this files, and the hidden marker of their keys. Not the
 #: nightly's `mutants`: its keys are survivors of a package's own tests.
 LABEL = "fuzz-mutants"
@@ -361,11 +361,20 @@ def group_by_crate(mutants: Sequence[Any]) -> list[Any]:
     return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
 
 
+def shard_folder(root: Path, index: int) -> Path:
+    """Where shard `index`'s artifact is: `replay-shard-<index>` under `root`, or `root` itself
+    when it is the only one (download-artifact puts a single match straight into its path)."""
+    named = root / f"replay-shard-{index}"
+    if not named.is_dir() and (root / "mutants.out").is_dir():
+        return root
+    return named
+
+
 def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
-    shards = [nm.read_shard(args.shards / f"replay-shard-{i}", i) for i in range(args.shard_count)]
+    shards = [nm.read_shard(shard_folder(args.shards, i), i) for i in range(args.shard_count)]
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
