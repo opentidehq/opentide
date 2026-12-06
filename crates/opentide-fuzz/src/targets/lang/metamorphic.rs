@@ -181,13 +181,14 @@ fn parentheses_balance(text: &str) -> bool {
     depth == 0
 }
 
-/// Whether `text` starts with a KQL statement (`let`, `declare`), as a whole word.
-fn starts_a_statement(text: &str) -> bool {
-    let word = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .next()
-        .unwrap_or_default();
-    word.eq_ignore_ascii_case("let") || word.eq_ignore_ascii_case("declare")
+/// Whether the KQL tree of `text` is one query and nothing else: no `let`,
+/// `declare` or other statement beside it (a statement is no expression to
+/// put in parentheses: `let x = 1` alone is a query, `(let x = 1)` is not).
+fn is_one_query(text: &str) -> bool {
+    use opentide_kql::SyntaxKind as K;
+    let root = opentide_kql::inspect::tree(text);
+    let mut nodes = root.children();
+    matches!((nodes.next(), nodes.next()), (Some(only), None) if only.kind() == K::QUERY)
 }
 
 /// The text with parentheses put round what they leave the meaning of: a
@@ -203,7 +204,7 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
         // nor is a statement: `let x = 1` alone is a query (it needs no `;`
         // after the last statement), and `(let x = 1)` is not one.
         LanguageId::Kql
-            if !text.contains(';') && !trimmed.starts_with('.') && !starts_a_statement(trimmed) =>
+            if !text.contains(';') && !trimmed.starts_with('.') && is_one_query(text) =>
         {
             Some(format!("({text}\n)"))
         }
@@ -250,7 +251,16 @@ mod tests {
     #[test]
     fn a_kql_statement_is_not_wrapped_in_parentheses() {
         // `let r=n` alone is a query, and `(let r=n)` is not one (#2979).
-        for text in ["let r=n", "  LET r = 1", "declare query_parameters(p:int)"] {
+        for text in [
+            "let r=n",
+            "  LET r = 1",
+            "\n\nlet r=n",
+            "// c\nlet r=n",
+            "set notruncation",
+            "declare query_parameters(p:int)",
+            "alias database d = cluster('c').database('d')",
+            "restrict access to (T)",
+        ] {
             assert_eq!(parenthesised(LanguageId::Kql, text), None, "{text}");
         }
         assert_eq!(
