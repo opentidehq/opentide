@@ -34,14 +34,7 @@ pub fn exercise(language: LanguageId, text: &str) {
     let repairs = opentide_parse::repairs();
     let mended = opentide_analysis::tide::repairs();
     let work = Work::read(language);
-    let response = opentide_analysis::analyze(
-        &host,
-        AnalyzeRequest {
-            uri: path.to_string(),
-            language,
-            text: text.to_string(),
-        },
-    );
+    let response = ask(&host, path, language, text);
     // What a client is given is right, not only present: every range ends in
     // the text on a character (UTF-8 and UTF-16), the tokens tile it, the
     // tree is the text.
@@ -62,12 +55,6 @@ pub fn exercise(language: LanguageId, text: &str) {
     }
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
-    }
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
-        let _ = opentide_analysis::hover(&host, language, text, offset);
-        let _ = opentide_analysis::completions(&host, language, text, offset);
-        let _ = opentide_analysis::signature_help(&host, language, text, offset);
     }
     // The work is read before the answer is asked for a second time, so that
     // an input run twice carries no more counts than the others.
@@ -105,6 +92,52 @@ pub fn exercise(language: LanguageId, text: &str) {
         mended,
         "{language:?}: a scalar map took a repair"
     );
+}
+
+/// Every request an editor makes of `text`, as the targets make them: the
+/// analysis, then hover, completion and signature help at four offsets. What
+/// the work budgets (`oracles::budgets`) are measured over.
+fn ask(
+    host: &MemoryWorkspace,
+    path: &str,
+    language: LanguageId,
+    text: &str,
+) -> opentide_analysis::AnalyzeResponse {
+    let response = opentide_analysis::analyze(
+        host,
+        AnalyzeRequest {
+            uri: path.to_string(),
+            language,
+            text: text.to_string(),
+        },
+    );
+    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
+        let offset = text.floor_char_boundary(offset);
+        let _ = opentide_analysis::hover(host, language, text, offset);
+        let _ = opentide_analysis::completions(host, language, text, offset);
+        let _ = opentide_analysis::signature_help(host, language, text, offset);
+    }
+    response
+}
+
+/// The work counter `budgets` holds `language` to, grown over the requests of
+/// one input (`ask`, as [`exercise`] makes them): EQL's analysis steps, SPL's
+/// nested scans (debug builds), `None` for a language with no such budget.
+/// What `tests/budgets.rs` sweeps to measure the budgets.
+#[must_use]
+pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
+    let host = MemoryWorkspace {
+        files: vec![(QUERY_PATH.to_string(), text.to_string())],
+    };
+    let before = Work::read(language);
+    let _ = ask(&host, QUERY_PATH, language, text);
+    let now = Work::read(language);
+    match language {
+        LanguageId::Eql => Some(now.steps.saturating_sub(before.steps) as u64),
+        #[cfg(debug_assertions)]
+        LanguageId::Spl => Some(now.nested.saturating_sub(before.nested) as u64),
+        _ => None,
+    }
 }
 
 /// What the analysis of `text` answers, as a value two runs can be compared
