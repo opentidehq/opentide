@@ -542,3 +542,158 @@ def test_the_marker_counts_only_on_the_bodys_last_line() -> None:
 def test_a_shards_time_box_grows_with_a_longer_run() -> None:
     assert nf.timeout_minutes({"targets": ["a", "b"], "minutes": 30.0}) == 120
     assert nf.timeout_minutes({"targets": ["a"], "minutes": 180.0}) == 240
+
+
+# --- Reach over the merged corpus ----------------------------------------------
+
+
+def write_target_map(folder: Path, target: str, files: dict[str, list[list[int]]]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{target}.json").write_text(
+        json.dumps({"version": 1, "target": target, "files": files}), encoding="utf-8"
+    )
+
+
+class FakeReachCall:
+    """`cargo xtask coverage fuzz|gate`: the replay writes `reach.json`, the gate prints a table."""
+
+    def __init__(self, out: Path, gate_code: int = 0, replay_code: int = 0):
+        self.out, self.gate_code, self.replay_code = out, gate_code, replay_code
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str], stdout_path: Path | None = None) -> int:
+        self.calls.append(list(argv))
+        if argv[3] == "fuzz":
+            if self.replay_code == 0:
+                (self.out / "reach.json").write_text('{"version":1,"crates":{}}')
+                write_target_map(
+                    self.out / "reach-by-target",
+                    "kql",
+                    {"crates/opentide-kql/src/lib.rs": [[1, 3], [7, 7]]},
+                )
+            return self.replay_code
+        assert stdout_path is not None
+        stdout_path.write_text("## Fuzz reach per crate\n\n| Crate |\n")
+        return self.gate_code
+
+
+def reach_args(tmp_path: Path, previous: Path | None = None, dry_run: bool = False) -> Any:
+    return argparse.Namespace(
+        corpus=tmp_path / "corpus", previous=previous, out=tmp_path / "reach", dry_run=dry_run
+    )
+
+
+def test_the_reach_commands_gate_the_replays_reach_json_against_the_previous(
+    tmp_path: Path,
+) -> None:
+    commands = nf.reach_commands(tmp_path / "c", tmp_path / "o", tmp_path / "p" / "reach.json")
+    assert commands["replay"] == [
+        "cargo", "xtask", "coverage", "fuzz", "--corpus", str(tmp_path / "c"),
+        "--out", str(tmp_path / "o"),
+    ]  # fmt: skip
+    assert commands["gate"] == [
+        "cargo", "xtask", "coverage", "gate", "--fuzz", str(tmp_path / "o" / "reach.json"),
+        "--previous", str(tmp_path / "p" / "reach.json"),
+    ]  # fmt: skip
+    assert "--previous" not in nf.reach_commands(tmp_path / "c", tmp_path / "o", None)["gate"]
+
+
+def test_a_target_summary_counts_files_lines_and_crates(tmp_path: Path) -> None:
+    write_target_map(
+        tmp_path, "kql",
+        {
+            "crates/opentide-kql/src/a.rs": [[1, 3], [7, 7]],
+            "crates/opentide-parse/src/b.rs": [[5, 5]],
+        },
+    )  # fmt: skip
+    write_target_map(tmp_path, "tide", {})
+    (tmp_path / "broken.json").write_text("{not json")
+    text = nf.target_summary(tmp_path)
+    assert "| kql | 2 | 5 | 2 (opentide-kql, opentide-parse) |" in text
+    assert "| tide | 0 | 0 | 0 () |" in text
+    assert "2 targets" in text, "the unreadable map is skipped, not counted"
+    assert "No target map" in nf.target_summary(tmp_path / "none")
+
+
+def test_the_reach_passes_the_previous_night_and_summarises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    (previous / "reach.json").write_text("{}")
+    call = FakeReachCall(tmp_path / "reach")
+    assert nf.reach(reach_args(tmp_path, previous), call) == 0
+    assert [c[3] for c in call.calls] == ["fuzz", "gate"]
+    assert call.calls[1][-2:] == ["--previous", str(previous / "reach.json")]
+    text = summary.read_text(encoding="utf-8")
+    assert "Fuzz reach per crate" in text and "| kql | 1 | 4 |" in text
+
+
+def test_the_first_night_gates_the_floors_alone(tmp_path: Path) -> None:
+    call = FakeReachCall(tmp_path / "reach")
+    # No folder, and a folder of an artifact that held no reach.json, are the same.
+    (tmp_path / "empty").mkdir()
+    for previous in (None, tmp_path / "none", tmp_path / "empty"):
+        call.calls.clear()
+        assert nf.reach(reach_args(tmp_path, previous), call) == 0
+        assert "--previous" not in call.calls[1]
+
+
+def test_a_gate_that_fails_fails_the_job_after_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    call = FakeReachCall(tmp_path / "reach", gate_code=1)
+    assert nf.reach(reach_args(tmp_path), call) == 1
+    assert "Fuzz reach per target" in summary.read_text(encoding="utf-8")
+    assert "::error::fuzz reach fell below" in capsys.readouterr().out
+
+
+def test_a_replay_that_wrote_nothing_is_not_gated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    call = FakeReachCall(tmp_path / "reach", replay_code=101)
+    assert nf.reach(reach_args(tmp_path), call) == 1
+    assert [c[3] for c in call.calls] == ["fuzz"], "no gate over a missing reach.json"
+    assert "::error::coverage fuzz exited 101" in capsys.readouterr().out
+
+
+def test_the_reach_dry_run_prints_the_commands_and_runs_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    call = FakeReachCall(tmp_path / "reach")
+    assert nf.reach(reach_args(tmp_path, dry_run=True), call) == 0
+    assert call.calls == []
+    out = capsys.readouterr().out
+    assert "replay: cargo xtask coverage fuzz --corpus" in out and "gate: cargo xtask" in out
+
+
+def test_the_command_line_runs_a_reach_dry_run(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/nightly_fuzz.py"), "reach",
+         "--corpus", str(tmp_path), "--dry-run"],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert "coverage gate --fuzz " in done.stdout and "fuzz-reach/reach.json" in done.stdout
+
+
+def test_the_reach_commands_name_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay runs from the harness crate's folder, where `fuzz-corpus` is not."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prev").mkdir()
+    (tmp_path / "prev" / "reach.json").write_text("{}")
+    call = FakeReachCall(tmp_path / "out")
+    args = argparse.Namespace(
+        corpus=Path("corpus"), previous=Path("prev"), out=Path("out"), dry_run=False
+    )
+    assert nf.reach(args, call) == 0
+    replay, gate = call.calls
+    assert replay[replay.index("--corpus") + 1] == str(tmp_path / "corpus")
+    assert replay[replay.index("--out") + 1] == str(tmp_path / "out")
+    assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")

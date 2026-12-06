@@ -168,6 +168,14 @@ class's) and `targets` (comma-separated). A new target needs an entry under `[ta
 `python3 scripts/ci/nightly_fuzz.py report --triage DIR --dry-run` prints the issues a triage
 folder would file.
 
+After the merge, the `reach` job replays the merged corpus under cargo llvm-cov
+(`cargo xtask coverage fuzz --corpus <merged>`) and gates each crate's reach with `cargo xtask
+coverage gate --fuzz` (the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]` table, against
+the last night's `reach.json`). It uploads `reach.json` and `reach-by-target/` as the `fuzz-reach`
+artifact (30 days) and lists each target's reach in the job summary. To run it by hand on a
+downloaded corpus: `python3 scripts/ci/nightly_fuzz.py reach --corpus <folder> [--previous <folder
+with reach.json>] [--dry-run]`.
+
 The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
 and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
 `Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
