@@ -669,10 +669,27 @@ macro_rules! language {
             }
         )*
 
+        // The same, for a language whose generator writes the dialect of the
+        // platform the setting names (the profile of YARA).
+        $(
+            fn $pfunction(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+                let drawn = generated(u);
+                let setting = draw(u, LanguageId::$planguage);
+                if drawn {
+                    let query = $pgenerator(u, setting.platform);
+                    exercise_at(LanguageId::$planguage, &query, &setting, Effort::Light);
+                } else {
+                    exercise_with(LanguageId::$planguage, text(u), &setting);
+                }
+                Ok(())
+            }
+        )*
+
         /// The language targets, in the order the first fuzz binaries had, and
         /// `query_at`.
         pub const TARGETS: &[Target] = &[
             $(Target { name: $gname, format: 3, run: $gfunction },)*
+            $(Target { name: $pname, format: 3, run: $pfunction },)*
             $(Target { name: $name, format: 2, run: $function },)*
             Target { name: "query_at", format: 1, run: query_at::run },
         ];
