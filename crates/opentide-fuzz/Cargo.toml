@@ -43,6 +43,7 @@ opentide-core = { workspace = true, features = ["digest", "markdown", "shell"] }
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
 opentide-datadog.workspace = true
+opentide-ecs.workspace = true
 opentide-eql.workspace = true
 opentide-esql.workspace = true
 # `install_tide_fields`, which the `catalogs` target calls on its own (#2781), and `keywords`

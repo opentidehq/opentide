@@ -3996,6 +3996,7 @@ dependencies = [
  "opentide-core",
  "opentide-cql",
  "opentide-datadog",
+ "opentide-ecs",
  "opentide-eql",
  "opentide-esql",
  "opentide-exabeam",
