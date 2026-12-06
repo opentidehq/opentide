@@ -215,6 +215,19 @@ static CLEARS: AtomicU64 = AtomicU64::new(0);
 static ENTRIES: AtomicU64 = AtomicU64::new(0);
 static OVERFLOWED: AtomicU64 = AtomicU64::new(0);
 
+/// How many entries the comparison log holds now.
+#[cfg(test)]
+#[must_use]
+pub fn log_len() -> usize {
+    LOG.len()
+}
+
+/// Logs one comparison as the hooks do, for a test target that has no instrumented code.
+#[cfg(test)]
+pub fn log_comparison(left: u64, right: u64) {
+    LOG.record(left, right, 8, false);
+}
+
 /// Empties the comparison log: an execution starts with the log of its own input, not of the
 /// executions since the last observer reset.
 pub fn clear_log() {

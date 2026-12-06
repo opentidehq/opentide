@@ -465,6 +465,47 @@ fn cmin_to_another_folder_leaves_the_corpus_alone() {
 }
 
 #[test]
+fn cmin_refuses_to_minimise_committed_inputs_in_place_but_copies_them() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let seeds = out.path().join("crates/x/seeds/plant-bytes");
+    std::fs::create_dir_all(&seeds).expect("make the seeds");
+    std::fs::write(seeds.join("x"), b"x").expect("write");
+    std::fs::write(seeds.join("xx"), b"xx").expect("write");
+    let output = engine(&[
+        "cmin",
+        "plant-bytes",
+        "--dir",
+        seeds.to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
+    assert!(
+        text(&output.stderr).contains("committed inputs"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_dir(&seeds).expect("seeds").flatten().count(),
+        2,
+        "nothing deleted"
+    );
+    let copy = out.path().join("min");
+    let output = engine(&[
+        "cmin",
+        "plant-bytes",
+        "--dir",
+        seeds.to_str().expect("UTF-8"),
+        "--out",
+        copy.to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        std::fs::read_dir(&seeds).expect("seeds").flatten().count(),
+        2
+    );
+    assert_eq!(std::fs::read_dir(&copy).expect("copy").flatten().count(), 1);
+}
+
+#[test]
 fn cmin_leaves_out_an_input_that_kills_the_trace() {
     let out = tempfile::tempdir().expect("a temporary directory");
     let dir = out.path().join("corpus");

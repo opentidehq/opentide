@@ -207,10 +207,24 @@ pub fn trace_all(
     Ok(results)
 }
 
+/// The folders a minimisation in place must leave alone: what git holds (a crate's `seeds/` and
+/// `regressions/`, `crates/testdata`). `cmin` without an `--out` deletes the inputs it drops.
+#[must_use]
+pub fn is_committed(path: &Path) -> bool {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    path.components().any(|part| {
+        matches!(
+            part.as_os_str().to_str(),
+            Some("seeds" | "regressions" | "testdata" | "conformance")
+        )
+    })
+}
+
 /// Runs `cmin`.
 ///
 /// # Errors
-/// When a folder cannot be read or written.
+/// When a folder cannot be read or written, or when it would drop inputs in place from a
+/// folder git holds.
 pub fn cmin(options: &Options) -> Result<Outcome> {
     let mut files = Vec::new();
     for dir in &options.dirs {
@@ -220,6 +234,13 @@ pub fn cmin(options: &Options) -> Result<Outcome> {
         files.extend(crate::crashes::inputs(dir)?);
     }
     let in_place = options.dirs.len() == 1 && options.dirs[0] == options.out;
+    if in_place && is_committed(&options.dirs[0]) {
+        bail!(
+            "{} holds committed inputs (seeds, regressions, testdata): minimising it in place would delete \
+             them. Give an --out folder",
+            options.dirs[0].display()
+        );
+    }
     if options.dirs.len() > 1 && options.dirs.contains(&options.out) {
         bail!("--out is one of the folders being read: give a folder of its own");
     }
@@ -321,6 +342,21 @@ mod tests {
             .flat_map(|i| traced[i].edges.clone())
             .collect();
         assert_eq!(covered.len(), union_size(&traced), "no edge is lost");
+    }
+
+    #[test]
+    fn what_git_holds_is_not_minimised_in_place() {
+        for committed in [
+            "crates/opentide-fuzz/seeds/kql",
+            "/w/crates/opentide-fuzz/regressions/spl/x",
+            "crates/testdata/corpus/kql",
+            "crates/testdata/conformance/external/spl",
+        ] {
+            assert!(is_committed(Path::new(committed)), "{committed}");
+        }
+        for run in ["target/fuzz-out/kql/corpus", "/tmp/a/corpus", "out"] {
+            assert!(!is_committed(Path::new(run)), "{run}");
+        }
     }
 
     #[test]

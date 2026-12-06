@@ -549,6 +549,38 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering::Relaxed;
 
+    /// How many executions began with a comparison log that was not empty.
+    static DIRTY_STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Notes whether the log held anything when it began, then logs two comparisons.
+    fn logs_two(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        if hooks::log_len() != 0 {
+            DIRTY_STARTS.fetch_add(1, Relaxed);
+        }
+        hooks::log_comparison(1, 2);
+        hooks::log_comparison(3, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn every_execution_starts_with_an_empty_comparison_log() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(logs_two, Duration::from_millis(500), out.path().join("a"));
+        options.seed = Some(2);
+        options.cmp_per_site = 0;
+        DIRTY_STARTS.store(0, Relaxed);
+        let report = fuzz(&options).expect("the loop runs");
+        assert!(report.executions > 5, "{report:?}");
+        assert_eq!(
+            DIRTY_STARTS.load(Relaxed),
+            0,
+            "an execution began with the entries of an earlier one"
+        );
+    }
+
     #[test]
     fn counters_are_cut_into_pieces_and_the_touched_ones_found() {
         let pieces = chunks(&[(1000, 5), (2000, 2)], 2);

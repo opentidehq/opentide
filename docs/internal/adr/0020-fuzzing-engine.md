@@ -166,7 +166,7 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
 - **A supervisor, in the engine binary.** `opentide-fuzz-engine run <target>` starts one `worker`
   process per core (`--cores N`) and starts it again from its on-disk corpus when it ends on a
   crash, at most 100 times in a run (`--max-restarts`), until the time is up or, with
-  `--plateau-seconds`, until no core has made a corpus entry for that long (an entry is a new edge or a
+  `--plateau-seconds` (`cargo xtask fuzz run` takes `--plateau-minutes`), until no core has made a corpus entry for that long (an entry is a new edge or a
   new hit-count bucket). It is in the engine, not in xtask, so that its tests run the binary
   (`crates/opentide-fuzz-engine/tests/operations.rs`) and `cargo xtask fuzz run` only builds the
   engine and forwards. Each core has `<out>/cores/<n>/`; the cores read each other's `corpus/` through
@@ -180,7 +180,10 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   bug into many). A panic in the standard library or a dependency takes the first frame of ours from
   the backtrace. A run past 2 s is `timeout` and memory past the cap is `out-of-memory`; a death
   with neither (a stack overflow) has the signature `crash: ...` from a probe. The supervisor keeps
-  the smallest input for each signature in `<out>/crashes/`.
+  the smallest input for each signature in `<out>/crashes/`. Under the default cap, memory that
+  grows quickly can show as a `timeout` (a run is 2 s long and the monitor polls every 25 ms, but a
+  target that holds 4 GB and swaps is slow before it is large): read a `timeout` signature with
+  that in mind and rerun it with `--rss-limit-mb` lower.
 - **The limits are the engine's own thread.** A monitor polls every 25 ms for a run past 2 s and
   for a resident set past 4 GB (`--rss-limit-mb`; `VmRSS` of `/proc/self/status`, as libFuzzer's
   `-rss_limit_mb` does, not `RLIMIT_AS`, which counts the address space thread stacks reserve). It
