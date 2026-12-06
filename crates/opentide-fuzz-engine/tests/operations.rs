@@ -201,7 +201,6 @@ fn a_timeout_with_the_work_on_a_spinning_thread_is_saved_whole() {
 /// A panic on a thread of the target's own, with the main thread waiting: the input is saved
 /// whole with the panic's signature, again and again.
 #[test]
-#[expect(clippy::expect_used, reason = "a test")]
 fn a_panic_on_a_thread_of_the_target_is_saved_whole_with_its_signature() {
     for seed in ["1", "2", "3"] {
         let out = tempfile::tempdir().expect("a temporary directory");
