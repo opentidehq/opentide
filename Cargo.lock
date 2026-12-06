@@ -3619,6 +3619,7 @@ dependencies = [
  "opentide-workspace",
  "opentide-yara",
  "opentide-yaral",
+ "proptest",
  "rayon",
  "regex",
  "ryu",

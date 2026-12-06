@@ -116,8 +116,8 @@ impl Kind {
                 format!("\n| take {n}"),
             ),
             Self::Cql => {
-                let pipe = if cql_trailing_pipe(&blank) { "" } else { "| " };
-                (cql_limited(&blank), format!("\n{pipe}head(limit={n})"))
+                let pipe = if cql_trailing_pipe(text) { "" } else { "| " };
+                (cql_limited(text), format!("\n{pipe}head(limit={n})"))
             }
             Self::Esql => (
                 any_stage(&blank, &["limit"], false),
@@ -136,28 +136,129 @@ impl Kind {
     }
 }
 
-/// The top-level steps of a CQL pipeline: the text split at the pipes that
-/// are not inside brackets (`text` has its strings and comments blanked).
-fn cql_steps(text: &str) -> Vec<&str> {
-    let mut steps = Vec::new();
-    let (mut depth, mut from) = (0_i32, 0);
-    for (at, c) in text.char_indices() {
+/// The top-level steps of a CQL pipeline, read from the raw text: split at
+/// the pipes that are outside brackets, strings, comments and regex literals.
+/// A string is one `"` atom, a comment is dropped, and a regex literal
+/// (`/body/flags`, where an atom may start: at the start, or after `=`, `|`,
+/// `(`, `,`, `:`, `<`, `>`, `!` or `~`) is one `/` atom, so a pipe or a bracket
+/// inside it counts for nothing, as the lexer reads it (a body is one or more
+/// of anything but `/`, `\`, `[` and a line break, an escape, or a class).
+fn cql_steps(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut steps = vec![String::new()];
+    let (mut depth, mut at) = (0_i32, 0);
+    let mut previous: Option<char> = None;
+    while let Some(&c) = chars.get(at) {
+        let next = chars.get(at + 1).copied();
+        if c == '"' {
+            at += 1;
+            while let Some(&d) = chars.get(at) {
+                at += 1;
+                if d == '\\' {
+                    at += 1;
+                } else if d == '"' {
+                    break;
+                }
+            }
+            put(&mut steps, '"');
+            previous = Some('"');
+            continue;
+        }
+        if c == '/' && next == Some('/') {
+            while chars.get(at).is_some_and(|d| *d != '\n') {
+                at += 1;
+            }
+            continue;
+        }
+        if c == '/' && next == Some('*') {
+            at += 2;
+            while chars.get(at).is_some()
+                && !(chars.get(at) == Some(&'*') && chars.get(at + 1) == Some(&'/'))
+            {
+                at += 1;
+            }
+            at += 2;
+            continue;
+        }
+        if c == '/'
+            && previous.is_none_or(|p| "=|(,:<>!~".contains(p))
+            && let Some(end) = regex_end(&chars, at)
+        {
+            put(&mut steps, '/');
+            previous = Some('/');
+            at = end;
+            continue;
+        }
         match c {
             '(' | '{' | '[' => depth += 1,
             ')' | '}' | ']' => depth -= 1,
             '|' if depth == 0 => {
-                steps.extend(text.get(from..at));
-                from = at + 1;
+                steps.push(String::new());
+                previous = Some('|');
+                at += 1;
+                continue;
             }
             _ => {}
         }
+        put(&mut steps, c);
+        if !c.is_whitespace() {
+            previous = Some(c);
+        }
+        at += 1;
     }
-    steps.extend(text.get(from..));
     steps
 }
 
-/// A top-level step is a `head(` or `tail(` call, the name right before the
-/// bracket.
+/// `c` at the end of the last step.
+fn put(steps: &mut [String], c: char) {
+    if let Some(step) = steps.last_mut() {
+        step.push(c);
+    }
+}
+
+/// Where the regex literal that opens at `open` (a `/`) ends, flags included:
+/// `None` when no body or no closing slash on the line reads as one.
+fn regex_end(chars: &[char], open: usize) -> Option<usize> {
+    let mut at = open + 1;
+    let start = at;
+    loop {
+        match *chars.get(at)? {
+            '/' => break,
+            '\n' | '\r' => return None,
+            '\\' => {
+                if matches!(chars.get(at + 1), None | Some('\n' | '\r')) {
+                    return None;
+                }
+                at += 2;
+            }
+            '[' => {
+                at += 1;
+                loop {
+                    match *chars.get(at)? {
+                        ']' => break,
+                        '\n' | '\r' => return None,
+                        '\\' => at += 2,
+                        _ => at += 1,
+                    }
+                }
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    if at == start {
+        return None;
+    }
+    at += 1;
+    while chars.get(at).is_some_and(|c| c.is_alphabetic()) {
+        at += 1;
+    }
+    Some(at)
+}
+
+/// A top-level step is a `head(` or `tail(` call: the name right before the
+/// bracket. (A head inside a `join({..})` or a `case {..}` is not one; a bare
+/// `{..}` or `[..]` step is no CQL, and the engine says so.)
 fn cql_limited(text: &str) -> bool {
     cql_steps(text).iter().any(|step| {
         let step = step.trim_start();
@@ -171,9 +272,10 @@ fn cql_limited(text: &str) -> bool {
     })
 }
 
-/// The last thing in the text is a pipe.
+/// The last thing in the query is a pipe: a last step with nothing in it.
 fn cql_trailing_pipe(text: &str) -> bool {
-    text.trim_end().ends_with('|')
+    let steps = cql_steps(text);
+    steps.len() > 1 && steps.last().is_some_and(|step| step.trim().is_empty())
 }
 
 /// A stage (the text after a pipe) that starts with one of `words`, in any
@@ -280,8 +382,17 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     // (#2809), so it has no stage to expect; KQL has no block comment, where
     // the rewriter's blanking and the mask's differ.
     let control = query.trim_start().starts_with('.');
+    if well_formed && control && kind == Kind::Kql {
+        // A control command is left as written (#2809).
+        assert_eq!(
+            once,
+            query.trim_end().trim_end_matches(';').trim_end(),
+            "a control command was changed: {query:?}"
+        );
+    }
     let block_comment = kind == Kind::Kql && query.contains("/*");
-    if well_formed && !control && !block_comment {
+    let cql_quotes = kind == Kind::Cql && query.contains(['\'', '`']);
+    if well_formed && !control && !block_comment && !cql_quotes {
         let expected = kind.expected(query, limit);
         assert_eq!(
             once, expected,
@@ -437,6 +548,12 @@ const CQL: Dialect = Dialect {
         "| ImageFileName=/cmd/i",
         "| select([aid, ImageFileName])",
         "| \"head(3)\" = x",
+        "| name=/a|b/",
+        "| /x(/",
+        "| f=/(/",
+        "| /[(|]/i",
+        "| f=/x | head(3)/",
+        "| join({a=1 | head(3)})",
     ],
     tails: COMMON_TAILS,
 };

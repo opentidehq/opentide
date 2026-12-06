@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 use arbitrary::Unstructured;
 
 pub mod generate;
+pub mod global;
 pub mod input;
 pub mod known;
 pub mod oracles;
@@ -41,6 +42,18 @@ pub struct Target {
     /// is a failure; the `Err` of an input too short or malformed for the
     /// target is not.
     pub run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>,
+}
+
+impl Target {
+    /// Runs the target on `u`, holding [`global::GLOBAL_STATE`]: the one path
+    /// the replay and the random runs take.
+    ///
+    /// # Errors
+    /// The target's own: an input too short or malformed for it.
+    pub fn call(&self, u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let _held = global::hold(self.name);
+        (self.run)(u)
+    }
 }
 
 /// Every target, the areas' in [`targets`] concatenated, in a fixed order.

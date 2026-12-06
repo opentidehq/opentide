@@ -24,7 +24,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut u = arbitrary::Unstructured::new(bytes);
-        let _ = (target.run)(&mut u);
+        let _ = target.call(&mut u);
     }));
     outcome.err().map(|payload| {
         payload
@@ -181,6 +181,8 @@ target! {
     // Needs tokio's paused clock: the feature that turns it on.
     #[cfg(feature = "paused-clock")]
     answers: answers_saved, answers_random;
+    core: core_saved, core_random;
+    catalogs: catalogs_saved, catalogs_random;
     extract: extract_saved, extract_random;
     share: share_saved, share_random;
     credentials: credentials_saved, credentials_random;
