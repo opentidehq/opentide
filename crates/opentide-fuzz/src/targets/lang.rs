@@ -175,6 +175,24 @@ pub fn exercise(language: LanguageId, text: &str) {
 /// analysis, hover, completion and signature help, so the Defender or the Graylog
 /// dialect, the rule profile and an ES|QL stack are all reached.
 pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
+    exercise_at(language, text, setting, Effort::Full);
+}
+
+/// How much of the editor a document is asked: all of it, or what a fuzzer can
+/// afford on every input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effort {
+    /// Twelve offsets and a language server session for every input.
+    Full,
+    /// Four offsets, and the twelve and the session for one input in sixteen
+    /// ([`oracles::sampled`]): a generated query is one of many a second, and a
+    /// session costs more than every other check together.
+    Light,
+}
+
+/// [`exercise_with`] at an [`Effort`].
+pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: Effort) {
+    let thorough = effort == Effort::Full || oracles::sampled(text.as_bytes());
     let path = match language {
         LanguageId::TideYaml => TIDE_PATH,
         _ => QUERY_PATH,
@@ -229,7 +247,11 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     for window in offsets(
         text,
         &response.tokens,
-        if text.len() <= EXTRA_MAX_INPUT { 12 } else { 4 },
+        if text.len() <= EXTRA_MAX_INPUT && thorough {
+            12
+        } else {
+            4
+        },
     )
     .chunks(2)
     {
@@ -269,7 +291,7 @@ pub fn exercise_with(language: LanguageId, text: &str, setting: &Setting) {
     }
     // The host's own dispatch, over a session: after the work is checked, as
     // the host converts the client's positions by a scan of the text.
-    if small && language != LanguageId::TideYaml {
+    if small && thorough && language != LanguageId::TideYaml {
         let offsets = offsets(text, &response.tokens, 3);
         server::drive(language, text, &offsets);
     }
@@ -574,7 +596,7 @@ macro_rules! language {
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
                     let query = $generator(u);
-                    exercise_with(LanguageId::$glanguage, &query, &setting);
+                    exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }
