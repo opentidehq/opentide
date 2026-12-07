@@ -350,4 +350,49 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_drawn_value_is_every_variant_json_has_and_arrays_of_values() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            let mut stack = vec![drawn];
+            while let Some(next) = stack.pop() {
+                kinds.insert(match &next {
+                    Json::Null => "null",
+                    Json::Bool(_) => "bool",
+                    Json::Int(_) => "int",
+                    Json::UInt(_) => "uint",
+                    Json::Float(_) => "float",
+                    Json::Str(_) => "str",
+                    Json::Array(items) => {
+                        stack.extend(items.iter().cloned());
+                        "array"
+                    }
+                    Json::Object(object) => {
+                        stack.extend(object.iter().map(|(_, m)| m.clone()));
+                        "object"
+                    }
+                });
+            }
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            [
+                "array", "bool", "float", "int", "null", "object", "str", "uint"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_first_byte_of_two_reads_a_number_and_a_larger_one_by_its_remainder() {
+        // The remainder by four, not a quotient or a sum: 6 and 10 are 2.
+        assert_eq!(facet_for(6), Facet::Numbers);
+        assert_eq!(facet_for(10), Facet::Numbers);
+        assert_eq!(facet_for(7), Facet::Toml);
+        assert_eq!(facet_for(5), Facet::Value);
+        assert_eq!(facet_for(9), Facet::Value);
+        assert_eq!(facet_for(8), Facet::Parsed);
+    }
 }
