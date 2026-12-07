@@ -298,7 +298,9 @@ fn unquote(line: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+/// One to four words to quote: the empty word, one with every quote and
+/// substitution in it, one with blanks, a made-up piece, or the input's text.
+fn shell_words(u: &mut Unstructured<'_>) -> Result<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(1..=4)? {
         words.push(match u.int_in_range(0..=5)? {
@@ -309,6 +311,11 @@ fn shell(u: &mut Unstructured<'_>) -> Result<()> {
             _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
         });
     }
+    Ok(words)
+}
+
+fn shell(u: &mut Unstructured<'_>) -> Result<()> {
+    let words = shell_words(u)?;
     for word in &words {
         assert_eq!(
             unquote(&shell_word(word)),
@@ -320,4 +327,105 @@ fn shell(u: &mut Unstructured<'_>) -> Result<()> {
     let line = shell_line(words.iter().map(String::as_str));
     assert_eq!(unquote(&line), Some(words.clone()), "{words:?} as {line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..300)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    type Facet = fn(&mut Unstructured<'_>) -> Result<()>;
+
+    fn left_by(run: Facet, bytes: &[u8]) -> (bool, usize) {
+        let mut u = Unstructured::new(bytes);
+        let outcome = run(&mut u).is_ok();
+        (outcome, u.len())
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_facet_by_its_remainder_by_six() {
+        let facets: [Facet; 6] = [words, ranges, lines, secrets, identifiers, shell];
+        for seed in 0..12 {
+            let tail = bytes_of(seed);
+            for (index, facet) in facets.iter().enumerate() {
+                for lap in [0_u8, 6, 12, 240] {
+                    let mut bytes = vec![index as u8 + lap];
+                    bytes.extend_from_slice(&tail);
+                    assert_eq!(
+                        left_by(run, &bytes),
+                        left_by(*facet, &tail),
+                        "byte {} of seed {seed}: facet {index}",
+                        bytes[0]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_made_up_text_is_made_of_every_piece_that_the_functions_tell_apart() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let text = piece(&mut Unstructured::new(&bytes), 16).expect("a piece");
+            assert!(text.chars().count() <= 16 * 2, "{text:?}");
+            for fragment in ["a", "b1", "é", "😀", " ", "\n", "-", "_", "\u{feff}", "*"] {
+                if text.contains(fragment) {
+                    seen.insert(fragment);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 10, "{seen:?}");
+        let empty = piece(&mut Unstructured::new(&[]), 16).expect("a piece");
+        assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn the_words_to_quote_include_the_empty_word_and_every_kind_of_hard_one() {
+        let mut empty = false;
+        let mut quoted = false;
+        let mut blanks = false;
+        let mut counts = std::collections::BTreeSet::new();
+        for seed in 0..400 {
+            let bytes = bytes_of(seed);
+            let drawn = shell_words(&mut Unstructured::new(&bytes)).expect("words");
+            counts.insert(drawn.len());
+            empty |= drawn.iter().any(String::is_empty);
+            quoted |= drawn
+                .iter()
+                .any(|w| w == "it's \"quoted\" $HOME `x` \\ end");
+            blanks |= drawn.iter().any(|w| w == " lead\ttab\nline ");
+        }
+        assert!(empty && quoted && blanks, "{empty} {quoted} {blanks}");
+        assert_eq!(counts.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_shell_reading_of_a_line_is_the_posix_one() {
+        assert_eq!(
+            unquote("a  'b c' \"d\\\"e\" f\\ g"),
+            Some(vec![
+                "a".to_owned(),
+                "b c".to_owned(),
+                "d\"e".to_owned(),
+                "f g".to_owned(),
+            ])
+        );
+        assert_eq!(unquote("''"), Some(vec![String::new()]));
+        assert_eq!(unquote("'open"), None);
+        assert_eq!(unquote("\"open"), None);
+        assert_eq!(unquote("a\\"), None);
+    }
 }
