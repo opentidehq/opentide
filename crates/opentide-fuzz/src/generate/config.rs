@@ -556,3 +556,290 @@ fn build(draw: &mut Draw<'_, '_>, faulty: bool) -> Config {
         fault,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use arbitrary::Unstructured;
+
+    use super::*;
+
+    fn seeded(seed: u32) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..256)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x.to_be_bytes()[0]
+            })
+            .collect()
+    }
+
+    /// `f` over 300 seeds, then over no bytes and over all ones.
+    fn over_seeds<T>(mut f: impl FnMut(&mut Draw<'_, '_>) -> T) -> Vec<T> {
+        let mut all: Vec<T> = (0..300)
+            .map(|seed| {
+                let data = seeded(seed);
+                let mut u = Unstructured::new(&data);
+                f(&mut Draw::new(&mut u))
+            })
+            .collect();
+        for data in [&[][..], &[0xff; 256][..]] {
+            let mut u = Unstructured::new(data);
+            all.push(f(&mut Draw::new(&mut u)));
+        }
+        all
+    }
+
+    fn keys(value: &Json) -> Vec<String> {
+        value
+            .as_object()
+            .map(|map| map.iter().map(|(key, _)| key.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn sizes(values: impl IntoIterator<Item = usize>) -> BTreeSet<usize> {
+        values.into_iter().collect()
+    }
+
+    fn array_len(value: &Json, key: &str) -> usize {
+        value.get(key).and_then(Json::as_array).map_or(0, Vec::len)
+    }
+
+    #[test]
+    fn a_config_finds_its_text_and_makes_a_folder_of_its_files() {
+        let config = Config {
+            files: vec![
+                File {
+                    path: "deployment.toml".to_owned(),
+                    value: Json::Null,
+                    text: "one".to_owned(),
+                },
+                File {
+                    path: "platforms/splunk.toml".to_owned(),
+                    value: Json::Null,
+                    text: "two".to_owned(),
+                },
+            ],
+            fault: None,
+        };
+        assert_eq!(config.text("deployment.toml"), Some("one"));
+        assert_eq!(config.text("platforms/splunk.toml"), Some("two"));
+        assert_eq!(config.text("sharing.toml"), None);
+        let folder = config.folder("/x/configurations");
+        assert_eq!(folder.path, "/x/configurations");
+        assert_eq!(
+            folder
+                .files
+                .iter()
+                .map(|(p, t)| (p.as_str(), t.as_str()))
+                .collect::<Vec<_>>(),
+            [("deployment.toml", "one"), ("platforms/splunk.toml", "two")]
+        );
+        assert_eq!(folder.folders, ["platforms"]);
+    }
+
+    #[test]
+    fn only_the_platforms_with_an_endpoint_get_an_ssl_setting() {
+        for platform in opentide_schema::platforms::PLATFORMS {
+            let seen: Vec<bool> = over_seeds(|d| setup(d, platform.id).get("ssl").is_some());
+            if matches!(platform.id, "datadog" | "exabeam" | "google_secops") {
+                assert!(seen.iter().all(|ssl| !ssl), "{}", platform.id);
+            } else {
+                assert!(seen.contains(&true), "{}", platform.id);
+                assert!(seen.contains(&false), "{}", platform.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tenant_names_one_or_both_strategies() {
+        let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+        for tenant in over_seeds(|d| tenant(d, "splunk")) {
+            if let Some(list) = tenant.get("strategies").and_then(Json::as_array) {
+                seen.insert(
+                    list.iter()
+                        .filter_map(|s| s.as_str().map(str::to_owned))
+                        .collect(),
+                );
+            }
+        }
+        let want: BTreeSet<Vec<String>> = [
+            vec!["PREVIEW".to_owned()],
+            vec!["RELEASE".to_owned()],
+            vec!["PREVIEW".to_owned(), "RELEASE".to_owned()],
+        ]
+        .into();
+        assert_eq!(seen, want);
+    }
+
+    #[test]
+    fn a_modifier_has_one_of_three_conditions() {
+        let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+        for modifier in over_seeds(modifier) {
+            let conditions = modifier.get("conditions").expect("conditions");
+            seen.insert(keys(conditions));
+        }
+        let want: BTreeSet<Vec<String>> = [
+            vec!["default".to_owned()],
+            vec!["status".to_owned()],
+            vec!["status".to_owned(), "flags".to_owned()],
+        ]
+        .into();
+        assert_eq!(seen, want);
+        for status in over_seeds(modifier)
+            .iter()
+            .filter_map(|m| m.get("conditions")?.get("status")?.as_array())
+        {
+            assert!(status.len() <= 2);
+        }
+    }
+
+    #[test]
+    fn a_platform_file_holds_its_identity_and_one_or_two_modifiers_and_tenants() {
+        let files = over_seeds(|d| platform_file(d, "elastic"));
+        for file in &files {
+            let identity = file.get("platform").expect("platform");
+            assert!(identity.get("enabled").and_then(Json::as_bool).is_some());
+            for key in ["modifiers", "tenants"] {
+                if let Some(list) = file.get(key) {
+                    assert!((1..=2).contains(&list.as_array().expect("list").len()));
+                }
+            }
+        }
+        for key in ["modifiers", "tenants"] {
+            assert_eq!(
+                sizes(
+                    files
+                        .iter()
+                        .filter(|f| f.get(key).is_some())
+                        .map(|f| array_len(f, key))
+                ),
+                [1, 2].into(),
+                "{key}"
+            );
+        }
+        // Tenant names are unique within a file.
+        for file in &files {
+            let names: Vec<&str> = file
+                .get("tenants")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.get("name")?.as_str())
+                .collect();
+            assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+        }
+    }
+
+    #[test]
+    fn a_deployment_always_has_development_and_production_and_the_others_by_chance() {
+        let all = over_seeds(deployment);
+        let names = |value: &Json| -> Vec<String> {
+            value
+                .get("statuses")
+                .and_then(Json::as_array)
+                .expect("statuses")
+                .iter()
+                .filter_map(|s| Some(s.get("name")?.as_str()?.to_owned()))
+                .collect()
+        };
+        for value in &all {
+            let names = names(value);
+            assert_eq!(&names[..2], ["DEVELOPMENT", "PRODUCTION"]);
+            assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+        }
+        // No bytes: no chance comes up. All ones: every one does.
+        let none = deployment(&mut Draw::new(&mut Unstructured::new(&[])));
+        assert_eq!(names(&none), ["DEVELOPMENT", "PRODUCTION"]);
+        let every = deployment(&mut Draw::new(&mut Unstructured::new(&[0xff; 256])));
+        let mut want: Vec<&str> = vec!["DEVELOPMENT", "PRODUCTION"];
+        want.extend(
+            STATUS_NAMES
+                .iter()
+                .filter(|n| !matches!(**n, "DEVELOPMENT" | "PRODUCTION")),
+        );
+        assert_eq!(names(&every), want);
+        let seen: BTreeSet<String> = all.iter().flat_map(names).collect();
+        assert_eq!(seen, STATUS_NAMES.iter().map(|n| (*n).to_owned()).collect());
+    }
+
+    #[test]
+    fn responders_are_written_exactly_when_there_are_teams() {
+        let none = deployment(&mut Draw::new(&mut Unstructured::new(&[])));
+        assert!(none.get("responders").is_none());
+        let every = deployment(&mut Draw::new(&mut Unstructured::new(&[0xff; 256])));
+        assert_eq!(array_len(&every, "responders"), 3);
+        assert!(every.get("default_responders").is_some());
+        for value in over_seeds(deployment) {
+            let teams = array_len(&value, "responders");
+            assert_eq!(value.get("responders").is_some(), teams > 0);
+            assert!(teams <= 3);
+            if value.get("default_responders").is_some() {
+                assert!(teams > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn sharing_has_one_or_two_misp_connectors() {
+        let all = over_seeds(sharing);
+        assert_eq!(
+            sizes(all.iter().map(|s| array_len(s, "misp"))),
+            [1, 2].into()
+        );
+        let empty = sharing(&mut Draw::new(&mut Unstructured::new(&[])));
+        assert_eq!(array_len(&empty, "misp"), 1);
+        let names: Vec<&str> = all
+            .iter()
+            .flat_map(|s| s.get("misp").and_then(Json::as_array).into_iter().flatten())
+            .filter_map(|c| c.get("name")?.as_str())
+            .collect();
+        assert!(names.iter().all(|n| n.starts_with("misp-")));
+    }
+
+    #[test]
+    fn lint_is_a_table_with_each_section_now_and_then() {
+        let all = over_seeds(lint);
+        assert!(all.iter().all(|l| l.as_object().is_some()));
+        let seen: BTreeSet<String> = all.iter().flat_map(keys).collect();
+        let want: BTreeSet<String> = ["filenames", "metadata", "recommended", "placeholders"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(seen, want);
+        let every = lint(&mut Draw::new(&mut Unstructured::new(&[0xff; 64])));
+        assert_eq!(keys(&every).len(), 4);
+        assert!(keys(&lint(&mut Draw::new(&mut Unstructured::new(&[])))).is_empty());
+    }
+
+    #[test]
+    fn a_valid_folder_has_files_and_no_fault_and_one_file_for_each_platform() {
+        let all = over_seeds(configuration_without_fault);
+        assert!(all.iter().all(|config| config.fault.is_none()));
+        assert!(all.iter().any(|config| !config.files.is_empty()));
+        assert!(all.iter().any(|config| config.files.len() > 1));
+        let mut platforms_in_one = 0;
+        for config in &all {
+            let paths: Vec<&str> = config.files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!(
+                paths.iter().collect::<BTreeSet<_>>().len(),
+                paths.len(),
+                "{paths:?}"
+            );
+            for file in &config.files {
+                assert_eq!(file.text, render::toml(&file.value));
+            }
+            platforms_in_one =
+                platforms_in_one.max(paths.iter().filter(|p| p.starts_with("platforms/")).count());
+        }
+        assert!(platforms_in_one >= 2, "{platforms_in_one}");
+    }
+
+    #[test]
+    fn some_folders_have_a_fault() {
+        let all = over_seeds(configuration);
+        assert!(all.iter().any(|config| config.fault.is_some()));
+        assert!(all.iter().any(|config| config.fault.is_none()));
+    }
+}
