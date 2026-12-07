@@ -1091,7 +1091,7 @@ def test_the_plan_command_narrows_from_the_last_reach(tmp_path: Path) -> None:
     out = tmp_path / "plan"
     done = subprocess.run(
         [sys.executable, str(ROOT / "scripts/ci/nightly_fuzz.py"), "plan", "--no-corpus",
-         "--only", "kql,spl", "--out", str(out), "--config", str(CONFIG),
+         "--only", "kql,spl", "--baseline", "always", "--out", str(out), "--config", str(CONFIG),
          "--reach", str(folder), "--root", str(root)],
         check=False, capture_output=True, text=True,
     )  # fmt: skip
@@ -1123,7 +1123,7 @@ def test_the_baseline_runs_each_narrowed_target_on_both_builds(tmp_path: Path) -
         {**SHARD, "name": "b", "targets": ["tide"], "instrument": "", "class": "structured"},
     ]
     (plan / "shards.json").write_text(json.dumps(shards))
-    args = argparse.Namespace(plan=plan, work=tmp_path / "work", carried=None)
+    args = argparse.Namespace(plan=plan, work=tmp_path / "work")
     assert nf.baseline(args, call) == 0
     assert len(ran) == 2, "kql on both builds; tide, on every crate, is its own baseline"
     narrowed, full = ran
@@ -1138,7 +1138,8 @@ def test_the_baseline_runs_each_narrowed_target_on_both_builds(tmp_path: Path) -
     }
     assert kept["narrowed"]["instrument"] == "opentide-kql" and kept["full"]["instrument"] == ""
     assert kept["full"]["variant"] == "full" and kept["narrowed"]["target"] == "kql"
-    assert nf.baseline_timeout(shards) == 2 * 1 + nf.OVERHEAD_MINUTES
+    assert nf.baseline_timeout(nf.baseline_targets(shards)) == 2 * 1 + nf.OVERHEAD_MINUTES
+    assert all("--seeds" not in command for command in ran), "the carried corpus is left out"
 
 
 def test_the_table_shows_the_gain_of_the_narrowed_build_over_the_full_one(
@@ -1222,3 +1223,46 @@ def test_a_corpus_run_with_no_reach_instruments_every_crate(
     shards = json.loads((tmp_path / "plan" / "shards.json").read_text())
     assert shards[0]["instrument"] == ""
     assert "every crate instrumented" in capsys.readouterr().out
+
+
+def test_the_baseline_runs_weekly_or_when_asked() -> None:
+    import datetime
+
+    sunday, monday = datetime.date(2026, 12, 6), datetime.date(2026, 12, 7)
+    assert sunday.weekday() == nf.SUNDAY
+    assert nf.baseline_wanted("auto", sunday) and not nf.baseline_wanted("auto", monday)
+    assert nf.baseline_wanted("always", monday) and not nf.baseline_wanted("never", sunday)
+    with pytest.raises(ValueError, match="not auto, always or never"):
+        nf.baseline_wanted("sometimes", sunday)
+
+
+def test_a_plan_that_wants_no_baseline_asks_for_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    root = workspace(tmp_path / "ws")
+    folder = reach_folder(tmp_path, {"kql": KQL}, ALL)
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
+        no_corpus=True, reach=folder, fetch_reach=None, root=root, baseline="never",
+    )  # fmt: skip
+    assert nf.plan(args) == 0
+    assert "baseline-count=0" in capsys.readouterr().out
+    assert json.loads((tmp_path / "plan/shards.json").read_text())[0]["instrument"] != ""
+
+
+def test_a_baseline_run_that_never_reached_its_fuzzing_loop_shows_no_gain(
+    tmp_path: Path,
+) -> None:
+    """kql's 468 carried inputs took 114 s to load: a minute's run measured nothing (0 and 0)."""
+    for variant in ("narrowed", "full"):
+        stats_file(
+            tmp_path / "b", "kql", variant=variant, executions=4156, seconds=114.0,
+            fuzz_executions=0, fuzz_seconds=0.0, run_minutes=1.0, minutes=30,
+        )  # fmt: skip
+    stats_file(tmp_path / "s", "kql", instrument="opentide-kql")
+    base = {(r.target, r.variant): r for r in nf.read_throughput(tmp_path / "b")}
+    assert nf.speedup("kql", base) is None
+    text = nf.render_throughput(nf.read_throughput(tmp_path / "s"), baseline=base)
+    assert "| loading | loading | - |" in text
+    assert "mean gain" not in text, "no gain is claimed from runs that measured nothing"

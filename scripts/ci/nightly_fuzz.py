@@ -28,7 +28,9 @@ workflow adds around it. Nothing here runs on a pull request.
             would file and files nothing; `--file-issues` files them.
     baseline  Runs the targets whose shard has a narrowed instrument set for a minute on its
             narrowed build and a minute on the engine with every crate instrumented, from
-            the same corpus, so `throughput` can show the gain like for like (#2892).
+            the seeds, so `throughput` can show the gain like for like (#2892). It runs on a
+            Run workflow (`baseline: always`, the default there) and once a week (`auto`:
+            Sundays, UTC), not every night.
     reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
             coverage fuzz`, #2763), holds the per-crate reach to the floors and the
             ratchet of `xtask/coverage.toml`'s `[fuzz]` table (`coverage gate
@@ -54,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import hashlib
 import json
 import math
@@ -185,6 +188,9 @@ GROUP_GROWTH = 1.25
 #: Minutes the baseline run gives each narrowed target, on the engine with every crate
 #: instrumented (a manual run's shorter `minutes` wins).
 BASELINE_MINUTES = 1.0
+
+#: `date.weekday()` of a Sunday: the weekly baseline's day.
+SUNDAY = 6
 
 #: A set of crate names to instrument, or None: every crate.
 CrateSet = frozenset[str] | None
@@ -455,6 +461,9 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     shards = plan_shards(classes, class_of, targets, minutes, read_floors(args.config), sets)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shards.json").write_text(json.dumps(shards, indent=2) + "\n", encoding="utf-8")
+    mode = getattr(args, "baseline", "auto")
+    today = datetime.datetime.now(datetime.UTC).date()
+    wanted = baseline_targets(shards) if baseline_wanted(mode, today) else []
     matrix = {"include": [{"shard": s["name"], "timeout": timeout_minutes(s)} for s in shards]}
     write_outputs(
         {
@@ -462,8 +471,8 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
             "shard-count": str(len(shards)),
             "target-count": str(len(targets)),
             "corpus-run": previous,
-            "baseline-count": str(len(baseline_targets(shards))),
-            "baseline-timeout": str(baseline_timeout(shards)),
+            "baseline-count": str(len(wanted)),
+            "baseline-timeout": str(baseline_timeout(wanted)),
         }
     )
     rows = "".join(
@@ -474,6 +483,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
     summarise(
         f"### Fuzz plan: {len(targets)} targets in {len(shards)} shards\n\n"
         f"Corpus carried from run: {previous or 'none (the seeds only)'}\n\n"
+        f"Baseline (narrowed against full build): {len(wanted)} targets ({mode})\n\n"
         f"| Shard | Targets | Cores | Minutes each | Instrumented crates |\n"
         f"|---|---|---|---|---|\n{rows}"
     )
@@ -577,6 +587,13 @@ def keep_stats(
 # --- The baseline: every crate instrumented ------------------------------------
 
 
+def baseline_wanted(mode: str, today: datetime.date) -> bool:
+    """Whether the A/B baseline runs: `always`, `never`, or `auto` (Sundays, UTC: weekly)."""
+    if mode not in ("auto", "always", "never"):
+        raise ValueError(f"baseline: {mode!r} is not auto, always or never")
+    return mode == "always" or (mode == "auto" and today.weekday() == SUNDAY)
+
+
 def baseline_targets(shards: Sequence[Mapping[str, Any]]) -> list[tuple[str, Mapping[str, Any]]]:
     """The targets whose shard narrows the instrument set, each with its shard.
 
@@ -589,9 +606,9 @@ def baseline_minutes(shard: Mapping[str, Any]) -> float:
     return min(BASELINE_MINUTES, float(shard["minutes"]))
 
 
-def baseline_timeout(shards: Sequence[Mapping[str, Any]]) -> int:
+def baseline_timeout(wanted: Sequence[tuple[str, Mapping[str, Any]]]) -> int:
     """The baseline job's time box: two runs a target, and the overhead (two cold builds)."""
-    runs = 2 * sum(baseline_minutes(s) for _, s in baseline_targets(shards))
+    runs = 2 * sum(baseline_minutes(s) for _, s in wanted)
     return math.ceil(runs) + OVERHEAD_MINUTES
 
 
@@ -599,21 +616,23 @@ def baseline(args: argparse.Namespace, call: Callable[..., int] | None = None) -
     """Run each narrowed target on both builds, one after the other, for the same minute.
 
     The narrowed build is the shard's (`instrument`), the full one has every crate
-    instrumented; both start from the same carried corpus, so the gain is measured like for
-    like (a long run is slower than its first minutes: the shard's own rate is no baseline).
+    instrumented; both start from the target's seeds and regressions alone, so the gain is
+    measured like for like (a long run is slower than its first minutes: the shard's own rate
+    is no baseline). The carried corpus is left out: loading it can take longer than the
+    minute (kql's 468 inputs took 114 s), and a run that never reaches its fuzzing loop
+    measures nothing.
     The figures are `<work>/stats/<target>.narrowed.json` and `<target>.full.json`. Crashes and
     a failing run are not this job's: the shard files them, and the table says when no figures
     came.
     """
     shards = json.loads((args.plan / "shards.json").read_text(encoding="utf-8"))
-    carried = args.carried if args.carried and args.carried.is_dir() else None
     runner = call or _call
     for target, chosen in baseline_targets(shards):
         for variant, instrument in (("narrowed", chosen["instrument"]), ("full", "")):
             timed = {**chosen, "minutes": baseline_minutes(chosen), "plateau_minutes": None,
                      "instrument": instrument}  # fmt: skip
             out = args.work / "out" / f"{target}-{variant}"
-            command = shard_commands(timed, target, args.work, carried)["run"]
+            command = shard_commands(timed, target, args.work, None)["run"]
             command[command.index("--out") + 1] = str(out)
             sys.stdout.write(f"::group::baseline {target} ({variant})\n")
             code = runner(command)
@@ -757,6 +776,18 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
     return sorted(rows, key=lambda row: row.target)
 
 
+def measured(row: Throughput) -> bool:
+    """Whether a baseline run reached its fuzzing loop long enough to give a rate."""
+    return row.per_second > 0 and not row.mostly_loading
+
+
+def rate_cell(row: Throughput | None) -> str:
+    """A baseline run's rate for the table: `-` for none, `loading` for one that never got going."""
+    if row is None:
+        return "-"
+    return f"{row.per_second:,.0f}" if measured(row) else "loading"
+
+
 def speedup(target: str, baseline: Mapping[tuple[str, str], Throughput]) -> float | None:
     """The narrowed build's rate over the full build's, minus one (+0.46: 46% more inputs a second).
 
@@ -765,7 +796,7 @@ def speedup(target: str, baseline: Mapping[tuple[str, str], Throughput]) -> floa
     """
     narrowed = baseline.get((target, "narrowed"))
     full = baseline.get((target, "full"))
-    if narrowed is None or full is None or full.per_second <= 0:
+    if narrowed is None or full is None or not (measured(narrowed) and measured(full)):
         return None
     return narrowed.per_second / full.per_second - 1
 
@@ -802,8 +833,8 @@ def render_throughput(
             gain = speedup(row.target, baseline)
             cells = (
                 f"| {crate_count(row.instrument)} "
-                f"| {'-' if narrowed is None else f'{narrowed.per_second:,.0f}'} "
-                f"| {'-' if full is None else f'{full.per_second:,.0f}'} "
+                f"| {rate_cell(narrowed)} "
+                f"| {rate_cell(full)} "
                 f"| {'-' if gain is None else f'{gain:+.0%}'} "
             )
         lines.append(
@@ -821,7 +852,7 @@ def render_throughput(
             lines.append(
                 f"\n**Narrowed instrumentation:** {len(gains)} targets measured against the "
                 f"full build, mean gain {sum(gains) / len(gains):+.0%} (each build ran "
-                f"{BASELINE_MINUTES:g} minute, one after the other, from the same corpus).\n"
+                f"{BASELINE_MINUTES:g} minute, one after the other, from the seeds).\n"
             )
     if missing:
         lines.append(f"\n**No figures (the run did not finish?):** {', '.join(missing)}\n")
@@ -1225,6 +1256,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning.add_argument("--out", type=Path, default=Path("fuzz-plan"))
     planning.add_argument("--reach", type=Path, help="the last night's fuzz-reach folder")
     planning.add_argument("--fetch-reach", type=Path, metavar="DIR", help="download its reach")
+    planning.add_argument("--baseline", choices=("auto", "always", "never"), default="auto",
+                          help="the A/B baseline: auto is Sundays")  # fmt: skip
     planning.add_argument("--root", type=Path, default=Path(), help="the workspace root")
     planning.add_argument("--no-corpus", action="store_true", help="do not look for a corpus")
     sharding = commands.add_parser("shard", help="fuzz one shard's targets")
@@ -1243,7 +1276,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     basing = commands.add_parser("baseline", help="the narrowed targets on the full build")
     basing.add_argument("--plan", type=Path, default=Path("fuzz-plan"))
     basing.add_argument("--work", type=Path, default=Path("fuzz-work"))
-    basing.add_argument("--carried", type=Path, help="the last night's corpus")
     reporting = commands.add_parser("report", help="open an issue per new crash signature")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")

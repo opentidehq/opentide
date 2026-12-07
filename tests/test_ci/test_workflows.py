@@ -462,7 +462,7 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     assert "--fetch-reach" in plan_step["run"]
     assert jobs["plan"]["permissions"]["actions"] == "read"
     assert jobs["baseline"]["needs"] == ["plan", "fuzz"]
-    assert jobs["baseline"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["baseline"]["permissions"] == {"contents": "read"}
     assert "baseline" in jobs["throughput"]["needs"]
     # The throughput table only warns: it reads the shards' figures and writes nothing.
     assert jobs["throughput"]["permissions"] == {"contents": "read"}
