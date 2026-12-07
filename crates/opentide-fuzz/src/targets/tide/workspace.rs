@@ -1660,4 +1660,140 @@ mod tests {
             projection(&opentide_workspace::Index::default())
         );
     }
+
+    /// The workspaces of the spread that open, each with its generated form.
+    fn spread_workspaces(
+        seeds: std::ops::Range<u32>,
+    ) -> Vec<(Generated, Arc<MemoryFs>, Workspace)> {
+        seeds
+            .filter_map(|seed| {
+                let bytes = spread(seed);
+                let mut u = Unstructured::new(&bytes);
+                let mut draw = Draw::new(&mut u);
+                let generated = generated::workspace(&mut draw);
+                let fs = generated.fs();
+                let workspace = generated::open(&fs)?;
+                Some((generated, fs, workspace))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_keys_of_findings_are_their_places_sorted() {
+        let mut checked = 0;
+        for (_, _, workspace) in spread_workspaces(0..60) {
+            let report = run_lint(&workspace);
+            let got = keys(&report.findings);
+            assert_eq!(got.len(), report.findings.len());
+            assert!(got.windows(2).all(|pair| pair[0] <= pair[1]), "{got:?}");
+            for finding in &report.findings {
+                assert!(got.contains(&key(finding)), "{:?}", key(finding));
+            }
+            if got.len() >= 2 {
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no workspace of the spread has two findings");
+    }
+
+    #[test]
+    fn the_issues_of_a_workspace_are_what_validate_reports_sorted() {
+        let mut checked = 0;
+        for (_, _, workspace) in spread_workspaces(0..60) {
+            let validation = workspace.validate(&ValidateOptions::default());
+            let want = validation.report.issues.len() + validation.report.warnings.len();
+            let got = issues(&workspace);
+            assert_eq!(got.len(), want);
+            assert!(got.windows(2).all(|pair| pair[0] <= pair[1]), "{got:?}");
+            if want > 0 {
+                checked += 1;
+                for issue in validation
+                    .report
+                    .issues
+                    .iter()
+                    .chain(&validation.report.warnings)
+                {
+                    assert!(
+                        got.iter().any(|(code, ..)| *code == issue.code),
+                        "{}",
+                        issue.code
+                    );
+                }
+            }
+        }
+        assert!(checked > 0, "no workspace of the spread has a finding");
+    }
+
+    #[test]
+    fn lines_keep_their_breaks_whatever_they_are() {
+        assert_eq!(
+            lines_keeping_breaks("a\r\nb\rc\nd"),
+            ["a\r\n", "b\r", "c\n", "d"]
+        );
+        assert_eq!(lines_keeping_breaks("\r\n\r\n"), ["\r\n", "\r\n"]);
+        assert_eq!(lines_keeping_breaks("x\n"), ["x\n"]);
+        assert_eq!(lines_keeping_breaks("é\r\nü"), ["é\r\n", "ü"]);
+        assert!(lines_keeping_breaks("").is_empty());
+    }
+
+    #[test]
+    fn the_first_difference_names_the_line_and_both_sides() {
+        assert_eq!(
+            first_difference("a\nb\nc", "a\nX\nc"),
+            "line 2:\n   incremental: Some(\"b\")\n   full load:   Some(\"X\")"
+        );
+        assert_eq!(
+            first_difference("a\nb", "a"),
+            "line 2:\n   incremental: Some(\"b\")\n   full load:   None"
+        );
+        assert_eq!(
+            first_difference("same", "same"),
+            "line 2:\n   incremental: None\n   full load:   None"
+        );
+    }
+
+    /// Every file under `dir`, with its text.
+    fn files_under(fs: &MemoryFs, dir: &Path, into: &mut Vec<(PathBuf, String)>) {
+        for entry in fs.read_dir(dir).unwrap_or_default() {
+            let path = dir.join(&entry.name);
+            if fs.is_dir(&path) {
+                files_under(fs, &path, into);
+            } else if let Ok(bytes) = fs.read(&path) {
+                into.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+    }
+
+    /// An overlay writes each object as a file of its own family: a rule's file is a rule.
+    #[test]
+    fn an_overlay_writes_each_family_its_own_kind_of_object() {
+        let mut overlaid = 0;
+        for seed in 0..120u32 {
+            let bytes = spread(seed);
+            let mut u = Unstructured::new(&bytes);
+            let mut draw = Draw::new(&mut u);
+            let generated = generated::workspace(&mut draw);
+            let fs = generated.fs();
+            let Some(workspace) = generated::open(&fs) else {
+                continue;
+            };
+            let mut reach = Reach::default();
+            let mut written = Vec::new();
+            overlay_check(&mut draw, &fs, &workspace, &mut reach);
+            files_under(&fs, Path::new(ROOT), &mut written);
+            if reach.has("overlay") {
+                overlaid += 1;
+            }
+            for (path, text) in &written {
+                let path = path.to_string_lossy();
+                if path.contains("/objects/rules/") && reach.has("overlay") {
+                    assert!(!text.contains("objective::1.0"), "{path}: {text}");
+                }
+                if path.contains("/objects/objectives/") && reach.has("overlay") {
+                    assert!(!text.contains("rule::1.1"), "{path}: {text}");
+                }
+            }
+        }
+        assert!(overlaid > 0, "no input of the spread overlays an object");
+    }
 }

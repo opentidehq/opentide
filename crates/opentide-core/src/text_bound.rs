@@ -87,6 +87,21 @@ pub fn check_text(text: &str) -> Result<(), TextTooLarge> {
 mod tests {
     use super::*;
 
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn a_text_of_u32_max_bytes_is_too_large() {
+        // Zeroed pages are mapped lazily, and NUL is valid UTF-8: no memory is committed.
+        let len = u32::MAX as usize;
+        let text = String::from_utf8(vec![0u8; len]).expect("NUL bytes are UTF-8");
+        assert_eq!(
+            check_text(&text),
+            Err(TextTooLarge {
+                len: u64::from(u32::MAX)
+            })
+        );
+        assert!(check_text("a text").is_ok());
+    }
+
     #[test]
     fn the_bound_is_one_below_u32_max() {
         assert!(check_len(0).is_ok());
