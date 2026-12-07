@@ -5,14 +5,23 @@
 //! escape character for it (KQL writes a line feed `\n`). Every character with
 //! a named escape must be escaped wherever it appears, the escape character
 //! among them, so the table is also the set of characters that must not be
-//! left bare. [`write`] escapes a text by the table; [`read`] is the table run
-//! backwards, the decoder the proof holds it to.
+//! left bare. [`write()`] escapes a text by the table. `read` is the table's
+//! canonical decoder: strict, it refuses a bare character the table escapes
+//! and an escape with no code. It is defined over the output alone, so a
+//! reader can check it against a grammar.
 //!
-//! Proved with Verus (`cargo xtask verify`), for every table [`well_formed`]
+//! Proved with Verus (`cargo xtask verify`), for every table `well_formed`
 //! holds of and every text: `read(t, write(t, s)) == s`, and no character the
-//! table escapes is left bare in the output ([`no_bare`]). A table is checked
-//! by the language that owns it, once, in its proof (opentide-kql's
-//! `kql_string`).
+//! table escapes is left bare in the output (`no_bare`).
+//!
+//! **What a language proves when it brings a table**, once, in its own module:
+//! that the table is well formed, and that the language's real reader agrees
+//! with `read` on text with nothing bare (opentide-kql's
+//! `lemma_kql_read_agrees`: KQL's `kql_read` of such a body and a closing quote
+//! is `read`'s value). Its writer's round trip then follows from this
+//! module's theorems. A lenient runtime decoder (one that takes an unknown
+//! escape, a bare tab, or `\uXXXX`) gets a spec of its own and is proved to
+//! agree with `read` on `no_bare` text; it does not change `Escapes`.
 //!
 //! A writer whose escapes are more than one character after the escape
 //! character (the CI annotations' `%0A`), computed from the character (YAML's
@@ -30,13 +39,13 @@ verus! {
 pub struct Escapes {
     /// The character every escape starts with (`\`).
     pub escape: char,
-    /// The characters that are escaped, each with its code. The first entry
-    /// for a character is the one written.
+    /// The characters that are escaped, each with its code; a well-formed
+    /// table has one entry per character and per code.
     pub named: &'static [(char, char)],
 }
 
-/// The code of `c`: the first entry of `named` for it, `None` when it has
-/// none (it is written as it is).
+/// The code of `c`: its entry in `named` (the first, for a table that is not
+/// well formed), `None` when it has none (it is written as it is).
 pub open spec fn code_of(named: Seq<(char, char)>, c: char) -> Option<char>
     decreases named.len(),
 {
@@ -98,7 +107,7 @@ pub open spec fn written(t: Escapes, s: Seq<char>) -> Seq<char>
     }
 }
 
-/// The table run backwards: an escape character and a code give the
+/// The canonical (strict) decoder: an escape character and a code give the
 /// character the code names, any other character is itself. `None` for an
 /// escape character with no code after it, and for a character that must be
 /// escaped standing bare.
@@ -307,8 +316,8 @@ pub fn code(table: &Escapes, ch: char) -> (r: Option<char>)
 
 /// `s` escaped by `t`, appended to `out`.
 ///
-/// Proved: `out` gains exactly [`written`]`(t, s)`, which [`read`] gives back
-/// as `s` and in which nothing is bare ([`lemma_read_written`]).
+/// Proved: `out` gains exactly `written``(t, s)`, which `read` gives back
+/// as `s` and in which nothing is bare (`lemma_read_written`).
 pub fn write_into(t: &Escapes, s: &str, out: &mut String)
     requires
         well_formed(*t),
@@ -385,7 +394,7 @@ mod tests {
         ],
     };
 
-    /// `read` as code, for the tests: the table run backwards.
+    /// `read` as code, for the tests: the canonical decoder.
     fn read_back(t: &Escapes, r: &str) -> Option<String> {
         let mut out = String::new();
         let mut chars = r.chars();

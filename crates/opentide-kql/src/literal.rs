@@ -12,7 +12,8 @@
 
 use opentide_core::escape::{self, Escapes};
 #[cfg(verus_keep_ghost)]
-use opentide_core::escape::{code_of, escaped, well_formed, written};
+use opentide_core::escape::{code_of, escaped, named_by, no_bare, read, well_formed, written};
+use opentide_core::std_specs::string_with_capacity;
 use vstd::prelude::*;
 
 verus! {
@@ -77,7 +78,7 @@ const KQL_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\n', 'n'), ('\
 /// KQL's escape table for a double-quoted string literal: a backslash, then
 /// `\`, `"`, `n`, `r` or `t`.
 ///
-/// Proved: the table is [`kql_named`] after `\`, and well formed.
+/// Proved: the table is `kql_named` after `\`, and well formed.
 pub fn kql_escapes() -> (t: Escapes)
     ensures
         t.escape == '\\',
@@ -121,70 +122,6 @@ pub open spec fn kql_body(value: Seq<char>) -> Seq<char>
     }
 }
 
-/// The body is read back as the value, and ends where the closing quote
-/// is, whatever follows it: no quote of the body ends it early.
-proof fn lemma_kql_read_body(value: Seq<char>, rest: Seq<char>)
-    ensures
-        kql_read(kql_body(value) + seq!['"'] + rest) == Some((value, kql_body(value).len() + 1)),
-    decreases value.len(),
-{
-    reveal_with_fuel(kql_read, 2);
-    reveal_with_fuel(kql_body, 2);
-    let text = kql_body(value) + seq!['"'] + rest;
-    if value.len() == 0 {
-        assert(kql_body(value) =~= Seq::<char>::empty());
-        assert(text =~= seq!['"'] + rest);
-        assert(text[0] == '"');
-    } else {
-        let c = value[0];
-        let tail = value.skip(1);
-        lemma_kql_read_body(tail, rest);
-        let after = kql_body(tail) + seq!['"'] + rest;
-        let e = kql_escape(c);
-        assert(text =~= e + after);
-        if c == '\\' || c == '"' || c == '\n' || c == '\r' || c == '\t' {
-            assert(e.len() == 2);
-            assert(text[0] == '\\');
-            assert(text[1] == e[1]);
-            assert(text.skip(2) =~= after);
-            assert(kql_unescape(e[1]) == Some(c));
-            assert(kql_body(value) =~= e + kql_body(tail));
-            assert(seq![c] + tail =~= value);
-        } else {
-            assert(e =~= seq![c]);
-            assert(text[0] == c);
-            assert(text.skip(1) =~= after);
-            assert(kql_body(value) =~= seq![c] + kql_body(tail));
-            assert(seq![c] + tail =~= value);
-        }
-    }
-}
-
-/// The body of `value` holds no line break, whatever the value.
-proof fn lemma_kql_body_one_line(value: Seq<char>)
-    ensures
-        forall|i: int|
-            0 <= i < kql_body(value).len() ==> kql_body(value)[i] != '\n' && kql_body(value)[i]
-                != '\r',
-    decreases value.len(),
-{
-    reveal_with_fuel(kql_body, 2);
-    if value.len() > 0 {
-        lemma_kql_body_one_line(value.skip(1));
-        let e = kql_escape(value[0]);
-        let t = kql_body(value.skip(1));
-        assert forall|i: int| 0 <= i < kql_body(value).len() implies kql_body(value)[i] != '\n'
-            && kql_body(value)[i] != '\r' by {
-            assert(kql_body(value) =~= e + t);
-            if i >= e.len() {
-                assert((e + t)[i] == t[i - e.len()]);
-            } else {
-                assert((e + t)[i] == e[i]);
-            }
-        }
-    }
-}
-
 /// The table writes each character as KQL's own escape does: `\\` and the
 /// letter for one of the five, the character itself for any other.
 proof fn lemma_kql_escaped(t: Escapes, c: char)
@@ -220,6 +157,93 @@ proof fn lemma_kql_written(t: Escapes, value: Seq<char>)
     }
 }
 
+/// The code `k` names in KQL's table is what KQL reads for `\\k`: the
+/// table and the reader agree, escape for escape.
+proof fn lemma_kql_named_by(k: char)
+    ensures
+        named_by(kql_named(), k) == kql_unescape(k),
+{
+    reveal_with_fuel(named_by, 6);
+    let n = kql_named();
+    assert(n.skip(1) =~= seq![('"', '"'), ('\n', 'n'), ('\r', 'r'), ('\t', 't')]);
+    assert(n.skip(1).skip(1) =~= seq![('\n', 'n'), ('\r', 'r'), ('\t', 't')]);
+    assert(n.skip(1).skip(1).skip(1) =~= seq![('\r', 'r'), ('\t', 't')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1) =~= seq![('\t', 't')]);
+    assert(n.skip(1).skip(1).skip(1).skip(1).skip(1) =~= Seq::<(char, char)>::empty());
+}
+
+/// KQL's reader agrees with the table's canonical decoder (`escape::read`)
+/// on text with nothing bare: a body `b` the table reads as `v`, then a
+/// closing quote, is read by KQL as `v`, ending at that quote. This is the
+/// obligation a language takes on when it brings a table
+/// (`opentide_core::escape`); with `escape::lemma_read_written` it gives
+/// `kql_string`'s round trip.
+pub proof fn lemma_kql_read_agrees(t: Escapes, b: Seq<char>, v: Seq<char>, rest: Seq<char>)
+    requires
+        t.escape == '\\',
+        t.named@ == kql_named(),
+        no_bare(t, b),
+        read(t, b) == Some(v),
+    ensures
+        kql_read(b + seq!['"'] + rest) == Some((v, b.len() + 1)),
+    decreases b.len(),
+{
+    reveal_with_fuel(kql_read, 2);
+    let text = b + seq!['"'] + rest;
+    if b.len() == 0 {
+        assert(text =~= seq!['"'] + rest);
+        assert(text[0] == '"');
+        assert(v =~= Seq::<char>::empty());
+    } else if b[0] == '\\' {
+        lemma_kql_named_by(b[1]);
+        let c = named_by(t.named@, b[1])->Some_0;
+        let tail = read(t, b.skip(2))->Some_0;
+        lemma_kql_read_agrees(t, b.skip(2), tail, rest);
+        assert(text[0] == '\\');
+        assert(text[1] == b[1]);
+        assert(text.skip(2) =~= b.skip(2) + seq!['"'] + rest);
+        assert(v =~= seq![c] + tail);
+    } else {
+        // Not escaped by the table, so neither a quote nor a backslash.
+        reveal_with_fuel(code_of, 6);
+        let tail = read(t, b.skip(1))->Some_0;
+        lemma_kql_read_agrees(t, b.skip(1), tail, rest);
+        assert(text[0] == b[0]);
+        assert(text.skip(1) =~= b.skip(1) + seq!['"'] + rest);
+        assert(v =~= seq![b[0]] + tail);
+    }
+}
+
+/// Text with nothing bare under KQL's table holds no line break: a bare one
+/// would be escaped, and no code is one.
+proof fn lemma_kql_no_bare_one_line(t: Escapes, b: Seq<char>)
+    requires
+        t.escape == '\\',
+        t.named@ == kql_named(),
+        no_bare(t, b),
+    ensures
+        forall|i: int| 0 <= i < b.len() ==> b[i] != '\n' && b[i] != '\r',
+    decreases b.len(),
+{
+    reveal_with_fuel(code_of, 6);
+    if b.len() > 0 {
+        let step: int = if b[0] == '\\' {
+            2
+        } else {
+            1
+        };
+        if b[0] == '\\' {
+            lemma_kql_named_by(b[1]);
+        }
+        lemma_kql_no_bare_one_line(t, b.skip(step));
+        assert forall|i: int| 0 <= i < b.len() implies b[i] != '\n' && b[i] != '\r' by {
+            if i >= step {
+                assert(b[i] == b.skip(step)[i - step]);
+            }
+        }
+    }
+}
+
 /// `value` as a double-quoted KQL string literal: `"`, `value` escaped by
 /// [`kql_escapes`] (`\\`, `\"`, `\n`, `\r` and `\t` for the characters that
 /// need them), `"`.
@@ -234,17 +258,19 @@ pub fn kql_string(value: &str) -> (r: String)
         forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
 {
     let t = kql_escapes();
-    let mut out = String::new();
+    let mut out = string_with_capacity(value.len().saturating_add(2));
     out.push('"');
     escape::write_into(&t, value, &mut out);
     out.push('"');
     proof {
+        // The kernel's theorems (`write_into`), carried to KQL's reader by
+        // the agreement lemma: the round trip is the table's, not re-proved.
+        let body = written(t, value@);
         lemma_kql_written(t, value@);
-        let body = kql_body(value@);
         assert(out@ =~= seq!['"'] + body + seq!['"']);
-        lemma_kql_read_body(value@, Seq::empty());
+        lemma_kql_read_agrees(t, body, value@, Seq::empty());
         assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
-        lemma_kql_body_one_line(value@);
+        lemma_kql_no_bare_one_line(t, body);
         assert forall|j: int| 0 <= j < out@.len() implies out@[j] != '\n' && out@[j] != '\r' by {
             if j > 0 && j < out@.len() - 1 {
                 assert(out@[j] == body[j - 1]);

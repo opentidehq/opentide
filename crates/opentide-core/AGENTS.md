@@ -41,6 +41,12 @@ crate depends on it.
 - `ids` is the one UUID rule (#1938): reading (`parse`, `canonical`: as Python's
   `uuid.UUID(text.strip())`), the written forms (`is_hyphenated`, `is_canonical`, `is_v4`) and
   finding UUIDs in text (`PATTERN`, `finder`). Never another regex, `is_uuid` or hand parse.
+- `escape` is the one escape table (#2920): a writer that escapes user text by a table of
+  one-character codes after an escape character (`\\`, `\"`, `\n`) uses `escape::write` with its
+  language's `Escapes`, and proves the table well formed and its reader in agreement with
+  `escape::read` on text with nothing bare (opentide-kql's `literal.rs`). A second hand-written
+  loop over the same escapes is a review finding. `std_specs` holds `string_with_capacity`, the
+  one trusted `String::with_capacity` the proved writers use.
 
 [#821]: https://github.com/opentidehq/opentide/issues/821
 - Markdown becomes plain text through `markdown::to_text` only: never a line-by-line or regex
