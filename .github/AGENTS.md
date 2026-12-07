@@ -315,7 +315,9 @@ trigger stays harmless.
 - [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target on the engine
   ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), "The nightly"), in the nightly
   (nightly.yml calls it) and on demand (`minutes`, `targets`), no schedule of its own and never on a
-  pull request. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
+  pull request. Its `weekly` mode (`mode`, `week`, `history-minutes`; [`fuzz-weekly.yml`](workflows/fuzz-weekly.yml)
+  is the Sunday schedule that calls it, because what ci.yml calls has none, and a Run workflow here
+  takes `mode: weekly` too) plans the deep run of #2782 and times the bug history. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
   logic; `xtask/fuzz.toml` gives each target its class.
 
   | Job | What | Permissions |
@@ -325,6 +327,13 @@ trigger stays harmless.
   | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
   | `reach` | after `merge`: `nightly_fuzz.py reach` replays the merged corpus under cargo llvm-cov on one runner (`cargo xtask coverage fuzz`, #2763), gates each crate's reach with `coverage gate --fuzz` (the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]`, the last night's `reach.json` as `--previous`; none the first night: the floors alone), puts the gate's table and a per-target summary (files, lines, crates) in the step summary, and uploads `reach.json` and `reach-by-target/` as `fuzz-reach` (30 days, also when the gate fails). A fall fails the job. It runs the corpus's inputs, so it holds no write token | `actions: read` |
   | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
+  | `history` (weekly mode; a matrix of the bugs, one per `crates/opentide-fuzz/history/*.patch`, held to them by `test_workflows.py`) | `scripts/ci/fuzz_history.py run`: the patch applied in a temporary worktree, its saved inputs removed, the engine built, `fuzz run` on 4 cores with seed 1 until the first crash file or 30 minutes; uploads the time | none beyond `contents: read` |
+  | `history-report` (weekly mode) | `fuzz_history.py report`: this week's times added to `history.json`, carried as the `fuzz-history` artifact (90 days; never committed), the times and the last week's in the summary, and one issue per bug not found (marker `<!-- fuzz-history: N -->` on the last line, one open issue per bug, a comment when it repeats; files only on `development`) | `actions: read`, `issues: write` |
+
+  The weekly plan (`nightly_fuzz.py plan --weekly`) takes the six `deep` targets of this week's row of
+  `xtask/fuzz.toml`'s `[weekly] rotation` (the weeks since the epoch, modulo the three rows: 4 cores × 4 hours, never
+  cut short) and `session`, `serve` and `mcp` (4 × 2 hours), a shard each, and shows the rotation in its summary. It uses the same
+  `fuzz`, `merge` and `report` jobs, so the corpus lineage is one. `classes.rs` holds the rotation to the `deep` class.
 - [`bench.yml`](workflows/bench.yml), in the nightly (nightly.yml calls it) and on demand (Run
   workflow on a branch measures a change): `cargo xtask bench` for the `rust` engine (the
   `opentide` binary, the language server, the workspace load; the `python` engine, the frozen

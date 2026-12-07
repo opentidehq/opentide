@@ -1,0 +1,4 @@
+# The saved inputs that reproduce #1926 with the patch applied: the engine starts from `seeds/`
+# and `regressions/`, so a copy of the workspace loses them (see 2272.inputs).
+crates/opentide-fuzz/seeds/semantic/defender-frequency-emoji.yaml
+crates/opentide-fuzz/seeds/semantic/defender-frequency-multibyte.yaml
