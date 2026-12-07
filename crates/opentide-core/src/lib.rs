@@ -2852,6 +2852,7 @@ impl Diagnostic {
 pub mod catalog;
 pub mod datasets;
 pub mod duration;
+pub mod escape;
 pub mod falco;
 pub mod ids;
 pub mod json;
