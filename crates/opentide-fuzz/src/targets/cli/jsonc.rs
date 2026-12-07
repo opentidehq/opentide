@@ -1133,4 +1133,31 @@ mod tests {
         }
         assert_eq!(deepest, 3);
     }
+
+    fn keys_are_unique(value: &Gen, wide: &mut usize) -> bool {
+        match value {
+            Gen::Array(items) => items.iter().all(|i| keys_are_unique(i, wide)),
+            Gen::Object(members) => {
+                *wide += usize::from(members.len() >= 2);
+                let mut keys: Vec<&String> = members.iter().map(|(k, _)| k).collect();
+                keys.sort();
+                keys.dedup();
+                keys.len() == members.len() && members.iter().all(|(_, v)| keys_are_unique(v, wide))
+            }
+            _ => true,
+        }
+    }
+
+    #[test]
+    fn a_drawn_object_has_each_key_once_and_often_several_keys() {
+        let mut wide = 0;
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let Ok(drawn) = super::value(&mut Unstructured::new(&bytes), 0) else {
+                continue;
+            };
+            assert!(keys_are_unique(&drawn, &mut wide), "{drawn:?}");
+        }
+        assert!(wide > 50, "{wide} objects with two keys or more");
+    }
 }
