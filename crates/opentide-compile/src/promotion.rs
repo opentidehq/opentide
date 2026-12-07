@@ -1161,9 +1161,10 @@ fn expected_after(
 pub fn replacement(target: &str) -> Result<String, Error> {
     let document = node::load(target).map_err(|error| Error::Unreadable(placed(&error)))?;
     let plain = document.root_node().is_some_and(|root| match root.value() {
-        Value::Seq(_) | Value::Map(_) => false,
         Value::Str(text) => text == target,
-        _ => target == document.source().trim(),
+        // A null, boolean or number (YAML 1.2's `1e3`, `0o7`, `-.5` included) is not
+        // the string.
+        _ => false,
     }) && !target.starts_with(['"', '\'', '&'])
         // `,` `[` `]` `{` `}` end or open a node in a flow collection, where the
         // block's status may be written (#2877): quoted, the text is a string in both.
@@ -1489,6 +1490,13 @@ mod tests {
             "- ",
             ": x",
             "#x",
+            // Numbers YAML 1.2 reads and the 1.1 patterns do not.
+            "1e3",
+            "1E5",
+            "1e+3",
+            "0o7",
+            "-.5",
+            "+.5",
         ] {
             assert!(replacement(target).unwrap().starts_with('"'), "{target}");
         }

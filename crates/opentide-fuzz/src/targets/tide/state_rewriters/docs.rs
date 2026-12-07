@@ -841,4 +841,51 @@ mod tests {
     fn a_helper_text_with_markup_is_text() {
         helpers("[a](b) <b>x</b> | y `z`");
     }
+
+    #[test]
+    fn a_name_is_quoted_as_a_yaml_double_quoted_scalar() {
+        assert_eq!(quoted("plain"), "\"plain\"");
+        assert_eq!(quoted("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+        assert_eq!(quoted(""), "\"\"");
+    }
+
+    #[test]
+    fn made_up_tokens_are_drawn_from_the_bytes_and_a_long_source_is_left() {
+        let before = |data: &[u8], source: &str| {
+            let mut u = Unstructured::new(data);
+            made_up_html(source, &mut u).expect("enough bytes");
+            data.len() - u.len()
+        };
+        // No token: the count byte only. Three tokens: that and two boundaries each, and a
+        // capture each.
+        assert_eq!(before(&[0, 9, 9, 9, 9, 9, 9, 9, 9], "abc"), 1);
+        assert!(before(&[3, 0, 1, 0, 1, 1, 2, 2, 3, 1, 0, 0, 0], "abc") > 1);
+        // A source over the limit is left alone: no byte of the draw is read.
+        assert_eq!(before(&[3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT + 1)), 0);
+        assert!(before(&[3, 0, 1, 2, 3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT)) > 0);
+        // Characters, not bytes: a boundary never cuts one.
+        before(
+            &[
+                12, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 1, 2, 3,
+            ],
+            "é😀é",
+        );
+    }
+
+    #[test]
+    fn the_mode_that_draws_made_up_tokens_does_what_that_draw_does() {
+        // Mode 2 reads a `String` and draws tokens over it: whatever it leaves is what the
+        // draw alone leaves.
+        let bytes: Vec<u8> = (0..200u8).map(|at| at.wrapping_mul(13)).collect();
+        let mut by_hand = Unstructured::new(&bytes);
+        let source = by_hand.arbitrary::<String>().unwrap();
+        made_up_html(&source, &mut by_hand).unwrap();
+        let mut data = vec![2u8];
+        data.extend_from_slice(&bytes);
+        let mut u = Unstructured::new(&data);
+        docs(&mut u).unwrap();
+        assert_eq!(u.len(), by_hand.len());
+        // And it is not the mode that reads the rest.
+        assert!(!u.is_empty());
+    }
 }
