@@ -1111,4 +1111,26 @@ mod tests {
             assert_eq!(u.len(), 0, "operation {first} left bytes");
         }
     }
+
+    fn nesting(value: &Gen) -> usize {
+        match value {
+            Gen::Array(items) => 1 + items.iter().map(nesting).max().unwrap_or(0),
+            Gen::Object(members) => 1 + members.iter().map(|(_, v)| nesting(v)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_drawn_value_nests_at_most_three_levels_and_reaches_three() {
+        let mut deepest = 0;
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let Ok(drawn) = super::value(&mut Unstructured::new(&bytes), 0) else {
+                continue;
+            };
+            deepest = deepest.max(nesting(&drawn));
+            assert!(nesting(&drawn) <= 3, "{drawn:?}");
+        }
+        assert_eq!(deepest, 3);
+    }
 }
