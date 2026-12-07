@@ -128,10 +128,11 @@ fn rule_object(language: LanguageId, platform: &str, text: &str) -> Option<Strin
         && !text.starts_with([' ', '\n'])
         && !text.contains(['\u{85}', '\u{2028}', '\u{2029}', '\u{feff}'])
         && text.chars().all(|c| c == '\n' || !c.is_control())
-        && text.trim_end().len()
-            == text
-                .len()
-                .saturating_sub(text.len() - text.trim_end().len());
+        // The block is `|-`, which strips the last line break, and a query's
+        // trailing white space is part of what it means (Lucene's `+` followed
+        // by white space is a term, `+` ending the text is a syntax error,
+        // #3017): a text that ends in white space is not the block's.
+        && text.trim_end().len() == text.len();
     if !plain {
         return None;
     }
@@ -226,6 +227,31 @@ fn in_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3017: `+\n` on Elastic is no syntax error (Lucene reads `+` and the line
+    /// break after it as a term), and the same text in a `|-` block is `+`,
+    /// which is one. The comparison is not made for a text that ends in white
+    /// space: the block is not the same query.
+    #[test]
+    fn a_text_ending_in_white_space_is_not_put_in_a_block() {
+        for text in ["+\n", "+ ", "a +\n", "x:y\n\n"] {
+            assert_eq!(
+                rule_object(LanguageId::Lucene, "elastic", text),
+                None,
+                "{text:?}"
+            );
+        }
+        assert!(rule_object(LanguageId::Lucene, "elastic", "+").is_some());
+        assert!(rule_object(LanguageId::Lucene, "elastic", "a\nb").is_some());
+        // The saved input: it is the target's own check that must hold.
+        check(
+            LanguageId::Lucene,
+            Some("elastic"),
+            QueryPosition::Rule,
+            None,
+            "+\n",
+        );
+    }
 
     /// Every platform and language `rule_object` knows reaches a report in its
     /// block: the comparison runs, it is not skipped for want of a match.

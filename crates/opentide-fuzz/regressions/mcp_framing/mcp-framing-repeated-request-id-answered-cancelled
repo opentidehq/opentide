@@ -1,0 +1,8 @@
+{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2-18", "capabilities": {}, "clientInfo": {"name": "f", "version": "0"}}}
+: "/li,
+{"jsonrpc": "2.0", "id": 3, "method": "rst"}
+{"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "o00-400"}}
+t".
+{"jsonrpc": "2.0", "method": "notificaizlized"}
+{"jes/list"}
+{"jsonrpc": "2.0", "id": 3, "method": "ad", "": {"uri": "00000001"}}

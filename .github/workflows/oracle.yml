@@ -17,6 +17,17 @@ on:
   # .github/AGENTS.md); Run workflow runs it alone. Never on a pull request
   # or a push, so it never blocks a merge.
   workflow_call:
+    inputs:
+      feed:
+        description: >-
+          The artifact of fuzz entries to compare instead of the corpora
+          (engine-fuzz-weekly.yml, #2783): `<language>/<entry>` files. Only the
+          oracles that read a feed run (Kusto.Language, the Elastic and Lucene
+          parsers, YARA-X, Falco); each reports the entries it disagrees on
+          (`oracle-feed-reports-*`) and never fails on one. Empty: the oracles
+          as always.
+        type: string
+        default: ""
     secrets:
       OPENTIDE_CBC_URL:
         description: "The Carbon Black Cloud tenant (oracle.yml's live check)."
@@ -45,6 +56,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The fed entries
+        if: inputs.feed != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.feed }}
+          path: oracle-feed
       - name: Set up Rust
         run: rustup toolchain install --profile minimal --no-self-update
       # Every oracle builds the same debug opentide-lsp: one cache, saved by
@@ -61,10 +78,23 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyyaml==6.0.3
-      - run: bash scripts/engine/ci-oracle.sh kql
+      - name: Kusto.Language oracle
+        env:
+          OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
+          OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
+        run: bash scripts/engine/ci-oracle.sh kql
+      - name: Upload the feed's report
+        if: inputs.feed != '' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-feed-reports-kql
+          path: oracle-feed-reports
+          if-no-files-found: ignore
+          retention-days: 30
 
   spl:
     name: Splunk
+    if: inputs.feed == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,6 +134,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The fed entries
+        if: inputs.feed != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.feed }}
+          path: oracle-feed
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: falcosecurity/rules
@@ -123,6 +159,9 @@ jobs:
       - run: pip install pyyaml==6.0.3
       - run: docker pull falcosecurity/falco:${{ matrix.falco }}
       - name: Falco oracle
+        env:
+          OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
+          OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: >
           python3 scripts/engine/oracles/falco/oracle.py
           --rules falco-rules
@@ -133,6 +172,15 @@ jobs:
         with:
           name: falco-oracle-report-${{ matrix.falco }}
           path: falco-oracle-report.json
+          if-no-files-found: ignore
+      - name: Upload the feed's report
+        if: inputs.feed != '' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-feed-reports-falco
+          path: oracle-feed-reports
+          if-no-files-found: ignore
+          retention-days: 30
 
   yara:
     # Every recorded verdict of crates/testdata/conformance/yara/cases.json, and
@@ -145,6 +193,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The fed entries
+        if: inputs.feed != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.feed }}
+          path: oracle-feed
       - name: Set up Rust
         run: rustup toolchain install --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -158,12 +212,24 @@ jobs:
       - run: bash scripts/engine/ci-oracle.sh --manifests-only
       - run: cargo build -p opentide-lsp
       - name: YARA oracle
+        env:
+          OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
+          OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: python3 scripts/engine/oracles/yara/oracle.py --report yara-oracle-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: yara-oracle-report
           path: yara-oracle-report.json
+          if-no-files-found: ignore
+      - name: Upload the feed's report
+        if: inputs.feed != '' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-feed-reports-yara
+          path: oracle-feed-reports
+          if-no-files-found: ignore
+          retention-days: 30
 
   datadog:
     # Datadog's published queries and the corpus through the engine and VRL's
@@ -172,6 +238,7 @@ jobs:
     # The pins are in scripts/engine/oracles/datadog/oracle.py and
     # scripts/engine/oracles/README.md; nothing VRL-derived ships.
     name: VRL (Datadog)
+    if: inputs.feed == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -206,6 +273,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The fed entries
+        if: inputs.feed != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.feed }}
+          path: oracle-feed
       # Elastic's public rules (ELv2), read at CI time and never vendored.
       # Elasticsearch accepts every one, so they are queries the engine must
       # not reject. Same pin as ci.yml's elastic-sweep job.
@@ -254,7 +327,17 @@ jobs:
       - name: Elastic oracles
         env:
           OPENTIDE_DETECTION_RULES: ${{ github.workspace }}/detection-rules
+          OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
+          OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: bash scripts/engine/ci-oracle.sh esql eql kuery lucene
+      - name: Upload the feed's report
+        if: inputs.feed != '' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-feed-reports-elastic
+          path: oracle-feed-reports
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Save the pinned references
         if: github.event_name == 'schedule' && steps.references.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -270,6 +353,7 @@ jobs:
     # verdict in crates/testdata/oracles/elasticsearch/expected.tsv no longer holds;
     # esql_catalog.py fails when a data/catalogs/esql `versions` list is wrong.
     name: Live Elasticsearch ${{ matrix.version }}
+    if: inputs.feed == ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -300,7 +384,7 @@ jobs:
   # never sees them; without them the job says so and passes.
   carbon_black:
     name: Carbon Black Cloud
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.feed == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     env:
       OPENTIDE_ORACLE_REQUIRED: "0"

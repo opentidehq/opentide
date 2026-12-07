@@ -871,21 +871,23 @@ class Group:
     mutants: list[Mutant] = field(default_factory=list)
 
 
-def known_keys(run_gh: Run, repo: str) -> set[str]:
-    """The keys every issue labelled `mutants` holds, open or closed."""
+def known_keys(
+    run_gh: Run, repo: str, label: str = LABEL, marker: re.Pattern[str] = KEY_MARKER
+) -> set[str]:
+    """The keys every issue labelled `label` (`mutants`) holds, open or closed."""
     found: set[str] = set()
     page = 1
     while True:
         text = run_gh(
             "api",
-            f"repos/{repo}/issues?labels={LABEL}&state=all&per_page=100&page={page}",
+            f"repos/{repo}/issues?labels={label}&state=all&per_page=100&page={page}",
             "--jq",
             '.[] | .body // "" | @json',
         )
         bodies = [json.loads(line) for line in text.splitlines() if line.strip()]
         for body in bodies:
-            for marker in KEY_MARKER.findall(body):
-                found.update(marker.split())
+            for held in marker.findall(body):
+                found.update(held.split())
         if len(bodies) < 100:
             return found
         page += 1
@@ -955,8 +957,29 @@ def _code_span(text: str) -> str:
     return "`" + text.replace("`", "'").replace("\n", " ") + "`"
 
 
+@dataclass(frozen=True)
+class Wording:
+    """What an issue says besides its table, for a report that is not the nightly's
+    (the weekly replay's, `weekly_fuzz.py`): each field replaces the nightly's text."""
+
+    #: The title, from the group and its count.
+    title: Callable[[Group, int], str]
+    #: The opening paragraph, from the group, its count and the context.
+    intro: Callable[[Group, int, Mapping[str, str]], str]
+    #: What to do with each survivor.
+    advice: str
+    #: The command that runs the group's mutants again.
+    reproduce: Callable[[Group], str]
+    #: The hidden marker's name: `<!-- NAME: key key -->`.
+    marker: str = "mutants-keys"
+
+
 def render_issue(
-    group: Group, new_keys: Mapping[str, str], context: Mapping[str, str], limit: int = 60000
+    group: Group,
+    new_keys: Mapping[str, str],
+    context: Mapping[str, str],
+    limit: int = 60000,
+    wording: Wording | None = None,
 ) -> tuple[str, str]:
     """The title and body of the issue for one group's survivors.
 
@@ -972,6 +995,8 @@ def render_issue(
     origin = group.reference
     if group.title:
         origin += f" ({_code_span(group.title)})"
+    if wording is not None:
+        title = wording.title(group, count)
     intro = (
         f"The nightly's mutation testing ([run]({context['run_url']}), "
         f"{context['window']}) found {count} mutant{plural} of the code that {origin} "
@@ -987,6 +1012,8 @@ def render_issue(
         "its tests. The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the "
         "working loop; `docs/internal/test-strength.md` has the method."
     )
+    if wording is not None:
+        intro, advice = wording.intro(group, count, context), wording.advice
     lines = [
         intro,
         "",
@@ -999,11 +1026,15 @@ def render_issue(
     files = sorted({m.file for m in group.mutants})
     packages = sorted({m.package for m in group.mutants})
     reproduce = " ".join(f"-p {p}" for p in packages) + " " + " ".join(f"-f {f}" for f in files)
-    lines += ["", "Run them again:", "", _fenced(f"cargo mutants --in-place {reproduce}", "sh")]
+    command = f"cargo mutants --in-place {reproduce}"
+    if wording is not None:
+        command = wording.reproduce(group)
+    lines += ["", "Run them again:", "", _fenced(command, "sh")]
     survivor_keys = list(dict.fromkeys(new_keys[m.name] for m in group.mutants))
     room = (limit // 2) // 17
     kept = survivor_keys[:room]
-    tail = f"\n\n<!-- mutants-keys: {' '.join(kept)} -->\n"
+    marker = wording.marker if wording is not None else "mutants-keys"
+    tail = f"\n\n<!-- {marker}: {' '.join(kept)} -->\n"
     if len(kept) < len(survivor_keys):
         tail = (
             f"\n\n({len(survivor_keys) - len(kept)} of the keys did not fit: those survivors "
@@ -1022,25 +1053,28 @@ def render_issue(
     return title, body + tail
 
 
-def ensure_label(run_gh: Run, repo: str) -> None:
+def ensure_label(
+    run_gh: Run,
+    repo: str,
+    label: str = LABEL,
+    description: str = "Surviving mutants the nightly's mutation testing found",
+) -> None:
     """The `mutants` label, created when GitHub says it does not exist (404)."""
     try:
-        run_gh("api", f"repos/{repo}/labels/{LABEL}", "--jq", ".name")
+        run_gh("api", f"repos/{repo}/labels/{label}", "--jq", ".name")
     except subprocess.CalledProcessError as error:
         if "404" not in str(error.stderr or ""):
             raise
-        payload = {
-            "name": LABEL,
-            "color": "5319E7",
-            "description": "Surviving mutants the nightly's mutation testing found",
-        }
+        payload = {"name": label, "color": "5319E7", "description": description}
         run_gh("api", "-X", "POST", f"repos/{repo}/labels", "--input", "-",
                stdin=json.dumps(payload))  # fmt: skip
 
 
-def file_issue(run_gh: Run, repo: str, title: str, body: str) -> str:
+def file_issue(
+    run_gh: Run, repo: str, title: str, body: str, labels: Sequence[str] = (LABEL,)
+) -> str:
     """File the issue; the request goes on standard input (a body is too long for argv)."""
-    payload = json.dumps({"title": title, "body": body, "labels": [LABEL]})
+    payload = json.dumps({"title": title, "body": body, "labels": list(labels)})
     return run_gh(
         "api", "-X", "POST", f"repos/{repo}/issues", "--input", "-", "--jq", ".html_url",
         stdin=payload,

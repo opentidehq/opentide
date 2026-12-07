@@ -226,9 +226,13 @@ fn parenthesised(language: LanguageId, text: &str) -> Option<String> {
             let (head, condition) = text.split_at(at + "| where ".len());
             // A `]` is the end of a subsearch the condition is inside of, and a
             // `)` its parentheses had not closed yet (an ES|QL subquery source):
-            // the closing parenthesis would land after it.
-            (!condition.contains(['|', ']']) && parentheses_balance(condition))
-                .then(|| format!("{head}({condition}\n)"))
+            // the closing parenthesis would land after it. An empty condition has
+            // nothing to wrap: `where (\n)` is an empty group, a parse error the
+            // query (`spl_empty_command`) is not (#3023).
+            (!condition.trim().is_empty()
+                && !condition.contains(['|', ']'])
+                && parentheses_balance(condition))
+            .then(|| format!("{head}({condition}\n)"))
         }
         LanguageId::Eql if !text.contains('|') => {
             let lower = text.to_ascii_lowercase();
@@ -280,6 +284,20 @@ mod tests {
             parenthesised(LanguageId::Spl, plain).as_deref(),
             Some("a=1 | where (y=2 AND z < 3\n)")
         );
+    }
+
+    #[test]
+    fn an_empty_where_condition_is_not_wrapped() {
+        // `nd | where ` is an `spl_empty_command`; `nd | where (\n)` is a parse error (#3023).
+        for language in [LanguageId::Spl, LanguageId::Esql] {
+            for query in ["nd | where ", "from a | where", "from a | where \n "] {
+                assert_eq!(
+                    parenthesised(language, query),
+                    None,
+                    "{language:?} {query:?}"
+                );
+            }
+        }
     }
 
     #[test]
