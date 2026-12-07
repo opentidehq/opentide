@@ -1017,4 +1017,16 @@ mod tests {
         assert!(opentide_cql::parses(&cql_with_limit("W|", 9)));
         assert!(opentide_cql::parses(&cql_with_limit("W", 9)));
     }
+
+    /// A `//` inside a word is no comment, so the `|` after `%//H` is the
+    /// query's own and takes no second one (#2982): the rewriter reads the
+    /// tree, which the fuzz target's model now agrees with.
+    #[test]
+    fn a_trailing_pipe_after_slashes_in_a_word_is_a_pipe() {
+        let written = cql_with_limit("%//H|", 10);
+        assert_eq!(written, "%//H|\nhead(limit=11)");
+        assert!(opentide_cql::parses(&written));
+        // With a space before them the slashes are a comment: no pipe is there.
+        assert_eq!(cql_with_limit("% //H|", 10), "% //H|\n| head(limit=11)");
+    }
 }
