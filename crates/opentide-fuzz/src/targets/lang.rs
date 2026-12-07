@@ -53,10 +53,19 @@ pub const DEFAULT_GENERATED: [u8; 1 + SETTING_BYTES] = [0; 1 + SETTING_BYTES];
 #[must_use]
 pub fn corpus_prefix(target: &str) -> &'static [u8] {
     match TARGETS.iter().find(|t| t.name == target) {
-        Some(t) if t.name == "query_at" => &[],
-        Some(t) if t.format >= 3 => &DEFAULT_GENERATED,
-        Some(_) => &DEFAULT_SETTING,
+        Some(t) => prefix_of(t.name, t.format),
         None => &[],
+    }
+}
+
+/// The prefix of a language target of `format`: `query_at` reads no setting,
+/// a generating target (format 3) reads the mode byte and the setting, one of
+/// format 1 or 2 reads the setting alone.
+fn prefix_of(name: &str, format: u32) -> &'static [u8] {
+    match name {
+        "query_at" => &[],
+        _ if format >= 3 => &DEFAULT_GENERATED,
+        _ => &DEFAULT_SETTING,
     }
 }
 
@@ -1046,6 +1055,11 @@ mod tests {
                 "{generating}"
             );
         }
+        assert_eq!(prefix_of("kql", 3), &DEFAULT_GENERATED[..]);
+        assert_eq!(prefix_of("kql", 2), &DEFAULT_SETTING[..]);
+        assert_eq!(prefix_of("kql", 1), &DEFAULT_SETTING[..]);
+        assert_eq!(prefix_of("query_at", 1), &[] as &[u8]);
+        assert_eq!(prefix_of("query_at", 3), &[] as &[u8]);
         assert_eq!(corpus_prefix("query_at"), &[] as &[u8]);
         assert_eq!(corpus_prefix("tide"), &[] as &[u8]);
         assert_eq!(corpus_prefix("no-such-target"), &[] as &[u8]);
