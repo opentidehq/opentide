@@ -423,6 +423,27 @@ fn nested(text: &str) -> bool {
 /// query did, and writing it again changes nothing. Returns whether it took the query: not
 /// one over [`MAX_TEXT`], with no code in it, or with a digit that is not ASCII.
 fn limited(query: &str, limit: usize, kind: Kind) -> bool {
+    limited_ran(query, limit, kind).is_some()
+}
+
+/// Which of the checks of [`limited`] ran on a query it took.
+#[derive(Debug, PartialEq, Eq)]
+struct Ran {
+    /// The engine's text, or a dialect's with no engine here, is one the
+    /// checks may hold the rewriter to.
+    well_formed: bool,
+    /// The rewritten query was read again by the engine.
+    reparsed: bool,
+    /// A control command was held to be left as written.
+    control_kept: bool,
+    /// The rewrite was held to the query and one limit stage.
+    expected: bool,
+    /// Writing it again was held to change nothing.
+    idempotent: bool,
+}
+
+/// [`limited`], saying which checks ran: `None` for a query it did not take.
+fn limited_ran(query: &str, limit: usize, kind: Kind) -> Option<Ran> {
     let rewrite = kind.rewrite();
     let language = kind.language();
     // A text with no code (blank, or only comments) is no query. The digits
@@ -431,7 +452,7 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
         || mask_query(query, true).trim().is_empty()
         || query.chars().any(|c| c.is_numeric() && !c.is_ascii_digit())
     {
-        return false;
+        return None;
     }
     let once = rewrite(query, limit);
     // What the engine reads: its own text, or for a dialect with no engine
@@ -450,10 +471,18 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
                 && nested(query)
         }
     };
+    let mut ran = Ran {
+        well_formed,
+        reparsed: false,
+        control_kept: false,
+        expected: false,
+        idempotent: false,
+    };
     if let Some(language) = language
         && well_formed
     {
         oracles::reparses(language, &once);
+        ran.reparsed = true;
     }
     // The limit appears once: the query and one stage, or the query alone
     // when it has the dialect's own. A control command is left as written
@@ -467,6 +496,7 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
             query.trim_end().trim_end_matches(';').trim_end(),
             "a control command was changed: {query:?}"
         );
+        ran.control_kept = true;
     }
     let block_comment = kind == Kind::Kql && query.contains("/*");
     // `'` and a backtick are no string delimiters in CQL: a query with one
@@ -479,13 +509,15 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
             once, expected,
             "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
         );
+        ran.expected = true;
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.
     if well_formed {
         oracles::idempotent(|text: &String| rewrite(text, limit), &once);
+        ran.idempotent = true;
     }
-    true
+    Some(ran)
 }
 
 /// `spl_search`: a query that does not start with a command gets `search `;
@@ -1271,5 +1303,80 @@ mod tests {
         assert!(!nested(")"));
         assert!(!nested("(("));
         assert!(!nested("(a"));
+    }
+
+    /// Which checks `limited` holds a rewrite to, for a query of each kind: a
+    /// well-formed one is held to every one, a text the engine would read
+    /// otherwise (an odd quote, an unclosed comment) to none.
+    #[test]
+    fn limited_says_which_checks_each_query_is_held_to() {
+        let all = Ran {
+            well_formed: true,
+            reparsed: true,
+            control_kept: false,
+            expected: true,
+            idempotent: true,
+        };
+        let none = Ran {
+            well_formed: false,
+            reparsed: false,
+            control_kept: false,
+            expected: false,
+            idempotent: false,
+        };
+        let ran = |query: &str, kind: Kind| limited_ran(query, 10, kind).expect("it was taken");
+        assert_eq!(ran("T | where a == 1", Kind::Kql), all);
+        assert_eq!(ran("FROM t", Kind::Esql), all);
+        assert_eq!(ran("a | b |", Kind::Cql), all);
+        // An odd number of a quote, though the engine reads the text.
+        assert_eq!(ran("T | where a == \"it's\"", Kind::Kql), none);
+        assert_eq!(ran("T | where a == 'x", Kind::Kql), none);
+        assert_eq!(ran("T | where a == 'x' and b == 'y", Kind::Kql), none);
+        assert_eq!(ran("T | where a == \"x", Kind::Kql), none);
+        // A `/*` with no `*/`: the text does not balance.
+        assert_eq!(ran("T | where a == \"/*\"", Kind::Kql), none);
+        // A balanced one, in a string: KQL has no block comment, so the
+        // rewrite is not held to the query and one stage.
+        assert_eq!(
+            ran("T | where a == \"/**/\"", Kind::Kql),
+            Ran {
+                expected: false,
+                ..all
+            }
+        );
+        assert_eq!(ran("FROM t | where a == \"/**/\"", Kind::Esql), all);
+        // A control command is kept as written, in KQL alone.
+        let control = Ran {
+            expected: false,
+            ..all
+        };
+        assert_eq!(
+            ran(".show tables", Kind::Kql),
+            Ran {
+                control_kept: true,
+                ..control
+            }
+        );
+        assert_eq!(ran(".show tables", Kind::Cql), control);
+        assert_eq!(ran(".show tables", Kind::Esql), control);
+        // PowerQuery has no engine here: its text must be plain, with no quote,
+        // `/`, `#`, non-ASCII or unclosed bracket.
+        let plain = Ran {
+            reparsed: false,
+            ..all
+        };
+        assert_eq!(ran("a | b", Kind::PowerQuery), plain);
+        assert_eq!(ran("a | (b)", Kind::PowerQuery), plain);
+        for text in [
+            "a | b\"",
+            "a | b '",
+            "a | b `",
+            "a | b /",
+            "a # b",
+            "a | caf\u{e9}",
+            "a (b",
+        ] {
+            assert_eq!(ran(text, Kind::PowerQuery), none, "{text:?}");
+        }
     }
 }
