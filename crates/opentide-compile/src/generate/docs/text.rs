@@ -147,10 +147,11 @@ pub fn code_span(text: &str) -> String {
     }
     let text = line_endings_as_spaces(text);
     let text = text.as_str();
-    let mut fence = "`".to_owned();
-    while text.contains(&fence) {
-        fence.push('`');
-    }
+    // One pass: the fence is one backtick longer than the longest run in the
+    // text. Growing it a backtick at a time with a search of the whole text
+    // for each was quadratic in a long run (#2922).
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
     let stripped = text.starts_with(' ') && text.ends_with(' ') && !text.chars().all(|c| c == ' ');
     let padding = if stripped || text.starts_with('`') || text.ends_with('`') {
         " "
@@ -973,6 +974,54 @@ mod tests {
         assert_eq!(code_span(""), "");
         assert_eq!(code_span("é"), "`é`");
         assert_eq!(code_span("😀"), "`😀`");
+    }
+
+    /// The fence is one longer than the longest run, wherever it is: first,
+    /// last, between shorter ones, after a multi-byte character.
+    #[test]
+    fn the_fence_is_one_longer_than_the_longest_run() {
+        assert_eq!(code_span("a```b`c"), "````a```b`c````");
+        assert_eq!(code_span("a`b``c```"), "```` a`b``c``` ````");
+        assert_eq!(code_span("é``😀`"), "``` é``😀` ```");
+        assert_eq!(code_span("a``b``c"), "```a``b``c```");
+    }
+
+    /// Fails unless `code_span` of `4 * n` backticks takes less than 8 times
+    /// what `n` takes: linear work takes 4 times as long, quadratic 16. Each is
+    /// the best of three runs, the sizes alternated; a run under 50 ms passes
+    /// whatever the ratio, and a growth over the bound is measured again up to
+    /// three times (the shape of `opentide-spl`'s `assert_linear`). The fence
+    /// grew one backtick at a time with a search of the whole text for each,
+    /// so a text of `n` backticks cost `n` searches (#2922: 160,000 took 40 s
+    /// in a release build).
+    #[test]
+    fn a_long_backtick_run_is_linear() {
+        use std::time::{Duration, Instant};
+        let n = 5_000;
+        let time = |k: usize| {
+            let text = "`".repeat(k);
+            let started = Instant::now();
+            let span = code_span(&text);
+            let elapsed = started.elapsed();
+            assert_eq!(span.len(), 3 * k + 4, "{k}");
+            elapsed
+        };
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+            for _ in 0..3 {
+                small = small.min(time(n));
+                large = large.min(time(4 * n));
+            }
+            if large < Duration::from_millis(50) || large < small * 8 {
+                return;
+            }
+            seen.push((small, large));
+        }
+        panic!(
+            "not linear from {n} to {} backticks in any of 3 measurements: {seen:?}",
+            4 * n
+        );
     }
 
     #[test]
