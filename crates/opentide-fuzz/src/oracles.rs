@@ -383,16 +383,18 @@ pub mod budgets {
     };
     /// `opentide_spl::nested_scans` (debug builds).
     ///
-    /// Measured (27 shapes): every shape that closes its subsearches takes none. An unclosed
-    /// `[search ` takes two a level: a quarter of a step a byte in the analysis, and three times
-    /// that in the whole-document requests (semantic tokens and the compiled form, each an
-    /// analysis), 0.75 a byte, 24,570 steps on 32,769 bytes, the worst case (above 64 KiB the
-    /// target skips the whole-document requests). `a [ search ` takes 0.55 a byte. The
-    /// replay's 123 inputs took none.
+    /// Measured (28 shapes): every shape that closes its subsearches takes none. An unclosed
+    /// `[` counts twice a level in the analysis, and the whole-document requests (semantic
+    /// tokens and the compiled form, each an analysis) three times that: a bare run of `[` is a
+    /// level a byte, so 6 a byte, flat from 1 byte to 64 KiB (393,216 on 65,536), the worst
+    /// case (#2995, #3016, #3022: the fit once held `[search `, 8 bytes a level, to be the
+    /// densest, and a run of `[` took 24 on 4 bytes). Above 64 KiB the target skips the
+    /// whole-document requests. `[search ` takes 0.75 a byte, `a [ search ` 0.55. The replay's
+    /// 123 inputs took none.
     ///
-    /// Fit: 1.125 a byte, 1.5 times the worst case, and k = 16.
+    /// Fit: 9 a byte, 1.5 times the worst case, and k = 16.
     pub const SPL_NESTED: Budget = Budget {
-        per_kib: 1152,
+        per_kib: 9216,
         fixed: 16,
     };
 }
@@ -814,6 +816,16 @@ mod tests {
         };
         linear_work("steps", 100, 210, budget);
         linear_work("steps", 0, 10, budget);
+    }
+
+    /// #2995, #3016, #3022: a run of `[` is a level a byte, 6 nested scans a byte over the
+    /// target's phases; the budget was fitted to `[search `, 0.75 a byte, and refused 24 on 4.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_spl_nested_scan_budget_holds_a_run_of_open_brackets() {
+        for n in [1_usize, 4, 22, 1024, 65_536] {
+            linear_work("SPL nested scans", n, 6 * n as u64, budgets::SPL_NESTED);
+        }
     }
 
     #[test]

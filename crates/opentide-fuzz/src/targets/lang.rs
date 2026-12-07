@@ -11,6 +11,7 @@ use crate::Target;
 use crate::input::text;
 use crate::oracles::{self, Cover, budgets};
 
+mod kuery;
 mod metamorphic;
 mod query_at;
 mod requests;
@@ -256,6 +257,9 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
             lines.range(token.span),
             "{language:?}: a token's range is not its span's: {token:?}"
         );
+    }
+    if language == LanguageId::Kuery {
+        kuery::exercise(text, &response.diagnostics, &response.tokens);
     }
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
@@ -637,6 +641,18 @@ impl Work {
     }
 }
 
+/// A language target's input, read as the target reads it: the query text and
+/// the dialect and profile it is read in ([`Setting`]'s platform and profile).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    /// The platform whose dialect the query is read in, or `""`.
+    pub platform: &'static str,
+    /// Where the text sits: a file, a search or a rule block's query.
+    pub profile: Profile,
+    /// The query.
+    pub text: String,
+}
+
 /// The targets of the languages. The ones of `raw` read the setting, then the
 /// input's text up to its first invalid byte (format 2: format 1 was the text
 /// alone). The ones of `generated` read a mode byte first and then the setting
@@ -667,6 +683,42 @@ macro_rules! language {
                 Ok(())
             }
         )*
+
+        /// The query a saved input of the language target `target` is, read as
+        /// the target reads it ([`Rendered`]); `None` for a target that is no
+        /// language (and for `query_at`, whose input is a text and positions).
+        /// A differential against another parser (the weekly feed of
+        /// `engine-fuzz-weekly.yml`) needs the text, not the bytes.
+        #[must_use]
+        pub fn rendered(target: &str, bytes: &[u8]) -> Option<Rendered> {
+            let mut u = Unstructured::new(bytes);
+            let u = &mut u;
+            match target {
+                $($name => {
+                    let setting = draw(u, LanguageId::$language);
+                    Some(Rendered {
+                        platform: setting.platform,
+                        profile: setting.profile,
+                        text: text(u).to_owned(),
+                    })
+                })*
+                $($gname => {
+                    let drawn = generated(u);
+                    let setting = draw(u, LanguageId::$glanguage);
+                    let query = if drawn {
+                        ($generator)(u, &setting)
+                    } else {
+                        text(u).to_owned()
+                    };
+                    Some(Rendered {
+                        platform: setting.platform,
+                        profile: setting.profile,
+                        text: query,
+                    })
+                })*
+                _ => None,
+            }
+        }
 
         /// The language targets, in the order the first fuzz binaries had, and
         /// `query_at`.
@@ -700,6 +752,37 @@ language! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A saved input of a text target renders as the text the target runs, with
+    /// the setting its first bytes draw; a generating target's mode byte makes
+    /// the query the generator draws, the same for the same bytes.
+    #[test]
+    fn rendered_is_what_the_target_reads() {
+        let plain = rendered("lucene", b"\x00\x01\x00\x00title:foo AND bar").expect("lucene");
+        assert_eq!(plain.text, "title:foo AND bar");
+        assert_eq!(plain.platform, "elastic");
+        assert_eq!(plain.profile, Profile::File);
+
+        let text = rendered("kql", b"\x00\x00\x00\x00T | take 1").expect("kql");
+        assert_eq!(text.text, "T | take 1");
+        assert_eq!(text.platform, "");
+
+        let bytes: Vec<u8> = [1, 2, 1, 0].iter().chain(&[7u8; 64]).copied().collect();
+        let drawn = rendered("kql", &bytes).expect("kql");
+        assert_eq!(drawn.platform, "microsoft_defender");
+        assert_eq!(drawn.profile, Profile::Search);
+        assert!(!drawn.text.is_empty(), "a drawn query has text");
+        assert_eq!(rendered("kql", &bytes), Some(drawn.clone()));
+        assert_ne!(drawn.text, String::from_utf8_lossy(&bytes[4..]));
+    }
+
+    /// A target that reads no query has nothing to render.
+    #[test]
+    fn rendered_is_none_for_a_target_that_is_no_language() {
+        assert_eq!(rendered("tide", b"name: x"), None);
+        assert_eq!(rendered("query_at", b"a b"), None);
+        assert_eq!(rendered("no-such-target", b""), None);
+    }
 
     /// SPL's tree text is the input, for a query with comments, macros and
     /// subsearches (#2791).

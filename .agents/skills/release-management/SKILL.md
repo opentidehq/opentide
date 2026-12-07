@@ -210,6 +210,11 @@ Search the repo for the old pin (`opentide==0.1.3` or whatever the previous vers
 rg -n 'opentide==0\.[0-9]+\.[0-9]+' --glob '!CHANGELOG.md' --glob '!.github/release-notes/**'
 ```
 
+The weekly fuzz differential compares the current build with the last release's binary, pinned in
+`scripts/ci/last_release.toml` (`tag`, `asset` and `sha256`: the `x86_64-unknown-linux-gnu` line of the
+release's `SHA256SUMS`). Move it in the release's notes PR, for a final release (not a candidate); the
+weekly summary says when the latest release is newer than the pin.
+
 Leave older historical sections in `CHANGELOG.md` / `docs/usage/releases.md` / old `.github/release-notes/` files alone.
 
 The explorer pin is the other pin a release checks: `EXPLORER_RELEASE` and `EXPLORER_COMMIT` in

@@ -51,6 +51,9 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
+
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 KUSTO = ROOT / "scripts/engine/oracles/kusto"
 ELASTIC = ROOT / "scripts/engine/oracles/elastic"
@@ -1066,6 +1069,43 @@ def compare(
                 print(f'\n[[{language}]]\nid = "TODO"\nreason = "TODO"\n{key} = [\n{body},\n]')
 
 
+def fed(language: str) -> int:
+    """The weekly feed (scripts/engine/oracles/feed.py): the fed entries of `language`
+    through ours and the reference, the verdicts that differ reported and never failed.
+    Only the languages whose reference needs no tenant or server: KQL, Kibana KQL and
+    Lucene; any other has no feed here."""
+    if language not in ("kql", "kuery", "lucene"):
+        print(f"feed: {language}: no feed for this reference")
+        return 0
+    queries = [Query(name, text, False) for name, text in feed.entries(language, (language,))]
+    if not queries:
+        print(f"feed: {language}: no entry")
+        return 0
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = pathlib.Path(tmp)
+        diagnostics = ours(language, queries, scratch)
+        if language == "kql":
+            reference = kql_reference(queries, scratch)
+        else:
+            reference = elastic_reference(language, queries, scratch)
+    differ: list[dict[str, str]] = []
+    for query in queries:
+        ours_errors = rejected_by_ours(language, diagnostics[query.id])
+        theirs = reference.get(query.id)
+        if theirs is None:
+            differ.append({"id": query.id, "ours": "-", "theirs": "returned no verdict"})
+        elif bool(ours_errors) != bool(theirs):
+            differ.append(
+                {
+                    "id": query.id,
+                    "ours": f"rejects ({ours_errors[0]})" if ours_errors else "accepts",
+                    "theirs": f"rejects ({theirs[0]})" if theirs else "accepts",
+                }
+            )
+    feed.write_report(language, REFERENCE[language], len(queries), differ)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1074,6 +1114,8 @@ def main() -> int:
     parser.add_argument("--splunk-wait", type=int, default=600, help="seconds to wait for splunkd")
     args = parser.parse_args()
     language = args.language
+    if feed.feed_dir() is not None:
+        return fed(language)
 
     if language == "carbon_black" and not all(
         os.environ.get(k)

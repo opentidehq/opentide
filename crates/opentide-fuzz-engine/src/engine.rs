@@ -80,6 +80,8 @@ pub struct Options {
     pub recheck_execs: u64,
     /// The entries one comparison site may put in the comparison log (0: no bound).
     pub cmp_per_site: u8,
+    /// Whether comparisons are logged for CmpLog's input-to-state replacement (on by default).
+    pub cmplog: bool,
 }
 
 /// The pieces counters are pruned in, unless told otherwise.
@@ -106,6 +108,7 @@ impl Options {
             chunk: DEFAULT_CHUNK,
             recheck_execs: DEFAULT_RECHECK_EXECS,
             cmp_per_site: hooks::DEFAULT_PER_SITE,
+            cmplog: true,
         }
     }
 }
@@ -636,6 +639,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     })
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
+    hooks::set_cmplog(options.cmplog);
     for dir in [
         options.out.clone(),
         options.out.join("corpus"),

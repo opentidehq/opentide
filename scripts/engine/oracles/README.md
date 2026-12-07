@@ -69,6 +69,16 @@ eval "$(bash scripts/engine/oracles/splunk/start.sh)"
 bash scripts/engine/ci-oracle.sh spl
 ```
 
+## The weekly feed
+
+`OPENTIDE_ORACLE_FEED=<folder of <language>/<entry> files>` turns an oracle into a feed (`feed.py`):
+the engine and the reference are compared on those entries only, with no ledger, no names and no
+recorded verdicts, and a disagreement is printed and written to
+`$OPENTIDE_ORACLE_FEED_REPORT/oracle-feed-<language>.json`, never failed on. The weekly fuzz run
+(`.github/workflows/engine-fuzz-weekly.yml`) feeds KQL, Kibana KQL, Lucene, YARA and Falco the corpus
+entries the nightly grew in the week, through oracle.yml's `feed` input. The other oracles say they
+have no feed.
+
 ## Live Elasticsearch
 
 The Elastic oracles in `elastic/` (Elasticsearch's EQL grammar, `@elastic/esql`, Kibana's kuery grammar, Lucene's classic query parser) answer "does it parse". Most of what the EQL and ES|QL engines check happens after parsing: the Verifier's argument types, field-to-field comparisons rejected when a filter becomes a query, the per-release grammar of each 8.19 and 9.x line, `runs` and `until` rules, the expression-depth guard, regular expressions compiled on a shard, and what `query_string` throws with `lenient` on or off. Only a running cluster answers those, so this is a third kind of reference: a release image of Elasticsearch, started on this machine.

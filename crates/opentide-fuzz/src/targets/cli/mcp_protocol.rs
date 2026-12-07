@@ -81,6 +81,9 @@ pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// The bytes as the client's raw stream, to the end of input.
 pub fn framing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let data = rest(u).to_vec();
+    // The client of this target does not wait for an answer before it writes the next
+    // line, so a request id it repeats is in flight twice.
+    let repeated = repeated_ids(&data);
     let Some((_scratch, server)) = corpus_server(CREDENTIAL) else {
         return Ok(());
     };
@@ -113,7 +116,7 @@ pub fn framing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let bytes = output.lock().map(|out| out.clone()).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes).into_owned();
     for line in text.lines() {
-        check_line(line);
+        check_line_with(line, &repeated);
     }
     oracles::no_secret(&[CREDENTIAL], &text);
     Ok(())
@@ -220,9 +223,37 @@ fn request_id(line: &[u8]) -> Option<Value> {
     (method.is_some_and(Value::is_string) || readable_id(id)).then(|| id.clone())
 }
 
+/// The ids that more than one request of `data` (lines, as the server reads them) carries.
+///
+/// MCP forbids reusing a request id within a session, and a client that sends the same
+/// one while the first is unanswered leaves the server's transport (`rmcp`) with one
+/// entry for two requests: it ends the live one with the answer of the other, and the
+/// handler that was ended answers "Request cancelled" under that id (#3012). What the
+/// server writes for such an id says nothing about the server.
+fn repeated_ids(data: &[u8]) -> Vec<Value> {
+    let mut seen: Vec<Value> = Vec::new();
+    let mut repeated: Vec<Value> = Vec::new();
+    for id in data.split(|byte| *byte == b'\n').filter_map(request_id) {
+        if seen.contains(&id) {
+            if !repeated.contains(&id) {
+                repeated.push(id);
+            }
+        } else {
+            seen.push(id);
+        }
+    }
+    repeated
+}
+
 /// One line the server wrote: one JSON-RPC 2.0 message of a shape the
 /// protocol has, and not the internal error.
 fn check_line(line: &str) {
+    check_line_with(line, &[]);
+}
+
+/// [`check_line`] for a stream in which the ids `ambiguous` were used by more than one
+/// request ([`repeated_ids`]): an error under one of them may be an internal one.
+fn check_line_with(line: &str, ambiguous: &[Value]) {
     let parsed: Result<Value, _> = serde_json::from_str(line);
     let Ok(Value::Object(message)) = parsed else {
         panic!("not a JSON object on the server's stream: {line:?}");
@@ -233,7 +264,9 @@ fn check_line(line: &str) {
         has("method") || has("result") || has("error"),
         "not a request, a notification or a response: {line}"
     );
-    if let Some(error) = message.get("error") {
+    if let Some(error) = message.get("error")
+        && !message.get("id").is_some_and(|id| ambiguous.contains(id))
+    {
         assert_ne!(error["code"], -32603, "an internal error: {line}");
     }
     // A response names the request it answers (JSON-RPC 2.0 section 5), with an
@@ -600,6 +633,39 @@ mod tests {
         // It is, when the client saw that request answered that way.
         let forgiven = asked(&[("1", 1)]);
         exactly_once(&sent, &[one(0), HEADLESS.to_owned()], 0, &forgiven);
+    }
+
+    /// #3012: the input sends three requests with the id 3 without waiting, and `rmcp`
+    /// answers one of them "Request cancelled" under that id. The id is ambiguous; an
+    /// internal error under an id one request carries is still a fault.
+    #[test]
+    fn an_internal_error_under_a_repeated_id_is_not_a_fault_of_the_server() {
+        let data = br#"{"jsonrpc":"2.0","id":0,"method":"initialize"}
+{"jsonrpc":"2.0","id":3,"method":"rst"}
+not json
+{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{}}
+{"jsonrpc":"2.0","id":4,"method":"ping"}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":3,"result":{}}
+{"jsonrpc":"2.0","id":3,"method":"ad"}
+"#;
+        assert_eq!(repeated_ids(data), [json!(3)]);
+        let cancelled = |id: u32| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32603,"message":"Request cancelled"}}}}"#
+            )
+        };
+        check_line_with(&cancelled(3), &repeated_ids(data));
+        for line in [cancelled(3), cancelled(4)] {
+            let outcome = std::panic::catch_unwind(|| check_line_with(&line, &[]));
+            assert!(outcome.is_err(), "{line} passed");
+        }
+        let outcome =
+            std::panic::catch_unwind(|| check_line_with(&cancelled(4), &repeated_ids(data)));
+        assert!(
+            outcome.is_err(),
+            "an id one request carries is not ambiguous"
+        );
     }
 
     /// A response has an `id` member, and one that names no request is an error

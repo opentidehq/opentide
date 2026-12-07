@@ -118,8 +118,12 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   the first, and one that breaks instrumentation or the loop fails both.
 - CmpLog is not complete: a comparison against a constant the input is too short to hold is logged
   but cannot be solved by replacement alone (an input that is exactly the first constant has no
-  bytes for the second), so a seed can fail where its neighbours succeed. `smoke`'s seed is one
-  that solves `magic`; the figure for the others is in the evidence.
+  bytes for the second), so a seed can fail where its neighbours succeed. The seed that solves
+  `magic` also depends on the instrumented binary's layout, which any change to the crate moves
+  (#3059: seed 1 solved it in 0.2 s on one commit and not in 60 s on the next), so `smoke` tries
+  four fixed seeds (15 s each, the budget it had) and passes when one solves it. What it is for
+  still fails it: `cargo xtask fuzz smoke --no-cmplog` runs the engine without comparison
+  tracing, and no seed solves `magic` then.
 - One engine process stops at its first crash: LibAFL's in-process handler saves the input to
   `<out>/crashes` and ends the process (status 134 on a panic, 55 on a signal). `cargo xtask
   fuzz run` is a supervisor over such processes (the next section).

@@ -2249,3 +2249,24 @@ fn plain_output_keeps_each_line_whole() {
         );
     }
 }
+
+/// #2996: clap's usage error echoes what was typed. A mistyped command that
+/// holds the value of a credential variable (here `OPENTIDE_API_TOKEN`) must
+/// not print it, in the text modes or under `--json`.
+#[test]
+fn a_usage_error_does_not_echo_a_secret_the_run_holds() {
+    let pairs = [("OPENTIDE_API_TOKEN", "AAAAAAAA")];
+    for line in ["xxAAAAAAAAAAAAAAAAxx", "--json xxAAAAAAAAAAAAAAAAxx"] {
+        let ran = dispatched(line, &pairs, false);
+        assert_eq!(ran.code, USAGE_EXIT_CODE, "{line}");
+        assert!(
+            !ran.stderr.contains("AAAAAAAA") && !ran.stdout.contains("AAAAAAAA"),
+            "{line}: {} {}",
+            ran.stderr,
+            ran.stdout
+        );
+        // Still an unrecognised subcommand, with the rest of the line kept.
+        let shown = format!("{}{}", ran.stderr, ran.stdout);
+        assert!(shown.contains("unrecognized subcommand"), "{line}: {shown}");
+    }
+}

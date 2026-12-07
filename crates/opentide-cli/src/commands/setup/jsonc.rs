@@ -71,6 +71,23 @@ fn is_json_number(token: &str) -> bool {
         && exponent.is_none_or(|e| digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
 }
 
+/// A number token the parser would not read as a number: not JSON's shape,
+/// or no finite `f64` (the parser reads `5E2222` as a string, silently:
+/// #3001, #3009).
+fn check_number(token: &str, line: usize, column: usize) -> Result<(), String> {
+    if !is_json_number(token) {
+        return Err(format!(
+            "`{token}` is not a valid number on line {line} column {column}"
+        ));
+    }
+    if !token.parse::<f64>().is_ok_and(f64::is_finite) {
+        return Err(format!(
+            "`{token}` is out of range for a number on line {line} column {column}"
+        ));
+    }
+    Ok(())
+}
+
 /// What the parser behind [`options`] reads that JSON with comments does
 /// not, found before it reads the text: a single-quoted string, a raw
 /// control character (a line break included) in a string, and a missing
@@ -104,7 +121,16 @@ fn check_strict(body: &str) -> Result<(), String> {
         let (at_line, at_column) = (line, column);
         step(ch, &mut line, &mut column);
         match ch {
-            c if c.is_whitespace() => {}
+            ' ' | '\t' | '\n' | '\r' => {}
+            // JSON's whitespace is these four: a vertical tab, a form feed
+            // or a no-break space is a stray byte, not a gap between tokens.
+            c if c.is_whitespace() => {
+                return fail(
+                    &format!("Unexpected whitespace character U+{:04X}", u32::from(c)),
+                    at_line,
+                    at_column,
+                );
+            }
             '/' if chars.peek() == Some(&'/') => {
                 for next in chars.by_ref() {
                     step(next, &mut line, &mut column);
@@ -161,12 +187,8 @@ fn check_strict(body: &str) -> Result<(), String> {
                     step(next, &mut line, &mut column);
                     chars.next();
                 }
-                if numeric && !is_json_number(&token) {
-                    return fail(
-                        &format!("`{token}` is not a valid number"),
-                        at_line,
-                        at_column,
-                    );
+                if numeric {
+                    check_number(&token, at_line, at_column)?;
                 }
                 last = Last::Value;
             }
@@ -494,6 +516,65 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_no_double_holds_is_refused_not_read_as_a_string() {
+        // jsonc-parser keeps the digits as a string when they overflow an f64.
+        for text in [
+            "3E56789",
+            "[5E2222]",
+            "[ -225E+222222222222 ,]",
+            "{\"a\": 1e400}",
+            "[1e309]",
+            "[-1e309]",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("out of range"), "{text}: {error}");
+            assert!(merge(text, &Json::Object(Object::new())).is_err(), "{text}");
+        }
+        let error = parse("[0,\n  1e999]").expect_err("position");
+        assert!(error.contains("line 2 column 3"), "{error}");
+        // The largest and the underflowing ones are numbers, as serde_json reads them.
+        assert_eq!(
+            parse("1.7976931348623157e308").unwrap(),
+            serde_json::json!(1.797_693_134_862_315_7e308)
+        );
+        assert_eq!(parse("[1e-400]").unwrap(), serde_json::json!([0.0]));
+        assert_eq!(
+            parse("[-225E-222222222222222]").unwrap(),
+            serde_json::json!([-0.0])
+        );
+    }
+
+    #[test]
+    fn a_vertical_tab_or_form_feed_is_not_whitespace() {
+        // The reader behind `options` takes them as the gaps between tokens;
+        // JSON has four (#3002 to #3008), and the fuzz reference refuses the rest.
+        for text in [
+            "\u{b}1",
+            "5E2\u{c}",
+            "{\"\":\u{c}null}",
+            "{}\u{c}",
+            "[1,\u{a0}2]",
+            "\u{feff}{}\u{c}\r\u{c}\r",
+            "//\n{\u{b}\"\":1}",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("Unexpected whitespace"), "{text:?}: {error}");
+            assert!(
+                merge(text, &Json::Object(Object::new())).is_err(),
+                "{text:?}"
+            );
+        }
+        // Inside a string or a comment they are text, and the four stay.
+        assert!(
+            parse("[\"a\u{c}b\"] // \u{b}\n").is_err(),
+            "a raw control in a string"
+        );
+        assert!(parse("[1,\t2,\r\n3] /* \u{b} */").is_ok());
+        let error = parse("[1,\n \u{c}2]").expect_err("position");
+        assert!(error.contains("line 2 column 2"), "{error}");
+    }
 
     #[test]
     fn a_malformed_number_is_refused_with_its_position() {
