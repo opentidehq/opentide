@@ -38,8 +38,8 @@ name: Engine fuzz
 # `fuzz-reach` (from the run of the corpus it carries) and gives each shard an `instrument`
 # list, which every `cargo xtask fuzz` command of the shard gets as OPENTIDE_FUZZ_INSTRUMENT. A
 # target without a usable map, the first night and a crate no reach.json knows keep every
-# crate. `baseline` runs the narrowed targets once more, a minute each, on the build with
-# every crate instrumented, and `throughput` shows each target's rate beside it.
+# crate. `baseline` runs each narrowed target a minute on its narrowed build and a minute on the build
+# with every crate instrumented, from the same corpus, and `throughput` shows the gain.
 on:
   workflow_call:
     inputs:
@@ -225,8 +225,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The narrowed targets once more on the engine with every crate instrumented, for the
-  # gain in the throughput table (#2892). Targets on every crate are their own baseline.
+  # Each narrowed target on its narrowed build and on the engine with every crate
+  # instrumented, a minute each from the same corpus, for the gain in the throughput table
+  # (#2892). Targets on every crate are their own baseline.
   baseline:
     name: Fuzz baseline
     # After the shards, not beside them: their 8 runners and the mutants' 12 already fill the
@@ -266,7 +267,7 @@ jobs:
         with:
           name: fuzz-plan
           path: fuzz-plan
-      - name: Run the narrowed targets on the full build
+      - name: Run the narrowed targets on both builds
         run: python3 scripts/ci/nightly_fuzz.py baseline --plan fuzz-plan --carried fuzz-carried
       - name: Upload the baseline's figures
         if: always()

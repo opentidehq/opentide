@@ -26,9 +26,9 @@ workflow adds around it. Nothing here runs on a pull request.
             signature, the target, the reproducer and the input as base64,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
-    baseline  Runs the targets whose shard has a narrowed instrument set once more on the
-            engine with every crate instrumented, for a minute each, so `throughput`
-            can set each target's rate against it (#2892).
+    baseline  Runs the targets whose shard has a narrowed instrument set for a minute on its
+            narrowed build and a minute on the engine with every crate instrumented, from
+            the same corpus, so `throughput` can show the gain like for like (#2892).
     reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
             coverage fuzz`, #2763), holds the per-crate reach to the floors and the
             ratchet of `xtask/coverage.toml`'s `[fuzz]` table (`coverage gate
@@ -550,7 +550,9 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     return 1 if failed else 0
 
 
-def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> None:
+def keep_stats(
+    shard: Mapping[str, Any], target: str, out: Path, work: Path, variant: str = ""
+) -> None:
     """Copy the run's `stats/summary.json` to `<work>/stats/<target>.json`, with floor and time."""
     try:
         figures = json.loads((out / "stats" / "summary.json").read_text(encoding="utf-8"))
@@ -565,9 +567,11 @@ def keep_stats(shard: Mapping[str, Any], target: str, out: Path, work: Path) -> 
         run_minutes=shard["minutes"],
         floor_inputs=shard.get("floors", {}).get(target),
         instrument=shard.get("instrument", ""),
+        variant=variant,
     )
+    name = f"{target}.{variant}.json" if variant else f"{target}.json"
     (work / "stats").mkdir(parents=True, exist_ok=True)
-    (work / "stats" / f"{target}.json").write_text(json.dumps(figures) + "\n", encoding="utf-8")
+    (work / "stats" / name).write_text(json.dumps(figures) + "\n", encoding="utf-8")
 
 
 # --- The baseline: every crate instrumented ------------------------------------
@@ -586,33 +590,38 @@ def baseline_minutes(shard: Mapping[str, Any]) -> float:
 
 
 def baseline_timeout(shards: Sequence[Mapping[str, Any]]) -> int:
-    """The baseline job's time box: its runs, and the overhead (a cold full build)."""
-    return (
-        math.ceil(sum(baseline_minutes(s) for _, s in baseline_targets(shards))) + OVERHEAD_MINUTES
-    )
+    """The baseline job's time box: two runs a target, and the overhead (two cold builds)."""
+    runs = 2 * sum(baseline_minutes(s) for _, s in baseline_targets(shards))
+    return math.ceil(runs) + OVERHEAD_MINUTES
 
 
 def baseline(args: argparse.Namespace, call: Callable[..., int] | None = None) -> int:
-    """Run each narrowed target again on the full build; keep its figures in `<work>/stats`.
+    """Run each narrowed target on both builds, one after the other, for the same minute.
 
-    Started from the same carried corpus as the shard's run, for a minute: only the rate is
-    kept (`fuzz_executions` over `fuzz_seconds`, the loops alone). Crashes and a failing run
-    are not this job's: the shard files them, and the table says when no figures came.
+    The narrowed build is the shard's (`instrument`), the full one has every crate
+    instrumented; both start from the same carried corpus, so the gain is measured like for
+    like (a long run is slower than its first minutes: the shard's own rate is no baseline).
+    The figures are `<work>/stats/<target>.narrowed.json` and `<target>.full.json`. Crashes and
+    a failing run are not this job's: the shard files them, and the table says when no figures
+    came.
     """
     shards = json.loads((args.plan / "shards.json").read_text(encoding="utf-8"))
     carried = args.carried if args.carried and args.carried.is_dir() else None
     runner = call or _call
     for target, chosen in baseline_targets(shards):
-        full = {**chosen, "minutes": baseline_minutes(chosen), "plateau_minutes": None,
-                "instrument": ""}  # fmt: skip
-        out = args.work / "out" / target
-        sys.stdout.write(f"::group::baseline {target}\n")
-        code = runner(shard_commands(full, target, args.work, carried)["run"])
-        sys.stdout.write("::endgroup::\n")
-        if code not in (0, 1, 2):
-            sys.stdout.write(f"::warning::{target}: baseline run exited {code}\n")
-        keep_stats(full, target, out, args.work)
-        shutil.rmtree(out, ignore_errors=True)  # the corpus and crashes are the shard's, not ours
+        for variant, instrument in (("narrowed", chosen["instrument"]), ("full", "")):
+            timed = {**chosen, "minutes": baseline_minutes(chosen), "plateau_minutes": None,
+                     "instrument": instrument}  # fmt: skip
+            out = args.work / "out" / f"{target}-{variant}"
+            command = shard_commands(timed, target, args.work, carried)["run"]
+            command[command.index("--out") + 1] = str(out)
+            sys.stdout.write(f"::group::baseline {target} ({variant})\n")
+            code = runner(command)
+            sys.stdout.write("::endgroup::\n")
+            if code not in (0, 1, 2):
+                sys.stdout.write(f"::warning::{target} ({variant}): run exited {code}\n")
+            keep_stats(timed, target, out, args.work, variant)
+            shutil.rmtree(out, ignore_errors=True)  # the corpus and crashes are the shard's
     return 0
 
 
@@ -680,6 +689,8 @@ class Throughput:
     ended: str = ""
     #: The crates the run's engine instrumented: '' for every crate (#2892).
     instrument: str = ""
+    #: A baseline run's build: `narrowed` or `full` ('' for a night's run).
+    variant: str = ""
 
     @property
     def per_second(self) -> float:
@@ -737,6 +748,7 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
                     run_seconds=float(raw.get("run_minutes", 0)) * 60,
                     ended=str(raw.get("ended", "")),
                     instrument=str(raw.get("instrument", "")),
+                    variant=str(raw.get("variant", "")),
                 )
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -745,33 +757,35 @@ def read_throughput(folder: Path, problems: list[str] | None = None) -> list[Thr
     return sorted(rows, key=lambda row: row.target)
 
 
-def speedup(row: Throughput, baseline: Mapping[str, Throughput]) -> float | None:
-    """The rate over the full build's, minus one (+0.46 is 46% more inputs a second).
+def speedup(target: str, baseline: Mapping[tuple[str, str], Throughput]) -> float | None:
+    """The narrowed build's rate over the full build's, minus one (+0.46: 46% more inputs a second).
 
-    None for a target on every crate (it is the baseline), or without a usable baseline.
+    Both runs are the baseline job's, over the same minute from the same corpus. None when
+    either is missing or the full build ran no input.
     """
-    base = baseline.get(row.target)
-    if not row.instrument or base is None or base.per_second <= 0:
+    narrowed = baseline.get((target, "narrowed"))
+    full = baseline.get((target, "full"))
+    if narrowed is None or full is None or full.per_second <= 0:
         return None
-    return row.per_second / base.per_second - 1
+    return narrowed.per_second / full.per_second - 1
 
 
 def render_throughput(
     rows: Sequence[Throughput],
     missing: Sequence[str] = (),
     problems: Sequence[str] = (),
-    baseline: Mapping[str, Throughput] | None = None,
+    baseline: Mapping[tuple[str, str], Throughput] | None = None,
 ) -> str:
     """The step summary: a table per target, the slow ones and the gaps named under it.
 
-    With a `baseline` (the narrowed targets on the engine with every crate instrumented, a
-    minute each) the table adds the crates instrumented, the baseline's rate and the gain.
+    With a `baseline` (each narrowed target on both builds, a minute each, from the same
+    corpus) the table adds the crates instrumented, both builds' rates and the gain.
     """
     extra = baseline is not None
     lines = [
         f"### Fuzz throughput: {len(rows)} targets\n\n",
         "| Target | Class | Inputs | Fuzzing s | Wall s | Inputs/s | Floor/s |"
-        + (" Crates | Full build/s | Gain |" if extra else "")
+        + (" Crates | A/B narrowed/s | A/B full/s | Gain |" if extra else "")
         + " Edges | Corpus | |\n",
         "|---|---|---|---|---|---|---|" + ("---|---|---|" if extra else "") + "---|---|---|\n",
     ]
@@ -783,11 +797,13 @@ def render_throughput(
         looped = "-" if row.fuzz_seconds is None else f"{row.fuzz_seconds:,.0f}"
         cells = ""
         if baseline is not None:
-            base = baseline.get(row.target)
-            gain = speedup(row, baseline)
+            narrowed = baseline.get((row.target, "narrowed"))
+            full = baseline.get((row.target, "full"))
+            gain = speedup(row.target, baseline)
             cells = (
                 f"| {crate_count(row.instrument)} "
-                f"| {'-' if base is None else f'{base.per_second:,.0f}'} "
+                f"| {'-' if narrowed is None else f'{narrowed.per_second:,.0f}'} "
+                f"| {'-' if full is None else f'{full.per_second:,.0f}'} "
                 f"| {'-' if gain is None else f'{gain:+.0%}'} "
             )
         lines.append(
@@ -800,12 +816,12 @@ def render_throughput(
     if slow:
         lines.append(f"\n**Too slow ({len(slow)}):** {', '.join(row.target for row in slow)}\n")
     if baseline is not None:
-        gains = [g for r in rows if (g := speedup(r, baseline)) is not None]
+        gains = [g for r in rows if (g := speedup(r.target, baseline)) is not None]
         if gains:
             lines.append(
                 f"\n**Narrowed instrumentation:** {len(gains)} targets measured against the "
-                f"full build, mean gain {sum(gains) / len(gains):+.0%} (the baseline ran "
-                f"{BASELINE_MINUTES:g} minute each, from the same corpus).\n"
+                f"full build, mean gain {sum(gains) / len(gains):+.0%} (each build ran "
+                f"{BASELINE_MINUTES:g} minute, one after the other, from the same corpus).\n"
             )
     if missing:
         lines.append(f"\n**No figures (the run did not finish?):** {', '.join(missing)}\n")
@@ -840,7 +856,9 @@ def throughput(args: argparse.Namespace) -> int:
     base_rows = None
     if getattr(args, "baseline", None) is not None:
         base_problems: list[str] = []
-        base_rows = {r.target: r for r in read_throughput(args.baseline, base_problems)}
+        base_rows = {
+            (r.target, r.variant): r for r in read_throughput(args.baseline, base_problems)
+        }
         problems += [f"baseline {p}" for p in base_problems]
     summarise(render_throughput(rows, missing, problems, base_rows))
     for row in rows:
