@@ -253,3 +253,84 @@ fn applied(text: &str, edits: &[(ByteSpan, &str)]) -> String {
     out.push_str(text.get(at..).unwrap_or_default());
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use opentide_core::{Position, Range};
+
+    use super::*;
+
+    fn token(start: usize, end: usize) -> HighlightToken {
+        let at = |offset: usize| Position {
+            line: 0,
+            character: u32::try_from(offset).unwrap_or(0),
+        };
+        HighlightToken {
+            span: ByteSpan::new(start, end),
+            range: Range {
+                start: at(start),
+                end: at(end),
+            },
+            capture: "keyword".to_string(),
+            token_type: 0,
+        }
+    }
+
+    /// The four offsets the targets asked before the others were drawn come
+    /// first and stay: the ends and the third and the half of the text.
+    #[test]
+    fn the_first_four_offsets_are_the_ends_the_third_and_the_half() {
+        let text = "x".repeat(30);
+        assert_eq!(offsets(&text, &[], 4), [0, 30, 10, 15]);
+        assert_eq!(offsets(&text, &[], 2), [0, 30]);
+        assert_eq!(offsets(&text, &[], 0), [] as [usize; 0]);
+    }
+
+    /// Just before and after a character of four bytes, and either side of the
+    /// `\r` of a CRLF pair, are asked, each: the places a column is miscounted.
+    #[test]
+    fn the_edges_of_a_wide_character_and_of_a_crlf_are_asked() {
+        // a(0) 😀(1..5) b(5) \r(6) \n(7) c(8)
+        let text = "a😀b\r\nc";
+        let found = offsets(text, &[], 8);
+        assert_eq!(found.len(), 8);
+        let found: BTreeSet<usize> = found.into_iter().collect();
+        // The ends, the third and the half (0, 9, 3 and 4: inside the wide character,
+        // so both are its start, 1), and its two edges and the two of the CRLF.
+        assert_eq!(found, BTreeSet::from([0, 1, 5, 6, 7, 9]));
+        // The same text, the same offsets.
+        assert_eq!(offsets(text, &[], 12), offsets(text, &[], 12));
+    }
+
+    /// Offsets are drawn from the edges of the tokens, and from the whole text:
+    /// in a long run each edge and a place that is none are asked.
+    #[test]
+    fn offsets_are_drawn_from_the_edges_of_the_tokens_and_the_text() {
+        let text = "a".repeat(1000);
+        let tokens = [token(10, 20), token(500, 510), token(700, 703)];
+        let found: BTreeSet<usize> = offsets(&text, &tokens, 400).into_iter().collect();
+        for edge in [10, 20, 500, 510, 700, 703] {
+            assert!(found.contains(&edge), "the edge {edge} is never asked");
+        }
+        let known: BTreeSet<usize> = [0, 1000, 333, 500, 10, 20, 510, 700, 703].into();
+        assert!(
+            found.difference(&known).count() > 5,
+            "a text with tokens is asked at places that are no edge: {found:?}"
+        );
+        // With no token there is no edge: the places are all drawn from the text.
+        let bare: BTreeSet<usize> = offsets(&text, &[], 400).into_iter().collect();
+        assert!(bare.len() > 100, "{}", bare.len());
+        assert!(bare.iter().all(|&at| at <= 1000));
+    }
+
+    /// An offset is on a character boundary, however the text is cut.
+    #[test]
+    fn an_offset_is_on_a_character_boundary() {
+        let text = "é😀é\r\n😀".repeat(40);
+        for at in offsets(&text, &[], 64) {
+            assert!(text.is_char_boundary(at), "{at}");
+        }
+    }
+}

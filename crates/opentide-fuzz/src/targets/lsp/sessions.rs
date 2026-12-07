@@ -1649,6 +1649,11 @@ static CALM: AtomicBool = AtomicBool::new(false);
 /// The most a plan is run again while the process is not calm.
 const WARM_UP_RERUNS: u64 = 3;
 
+/// How long the run before rerun `round` (1-based) waits: longer each time.
+fn warm_up_wait(round: u64) -> Duration {
+    Duration::from_millis(200 * round)
+}
+
 /// Whether a disagreement may be the first servers of the process analysing
 /// before the field catalogs arrive: only the catalog-dependent codes differ,
 /// no answer does, and no session of the process has agreed yet.
@@ -1689,7 +1694,7 @@ fn check(plan: &Plan, mode: Mode) {
             "{mode:?}: rerun {n} (#2814): {:?} differ before any session of the process agreed",
             found.as_ref().map(|difference| &difference.codes)
         );
-        std::thread::sleep(Duration::from_millis(200 * round));
+        std::thread::sleep(warm_up_wait(round));
         found = attempt_of(plan, mode, None);
     }
     match found {
@@ -1759,6 +1764,8 @@ fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference>
 
 #[cfg(test)]
 mod tests {
+    use std::panic::AssertUnwindSafe;
+
     use super::*;
 
     fn plan_of(bytes: &[u8]) -> Plan {
@@ -1982,5 +1989,287 @@ mod tests {
             "{message}"
         );
         assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
+    }
+    /// A string of the input is at most 120 bytes of it.
+    #[test]
+    fn a_bounded_string_is_the_input_cut_to_120_bytes() {
+        let long = bounded_string(&mut Unstructured::new(&[b'a'; 400])).expect("a string");
+        assert_eq!(long, "a".repeat(120));
+        // Cut on a character: 60 two-byte characters fit, a 61st does not.
+        let wide = "é".repeat(100);
+        let cut = bounded_string(&mut Unstructured::new(wide.as_bytes())).expect("a string");
+        assert!(
+            cut.len() <= 120 && cut.len().is_multiple_of(2) && cut.starts_with('é'),
+            "{}",
+            cut.len()
+        );
+    }
+
+    /// Operations drawn from a long run of bytes, by xorshift: the same every run.
+    fn drawn_ops() -> Vec<Op> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let bytes: Vec<u8> = (0..400_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u8::try_from((state >> 24) & 0xff).unwrap_or(0)
+            })
+            .collect();
+        let mut u = Unstructured::new(&bytes);
+        let mut ops = Vec::new();
+        while u.len() > 64 && ops.len() < 6000 {
+            ops.push(Op::draw(&mut u).expect("an operation"));
+        }
+        ops
+    }
+
+    /// An edit sends the whole text one time in eight, and is of shape 0 or of
+    /// one of the kinds 6 to 11 (`24..=29` of 30 draws, less 18).
+    #[test]
+    fn an_edit_is_a_range_mostly_and_has_one_of_the_shapes() {
+        let (mut edits, mut full) = (0usize, 0usize);
+        let mut shapes = BTreeSet::new();
+        for op in drawn_ops() {
+            if let Op::Edit {
+                full: whole, shape, ..
+            } = op
+            {
+                edits += 1;
+                full += usize::from(whole);
+                shapes.insert(shape);
+            }
+        }
+        assert!(edits > 500, "{edits} edits");
+        assert!(
+            full > 0 && full * 4 < edits,
+            "{full} whole texts in {edits} edits"
+        );
+        assert_eq!(shapes, BTreeSet::from([0, 6, 7, 8, 9, 10, 11]));
+    }
+
+    /// A model with `text` open as the file 0, for the edits of `edits`.
+    fn model_after(text: &str, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some(text.to_string());
+        let plan = Plan {
+            init: Init::default(),
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    fn edit(from: u32, to: u32, text: &str, shape: u8) -> Op {
+        Op::Edit {
+            file: 0,
+            from,
+            to,
+            text: text.to_string(),
+            full: false,
+            shape,
+        }
+    }
+
+    fn open_text(model: &Model) -> String {
+        model.open[&0].0.clone()
+    }
+
+    /// The edit of kind 9 is an empty range at the end of the text, wherever the
+    /// range drawn was; the others take the range.
+    #[test]
+    fn an_edit_of_shape_9_is_an_empty_range_at_the_end() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("abcdef", vec![open(), edit(0, 3, "X", 9)]);
+        assert_eq!(open_text(&model), "abcdefX");
+        let model = model_after("abcdef", vec![open(), edit(0, 3, "Y", 0)]);
+        assert_eq!(open_text(&model), "Ydef");
+        let model = model_after(
+            "abcdef",
+            vec![open(), edit(0, 3, "X", 9), edit(0, 3, "Y", 0)],
+        );
+        assert_eq!(open_text(&model), "YdefX");
+    }
+
+    /// A pulled or answered range is checked against the text of the request
+    /// when the run is stepwise, and in a batch only when the text is the one
+    /// the session ended with.
+    #[test]
+    fn a_batch_checks_only_the_texts_that_did_not_change() {
+        let uri = "file:///ws/a.kql";
+        let past = json!({ "id": 7, "result": [{ "range": {
+            "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 8 } } }] });
+        let sent = Sent {
+            message: json!({ "id": 7, "method": "textDocument/hover",
+                "params": { "textDocument": { "uri": uri } } }),
+            id: Some(7),
+            kind: Kind::Other,
+            effects: Vec::new(),
+            texts: BTreeMap::from([(uri.to_string(), "ab".to_string())]),
+            previous: false,
+        };
+        let answers = BTreeMap::from([(7, &sent)]);
+        let finally = BTreeMap::from([(uri.to_string(), "abcdefghij".to_string())]);
+        let run = |strict: bool| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut run = Run {
+                    seen: Seen::default(),
+                };
+                run.absorb(
+                    std::slice::from_ref(&past),
+                    &answers,
+                    &BTreeMap::new(),
+                    strict,
+                    &finally,
+                );
+            }))
+        };
+        // A batch answered after later edits: the text is not the final one.
+        assert!(
+            run(false).is_ok(),
+            "a batch is not held to a text that changed"
+        );
+        // A stepwise run answers at once: the range is not in "ab".
+        assert!(
+            run(true).is_err(),
+            "a stepwise run is held to the text it sent"
+        );
+    }
+
+    /// The server advertises what a client can ask: the requests of its
+    /// capabilities, and the public ones.
+    #[test]
+    fn the_advertised_requests_are_the_capabilities_and_the_public_methods() {
+        let methods = advertised(&Init::default());
+        for method in [
+            "textDocument/hover",
+            "textDocument/completion",
+            "textDocument/definition",
+            "textDocument/references",
+            "textDocument/documentSymbol",
+            "textDocument/semanticTokens/full",
+            "textDocument/formatting",
+            "opentide/analyze",
+            "opentide/highlight",
+            "opentide/compiledKql",
+            "opentide/compiledSpl",
+            "opentide/fs/read",
+            "opentide/catalog",
+        ] {
+            assert!(methods.contains(&method), "{method} not in {methods:?}");
+        }
+        assert!(methods.len() >= 13, "{methods:?}");
+        assert!(
+            methods.iter().all(|m| m.contains('/')),
+            "a method that is no LSP method: {methods:?}"
+        );
+    }
+
+    /// A disk change is made: a file written (with its folders), removed, renamed.
+    #[test]
+    fn an_effect_changes_the_disk() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let (a, b) = (
+            scratch.path().join("x/y/a.txt"),
+            scratch.path().join("b.txt"),
+        );
+        Effect::Write(a.clone(), "one".to_string()).apply();
+        assert_eq!(std::fs::read_to_string(&a).expect("written"), "one");
+        Effect::Write(a.clone(), "two".to_string()).apply();
+        assert_eq!(std::fs::read_to_string(&a).expect("rewritten"), "two");
+        Effect::Rename(a.clone(), b.clone()).apply();
+        assert!(!a.exists());
+        assert_eq!(std::fs::read_to_string(&b).expect("renamed"), "two");
+        Effect::Remove(b.clone()).apply();
+        assert!(!b.exists());
+        // Removed twice, or a rename of nothing: ignored, never a panic.
+        Effect::Remove(b.clone()).apply();
+        Effect::Rename(a, b).apply();
+    }
+
+    /// Each request the plan asks takes the params of its method.
+    #[test]
+    fn each_advertised_request_is_sent_with_the_params_of_its_method() {
+        let mut model = model_after("rule a { condition: true }", Vec::new());
+        let sent_for = |model: &mut Model, method: &'static str, kind: u8| -> Value {
+            model.advertised = vec![method];
+            let before = model.sent.len();
+            model.advertised_request(kind, 0, 3);
+            assert_eq!(model.sent.len(), before + 1, "{method} sent nothing");
+            let sent = model.sent.last().expect("a message");
+            assert_eq!(sent.message["method"], method);
+            sent.message["params"].clone()
+        };
+        let has = |params: &Value, keys: &[&str]| {
+            let mut found: Vec<&str> = params
+                .as_object()
+                .expect("params")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            found.sort_unstable();
+            let mut want = keys.to_vec();
+            want.sort_unstable();
+            assert_eq!(found, want, "{params}");
+        };
+        let td = "textDocument";
+        has(
+            &sent_for(&mut model, "textDocument/hover", 0),
+            &[td, "position"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/references", 0),
+            &[td, "position", "context"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/documentSymbol", 0),
+            &[td],
+        );
+        has(&sent_for(&mut model, "textDocument/codeLens", 0), &[td]);
+        has(&sent_for(&mut model, "workspace/symbol", 2), &["query"]);
+        has(
+            &sent_for(&mut model, "textDocument/codeAction", 0),
+            &[td, "range", "context"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/formatting", 0),
+            &[td, "options"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/selectionRange", 0),
+            &[td, "positions"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/inlayHint", 0),
+            &[td, "range"],
+        );
+        has(&sent_for(&mut model, "opentide/compiledKql", 0), &["query"]);
+        has(&sent_for(&mut model, "opentide/fs/read", 0), &["path"]);
+        has(&sent_for(&mut model, "opentide/catalog", 0), &[]);
+        // `opentide/analyze` and `highlight` carry the text and a language of the
+        // four, the `kind`th.
+        for (method, kind, language) in [
+            ("opentide/analyze", 0, "kql"),
+            ("opentide/analyze", 1, "spl"),
+            ("opentide/highlight", 2, "yara"),
+            ("opentide/highlight", 3, "opentide-yaml"),
+        ] {
+            let params = sent_for(&mut model, method, kind);
+            has(&params, &["language", "text"]);
+            assert_eq!(params["language"], language);
+            assert_eq!(params["text"], "rule a { condition: true }");
+        }
+    }
+
+    /// The run before a rerun waits longer each round.
+    #[test]
+    fn a_rerun_waits_longer_each_round() {
+        assert_eq!(warm_up_wait(1), Duration::from_millis(200));
+        assert_eq!(warm_up_wait(2), Duration::from_millis(400));
+        assert_eq!(warm_up_wait(3), Duration::from_millis(600));
     }
 }

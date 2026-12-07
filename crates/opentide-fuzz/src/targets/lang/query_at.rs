@@ -53,14 +53,17 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
-/// What `analyze_query_at` must answer for one request.
+/// What `analyze_query_at` must answer for one request. Returns whether the
+/// findings were also compared with the same query in its platform's rule
+/// block: only a query read as a rule, on a platform whose block carries it, for
+/// no particular stack.
 pub fn check(
     language: LanguageId,
     platform: Option<&str>,
     position: QueryPosition,
     stack: Option<&str>,
     text: &str,
-) {
+) -> bool {
     let request = QueryRequest::new(language, text)
         .with_platform(platform)
         .with_stack(stack);
@@ -80,7 +83,7 @@ pub fn check(
             "query_at: a rule with no platform is one error and no check: {:?}",
             found.iter().map(|d| &d.code).collect::<Vec<_>>()
         );
-        return;
+        return false;
     }
     assert!(needs == 0, "query_at: a request that is valid was refused");
     let ranges: Vec<Range> = found.iter().map(|d| d.range).collect();
@@ -115,8 +118,9 @@ pub fn check(
         && let Some(platform) = platform
         && let Some(object) = rule_object(language, platform, text)
     {
-        in_block(language, platform, text, &object, &found);
+        return in_block(language, platform, text, &object, &found);
     }
+    false
 }
 
 /// The Tide object whose `platform` block carries `text` as its query, when
@@ -321,5 +325,66 @@ mod tests {
         assert!(rule_object(LanguageId::Yara, "harfanglab", "rule a {}").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", " T").is_none());
         assert!(rule_object(LanguageId::Kql, "sentinel", "T\t| take 1").is_none());
+    }
+    /// The comparison with the rule block is made for a rule on a platform
+    /// whose block carries the query, and for nothing else.
+    #[test]
+    fn only_a_rule_on_a_platform_with_a_block_is_compared_with_it() {
+        let query = "SecurityEvent | take 1";
+        let sentinel = Some("sentinel");
+        assert!(check(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A search is no rule.
+        assert!(!check(
+            LanguageId::Kql,
+            sentinel,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        // A stack is a request for one engine: no block says it.
+        let esql = Some("elastic");
+        assert!(check(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            None,
+            "FROM a | LIMIT 1"
+        ));
+        assert!(!check(
+            LanguageId::Esql,
+            esql,
+            QueryPosition::Rule,
+            Some("9.1"),
+            "FROM a | LIMIT 1"
+        ));
+        // No platform: a search is not compared, a rule is refused.
+        assert!(!check(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Search,
+            None,
+            query
+        ));
+        assert!(!check(
+            LanguageId::Kql,
+            None,
+            QueryPosition::Rule,
+            None,
+            query
+        ));
+        // A platform whose blocks the target does not build.
+        assert!(!check(
+            LanguageId::Yara,
+            Some("harfanglab"),
+            QueryPosition::Rule,
+            None,
+            "rule a { condition: true }"
+        ));
     }
 }
