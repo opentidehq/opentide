@@ -111,7 +111,7 @@ impl Options {
 }
 
 /// What a run did.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Report {
     /// Counters the instrumentation registered (0 for the stand-in map).
     pub instrumented: usize,
@@ -623,6 +623,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
 ///
 /// # Errors
 /// When the corpus directories cannot be made or LibAFL refuses a step.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop of scans and fuzzing rounds, whose running figures are locals"
+)]
 pub fn fuzz(options: &Options) -> Result<Report> {
     guard::install(guard::Config {
         target: options.name.clone(),
@@ -662,6 +666,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     let mut start_edges = 0;
     let mut fuzz_executions = 0;
     let mut fuzz_time = Duration::ZERO;
+    // The report of the last round that fuzzed.
+    let mut last = None::<Report>;
     loop {
         let scan = Plan {
             observed: &pieces,
@@ -680,6 +686,19 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             first = false;
         }
         before += scanned.report.executions;
+        if began.elapsed() >= options.duration
+            && let Some(last) = last.take()
+        {
+            // The time ran out inside this scan: the harness let every input go by, so it saw
+            // no edge, and a round built on it would report none. The round before it did
+            // the fuzzing.
+            return Ok(whole_run(
+                last,
+                (before, start_edges),
+                (fuzz_executions, fuzz_time),
+                began,
+            ));
+        }
         let keep = if scanned.touched.is_empty() {
             pieces.clone()
         } else {
@@ -700,19 +719,36 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             fuzz_before: (fuzz_executions, fuzz_time),
             carry: Some(carry),
         };
-        let mut done = round(options, &fuzzing)?;
+        let done = round(options, &fuzzing)?;
         before += done.report.executions;
         fuzz_executions += done.report.loop_executions;
         fuzz_time += done.report.loop_elapsed;
+        last = Some(done.report.clone());
         if began.elapsed() >= options.duration {
-            done.report.executions = before;
-            done.report.start_edges = start_edges;
-            done.report.elapsed = began.elapsed();
-            done.report.loop_executions = fuzz_executions;
-            done.report.loop_elapsed = fuzz_time;
-            return Ok(done.report);
+            return Ok(whole_run(
+                done.report,
+                (before, start_edges),
+                (fuzz_executions, fuzz_time),
+                began,
+            ));
         }
     }
+}
+
+/// `report`, a round's, with the figures of the whole run: inputs, edges at the start, time and
+/// the fuzzing loops' inputs and time.
+fn whole_run(
+    mut report: Report,
+    (executions, start_edges): (u64, usize),
+    (loop_executions, loop_elapsed): (u64, Duration),
+    began: Instant,
+) -> Report {
+    report.executions = executions;
+    report.start_edges = start_edges;
+    report.elapsed = began.elapsed();
+    report.loop_executions = loop_executions;
+    report.loop_elapsed = loop_elapsed;
+    report
 }
 
 /// What a run did, from its state at the end.
