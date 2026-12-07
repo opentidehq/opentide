@@ -32,16 +32,7 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         return drawn(u);
     }
     let (text, template) = if raw_file(byte) {
-        let bytes = rest(u);
-        let (text, template) = match bytes.iter().position(|b| *b == 0) {
-            Some(at) => (&bytes[..at], &bytes[at + 1..]),
-            None => (bytes, TEMPLATE.as_bytes()),
-        };
-        let template = String::from_utf8_lossy(template).into_owned();
-        (
-            String::from_utf8_lossy(text).into_owned(),
-            Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null)),
-        )
+        raw_parts(rest(u))
     } else {
         let value = value(u, 0)?;
         let mut text = render(u, &value)?;
@@ -53,16 +44,34 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     };
     reference(&text);
     round_trips(&text);
-    match op {
-        0 => {
-            merged(&text, &template, false);
-        }
-        1 => {
-            merged(&text, &template, true);
-        }
-        _ => edited(&text),
-    }
+    apply(op, &text, &template);
     Ok(())
+}
+
+/// A raw file: the bytes up to the first `\0` are the document, and what
+/// follows is the template (the MCP one when there is none, or when what
+/// follows is no JSON).
+fn raw_parts(bytes: &[u8]) -> (String, Json) {
+    let (text, template) = match bytes.iter().position(|b| *b == 0) {
+        Some(at) => (&bytes[..at], &bytes[at + 1..]),
+        None => (bytes, TEMPLATE.as_bytes()),
+    };
+    let template = String::from_utf8_lossy(template).into_owned();
+    (
+        String::from_utf8_lossy(text).into_owned(),
+        Json::parse(&template).unwrap_or_else(|_| Json::parse(TEMPLATE).unwrap_or(Json::Null)),
+    )
+}
+
+/// The operation `op` on `text`, held to what it keeps: `merge` (0),
+/// `merge_keeping_entries` (1) or `edit` (the rest). What it wrote, or
+/// `None` when setup refuses the file.
+fn apply(op: u8, text: &str, template: &Json) -> Option<String> {
+    match op {
+        0 => merged(text, template, false),
+        1 => merged(text, template, true),
+        _ => edited(text),
+    }
 }
 
 /// The operation the first byte picks: its low two bits.
@@ -653,16 +662,16 @@ fn check_merge(text: &str, template: &Json, keeping: bool, out: &str) {
     }
 }
 
-fn edited(text: &str) {
+/// `edit` of `text` (it appends `fuzz` when there is none), held to changing
+/// nothing else; what it wrote, or `None` when setup refuses the file.
+fn edited(text: &str) -> Option<String> {
     let result = jsonc::edit(text, |object| {
         if object.get("fuzz").is_none() {
             object.append("fuzz", jsonc::input(&Json::Int(1)));
         }
         Ok(())
     });
-    let Ok(out) = result else {
-        return;
-    };
+    let out = result.ok()?;
     let after = jsonc::parse(&out).ok();
     assert!(after.is_some(), "the edit is not a document: {out:?}");
     if let (Ok(Value::Object(mut before)), Some(Value::Object(after))) = (jsonc::parse(text), after)
@@ -673,6 +682,7 @@ fn edited(text: &str) {
             "the edit changed more than it was asked to: {text:?} -> {out:?}"
         );
     }
+    Some(out)
 }
 
 /// The `opentide` entry a drawn configuration already has: none, `null`, a
@@ -1040,5 +1050,65 @@ mod tests {
             strip_comments("'// x'", quotes).as_deref(),
             Some("\"// x\"")
         );
+    }
+
+    #[test]
+    fn a_raw_file_ends_at_the_first_nul_and_the_template_follows() {
+        let compact = |json: &Json| json.to_compact();
+        let mcp = compact(&Json::parse(TEMPLATE).expect("the template"));
+        let (text, template) = raw_parts(b"{}\0{\"a\":1}");
+        assert_eq!(
+            (text.as_str(), compact(&template).as_str()),
+            ("{}", "{\"a\":1}")
+        );
+        let (text, template) = raw_parts(b"{\"b\": 2}");
+        assert_eq!(
+            (text.as_str(), compact(&template)),
+            ("{\"b\": 2}", mcp.clone())
+        );
+        // A second NUL belongs to the template, which then is no JSON.
+        let (text, template) = raw_parts(b"ab\0cd\0e");
+        assert_eq!((text.as_str(), compact(&template)), ("ab", mcp.clone()));
+        let (text, template) = raw_parts(b"\0[1]");
+        assert_eq!((text.as_str(), compact(&template).as_str()), ("", "[1]"));
+        let (text, template) = raw_parts(b"");
+        assert_eq!((text.as_str(), compact(&template)), ("", mcp));
+    }
+
+    #[test]
+    fn an_operation_is_a_merge_a_merge_keeping_entries_or_an_edit() {
+        let template = Json::parse(TEMPLATE).expect("the template");
+        let custom = r#"{"servers": {"opentide": {"command": "/custom/opentide"}}}"#;
+        let replaced = merged(custom, &template, false);
+        let kept = merged(custom, &template, true);
+        assert!(replaced.is_some() && kept.is_some());
+        assert_ne!(replaced, kept, "the two merges differ on a custom entry");
+        assert_eq!(apply(0, custom, &template), replaced);
+        assert_eq!(apply(1, custom, &template), kept);
+        let edit = apply(2, "{\"a\": 1}", &template).expect("an edit");
+        assert!(
+            edit.contains("\"fuzz\": 1") || edit.contains("\"fuzz\":1"),
+            "{edit}"
+        );
+        assert_eq!(apply(3, "{\"a\": 1}", &template), Some(edit));
+        assert_eq!(apply(2, "{\"a\": ", &template), None);
+    }
+
+    #[test]
+    fn a_drawn_configuration_is_read_to_a_few_bytes_and_a_file_to_the_end() {
+        // Operation 3 draws its own file and reads only what it draws.
+        let mut bytes = vec![3_u8];
+        bytes.extend_from_slice(&bytes_of(3));
+        let mut u = Unstructured::new(&bytes);
+        assert!(target(&mut u).is_ok());
+        assert!(u.len() > 0, "operation 3 read the whole input");
+        // Operations 0 to 2 on a raw file take the rest.
+        for first in [0_u8, 1, 2] {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(b"{\"a\": 1}");
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok());
+            assert_eq!(u.len(), 0, "operation {first} left bytes");
+        }
     }
 }

@@ -61,13 +61,7 @@ pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let version = (*u.choose(VERSIONS)?).to_owned();
     let mut lines: Vec<Vec<u8>> = Vec::new();
     if mode & 1 == 1 {
-        for body in rest(u).split(|b| *b == 0).take(MAX_MESSAGES) {
-            lines.push(
-                body.iter()
-                    .map(|b| if *b == b'\n' { b' ' } else { *b })
-                    .collect(),
-            );
-        }
+        lines = script_lines(rest(u));
     } else {
         let mut ids = Ids::default();
         for _ in 0..u.int_in_range(1..=MAX_MESSAGES)? {
@@ -76,6 +70,19 @@ pub fn protocol(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     session(&version, &lines);
     Ok(())
+}
+
+/// The rest of the input as lines: `\0`-separated bodies, at most
+/// [`MAX_MESSAGES`], each on one line (a line break in one is a space).
+fn script_lines(data: &[u8]) -> Vec<Vec<u8>> {
+    data.split(|b| *b == 0)
+        .take(MAX_MESSAGES)
+        .map(|body| {
+            body.iter()
+                .map(|b| if *b == b'\n' { b' ' } else { *b })
+                .collect()
+        })
+        .collect()
 }
 
 /// The bytes as the client's raw stream, to the end of input.
@@ -890,5 +897,55 @@ not json
             "an old id never came back: {drawn:?}"
         );
         assert!(ids.next >= 1);
+        // An id that comes back is one that was drawn: never an id past the
+        // end of the list, which would be none (`null`).
+        for seed in 0..60 {
+            let mut ids = Ids::default();
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            for _ in 0..60 {
+                let Ok(id) = ids.draw(&mut u) else { break };
+                assert!(id.is_string() || id.is_i64(), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_script_is_nul_separated_bodies_of_one_line_each() {
+        assert_eq!(script_lines(b""), [Vec::<u8>::new()]);
+        assert_eq!(
+            script_lines(b"a\nb\0c\0\0d"),
+            [&b"a b"[..], b"c", b"", b"d"]
+        );
+        let many = vec![b'x'; 40]
+            .into_iter()
+            .flat_map(|b| [b, 0])
+            .collect::<Vec<u8>>();
+        assert_eq!(script_lines(&many).len(), MAX_MESSAGES);
+        assert_eq!(script_lines(b"\r\t\n")[0], b"\r\t ");
+    }
+
+    #[test]
+    fn the_protocol_target_reads_a_script_to_the_end_and_a_draw_only_as_far_as_it_needs() {
+        // Odd: the rest of the input is the script.
+        let mut bytes = vec![1_u8, 0];
+        bytes.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+        let mut u = Unstructured::new(&bytes);
+        assert!(protocol(&mut u).is_ok());
+        assert_eq!(u.len(), 0, "a script was not read to the end");
+        // Even: the messages are drawn, and the tail of the input stays.
+        let mut bytes = vec![0_u8];
+        bytes.extend_from_slice(&bytes_of(5));
+        let mut u = Unstructured::new(&bytes);
+        assert!(protocol(&mut u).is_ok());
+        assert!(u.len() > 0, "drawn messages took the whole input");
+        assert!(u.len() < bytes.len() - 1, "nothing was drawn");
+    }
+
+    #[test]
+    fn the_framing_target_takes_the_whole_input_as_the_clients_stream() {
+        let mut u = Unstructured::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+        assert!(framing(&mut u).is_ok());
+        assert_eq!(u.len(), 0);
     }
 }
