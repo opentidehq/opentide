@@ -2840,4 +2840,46 @@ mod tests {
             BTreeSet::from(["x".to_string(), "y".to_string()])
         );
     }
+
+    /// A session that agrees, after one that saw catalog findings, makes the
+    /// process calm: the catalogs have arrived.
+    #[test]
+    fn an_agreeing_session_after_catalog_findings_calms_the_process() {
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk: vec![None; FILES.len()],
+            ops: Vec::new(),
+        };
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(false, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(
+                !CALM.load(Ordering::Relaxed),
+                "{mode:?}: nothing to learn from"
+            );
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
+
+    /// `session` draws a plan from the input and checks it.
+    #[test]
+    fn a_session_is_checked_after_it_is_drawn() {
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            session(&mut Unstructured::new(b""), mode).expect("a session");
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
 }
