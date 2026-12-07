@@ -194,13 +194,15 @@ pub fn lint_check(generated: &Generated, reach: &mut Reach) {
 
 /// `opentide lint` on the workspace, as the command line runs it.
 fn run_lint(workspace: &Workspace) -> opentide_workspace::lint::LintReport {
-    workspace.lint(
-        None,
-        &LintOptions {
-            cwd: PathBuf::from(ROOT),
-            ..LintOptions::default()
-        },
-    )
+    workspace.lint(None, &lint_options())
+}
+
+/// The options of a lint run: paths are the workspace's own.
+fn lint_options() -> LintOptions<'static> {
+    LintOptions {
+        cwd: PathBuf::from(ROOT),
+        ..LintOptions::default()
+    }
 }
 
 /// A `lint.toml` opentide cannot use refuses the run, and the editor says
@@ -826,8 +828,7 @@ fn shares_a_stem(generated: &Generated) -> bool {
 fn fix_options() -> LintOptions<'static> {
     LintOptions {
         fix: true,
-        cwd: PathBuf::from(ROOT),
-        ..LintOptions::default()
+        ..lint_options()
     }
 }
 
@@ -1820,10 +1821,7 @@ mod tests {
         assert!(fix.fix);
         assert_eq!(fix.cwd, PathBuf::from(ROOT));
         // A plain run does not fix and is rooted in the same place.
-        let plain = LintOptions {
-            cwd: PathBuf::from(ROOT),
-            ..LintOptions::default()
-        };
+        let plain = lint_options();
         assert!(!plain.fix);
         assert_eq!(plain.cwd, fix.cwd);
     }
