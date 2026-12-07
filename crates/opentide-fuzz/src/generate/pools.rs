@@ -155,4 +155,17 @@ mod tests {
         }
         assert!(vocabulary("no such field").is_empty());
     }
+
+    #[test]
+    fn the_blocks_of_a_platform_are_the_objects_of_the_pool() {
+        for platform in opentide_schema::platforms::PLATFORMS {
+            let of = blocks_of(platform.id);
+            assert_eq!(Some(of), blocks().get(platform.id).map(Vec::as_slice));
+            assert!(
+                of.iter()
+                    .all(|block| matches!(block, Json::Object(map) if !map.is_empty()))
+            );
+        }
+        assert!(blocks_of("no such platform").is_empty());
+    }
 }

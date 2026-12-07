@@ -46,12 +46,18 @@ minutes = 10
 plateau_minutes = 3
 floor_inputs = 170_000
 
-# `crates` is what the PR tier (`cargo xtask fuzz select`, xtask/src/fuzz/select.rs, #2766, #2977) reads: the workspace crates a target
-# exercises, from its harness module's own `opentide_*` uses. A target is selected when a changed
-# crate is one of them or one they depend on (the graph `cargo metadata` gives), except below a
-# dispatcher: `opentide-analysis`, `opentide-cli` and `opentide-connectors` run many crates' code,
-# so a target that names one reaches it and the other crates it names, not everything under it.
-# `deep = true` follows everything (the command line's own targets run it all). A target with no `crates` is selected by any fuzzed crate's change: fail open.
+# `crates` is the fallback of the PR tier (`cargo xtask fuzz select`, xtask/src/fuzz/select.rs, #2766,
+# #2977, #2975): the workspace crates a target exercises, from its harness module's own `opentide_*`
+# uses. The tier selects a target when the nightly's reach map of it (`fuzz-reach`'s
+# `reach-by-target/<target>.json`) holds a changed line, and falls back to these lists for a file
+# no map is hit by (a new file, a line nothing reaches), for a target with no map, and for data. A
+# fallback target is selected when a changed crate is one of them or one they depend on (the graph
+# `cargo metadata` gives), except below a dispatcher: `opentide-analysis`, `opentide-cli` and
+# `opentide-connectors` run many crates' code, so a target that names one reaches it and the other
+# crates it names, not everything under it. A target with a map reaches the crates its map's files
+# belong to instead, and the dispatcher rule does not apply to it. `deep = true` follows
+# everything (the command line's own targets run it all). A target with no `crates` is selected by
+# any fuzzed crate's change: fail open.
 
 [weekly]
 # The weekly deep run (#2782, `scripts/ci/nightly_fuzz.py plan --weekly`): a target, a runner of its
@@ -104,7 +110,9 @@ docs = { class = "structured", crates = ["opentide-analysis", "opentide-compile"
 session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
 message_session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
 cli = { class = "structured", crates = ["opentide-cli"], deep = true }
-serve = { class = "structured", crates = ["opentide-cli"], deep = true }
+# `serve`'s reach map (the nightly's `fuzz-reach`, as of #2975) held four crates: the command line,
+# the connectors, `compile` and `core`. `deep` would follow it into all 27.
+serve = { class = "structured", crates = ["opentide-cli", "opentide-connectors", "opentide-compile", "opentide-core"] }
 mcp = { class = "structured", crates = ["opentide-cli"], deep = true }
 extract = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }
 share = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }

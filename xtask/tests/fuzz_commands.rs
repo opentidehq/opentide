@@ -355,6 +355,17 @@ fn smoke_fails_when_magic_is_not_solved() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     let stderr = text(&output);
     assert!(stderr.contains("smoke: magic NOT solved"), "{stderr}");
+    // No `--seed`: every one of the four seeds gets a quarter of the minute.
+    let log = fake.log("engine.log");
+    let workers: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("worker magic "))
+        .collect();
+    assert_eq!(workers.len(), 4, "{log}");
+    assert!(
+        workers.iter().all(|line| line.contains("--seconds 15 ")),
+        "{log}"
+    );
     assert!(stderr.contains("smoke: kql ran clean"), "{stderr}");
 }
 

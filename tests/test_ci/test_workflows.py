@@ -765,7 +765,8 @@ def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
     """Never a hard-coded path: the select step reads the change from its base and head."""
     steps = ci_jobs()["fuzz-pr-select"]["steps"]
     select = next(s for s in steps if s.get("id") == "select")
-    assert 'cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    # `${xtask}` is the restored binary, or `cargo xtask` on a cache miss (#2978).
+    assert '${xtask} fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
     assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
     assert select["env"]["BASE_SHA"] == (
         "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
@@ -836,8 +837,8 @@ def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development(
         for s in jobs["fuzz-pr-select"]["steps"]
         if s.get("name") == "The targets this change reaches"
     )
-    assert "target/debug/xtask fuzz select" in select["run"]
-    assert "cargo xtask fuzz select" in select["run"]
+    assert "xtask=target/debug/xtask" in select["run"] and 'xtask="cargo xtask"' in select["run"]
+    assert "${xtask} fuzz select" in select["run"]
     assert select["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
     # Saved from development's pushes by the smoke job, and by a repository's own runs by the
     # selection job: never from a fork's pull request.
