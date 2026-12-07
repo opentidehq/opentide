@@ -168,6 +168,15 @@ fn check_strict(body: &str) -> Result<(), String> {
                         at_column,
                     );
                 }
+                // A number no f64 holds (`5E2222`) is read by the parser as
+                // a string, silently: JSON readers refuse it (#3001, #3009).
+                if numeric && !token.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return fail(
+                        &format!("`{token}` is out of range for a number"),
+                        at_line,
+                        at_column,
+                    );
+                }
                 last = Last::Value;
             }
         }
@@ -494,6 +503,35 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_no_double_holds_is_refused_not_read_as_a_string() {
+        // jsonc-parser keeps the digits as a string when they overflow an f64.
+        for text in [
+            "3E56789",
+            "[5E2222]",
+            "[ -225E+222222222222 ,]",
+            "{\"a\": 1e400}",
+            "[1e309]",
+            "[-1e309]",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("out of range"), "{text}: {error}");
+            assert!(merge(text, &Json::Object(Object::new())).is_err(), "{text}");
+        }
+        let error = parse("[0,\n  1e999]").expect_err("position");
+        assert!(error.contains("line 2 column 3"), "{error}");
+        // The largest and the underflowing ones are numbers, as serde_json reads them.
+        assert_eq!(
+            parse("1.7976931348623157e308").unwrap(),
+            serde_json::json!(1.797_693_134_862_315_7e308)
+        );
+        assert_eq!(parse("[1e-400]").unwrap(), serde_json::json!([0.0]));
+        assert_eq!(
+            parse("[-225E-222222222222222]").unwrap(),
+            serde_json::json!([-0.0])
+        );
+    }
 
     #[test]
     fn a_malformed_number_is_refused_with_its_position() {

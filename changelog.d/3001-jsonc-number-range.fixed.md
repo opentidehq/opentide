@@ -1,0 +1,1 @@
+- **`opentide setup` refuses a number too large for a double in a VS Code or MCP host file** ([#3001](https://github.com/opentidehq/opentide/issues/3001)). The JSONC reader kept `5E2222` as the string `"5E2222"`, so a merge went ahead on a value that is not what the file says. It is now refused with the line and column of the number, and the file is left as it is.
