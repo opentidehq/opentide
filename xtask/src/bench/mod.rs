@@ -955,7 +955,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
         .any(|s| matches!(s.input, Input::Clean | Input::Warnings));
     let needs_large = selected.iter().any(|s| s.input == Input::Large);
 
-    let built = build_programs(options, root, base, &selected)?;
+    let built = build_programs(options, root, base, &selected, &Builders::CARGO)?;
     let (workspaces, digest) = prepare_workspaces(options, &selected, work, needs_workspace)?;
     let large = prepare_large(options, work, needs_large, workspaces.as_ref())?;
 
@@ -1044,6 +1044,23 @@ fn keystroke_phrase(keystroke: lsp::Keystroke) -> &'static str {
     }
 }
 
+/// The builds of the Rust programs a run may need: `cargo build`s in a run,
+/// recorders in a test.
+struct Builders {
+    cli: fn(&Path) -> Result<PathBuf>,
+    load: fn(&Path) -> Result<PathBuf>,
+    lsp: fn(&Path) -> Result<PathBuf>,
+}
+
+impl Builders {
+    /// The real builds.
+    const CARGO: Self = Self {
+        cli: oracle::build_cli,
+        load: oracle::build_load,
+        lsp: oracle::build_lsp,
+    };
+}
+
 /// Builds, installs or takes from the options the programs the selected
 /// scenarios run.
 fn build_programs(
@@ -1051,6 +1068,7 @@ fn build_programs(
     root: &Path,
     base: &Path,
     selected: &[&Scenario],
+    builders: &Builders,
 ) -> Result<Built> {
     let (opentide, oracle) = match (options.engine, &options.opentide) {
         (Engine::Python, Some(path)) => (Some(path.clone()), Some(path.display().to_string())),
@@ -1063,13 +1081,13 @@ fn build_programs(
                 let shown = path.display().to_string();
                 (Some(path), Some(shown))
             }
-            RustCli::Build => (Some(oracle::build_cli(root)?), None),
+            RustCli::Build => (Some((builders.cli)(root)?), None),
             RustCli::Neither => (None, None),
         },
     };
     let load = match options.engine {
         Engine::Rust if selected.iter().any(|s| s.kind == Kind::Load) => {
-            Some(oracle::build_load(root)?)
+            Some((builders.load)(root)?)
         }
         _ => None,
     };
@@ -1085,7 +1103,7 @@ fn build_programs(
     let lsp = match (options.engine, &options.lsp) {
         (Engine::Rust, Some(path)) => Some(path.clone()),
         (Engine::Rust, None) => needs_lsp(selected)
-            .then(|| oracle::build_lsp(root))
+            .then(|| (builders.lsp)(root))
             .transpose()?,
         _ => None,
     };
@@ -1399,6 +1417,12 @@ fn measure_scenario(
     Ok(result)
 }
 
+/// Whether `kind` is the tokens-during-pull scenario, the editor run whose sample is the
+/// semantic tokens' wait, not a completion's.
+fn measures_tokens_during_pull(kind: Kind) -> bool {
+    kind == Kind::LspTokensDuringPull
+}
+
 /// One run of [`Kind::LspEditor`], [`Kind::LspEditorTyping`] or
 /// [`Kind::LspTokensDuringPull`]: its sample and the note that says what was
 /// measured.
@@ -1409,7 +1433,7 @@ fn editor_sample(
     run_dir: &measure::RunDir,
     ws: &workspace::Workspaces,
 ) -> Result<(Sample, String)> {
-    if kind == Kind::LspTokensDuringPull {
+    if measures_tokens_during_pull(kind) {
         let measured = lsp::tokens_during_pull(program, args, run_dir, &ws.rule)?;
         let note = format!(
             "{}: how long textDocument/semanticTokens/full of the opened rule waited, \
@@ -2029,8 +2053,14 @@ mod tests {
             panic!("not a run");
         };
         // No `root` is needed: nothing is built, installed or looked up.
-        let built =
-            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        let built = build_programs(
+            &options,
+            Path::new("/none"),
+            Path::new("/none"),
+            &[cli],
+            &Builders::CARGO,
+        )
+        .unwrap();
         assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
         assert_eq!(built.oracle.as_deref(), Some("/given/opentide"));
         assert_eq!(built.lsp, Some(PathBuf::from("/given/lsp")));
@@ -2047,8 +2077,14 @@ mod tests {
         .unwrap() else {
             panic!("not a run");
         };
-        let built =
-            build_programs(&options, Path::new("/none"), Path::new("/none"), &[cli]).unwrap();
+        let built = build_programs(
+            &options,
+            Path::new("/none"),
+            Path::new("/none"),
+            &[cli],
+            &Builders::CARGO,
+        )
+        .unwrap();
         assert_eq!(built.opentide, Some(PathBuf::from("/given/opentide")));
         assert_eq!((built.lsp, built.launcher, built.load), (None, None, None));
     }
@@ -2083,12 +2119,80 @@ mod tests {
             panic!("not a run");
         };
         let root = tempfile::tempdir().unwrap();
-        let none = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        let none =
+            build_programs(&options, root.path(), root.path(), &[cli], &Builders::CARGO).unwrap();
         assert_eq!(none.launcher, None);
         let script = root.path().join(".venv").join("bin").join("opentide");
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, "").unwrap();
-        let found = build_programs(&options, root.path(), root.path(), &[cli]).unwrap();
+        let found =
+            build_programs(&options, root.path(), root.path(), &[cli], &Builders::CARGO).unwrap();
         assert_eq!(found.launcher, Some(script));
+    }
+
+    fn recorded(tag: &'static str) -> fn(&Path) -> Result<PathBuf> {
+        match tag {
+            "cli" => |_| Ok(PathBuf::from("/built/cli")),
+            "load" => |_| Ok(PathBuf::from("/built/load")),
+            _ => |_| Ok(PathBuf::from("/built/lsp")),
+        }
+    }
+
+    fn recorders() -> Builders {
+        Builders {
+            cli: recorded("cli"),
+            load: recorded("load"),
+            lsp: recorded("lsp"),
+        }
+    }
+
+    fn rust_options(rest: &str) -> Options {
+        let Mode::Run(options) = parse_args(&args(&format!("--engine rust {rest}"))).unwrap()
+        else {
+            panic!("not a run");
+        };
+        options
+    }
+
+    fn first_of(kind: Kind) -> &'static Scenario {
+        SCENARIOS.iter().find(|s| s.kind == kind).unwrap()
+    }
+
+    #[test]
+    fn the_load_program_is_built_only_for_a_run_that_selects_the_load_scenario() {
+        let options = rust_options("");
+        let none = Path::new("/none");
+        let with =
+            build_programs(&options, none, none, &[first_of(Kind::Load)], &recorders()).unwrap();
+        assert_eq!(with.load, Some(PathBuf::from("/built/load")));
+        let without =
+            build_programs(&options, none, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
+        assert_eq!(without.load, None);
+    }
+
+    #[test]
+    fn the_language_server_is_built_for_an_lsp_scenario_when_none_is_given() {
+        let options = rust_options("");
+        let none = Path::new("/none");
+        let built =
+            build_programs(&options, none, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
+        assert_eq!(built.lsp, Some(PathBuf::from("/built/lsp")));
+        // No LSP scenario selected: nothing to build.
+        let cli = first_of(Kind::Cli);
+        let built = build_programs(&options, none, none, &[cli], &recorders()).unwrap();
+        assert_eq!(built.lsp, None);
+    }
+
+    #[test]
+    fn only_the_tokens_during_pull_scenario_measures_the_tokens_wait() {
+        assert!(measures_tokens_during_pull(Kind::LspTokensDuringPull));
+        for kind in [
+            Kind::LspEditor,
+            Kind::LspEditorTyping,
+            Kind::LspEditorRangeTyping,
+            Kind::Lsp,
+        ] {
+            assert!(!measures_tokens_during_pull(kind), "{kind:?}");
+        }
     }
 }

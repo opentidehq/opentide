@@ -134,8 +134,11 @@ impl Kind {
         let text = text.as_str();
         let blank = mask_query(text, false);
         let (has, stage) = match self {
+            // No stage follows a text whose last statement is no query (a
+            // `let`: `let x = x` and `| take 11` parses, but limits the value,
+            // #3058), the reading `kql_with_limit` goes by.
             Self::Kql => (
-                ends_in_stage(&blank, &["take", "limit"]),
+                ends_in_stage(&blank, &["take", "limit"]) || !opentide_kql::ending(text).tabular,
                 format!("\n| take {n}"),
             ),
             Self::Cql => {
@@ -437,19 +440,10 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     // `well_formed` leaves it out and the model needs no rule for them.
     if well_formed && !control && !block_comment {
         let expected = kind.expected(query, limit);
-        // KQL leaves a query as it is, with no stage, only where the stage
-        // would not parse after it: no tabular expression to limit (a text
-        // that ends in a `let`, #2981).
-        let declined = kind == Kind::Kql
-            && once == kind.trimmed(query)
-            && language
-                .is_some_and(|language| !oracles::syntax_errors(language, &expected).is_empty());
-        if !declined {
-            assert_eq!(
-                once, expected,
-                "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
-            );
-        }
+        assert_eq!(
+            once, expected,
+            "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
+        );
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.
@@ -820,6 +814,21 @@ mod tests {
         assert!(!cql_trailing_pipe("a //\n|x"));
         assert!(!cql_trailing_pipe("a //\r|x"));
         limited("a //\r|", 10, Kind::Cql);
+    }
+
+    /// #3058: a text whose last statement is a `let` has no query to limit,
+    /// though `let x = x` and `| take 11` parses (it limits the value): it is
+    /// kept as written, and the check expects that, not a stage.
+    #[test]
+    fn a_kql_text_ending_in_a_let_expects_no_stage() {
+        assert_eq!(Kind::Kql.expected("let x =x;", 10), "let x =x");
+        assert_eq!(kql_with_limit("let x =x;", 10), "let x =x");
+        assert_eq!(
+            Kind::Kql.expected("let x = 1; T", 10),
+            "let x = 1; T\n| take 11"
+        );
+        limited("let x =x;", 10, Kind::Kql);
+        limited("let x = 1; T", 10, Kind::Kql);
     }
 
     #[test]

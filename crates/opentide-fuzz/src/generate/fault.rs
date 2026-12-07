@@ -4,6 +4,8 @@
 //! author does: a key removed, a value of the wrong type, `null`, an empty
 //! string, a name no vocabulary holds, a number out of range, a key the
 //! model does not know. What it did is returned, so a test can name it.
+//! [`multibyte`] is the one more fault: a short text that ends in a
+//! character of more than one byte.
 
 use opentide_core::json::Json;
 
@@ -28,7 +30,20 @@ pub enum Kind {
     UnknownKey,
     /// A list item is repeated.
     Repeated,
+    /// A short text (a duration, a status, a name) ends in a character of
+    /// two, three or four bytes: code that takes a text's last byte for its
+    /// last character fails on it (#1926). Made by [`multibyte`], not
+    /// [`inject`]: its choices are drawn after every other, so that the
+    /// inputs saved for the generators read as they did.
+    Multibyte,
 }
+
+/// The characters [`multibyte`] ends a text with: two, three and four bytes
+/// long.
+const MULTIBYTE: &[char] = &['\u{e9}', '\u{df}', '\u{20ac}', '\u{65e5}', '\u{1f600}'];
+
+/// The longest text, in characters, that [`multibyte`] picks.
+const SHORT: usize = 8;
 
 /// A broken field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +191,41 @@ pub fn inject(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
     applied.then_some(Fault { path, kind })
 }
 
+/// Ends one short text of `value` with a character of more than one byte
+/// (#1926). The texts that start with a digit (`1h`, `30m`: the durations,
+/// which are read unit by unit) are picked when the tree has any, and any
+/// short text otherwise. `None` for a tree with no short text.
+pub fn multibyte(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
+    let mut paths = Vec::new();
+    collect(value, &mut Vec::new(), &mut paths);
+    let short: Vec<Vec<String>> = paths
+        .into_iter()
+        .filter(|path| {
+            matches!(at(value, path), Some(Json::Str(text)) if text.chars().count() <= SHORT)
+        })
+        .collect();
+    let durations: Vec<&Vec<String>> = short
+        .iter()
+        .filter(|path| {
+            matches!(at(value, path), Some(Json::Str(text)) if text.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect();
+    let path = if durations.is_empty() {
+        short.get(draw.below(short.len().max(1)))?.clone()
+    } else {
+        (*durations.get(draw.below(durations.len()))?).clone()
+    };
+    let ending = draw.pick(MULTIBYTE);
+    match at(value, &path)? {
+        Json::Str(text) => text.push(ending),
+        _ => return None,
+    }
+    Some(Fault {
+        path,
+        kind: Kind::Multibyte,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +253,50 @@ mod tests {
             }
         }
         assert!(changed > 200, "{changed}");
+    }
+
+    /// #1926: a duration of the tree gets a character of more than one byte at its end, and a
+    /// tree with no duration gets one at the end of another short text, never a long one.
+    #[test]
+    fn a_duration_ends_in_a_multi_byte_character() {
+        let tree = || {
+            Json::object([
+                ("frequency", Json::str("1h")),
+                ("status", Json::str("STAGING")),
+                ("query", Json::str("a query that is longer than a duration")),
+                ("n", Json::Int(3)),
+            ])
+        };
+        let mut ends = std::collections::BTreeSet::new();
+        for seed in 0..=255u8 {
+            let data = [seed, seed.wrapping_mul(31), seed.wrapping_add(7), 9];
+            let mut u = Unstructured::new(&data);
+            let mut value = tree();
+            let fault = multibyte(&mut Draw::new(&mut u), &mut value).expect("a short text");
+            assert_eq!(fault.kind, Kind::Multibyte);
+            assert_eq!(fault.path, ["frequency"], "{value:?}");
+            let Some(Json::Str(text)) = value.get("frequency") else {
+                panic!("{value:?}");
+            };
+            assert!(text.starts_with("1h"), "{text}");
+            let last = text.chars().next_back().unwrap_or_default();
+            assert!(last.len_utf8() > 1, "{text}");
+            ends.insert(last.len_utf8());
+        }
+        assert_eq!(
+            ends.len(),
+            3,
+            "every length of character is drawn: {ends:?}"
+        );
+
+        let mut other = Json::object([
+            ("status", Json::str("STAGING")),
+            ("query", Json::str("a query that is longer than a duration")),
+        ]);
+        let mut u = Unstructured::new(&[]);
+        let fault = multibyte(&mut Draw::new(&mut u), &mut other).expect("a short text");
+        assert_eq!(fault.path, ["status"]);
+        assert_eq!(multibyte(&mut Draw::new(&mut u), &mut Json::Int(3)), None);
     }
 
     #[test]

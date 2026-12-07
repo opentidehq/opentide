@@ -130,6 +130,10 @@ pub struct WorkerArgs {
     /// Entries one comparison site may put in the comparison log between clears (0: no bound)
     #[arg(long, default_value_t = hooks::DEFAULT_PER_SITE)]
     pub cmp_per_site: u8,
+    /// Do not log comparisons: CmpLog's input-to-state replacement has nothing to work from
+    /// (`cargo xtask fuzz smoke --no-cmplog` shows that `magic` then stays unsolved)
+    #[arg(long, hide = true)]
+    pub no_cmplog: bool,
     /// Files and folders that start the corpus (random bytes by default)
     pub seeds: Vec<PathBuf>,
 }
@@ -320,6 +324,7 @@ fn work(args: &WorkerArgs) -> ExitCode {
     options.chunk = args.prune_chunk;
     options.recheck_execs = args.recheck_execs;
     options.cmp_per_site = args.cmp_per_site;
+    options.cmplog = !args.no_cmplog;
     if !args.quiet {
         eprintln!(
             "edges instrumented: {} in {} regions; dictionary of {} tokens",
