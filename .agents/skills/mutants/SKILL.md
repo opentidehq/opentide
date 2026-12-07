@@ -168,6 +168,22 @@ summary sets each shard's estimate against the time it took, and folds the night
 mutant into the next plan's costs, so a package that got slower is planned for within a few nights.
 If one keeps overrunning, check its seed or measured cost, not the box.
 
+### The weekly replay
+
+`engine-fuzz-weekly.yml` (`scripts/ci/weekly_fuzz.py`) runs a sample of each parser crate's mutants
+against the fuzz replay alone (`--test-package opentide-fuzz`, with `OPENTIDE_FUZZ_CORPUS` the
+nightly's `fuzz-corpus` artifact), and files its survivors under the label `fuzz-mutants`. By hand:
+
+```bash
+OPENTIDE_FUZZ_CORPUS=<a folder of <target>/<input>> cargo mutants --in-place -p opentide-kuery \
+  --test-package opentide-fuzz --baseline skip -F 'replace cut' -- --test replay -E 'test(/_saved$/)'
+```
+
+`--baseline skip` because cargo-mutants' baseline runs the mutated crate's tests, which have no `replay`:
+run the replay once on the unmutated tree first, or every mutant counts as caught. A `fuzz-mutants`
+issue is answered like a `mutants` one (section 5), by growing what the replay holds: a seed in
+`crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, or a generator that reaches the code.
+
 ## 5. Answering a `mutants` issue
 
 The issue's table lists each survivor with a link to its line at the night's commit, a command to

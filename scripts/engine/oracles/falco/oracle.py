@@ -48,6 +48,9 @@ from typing import Any
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts" / "engine" / "oracles"))
+import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
+
 CASES = ROOT / "crates" / "testdata" / "oracles" / "falco" / "cases.yaml"
 DEFAULT_CONDITIONS = ROOT / "crates" / "testdata" / "conformance" / "external" / "falco" / "syscall"
 
@@ -276,7 +279,19 @@ def main() -> int:
 
     subprocess.run(["cargo", "build", "-q", "-p", "opentide-lsp"], cwd=ROOT, check=True)
     binary = ROOT / "target" / "debug" / "opentide-lsp"
-    cases = [c for c in load_cases() if not args.only or args.only in c["id"]]
+    fed = feed.feed_dir() is not None
+    cases = [
+        c
+        for c in (
+            [
+                {"id": f"feed:{name}", "condition": text}
+                for name, text in feed.entries("falco", ("falco",))
+            ]
+            if fed
+            else load_cases()
+        )
+        if not args.only or args.only in c["id"]
+    ]
     with tempfile.TemporaryDirectory() as tmp:
         scratch = pathlib.Path(tmp)
         (scratch / "falco").mkdir()
@@ -345,6 +360,28 @@ def main() -> int:
                     "problems": problems,
                 }
             )
+    if fed:
+        # The weekly feed (scripts/engine/oracles/feed.py): new fuzz inputs, whose
+        # disagreements are findings to read, never a red build.
+        feed.write_report(
+            "falco",
+            "Falco",
+            len(report),
+            [
+                {
+                    "id": row["id"].removeprefix("feed:"),
+                    "ours": f"{row['engine']['errors'] or 'no error'} {row['engine']['warnings']}",
+                    "theirs": (
+                        "loads"
+                        if row["falco"]["loaded"]
+                        else f"refuses ({[e['message'] for e in row['falco']['errors']][:1]})"
+                    ),
+                }
+                for row in report
+                if not row["agrees"]
+            ],
+        )
+        return 0
     for row in report:
         if not row["agrees"]:
             print(f"DISAGREE {row['id']}: {row['problems']}", file=sys.stderr)
