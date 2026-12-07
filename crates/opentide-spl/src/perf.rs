@@ -888,6 +888,7 @@ mod tests {
             ("(a,b|c)", 7, &[("a", Word), ("b", Word), ("c", Word)]),
             ("\"abc def", 8, &[("\"abc", Word), ("def", Word)]),
             ("x'y z", 5, &[("x", Word), ("'y", Word), ("z", Word)]),
+            ("f=", 2, &[("f=", Word)]),
             ("f=\"a b", 6, &[("f=", Word), ("\"a", Word), ("b", Word)]),
             ("f=\"a\" b", 7, &[("f=\"a\"", Word), ("b", Word)]),
             ("f=\"a b\"", 5, &[("f=", Word), ("\"a", Word)]),
