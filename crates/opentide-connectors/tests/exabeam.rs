@@ -18,7 +18,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{
-    self, Action, Exabeam, RuleDeploy, RuleOutcome, Session, StateChange, deploy_rule,
+    self, Action, Exabeam, IdChange, RuleDeploy, RuleOutcome, Session, deploy_rule,
 };
 use opentide_connectors::pace::{Clock, Pacer};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
@@ -246,7 +246,7 @@ async fn create_checks_the_name_sends_the_golden_and_records_the_id() {
         stand.sent(2).await,
         as_json(&golden("rule-exabeam-threshold-1.0.create.api.json"))
     );
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
     assert_eq!(
         outcome.done,
         Some(("exabeam_rule_created", FIRST_ID.to_owned()))
@@ -278,7 +278,7 @@ async fn update_and_disable_send_the_whole_body_and_keep_the_binding() {
         let deploy = rule(Action::Update(FIRST_ID.to_owned()), golden(golden_name));
         let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
         assert_eq!(stand.sent(1).await, as_json(&golden(golden_name)));
-        assert_eq!(outcome.state, StateChange::Keep);
+        assert_eq!(outcome.state, IdChange::Keep);
         assert_eq!(outcome.done, Some((done, FIRST_ID.to_owned())));
         assert!(outcome.failure.is_none() && outcome.warnings.is_empty());
     }
@@ -298,7 +298,7 @@ async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
             .await;
         let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
         let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-        assert_eq!(outcome.state, StateChange::Forget, "{status}");
+        assert_eq!(outcome.state, IdChange::Forget, "{status}");
         assert!(outcome.failure.is_none());
     }
 }
@@ -316,7 +316,7 @@ async fn a_failed_delete_keeps_the_binding() {
         .await;
     let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
 }
 
@@ -348,7 +348,7 @@ async fn an_update_of_a_rule_gone_creates_it_again() {
             format!("POST {RULES}")
         ]
     );
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
     assert_eq!(warnings(&outcome), ["exabeam_rule_recreated"]);
     // Deployment state that cannot take the new id refuses the create.
     let stand = Stand::start().await;
@@ -386,7 +386,7 @@ async fn disabling_a_rule_gone_forgets_it() {
         golden("rule-exabeam-threshold-1.0.disable.api.json"),
     );
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-    assert_eq!(outcome.state, StateChange::Forget);
+    assert_eq!(outcome.state, IdChange::Forget);
     assert_eq!(warnings(&outcome), ["exabeam_rule_missing"]);
     assert!(outcome.failure.is_none());
 }
@@ -414,7 +414,7 @@ async fn an_existing_name_is_never_adopted_but_a_longer_one_is_no_conflict() {
         failure.fields,
         [("existing_id", "a".to_owned()), ("name", NAME.to_owned())]
     );
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert!(!stand.routes().await.contains(&format!("POST {RULES}")));
 
     let stand = Stand::start().await;
@@ -430,7 +430,7 @@ async fn an_existing_name_is_never_adopted_but_a_longer_one_is_no_conflict() {
         .await;
     stand.on("POST", RULES, created()).await;
     let outcome = deploy_rule(&stand.session(), &create_rule()).await.unwrap();
-    assert_eq!(outcome.state, StateChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
 }
 
 #[tokio::test]
@@ -494,7 +494,7 @@ async fn creates_that_cannot_be_bound() {
         stand.on("POST", RULES, answer).await;
         let outcome = deploy_rule(&stand.session(), &create_rule()).await.unwrap();
         assert_eq!(failure_code(&outcome), Some(code));
-        assert_eq!(outcome.state, StateChange::Keep, "{code}");
+        assert_eq!(outcome.state, IdChange::Keep, "{code}");
         let posts = stand
             .routes()
             .await
@@ -593,7 +593,7 @@ async fn a_rejected_update_fails_and_keeps_the_binding() {
         .await;
     let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
     assert_eq!(failure_code(&outcome), Some("exabeam_request_rejected"));
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[tokio::test]

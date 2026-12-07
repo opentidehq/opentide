@@ -19,7 +19,7 @@ use opentide_compile::{Owned, Rule, sysdig as compile};
 use opentide_connectors::connector::{Deployer as _, TenantContext};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
-    self, Action, RuleDeploy, RuleOutcome, StateChange, Warning, deploy_rule,
+    self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
 use opentide_connectors::{ConnectorError, Platform};
 use opentide_schema::vocab::Vocabularies;
@@ -111,7 +111,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         cancel: &cancel,
     };
     let deploy = |rule: RuleDeploy| block_on(async { deploy_rule(cx, &rule).await }).unwrap();
-    let ok = |state: StateChange| RuleOutcome {
+    let ok = |state: IdChange| RuleOutcome {
         state,
         warnings: Vec::new(),
         failure: None,
@@ -121,22 +121,22 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Created, recorded, then added to the tenant's policy.
     assert_eq!(
         deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap(),
-        ok(StateChange::Record("42".to_owned()))
+        ok(IdChange::Record("42".to_owned()))
     );
     // Updated with the version the tenant holds; already in the policy.
     assert_eq!(
         deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Renamed: the policy names it anew.
     assert_eq!(
         deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Disabled: out of the policy.
     assert_eq!(
         deploy(step(update("42"), "DISABLED", renamed, &[POLICY])).unwrap(),
-        ok(StateChange::Keep)
+        ok(IdChange::Keep)
     );
     // Deleted: forgotten.
     assert_eq!(
@@ -147,11 +147,11 @@ fn sysdig_deploy_sends_the_documented_requests() {
             &[POLICY]
         ))
         .unwrap(),
-        ok(StateChange::Forget)
+        ok(IdChange::Forget)
     );
     // The recorded rule is gone: created again, with a warning.
     let recreated = deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap();
-    assert_eq!(recreated.state, StateChange::Record("43".to_owned()));
+    assert_eq!(recreated.state, IdChange::Record("43".to_owned()));
     assert_eq!(
         recreated.warnings,
         [Warning {
@@ -162,7 +162,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     assert_eq!(recreated.failure, None);
     // Gone, and to be disabled: forgotten, with a warning.
     let forgotten = deploy(step(update("99"), "DISABLED", None, &[POLICY])).unwrap();
-    assert_eq!(forgotten.state, StateChange::Forget);
+    assert_eq!(forgotten.state, IdChange::Forget);
     assert_eq!(forgotten.warnings[0].event, "sysdig_rule_missing");
     // A policy the tenant lacks: the rule is created and recorded, and fails.
     let missing = deploy(step(
@@ -172,7 +172,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         &[POLICY, "No such policy"],
     ))
     .unwrap();
-    assert_eq!(missing.state, StateChange::Record("44".to_owned()));
+    assert_eq!(missing.state, IdChange::Record("44".to_owned()));
     assert_eq!(
         missing.failure.unwrap().message,
         "sysdig_policy_missing: no runtime policy named 'No such policy' on tenant staging; \
@@ -186,7 +186,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
         &[POLICY],
     ))
     .unwrap();
-    assert_eq!(rejected.state, StateChange::Keep);
+    assert_eq!(rejected.state, IdChange::Keep);
     let failure = rejected.failure.unwrap();
     assert_eq!(failure.status, Some(422));
     assert_eq!(
@@ -517,7 +517,7 @@ fn sysdig_does_not_create_again_a_rule_deployment_state_cannot_record() {
     let outcome = block_on(async { deploy_rule(cx, &rule).await })
         .unwrap()
         .unwrap();
-    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.warnings[0].event, "sysdig_rule_recreated");
     assert_eq!(
         outcome.failure.unwrap().message,

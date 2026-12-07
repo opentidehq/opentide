@@ -278,6 +278,10 @@ pub struct DeployOutcome {
     /// level (`sysdig_rule_created` with the rule's id): not warnings, and
     /// nothing to act on.
     pub events: Vec<DeployEvent>,
+    /// What a by-id connector said the deploy did to the stored id (#2939):
+    /// deployment state follows it rather than decoding `remote_id`. `None`
+    /// for the other platforms and for a plugin, whose `remote_id` is read.
+    pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
 }
 
 impl DeployOutcome {
@@ -289,6 +293,21 @@ impl DeployOutcome {
             operation,
             warnings: Vec::new(),
             events: Vec::new(),
+            id_change: None,
+        }
+    }
+
+    /// `operation` done by a by-id connector that says what it did to the
+    /// stored id (`change`, #2939); `remote_id` is what that change means
+    /// for a request naming `rule_id`.
+    pub(crate) fn with_id_change(
+        change: crate::deploy::outcome::IdChange,
+        rule_id: &str,
+        operation: Operation,
+    ) -> Self {
+        Self {
+            id_change: Some(change.clone()),
+            ..Self::new(change.remote_id(rule_id), operation)
         }
     }
 

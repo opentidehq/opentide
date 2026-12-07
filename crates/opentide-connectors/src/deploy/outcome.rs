@@ -133,6 +133,12 @@ proof fn lemma_decimal_nonnegative(s: Seq<u8>)
 /// `text` read as a decimal id ([`decimal_id`]): `None` for a sign (`+42`,
 /// `-5`, which `str::parse::<i64>` takes), a blank, any other byte, an empty
 /// text or a value past `i64::MAX` (#2940, the trap of #2592).
+#[expect(
+    clippy::len_zero,
+    clippy::manual_range_contains,
+    clippy::cast_lossless,
+    reason = "Verus reasons about `len`, comparisons and `as`, not `is_empty`, `RangeInclusive::contains` or `From`"
+)]
 pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
     ensures
         r is Some <==> decimal_id(text@),
@@ -235,7 +241,8 @@ pub enum Did {
 /// The decision table (#2940), for a deploy that succeeded or, with
 /// `partial`, one that failed after doing `remote`: `remote` the id it
 /// answered (none when blank), `same` whether that id is the one stored,
-/// `rule_missing` whether a partial says the tenant lost the rule.
+/// `rule_missing` whether a partial says the tenant lost the rule, `forgot`
+/// whether the connector said it forgot the id ([`IdChange::Forget`]).
 ///
 /// Proved:
 /// - a platform that keeps no id is never written to;
@@ -243,8 +250,8 @@ pub enum Did {
 ///   a number only on a platform that keeps numbers, and then exactly its
 ///   decimal value; as text never on a platform that keeps only numbers;
 /// - an id is forgotten only on a delete, on a non-create answered without
-///   an id where the platform reads that as gone, or on a partial that says
-///   the rule is missing;
+///   an id where the platform reads that as gone, on a partial that says the
+///   rule is missing, or where the connector said so, and then always;
 /// - `NoId` only for a create answered without an id; `NotANumber` only on a
 ///   platform that keeps numbers, for an id that is not a decimal id.
 pub fn decide(
@@ -254,6 +261,7 @@ pub fn decide(
     same: bool,
     partial: bool,
     rule_missing: bool,
+    forgot: bool,
 ) -> (r: Decision)
     ensures
         keeps.id == IdKind::Nothing ==> r == Decision::Nothing,
@@ -263,7 +271,9 @@ pub fn decide(
         r == Decision::RecordText ==> remote is Some && !same && (keeps.id == IdKind::Text
             || (keeps.id == IdKind::NumberOrText && !decimal_id(remote->Some_0@))),
         r == Decision::Forget ==> (!partial && did == Did::Delete) || (!partial && remote is None
-            && did != Did::Create && keeps.gone_without_id) || (partial && rule_missing),
+            && did != Did::Create && keeps.gone_without_id) || (partial && rule_missing) || (
+        !partial && forgot),
+        !partial && forgot && keeps.id != IdKind::Nothing ==> r == Decision::Forget,
         r == Decision::NoId ==> !partial && did == Did::Create && remote is None,
         r == Decision::NotANumber ==> keeps.id == IdKind::Number && remote is Some && !same
             && !decimal_id(remote->Some_0@),
@@ -280,6 +290,9 @@ pub fn decide(
             Some(id) if !same => recorded(keeps.id, id),
             _ => Decision::Nothing,
         };
+    }
+    if forgot {
+        return Decision::Forget;
     }
     match (did, remote) {
         (Did::Delete, _) => Decision::Forget,
@@ -361,6 +374,33 @@ pub enum StateChange {
     /// A create answered an id that is not a number, for a platform that keeps
     /// numbers.
     NotANumber(String),
+}
+
+/// What a by-id connector (Datadog, Bitdefender, Exabeam, Graylog, Sysdig,
+/// Google SecOps) says a deploy did to the id deployment state holds for the
+/// rule (#2939): the one enum they share, carried on the [`DeployOutcome`]
+/// so that [`StateChange::of`] reads what was meant, not an id decoded back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdChange {
+    /// Nothing changes: the stored id still names the rule.
+    Keep,
+    /// Record the id the tenant gave the rule (`record_created`).
+    Record(String),
+    /// Forget the rule's id (`record_deleted`).
+    Forget,
+}
+
+impl IdChange {
+    /// The outcome's `remote_id` for this change, as an SDK or plugin reads
+    /// it: the id recorded, the stored `rule_id` kept, none once forgotten.
+    #[must_use]
+    pub fn remote_id(&self, rule_id: &str) -> Option<String> {
+        match self {
+            Self::Keep => Some(rule_id.to_owned()),
+            Self::Record(id) => Some(id.clone()),
+            Self::Forget => None,
+        }
+    }
 }
 
 /// What a deploy applied to the rule, as data (not parsed back from event
@@ -454,7 +494,17 @@ impl StateChange {
         partial: bool,
         rule_missing: bool,
     ) -> Self {
-        let id = done.remote_id.as_deref().filter(|id| !id.trim().is_empty());
+        // What a by-id connector said it did (#2939), else its `remote_id`
+        // (a plugin's, another platform's, a partial's).
+        let said = done.id_change.as_ref().filter(|_| !partial);
+        let forgot = matches!(said, Some(IdChange::Forget));
+        let id = match said {
+            Some(IdChange::Keep) => plan.stored,
+            Some(IdChange::Record(id)) => Some(id.as_str()),
+            Some(IdChange::Forget) => None,
+            None => done.remote_id.as_deref(),
+        }
+        .filter(|id| !id.trim().is_empty());
         let same = id.is_some() && id == plan.stored;
         let decision = decide(
             plan.keeps,
@@ -463,6 +513,7 @@ impl StateChange {
             same,
             partial,
             rule_missing,
+            forgot,
         );
         let text = || id.unwrap_or_default().to_owned();
         match decision {
@@ -958,21 +1009,21 @@ mod tests {
         for did in [Did::Create, Did::Delete, Did::Other] {
             for partial in [false, true] {
                 assert_eq!(
-                    decide(nothing, did, id, false, partial, true),
+                    decide(nothing, did, id, false, partial, true, true),
                     Decision::Nothing
                 );
             }
         }
         assert_eq!(
-            decide(text, Did::Delete, id, false, false, false),
+            decide(text, Did::Delete, id, false, false, false, false),
             Decision::Forget
         );
         assert_eq!(
-            decide(text, Did::Create, None, false, false, false),
+            decide(text, Did::Create, None, false, false, false, false),
             Decision::NoId
         );
         assert_eq!(
-            decide(text, Did::Other, None, false, false, false),
+            decide(text, Did::Other, None, false, false, false, false),
             Decision::Forget
         );
         let kept = Keeps {
@@ -980,62 +1031,54 @@ mod tests {
             ..text
         };
         assert_eq!(
-            decide(kept, Did::Other, None, false, false, false),
+            decide(kept, Did::Other, None, false, false, false, false),
             Decision::Keep
         );
         assert_eq!(
-            decide(text, Did::Other, id, true, false, false),
+            decide(text, Did::Other, id, true, false, false, false),
             Decision::Keep
         );
         assert_eq!(
-            decide(text, Did::Other, id, false, false, false),
+            decide(text, Did::Other, id, false, false, false, false),
             Decision::RecordText
         );
         // A partial: what it says the rule is missing forgets, a new id is
         // recorded, and nothing else writes.
         assert_eq!(
-            decide(text, Did::Other, None, false, true, true),
+            decide(text, Did::Other, None, false, true, true, false),
             Decision::Forget
         );
         assert_eq!(
-            decide(text, Did::Other, id, false, true, false),
+            decide(text, Did::Other, id, false, true, false, false),
             Decision::RecordText
         );
         assert_eq!(
-            decide(text, Did::Other, id, true, true, false),
+            decide(text, Did::Other, id, true, true, false, false),
             Decision::Nothing
         );
         assert_eq!(
-            decide(text, Did::Other, None, false, true, false),
+            decide(text, Did::Other, None, false, true, false, false),
             Decision::Nothing
         );
     }
 
-    /// #2938: the six by-id connectors (Datadog, Bitdefender, Exabeam,
-    /// Graylog, Sysdig, Google SecOps) say what a deploy did to the rule's
-    /// id with a local `Keep` / `Record(id)` / `Forget`, written into
-    /// `remote_id` as `Some(request.rule_id)` / `Some(id)` / `None`, and
-    /// `StateChange::of` reads it back under `keeps`. On a create
-    /// `request.rule_id` is `""` (the rule's uuid on Graylog). Each row:
-    /// what the connector meant, the operation, the stored id, and what the
-    /// state does. The rows a run reaches decode as meant; the last three
-    /// are the decoding's losses, which no connector path reaches today (a
-    /// `Forget` is only set for a rule with a stored id, and every create
-    /// either records the tenant's id or fails): kept here so that #2939,
-    /// which drops the string, changes them knowingly.
+    /// #2938, #2939: the six by-id connectors (Datadog, Bitdefender,
+    /// Exabeam, Graylog, Sysdig, Google SecOps) say what a deploy did to the
+    /// rule's id with the one [`IdChange`], carried on the outcome, and the
+    /// state follows it. On a create `request.rule_id` is `""` (the rule's
+    /// uuid on Graylog). Each row: what the connector said, the operation,
+    /// the stored id, and what the state does. The last three are the rows
+    /// the decoding of `remote_id` lost (no connector path reaches them):
+    /// a `Forget` on a create read as `NoId`, and Graylog's `Keep` on a
+    /// create recorded the uuid as the definition id. The SDK's `remote_id`
+    /// is what it was.
     #[test]
+    #[expect(
+        clippy::type_complexity,
+        clippy::too_many_lines,
+        reason = "a table test: its rows, each of six columns"
+    )]
     fn what_each_connector_meant_is_what_the_state_does() {
-        #[derive(Clone, Copy)]
-        enum Meant {
-            Keep,
-            Record(&'static str),
-            Forget,
-        }
-        let encoded = |meant: Meant, rule_id: &str| match meant {
-            Meant::Keep => Some(rule_id.to_owned()),
-            Meant::Record(id) => Some(id.to_owned()),
-            Meant::Forget => None,
-        };
         let gone = Keeps {
             id: IdKind::Text,
             gone_without_id: true,
@@ -1043,32 +1086,130 @@ mod tests {
         let sysdig = keeps(PlatformId::Sysdig);
         let uuid = "8f3c4a7e-0000-4000-8000-000000000001";
         let text = |id: &str| StateChange::Record(RemoteId::Text(id.into()));
-        let rows: [(Keeps, Meant, Operation, Option<&str>, &str, StateChange); 13] = [
+        let rows: [(Keeps, IdChange, Operation, Option<&str>, &str, StateChange); 13] = [
             // Reached: a create records the tenant's id.
-            (gone, Meant::Record("r1"), Operation::Create, None, "", text("r1")),
-            (sysdig, Meant::Record("17"), Operation::Create, None, "", StateChange::Record(RemoteId::Int(17))),
+            (
+                gone,
+                IdChange::Record("r1".into()),
+                Operation::Create,
+                None,
+                "",
+                text("r1"),
+            ),
+            (
+                sysdig,
+                IdChange::Record("17".into()),
+                Operation::Create,
+                None,
+                "",
+                StateChange::Record(RemoteId::Int(17)),
+            ),
             // An update keeps the stored id, or records the id of a rule
             // created again.
-            (gone, Meant::Keep, Operation::Update, Some("r1"), "r1", StateChange::Keep),
-            (gone, Meant::Record("r2"), Operation::Update, Some("r1"), "r1", text("r2")),
-            (sysdig, Meant::Keep, Operation::Update, Some("17"), "17", StateChange::Keep),
+            (
+                gone,
+                IdChange::Keep,
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                IdChange::Record("r2".into()),
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                text("r2"),
+            ),
+            (
+                sysdig,
+                IdChange::Keep,
+                Operation::Update,
+                Some("17"),
+                "17",
+                StateChange::Keep,
+            ),
             // A disable keeps, or forgets a rule the tenant lost.
-            (gone, Meant::Keep, Operation::Disable, Some("r1"), "r1", StateChange::Keep),
-            (gone, Meant::Forget, Operation::Disable, Some("r1"), "r1", StateChange::Forget),
-            (sysdig, Meant::Forget, Operation::Disable, Some("17"), "17", StateChange::Forget),
+            (
+                gone,
+                IdChange::Keep,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                IdChange::Forget,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                sysdig,
+                IdChange::Forget,
+                Operation::Disable,
+                Some("17"),
+                "17",
+                StateChange::Forget,
+            ),
             // A delete forgets, whatever was said.
-            (gone, Meant::Forget, Operation::Delete, Some("r1"), "r1", StateChange::Forget),
-            (gone, Meant::Keep, Operation::Delete, Some("r1"), "r1", StateChange::Forget),
-            // Not reached: a `Forget` or `Keep` on a create reads as `NoId`,
-            // and on Graylog a `Keep` on a create records the uuid as the
-            // definition id.
-            (gone, Meant::Forget, Operation::Create, None, "", StateChange::NoId),
-            (gone, Meant::Keep, Operation::Create, None, "", StateChange::NoId),
-            (keeps(PlatformId::Graylog), Meant::Keep, Operation::Create, None, uuid, text(uuid)),
+            (
+                gone,
+                IdChange::Forget,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                gone,
+                IdChange::Keep,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            // Not reached: a `Forget` on a create forgets (nothing is
+            // stored), and a `Keep` on a create has no id to keep, on
+            // Graylog too.
+            (
+                gone,
+                IdChange::Forget,
+                Operation::Create,
+                None,
+                "",
+                StateChange::Forget,
+            ),
+            (
+                gone,
+                IdChange::Keep,
+                Operation::Create,
+                None,
+                "",
+                StateChange::NoId,
+            ),
+            (
+                keeps(PlatformId::Graylog),
+                IdChange::Keep,
+                Operation::Create,
+                None,
+                uuid,
+                StateChange::NoId,
+            ),
         ];
-        for (at, (keeps, meant, operation, stored, rule_id, expected)) in rows.into_iter().enumerate() {
-            let outcome = DeployOutcome::new(encoded(meant, rule_id), operation);
-            assert_eq!(StateChange::of(&outcome, &plan(stored, keeps)), expected, "row {at}");
+        for (at, (keeps, meant, operation, stored, rule_id, expected)) in
+            rows.into_iter().enumerate()
+        {
+            let outcome = DeployOutcome::with_id_change(meant.clone(), rule_id, operation);
+            assert_eq!(outcome.remote_id, meant.remote_id(rule_id), "row {at}");
+            assert_eq!(
+                StateChange::of(&outcome, &plan(stored, keeps)),
+                expected,
+                "row {at}"
+            );
         }
     }
 }
