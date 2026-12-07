@@ -1461,4 +1461,48 @@ end_of_record
         );
         assert!(other.unwrap_err().to_string().contains("one checkout"));
     }
+    #[test]
+    fn a_file_may_reach_every_one_of_its_lines() {
+        let doc = r#"{"version":1,"crates":{"k":{"lines":10,"reached":10,"files":{"src/a.rs":{"lines":10,"reached":10,"ranges":[[1,10]]}}}}}"#;
+        assert!(Reach::parse(doc).is_ok());
+        let one = doc.replace("[[1,10]]", "[[3,3]]");
+        assert!(
+            Reach::parse(&one).is_ok(),
+            "a range of one line is in order"
+        );
+    }
+
+    #[test]
+    fn a_crate_fell_only_when_its_share_of_reached_lines_is_lower() {
+        let row = |now, before| ReachRow {
+            krate: "k".to_owned(),
+            now,
+            before,
+            floor: None,
+            failure: None,
+        };
+        assert!(row(Some((100, 49)), Some((100, 50))).fell());
+        assert!(
+            !row(Some((100, 50)), Some((100, 50))).fell(),
+            "equal is not a fall"
+        );
+        assert!(!row(Some((100, 51)), Some((100, 50))).fell());
+        // The share, not the count: 1 of 2 against 49 of 100.
+        assert!(!row(Some((2, 1)), Some((100, 49))).fell());
+        assert!(
+            row(None, Some((100, 50))).fell(),
+            "a crate no longer measured fell"
+        );
+        assert!(
+            !row(Some((100, 50)), None).fell(),
+            "nothing before to fall from"
+        );
+        assert!(!row(None, None).fell());
+        // A previous run with no lines is no baseline: nothing can fall from it.
+        assert!(!row(Some((100, 50)), Some((0, 5))).fell());
+        assert!(
+            !row(Some((0, 0)), Some((100, 50))).fell(),
+            "no lines now: not a fall"
+        );
+    }
 }

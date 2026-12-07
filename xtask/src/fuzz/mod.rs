@@ -875,4 +875,32 @@ mod tests {
         ));
         assert!(crate::parse_subcommand::<Cmd>(&["run"]).is_err());
     }
+    #[test]
+    fn an_instrument_directory_is_named_for_the_crates_in_it() {
+        let base = Path::new("/t");
+        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let directory = |list: &[&str]| {
+            target_directory_for(base, Some(names(list).as_slice()))
+                .strip_prefix("/t/fuzz-instrument")
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        // Letters, digits and underscores stay, a comma becomes `+`, anything else goes.
+        let label = |list: &[&str]| directory(list).rsplit_once('-').unwrap().0.to_owned();
+        assert_eq!(label(&["a_1", "b"]), "a_1+b");
+        assert_eq!(label(&["a-b.c", "d e"]), "abc+de");
+        assert_eq!(label(&["Z9"]), "Z9");
+        assert_eq!(label(&[]), "none");
+        // The label is cut at forty characters; the hash is twelve hex digits.
+        let long = "x".repeat(60);
+        assert_eq!(label(&[long.as_str()]), "x".repeat(40));
+        let hash = directory(&["a_1", "b"])
+            .rsplit_once('-')
+            .unwrap()
+            .1
+            .to_owned();
+        assert_eq!(hash.len(), 12);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{hash}");
+    }
 }
