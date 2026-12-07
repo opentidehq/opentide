@@ -109,7 +109,7 @@ pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
 /// one byte (two, three and four: `é`, `日`, `😀`), which a model that treats a scalar's last
 /// byte as its last character fails on (#1926), and the closing quotes and unit letters of the
 /// durations (`1h`, `30m`) such a character is put after.
-const TIDE_TOKENS: &[&str] = &[
+pub const TIDE_TOKENS: &[&str] = &[
     "\u{e9}",
     "\u{df}",
     "\u{65e5}",
