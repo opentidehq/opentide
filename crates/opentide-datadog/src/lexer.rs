@@ -356,6 +356,14 @@ mod tests {
     }
 
     #[test]
+    fn an_escape_takes_exactly_the_character_after_its_backslash_wherever_it_stands() {
+        // At the start of the text and after a longer prefix, with a one-byte and a
+        // multi-byte character: the bump is the escape's length, not a quotient of offsets.
+        assert_eq!(kinds(r"\:"), vec![(K::ESCAPE, r"\:")]);
+        assert_eq!(kinds("xx\\é"), vec![(K::WORD, "xx"), (K::ESCAPE, "\\é")]);
+    }
+
+    #[test]
     fn phrases_escape_quotes_and_run_to_the_end_unclosed() {
         assert_eq!(kinds(r#""a \" b""#), vec![(K::PHRASE_TOKEN, r#""a \" b""#)]);
         assert_eq!(kinds(r#""a b"#), vec![(K::UNCLOSED_PHRASE, r#""a b"#)]);
