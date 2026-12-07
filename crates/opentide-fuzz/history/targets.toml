@@ -3,8 +3,12 @@
 # fuzz targets). A patch puts the fixed bug of the issue back; the target must be able to find it.
 # A patch with no entry here is kept (and held to the tree by `git apply --check`) but not run:
 # - 1928.patch is a wrong value, not a crash: `semantic` has no oracle for one yet;
-# - 1926.patch and 1927.patch were not found by `semantic` in 30 minutes on 4 cores (the weekly
-#   benchmark's dispatch run of 2026-12-07): the target needs a multi-byte Defender frequency
-#   (1926) and anchors nested five levels deep (1927) from bytes. Add each entry back when the
-#   engine finds it.
+# - 1927.patch was not found by `semantic` in 30 minutes on 4 cores (the weekly benchmark's
+#   dispatch run of 2026-12-07): the target needs anchors nested five levels deep from bytes.
+#   Add its entry back when the engine finds it (#2993).
+# 1926.patch (a multi-byte last character in a Defender frequency) is found by `semantic` through
+# its generated mode: the fault of a short text ending in a character of more than one byte
+# (`generate::fault::Kind::Multibyte`), the seeds of a rule a platform and the dictionary of the
+# Tide targets (#2992).
+1926 = "semantic"
 2272 = "kql"

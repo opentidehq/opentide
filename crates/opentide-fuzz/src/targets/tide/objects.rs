@@ -30,6 +30,7 @@ use crate::Target;
 use crate::generate::config::{self, Config};
 use crate::generate::objects::{self, Object, ObjectKind};
 use crate::generate::{Draw, vocab};
+use crate::generate::{fault, render};
 use crate::input::rest;
 use crate::oracles;
 
@@ -91,6 +92,10 @@ pub fn objects_from(u: &mut Unstructured<'_>) -> Object {
     objects::object(&mut Draw::new(u))
 }
 
+/// How often the generated mode of `semantic` ends a short text of its rule (a duration) with a
+/// character of more than one byte: one rule in this many (#2992).
+const MULTIBYTE_ONE_IN: u8 = 3;
+
 /// The generated mode of `semantic`: a rule and a configuration folder drawn
 /// together, the folder written into the workspace the rule is validated in.
 /// A rule of any revision, valid or with one field wrong, over a folder that
@@ -102,8 +107,12 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
     } else {
         ObjectKind::RuleV1_0
     };
-    let rule = objects::of_kind(&mut draw, kind);
+    let mut rule = objects::of_kind(&mut draw, kind);
     let config = config::configuration(&mut draw);
+    // After every other choice, so that an input saved before this one reads as it did (#1926).
+    if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(&mut draw, &mut rule.value).is_some() {
+        rule.text = render::yaml(&mut draw, &rule.value);
+    }
     if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
     {
         super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref());

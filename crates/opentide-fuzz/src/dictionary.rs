@@ -11,8 +11,10 @@
 //! What the tables leave out is a short list here: the boolean words and comparison words some
 //! languages' lexers know that no highlight capture of their own names.
 //!
-//! Only the language targets have one: a target named for a query language
-//! (`opentide_core::LanguageId::QUERY_LANGUAGES`). Every other target's is empty.
+//! The language targets have one: a target named for a query language
+//! (`opentide_core::LanguageId::QUERY_LANGUAGES`). The Tide file targets (`semantic`, `tide`,
+//! `from_node`) have a short one of their own, [`TIDE_TOKENS`] (#2992). Every other target's is
+//! empty.
 
 use std::collections::BTreeSet;
 
@@ -100,6 +102,32 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
     }
 }
 
+/// The targets that read a Tide object file (YAML) and have a dictionary.
+pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
+
+/// What a byte mutation of a YAML rule rarely writes by chance (#2992): characters of more than
+/// one byte (two, three and four: `é`, `日`, `😀`), which a model that treats a scalar's last
+/// byte as its last character fails on (#1926), and the closing quotes and unit letters of the
+/// durations (`1h`, `30m`) such a character is put after.
+const TIDE_TOKENS: &[&str] = &[
+    "\u{e9}",
+    "\u{df}",
+    "\u{65e5}",
+    "\u{20ac}",
+    "\u{1f600}",
+    "\u{1f525}",
+    "\u{200b}",
+    "h",
+    "m",
+    "d",
+    "s",
+    "1h",
+    "5m",
+    "1d",
+    "\"",
+    "'",
+];
+
 /// The tokens of a language: its keywords and punctuation, its function names and what
 /// `extra` adds, each once and none empty, sorted.
 pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
@@ -116,9 +144,15 @@ pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The dictionary of the target called `target`: the tokens of its language, none for a target
-/// that is not one.
+/// The dictionary of the target called `target`: the tokens of its language, [`TIDE_TOKENS`] for
+/// a Tide file target, none for any other.
 pub fn tokens(target: &str) -> Vec<Vec<u8>> {
+    if TIDE_TARGETS.contains(&target) {
+        return TIDE_TOKENS
+            .iter()
+            .map(|token| token.as_bytes().to_vec())
+            .collect();
+    }
     language(target).map(language_tokens).unwrap_or_default()
 }
 
@@ -240,10 +274,27 @@ mod tests {
 
     #[test]
     fn other_targets_have_no_dictionary() {
-        for target in ["magic", "tide", "config", "cli", "serve", "nope", ""] {
+        for target in ["magic", "config", "cli", "serve", "lint", "nope", ""] {
             assert!(tokens(target).is_empty(), "{target}");
         }
         assert_eq!(language("kql"), Some(LanguageId::Kql));
         assert_eq!(language("tide"), None);
+    }
+
+    /// #2992: the Tide file targets write characters of every length into a rule.
+    #[test]
+    fn the_tide_targets_have_multi_byte_tokens_of_every_length() {
+        for target in TIDE_TARGETS {
+            let dictionary = tokens(target);
+            for length in 2..=4 {
+                assert!(
+                    dictionary.iter().any(|token| {
+                        std::str::from_utf8(token)
+                            .is_ok_and(|text| text.chars().count() == 1 && text.len() == length)
+                    }),
+                    "{target} has no character of {length} bytes"
+                );
+            }
+        }
     }
 }
