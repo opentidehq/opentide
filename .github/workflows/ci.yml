@@ -543,7 +543,10 @@ jobs:
 
   # Every query language in every table it must be in (xtask's
   # language_wiring test, the add-language skill): when a file outside a crate
-  # that the test reads changes. A crate's change runs it in `build`.
+  # that the test reads changes. A crate's change runs it in `build`. Also xtask's
+  # whole-tree source tests, which read every crate's Rust (`unsafe_listing`:
+  # docs/internal/unsafe.md lists each `unsafe`; `engine_vocabulary`, `lint_policy`): on any
+  # `.rs` change, since xtask is not in the reverse closure of every crate (#3074).
   wiring:
     name: Language wiring
     needs: changes
@@ -578,7 +581,7 @@ jobs:
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
 
       - name: Every query language is wired, and the docs' platform tables are the registry's
-        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs
+        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs --test unsafe_listing --test engine_vocabulary --test lint_policy
 
       # The fuzz floors only rise (#2891): xtask/coverage.toml's [fuzz.floor] and
       # xtask/fuzz.toml's floor_inputs against the base's. A pull request that
