@@ -787,6 +787,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 103..104 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_backend_service_deleted.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -810,6 +811,8 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 106..131 macro
 == conformance/external/falco/gcp_auditlog/gcp_bigquery_dataset_access_configured_to_be_public.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_bigquery_service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:83-0:108 `is_binded_delta_to_public` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..38 property
@@ -833,6 +836,8 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 89..114 macro
 == conformance/external/falco/gcp_auditlog/gcp_bucket_configured_to_be_public.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:66-0:91 `is_binded_delta_to_public` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -854,6 +859,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..81 string
 == conformance/external/falco/gcp_auditlog/gcp_bucket_deleted.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -873,6 +879,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..79 string
 == conformance/external/falco/gcp_auditlog/gcp_bucket_enumerated.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -894,6 +901,8 @@ falco_parse_error error 0:39-0:40 expected a ')' token (libsinsp)
 88..113 macro
 == conformance/external/falco/gcp_auditlog/gcp_bucket_objects_configured_to_be_public.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:65-0:90 `is_binded_delta_to_public` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 16..19 keyword
 20..34 property
@@ -915,6 +924,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..84 string
 == conformance/external/falco/gcp_auditlog/gcp_bucket_permissions_modified.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -934,6 +944,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..81 string
 == conformance/external/falco/gcp_auditlog/gcp_bucket_updated.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_gcs_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -955,6 +966,7 @@ falco_parse_error error 0:49-0:50 expected a ')' token (libsinsp)
 133..134 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_cloud_function_created.falco
 falco_unknown_field error 0:31-0:45 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:25 `is_cloudfunctions_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..25 macro
 26..29 keyword
 30..31 punctuation.bracket
@@ -978,6 +990,7 @@ falco_parse_error error 0:49-0:50 expected a ')' token (libsinsp)
 133..134 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_cloud_function_deleted.falco
 falco_unknown_field error 0:31-0:45 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:25 `is_cloudfunctions_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..25 macro
 26..29 keyword
 30..31 punctuation.bracket
@@ -1001,6 +1014,7 @@ falco_parse_error error 0:49-0:50 expected a ')' token (libsinsp)
 133..134 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_cloud_function_modified.falco
 falco_unknown_field error 0:31-0:45 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:25 `is_cloudfunctions_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..25 macro
 26..29 keyword
 30..31 punctuation.bracket
@@ -1022,6 +1036,7 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 62..90 string
 == conformance/external/falco/gcp_auditlog/gcp_cloud_sql_database_backup_deleted.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_cloudsql_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..38 property
@@ -1041,6 +1056,7 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 62..89 string
 == conformance/external/falco/gcp_auditlog/gcp_cloud_sql_database_instance_data_exported.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_cloudsql_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..38 property
@@ -1060,6 +1076,7 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 62..89 string
 == conformance/external/falco/gcp_auditlog/gcp_cloud_sql_database_instance_deleted.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_cloudsql_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..38 property
@@ -1091,6 +1108,7 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 falco_unknown_field error 0:25-0:39 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:72-0:86 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:119-0:133 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_cloudsql_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..25 punctuation.bracket
@@ -1127,6 +1145,7 @@ falco_parse_error error 0:43-0:44 expected a ')' token (libsinsp)
 == conformance/external/falco/gcp_auditlog/gcp_cloud_sql_database_user_modified_or_deleted.falco
 falco_unknown_field error 0:25-0:39 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:67-0:81 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:19 `is_cloudsql_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..19 macro
 20..23 keyword
 24..25 punctuation.bracket
@@ -1164,6 +1183,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:97-0:111 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:170-0:184 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1205,6 +1225,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:79-0:93 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:133-0:147 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1236,6 +1257,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 90..91 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_custom_role_created.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1259,6 +1281,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 90..91 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_custom_role_modified.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1282,6 +1305,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 72..73 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_policy_modified.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_crm_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1305,6 +1329,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 100..101 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_service_account_created.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1328,6 +1353,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 100..101 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_service_account_deleted.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1351,6 +1377,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 103..104 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_service_account_key_created.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1374,6 +1401,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 103..104 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_service_account_key_deleted.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1397,6 +1425,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 100..101 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_iam_service_account_modified.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_iam_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1418,6 +1447,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..74 string
 == conformance/external/falco/gcp_auditlog/gcp_kms_created.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_kms_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -1439,6 +1469,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 83..84 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_kms_deleted.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_kms_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1460,6 +1491,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 57..72 string
 == conformance/external/falco/gcp_auditlog/gcp_kms_keyring_created.falco
 falco_unknown_field error 0:19-0:33 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_kms_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..33 property
@@ -1481,6 +1513,7 @@ falco_parse_error error 0:38-0:39 expected a ')' token (libsinsp)
 75..76 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_kms_updated.falco
 falco_unknown_field error 0:20-0:34 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:14 `is_kms_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..14 macro
 15..18 keyword
 19..20 punctuation.bracket
@@ -1504,6 +1537,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 108..109 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_logging_sink_deleted.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_logging_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1527,6 +1561,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 108..109 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_logging_sink_modified.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_logging_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1550,6 +1585,7 @@ falco_parse_error error 0:41-0:42 expected a ')' token (libsinsp)
 109..110 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_pub_sub_subscription_deleted.falco
 falco_unknown_field error 0:23-0:37 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:17 `is_pubsub_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..17 macro
 18..21 keyword
 22..23 punctuation.bracket
@@ -1573,6 +1609,7 @@ falco_parse_error error 0:41-0:42 expected a ')' token (libsinsp)
 109..110 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_pub_sub_subscription_modified.falco
 falco_unknown_field error 0:23-0:37 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:17 `is_pubsub_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..17 macro
 18..21 keyword
 22..23 punctuation.bracket
@@ -1594,6 +1631,7 @@ falco_parse_error error 0:41-0:42 expected a ')' token (libsinsp)
 60..100 string
 == conformance/external/falco/gcp_auditlog/gcp_pub_sub_topic_deleted.falco
 falco_unknown_field error 0:22-0:36 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:17 `is_pubsub_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..17 macro
 18..21 keyword
 22..36 property
@@ -1640,6 +1678,7 @@ falco_unknown_field error 0:134-0:148 `gcp.methodName` is a field of the `gcp_au
 falco_unknown_field error 0:199-0:213 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:259-0:273 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:325-0:339 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1683,6 +1722,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 95..96 punctuation.bracket
 == conformance/external/falco/gcp_auditlog/gcp_vm_stopped.falco
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1716,6 +1756,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:86-0:100 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:148-0:162 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -1757,6 +1798,7 @@ falco_parse_error error 0:42-0:43 expected a ')' token (libsinsp)
 falco_unknown_field error 0:24-0:38 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:90-0:104 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
 falco_unknown_field error 0:153-0:167 `gcp.methodName` is a field of the `gcp_auditlog` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:18 `is_compute_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..18 macro
 19..22 keyword
 23..24 punctuation.bracket
@@ -2169,6 +2211,7 @@ falco_parse_error error 0:5-1:0 expected a ')' token (libsinsp)
 0..1 punctuation.bracket
 1..5 macro
 == conformance/external/falco/k8s_audit/all_k8s_audit_events.falco
+falco_unknown_macro warning 0:0-0:4 `kall` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:4 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..4 macro
 == conformance/external/falco/k8s_audit/anonymous_request_allowed.broken.falco
@@ -2199,6 +2242,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/anonymous_request_allowed.falco
 falco_unknown_field error 0:9-0:21 `ka.user.name` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:43-0:59 `ka.auth.decision` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:76-0:91 `health_endpoint` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:100-0:113 `live_endpoint` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:122-0:136 `ready_endpoint` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..21 property
@@ -2246,6 +2293,11 @@ falco_parse_error error 0:36-0:37 expected a ')' token (libsinsp)
 129..159 macro
 == conformance/external/falco/k8s_audit/attach_exec_pod.falco
 falco_unknown_field error 0:59-0:80 `ka.target.subresource` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:12 `kevt_started` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:32 `pod_subresource` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:38-0:45 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:49-0:53 `kget` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:106-0:136 `user_known_exec_pod_activities` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..12 macro
 13..16 keyword
 17..32 macro
@@ -2284,6 +2336,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 87..100 string
 == conformance/external/falco/k8s_audit/attach_to_cluster_admin_role.falco
 falco_unknown_field error 0:44-0:63 `ka.req.binding.role` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:27 `clusterrolebinding` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:32-0:39 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..27 macro
@@ -2317,6 +2372,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 121..122 punctuation.bracket
 == conformance/external/falco/k8s_audit/clusterrole_with_pod_exec_created.falco
 falco_unknown_field error 0:47-0:74 `ka.req.role.rules.resources` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:10-0:14 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:29 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:35-0:42 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..10 punctuation.bracket
@@ -2365,6 +2424,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/clusterrole_with_wildcard_created.falco
 falco_unknown_field error 0:48-0:75 `ka.req.role.rules.resources` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:96-0:119 `ka.req.role.rules.verbs` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:10-0:14 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:29 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:35-0:42 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..10 punctuation.bracket
@@ -2407,6 +2470,11 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 66..69 keyword
 70..84 macro
 == conformance/external/falco/k8s_audit/clusterrole_with_write_privileges_created.falco
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:10-0:14 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:29 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:35-0:42 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:47-0:61 `writable_verbs` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:61 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..4 macro
 5..8 keyword
@@ -2440,6 +2508,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 99..100 punctuation.bracket
 == conformance/external/falco/k8s_audit/create_disallowed_namespace.falco
 falco_unknown_field error 0:39-0:53 `ka.target.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:18 `namespace` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:23-0:30 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..18 macro
@@ -2468,6 +2539,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 52..55 keyword
 56..78 macro
 == conformance/external/falco/k8s_audit/create_disallowed_pod.falco
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:33-0:55 `allowed_k8s_containers` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:55 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..4 macro
 5..8 keyword
@@ -2505,6 +2580,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/create_hostipc_pod.falco
 falco_unknown_field error 0:29-0:48 `ka.req.pod.host_ipc` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:75-0:113 `ka.req.pod.containers.image.repository` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -2551,6 +2629,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/create_hostnetwork_pod.falco
 falco_unknown_field error 0:29-0:52 `ka.req.pod.host_network` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:79-0:117 `ka.req.pod.containers.image.repository` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -2597,6 +2678,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/create_hostpid_pod.falco
 falco_unknown_field error 0:29-0:48 `ka.req.pod.host_pid` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:75-0:113 `ka.req.pod.containers.image.repository` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -2630,6 +2714,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 54..57 keyword
 58..86 macro
 == conformance/external/falco/k8s_audit/create_modify_configmap_with_private_credentials.falco
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:18 `configmap` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:23-0:30 `kmodify` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:35-0:63 `contains_private_credentials` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:63 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..4 macro
 5..8 keyword
@@ -2659,6 +2747,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 93..121 macro
 == conformance/external/falco/k8s_audit/create_nodeport_service.falco
 falco_unknown_field error 0:33-0:52 `ka.req.service.type` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:16 `service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:21-0:28 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:70-0:98 `user_known_node_port_service` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..16 macro
@@ -2694,6 +2786,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 155..156 punctuation.bracket
 == conformance/external/falco/k8s_audit/create_privileged_pod.falco
 falco_unknown_field error 0:62-0:100 `ka.req.pod.containers.image.repository` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:29-0:53 `any_container_privileged` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -2731,6 +2827,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 155..156 punctuation.bracket
 == conformance/external/falco/k8s_audit/create_sensitive_mount_pod.falco
 falco_unknown_field error 0:57-0:95 `ka.req.pod.containers.image.repository` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:29-0:48 `sensitive_vol_mount` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -2772,6 +2872,8 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/disallowed_k8s_user.falco
 falco_unknown_field error 0:33-0:45 `ka.user.name` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:77-0:89 `ka.user.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:24 `non_system_user` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..24 macro
@@ -2812,6 +2914,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 119..150 macro
 == conformance/external/falco/k8s_audit/ephemeralcontainers_created.falco
 falco_unknown_field error 0:41-0:62 `ka.target.subresource` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:24 `pod_subresource` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:29-0:36 `kmodify` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:96-0:127 `user_known_pod_debug_activities` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..24 macro
@@ -2847,6 +2953,9 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 99..123 macro
 == conformance/external/falco/k8s_audit/full_k8s_administrative_access.falco
 falco_unknown_field error 0:29-0:41 `ka.user.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:24 `non_system_user` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:76-0:100 `allowed_full_admin_users` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..24 macro
@@ -2879,6 +2988,11 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 90..101 macro
 101..102 punctuation.bracket
 == conformance/external/falco/k8s_audit/ingress_object_without_tls_certificate_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:34 `ingress` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:39-0:58 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:67-0:78 `ingress_tls` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:79 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -2909,6 +3023,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 66..85 macro
 85..86 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_clusterrole_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:38 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:43-0:62 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:63 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -2936,6 +3054,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 66..85 macro
 85..86 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_clusterrole_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:38 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:43-0:62 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:63 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -2963,6 +3085,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 73..92 macro
 92..93 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_clusterrolebinding_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:45 `clusterrolebinding` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:50-0:69 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:70 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -2990,6 +3116,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 73..92 macro
 92..93 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_clusterrolebinding_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:45 `clusterrolebinding` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:50-0:69 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:70 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3017,6 +3147,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 64..83 macro
 83..84 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_configmap_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:36 `configmap` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:41-0:60 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:61 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3044,6 +3178,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 64..83 macro
 83..84 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_configmap_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:36 `configmap` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:41-0:60 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:61 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3071,6 +3209,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 65..84 macro
 84..85 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_deployment_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:37 `deployment` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:42-0:61 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:62 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3098,6 +3240,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 65..84 macro
 84..85 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_deployment_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:37 `deployment` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:42-0:61 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:62 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3125,6 +3271,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 64..83 macro
 83..84 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_namespace_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:36 `namespace` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:41-0:60 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:61 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3154,6 +3304,11 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 84..103 macro
 103..104 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_namespace_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:30 `non_system_user` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:35-0:42 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:47-0:56 `namespace` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:61-0:80 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:81 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3183,6 +3338,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 59..78 macro
 78..79 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_role_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:31 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:36-0:55 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:56 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3210,6 +3369,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 59..78 macro
 78..79 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_role_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:31 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:36-0:55 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:56 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3237,6 +3400,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 66..85 macro
 85..86 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_rolebinding_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:38 `rolebinding` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:43-0:62 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:63 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3264,6 +3431,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 66..85 macro
 85..86 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_rolebinding_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:38 `rolebinding` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:43-0:62 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:63 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3298,6 +3469,11 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 137..138 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_secret_created.falco
 falco_unknown_field error 0:38-0:57 `ka.target.namespace` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:33 `secret` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:75-0:90 `non_system_user` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:95-0:114 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..1 punctuation.bracket
 1..10 macro
 11..14 keyword
@@ -3337,6 +3513,11 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 137..138 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_secret_deleted.falco
 falco_unknown_field error 0:38-0:57 `ka.target.namespace` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:33 `secret` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:75-0:90 `non_system_user` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:95-0:114 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..1 punctuation.bracket
 1..10 macro
 11..14 keyword
@@ -3367,6 +3548,10 @@ falco_parse_error error 0:30-0:31 expected a ')' token (libsinsp)
 53..56 keyword
 57..76 macro
 == conformance/external/falco/k8s_audit/k8s_secret_get_successfully.falco
+falco_unknown_macro warning 0:0-0:6 `secret` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:11-0:15 `kget` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:20-0:29 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:34-0:53 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:53 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..6 macro
 7..10 keyword
@@ -3391,6 +3576,10 @@ falco_parse_error error 0:30-0:31 expected a ')' token (libsinsp)
 57..60 keyword
 61..80 macro
 == conformance/external/falco/k8s_audit/k8s_secret_get_unsuccessfully_tried.falco
+falco_unknown_macro warning 0:0-0:6 `secret` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:11-0:15 `kget` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:20-0:29 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:38-0:57 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:57 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..6 macro
 7..10 keyword
@@ -3417,6 +3606,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 62..81 macro
 81..82 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_service_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:34 `service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:39-0:58 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:59 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3444,6 +3637,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 62..81 macro
 81..82 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_service_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:34 `service` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:39-0:58 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:59 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3471,6 +3668,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 69..88 macro
 88..89 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_serviceaccount_created.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:41 `serviceaccount` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:46-0:65 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:66 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3498,6 +3699,10 @@ falco_parse_error error 0:34-0:35 expected a ')' token (libsinsp)
 69..88 macro
 88..89 punctuation.bracket
 == conformance/external/falco/k8s_audit/k8s_serviceaccount_deleted.falco
+falco_unknown_macro warning 0:1-0:10 `kactivity` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:15-0:22 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:27-0:41 `serviceaccount` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:46-0:65 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
 falco_no_evttype warning 0:0-0:66 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..1 punctuation.bracket
 1..10 macro
@@ -3533,6 +3738,10 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 110..137 macro
 == conformance/external/falco/k8s_audit/pod_created_in_kube_namespace.falco
 falco_unknown_field error 0:29-0:48 `ka.target.namespace` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:12 `pod` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:17-0:24 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:87-0:114 `allowed_kube_namespace_pods` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..12 macro
@@ -3566,6 +3775,7 @@ falco_parse_error error 0:62-0:63 expected a ')' token (libsinsp)
 70..103 macro
 == conformance/external/falco/k8s_audit/port_forward.falco
 falco_unknown_field error 0:0-0:21 `ka.target.subresource` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:47-0:80 `user_known_portforward_activities` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..21 property
 22..24 keyword
 25..26 punctuation.bracket
@@ -3601,6 +3811,11 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 145..155 macro
 == conformance/external/falco/k8s_audit/service_account_created_in_kube_namespace.falco
 falco_unknown_field error 0:40-0:59 `ka.target.namespace` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:23 `serviceaccount` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:28-0:35 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:94-0:113 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:122-0:132 `trusted_sa` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..23 macro
@@ -3657,6 +3872,11 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 == conformance/external/falco/k8s_audit/system_clusterrole_modified_deleted.falco
 falco_unknown_field error 0:61-0:75 `ka.target.name` is a field of the `k8s_audit` source, not of `syscall`
 falco_unknown_field error 0:106-0:120 `ka.target.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:10-0:14 `role` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:29 `clusterrole` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:36-0:43 `kmodify` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:47-0:54 `kdelete` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..10 punctuation.bracket
@@ -3711,6 +3931,11 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 145..146 punctuation.bracket
 == conformance/external/falco/k8s_audit/untrusted_node_successfully_joined_the_cluster.falco
 falco_unknown_field error 0:86-0:100 `ka.target.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:13 `node` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:25 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:30-0:49 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:58-0:77 `allow_all_k8s_nodes` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..13 macro
@@ -3755,6 +3980,11 @@ falco_parse_error error 0:28-0:29 expected a ')' token (libsinsp)
 149..150 punctuation.bracket
 == conformance/external/falco/k8s_audit/untrusted_node_unsuccessfully_tried_to_join_the_cluster.falco
 falco_unknown_field error 0:90-0:104 `ka.target.name` is a field of the `k8s_audit` source, not of `syscall`
+falco_unknown_macro warning 0:0-0:4 `kevt` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:9-0:13 `node` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:18-0:25 `kcreate` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:34-0:53 `response_successful` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_unknown_macro warning 0:62-0:81 `allow_all_k8s_nodes` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..4 macro
 5..8 keyword
 9..13 macro
@@ -3843,6 +4073,7 @@ falco_parse_error error 0:60-0:61 expected a ')' token (libsinsp)
 68..88 macro
 == conformance/external/falco/okta/detecting_unknown_logins_using_geolocation.falco
 falco_unknown_field error 0:0-0:13 `okta.evt.type` is a field of the `okta` source, not of `syscall`
+falco_unknown_macro warning 0:45-0:65 `user_known_countries` is not a macro of this block or of the Falco default rules; the tenant must define it
 0..13 property
 14..15 operator
 16..36 string

@@ -129,8 +129,14 @@ impl Context {
         self.source.as_deref().unwrap_or(DEFAULT_SOURCE)
     }
 
+    /// The block defines the macro, or the default rules do for this source: a
+    /// default macro of another source (`kall` of `k8s_audit`) is not one here.
     fn is_macro(&self, name: &str) -> bool {
-        self.macros.contains_key(name) || Catalog::cached().macros.contains_key(name)
+        self.macros.contains_key(name)
+            || Catalog::cached()
+                .macros
+                .get(name)
+                .is_some_and(|m| m.source == self.source())
     }
 
     fn is_list(&self, name: &str) -> bool {

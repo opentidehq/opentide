@@ -1021,3 +1021,28 @@ fn check_position_names_are_the_macros_in_order() {
     );
     assert_eq!(check_position_names("m2 and (", &ctx), None);
 }
+
+/// A default macro of another source is undefined here (#2986): `kall` is a
+/// `k8s_audit` macro, so in a syscall rule it is unknown wherever it stands.
+#[test]
+fn a_default_macro_of_another_source_is_unknown() {
+    let unknown = |text: &str, ctx: &Context| {
+        codes_of(text, ctx).contains(&codes::FALCO_UNKNOWN_MACRO.to_string())
+    };
+    let ctx = Context::default();
+    for text in ["kall", "kall and evt.type=open", "not kall", "(kall)"] {
+        assert!(unknown(text, &ctx), "{text}");
+    }
+    // Defined: a syscall default macro, a field name, the macro in its own
+    // source, and a block macro of the same name.
+    assert!(!unknown("spawned_process", &ctx));
+    assert!(!unknown("evt.type=open and proc.name=x", &ctx));
+    let k8s = Context {
+        source: Some("k8s_audit".into()),
+        ..Context::default()
+    };
+    assert!(!unknown("kall", &k8s));
+    let mut own = Context::default();
+    own.macros.insert("kall".into(), "evt.type=open".into());
+    assert!(!unknown("kall", &own));
+}
