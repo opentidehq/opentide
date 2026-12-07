@@ -1958,7 +1958,7 @@ jobs:
   # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
   # each (the rest wait for the nightly); the build instruments only the changed
   # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
-  # `area:fuzzing` issue holds fails `fuzz-pr`, and its input is the job's
+  # `area:fuzzing` issue holds, and the nightly's engine does not crash on either (#2976), fails `fuzz-pr`, and its input is the job's
   # `fuzz-pr-triage-*` artifact. A fork's pull request runs the same with a
   # read-only token and no secret: nothing here writes except this run's own
   # artifacts. Both jobs stay outside `gate` until 20 pull requests pass
@@ -1981,6 +1981,7 @@ jobs:
       instrument: ${{ steps.select.outputs.instrument }}
       instrument-key: ${{ steps.select.outputs.instrument-key }}
       corpus-run: ${{ steps.select.outputs.corpus-run }}
+      engine-run: ${{ steps.select.outputs.engine-run }}
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_BRANCH: ${{ github.base_ref || 'development' }}
@@ -2093,12 +2094,30 @@ jobs:
             echo "- fuzz and triage: $(( $(date +%s) - start )) s"
           } >> "${GITHUB_STEP_SUMMARY}"
           exit "${status:-0}"
+      # The nightly's engine (development's own build): a new crash's input is replayed on it, and a
+      # crash it has too is reported, not failed on (#2976). None (expired, first night): every new
+      # crash fails, as before.
+      - name: The nightly's engine
+        if: needs.fuzz-pr-select.outputs.engine-run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-engine
+          path: fuzz-baseline
+          run-id: ${{ needs.fuzz-pr-select.outputs.engine-run }}
+          github-token: ${{ github.token }}
       - name: A crash that is new fails the job
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p fuzz-work/triage
-          python3 scripts/ci/pr_fuzz.py classify --triage fuzz-work/triage
+          baseline=()
+          engine="$(find fuzz-baseline -name opentide-fuzz-engine -type f 2>/dev/null | head -n 1)"
+          if [[ -n "${engine}" ]]; then
+            chmod +x "${engine}"
+            baseline=(--baseline "${engine}")
+          fi
+          python3 scripts/ci/pr_fuzz.py classify --triage fuzz-work/triage "${baseline[@]}"
       - name: Upload the triage (the crashes' inputs)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
