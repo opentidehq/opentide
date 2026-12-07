@@ -395,41 +395,41 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     if !source.is_char_boundary(offset) {
         return None;
     }
-    let bytes = source.as_bytes();
-    let mut depth = 0usize;
-    let mut commas = 0u32;
-    let mut i = offset;
-    let mut in_string = false;
-    while i > 0 {
-        i -= 1;
-        let c = bytes[i];
-        if c == b'"' || c == b'`' {
-            in_string = !in_string;
-            continue;
-        }
-        if in_string {
-            continue;
-        }
-        match c {
-            b')' | b']' => depth += 1,
-            b'[' if depth > 0 => depth -= 1,
-            b'(' if depth > 0 => depth -= 1,
-            b'(' => break,
-            b',' if depth == 0 => commas += 1,
-            // `i` is a `\n` byte and `offset` a char boundary.
-            b'\n'
-                if depth == 0
-                    && i + 1 < offset
-                    && crate::cut(source, i + 1, offset).trim().is_empty() => {}
-            _ => {}
-        }
-        if i == 0 {
-            return None;
-        }
-    }
-    if bytes.get(i) != Some(&b'(') {
+    // The lexer's lexemes before the cursor, walked back: a string, a regular
+    // expression or a comment is one lexeme, so a quote, a `(` or a `,`
+    // inside one is never read as code (a byte scan toggled at every `"`,
+    // escaped ones included).
+    use crate::syntax::SyntaxKind as K;
+    let lexemes = crate::lexer::lex(source);
+    let bounds =
+        |l: &opentide_parse::Lexeme| (usize::from(l.range.start()), usize::from(l.range.end()));
+    let before = lexemes.partition_point(|l| bounds(l).1 <= offset);
+    if let Some(l) = lexemes.get(before)
+        && bounds(l).0 < offset
+        && matches!(
+            K::from_raw(l.kind),
+            K::STRING | K::RAW_STRING | K::REGEX_LIT | K::COMMENT
+        )
+    {
+        // Inside a literal or a comment: no call around the cursor.
         return None;
     }
+    let mut depth = 0usize;
+    let mut commas = 0u32;
+    let mut open = None;
+    for l in lexemes[..before].iter().rev() {
+        match K::from_raw(l.kind) {
+            K::R_PAREN | K::R_BRACK => depth += 1,
+            K::L_BRACK | K::INDEX_L_BRACK | K::L_PAREN if depth > 0 => depth -= 1,
+            K::L_PAREN => {
+                open = Some(bounds(l).0);
+                break;
+            }
+            K::COMMA if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    let i = open?;
     // `i` is the `(` byte.
     let head = crate::cut(source, 0, i).trim_end();
     let name_start = head
@@ -570,6 +570,58 @@ mod tests {
         let help = signature_help(source, source.len()).expect("help");
         assert!(help.signatures[0].label.starts_with("re.regex("));
         assert_eq!(help.active_parameter, 1);
+    }
+
+    /// The call is found past the strings, regular expressions and comments
+    /// before the cursor, as the lexer reads them (#3129): an escaped quote, a
+    /// backquote in a string, and a `(` or `,` inside a string, a regular
+    /// expression or a comment neither end a string nor count.
+    #[test]
+    fn signature_help_reads_past_strings_as_the_lexer_does() {
+        let head = "rule r {\n  events:\n    ";
+        for (tail, call, parameter) in [
+            // #3129's rows.
+            (r#"re.regex("a\"b", "#, "re.regex(", 1),
+            ("re.regex(\"a`b\", ", "re.regex(", 1),
+            ("re.regex($e.x, /a(b/, ", "re.regex(", 1),
+            ("re.regex($e.x, // why (\n", "re.regex(", 1),
+            (r#"re.replace("a,\"b,\"", "#, "re.replace(", 1),
+            // More of the same.
+            (r#"re.regex("a(b,c", "#, "re.regex(", 1),
+            ("re.regex(`a\"b`, ", "re.regex(", 1),
+            ("re.regex(/* \" ( , */ ", "re.regex(", 0),
+        ] {
+            let source = format!("{head}{tail}");
+            let help = signature_help(&source, source.len())
+                .unwrap_or_else(|| panic!("no help after {tail:?}"));
+            assert!(help.signatures[0].label.starts_with(call), "{tail:?}");
+            assert_eq!(help.active_parameter, parameter, "{tail:?}");
+        }
+        // A cursor inside a closed string has no call around it; one being
+        // typed (unclosed, an error token and words) still has its call.
+        let source = format!("{head}re.regex(\"ab\")");
+        assert!(signature_help(&source, source.len() - 3).is_none());
+        let source = format!("{head}re.regex(\"ab");
+        assert!(signature_help(&source, source.len()).is_some());
+    }
+
+    /// One request costs a lex of the text and one step per lexeme before the
+    /// cursor (#3129): a call followed by many blank lines rescanned the rest
+    /// at every line break, 9.4 s for 80 000 of them in a debug build.
+    #[test]
+    fn signature_help_after_many_blank_lines_is_linear() {
+        let source = format!(
+            "rule r {{\n  events:\n    re.regex($e.x,{}",
+            " \n".repeat(80_000)
+        );
+        let started = std::time::Instant::now();
+        let help = signature_help(&source, source.len()).expect("help");
+        assert_eq!(help.active_parameter, 1);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
