@@ -139,6 +139,17 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 - [ ] **`Cargo.lock` changes only with a dependency change.** CI builds with `--locked`.
 - [ ] **No test was weakened to get green**: no new `#[ignore]`, no deleted test or loosened
       assertion, no `pytest.skip` / `xfail`, no retry.
+- [ ] **The tests would notice the code changing** ([`mutants`](../mutants/SKILL.md) section 6;
+      #2872 found 638 survivors in one night of code whose tests ran it without checking it).
+      Every new or changed function has a test asserting its exact result, not `is_ok()`,
+      `is_some()`, `!is_empty()` or "did not panic". Each `match` arm and guard, and each side of
+      an `&&`/`||`, has an input only it takes. Each `<`/`<=` is tested at its boundary.
+      A fuzz oracle, checker, validator or lint has a known-bad case asserted as reported. The
+      tests live in the package that holds the code. Test tooling (`opentide-fuzz*`, `xtask`) is
+      held to the same bar.
+- [ ] **The PR body has its mutation counts** for new or changed Rust logic:
+      `cargo mutants --in-diff` (narrowed with `-F` where slow), `0 missed` or each miss with its
+      verdict. A reviewer who finds a test that only touches a line runs the mutant on it.
 - [ ] **Errors keep their meaning.** A public error is a typed enum mapped to a stable code, or in
       an engine crate an `opentide_core::Diagnostic` with its code; `anyhow` stays in binaries. A
       diagnostic code is a constant in `opentide_core::codes`, never a second string at the call
@@ -194,7 +205,9 @@ contract, the files a command writes, exit codes and a small rendering set; the 
 ## Definition of done
 
 1. A regression test that **fails without the fix** (prove it: stash the fix, run the test)
-   and passes with it, next to the existing tests for that module.
+   and passes with it, next to the existing tests for that module. New or changed Rust logic
+   also passes `cargo mutants --in-diff` with no unanswered survivor, its counts in the PR body
+   ([`mutants`](../mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh` green (`--full` before pushing anything that touches `src/` or tests).
    A Rust change also passes `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers`,
