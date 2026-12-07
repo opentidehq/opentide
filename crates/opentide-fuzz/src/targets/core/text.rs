@@ -223,15 +223,28 @@ fn uniqueness(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
+/// A word to quote: a safe one, the empty one, one with a NUL, or the input's.
+fn shell_word_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
+        0 => "plain-word_1.txt".into(),
+        1 => String::new(),
+        2 => "a\0b".into(),
+        _ => u.arbitrary::<String>()?,
+    })
+}
+
+/// Whether a word needs no quoting: letters, digits and `-_./`.
+fn is_safe(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+}
+
 fn shell(u: &mut Unstructured<'_>) -> Result<()> {
     let mut words: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(0..=4)? {
-        words.push(match u.int_in_range(0..=4)? {
-            0 => "plain-word_1.txt".into(),
-            1 => String::new(),
-            2 => "a\0b".into(),
-            _ => u.arbitrary::<String>()?,
-        });
+        words.push(shell_word_for(u.int_in_range(0..=4)?, u)?);
     }
     for word in &words {
         let quoted = shell_word(word);
@@ -245,11 +258,7 @@ fn shell(u: &mut Unstructured<'_>) -> Result<()> {
                 quoted.starts_with('"') && quoted.ends_with('"'),
                 "{word:?}: {quoted}"
             );
-        } else if !word.is_empty()
-            && word
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
-        {
+        } else if is_safe(word) {
             assert_eq!(quoted, *word, "a safe word is left alone");
         }
     }
@@ -262,14 +271,19 @@ fn shell(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
-fn bound(u: &mut Unstructured<'_>) -> Result<()> {
-    // Around the limit, and anywhere.
-    let len = match u.int_in_range(0..=3)? {
+/// A length to check: just under the limit, just over it, any, or small.
+fn bound_len(choice: u32, u: &mut Unstructured<'_>) -> Result<u64> {
+    Ok(match choice {
         0 => TEXT_LIMIT - u64::from(u.int_in_range(0..=3u8)?),
         1 => TEXT_LIMIT + u64::from(u.int_in_range(0..=3u8)?),
         2 => u.arbitrary::<u64>()?,
         _ => u64::from(u.arbitrary::<u16>()?),
-    };
+    })
+}
+
+fn bound(u: &mut Unstructured<'_>) -> Result<()> {
+    // Around the limit, and anywhere.
+    let len = bound_len(u.int_in_range(0..=3)?, u)?;
     let fits = len < u64::from(u32::MAX);
     assert_eq!(text_bound::fits(len), fits, "{len}");
     match text_bound::check_len(len) {
@@ -419,5 +433,39 @@ mod tests {
             assert!(facet(&mut u).is_ok());
             assert!(u.len() < bytes.len());
         }
+    }
+
+    #[test]
+    fn a_word_to_quote_is_safe_empty_with_a_nul_or_the_inputs_own() {
+        let own = [b'q', b'r', b's', 3, 4, 5, 6, 7];
+        let pick = |choice| shell_word_for(choice, &mut Unstructured::new(&own)).expect("a word");
+        assert_eq!(pick(0), "plain-word_1.txt");
+        assert_eq!(pick(1), "");
+        assert_eq!(pick(2), "a\0b");
+        assert!(!pick(3).is_empty() && pick(3) == pick(4));
+    }
+
+    #[test]
+    fn a_word_needs_no_quoting_when_it_is_letters_digits_and_a_few_marks() {
+        for word in ["a", "plain-word_1.txt", "a/b", "A9"] {
+            assert!(is_safe(word), "{word}");
+        }
+        for word in ["", "a b", "a'b", "é", "a*", "a\0b", "a$"] {
+            assert!(!is_safe(word), "{word:?}");
+        }
+    }
+
+    #[test]
+    fn a_length_to_check_is_near_the_limit_any_or_small() {
+        let zeros = [0_u8; 16];
+        let at = |choice, bytes: &[u8]| {
+            bound_len(choice, &mut Unstructured::new(bytes)).expect("a length")
+        };
+        assert_eq!(at(0, &zeros), TEXT_LIMIT);
+        assert_eq!(at(0, &[3]), TEXT_LIMIT - 3);
+        assert_eq!(at(1, &zeros), TEXT_LIMIT);
+        assert_eq!(at(1, &[3]), TEXT_LIMIT + 3);
+        assert!(at(2, &[0xff; 16]) > u64::from(u32::MAX));
+        assert!(at(3, &[0xff; 16]) <= u64::from(u16::MAX));
     }
 }
