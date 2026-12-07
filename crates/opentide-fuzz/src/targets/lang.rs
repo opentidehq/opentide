@@ -225,8 +225,33 @@ fn offsets_asked(len: usize, thorough: bool) -> usize {
     }
 }
 
+/// What [`exercise_at`] asked of a text beyond the analysis, for the tests that
+/// each extra is asked where it is meant to be and left out where it is not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a record of which independent extras ran, compared whole by the tests"
+)]
+pub struct Asked {
+    /// How many offsets the positional requests were asked at.
+    pub offsets: usize,
+    /// Kibana KQL's own checks ran.
+    pub kuery: bool,
+    /// The lines of a text over [`EXTRA_MAX_INPUT`] the extras were asked of.
+    pub lines: usize,
+    /// The whole-document requests ran.
+    pub whole: bool,
+    /// The language server's session ran.
+    pub session: bool,
+    /// Tide's index, outline, links, lens and inlay hints ran.
+    pub tide: bool,
+    /// The metamorphic rewrites ran.
+    pub rewrites: bool,
+}
+
 /// [`exercise_with`] at an [`Effort`].
-pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: Effort) {
+pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: Effort) -> Asked {
+    let mut asked = Asked::default();
     let thorough = is_thorough(effort, text);
     let path = workspace_path(language);
     let host = MemoryWorkspace {
@@ -273,6 +298,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     read_as(language, text, setting);
     work.check(language, text.len());
     let count = offsets_asked(text.len(), thorough);
+    asked.offsets = count;
     positional_windows(&host, language, text, setting, &response.tokens, count);
     // A token's range is its span's place in the text. (After the work is
     // checked: building the line table counts as a table built, and a scan per
@@ -287,24 +313,27 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     }
     if language == LanguageId::Kuery {
         kuery::exercise(text, &response.diagnostics, &response.tokens);
+        asked.kuery = true;
     }
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
     let small = text.len() <= EXTRA_MAX_INPUT;
     if !small {
-        sampled_lines(language, text, setting);
+        asked.lines = sampled_lines(language, text, setting);
     }
     if small {
         let work = Work::read(language);
         requests::whole(language, text);
         work.check(language, text.len());
+        asked.whole = true;
     }
     // The host's own dispatch, over a session: after the work is checked, as
     // the host converts the client's positions by a scan of the text.
     if small && thorough && language != LanguageId::TideYaml {
         let offsets = offsets(text, &response.tokens, 3);
         server::drive(language, text, &offsets);
+        asked.session = true;
     }
     if language == LanguageId::TideYaml {
         let index: Vec<_> = opentide_analysis::tide::index_object(path, text)
@@ -314,9 +343,11 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         let _ = opentide_analysis::tide::document_links(text, &index);
         let _ = opentide_analysis::tide::reference_lens(text, &index);
         let _ = opentide_analysis::tide::inlay_hints(text, &index);
+        asked.tide = true;
     }
     if small {
         metamorphic::exercise(language, text, setting);
+        asked.rewrites = true;
     }
     assert_eq!(
         opentide_parse::repairs(),
@@ -328,17 +359,22 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         mended,
         "{language:?}: a scalar map took a repair"
     );
+    asked
 }
 
 /// The extras on lines drawn from a text over [`EXTRA_MAX_INPUT`], by a hash of
-/// its bytes: the same text, the same lines.
-fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) {
+/// its bytes: the same text, the same lines. Returns how many it asked: a line
+/// of more than [`EXTRA_MAX_INPUT`] bytes is left out, as the text is.
+fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) -> usize {
     let lines: Vec<&str> = text.lines().collect();
+    let mut asked = 0;
     for at in drawn_lines(text, lines.len()) {
         if let Some(line) = lines.get(at).filter(|l| l.len() <= EXTRA_MAX_INPUT) {
             exercise_with(language, line, setting);
+            asked += 1;
         }
     }
+    asked
 }
 
 /// The indices of the lines (of `count`) that [`sampled_lines`] takes, drawn by a
@@ -1151,5 +1187,112 @@ mod tests {
         assert!(drawn_lines(&text, 0).is_empty());
         assert_eq!(drawn_lines(&text, 3).len(), 3);
         assert!(drawn_lines(&text, 3).iter().all(|&at| at < 3));
+    }
+    fn default_setting() -> Setting {
+        Setting {
+            platform: "",
+            profile: Profile::File,
+            stack: None,
+        }
+    }
+
+    /// The extras a small text is asked, by what it is: a session and the whole
+    /// document for a query, Kibana's checks for Kibana KQL, Tide's requests for a
+    /// Tide object and no session for it.
+    #[test]
+    fn a_small_text_is_asked_the_extras_of_its_language() {
+        let kql = exercise_at(
+            LanguageId::Kql,
+            "T | take 1",
+            &default_setting(),
+            Effort::Full,
+        );
+        assert_eq!(
+            kql,
+            Asked {
+                offsets: 12,
+                whole: true,
+                session: true,
+                rewrites: true,
+                ..Asked::default()
+            }
+        );
+        let kuery = exercise_at(LanguageId::Kuery, "a: b", &default_setting(), Effort::Full);
+        assert_eq!(
+            kuery,
+            Asked {
+                offsets: 12,
+                kuery: true,
+                whole: true,
+                session: true,
+                rewrites: true,
+                ..Asked::default()
+            }
+        );
+        let tide = exercise_at(
+            LanguageId::TideYaml,
+            "name: x\n",
+            &default_setting(),
+            Effort::Full,
+        );
+        assert_eq!(
+            tide,
+            Asked {
+                offsets: 12,
+                whole: true,
+                tide: true,
+                rewrites: true,
+                ..Asked::default()
+            }
+        );
+    }
+
+    /// A light run of a text the sample leaves asks four offsets and no session,
+    /// and the rest; one the sample picks asks all.
+    #[test]
+    fn a_light_run_asks_the_session_of_the_sample_only() {
+        let setting = default_setting();
+        let light = exercise_at(LanguageId::Kql, &texts(false), &setting, Effort::Light);
+        assert_eq!(
+            light,
+            Asked {
+                offsets: 4,
+                whole: true,
+                rewrites: true,
+                ..Asked::default()
+            }
+        );
+        let picked = exercise_at(LanguageId::Kql, &texts(true), &setting, Effort::Light);
+        assert_eq!((picked.offsets, picked.session), (12, true));
+    }
+
+    /// A text over the limit is asked four offsets and sampled lines, no
+    /// whole-document request, no session and no rewrite.
+    #[test]
+    fn a_text_over_the_limit_is_asked_sampled_lines_only() {
+        let text = "a: b\n".repeat(EXTRA_MAX_INPUT / 5 + 1);
+        assert!(text.len() > EXTRA_MAX_INPUT);
+        let asked = exercise_at(LanguageId::Kuery, &text, &default_setting(), Effort::Full);
+        assert_eq!(
+            asked,
+            Asked {
+                offsets: 4,
+                kuery: true,
+                lines: SAMPLED_LINES,
+                ..Asked::default()
+            }
+        );
+    }
+
+    /// A line over the limit is left out of the sample, a short one is asked.
+    #[test]
+    fn a_line_over_the_limit_is_not_sampled() {
+        let setting = default_setting();
+        let short = "a: b\n".repeat(5);
+        assert_eq!(sampled_lines(LanguageId::Kuery, &short, &setting), 5);
+        let long = "a".repeat(EXTRA_MAX_INPUT + 1);
+        assert_eq!(sampled_lines(LanguageId::Kuery, &long, &setting), 0);
+        let at_limit = "a".repeat(EXTRA_MAX_INPUT);
+        assert_eq!(sampled_lines(LanguageId::Kuery, &at_limit, &setting), 1);
     }
 }
