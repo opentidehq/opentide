@@ -166,12 +166,15 @@ jobs:
       # `replay` (`--test-package` judges the mutants only), so it is skipped below and
       # done here: a replay that fails on the unmutated tree would catch every mutant.
       - name: Baseline, the replay on the unmutated tree
-        timeout-minutes: 40
+        timeout-minutes: 15
         run: cargo nextest run --package opentide-fuzz --locked --profile mutants --test replay -E "${REPLAY_FILTER}"
       # The canary: one mutant the replay is known to catch (a replaced return in Kibana
       # KQL's `debug_lex`, which the lexeme-tiling check of the replay fails on). If it survives,
       # the replay is no judge in this run, and the shard fails before it spends its box.
       - name: Canary, a mutant the replay must catch
+        # Its build and replay take about five minutes: a hang fails here, and the worst case
+        # (baseline 15, canary 20, box 100 and its kill 10: 145) stays under the job's 150.
+        timeout-minutes: 20
         run: |
           python3 scripts/ci/weekly_fuzz.py canary-args > "${RUNNER_TEMP}/canary.txt"
           mapfile -t canary < "${RUNNER_TEMP}/canary.txt"

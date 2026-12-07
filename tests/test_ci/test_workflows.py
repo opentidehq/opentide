@@ -421,6 +421,17 @@ def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one
     canary = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Canary"))
     assert "canary-check" in canary["run"] and "canary-args" in canary["run"]
     assert order_of(shards, canary["name"]) < order_of(shards, "The shard's mutants, time-boxed")
+    # A hung canary fails on its own limit, and the worst case of the shard fits its job.
+    assert canary["timeout-minutes"] <= 20
+    baseline_limit = next(
+        s["timeout-minutes"]
+        for s in shards["steps"]
+        if str(s.get("name", "")).startswith("Baseline")
+    )
+    assert (
+        baseline_limit + canary["timeout-minutes"] + int(shards["env"]["MUTANTS_MINUTES"]) + 10
+        <= (shards["timeout-minutes"])
+    )
     assert "--cargo-test-arg=--profile=mutants" in script
     baseline = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Baseline"))
     assert "--package opentide-fuzz" in baseline["run"] and "--test replay" in baseline["run"]
