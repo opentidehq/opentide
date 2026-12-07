@@ -129,16 +129,21 @@ fn line_endings(u: &mut Unstructured<'_>) -> Result<()> {
 fn word(u: &mut Unstructured<'_>) -> Result<String> {
     let mut out = String::new();
     for _ in 0..u.int_in_range(0..=4)? {
-        out.push_str(match u.int_in_range(0..=5)? {
-            0 => "{",
-            1 => "}",
-            2 => "a",
-            3 => "bé",
-            4 => "{a}",
-            _ => "",
-        });
+        out.push_str(word_fragment(u.int_in_range(0..=5)?));
     }
     Ok(out)
+}
+
+/// The fragment a draw picks: braces, a name in braces, text, or nothing.
+fn word_fragment(choice: u32) -> &'static str {
+    match choice {
+        0 => "{",
+        1 => "}",
+        2 => "a",
+        3 => "bé",
+        4 => "{a}",
+        _ => "",
+    }
 }
 
 /// `fill`: each `{name}` up to the first `}` is its value, written as it is
@@ -189,16 +194,22 @@ fn templates(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
+/// An item to de-duplicate: the same letter composed, decomposed and in
+/// capitals, the empty string, or the input's own.
+fn item_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
+        0 => "é".into(),
+        1 => "e\u{301}".into(),
+        2 => "É".into(),
+        3 => String::new(),
+        _ => u.arbitrary::<String>()?,
+    })
+}
+
 fn uniqueness(u: &mut Unstructured<'_>) -> Result<()> {
     let mut items: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(0..=12)? {
-        items.push(match u.int_in_range(0..=5)? {
-            0 => "é".into(),
-            1 => "e\u{301}".into(),
-            2 => "É".into(),
-            3 => String::new(),
-            _ => u.arbitrary::<String>()?,
-        });
+        items.push(item_for(u.int_in_range(0..=5)?, u)?);
     }
     let kept = unique(items.iter().cloned());
     let mut expected: Vec<String> = Vec::new();
@@ -366,6 +377,47 @@ mod tests {
                 bytes.extend(bytes_of(seed));
                 assert!(run(&mut Unstructured::new(&bytes)).is_ok());
             }
+        }
+    }
+
+    #[test]
+    fn a_template_word_is_made_of_braces_names_and_text() {
+        let picked: Vec<&str> = (0..=6).map(word_fragment).collect();
+        assert_eq!(picked, ["{", "}", "a", "bé", "{a}", "", ""]);
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let text = word(&mut Unstructured::new(&bytes)).expect("a word");
+            for fragment in ["{a}", "bé", "a", "{", "}"] {
+                if text.contains(fragment) {
+                    seen.insert(fragment);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
+    fn an_item_to_de_duplicate_is_one_letter_three_ways_nothing_or_the_inputs_own() {
+        let own = [b'q', b'r', b's', 3, 4, 5, 6];
+        let pick = |choice| item_for(choice, &mut Unstructured::new(&own)).expect("an item");
+        assert_eq!(pick(0), "é");
+        assert_eq!(pick(1), "e\u{301}");
+        assert_eq!(pick(2), "É");
+        assert_eq!(pick(3), "");
+        assert!(!pick(4).is_empty() && pick(4) == pick(5));
+    }
+
+    #[test]
+    fn the_templates_and_uniqueness_facets_read_their_draws() {
+        for facet in [
+            templates as fn(&mut Unstructured<'_>) -> Result<()>,
+            uniqueness,
+        ] {
+            let bytes = bytes_of(11);
+            let mut u = Unstructured::new(&bytes);
+            assert!(facet(&mut u).is_ok());
+            assert!(u.len() < bytes.len());
         }
     }
 }
