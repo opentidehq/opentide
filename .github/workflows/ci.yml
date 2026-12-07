@@ -1989,7 +1989,8 @@ jobs:
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
       || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
-    # `cargo xtask` is built here (the compiler cache is restored, never saved).
+    # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
+    # never saved).
     timeout-minutes: 25
     permissions:
       contents: read
@@ -2018,12 +2019,35 @@ jobs:
         with:
           tools: sccache@0.19.0
           cache: fuzz-smoke
+      # xtask's binary, restored (`fuzz-smoke` saves it on every push to development) rather than
+      # compiled here (about 200 s): the shards restore the same one. On a miss this job builds it
+      # and saves it, so the shards (which wait for this job) find it.
+      - name: The xtask binary
+        id: xtask-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       - name: The targets this change reaches
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+          XTASK_CACHED: ${{ steps.xtask-cache.outputs.cache-hit }}
+        run: |
+          if [[ "${XTASK_CACHED}" == "true" ]]; then
+            target/debug/xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+          else
+            cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+          fi
+      - name: Save the xtask binary
+        if: >-
+          steps.xtask-cache.outputs.cache-hit != 'true'
+          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       - name: The last night's corpus
         id: corpus
         run: python3 scripts/ci/pr_fuzz.py corpus-run
@@ -2071,7 +2095,7 @@ jobs:
       # `cargo xtask` compiles xtask first (about 130 s, the build's other half): xtask is the
       # compiler wrapper, so a restored binary of the same sources is used as it is. `fuzz-smoke`
       # saves it on every push to development; a pull request restores it (a run of this
-      # repository saves it too, when none was there). The key is xtask/, the lock and the toolchain.
+      # repository's selection job saves it when none was there). The key is xtask/, the lock and the toolchain.
       - name: The xtask binary
         id: xtask-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2090,15 +2114,6 @@ jobs:
             cargo xtask fuzz build
           fi
           echo "build_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_ENV}"
-      - name: Save the xtask binary
-        if: >-
-          steps.xtask-cache.outputs.cache-hit != 'true'
-          && matrix.shard == '1'
-          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/debug/xtask
-          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       # No corpus (none yet, or expired) is the seeds and regressions alone.
       - name: The last night's corpus
         if: needs.fuzz-pr-select.outputs.corpus-run != ''

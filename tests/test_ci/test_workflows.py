@@ -806,19 +806,23 @@ def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() ->
 
 
 def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development() -> None:
-    """#2978: `cargo xtask` compiles xtask first, about 130 s of the PR tier's build. A pull request
+    """#2978: `cargo xtask` compiles xtask first, about 200 s of every PR-tier job. A pull request
     restores the binary `fuzz-smoke` saved on a push to development (the one cache a pull request
-    can read), keyed on what xtask is built from, and runs it directly; a miss builds as before."""
+    can read), keyed on what xtask is built from, and runs it directly; a miss builds as before,
+    and the selection job (which the shards wait for) saves it for them."""
     jobs = ci_jobs()
     keys = []
-    for job_id in ("fuzz-pr", "fuzz-smoke"):
+    for job_id in ("fuzz-pr-select", "fuzz-pr", "fuzz-smoke"):
         steps = {s.get("name"): s for s in jobs[job_id]["steps"]}
         restore = steps["The xtask binary"]
         assert restore["uses"].startswith("actions/cache/restore@")
         assert restore["with"]["path"] == "target/debug/xtask"
         keys.append(restore["with"]["key"])
-        assert steps["Save the xtask binary"]["with"]["key"] == restore["with"]["key"]
-    assert keys[0] == keys[1], "the job that saves and the job that restores share the key"
+        if job_id != "fuzz-pr":
+            assert steps["Save the xtask binary"]["with"]["key"] == restore["with"]["key"]
+        else:
+            assert "Save the xtask binary" not in steps, "the selection job saves it, once"
+    assert len(set(keys)) == 1, "the jobs that save and the jobs that restore share the key"
     for part in ("xtask/**", "Cargo.lock", "rust-toolchain.toml"):
         assert part in keys[0], part
     # A hit runs the binary; a miss falls back to `cargo xtask`.
@@ -827,10 +831,24 @@ def test_the_xtask_binary_is_restored_by_its_sources_and_saved_from_development(
         "target/debug/xtask fuzz build" in build["run"] and "cargo xtask fuzz build" in build["run"]
     )
     assert build["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
-    # Saved from development's pushes only by the smoke job, never from a pull request's.
-    save = next(s for s in jobs["fuzz-smoke"]["steps"] if s.get("name") == "Save the xtask binary")
-    assert "github.ref == 'refs/heads/development'" in save["if"]
-    assert "cache-hit != 'true'" in save["if"]
+    select = next(
+        s
+        for s in jobs["fuzz-pr-select"]["steps"]
+        if s.get("name") == "The targets this change reaches"
+    )
+    assert "target/debug/xtask fuzz select" in select["run"]
+    assert "cargo xtask fuzz select" in select["run"]
+    assert select["env"]["XTASK_CACHED"] == "${{ steps.xtask-cache.outputs.cache-hit }}"
+    # Saved from development's pushes by the smoke job, and by a repository's own runs by the
+    # selection job: never from a fork's pull request.
+    smoke = next(s for s in jobs["fuzz-smoke"]["steps"] if s.get("name") == "Save the xtask binary")
+    assert "github.ref == 'refs/heads/development'" in smoke["if"]
+    assert "cache-hit != 'true'" in smoke["if"]
+    saved = next(
+        s for s in jobs["fuzz-pr-select"]["steps"] if s.get("name") == "Save the xtask binary"
+    )
+    assert "head.repo.full_name == github.repository" in saved["if"]
+    assert "cache-hit != 'true'" in saved["if"]
 
 
 def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
