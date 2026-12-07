@@ -604,6 +604,8 @@ mod tests {
     fn an_end_on_the_last_line_is_held_to_staying_on_the_span_and_after_its_start() {
         check_last_line((1, 2, 3, 4), None, (3, 4));
         check_last_line((1, 2, 3, 1), Some(5), (2, 5));
+        // At the last column there is no after: nothing is asked of it.
+        check_last_line((1, usize::MAX, 3, 1), Some(5), (2, 5));
         assert!(
             fails(|| check_last_line((1, 2, 3, 4), None, (4, 4))),
             "past the end line"
