@@ -189,8 +189,10 @@ pub struct Args {
 }
 
 /// The text of `path` at `revision`; empty when the file is not there.
-fn at_revision(revision: &str, path: &str) -> Result<String> {
+fn at_revision(root: &Path, revision: &str, path: &str) -> Result<String> {
     let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
         .args(["show", &format!("{revision}:{path}")])
         .output()
         .context("run git show")?;
@@ -210,26 +212,33 @@ fn at_revision(revision: &str, path: &str) -> Result<String> {
 /// # Errors
 /// When a file cannot be read or parsed, or git cannot run.
 pub fn run(args: &Args) -> Result<bool> {
-    let read_head = |path: &str| std::fs::read_to_string(path).with_context(|| path.to_string());
+    let labels = std::env::var("FUZZ_FLOOR_LABELS").unwrap_or_default();
+    let body = std::env::var("FUZZ_FLOOR_BODY").unwrap_or_default();
+    run_in(Path::new("."), &args.base, &labels, &body)
+}
+
+/// [`run`] in the repository at `root`, with the pull request's labels and body given.
+fn run_in(root: &Path, base: &str, labels: &str, body: &str) -> Result<bool> {
+    let read_head =
+        |path: &str| std::fs::read_to_string(root.join(path)).with_context(|| path.to_string());
+    let base_name = base;
     let base = read(
-        &at_revision(&args.base, "xtask/coverage.toml")?,
-        &at_revision(&args.base, "xtask/fuzz.toml")?,
+        &at_revision(root, base_name, "xtask/coverage.toml")?,
+        &at_revision(root, base_name, "xtask/fuzz.toml")?,
     )?;
     let head = read(
         &read_head("xtask/coverage.toml")?,
         &read_head("xtask/fuzz.toml")?,
     )?;
-    let found = lowered(&base, &head, |name| Path::new("crates").join(name).is_dir());
+    let found = lowered(&base, &head, |name| root.join("crates").join(name).is_dir());
     if found.is_empty() {
-        println!("fuzz floors: none lowered or removed against {}", args.base);
+        println!("fuzz floors: none lowered or removed against {base_name}");
         return Ok(true);
     }
     for floor in &found {
         println!("fuzz floors: lowered: {floor}");
     }
-    let labels = std::env::var("FUZZ_FLOOR_LABELS").unwrap_or_default();
-    let body = std::env::var("FUZZ_FLOOR_BODY").unwrap_or_default();
-    if let Some(reason) = waiver(&labels, &body) {
+    if let Some(reason) = waiver(labels, body) {
         println!("fuzz floors: allowed by the `{LABEL}` label: {reason}");
         return Ok(true);
     }
@@ -378,6 +387,106 @@ mod tests {
             "an empty reason"
         );
         assert_eq!(waiver("not json", body), None, "labels that do not parse");
+    }
+
+    /// A git repository whose one commit holds the given floors; returns it with the commit.
+    fn repo_with(coverage: &str, fuzz: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("xtask")).unwrap();
+        std::fs::write(dir.path().join("xtask/coverage.toml"), coverage).unwrap();
+        std::fs::write(dir.path().join("xtask/fuzz.toml"), fuzz).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        dir
+    }
+
+    #[test]
+    fn a_file_at_a_revision_is_its_text() {
+        let repo = repo_with("[fuzz]\nratchet = 2\n", "");
+        let got = at_revision(repo.path(), "HEAD", "xtask/coverage.toml").unwrap();
+        assert_eq!(got, "[fuzz]\nratchet = 2\n");
+    }
+
+    #[test]
+    fn a_file_missing_at_a_revision_is_empty_whether_or_not_it_is_on_disk() {
+        let repo = repo_with("", "");
+        // On disk, not in the revision: "exists on disk, but not in".
+        std::fs::write(repo.path().join("new.toml"), "x").unwrap();
+        assert_eq!(at_revision(repo.path(), "HEAD", "new.toml").unwrap(), "");
+        // Nowhere: "does not exist in".
+        assert_eq!(
+            at_revision(repo.path(), "HEAD", "nowhere.toml").unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn an_unknown_revision_is_an_error_not_an_empty_file() {
+        let repo = repo_with("", "");
+        let err = at_revision(repo.path(), "no-such-revision", "xtask/fuzz.toml").unwrap_err();
+        assert!(err.to_string().contains("no-such-revision"), "{err}");
+    }
+
+    #[test]
+    fn a_run_passes_when_nothing_fell_and_fails_when_a_floor_did() {
+        let repo = repo_with(COVERAGE, FUZZ);
+        assert!(run_in(repo.path(), "HEAD", "", "").unwrap());
+        std::fs::write(
+            repo.path().join("xtask/coverage.toml"),
+            COVERAGE.replace("= 45", "= 44"),
+        )
+        .unwrap();
+        assert!(!run_in(repo.path(), "HEAD", "", "").unwrap());
+    }
+
+    #[test]
+    fn a_run_that_lowered_a_floor_passes_with_the_waiver() {
+        let repo = repo_with(COVERAGE, FUZZ);
+        std::fs::write(
+            repo.path().join("xtask/coverage.toml"),
+            COVERAGE.replace("= 45", "= 44"),
+        )
+        .unwrap();
+        let labels = r#"["fuzz-floor-lowered"]"#;
+        let body = "Fuzz floor lowered: the target was rewritten";
+        assert!(run_in(repo.path(), "HEAD", labels, body).unwrap());
+    }
+
+    #[test]
+    fn run_reads_the_working_tree_from_the_current_directory() {
+        // Tests run in `xtask/`, one level below the repository root `run` expects to be in: the
+        // base revision's files are found (git paths are from the root), the working tree's are
+        // not, and that is an error, not a verdict.
+        let err = run(&Args {
+            base: "HEAD".into(),
+        })
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("No such file"), "{err:#}");
+    }
+
+    #[test]
+    fn a_run_without_the_working_trees_files_is_an_error() {
+        let repo = repo_with(COVERAGE, FUZZ);
+        std::fs::remove_file(repo.path().join("xtask/fuzz.toml")).unwrap();
+        assert!(run_in(repo.path(), "HEAD", "", "").is_err());
     }
 
     #[test]
