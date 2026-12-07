@@ -108,6 +108,28 @@ fn keep(crashes: &[std::path::PathBuf]) {
             first.display()
         );
     }
+    // The runner goes away with its files: the log holds each input, to replay
+    // with `cargo xtask fuzz replay` as the issue's recipe says (#3051).
+    for file in crashes {
+        if let Ok(input) = std::fs::read(file) {
+            eprint!("{}", crash_report(file, &input));
+        }
+    }
+}
+
+/// A crash input as the log shows it: its name, its size and the bytes in
+/// base64, which `base64 -d` turns back into the file.
+fn crash_report(file: &Path, input: &[u8]) -> String {
+    use base64::Engine as _;
+    let name = file.file_name().map_or_else(
+        || file.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    format!(
+        "smoke: crash input {name} ({} bytes), base64:\n{}\n",
+        input.len(),
+        base64::engine::general_purpose::STANDARD.encode(input)
+    )
 }
 
 #[cfg(test)]
@@ -130,6 +152,18 @@ mod tests {
             !magic_solved(Some(134), &[vec![0; 12], MAGIC_INPUT[..11].to_vec()]),
             "an unrelated crash, or one constant, is not magic"
         );
+    }
+
+    /// #3051: a failed smoke run left no input to replay. The log shows each
+    /// one in base64, and the text decodes to the file.
+    #[test]
+    fn a_crash_input_is_printed_in_base64() {
+        use base64::Engine as _;
+        let report = crash_report(Path::new("/tmp/x/kql/crashes/abc"), &[0, 255, b'a']);
+        assert_eq!(report, "smoke: crash input abc (3 bytes), base64:\nAP9h\n");
+        let text = report.lines().last().unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(text);
+        assert_eq!(bytes.ok(), Some(vec![0, 255, b'a']));
     }
 
     #[test]
