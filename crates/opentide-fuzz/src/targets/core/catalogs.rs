@@ -1358,21 +1358,18 @@ mod tests {
 
     #[test]
     fn a_drawn_visibility_file_is_mostly_a_declaration_of_sources() {
-        let (mut declared, mut own, mut empty) = (0, 0, 0);
+        let (mut declared, mut own) = (0, 0);
         for seed in 0..600 {
             let bytes = bytes_of(seed);
             let drawn = visibility_text(&mut Unstructured::new(&bytes)).expect("a file");
             if drawn.starts_with("logsources = []") || drawn.contains("[[logsources]]") {
                 declared += 1;
-            } else if drawn.is_empty() {
-                empty += 1;
-            } else {
+            } else if !drawn.is_empty() {
                 own += 1;
             }
         }
         assert!(declared > 200, "{declared} declare sources");
         assert!(own > 50 && own < declared, "{own} are the input's own text");
-        let _ = empty;
     }
 
     #[test]
