@@ -574,7 +574,7 @@ fn earliest_times(json: &opentide_core::json::Json, into: &mut Vec<String>) {
 }
 
 /// The minutes of a Splunk lookback written as digits and one unit (`m`,
-/// `h`, `d`), by the oracle's own arithmetic; `None` for any other shape.
+/// `h`, `d`), by this check's own arithmetic; `None` for any other shape.
 fn lookback_minutes(lookback: &str) -> Option<u128> {
     let text = lookback.trim();
     let (digits, unit) = text.split_at(text.len().checked_sub(1)?);
