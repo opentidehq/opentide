@@ -1097,6 +1097,11 @@ mod tests {
         ] {
             assert!(tstats_refs(s, 0, s.len()).is_empty(), "{s}");
         }
+        // A `datamodel` with no `=` is stepped over, not past the next one.
+        let s = "tstats datamodel x datamodel=Endpoint.Processes";
+        let refs = tstats_refs(s, 0, s.len());
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].text, "Endpoint.Processes");
         // A segment that ends before the `=` does not see it.
         let s = "tstats datamodel=Endpoint";
         assert!(tstats_refs(s, 0, "tstats datamodel".len()).is_empty());
@@ -1127,6 +1132,9 @@ mod tests {
             ["Endpoint.Processes"]
         );
         assert!(one("from datamodelx").is_empty());
+        // The keyword runs on into a quote, not into a blank or a comment.
+        assert!(one("from datamodel\"Endpoint.Processes\"").is_empty());
+        assert!(one("from datamodel'Endpoint.Processes'").is_empty());
         assert!(one("from datamodelx:Endpoint").is_empty());
         for s in ["from datamodel", "from datamodel:", "from datamodel "] {
             assert!(one(s).is_empty(), "{s}");
@@ -1151,6 +1159,8 @@ mod tests {
             ["a.b", "d.e", "f.g"]
         );
         assert_eq!(toks("x=a.b a.c", "by"), ["a.c"]);
+        assert_eq!(toks("'a.b' c.d", "by"), ["c.d"]);
+        assert_eq!(toks("\"a.b\" c.d", "by"), ["c.d"]);
         assert_eq!(toks("a.b as c.d e.f", "by"), ["a.b", "e.f"]);
         assert!(toks("a.b = c.d", "eval").is_empty());
         assert_eq!(toks("` stray a.b", "by"), ["a.b"]);
