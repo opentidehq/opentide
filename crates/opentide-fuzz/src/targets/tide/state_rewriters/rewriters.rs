@@ -1186,4 +1186,15 @@ mod tests {
             assert!(!is_word_char(other), "{other:?}");
         }
     }
+
+    #[test]
+    fn a_regex_literal_skips_an_escape_and_an_escaped_bracket_in_a_class() {
+        let chars = |text: &str| text.chars().collect::<Vec<char>>();
+        // An escaped `/` is no end; the escape is two characters.
+        assert_eq!(regex_end(&chars("/abcd\\/e/"), 0), Some(9));
+        // An escaped `]` does not end a class, which holds a `/`.
+        assert_eq!(regex_end(&chars("/[\\]/]/"), 0), Some(7));
+        assert_eq!(regex_end(&chars("/[ab]/i"), 0), Some(7));
+        assert_eq!(regex_end(&chars("/[ab"), 0), None);
+    }
 }
