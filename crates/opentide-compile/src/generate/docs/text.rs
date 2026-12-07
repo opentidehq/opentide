@@ -300,8 +300,8 @@ pub open spec fn pipes_safe(s: Seq<char>) -> bool {
 /// backslashes escape each other, and the `|` would end the cell.
 ///
 /// Proved: the result is `text` with a `\\` added before each `|` that
-/// follows an even run of backslashes ([`pipes_escaped`]), and no `|` of it
-/// follows an even run ([`pipes_safe`]). `requires` holds for every Rust
+/// follows an even run of backslashes (`pipes_escaped`), and no `|` of it
+/// follows an even run (`pipes_safe`). `requires` holds for every Rust
 /// string, as for [`fence_len`].
 #[expect(
     clippy::manual_is_multiple_of,
