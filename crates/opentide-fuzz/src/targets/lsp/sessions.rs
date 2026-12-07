@@ -2778,4 +2778,122 @@ mod tests {
         // A save of a buffer that is not open does nothing.
         assert!(made(&model_watching(true, vec![Op::Save { file: 0 }])).is_empty());
     }
+
+    /// A model watching, with files 0 and 1 on disk as `disk` says.
+    fn model_with_disk(first: Option<&str>, second: Option<&str>, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = first.map(str::to_string);
+        disk[1] = second.map(str::to_string);
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// A delete of a file on disk removes it and is reported; one of a file that
+    /// is not there is not.
+    #[test]
+    fn a_delete_is_reported_only_for_a_file_on_disk() {
+        let model = model_with_disk(Some("abc"), None, vec![Op::Delete { file: 0 }]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(model.disk[0], None);
+        assert_eq!(sent[0].message["params"]["changes"][0]["type"], 3);
+        assert!(matches!(&sent[0].effects[..], [Effect::Remove(path)]
+            if path == Path::new("/ws/objects/rules/a.yaml")));
+        let model = model_with_disk(None, None, vec![Op::Delete { file: 0 }]);
+        assert!(made(&model).is_empty());
+    }
+
+    /// A rename moves the text, and reports a delete and a create, or a change
+    /// when the target existed; it does nothing to itself or for a source that is
+    /// not on disk.
+    #[test]
+    fn a_rename_moves_a_file_that_exists_to_another() {
+        let rename = |from, to| vec![Op::Rename { from, to }];
+        let model = model_with_disk(Some("abc"), None, rename(0, 1));
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (model.disk[0].as_deref(), model.disk[1].as_deref()),
+            (None, Some("abc"))
+        );
+        let changes = &sent[0].message["params"]["changes"];
+        assert_eq!(changes[0]["type"], 3);
+        assert_eq!(changes[1]["type"], 1);
+        assert!(
+            changes[0]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("a.yaml"))
+        );
+        assert!(
+            changes[1]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("b.yaml"))
+        );
+        assert!(matches!(&sent[0].effects[..], [Effect::Rename(from, to)]
+            if from == Path::new("/ws/objects/rules/a.yaml")
+                && to == Path::new("/ws/objects/rules/b.yaml")));
+        // Over a file that exists: a change.
+        let model = model_with_disk(Some("abc"), Some("old"), rename(0, 1));
+        assert_eq!(made(&model)[0].message["params"]["changes"][1]["type"], 2);
+        assert_eq!(model.disk[1].as_deref(), Some("abc"));
+        // Onto itself: nothing happens, the file stays.
+        let model = model_with_disk(Some("abc"), None, rename(0, 0));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[0].as_deref(), Some("abc"));
+        // A source that is not on disk: nothing.
+        let model = model_with_disk(None, Some("old"), rename(0, 1));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[1].as_deref(), Some("old"));
+    }
+
+    /// A supplied document is set or removed, and told to the server.
+    #[test]
+    fn a_workspace_change_sets_or_removes_a_supplied_document() {
+        let mut model = model_watching(
+            true,
+            vec![Op::Workspace {
+                number: 1,
+                text: Some("t".to_string()),
+            }],
+        );
+        assert_eq!(model.supplied, BTreeMap::from([(1, "t".to_string())]));
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "opentide/didChangeWorkspace");
+        assert_eq!(
+            sent[0].message["params"],
+            json!({ "documents": [
+                { "uri": "file:///ws/objects/rules/supplied-1.yaml", "text": "t" }
+            ] })
+        );
+        model.apply(&Op::Workspace {
+            number: 1,
+            text: None,
+        });
+        assert!(model.supplied.is_empty());
+        assert_eq!(
+            model.sent.last().expect("a message").message["params"],
+            json!({ "removed": ["file:///ws/objects/rules/supplied-1.yaml"] })
+        );
+    }
+
+    /// A position is the byte `at` taken modulo the text's length plus one, as a line and
+    /// column of the document, with the document's URI.
+    #[test]
+    fn a_position_is_at_modulo_the_text_and_has_the_documents_uri() {
+        let model = model_after("abcdef", Vec::new());
+        let at = |at: u32| model.position(0, at);
+        let uri = "file:///ws/objects/rules/a.yaml".to_string();
+        assert_eq!(at(9), (uri.clone(), json!({ "line": 0, "character": 2 })));
+        assert_eq!(at(6), (uri.clone(), json!({ "line": 0, "character": 6 })));
+        assert_eq!(at(7), (uri.clone(), json!({ "line": 0, "character": 0 })));
+        assert_eq!(at(0), (uri, json!({ "line": 0, "character": 0 })));
+    }
 }
