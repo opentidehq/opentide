@@ -311,6 +311,21 @@ fn draw_task(
     Ok(*u.choose(&tasks)?)
 }
 
+/// The HTTP settings a run of *task* on *platform* is built with: a deploy's
+/// own, the others' 30 s.
+fn settings_for(task: Task, platform: PlatformId) -> opentide_connectors::HttpSettings {
+    match task {
+        Task::Deploy => opentide_connectors::deploy_http_settings(platform.as_str()),
+        _ => opentide_connectors::http_settings(platform.as_str(), Duration::from_secs(30)),
+    }
+}
+
+/// The virtual time a run that made *requests* may wait: [`WAIT_PER_REQUEST`]
+/// for each, and one more, so a run that made none may still have waited once.
+fn allowed_wait(requests: usize) -> Duration {
+    WAIT_PER_REQUEST.saturating_mul(u32::try_from(requests + 1).unwrap_or(u32::MAX))
+}
+
 /// What the connector said.
 struct Said {
     /// It returned a result, not an error.
@@ -561,10 +576,7 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     opentide_connectors::exabeam::shared_pacer().reset();
     let wire = Wire::new(mode, sign_in, sign_in_echo);
     let _installed = transport::install(Arc::new(wire.clone()));
-    let settings = match task {
-        Task::Deploy => opentide_connectors::deploy_http_settings(platform.as_str()),
-        _ => opentide_connectors::http_settings(platform.as_str(), Duration::from_secs(30)),
-    };
+    let settings = settings_for(task, platform);
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -602,8 +614,7 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     });
     let seen = wire.seen();
 
-    let allowed =
-        WAIT_PER_REQUEST.saturating_mul(u32::try_from(seen.requests + 1).unwrap_or(u32::MAX));
+    let allowed = allowed_wait(seen.requests);
     assert!(
         waited <= allowed,
         "virtual_wait: {platform} {task:?} waited {waited:?} on the paused clock for {} requests",
@@ -717,5 +728,249 @@ mod tests {
             r#"{"id":"item-010"}"#.to_owned(),
         ];
         assert_eq!(ids_of(&items), vec![2, 10]);
+    }
+
+    use super::super::values::seeded_inputs;
+    use fake::Outcome;
+
+    /// The answers of a script, as (status, body).
+    fn answers_of(mode: &Mode) -> Vec<(u16, Vec<u8>)> {
+        let Mode::Script(replies) = mode else {
+            panic!("a script was drawn")
+        };
+        replies
+            .iter()
+            .filter_map(|reply| match &reply.outcome {
+                Outcome::Answer { status, body, .. } => Some((*status, body.clone())),
+                Outcome::Failure(_) => None,
+            })
+            .collect()
+    }
+
+    /// The first three answers are three recorded ones in a row, wrapping.
+    fn in_a_row(pool: &[(u16, String)], got: &[(u16, Vec<u8>)]) -> bool {
+        got.len() >= 3
+            && (0..pool.len()).any(|start| {
+                (0..3).all(|n| {
+                    let (status, text) = &pool[(start + n) % pool.len()];
+                    got[n] == (*status, text.clone().into_bytes())
+                })
+            })
+    }
+
+    #[test]
+    fn a_planted_secret_is_named_by_its_key_and_carries_the_awkward_characters() {
+        assert_eq!(secret("api_key"), "fz-api_key-a+b/c=d&e\"f\\g0123456789");
+        assert_ne!(secret("api_key"), secret("token"));
+    }
+
+    #[test]
+    fn a_secret_is_written_in_each_form_a_carrier_may_use() {
+        assert_eq!(
+            forms("a b+c/\"d\\"),
+            [
+                "a b+c/\"d\\",
+                "a%20b%2Bc%2F%22d%5C",
+                "a+b%2Bc%2F%22d%5C",
+                "a b+c/\\\"d\\\\",
+                "YSBiK2MvImRc",
+                "YSBiK2MvImRc",
+                "YXBwOmEgYitjLyJkXA==",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_adc_file_is_an_authorized_user_document_with_planted_credentials() {
+        let path = adc();
+        assert_eq!(adc(), path, "one file for the process");
+        assert!(path.ends_with("adc.json"), "{path}");
+        let document: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the file")).unwrap();
+        assert_eq!(document["type"], "authorized_user");
+        assert_eq!(document["client_secret"], secret("adc_client_secret"));
+        assert_eq!(document["refresh_token"], secret("adc_refresh_token"));
+        assert_eq!(document["token_uri"], "https://oauth.tenant.invalid/token");
+    }
+
+    #[test]
+    fn only_google_secops_signs_in_with_the_adc_file() {
+        for platform in PlatformId::ALL {
+            let setup = setup_of(platform);
+            let named = setup.env.get("GOOGLE_APPLICATION_CREDENTIALS");
+            let planted = setup.secrets.contains(&secret("adc_client_secret"));
+            if platform == PlatformId::GoogleSecops {
+                assert_eq!(named, Some(adc()));
+                assert!(planted);
+                assert!(setup.secrets.contains(&secret("adc_refresh_token")));
+            } else {
+                assert_eq!(named, None, "{platform}");
+                assert!(!planted, "{platform}");
+            }
+            assert!(setup.secrets.contains(&fake::ACCESS_TOKEN.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_run_may_wait_a_hundred_and_thirty_seconds_for_each_request_and_one_more() {
+        assert_eq!(allowed_wait(0), Duration::from_secs(130));
+        assert_eq!(allowed_wait(1), Duration::from_secs(260));
+        assert_eq!(allowed_wait(5), Duration::from_mins(13));
+    }
+
+    #[test]
+    fn a_deploy_is_built_with_the_deploy_settings_of_its_platform() {
+        let deploy = settings_for(Task::Deploy, PlatformId::Sentinel);
+        assert_eq!(
+            deploy,
+            opentide_connectors::deploy_http_settings("sentinel")
+        );
+        let query = settings_for(Task::Query, PlatformId::Sentinel);
+        assert_eq!(
+            query,
+            opentide_connectors::http_settings("sentinel", Duration::from_secs(30))
+        );
+        assert_ne!(deploy, query);
+    }
+
+    #[test]
+    fn some_scripts_answer_with_the_recorded_answers_in_a_row() {
+        let platform = PlatformId::Sentinel;
+        let pool = fake::pool(platform.as_str());
+        let (mut runs, mut rows) = (0, 0);
+        for bytes in seeded_inputs() {
+            let Ok((mode, None)) =
+                draw_mode(&mut Unstructured::new(&bytes), platform, Task::Deploy)
+            else {
+                continue;
+            };
+            runs += 1;
+            rows += usize::from(in_a_row(&pool, &answers_of(&mode)));
+        }
+        // Half the scripts are ordered, and each answer of one is recorded
+        // seven times in eight and untouched two in three.
+        assert!(
+            rows * 100 > runs * 7 && rows * 100 < runs * 14,
+            "{rows} of {runs}"
+        );
+    }
+
+    #[test]
+    fn a_deploy_body_is_a_recorded_request_or_its_mutation_or_the_stock_rule() {
+        let stock = b"{\"name\":\"r\",\"enabled\":true,\"query\":\"x\"}".to_vec();
+        let platform = PlatformId::Sentinel;
+        let recorded = fake::texts("requests", platform.as_str());
+        let (mut runs, mut exact, mut stock_rule, mut empty_kept, mut last) = (0, 0, 0, 0, 0);
+        for bytes in seeded_inputs() {
+            let Ok(inputs) = draw_inputs(&mut Unstructured::new(&bytes), platform) else {
+                continue;
+            };
+            if inputs.operation == Operation::Delete {
+                continue;
+            }
+            runs += 1;
+            exact += usize::from(recorded.iter().any(|r| r.as_bytes() == inputs.body));
+            stock_rule += usize::from(inputs.body == stock);
+            last += usize::from(recorded.last().is_some_and(|r| r.as_bytes() == inputs.body));
+            empty_kept += usize::from(inputs.body.is_empty());
+        }
+        // A mutation may cut a body to nothing, a request that is not there
+        // (the one past the last) is nothing at all: it is rare.
+        assert!(
+            empty_kept * 100 < runs,
+            "{empty_kept} of {runs} with no body"
+        );
+        // Seven in eight come from the recorded requests, half of those as they were.
+        assert!(
+            exact * 100 > runs * 30 && exact * 100 < runs * 50,
+            "{exact} of {runs}"
+        );
+        assert!(last > 0, "the last recorded request is drawn");
+        // The rest are the stock rule.
+        assert!(
+            stock_rule * 100 > runs * 8 && stock_rule * 100 < runs * 17,
+            "{stock_rule} of {runs}"
+        );
+    }
+
+    #[test]
+    fn a_delete_is_sent_with_no_body_half_of_the_time_and_no_other_operation_is() {
+        let (mut deletes, mut bodiless) = (0, 0);
+        for bytes in seeded_inputs() {
+            let Ok(inputs) = draw_inputs(&mut Unstructured::new(&bytes), PlatformId::Bitdefender)
+            else {
+                continue;
+            };
+            if inputs.operation == Operation::Delete {
+                deletes += 1;
+                bodiless += usize::from(inputs.body.is_empty());
+            } else {
+                assert!(!inputs.body.is_empty(), "{:?}", inputs.operation);
+            }
+        }
+        assert!(bodiless * 100 > deletes * 40 && bodiless * 100 < deletes * 60);
+    }
+
+    #[test]
+    fn a_numeric_rule_id_is_for_sentinelone_and_sysdig_three_times_in_four() {
+        let numeric = ["41", "1900000000000000001", "7", "0", "-1"];
+        let share = |platform| {
+            let (mut runs, mut numbers) = (0, 0);
+            for bytes in seeded_inputs().take(2000) {
+                let Ok(inputs) = draw_inputs(&mut Unstructured::new(&bytes), platform) else {
+                    continue;
+                };
+                runs += 1;
+                numbers += usize::from(numeric.contains(&inputs.rule_id.as_str()));
+            }
+            (numbers, runs)
+        };
+        for platform in [PlatformId::SentinelOne, PlatformId::Sysdig] {
+            let (numbers, runs) = share(platform);
+            assert!(
+                numbers * 100 > runs * 65 && numbers * 100 < runs * 85,
+                "{platform}: {numbers} of {runs}"
+            );
+        }
+        assert_eq!(share(PlatformId::Sentinel).0, 0);
+        assert_eq!(share(PlatformId::Elastic).0, 0);
+    }
+
+    #[test]
+    fn the_pages_and_limits_asked_for_include_the_negative_ones() {
+        let (mut pages, mut per_pages) = (Vec::new(), Vec::new());
+        for bytes in seeded_inputs().take(500) {
+            let Ok(inputs) = draw_inputs(&mut Unstructured::new(&bytes), PlatformId::Elastic)
+            else {
+                continue;
+            };
+            pages.push(inputs.page);
+            per_pages.push(inputs.per_page);
+        }
+        for (got, wanted) in [
+            (&mut pages, [-1_i64, 0, 1, 2, i64::MAX]),
+            (&mut per_pages, [-1, 0, 1, 100, i64::MAX]),
+        ] {
+            got.sort_unstable();
+            got.dedup();
+            let mut wanted = wanted.to_vec();
+            wanted.sort_unstable();
+            assert_eq!(*got, wanted);
+        }
+    }
+
+    #[test]
+    fn runs_end_well_and_a_run_that_pages_signs_in() {
+        let mut ran = 0;
+        let mut read = 0;
+        for bytes in seeded_inputs().take(600) {
+            let mut u = Unstructured::new(&bytes);
+            if answers(&mut u).is_ok() {
+                ran += 1;
+                read += bytes.len() - u.len();
+            }
+        }
+        assert!(ran > 300, "{ran} runs of 600");
+        assert!(read > ran * 30, "{read} bytes in {ran} runs");
     }
 }
