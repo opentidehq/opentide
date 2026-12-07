@@ -204,8 +204,8 @@ impl Redaction {
             return bytes.to_vec();
         };
         let mut values: Vec<String> = Vec::new();
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
-            secret_json_values(&json, false, &mut values);
+        if serde_json::from_str::<&serde_json::value::RawValue>(text).is_ok() {
+            secret_json_values(text, false, &mut values);
         } else if !text.contains(char::is_whitespace) && text.contains('=') {
             for pair in text.split('&') {
                 if let Some((name, value)) = pair.split_once('=')
@@ -231,25 +231,41 @@ impl Redaction {
     }
 }
 
-/// The string values under secret keys of *value*, as they appear in its
-/// JSON text (escaped).
-fn secret_json_values(value: &serde_json::Value, secret: bool, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) if secret => {
-            let encoded = serde_json::to_string(text).unwrap_or_default();
-            out.push(encoded.trim_matches('"').to_owned());
+/// The string values under secret keys of the JSON text *json*, each in every
+/// spelling the body may hold it in: as this body escapes it (its raw text
+/// between the quotes: PHP's `\/`, Python's `\u00e9`, #3116), as serde_json
+/// escapes it, and decoded, for an echo that writes it plainly.
+///
+/// shortcut: a key repeated in one object keeps only its last value (as
+/// `serde_json::Value` did); read the object with a map visitor if a
+/// recording ever repeats a secret key with another value.
+fn secret_json_values(json: &str, secret: bool, out: &mut Vec<String>) {
+    use serde_json::value::RawValue;
+    let trimmed = json.trim();
+    if trimmed.starts_with('"') {
+        if secret {
+            if let Some(raw) = trimmed.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+                out.push(raw.to_owned());
+            }
+            if let Ok(decoded) = serde_json::from_str::<String>(trimmed) {
+                let encoded = serde_json::to_string(&decoded).unwrap_or_default();
+                out.push(encoded.trim_matches('"').to_owned());
+                out.push(decoded);
+            }
         }
-        serde_json::Value::Array(items) => {
+    } else if trimmed.starts_with('[') {
+        if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(trimmed) {
             for item in items {
-                secret_json_values(item, secret, out);
+                secret_json_values(item.get(), secret, out);
             }
         }
-        serde_json::Value::Object(map) => {
-            for (key, item) in map {
-                secret_json_values(item, secret || is_secret_name(key), out);
-            }
+    } else if trimmed.starts_with('{')
+        && let Ok(map) =
+            serde_json::from_str::<std::collections::BTreeMap<String, &RawValue>>(trimmed)
+    {
+        for (key, item) in map {
+            secret_json_values(item.get(), secret || is_secret_name(&key), out);
         }
-        _ => {}
     }
 }
 
@@ -315,5 +331,36 @@ mod tests {
         // The rest of the body's bytes stay as they were.
         let masked = String::from_utf8(none.body(br#"{ "token" : "abcdef", "n": 1 }"#)).unwrap();
         assert_eq!(masked, format!(r#"{{ "token" : "{REDACTED}", "n": 1 }}"#));
+    }
+
+    /// #3116: a secret value is masked as the body spells it, whatever escapes
+    /// its writer chose (PHP's `\/`, Python's `ensure_ascii` `\u00e9`, any
+    /// `\uXXXX` of an ASCII character), and as it decodes where the body
+    /// echoes it plainly elsewhere.
+    #[test]
+    fn body_values_are_masked_as_the_body_escapes_them() {
+        let none = Redaction::default();
+        let cases: [(&[u8], &str); 4] = [
+            (br#"{"token":"ab\/cd\/ef"}"#, "cd"),
+            (br#"{"token":"caf\u00e9-secret-1"}"#, "secret"),
+            (br#"{"token":"\u0041BCDEFGH"}"#, "BCDEFGH"),
+            (
+                br#"{"auth":{"password":"p\u00e4ss\/w0rd"},"echo":"p\u00e4ss\/w0rd"}"#,
+                "w0rd",
+            ),
+        ];
+        for (body, part) in cases {
+            let masked = String::from_utf8(none.body(body)).unwrap();
+            assert!(!masked.contains(part), "{part} in {masked}");
+            assert!(masked.contains(REDACTED), "{masked}");
+        }
+        // Decoded, the value an echo writes plainly is masked too.
+        let masked =
+            String::from_utf8(none.body(r#"{"token":"caf\u00e9-x1","echo":"café-x1"}"#.as_bytes()))
+                .unwrap();
+        assert_eq!(
+            masked,
+            format!(r#"{{"token":"{REDACTED}","echo":"{REDACTED}"}}"#)
+        );
     }
 }
