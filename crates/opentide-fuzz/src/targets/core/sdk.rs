@@ -271,9 +271,12 @@ mod tests {
             let inserted = edit(3, 4, &input);
             assert!(inserted.len() <= base.len() + 16, "{inserted:?}");
             assert_eq!(&inserted[..4], b"abcd");
-            grew |= inserted.len() > base.len();
+            let added = inserted.len() - base.len();
+            // An insert puts new bytes there; a repeat would put the run that follows.
+            let shown = added.min(6);
+            grew |= added > 0 && inserted[4..4 + shown] != base[4..4 + shown];
         }
-        assert!(grew, "an insert never added a byte");
+        assert!(grew, "an insert never added bytes of its own");
         let repeated = edit(4, 2, &[4]);
         assert_eq!(repeated.len(), base.len() + 4, "{repeated:?}");
         assert_eq!(&repeated[2..6], &repeated[6..10], "{repeated:?}");
@@ -359,5 +362,25 @@ mod tests {
             most = most.max(files.len());
         }
         assert!(most >= 4, "{most}");
+    }
+
+    #[test]
+    fn a_drawn_file_is_an_object_a_configuration_a_stray_path_or_any_path() {
+        let (mut objects, mut configs, mut strays) = (false, false, false);
+        for seed in 0..300_u32 {
+            let bytes: Vec<u8> = (0..400_u32)
+                .map(|i| {
+                    (seed
+                        .wrapping_mul(2_654_435_761)
+                        .wrapping_add(i.wrapping_mul(40_503))
+                        >> 9) as u8
+                })
+                .collect();
+            let (path, _) = file(&mut Unstructured::new(&bytes)).expect("a file");
+            objects |= path.starts_with("objects/rules/");
+            configs |= path.starts_with(".opentide/configurations/");
+            strays |= STRAY.contains(&path.as_str()) && !path.is_empty();
+        }
+        assert!(objects && configs && strays, "{objects} {configs} {strays}");
     }
 }
