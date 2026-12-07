@@ -1015,4 +1015,44 @@ mod tests {
         // A time that is not a lookback's (`-24h@h` is Splunk's own syntax) is left alone.
         assert!(lookback_holds("-24h@h", false));
     }
+
+    #[test]
+    fn a_lookback_is_digits_and_one_unit_of_minutes_hours_or_days() {
+        assert_eq!(lookback_minutes("5m"), Some(5));
+        assert_eq!(lookback_minutes("2h"), Some(120));
+        assert_eq!(lookback_minutes("3d"), Some(4320));
+        assert_eq!(lookback_minutes("0m"), Some(0));
+        assert_eq!(lookback_minutes("  7m \n"), Some(7));
+        // Up to 30 digits, in `u128`: a 30-digit number of days still fits.
+        let thirty = "9".repeat(30);
+        assert_eq!(
+            lookback_minutes(&format!("{thirty}d")),
+            Some(999_999_999_999_999_999_999_999_999_999 * 1440)
+        );
+        assert_eq!(lookback_minutes(&format!("{}m", "1".repeat(31))), None);
+        // No digits, no unit, another unit, a sign, a space or a letter among the digits.
+        for bad in [
+            "", "m", "5", "5x", "5s", "-5m", "+5m", "5 m", "1a2m", "1.5h", "٣m",
+        ] {
+            assert_eq!(lookback_minutes(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_earliest_times_are_found_at_any_depth_in_objects_and_lists() {
+        use opentide_core::json::Json;
+        let json = Json::parse(
+            r#"{"dispatch.earliest_time":"-1m@m","a":{"b":[{"dispatch.earliest_time":"-2m@m"},
+            [{"c":{"dispatch.earliest_time":"-3m@m"}}],"-9m@m",7],
+            "dispatch.earliest_time":{"dispatch.earliest_time":"-4m@m"}}}"#,
+        )
+        .expect("JSON");
+        let mut found = Vec::new();
+        earliest_times(&json, &mut found);
+        found.sort();
+        assert_eq!(found, ["-1m@m", "-2m@m", "-3m@m", "-4m@m"]);
+        let mut none = Vec::new();
+        earliest_times(&Json::parse("5").expect("JSON"), &mut none);
+        assert!(none.is_empty());
+    }
 }
