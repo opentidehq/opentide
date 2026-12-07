@@ -165,6 +165,18 @@ fn check_last_line(
     }
 }
 
+/// How many line numbers are asked of a table of `starts` lines: each, and
+/// two past the last.
+fn lines_asked(starts: usize) -> usize {
+    starts + 2
+}
+
+/// The offsets asked of a text: each up to two past its end, the asked one
+/// and the far end.
+fn offsets_asked(source: &str, asked: usize) -> Vec<usize> {
+    (0..=source.len() + 2).chain([asked, usize::MAX]).collect()
+}
+
 /// `CharLines`, held to a pass over the characters.
 fn lines(u: &mut Unstructured<'_>) -> Result<()> {
     let source = piece(u, 24)?;
@@ -172,7 +184,7 @@ fn lines(u: &mut Unstructured<'_>) -> Result<()> {
     let starts: Vec<usize> = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    for line in 0..starts.len() + 2 {
+    for line in 0..lines_asked(starts.len()) {
         let expected = starts.get(line).copied().unwrap_or(0);
         assert_eq!(
             table.line_start_byte(line),
@@ -181,7 +193,7 @@ fn lines(u: &mut Unstructured<'_>) -> Result<()> {
         );
     }
     let asked = usize::from(u.arbitrary::<u8>()?);
-    for offset in (0..=source.len() + 2).chain([asked, usize::MAX]) {
+    for offset in offsets_asked(&source, asked) {
         let (index, line, column) = table.mark(&source, offset);
         let end = source.floor_char_boundary(offset.min(source.len()));
         let before = &source[..end];
@@ -212,6 +224,13 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let out = mask_secrets(&body, &refs, mask);
 
+    check_secrets(&body, &refs, mask, &out);
+    assert_eq!(mask_secrets(&body, &[], mask), body);
+    Ok(())
+}
+
+/// What holds of `out`, `body` with `refs` masked by `mask`.
+fn check_secrets(body: &str, refs: &[&str], mask: &str, out: &str) {
     // A secret longer than the mask cannot be formed again from what is left:
     // none of them is in the output (an empty secret is none). The exception
     // is a secret made of the mask's own bytes (`**` under the mask `*`): the
@@ -232,8 +251,6 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     if live.iter().all(|secret| !body.contains(**secret)) {
         assert_eq!(out, body, "{refs:?}");
     }
-    assert_eq!(mask_secrets(&body, &[], mask), body);
-    Ok(())
 }
 
 /// Whether `c` is a character a word is made of.
@@ -267,8 +284,8 @@ fn masked_by_hand(text: &str, identifiers: &[&str], mask: &str) -> String {
     out
 }
 
-fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
-    let body = piece(u, 20)?;
+/// Up to three identifiers, none empty.
+fn drawn_identifiers(u: &mut Unstructured<'_>) -> Result<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(0..=3)? {
         let id = piece(u, 3)?;
@@ -276,6 +293,12 @@ fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
             ids.push(id);
         }
     }
+    Ok(ids)
+}
+
+fn identifiers(u: &mut Unstructured<'_>) -> Result<()> {
+    let body = piece(u, 20)?;
+    let ids = drawn_identifiers(u)?;
     let mask = ["***", "*", "", "é"][usize::from(u.int_in_range(0..=3u8)?)];
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     assert_eq!(
@@ -339,15 +362,20 @@ fn unquote(line: &str) -> Option<Vec<String>> {
 fn shell_words(u: &mut Unstructured<'_>) -> Result<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     for _ in 0..u.int_in_range(1..=4)? {
-        words.push(match u.int_in_range(0..=5)? {
-            0 => String::new(),
-            1 => "it's \"quoted\" $HOME `x` \\ end".to_owned(),
-            2 => " lead\ttab\nline ".to_owned(),
-            3 => piece(u, 6)?,
-            _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
-        });
+        words.push(shell_word_for(u.int_in_range(0..=5)?, u)?);
     }
     Ok(words)
+}
+
+/// The word a draw picks.
+fn shell_word_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
+        0 => String::new(),
+        1 => "it's \"quoted\" $HOME `x` \\ end".to_owned(),
+        2 => " lead\ttab\nline ".to_owned(),
+        3 => piece(u, 6)?,
+        _ => text(u).chars().filter(|c| *c != '\0').take(24).collect(),
+    })
 }
 
 fn shell(u: &mut Unstructured<'_>) -> Result<()> {
@@ -600,5 +628,71 @@ mod tests {
         let mut u = Unstructured::new(&bytes);
         assert!(ranges(&mut u).is_ok());
         assert!(u.len() < bytes.len());
+    }
+
+    #[test]
+    fn the_line_table_is_asked_each_line_and_two_past_and_each_offset_and_two_past() {
+        assert_eq!(lines_asked(1), 3);
+        assert_eq!(lines_asked(4), 6);
+        assert_eq!(offsets_asked("ab", 9), [0, 1, 2, 3, 4, 9, usize::MAX]);
+        assert_eq!(offsets_asked("", 0), [0, 1, 2, 0, usize::MAX]);
+    }
+
+    #[test]
+    fn a_masked_text_is_held_to_hiding_every_secret_a_mask_can_hide() {
+        let held = |body: &'static str,
+                    refs: &'static [&'static str],
+                    mask: &'static str,
+                    out: &'static str| {
+            !fails(move || check_secrets(body, refs, mask, out))
+        };
+        assert!(held("a secret x", &["secret"], "***", "a *** x"));
+        assert!(
+            !held("a secret x", &["secret"], "***", "a secret x"),
+            "a secret left"
+        );
+        // As long as the mask it can be formed again: nothing is asked.
+        assert!(held("xabx", &["ab"], "**", "xabx"));
+        assert!(!held("xabx", &["ab"], "*", "xabx"));
+        // Made of the mask's own bytes: nothing is asked.
+        assert!(held("x**x", &["**"], "*", "x**x"));
+        // Nothing to mask, nothing changed.
+        assert!(!held("abc", &["zzz"], "*", "changed"));
+        assert!(held("abc", &["zzz"], "*", "abc"));
+    }
+
+    #[test]
+    fn the_identifiers_drawn_are_never_empty_and_often_several() {
+        let mut several = false;
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let ids = drawn_identifiers(&mut Unstructured::new(&bytes)).expect("identifiers");
+            assert!(ids.iter().all(|id| !id.is_empty()), "{ids:?}");
+            assert!(ids.len() <= 3);
+            several |= ids.len() >= 2;
+        }
+        assert!(several);
+    }
+
+    #[test]
+    fn a_word_to_quote_is_empty_hard_with_blanks_made_up_or_the_inputs_text() {
+        let own = [b'q', b'r', b's', 3, 4, 5, 6, 7];
+        let pick = |choice| shell_word_for(choice, &mut Unstructured::new(&own)).expect("a word");
+        assert_eq!(pick(0), "");
+        assert_eq!(pick(1), "it's \"quoted\" $HOME `x` \\ end");
+        assert_eq!(pick(2), " lead\ttab\nline ");
+        assert_ne!(pick(3), pick(4));
+        assert!(!pick(4).is_empty());
+    }
+
+    #[test]
+    fn each_remaining_facet_reads_its_draws() {
+        for first in [2_u8, 3, 4, 5] {
+            let mut bytes = vec![first];
+            bytes.extend(bytes_of(u32::from(first) + 20));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "facet {first} read nothing");
+        }
     }
 }
