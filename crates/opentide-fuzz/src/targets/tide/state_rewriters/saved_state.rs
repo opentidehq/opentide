@@ -20,7 +20,7 @@
 use std::path::Path;
 
 use arbitrary::Unstructured;
-use opentide_workspace::fs::{FileSystem, MemoryFs, WriteFs};
+use opentide_workspace::fs::{MemoryFs, WriteFs};
 use opentide_workspace::review::{WINDOW_POSITIVE, WINDOW_SHAPE, Window, window_text};
 use opentide_workspace::state::SCHEMA_ID;
 use opentide_workspace::state::migrate::run::{self, RuleOutcome};
@@ -540,6 +540,8 @@ fn window(text: &str) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use opentide_workspace::fs::FileSystem;
 
     use super::*;
 
