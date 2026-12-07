@@ -157,7 +157,7 @@ pub fn schemas() -> &'static opentide_analysis::ConfigurationSchemas {
 /// Returns how many findings the engine placed in the buffer (`0` for an input it
 /// does not read).
 pub fn configuration(data: &[u8]) -> usize {
-    use opentide_analysis::{ConfigIssue, Severity};
+    use opentide_analysis::ConfigIssue;
 
     let Some((&pick, rest)) = data.split_first() else {
         return 0;
@@ -176,12 +176,7 @@ pub fn configuration(data: &[u8]) -> usize {
         if path == "!" {
             continue;
         }
-        let severity = match path.len() % 4 {
-            0 => Severity::Error,
-            1 => Severity::Warning,
-            2 => Severity::Information,
-            _ => Severity::Hint,
-        };
+        let severity = severity_of(path);
         issues.push(ConfigIssue {
             code: "fuzz_finding".to_string(),
             field_path: if path.is_empty() {
@@ -194,7 +189,7 @@ pub fn configuration(data: &[u8]) -> usize {
         });
     }
     let schemas = schemas();
-    let file = CONFIGURATION_FILES[usize::from(pick) % CONFIGURATION_FILES.len()];
+    let file = configuration_file(pick);
     let path = format!("/w/{}{file}", opentide_analysis::CONFIGURATIONS_DIRECTORY);
     let diagnostics = opentide_analysis::place_configuration_issues(text, issues);
     let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
@@ -213,6 +208,22 @@ pub fn configuration(data: &[u8]) -> usize {
         let _ = opentide_analysis::configuration_completions(schemas, &path, text, offset);
     }
     diagnostics.len()
+}
+
+/// The severity a finding's field path gives it: by its length, around the four.
+fn severity_of(path: &str) -> opentide_analysis::Severity {
+    use opentide_analysis::Severity;
+    match path.len() % 4 {
+        0 => Severity::Error,
+        1 => Severity::Warning,
+        2 => Severity::Information,
+        _ => Severity::Hint,
+    }
+}
+
+/// The configuration file the byte picks, wrapping round the files there are.
+fn configuration_file(pick: u8) -> &'static str {
+    CONFIGURATION_FILES[usize::from(pick) % CONFIGURATION_FILES.len()]
 }
 
 /// A Tide object from arbitrary bytes (`from_node`, UC-1.2): read them as the
@@ -810,5 +821,38 @@ mod tests {
         );
         // The same read once: the schemas are parsed one time.
         assert!(std::ptr::eq(schemas, super::schemas()));
+    }
+
+    #[test]
+    fn a_finding_gets_a_severity_by_the_length_of_its_path() {
+        use opentide_analysis::Severity;
+        let by_length: Vec<Severity> = ["", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg"]
+            .into_iter()
+            .map(severity_of)
+            .collect();
+        let cycle = [
+            Severity::Error,
+            Severity::Warning,
+            Severity::Information,
+            Severity::Hint,
+        ];
+        let want: Vec<Severity> = (0..8).map(|n| cycle[n % 4]).collect();
+        assert_eq!(by_length, want);
+    }
+
+    #[test]
+    fn a_byte_picks_a_configuration_file_and_wraps_round_the_files() {
+        let n = CONFIGURATION_FILES.len();
+        assert_eq!(configuration_file(0), CONFIGURATION_FILES[0]);
+        assert_eq!(configuration_file(3), CONFIGURATION_FILES[3]);
+        assert_eq!(
+            configuration_file(u8::try_from(n).unwrap()),
+            CONFIGURATION_FILES[0]
+        );
+        assert_eq!(
+            configuration_file(u8::try_from(n + 2).unwrap()),
+            CONFIGURATION_FILES[2]
+        );
+        assert_eq!(configuration_file(255), CONFIGURATION_FILES[255 % n]);
     }
 }

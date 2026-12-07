@@ -888,4 +888,47 @@ mod tests {
         // And it is not the mode that reads the rest.
         assert!(!u.is_empty());
     }
+
+    /// How many bytes of `data` (after the mode byte `mode`) `docs` leaves unread.
+    fn left_by_docs(mode: u8, rest: &[u8]) -> usize {
+        let data = [&[mode][..], rest].concat();
+        let mut u = Unstructured::new(&data);
+        docs(&mut u).expect("a long input is read");
+        u.len()
+    }
+
+    #[test]
+    fn each_mode_of_docs_runs_its_own_check() {
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|at| u8::try_from((at * 7 + 3) % 128).unwrap_or(1).max(32))
+            .collect();
+        // The text modes (the options and language bytes aside) read all of what is left.
+        for mode in [0u8, 1, 3] {
+            assert_eq!(
+                left_by_docs(mode, &bytes),
+                0,
+                "mode {mode} reads the rest as text"
+            );
+        }
+        // The drawing modes read what they draw, and leave what the call alone leaves.
+        let drawn = |run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>| {
+            let mut u = Unstructured::new(&bytes);
+            run(&mut u).expect("a long input is read");
+            u.len()
+        };
+        assert_eq!(left_by_docs(4, &bytes), drawn(diagram));
+        assert_eq!(left_by_docs(5, &bytes), drawn(pages_and_exports));
+        assert_eq!(left_by_docs(6, &bytes), drawn(named_pages));
+        assert_eq!(
+            left_by_docs(7 + 4, &bytes),
+            drawn(diagram),
+            "the mode is the byte modulo 7"
+        );
+        // The three draw different amounts, so each mode is told from the others.
+        let amounts = [drawn(diagram), drawn(pages_and_exports), drawn(named_pages)];
+        assert!(
+            amounts[0] != amounts[1] && amounts[1] != amounts[2] && amounts[0] != amounts[2],
+            "{amounts:?}"
+        );
+    }
 }
