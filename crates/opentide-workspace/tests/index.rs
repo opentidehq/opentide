@@ -505,6 +505,40 @@ mod index {
         assert!(index.families.iter().any(|family| family == "rule"));
     }
 
+    /// #3000: two objectives define one signal and the first owns it. The first is
+    /// replaced by a document without that signal: the signal is the second's
+    /// now, as a full load finds it, not gone from the index.
+    #[test]
+    fn a_signal_a_replaced_objective_gives_up_stays_with_the_objective_that_still_defines_it() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/ws/objects/objectives/o1.yaml",
+            "metadata: {uuid: o-1}\nobjective:\n  signals:\n    - {uuid: s-1}\n",
+        );
+        fs.write(
+            "/ws/objects/objectives/o2.yaml",
+            "metadata: {uuid: o-2}\nobjective:\n  signals:\n    - {uuid: s-1}\n    - {uuid: s-3}\n",
+        );
+        let workspace = open(&fs);
+        let mut index = opentide_workspace::index::Index::clone(workspace.index());
+        assert_eq!(index.signals["s-1"].owner, "o-1");
+        let document = Arc::new(
+            opentide_schema::node::load(
+                "metadata: {uuid: o-1}\nobjective:\n  signals:\n    - {uuid: s-2}\n",
+            )
+            .unwrap(),
+        );
+        assert!(index.overlay("objective", "o-1", PathBuf::from("/ws/new.yaml"), document));
+        index.reindex_signals(&["o-1".to_owned()]);
+        let mut signals: Vec<(&str, &str)> = index
+            .signals
+            .values()
+            .map(|signal| (signal.uuid.as_str(), signal.owner.as_str()))
+            .collect();
+        signals.sort_unstable();
+        assert_eq!(signals, [("s-1", "o-2"), ("s-2", "o-1"), ("s-3", "o-2")]);
+    }
+
     #[test]
     fn an_overlay_replaces_an_object_then_its_signals_and_references() {
         let fs = Arc::new(MemoryFs::new());

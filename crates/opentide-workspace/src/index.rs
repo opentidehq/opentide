@@ -1790,8 +1790,16 @@ impl Index {
     /// indexed again, in order): a signal one of them
     /// no longer defines leaves the index, and one moved between two of them
     /// lands on the objective that defines it now, whichever was replaced
-    /// first.
+    /// first. A signal a replaced objective gave up that another objective,
+    /// one not replaced, still defines goes to that one (#3000), the first in
+    /// the index's order, as a full load gives it.
     pub fn reindex_signals(&mut self, objectives: &[String]) {
+        let vacated: Vec<String> = self
+            .signals
+            .iter()
+            .filter(|(_, signal)| objectives.contains(&signal.owner))
+            .map(|(key, _)| key.clone())
+            .collect();
         self.signals
             .retain(|_, signal| !objectives.contains(&signal.owner));
         for uuid in objectives {
@@ -1805,6 +1813,25 @@ impl Index {
             };
             if let Some(root) = document.root_node() {
                 index_signals(self, uuid, root);
+            }
+        }
+        if vacated.iter().all(|key| self.signals.contains_key(key)) {
+            return;
+        }
+        // Only the objectives not replaced can hold one: the others were read
+        // above. Each of their own signals is indexed already, so this adds
+        // only what was vacated.
+        let others: Vec<(String, Arc<opentide_schema::node::Document>)> = self
+            .objects
+            .get("objective")
+            .into_iter()
+            .flat_map(|bucket| bucket.values())
+            .filter(|object| !objectives.contains(&object.uuid))
+            .map(|object| (object.uuid.clone(), Arc::clone(&object.document)))
+            .collect();
+        for (uuid, document) in others {
+            if let Some(root) = document.root_node() {
+                index_signals(self, &uuid, root);
             }
         }
     }
