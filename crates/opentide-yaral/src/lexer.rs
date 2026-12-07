@@ -1723,8 +1723,9 @@ mod tests {
 
     /// The runtime count of the scans' reads stays within the proved bound
     /// (`WORK_C` per byte, `lex_reads_linear`) on hostile inputs, and a
-    /// memo switched off breaks it: the count is the ghost `reads`, step for
-    /// step.
+    /// memo switched off breaks it: the count is the quote memos' spans
+    /// (`Skip::spans`, at most two bytes a scan under the kernel's ghost
+    /// reads) and the other scans' ghost `reads`, step for step.
     #[test]
     fn the_scans_read_at_most_work_c_bytes_per_byte() {
         let c = usize::try_from(WORK_C).unwrap();
@@ -1802,6 +1803,11 @@ mod tests {
                 if kind == K::ERROR_TOKEN {
                     base = end;
                     memo = lexer.extras.memo;
+                    // The quote memos hold offsets into the text a lexer was
+                    // started on, which the cut changes: a fresh lexer starts
+                    // them afresh (the old memos held lengths to the end).
+                    memo.string = opentide_parse::Skip::new();
+                    memo.regex = opentide_parse::Skip::new();
                     continue 'restart;
                 }
                 lexer.extras.context = context;
@@ -1830,6 +1836,9 @@ mod tests {
             all.extend(next.iter().cloned());
             frontier = next;
         }
+        // Past an error, a string or a regular expression a failed scan read
+        // over: the cut must not carry its offsets.
+        all.extend(["a\"\n\"b\"", "a/\n/b/"].map(String::from));
         for source in &all {
             assert_eq!(lex(source), lex_as_before(source), "{source:?}");
         }
