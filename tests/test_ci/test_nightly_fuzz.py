@@ -1012,3 +1012,21 @@ def test_the_reach_commands_name_absolute_paths(
     assert replay[replay.index("--corpus") + 1] == str(tmp_path / "corpus")
     assert replay[replay.index("--out") + 1] == str(tmp_path / "out")
     assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")
+
+
+def test_a_plan_that_skips_cmin_runs_each_target_and_triages_but_never_minimises(
+    tmp_path: Path,
+) -> None:
+    """#2978: the PR tier keeps no corpus, and `cmin` on the carried one took 140-280 s."""
+    args = shard_args(tmp_path)
+    (args.plan / "shards.json").write_text(json.dumps([{**SHARD, "cmin": False}]))
+    call = FakeCall({("run", "kql"): 1}, crash={"kql"})
+    assert nf.shard(args, call) == 0
+    assert call.calls == [("run", "kql"), ("triage", "kql"), ("run", "tide")]
+    assert not (tmp_path / "work/corpus").exists()
+
+
+def test_a_plan_without_the_key_minimises_as_the_nightly_does(tmp_path: Path) -> None:
+    call = FakeCall({})
+    assert nf.shard(shard_args(tmp_path), call) == 0
+    assert ("cmin", "kql") in call.calls and ("cmin", "tide") in call.calls
