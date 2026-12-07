@@ -79,6 +79,13 @@ recorded verdicts, and a disagreement is printed and written to
 entries the nightly grew in the week, through oracle.yml's `feed` input. The other oracles say they
 have no feed.
 
+The feed reads no ledger of its own, but the weekly summary and its issues do
+(`scripts/ci/weekly_fuzz.py`): a disagreement is **known**, and opens no issue, when the fed
+query is the text of a file an `exceptions.toml` entry lists in `paths`, or when it belongs to a
+**class** that an entry lists with `codes` and `ours` (a feed row carries the diagnostic codes the
+engine reported, any severity): the engine's verdict is the entry's `ours` and it reported one of
+the `codes`. List a class only when the entry's reason holds for every such query.
+
 ## Live Elasticsearch
 
 The Elastic oracles in `elastic/` (Elasticsearch's EQL grammar, `@elastic/esql`, Kibana's kuery grammar, Lucene's classic query parser) answer "does it parse". Most of what the EQL and ES|QL engines check happens after parsing: the Verifier's argument types, field-to-field comparisons rejected when a filter becomes a query, the per-release grammar of each 8.19 and 9.x line, `runs` and `until` rules, the expression-depth guard, regular expressions compiled on a shard, and what `query_string` throws with `lenient` on or off. Only a running cluster answers those, so this is a third kind of reference: a release image of Elasticsearch, started on this machine.

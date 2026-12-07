@@ -296,6 +296,14 @@ fn bounded_string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     Ok(text)
 }
 
+/// At most 24 bytes of `text`, cut on a character (`String::truncate` panics
+/// inside one).
+fn short_snippet(mut text: String) -> String {
+    let end = text.floor_char_boundary(24);
+    text.truncate(end);
+    text
+}
+
 impl Op {
     fn draw(u: &mut Unstructured<'_>) -> arbitrary::Result<Self> {
         let file = u.int_in_range(0..=FILES.len() - 1)?;
@@ -309,12 +317,7 @@ impl Op {
                 let snippet = if u.arbitrary::<bool>()? {
                     SNIPPETS[u.int_in_range(0..=SNIPPETS.len() - 1)?].to_string()
                 } else {
-                    let mut text = bounded_string(u)?;
-                    text.truncate(24.min(text.len()));
-                    while !text.is_char_boundary(text.len()) {
-                        text.pop();
-                    }
-                    text
+                    short_snippet(bounded_string(u)?)
                 };
                 Self::Edit {
                     file,
@@ -1431,6 +1434,15 @@ fn run_stepwise_with(model: &Model, skip: Option<&str>) -> Run {
     run
 }
 
+/// How a fresh server's client starts: as the kept one did, with the documents
+/// supplied as the plan left them.
+fn fresh_init(model: &Model) -> Init {
+    Init {
+        supplied: model.supplied.clone(),
+        ..model.init.clone()
+    }
+}
+
 /// What a fresh server's client sees on the disk as it is, with the documents
 /// open as the plan left them: its view of the diagnostics and its answers to
 /// the requests both servers must answer alike.
@@ -1438,10 +1450,7 @@ fn fresh_view(model: &Model, open: &BTreeSet<String>) -> Views {
     let mut fresh = Model {
         base: model.base.clone(),
         root: model.root.clone(),
-        init: Init {
-            supplied: model.supplied.clone(),
-            ..model.init.clone()
-        },
+        init: fresh_init(model),
         supplied: model.supplied.clone(),
         disk: model.disk.clone(),
         open: BTreeMap::new(),
@@ -1649,6 +1658,11 @@ static CALM: AtomicBool = AtomicBool::new(false);
 /// The most a plan is run again while the process is not calm.
 const WARM_UP_RERUNS: u64 = 3;
 
+/// How long the run before rerun `round` (1-based) waits: longer each time.
+fn warm_up_wait(round: u64) -> Duration {
+    Duration::from_millis(200 * round)
+}
+
 /// Whether a disagreement may be the first servers of the process analysing
 /// before the field catalogs arrive: only the catalog-dependent codes differ,
 /// no answer does, and no session of the process has agreed yet.
@@ -1681,15 +1695,15 @@ fn check(plan: &Plan, mode: Mode) {
     let off = std::env::var_os("OPENTIDE_FUZZ_NO_RERUN").is_some();
     let mut found = attempt_of(plan, mode, None);
     for round in 1..=WARM_UP_RERUNS {
-        if off || !found.as_ref().is_some_and(catalogs_still_arriving) {
+        if !should_rerun(off, found.as_ref()) {
             break;
         }
-        let n = RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = next_rerun();
         eprintln!(
             "{mode:?}: rerun {n} (#2814): {:?} differ before any session of the process agreed",
             found.as_ref().map(|difference| &difference.codes)
         );
-        std::thread::sleep(Duration::from_millis(200 * round));
+        std::thread::sleep(warm_up_wait(round));
         found = attempt_of(plan, mode, None);
     }
     match found {
@@ -1702,17 +1716,8 @@ fn check(plan: &Plan, mode: Mode) {
             // A class `known.toml` names is looked past in a random run: the
             // one code only the kept server's view has (`kept_has:<code>`),
             // else the one code that differs, else `kept_vs_fresh`.
-            let kept_has;
-            let extra: Vec<&String> = difference.kept_extra.iter().collect();
-            let differing: Vec<&String> = difference.codes.iter().collect();
-            let code = match (extra.as_slice(), differing.as_slice()) {
-                ([code], _) => {
-                    kept_has = format!("kept_has:{code}");
-                    kept_has.as_str()
-                }
-                (_, [code]) if !code.is_empty() => code.as_str(),
-                _ => "kept_vs_fresh",
-            };
+            let code = class_of(&difference);
+            let code = code.as_str();
             known::fail(
                 code,
                 &format!(
@@ -1722,6 +1727,30 @@ fn check(plan: &Plan, mode: Mode) {
                 ),
             );
         }
+    }
+}
+
+/// Whether a disagreement is run again: not when reruns are off, and only for
+/// one the catalogs may account for.
+fn should_rerun(off: bool, found: Option<&Difference>) -> bool {
+    !off && found.is_some_and(catalogs_still_arriving)
+}
+
+/// Counts a rerun, in all: the number of this one.
+fn next_rerun() -> u64 {
+    RERUNS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The class of a disagreement, as `known.toml` names it: the one code only the
+/// kept server's view has (`kept_has:<code>`), else the one code that differs,
+/// else `kept_vs_fresh`.
+fn class_of(difference: &Difference) -> String {
+    let extra: Vec<&String> = difference.kept_extra.iter().collect();
+    let differing: Vec<&String> = difference.codes.iter().collect();
+    match (extra.as_slice(), differing.as_slice()) {
+        ([code], _) => format!("kept_has:{code}"),
+        (_, [code]) if !code.is_empty() => (*code).clone(),
+        _ => "kept_vs_fresh".to_string(),
     }
 }
 
@@ -1759,6 +1788,8 @@ fn attempt_of(plan: &Plan, mode: Mode, skip: Option<&str>) -> Option<Difference>
 
 #[cfg(test)]
 mod tests {
+    use std::panic::AssertUnwindSafe;
+
     use super::*;
 
     fn plan_of(bytes: &[u8]) -> Plan {
@@ -1982,5 +2013,556 @@ mod tests {
             "{message}"
         );
         assert!(attempt_of(&plan, Mode::Stepwise, None).is_none());
+    }
+    /// A string of the input is at most 120 bytes of it.
+    #[test]
+    fn a_bounded_string_is_the_input_cut_to_120_bytes() {
+        let long = bounded_string(&mut Unstructured::new(&[b'a'; 400])).expect("a string");
+        assert_eq!(long, "a".repeat(120));
+        // Cut on a character: 60 two-byte characters fit, a 61st does not.
+        let wide = "é".repeat(100);
+        let cut = bounded_string(&mut Unstructured::new(wide.as_bytes())).expect("a string");
+        assert!(
+            cut.len() <= 120 && cut.len().is_multiple_of(2) && cut.starts_with('é'),
+            "{}",
+            cut.len()
+        );
+    }
+
+    /// Operations drawn from a long run of bytes, by xorshift: the same every run.
+    fn drawn_ops() -> Vec<Op> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let bytes: Vec<u8> = (0..400_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u8::try_from((state >> 24) & 0xff).unwrap_or(0)
+            })
+            .collect();
+        let mut u = Unstructured::new(&bytes);
+        let mut ops = Vec::new();
+        while u.len() > 64 && ops.len() < 6000 {
+            ops.push(Op::draw(&mut u).expect("an operation"));
+        }
+        ops
+    }
+
+    /// An edit sends the whole text one time in eight, and is of shape 0 or of
+    /// one of the kinds 6 to 11 (`24..=29` of 30 draws, less 18).
+    #[test]
+    fn an_edit_is_a_range_mostly_and_has_one_of_the_shapes() {
+        let (mut edits, mut full) = (0usize, 0usize);
+        let mut shapes = BTreeSet::new();
+        for op in drawn_ops() {
+            if let Op::Edit {
+                full: whole, shape, ..
+            } = op
+            {
+                edits += 1;
+                full += usize::from(whole);
+                shapes.insert(shape);
+            }
+        }
+        assert!(edits > 500, "{edits} edits");
+        assert!(
+            full > 0 && full * 4 < edits,
+            "{full} whole texts in {edits} edits"
+        );
+        assert_eq!(shapes, BTreeSet::from([0, 6, 7, 8, 9, 10, 11]));
+    }
+
+    /// A model with `text` open as the file 0, for the edits of `edits`.
+    fn model_after(text: &str, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some(text.to_string());
+        let plan = Plan {
+            init: Init::default(),
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    fn edit(from: u32, to: u32, text: &str, shape: u8) -> Op {
+        Op::Edit {
+            file: 0,
+            from,
+            to,
+            text: text.to_string(),
+            full: false,
+            shape,
+        }
+    }
+
+    fn open_text(model: &Model) -> String {
+        model.open[&0].0.clone()
+    }
+
+    /// The edit of kind 9 is an empty range at the end of the text, wherever the
+    /// range drawn was; the others take the range.
+    #[test]
+    fn an_edit_of_shape_9_is_an_empty_range_at_the_end() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("abcdef", vec![open(), edit(0, 3, "X", 9)]);
+        assert_eq!(open_text(&model), "abcdefX");
+        let model = model_after("abcdef", vec![open(), edit(0, 3, "Y", 0)]);
+        assert_eq!(open_text(&model), "Ydef");
+        let model = model_after(
+            "abcdef",
+            vec![open(), edit(0, 3, "X", 9), edit(0, 3, "Y", 0)],
+        );
+        assert_eq!(open_text(&model), "YdefX");
+    }
+
+    /// A pulled or answered range is checked against the text of the request
+    /// when the run is stepwise, and in a batch only when the text is the one
+    /// the session ended with.
+    #[test]
+    fn a_batch_checks_only_the_texts_that_did_not_change() {
+        let uri = "file:///ws/a.kql";
+        let past = json!({ "id": 7, "result": [{ "range": {
+            "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 8 } } }] });
+        let sent = Sent {
+            message: json!({ "id": 7, "method": "textDocument/hover",
+                "params": { "textDocument": { "uri": uri } } }),
+            id: Some(7),
+            kind: Kind::Other,
+            effects: Vec::new(),
+            texts: BTreeMap::from([(uri.to_string(), "ab".to_string())]),
+            previous: false,
+        };
+        let answers = BTreeMap::from([(7, &sent)]);
+        let finally = BTreeMap::from([(uri.to_string(), "abcdefghij".to_string())]);
+        let run = |strict: bool| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut run = Run {
+                    seen: Seen::default(),
+                };
+                run.absorb(
+                    std::slice::from_ref(&past),
+                    &answers,
+                    &BTreeMap::new(),
+                    strict,
+                    &finally,
+                );
+            }))
+        };
+        // A batch answered after later edits: the text is not the final one.
+        assert!(
+            run(false).is_ok(),
+            "a batch is not held to a text that changed"
+        );
+        // A stepwise run answers at once: the range is not in "ab".
+        assert!(
+            run(true).is_err(),
+            "a stepwise run is held to the text it sent"
+        );
+    }
+
+    /// The server advertises what a client can ask: the requests of its
+    /// capabilities, and the public ones.
+    #[test]
+    fn the_advertised_requests_are_the_capabilities_and_the_public_methods() {
+        let methods = advertised(&Init::default());
+        for method in [
+            "textDocument/hover",
+            "textDocument/completion",
+            "textDocument/definition",
+            "textDocument/references",
+            "textDocument/documentSymbol",
+            "textDocument/semanticTokens/full",
+            "textDocument/formatting",
+            "opentide/analyze",
+            "opentide/highlight",
+            "opentide/compiledKql",
+            "opentide/compiledSpl",
+            "opentide/fs/read",
+            "opentide/catalog",
+        ] {
+            assert!(methods.contains(&method), "{method} not in {methods:?}");
+        }
+        assert!(methods.len() >= 13, "{methods:?}");
+        assert!(
+            methods.iter().all(|m| m.contains('/')),
+            "a method that is no LSP method: {methods:?}"
+        );
+    }
+
+    /// A disk change is made: a file written (with its folders), removed, renamed.
+    #[test]
+    fn an_effect_changes_the_disk() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let (a, b) = (
+            scratch.path().join("x/y/a.txt"),
+            scratch.path().join("b.txt"),
+        );
+        Effect::Write(a.clone(), "one".to_string()).apply();
+        assert_eq!(std::fs::read_to_string(&a).expect("written"), "one");
+        Effect::Write(a.clone(), "two".to_string()).apply();
+        assert_eq!(std::fs::read_to_string(&a).expect("rewritten"), "two");
+        Effect::Rename(a.clone(), b.clone()).apply();
+        assert!(!a.exists());
+        assert_eq!(std::fs::read_to_string(&b).expect("renamed"), "two");
+        Effect::Remove(b.clone()).apply();
+        assert!(!b.exists());
+        // Removed twice, or a rename of nothing: ignored, never a panic.
+        Effect::Remove(b.clone()).apply();
+        Effect::Rename(a, b).apply();
+    }
+
+    /// Each request the plan asks takes the params of its method.
+    #[test]
+    fn each_advertised_request_is_sent_with_the_params_of_its_method() {
+        let mut model = model_after("rule a { condition: true }", Vec::new());
+        let sent_for = |model: &mut Model, method: &'static str, kind: u8| -> Value {
+            model.advertised = vec![method];
+            let before = model.sent.len();
+            model.advertised_request(kind, 0, 3);
+            assert_eq!(model.sent.len(), before + 1, "{method} sent nothing");
+            let sent = model.sent.last().expect("a message");
+            assert_eq!(sent.message["method"], method);
+            sent.message["params"].clone()
+        };
+        let has = |params: &Value, keys: &[&str]| {
+            let mut found: Vec<&str> = params
+                .as_object()
+                .expect("params")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            found.sort_unstable();
+            let mut want = keys.to_vec();
+            want.sort_unstable();
+            assert_eq!(found, want, "{params}");
+        };
+        let td = "textDocument";
+        has(
+            &sent_for(&mut model, "textDocument/hover", 0),
+            &[td, "position"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/references", 0),
+            &[td, "position", "context"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/documentSymbol", 0),
+            &[td],
+        );
+        has(&sent_for(&mut model, "textDocument/codeLens", 0), &[td]);
+        has(&sent_for(&mut model, "workspace/symbol", 2), &["query"]);
+        has(
+            &sent_for(&mut model, "textDocument/codeAction", 0),
+            &[td, "range", "context"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/formatting", 0),
+            &[td, "options"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/selectionRange", 0),
+            &[td, "positions"],
+        );
+        has(
+            &sent_for(&mut model, "textDocument/inlayHint", 0),
+            &[td, "range"],
+        );
+        has(&sent_for(&mut model, "opentide/compiledKql", 0), &["query"]);
+        has(&sent_for(&mut model, "opentide/fs/read", 0), &["path"]);
+        has(&sent_for(&mut model, "opentide/catalog", 0), &[]);
+        // `opentide/analyze` and `highlight` carry the text and a language of the
+        // four, the `kind`th.
+        for (method, kind, language) in [
+            ("opentide/analyze", 0, "kql"),
+            ("opentide/analyze", 1, "spl"),
+            ("opentide/highlight", 2, "yara"),
+            ("opentide/highlight", 3, "opentide-yaml"),
+        ] {
+            let params = sent_for(&mut model, method, kind);
+            has(&params, &["language", "text"]);
+            assert_eq!(params["language"], language);
+            assert_eq!(params["text"], "rule a { condition: true }");
+        }
+    }
+
+    /// The run before a rerun waits longer each round.
+    #[test]
+    fn a_rerun_waits_longer_each_round() {
+        assert_eq!(warm_up_wait(1), Duration::from_millis(200));
+        assert_eq!(warm_up_wait(2), Duration::from_millis(400));
+        assert_eq!(warm_up_wait(3), Duration::from_millis(600));
+    }
+    /// The ids of the files an operation names are those of a file.
+    #[test]
+    fn an_operation_names_a_file_that_exists() {
+        for op in drawn_ops() {
+            match op {
+                Op::Open { file, .. }
+                | Op::Close { file }
+                | Op::Edit { file, .. }
+                | Op::Save { file }
+                | Op::Write { file, .. }
+                | Op::Delete { file }
+                | Op::Spurious { file, .. }
+                | Op::RenameSymbol { file, .. }
+                | Op::Request { file, .. } => assert!(file < FILES.len()),
+                Op::Rename { from, to } => assert!(from < FILES.len() && to < FILES.len()),
+                Op::Pull { file } => assert!(file.is_none_or(|f| f < FILES.len())),
+                Op::Workspace { number, .. } => assert!(number <= 2),
+                Op::Cancel { back } => assert!(back <= 5),
+            }
+        }
+        // The last file is reached as a rename's target.
+        assert!(
+            drawn_ops()
+                .iter()
+                .any(|op| matches!(op, Op::Rename { to, .. } if *to == FILES.len() - 1))
+        );
+    }
+
+    /// An edit of kind 10 puts its empty range inside the first surrogate pair,
+    /// which is rounded up to after the pair; the others do not.
+    #[test]
+    fn an_edit_of_shape_10_lands_after_the_first_surrogate_pair() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("a😀b😀c", vec![open(), edit(0, 0, "X", 10)]);
+        assert_eq!(open_text(&model), "a😀Xb😀c");
+        let model = model_after("a😀b😀c", vec![open(), edit(0, 0, "X", 0)]);
+        assert_eq!(open_text(&model), "Xa😀b😀c");
+        // Without a surrogate pair there is nothing to land in: the range is the drawn one.
+        let model = model_after("abc", vec![open(), edit(1, 2, "X", 10)]);
+        assert_eq!(open_text(&model), "aXc");
+    }
+
+    /// A fresh server starts with the documents the plan left supplied.
+    #[test]
+    fn a_fresh_client_is_supplied_what_the_plan_left() {
+        let mut model = model_after("", Vec::new());
+        model.init.supplied.insert(0, "old".to_string());
+        model.supplied = BTreeMap::from([(1, "new".to_string())]);
+        let init = fresh_init(&model);
+        assert_eq!(init.supplied, BTreeMap::from([(1, "new".to_string())]));
+        assert_eq!((init.utf8, init.pull, init.watch), (false, false, false));
+    }
+
+    fn difference_of(codes: &[&str], extra: &[&str], answers: bool) -> Difference {
+        Difference {
+            text: String::new(),
+            codes: codes.iter().map(|c| (*c).to_string()).collect(),
+            kept_extra: extra.iter().map(|c| (*c).to_string()).collect(),
+            answers,
+        }
+    }
+
+    /// A disagreement is run again only when the catalogs may be the cause and
+    /// reruns are not switched off.
+    #[test]
+    fn only_a_catalog_disagreement_is_run_again() {
+        CALM.store(false, Ordering::Relaxed);
+        let catalog = difference_of(&["schema_validation"], &[], false);
+        let other = difference_of(&["duplicate_id"], &[], false);
+        assert!(should_rerun(false, Some(&catalog)));
+        assert!(!should_rerun(true, Some(&catalog)));
+        assert!(!should_rerun(false, Some(&other)));
+        assert!(!should_rerun(false, None));
+    }
+
+    /// Each rerun has the next number.
+    #[test]
+    fn the_reruns_are_numbered_in_order() {
+        RERUNS.store(0, Ordering::Relaxed);
+        assert_eq!(next_rerun(), 1);
+        assert_eq!(next_rerun(), 2);
+        assert_eq!(next_rerun(), 3);
+    }
+
+    /// The class a disagreement is looked up under in `known.toml`.
+    #[test]
+    fn a_disagreement_is_classed_by_its_one_code() {
+        assert_eq!(
+            class_of(&difference_of(&["a"], &["b"], false)),
+            "kept_has:b"
+        );
+        assert_eq!(
+            class_of(&difference_of(&["a", "z"], &["b"], false)),
+            "kept_has:b"
+        );
+        assert_eq!(class_of(&difference_of(&["a"], &[], false)), "a");
+        assert_eq!(class_of(&difference_of(&[""], &[], false)), "kept_vs_fresh");
+        assert_eq!(
+            class_of(&difference_of(&["a", "z"], &[], false)),
+            "kept_vs_fresh"
+        );
+        assert_eq!(class_of(&difference_of(&["a"], &["b", "c"], false)), "a");
+        assert_eq!(class_of(&difference_of(&[], &[], true)), "kept_vs_fresh");
+    }
+    /// A snippet is at most 24 bytes, cut on a character, whatever the text.
+    #[test]
+    fn a_snippet_is_cut_to_24_bytes_on_a_character() {
+        assert_eq!(short_snippet("abc".to_string()), "abc");
+        assert_eq!(short_snippet(String::new()), "");
+        assert_eq!(short_snippet("a".repeat(40)), "a".repeat(24));
+        // Byte 24 is inside a two-byte character: it is dropped, not cut.
+        let odd = format!("a{}", "é".repeat(20));
+        assert_eq!(short_snippet(odd), format!("a{}", "é".repeat(11)));
+        let even = "é".repeat(20);
+        assert_eq!(short_snippet(even), "é".repeat(12));
+    }
+
+    /// The range of an edit is the drawn one, taken modulo the text and snapped,
+    /// and each edit is the next version.
+    #[test]
+    fn an_edit_takes_its_range_modulo_the_text_and_bumps_the_version() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        // 7 % 7 = 0 and 9 % 7 = 2 over six bytes.
+        let model = model_after("abcdef", vec![open(), edit(7, 9, "X", 0)]);
+        assert_eq!(open_text(&model), "Xcdef");
+        assert_eq!(model.open[&0].1, 2);
+        let model = model_after(
+            "abcdef",
+            vec![open(), edit(0, 1, "X", 0), edit(0, 1, "Y", 0)],
+        );
+        assert_eq!(open_text(&model), "Ybcdef");
+        assert_eq!(model.open[&0].1, 3);
+        let sent = model.sent.last().expect("a message");
+        assert_eq!(sent.message["params"]["textDocument"]["version"], 3);
+    }
+
+    /// The end column of kind 7 is five past its line's width, and the edit
+    /// replaces to the end of that line.
+    #[test]
+    fn an_edit_of_shape_7_ends_past_its_line_and_replaces_to_its_end() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("ab\ncde\nf", vec![open(), edit(4, 4, "X", 7)]);
+        assert_eq!(open_text(&model), "ab\ncX\nf");
+        let sent = model.sent.last().expect("a message");
+        let range = &sent.message["params"]["contentChanges"][0]["range"];
+        assert_eq!(range["end"], json!({ "line": 1, "character": 8 }));
+        assert_eq!(range["start"], json!({ "line": 1, "character": 1 }));
+    }
+    /// The server answers a client that offers UTF-8 positions with UTF-16, and
+    /// only the `initialize` answer (id 0) is held to it.
+    #[test]
+    fn only_the_initialize_answer_is_held_to_utf16() {
+        let answer = |id: u64, encoding: &str| json!({ "id": id, "result": { "capabilities": { "positionEncoding": encoding } } });
+        let absorbed = |message: Value| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut run = Run {
+                    seen: Seen::default(),
+                };
+                run.absorb(
+                    &[message],
+                    &BTreeMap::new(),
+                    &BTreeMap::new(),
+                    true,
+                    &BTreeMap::new(),
+                );
+            }))
+        };
+        assert!(absorbed(answer(0, "utf-16")).is_ok());
+        assert!(
+            absorbed(answer(0, "utf-8")).is_err(),
+            "another encoding is refused"
+        );
+        assert!(
+            absorbed(answer(7, "utf-8")).is_ok(),
+            "only the initialize answer counts"
+        );
+        assert!(absorbed(json!({ "id": 0, "result": {} })).is_ok());
+    }
+
+    /// A pulled report of a document is held by the client: its result id and
+    /// findings, when the report is a full one.
+    #[test]
+    fn a_pull_answer_is_held_under_its_document() {
+        let uri = "file:///ws/a.kql";
+        let sent = Sent {
+            message: json!({ "id": 3, "method": "textDocument/diagnostic",
+                "params": { "textDocument": { "uri": uri } } }),
+            id: Some(3),
+            kind: Kind::Pull(uri.to_string()),
+            effects: Vec::new(),
+            texts: BTreeMap::new(),
+            previous: true,
+        };
+        let answers = BTreeMap::from([(3, &sent)]);
+        let mut run = Run {
+            seen: Seen::default(),
+        };
+        let report = json!({ "kind": "full", "resultId": "r1", "items": [{ "code": "c" }] });
+        run.absorb(
+            &[json!({ "id": 3, "result": report })],
+            &answers,
+            &BTreeMap::new(),
+            true,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            run.seen.held.get(uri),
+            Some(&("r1".to_string(), vec![json!({ "code": "c" })]))
+        );
+    }
+
+    /// What a default client is offered: the requests of the server's
+    /// capabilities that are on, in order, then the public ones.
+    #[test]
+    fn a_default_client_is_offered_these_requests() {
+        assert_eq!(
+            advertised(&Init::default()),
+            [
+                "textDocument/hover",
+                "textDocument/completion",
+                "textDocument/signatureHelp",
+                "textDocument/definition",
+                "textDocument/references",
+                "textDocument/documentSymbol",
+                "workspace/symbol",
+                "textDocument/semanticTokens/full",
+                "textDocument/codeAction",
+                "textDocument/foldingRange",
+                "textDocument/formatting",
+                "textDocument/documentHighlight",
+                "textDocument/selectionRange",
+                "textDocument/inlayHint",
+                "textDocument/documentLink",
+                "textDocument/codeLens",
+                "opentide/analyze",
+                "opentide/highlight",
+                "opentide/compiledKql",
+                "opentide/compiledSpl",
+                "opentide/fs/read",
+                "opentide/catalog",
+            ]
+        );
+    }
+
+    /// A session that agrees with a fresh server is not run again.
+    #[test]
+    fn a_session_that_agrees_is_not_rerun() {
+        RERUNS.store(0, Ordering::Relaxed);
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk: vec![None; FILES.len()],
+            ops: Vec::new(),
+        };
+        check(&plan, Mode::Stepwise);
+        assert_eq!(RERUNS.load(Ordering::Relaxed), 0);
     }
 }
