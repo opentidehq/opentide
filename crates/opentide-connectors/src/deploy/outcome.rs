@@ -130,7 +130,7 @@ proof fn lemma_decimal_nonnegative(s: Seq<u8>)
     }
 }
 
-/// `text` read as a decimal id ([`decimal_id`]): `None` for a sign (`+42`,
+/// `text` read as a decimal id (`decimal_id`): `None` for a sign (`+42`,
 /// `-5`, which `str::parse::<i64>` takes), a blank, any other byte, an empty
 /// text or a value past `i64::MAX` (#2940, the trap of #2592).
 #[expect(
