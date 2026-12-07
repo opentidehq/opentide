@@ -2628,4 +2628,124 @@ mod tests {
             "{absent} of {total} absent"
         );
     }
+
+    /// A model of a client that `watch`es or not, with file 0 on disk.
+    fn model_watching(watch: bool, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some("abc".to_string());
+        let plan = Plan {
+            init: Init {
+                watch,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// The messages a model has made after `initialize` and `initialized`.
+    fn made(model: &Model) -> Vec<&Sent> {
+        model.sent.iter().skip(2).collect()
+    }
+
+    /// Each request has the next id, from 1.
+    #[test]
+    fn each_request_has_the_next_id() {
+        let model = model_watching(
+            true,
+            vec![
+                Op::Pull { file: Some(0) },
+                Op::Pull { file: None },
+                Op::Pull { file: Some(0) },
+            ],
+        );
+        let ids: Vec<Option<u64>> = made(&model).iter().map(|sent| sent.id).collect();
+        assert_eq!(ids, [Some(1), Some(2), Some(3)]);
+        assert_eq!(model.ids, [1, 2, 3]);
+        assert_eq!(model.next_id, 4);
+    }
+
+    /// A client that watches is told of a change; one that does not is told
+    /// nothing, and a change to the disk rides on an ignored notification.
+    #[test]
+    fn a_watched_change_is_reported_only_to_a_client_that_watches() {
+        let spurious = || Op::Spurious { file: 0, kind: 2 };
+        let model = model_watching(true, vec![spurious()]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(
+            sent[0].message["params"]["changes"],
+            json!([{ "uri": "file:///ws/objects/rules/a.yaml", "type": 2 }])
+        );
+        // No watching, no effects: nothing is sent.
+        assert!(made(&model_watching(false, vec![spurious()])).is_empty());
+        // No watching, a change on disk: it rides on a message that tells nothing.
+        let model = model_watching(
+            false,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "$/fuzz/ignored");
+        assert_eq!(sent[0].effects.len(), 1);
+        // Watching: the change is reported and carries its effect.
+        let model = model_watching(
+            true,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[0].effects.len(), 1);
+    }
+
+    /// Nothing to report and nothing to apply sends nothing, watching or not.
+    #[test]
+    fn nothing_to_tell_sends_nothing() {
+        for watch in [true, false] {
+            let mut model = model_watching(watch, Vec::new());
+            model.watched(&[], Vec::new());
+            assert!(made(&model).is_empty(), "watch {watch}");
+        }
+        // Changes with no effects, watched or not.
+        let mut model = model_watching(false, Vec::new());
+        model.watched(&[(0, 2)], Vec::new());
+        assert!(made(&model).is_empty());
+        // Effects with no changes, watching: the ignored notification.
+        let mut model = model_watching(true, Vec::new());
+        model.watched(&[], vec![Effect::Remove(PathBuf::from("/x"))]);
+        assert_eq!(made(&model)[0].message["method"], "$/fuzz/ignored");
+    }
+
+    /// A cancellation names the request sent `back` requests ago, else an id
+    /// nothing was sent under.
+    #[test]
+    fn a_cancellation_names_the_request_sent_back_requests_ago() {
+        let pulls = || {
+            vec![
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+            ]
+        };
+        let id_for = |back: u8| {
+            let mut ops = pulls();
+            ops.push(Op::Cancel { back });
+            let model = model_watching(true, ops);
+            made(&model).last().expect("a cancel").message["params"]["id"].clone()
+        };
+        assert_eq!(id_for(0), 3);
+        assert_eq!(id_for(1), 2);
+        assert_eq!(id_for(2), 1);
+        assert_eq!(id_for(3), 1_000_003);
+        assert_eq!(id_for(5), 1_000_005);
+    }
 }
