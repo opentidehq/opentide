@@ -855,4 +855,58 @@ mod tests {
         );
         assert_eq!(configuration_file(255), CONFIGURATION_FILES[255 % n]);
     }
+
+    /// The rule of the seed with its first `query:` made `query`.
+    fn with_query(seed: u64, query: &str) -> Vec<u8> {
+        let rule = valid_rule(ObjectKind::RuleV1_1, seed);
+        let at = rule.find("      query: ").expect("the rule has a query");
+        let end = rule[at..].find('\n').map_or(rule.len(), |e| at + e);
+        format!("{}      query: {query}{}", &rule[..at], &rule[end..]).into_bytes()
+    }
+
+    #[test]
+    fn the_validation_runs_the_query_engines_and_the_compile_check() {
+        // Seed 2's rule has a KQL block, 39's a block that compiles to nothing.
+        let kql = semantic_run(&with_query(2, "\"T | where (\"")).expect("runs");
+        let codes: Vec<&str> = kql
+            .validation
+            .report
+            .issues
+            .iter()
+            .map(|i| i.code.as_str())
+            .collect();
+        assert!(codes.contains(&"kql_parse_error"), "{codes:?}");
+        let empty = semantic_run(&with_query(39, "\"T | where (\"")).expect("runs");
+        let codes: Vec<&str> = empty
+            .validation
+            .report
+            .issues
+            .iter()
+            .map(|i| i.code.as_str())
+            .collect();
+        assert!(codes.contains(&"compile_empty_block"), "{codes:?}");
+    }
+
+    #[test]
+    fn the_workspace_holds_the_rule_and_the_dry_run_compiles_it_for_both_strategies() {
+        let rule = valid_rule(ObjectKind::RuleV1_1, 5);
+        let workspace = semantic_workspace(rule.as_bytes()).expect("the template opens");
+        assert_eq!(
+            workspace
+                .index()
+                .objects
+                .get("rule")
+                .map(|rules| rules.len()),
+            Some(1)
+        );
+        let run = semantic_run(rule.as_bytes()).expect("runs");
+        assert_eq!(run.dry_run.exit_code, 0);
+        let strategies = run
+            .dry_run
+            .payload
+            .get("strategies")
+            .expect("the payload names its strategies");
+        let payloads = run.dry_run.payload.get("payloads").expect("payloads");
+        assert!(format!("{payloads:?}").len() > 40, "{payloads:?}");
+    }
 }
