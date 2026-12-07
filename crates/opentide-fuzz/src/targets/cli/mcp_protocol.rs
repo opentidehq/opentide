@@ -816,4 +816,79 @@ not json
             session("2025-06-18", &[line.to_vec()]);
         }
     }
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_of_message_is_drawn() {
+        let mut methods = std::collections::BTreeSet::new();
+        let mut text = 0;
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let mut ids = Ids::default();
+            let Ok(line) = message(&mut u, &mut ids) else {
+                continue;
+            };
+            assert!(!line.contains('\n'), "{line:?}");
+            match serde_json::from_str::<Value>(&line) {
+                Ok(message) => {
+                    if let Some(method) = message["method"].as_str() {
+                        methods.insert(method.to_owned());
+                    }
+                }
+                Err(_) => text += 1,
+            }
+        }
+        for method in [
+            "tools/list",
+            "resources/list",
+            "resources/templates/list",
+            "resources/read",
+            "tools/call",
+            "ping",
+            "prompts/list",
+            "logging/setLevel",
+            "notifications/cancelled",
+            "notifications/initialized",
+        ] {
+            assert!(
+                methods.contains(method),
+                "{method} never drawn: {methods:?}"
+            );
+        }
+        assert!(text > 0, "no line of plain text was drawn");
+    }
+
+    #[test]
+    fn a_request_has_a_fresh_id_or_one_that_was_used() {
+        let mut ids = Ids::default();
+        let bytes = bytes_of(7);
+        let mut u = Unstructured::new(&bytes);
+        let mut drawn = Vec::new();
+        for _ in 0..40 {
+            let Ok(id) = ids.draw(&mut u) else { break };
+            drawn.push(id);
+        }
+        assert!(drawn.len() >= 20);
+        assert_eq!(ids.used, drawn);
+        let fresh: std::collections::BTreeSet<String> =
+            drawn.iter().map(ToString::to_string).collect();
+        assert!(
+            fresh.len() < drawn.len(),
+            "an old id never came back: {drawn:?}"
+        );
+        assert!(ids.next >= 1);
+    }
 }

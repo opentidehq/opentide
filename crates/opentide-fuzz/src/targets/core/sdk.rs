@@ -208,3 +208,19 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     let _ = workspace.coverage(&technique);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_draws_files_and_reads_them_through_the_facade() {
+        for first in 0_u8..8 {
+            let mut bytes = vec![first, 3, first, 0, 1, 2, 3];
+            bytes.extend((0..200_u16).map(|i| (i * 7 + u16::from(first)) as u8));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok(), "{first}");
+            assert!(u.len() < bytes.len() - 2, "{first}: little was read");
+        }
+    }
+}

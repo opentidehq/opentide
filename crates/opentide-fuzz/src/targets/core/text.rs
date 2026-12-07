@@ -267,3 +267,56 @@ fn bound(u: &mut Unstructured<'_>) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..300)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    type Facet = fn(&mut Unstructured<'_>) -> Result<()>;
+
+    fn left_by(run: Facet, bytes: &[u8]) -> (bool, usize) {
+        let mut u = Unstructured::new(bytes);
+        let outcome = run(&mut u).is_ok();
+        (outcome, u.len())
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_facet_by_its_remainder_by_six() {
+        let facets: [Facet; 6] = [
+            hex_digits,
+            line_endings,
+            templates,
+            uniqueness,
+            shell,
+            bound,
+        ];
+        for seed in 0..12 {
+            let tail = bytes_of(seed);
+            for (index, facet) in facets.iter().enumerate() {
+                for lap in [0_u8, 6, 12, 240] {
+                    let mut bytes = vec![index as u8 + lap];
+                    bytes.extend_from_slice(&tail);
+                    assert_eq!(
+                        left_by(run, &bytes),
+                        left_by(*facet, &tail),
+                        "byte {} of seed {seed}: facet {index}",
+                        bytes[0]
+                    );
+                }
+            }
+        }
+    }
+}

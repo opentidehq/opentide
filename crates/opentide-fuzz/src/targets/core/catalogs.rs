@@ -27,13 +27,36 @@ use crate::input::text;
 use crate::oracles;
 
 pub fn catalogs(u: &mut Unstructured<'_>) -> Result<()> {
-    match u.arbitrary::<u8>()? % 6 {
-        0 => globs(u),
-        1 => visibility(u),
-        2 => declaring(u),
-        3 => tenants(u),
-        4 => fields(u),
-        _ => installed(u),
+    match facet_for(u.arbitrary::<u8>()?) {
+        Facet::Globs => globs(u),
+        Facet::Visibility => visibility(u),
+        Facet::Declaring => declaring(u),
+        Facet::Tenants => tenants(u),
+        Facet::Fields => fields(u),
+        Facet::Installed => installed(u),
+    }
+}
+
+/// The facets of the table above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facet {
+    Globs,
+    Visibility,
+    Declaring,
+    Tenants,
+    Fields,
+    Installed,
+}
+
+/// The facet a first byte picks: its remainder by six.
+fn facet_for(byte: u8) -> Facet {
+    match byte % 6 {
+        0 => Facet::Globs,
+        1 => Facet::Visibility,
+        2 => Facet::Declaring,
+        3 => Facet::Tenants,
+        4 => Facet::Fields,
+        _ => Facet::Installed,
     }
 }
 
@@ -883,5 +906,86 @@ mod tests {
                 "{after:?}"
             );
         }
+    }
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..600)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_first_byte_picks_a_facet_by_its_remainder_by_six() {
+        let picked: Vec<Facet> = (0..=11).map(facet_for).collect();
+        let order = [
+            Facet::Globs,
+            Facet::Visibility,
+            Facet::Declaring,
+            Facet::Tenants,
+            Facet::Fields,
+            Facet::Installed,
+        ];
+        assert_eq!(picked[..6], order);
+        assert_eq!(picked[6..], order);
+        assert_eq!(facet_for(255), Facet::Tenants);
+    }
+
+    #[test]
+    fn a_toml_string_is_empty_blank_padded_a_name_or_anything() {
+        let (mut empty, mut blank, mut padded, mut glob, mut underscore, mut escapes) =
+            (false, false, false, false, false, false);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let Ok(text) = string(&mut Unstructured::new(&bytes)) else {
+                continue;
+            };
+            empty |= text.is_empty();
+            blank |= text == "  ";
+            padded |= text.len() > 2
+                && text.starts_with(' ')
+                && text.ends_with(' ')
+                && !text.trim().is_empty();
+            glob |= text == "logs-*";
+            underscore |= text == "Sec*_CL";
+            escapes |= text == "tab\tnew\nline\"quote'\\";
+        }
+        assert!(
+            empty && blank && padded && glob && underscore && escapes,
+            "{empty} {blank} {padded} {glob} {underscore} {escapes}"
+        );
+    }
+
+    #[test]
+    fn a_drawn_fields_file_is_json_with_rows_of_the_catalogs_shape() {
+        let (mut rows, mut text_only, mut wrong_type) = (0, 0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let Ok(drawn) = fields_text(&mut Unstructured::new(&bytes)) else {
+                continue;
+            };
+            let Ok(Json::Object(file)) = Json::parse(&drawn) else {
+                text_only += 1;
+                continue;
+            };
+            let Some(Json::Array(list)) = file.member("fields") else {
+                continue;
+            };
+            for row in list {
+                let Json::Object(row) = row else { continue };
+                assert!(row.member("schema").is_some() && row.member("path").is_some());
+                rows += 1;
+                wrong_type += usize::from(matches!(row.member("title"), Some(Json::Int(_))));
+            }
+        }
+        assert!(rows > 100, "{rows} rows");
+        assert!(text_only > 0, "the input's own text was never used");
+        assert!(wrong_type > 0, "no row held the wrong type for a key");
     }
 }

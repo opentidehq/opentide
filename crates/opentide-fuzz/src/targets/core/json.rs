@@ -227,3 +227,87 @@ fn toml_text(text: &str) {
         holds(&Json::Object(table.0));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    fn depth_of(json: &Json) -> usize {
+        match json {
+            Json::Array(items) => 1 + items.iter().map(depth_of).max().unwrap_or(0),
+            Json::Object(object) => 1 + object.iter().map(|(_, m)| depth_of(m)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_drawn_value_stops_nesting_at_the_depth_limit() {
+        let mut deepest = 0;
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            deepest = deepest.max(depth_of(&drawn));
+            // At the limit a value is a scalar.
+            let bytes = bytes_of(seed + 1000);
+            let at_limit = value(&mut Unstructured::new(&bytes), DEPTH).expect("a value");
+            assert_eq!(depth_of(&at_limit), 0, "{at_limit:?}");
+        }
+        assert_eq!(deepest, DEPTH, "the draw reaches the limit");
+    }
+
+    #[test]
+    fn a_number_that_does_not_fit_is_not_held_to_an_integer() {
+        // Every seed draws a run of digits; the long ones are past `u64`.
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            assert!(numbers(&mut Unstructured::new(&bytes)).is_ok());
+        }
+        // Twenty digits past `u64::MAX` and twenty that fit, by hand: the
+        // bytes of the three numbers, the sign, the length and the digits.
+        for digits in ["99999999999999999999", "18446744073709551615"] {
+            let mut bytes = vec![0_u8; 24];
+            bytes.push(0);
+            bytes.push(19);
+            bytes.extend(digits.bytes().map(|d| d - b'0'));
+            assert!(numbers(&mut Unstructured::new(&bytes)).is_ok(), "{digits}");
+        }
+    }
+
+    #[test]
+    fn a_whole_number_is_narrowest_in_an_array_and_an_object_too() {
+        let held = |json: Json| std::panic::catch_unwind(move || narrowest(&json)).is_ok();
+        assert!(held(Json::UInt(u64::MAX)));
+        assert!(held(Json::Int(-1)));
+        assert!(!held(Json::UInt(5)));
+        assert!(!held(Json::Array(vec![Json::Null, Json::UInt(5)])));
+        assert!(held(Json::Array(vec![Json::Null, Json::UInt(u64::MAX)])));
+        let mut object = Object::new();
+        object.put("k".to_owned(), Json::Array(vec![Json::UInt(1)]));
+        assert!(!held(Json::Object(object)));
+    }
+
+    #[test]
+    fn the_run_reads_its_input_in_each_of_its_four_ways() {
+        for first in 0_u8..4 {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(b"{\"a\": [1, 2.5, \"x\"]}");
+            bytes.extend_from_slice(&bytes_of(u32::from(first)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "{first} read nothing");
+        }
+    }
+}

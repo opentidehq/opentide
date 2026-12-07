@@ -115,14 +115,7 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
         );
     }
     // Any position: past the end of a line, of the text, inside a pair.
-    let lines = text.matches('\n').count() as u32 + 1;
-    let mut positions: Vec<Position> = asked
-        .iter()
-        .map(|&(line, column)| Position::new(u32::from(line) % (lines + 2), u32::from(column)))
-        .collect();
-    positions.push(Position::new(u32::MAX, u32::MAX));
-    positions.push(Position::new(0, u32::MAX));
-    for position in positions {
+    for position in positions_asked(text, &asked) {
         let offset = position_to_offset(text, position);
         assert_eq!(
             offset,
@@ -164,6 +157,20 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The positions the run asks about: each asked (line, column) with the line
+/// wrapped to the text's lines and two past them, then the far corner and
+/// the far end of the first line.
+fn positions_asked(text: &str, asked: &[(u8, u8)]) -> Vec<Position> {
+    let lines = text.matches('\n').count() as u32 + 1;
+    let mut positions: Vec<Position> = asked
+        .iter()
+        .map(|&(line, column)| Position::new(u32::from(line) % (lines + 2), u32::from(column)))
+        .collect();
+    positions.push(Position::new(u32::MAX, u32::MAX));
+    positions.push(Position::new(0, u32::MAX));
+    positions
+}
+
 /// The per-line conversions: UTF-16 columns and code points.
 fn lines_of(text: &str, asked: &[(u8, u8)]) {
     for line in text.split('\n') {
@@ -193,6 +200,56 @@ fn lines_of(text: &str, asked: &[(u8, u8)]) {
                     .sum::<usize>(),
                 "{points} in {line:?}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_asked_lines_wrap_to_the_text_and_two_past_it() {
+        // Two lines: asked lines wrap at four.
+        let asked = [(0, 5), (1, 6), (3, 7), (4, 8), (9, 9)];
+        let got: Vec<(u32, u32)> = positions_asked("a\nb", &asked)
+            .iter()
+            .map(|p| (p.line, p.character))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, 5),
+                (1, 6),
+                (3, 7),
+                (0, 8),
+                (1, 9),
+                (u32::MAX, u32::MAX),
+                (0, u32::MAX)
+            ]
+        );
+        // One line: wraps at three.
+        let got: Vec<u32> = positions_asked("abc", &[(2, 0), (3, 0), (7, 0)])
+            .iter()
+            .map(|p| p.line)
+            .collect();
+        assert_eq!(got[..3], [2, 0, 1]);
+        // Three lines.
+        let got: Vec<u32> = positions_asked("\n\n", &[(4, 0), (5, 0), (6, 0)])
+            .iter()
+            .map(|p| p.line)
+            .collect();
+        assert_eq!(got[..3], [4, 0, 1]);
+    }
+
+    #[test]
+    fn the_run_reads_the_text_it_is_given() {
+        for text in ["", "a", "a\nb\n", "é😀\nx", "line one\r\nline two"] {
+            let mut bytes = vec![3, 1, 2, 3, 4, 5, 6];
+            bytes.extend_from_slice(text.as_bytes());
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok(), "{text:?}");
+            assert_eq!(u.len(), 0, "{text:?}");
         }
     }
 }

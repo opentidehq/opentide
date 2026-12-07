@@ -214,18 +214,23 @@ fn same(node: Node<'_>, model: &Model, mark: (usize, usize)) {
     }
 }
 
-/// A tree drawn from the bytes: every node is where and what it was built as,
-/// the tree's bound covers a walk of it, and a graft of it counts again.
-fn built(u: &mut Unstructured<'_>) -> Result<()> {
-    let depth = match u.int_in_range(0..=5)? {
+/// The depth of a drawn tree: at the limit, just under it, a little past it
+/// (the reader refuses that, and nothing below reads it again), anywhere
+/// from none to well past it, or drawn as a value (0).
+fn depth_for(choice: u32, u: &mut Unstructured<'_>) -> Result<usize> {
+    Ok(match choice {
         0 => MAX_DEPTH,
         1 => MAX_DEPTH - 1,
-        // A little past the limit: the reader refuses it, and nothing below
-        // reads it again.
         2 => MAX_DEPTH + 1,
         3 => u.int_in_range(0..=MAX_DEPTH + 8)?,
         _ => 0,
-    };
+    })
+}
+
+/// A tree drawn from the bytes: every node is where and what it was built as,
+/// the tree's bound covers a walk of it, and a graft of it counts again.
+fn built(u: &mut Unstructured<'_>) -> Result<()> {
+    let depth = depth_for(u.int_in_range(0..=5)?, u)?;
     let drawn = if depth > 0 {
         chain(u, depth)?
     } else {
@@ -292,6 +297,19 @@ enum Op {
     GraftScalar,
     GraftCollection,
     At,
+}
+
+/// The call a draw picks: scalars are the commonest, then the ends.
+fn op_for(choice: u32) -> Op {
+    match choice {
+        0..=2 => Op::Scalar,
+        3 => Op::Seq,
+        4 => Op::Map,
+        5 | 6 => Op::End,
+        7 => Op::GraftScalar,
+        8 => Op::GraftCollection,
+        _ => Op::At,
+    }
 }
 
 /// What a builder says of its calls, as the doc says it: the first misuse is
@@ -368,15 +386,7 @@ fn stream(u: &mut Unstructured<'_>) -> Result<()> {
     let mut builder = Builder::new();
     let mut reference = Reference::default();
     for _ in 0..u.int_in_range(0..=48)? {
-        let op = match u.int_in_range(0..=9)? {
-            0..=2 => Op::Scalar,
-            3 => Op::Seq,
-            4 => Op::Map,
-            5 | 6 => Op::End,
-            7 => Op::GraftScalar,
-            8 => Op::GraftCollection,
-            _ => Op::At,
-        };
+        let op = op_for(u.int_in_range(0..=9)?);
         reference.call(op);
         match op {
             Op::Scalar => {
@@ -419,4 +429,132 @@ fn stream(u: &mut Unstructured<'_>) -> Result<()> {
         (got, expected) => panic!("the builder gave {got:?}, the rules say {expected:?}"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..600)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_draw_picks_a_call_by_its_weight() {
+        let picked: Vec<String> = (0..=9).map(|n| format!("{:?}", op_for(n))).collect();
+        assert_eq!(
+            picked,
+            [
+                "Scalar",
+                "Scalar",
+                "Scalar",
+                "Seq",
+                "Map",
+                "End",
+                "End",
+                "GraftScalar",
+                "GraftCollection",
+                "At"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_draw_picks_a_depth_at_the_limit_under_it_or_past_it() {
+        let mut u = Unstructured::new(&[0; 8]);
+        assert_eq!(depth_for(0, &mut u).ok(), Some(MAX_DEPTH));
+        assert_eq!(depth_for(1, &mut u).ok(), Some(MAX_DEPTH - 1));
+        assert_eq!(depth_for(2, &mut u).ok(), Some(MAX_DEPTH + 1));
+        assert_eq!(depth_for(4, &mut u).ok(), Some(0));
+        assert_eq!(depth_for(5, &mut u).ok(), Some(0));
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let depth = depth_for(3, &mut Unstructured::new(&bytes)).expect("a depth");
+            assert!(depth <= MAX_DEPTH + 8);
+            seen.insert(depth);
+        }
+        assert!(seen.iter().any(|d| *d > MAX_DEPTH), "never past the limit");
+        assert!(
+            seen.iter().any(|d| *d < MAX_DEPTH / 2),
+            "never well under it"
+        );
+    }
+
+    fn nesting(model: &Model) -> usize {
+        match model {
+            Model::Seq(items) => 1 + items.iter().map(nesting).max().unwrap_or(0),
+            Model::Map(entries) => 1 + entries.iter().map(|(_, v)| nesting(v)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_drawn_model_nests_no_deeper_than_it_was_allowed() {
+        let mut deepest = 0;
+        for seed in 0..400 {
+            for rest in [0, 1, 3] {
+                let bytes = bytes_of(seed);
+                let drawn = model(&mut Unstructured::new(&bytes), rest).expect("a model");
+                let depth = nesting(&drawn);
+                assert!(
+                    depth <= rest,
+                    "{depth} levels with {rest} allowed: {drawn:?}"
+                );
+                if rest == 3 {
+                    deepest = deepest.max(depth);
+                }
+            }
+        }
+        assert_eq!(deepest, 3);
+    }
+
+    #[test]
+    fn a_tree_of_every_depth_class_builds_reads_back_and_grafts() {
+        // The first byte picks the run (a tree or a stream), the next the
+        // depth class: every class, with bytes of every shape after.
+        for first in 0..=255_u8 {
+            for tail in [0_u8, 7, 200] {
+                let mut bytes = vec![first, first.rotate_left(3)];
+                bytes.extend(bytes_of(u32::from(first) + u32::from(tail)));
+                bytes.extend([tail; 8]);
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn the_reference_of_the_builders_rules_names_the_first_misuse() {
+        let run = |ops: &[Op]| {
+            let mut reference = Reference::default();
+            for op in ops {
+                reference.call(*op);
+            }
+            reference.finish()
+        };
+        assert_eq!(run(&[Op::Scalar]), None);
+        assert_eq!(run(&[Op::Scalar, Op::Scalar]), Some(BuildError::SecondRoot));
+        assert_eq!(run(&[Op::End]), Some(BuildError::NothingOpen));
+        assert_eq!(run(&[Op::Seq]), Some(BuildError::Unfinished));
+        assert_eq!(run(&[]), Some(BuildError::Empty));
+        assert_eq!(
+            run(&[Op::Map, Op::Seq, Op::End]),
+            Some(BuildError::KeyNotScalar)
+        );
+        assert_eq!(
+            run(&[Op::Map, Op::Scalar, Op::End]),
+            Some(BuildError::KeyWithoutValue)
+        );
+        assert_eq!(run(&[Op::Map, Op::Scalar, Op::Seq, Op::End, Op::End]), None);
+        assert_eq!(run(&[Op::Seq, Op::Seq, Op::End, Op::End]), None);
+    }
 }

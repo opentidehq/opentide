@@ -649,4 +649,129 @@ mod tests {
             "{stdout}"
         );
     }
+
+    /// A target that reads the whole input leaves nothing of it: one that
+    /// returns before the draws, and runs nothing, leaves all of it.
+    #[test]
+    fn the_cli_and_serve_targets_read_the_whole_input() {
+        for (name, target) in [
+            (
+                "cli",
+                cli_target as fn(&mut Unstructured<'_>) -> arbitrary::Result<()>,
+            ),
+            ("serve", serve_target),
+        ] {
+            for first in [0_u8, 1, 3, 7, 200] {
+                let bytes = [first, 0, 0, 0, 0, b'v', b'e', b'r', b's', b'i', b'o', b'n'];
+                let mut u = Unstructured::new(&bytes);
+                assert!(target(&mut u).is_ok(), "{name} {first}");
+                assert_eq!(u.len(), 0, "{name} {first} left bytes of the input");
+            }
+        }
+    }
+
+    #[test]
+    fn the_arguments_of_a_line_are_its_nul_separated_fields_read_lossily() {
+        assert_eq!(argv_of(b""), [""]);
+        assert_eq!(argv_of(b"a\0b\0"), ["a", "b", ""]);
+        assert_eq!(argv_of(b"\xffx"), ["\u{fffd}x"]);
+    }
+
+    #[test]
+    fn a_run_returns_its_code_and_what_it_printed() {
+        let (code, stdout, _) = run_cli(&["--version".to_owned()]);
+        assert_eq!(code, 0);
+        assert!(stdout.starts_with("opentide"), "{stdout}");
+        let (code, _, stderr) = run_cli(&["no-such-command".to_owned()]);
+        assert_eq!(code, 2);
+        assert!(stderr.contains("no-such-command"), "{stderr}");
+    }
+
+    #[test]
+    fn a_checked_run_is_held_to_what_it_may_print() {
+        // A secret in a variable the command line echoes would fail the check.
+        let secret = "planted-Abcdef12345".to_owned();
+        let run = std::panic::catch_unwind(|| {
+            run_checked(
+                &["--version".to_owned()],
+                vec![("MY_API_KEY".to_owned(), secret.clone())],
+                None,
+                std::slice::from_ref(&secret),
+            );
+        });
+        assert!(run.is_ok(), "a run that prints no secret passes");
+        // And it checks: a crash report in stderr, an exit past 2 and a
+        // `--json` run whose stdout is not one document each fail.
+        let json = std::panic::catch_unwind(|| {
+            json_one_document(&["--json".to_owned()], 0, "{} {}");
+        });
+        assert!(json.is_err(), "two documents are not one");
+        json_one_document(&["--json".to_owned()], 0, " {\"a\": 1}\n");
+    }
+
+    #[test]
+    fn a_run_names_its_proxy_only_before_the_end_of_options() {
+        assert!(!names_a_proxy(&["--proxyx".into()]));
+        assert!(names_a_proxy(&["a".into(), "--proxy".into()]));
+        assert!(!names_a_proxy(&[
+            "a".into(),
+            "--".into(),
+            "--proxy=x".into()
+        ]));
+    }
+
+    #[test]
+    fn a_canonical_path_is_the_paths_real_name() {
+        let temp = std::env::temp_dir();
+        let shown = canonical(&temp);
+        assert!(!shown.is_empty());
+        assert_eq!(
+            std::path::Path::new(&shown),
+            std::fs::canonicalize(&temp)
+                .expect("the temporary directory")
+                .as_path()
+        );
+        assert_eq!(
+            canonical(std::path::Path::new("/no/such/dir")),
+            "/no/such/dir"
+        );
+    }
+
+    #[test]
+    fn a_served_session_answers_each_request_and_every_answer_is_checked() {
+        let lines = serve_session(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("{\"jsonrpc\":\"2.0\","), "{lines:?}");
+        assert!(lines[0].contains("\"id\":1"), "{lines:?}");
+        serve(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        // A line that is not a message, or is an internal error, fails.
+        for bad in [
+            "{\"a\":1}",
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603}}",
+            "{\"jsonrpc\":\"2.0\",\"a\":1}\n",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| check_line(bad)).is_err(),
+                "{bad}"
+            );
+        }
+        check_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
+    }
+
+    #[test]
+    fn a_run_that_runs_nothing_plans_by_its_first_word_and_answers_ok() {
+        use opentide_cli::serve::Runner;
+        let request = |argv: &[&str]| opentide_cli::serve::RunRequest {
+            argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+            cwd: None,
+            env: None,
+        };
+        let plan = NoRuns.plan(&request(&["lint", "--json"]));
+        assert_eq!(plan.words, ["lint"]);
+        assert_eq!(plan.refused, None);
+        // A word the server refuses is refused, with the words it was asked.
+        let plan = NoRuns.plan(&request(&["serve"]));
+        assert_eq!(plan.words, ["serve"]);
+        assert!(plan.refused.is_some(), "{:?}", plan.refused);
+    }
 }

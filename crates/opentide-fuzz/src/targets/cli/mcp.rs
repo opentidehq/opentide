@@ -358,3 +358,284 @@ fn check_read(uri: &str, answer: &Answer) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_uri_is_a_fixed_one_a_template_with_a_variable_or_text() {
+        let (mut fixed, mut template, mut schema) = (false, false, false);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(text) = uri(&mut u) else { continue };
+            fixed |= text == "opentide://index" || text == "opentide://platforms";
+            template |= text.starts_with("opentide://rules/") && text.len() > 17;
+            schema |= text.starts_with("opentide://schemas/");
+        }
+        assert!(fixed && template && schema, "{fixed} {template} {schema}");
+    }
+
+    #[test]
+    fn a_value_is_a_string_a_number_a_boolean_null_an_array_or_an_object() {
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut numbers = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(drawn) = value(&mut u, 0) else {
+                continue;
+            };
+            let kind = match &drawn {
+                Value::String(_) => "string",
+                Value::Number(n) => {
+                    numbers.insert(n.to_string());
+                    "number"
+                }
+                Value::Bool(_) => "bool",
+                Value::Null => "null",
+                Value::Array(_) => "array",
+                Value::Object(_) => "object",
+            };
+            kinds.insert(kind);
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            ["array", "bool", "null", "number", "object", "string"]
+        );
+        for number in [
+            "-1",
+            "0",
+            "1",
+            "2",
+            "5",
+            "100",
+            "1099511627776",
+            "9223372036854775807",
+        ] {
+            assert!(
+                numbers.contains(number),
+                "{number} never drawn: {numbers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_script_line_is_a_call_a_read_or_nothing() {
+        let Some(Operation::Call(name, arguments)) = parse_line("call list_rules {\"limit\": 2}")
+        else {
+            panic!("not a call");
+        };
+        assert_eq!(name, "list_rules");
+        assert_eq!(arguments["limit"], 2);
+        let Some(Operation::Call(name, arguments)) = parse_line("call list_rules") else {
+            panic!("not a call");
+        };
+        assert_eq!((name.as_str(), arguments.len()), ("list_rules", 0));
+        let Some(Operation::Call(_, arguments)) = parse_line("call x [1]") else {
+            panic!("not a call");
+        };
+        assert!(arguments.is_empty());
+        let Some(Operation::Read(uri)) = parse_line("read opentide://index") else {
+            panic!("not a read");
+        };
+        assert_eq!(uri, "opentide://index");
+        assert!(parse_line("write x").is_none());
+        assert!(parse_line("").is_none());
+    }
+
+    fn fails(check: impl FnOnce() + std::panic::UnwindSafe) -> bool {
+        std::panic::catch_unwind(check).is_err()
+    }
+
+    #[test]
+    fn an_answer_is_held_to_what_an_answer_is() {
+        let ok =
+            Answer::Result(json!({"isError": false, "content": [{"type": "text", "text": "x"}]}));
+        check_call("list_rules", &Map::new(), &ok);
+        // An error is data, never a JSON-RPC error; none is internal.
+        let error = Answer::Error(json!({"code": -32602, "message": "bad"}));
+        assert!(fails(|| check_call("x", &Map::new(), &error)));
+        let internal = Answer::Error(json!({"code": -32603, "message": "bad"}));
+        assert!(fails(|| not_internal("x", &internal)));
+        not_internal("x", &error);
+        assert!(fails(|| not_internal(
+            "x",
+            &Answer::Error(json!({"message": "m"}))
+        )));
+        assert!(fails(|| not_internal(
+            "x",
+            &Answer::Error(json!({"code": 1}))
+        )));
+        for bad in [
+            json!({"content": []}),
+            json!({"isError": false}),
+            json!({"isError": false, "content": [{"type": "image", "text": "x"}]}),
+            json!({"isError": false, "content": [{"type": "text"}]}),
+        ] {
+            assert!(fails(|| check_call("x", &Map::new(), &Answer::Result(bad))));
+        }
+        check_call(
+            "x",
+            &Map::new(),
+            &Answer::Result(json!({"isError": false, "content": []})),
+        );
+    }
+
+    #[test]
+    fn a_call_for_a_tenant_without_credentials_must_fail_or_say_why() {
+        let live = json!({"live": true})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let real = json!({"dry_run": false})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let reaches = |name: &str, arguments: &Map<String, Value>, result: Value| {
+            let (name, arguments) = (name.to_owned(), arguments.clone());
+            fails(move || reaches_no_tenant("w", &name, &arguments, &result))
+        };
+        // Untyped success: reached a tenant.
+        assert!(reaches("validate_query", &live, json!({"isError": false})));
+        assert!(reaches("run_query", &live, json!({"isError": false})));
+        assert!(reaches("deploy_rule", &real, json!({"isError": false})));
+        // An error, or a typed answer, is the way it ends.
+        assert!(!reaches("validate_query", &live, json!({"isError": true})));
+        assert!(!reaches(
+            "validate_query",
+            &live,
+            json!({"structuredContent": {"supported": false}})
+        ));
+        assert!(!reaches(
+            "deploy_rule",
+            &real,
+            json!({"structuredContent": {"dry_run": true}})
+        ));
+        assert!(!reaches(
+            "run_query",
+            &live,
+            json!({"structuredContent": {"error": "no"}})
+        ));
+        assert!(!reaches(
+            "run_query",
+            &live,
+            json!({"structuredContent": {"error": {"c": 1}}})
+        ));
+        // Deployed, typed or not.
+        assert!(reaches(
+            "deploy_rule",
+            &real,
+            json!({"structuredContent": {"dry_run": true, "deployed": true}})
+        ));
+        // A call that does not ask for a tenant is not held to it.
+        assert!(!reaches("list_rules", &live, json!({"isError": false})));
+        assert!(!reaches(
+            "validate_query",
+            &Map::new(),
+            json!({"isError": false})
+        ));
+        assert!(!reaches("deploy_rule", &live, json!({"isError": false})));
+        assert!(!reaches("run_query", &real, json!({"isError": false})));
+    }
+
+    #[test]
+    fn a_read_answers_one_item_of_its_own_uri_and_json_is_json() {
+        let item = |uri: &str, mime: &str, text: Value| {
+            Answer::Result(json!({"contents": [{"uri": uri, "mimeType": mime, "text": text}]}))
+        };
+        check_read("u", &item("u", "application/json", json!("{\"a\":1}")));
+        check_read("u", &item("u", "text/plain", json!("not json")));
+        check_read(
+            "u",
+            &Answer::Error(json!({"code": -32002, "message": "no"})),
+        );
+        assert!(fails(|| check_read(
+            "u",
+            &item("v", "text/plain", json!("x"))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &item("u", "text/plain", json!(1))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &item("u", "application/json", json!("{"))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Result(json!({"contents": []}))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Result(json!({"contents": [
+                {"uri": "u", "mimeType": "text/plain", "text": "a"},
+                {"uri": "u", "mimeType": "text/plain", "text": "b"}
+            ]}))
+        )));
+        assert!(fails(|| check_read(
+            "u",
+            &Answer::Error(json!({"code": -32603, "message": "m"}))
+        )));
+    }
+
+    #[test]
+    fn a_planted_credential_in_an_answer_is_seen() {
+        no_credential("planted-credential-1", &Answer::Result(json!({"a": "b"})));
+        assert!(fails(|| no_credential(
+            "planted-credential-1",
+            &Answer::Result(json!({"a": "planted-credential-1"}))
+        )));
+        assert!(fails(|| no_credential(
+            "planted-credential-1",
+            &Answer::Error(json!({"message": "planted-credential-1"}))
+        )));
+    }
+
+    #[test]
+    fn a_server_over_the_corpus_answers_a_read_and_a_call() {
+        let (_scratch, server) = corpus_server("planted-credential-2").expect("a server");
+        let Answer::Result(read) = server.read("opentide://index") else {
+            panic!("the index is not read");
+        };
+        assert_eq!(read["contents"][0]["uri"], "opentide://index");
+        let Answer::Result(call) = server.call("search", &Map::new()) else {
+            panic!("a call answers a result");
+        };
+        assert!(call["isError"].is_boolean(), "{call}");
+        let Answer::Result(unknown) = server.call("no_such_tool", &Map::new()) else {
+            panic!("a call answers a result");
+        };
+        assert_eq!(unknown["isError"], true, "{unknown}");
+        // The same operations, run and checked; and the target reads its input.
+        exercise(
+            &[
+                Operation::Read("opentide://index".to_owned()),
+                Operation::Call("search".to_owned(), Map::new()),
+            ],
+            "planted-credential-2",
+        );
+        for first in [0_u8, 1, 2, 3] {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(b"call search {}\nread opentide://index");
+            bytes.extend_from_slice(&bytes_of(u32::from(first)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "{first}: nothing was read");
+        }
+    }
+}

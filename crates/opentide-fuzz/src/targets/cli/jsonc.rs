@@ -27,11 +27,11 @@ const TEMPLATE: &str = r#"{"servers":{"opentide":{"type":"stdio","command":"open
 /// in eight with a byte of it changed).
 pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let byte = u.arbitrary::<u8>()?;
-    let op = byte % 4;
+    let op = operation(byte);
     if op == 3 {
         return drawn(u);
     }
-    let (text, template) = if (byte / 4) % 4 == 0 {
+    let (text, template) = if raw_file(byte) {
         let bytes = rest(u);
         let (text, template) = match bytes.iter().position(|b| *b == 0) {
             Some(at) => (&bytes[..at], &bytes[at + 1..]),
@@ -48,22 +48,41 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         if u.ratio(1, 8)? {
             mutate(u, &mut text)?;
         }
-        let template = match u.int_in_range(0..=2)? {
-            0 => Json::parse(TEMPLATE).unwrap_or(Json::Null),
-            1 => Json::parse(r#"{"recommendations":["a.b","c.d"],"x":{"y":1}}"#)
-                .unwrap_or(Json::Null),
-            _ => Json::parse(&to_json(&value).to_string()).unwrap_or(Json::Null),
-        };
+        let template = template_for(u.int_in_range(0..=2)?, &value);
         (text, template)
     };
     reference(&text);
     round_trips(&text);
     match op {
-        0 => merged(&text, &template, false),
-        1 => merged(&text, &template, true),
+        0 => {
+            merged(&text, &template, false);
+        }
+        1 => {
+            merged(&text, &template, true);
+        }
         _ => edited(&text),
     }
     Ok(())
+}
+
+/// The operation the first byte picks: its low two bits.
+fn operation(byte: u8) -> u8 {
+    byte % 4
+}
+
+/// Whether the file is the rest of the input, raw (the next two bits are 0).
+fn raw_file(byte: u8) -> bool {
+    (byte / 4).is_multiple_of(4)
+}
+
+/// The template a drawn document is merged with: the MCP one, a list of
+/// recommendations, or the document itself.
+fn template_for(choice: u32, value: &Gen) -> Json {
+    match choice {
+        0 => Json::parse(TEMPLATE).unwrap_or(Json::Null),
+        1 => Json::parse(r#"{"recommendations":["a.b","c.d"],"x":{"y":1}}"#).unwrap_or(Json::Null),
+        _ => Json::parse(&to_json(value).to_string()).unwrap_or(Json::Null),
+    }
 }
 
 /// Keys the documents use: the ones setup merges, and others.
@@ -589,17 +608,23 @@ fn merge_of(text: &str, template: &Json, keeping: bool) -> Result<String, jsonc:
     }
 }
 
-fn merged(text: &str, template: &Json, keeping: bool) {
-    let Ok(out) = merge_of(text, template, keeping) else {
-        return;
-    };
+/// The merge of `text` with `template`, held to what a merge keeps; `None`
+/// when setup refuses the file.
+fn merged(text: &str, template: &Json, keeping: bool) -> Option<String> {
+    let out = merge_of(text, template, keeping).ok()?;
+    check_merge(text, template, keeping, &out);
+    Some(out)
+}
+
+/// What holds of `out`, the merge of `text` with `template`.
+fn check_merge(text: &str, template: &Json, keeping: bool, out: &str) {
     let before = jsonc::parse(text);
-    let after = jsonc::parse(&out);
+    let after = jsonc::parse(out);
     assert!(after.is_ok(), "the merge is not a document: {out:?}");
     // Merging twice is merging once.
     oracles::idempotent(
         |t: &String| merge_of(t, template, keeping).unwrap_or_else(|e| format!("error: {e}")),
-        &out,
+        &out.to_owned(),
     );
     // What the template does not name is the file's, as it was.
     if let (Ok(Value::Object(before)), Ok(Value::Object(after))) = (&before, &after) {
@@ -650,6 +675,18 @@ fn edited(text: &str) {
     }
 }
 
+/// The `opentide` entry a drawn configuration already has: none, `null`, a
+/// custom command, a customised environment, or something that is no object.
+fn mine_for(choice: u32) -> &'static str {
+    match choice {
+        0 => "",
+        1 => r#""opentide": null,"#,
+        2 => r#""opentide": {"command": "/custom/opentide", "args": ["serve"]},"#,
+        3 => r#""opentide": {"type": "stdio", "env": {"OPENTIDE_REPO_ROOT": "/mine", "X": "1"}},"#,
+        _ => r#""opentide": "not an object","#,
+    }
+}
+
 /// A configuration written from drawn parts, and what must survive.
 fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let newline = if u.arbitrary()? { "\r\n" } else { "\n" };
@@ -675,14 +712,7 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let c2 = comment(u, 2)?;
     let c3 = comment(u, 3)?;
     let c4 = comment(u, 4)?;
-    let mine = match u.int_in_range(0..=4)? {
-        0 => String::new(),
-        1 => r#""opentide": null,"#.to_owned(),
-        2 => r#""opentide": {"command": "/custom/opentide", "args": ["serve"]},"#.to_owned(),
-        3 => r#""opentide": {"type": "stdio", "env": {"OPENTIDE_REPO_ROOT": "/mine", "X": "1"}},"#
-            .to_owned(),
-        _ => r#""opentide": "not an object","#.to_owned(),
-    };
+    let mine = mine_for(u.int_in_range(0..=4)?);
     let text = format!(
         "{bom}{c0}{newline}{{{newline}  {c1}{newline}  \"servers\": {{ {c2}{newline}    {mine}{newline}    \"other\": {{\"command\": \"other\", \"args\": [\"a\", \"b\"]}}{trailing}{newline}    {c3}{newline}  }},{newline}  \"unrelated\": [1, 2]{trailing} {c4}{newline}}}{newline}"
     );
@@ -806,5 +836,209 @@ mod tests {
         }
         let other = std::panic::catch_unwind(|| compare("{\"a\":1}", &Err("refused".into())));
         assert!(other.is_err(), "a refusal was tolerated");
+    }
+
+    /// Bytes a seed draws from: a spread that reaches every choice.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..600)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    fn kinds(value: &Gen, seen: &mut std::collections::BTreeSet<String>) {
+        match value {
+            Gen::Null => seen.insert("null".into()),
+            Gen::Bool(_) => seen.insert("bool".into()),
+            Gen::Number(n) => seen.insert(format!("number {n}")),
+            Gen::Str(s) => seen.insert(format!("string {s}")),
+            Gen::Array(items) => {
+                for item in items {
+                    kinds(item, seen);
+                }
+                seen.insert("array".into())
+            }
+            Gen::Object(members) => {
+                for (_, item) in members {
+                    kinds(item, seen);
+                }
+                seen.insert("object".into())
+            }
+        };
+    }
+
+    #[test]
+    fn a_drawn_document_is_read_by_the_strict_reference_as_the_value_it_was_drawn_from() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..400 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(drawn) = super::value(&mut u, 0) else {
+                continue;
+            };
+            let Ok(text) = render(&mut u, &drawn) else {
+                continue;
+            };
+            kinds(&drawn, &mut seen);
+            // `back\slash` is not a JSON escape: no reader reads that value.
+            let mut mine = std::collections::BTreeSet::new();
+            kinds(&drawn, &mut mine);
+            if mine.contains("string back\\slash") {
+                continue;
+            }
+            // Strict: a value with no comma after it is a refusal, so a
+            // document that leaves one out is not the value.
+            assert_eq!(
+                model(&text, Lenient::default()),
+                Some(to_json(&drawn)),
+                "{text:?}"
+            );
+        }
+        for kind in [
+            "null",
+            "bool",
+            "array",
+            "object",
+            "number 1e3",
+            "string ",
+            "string a // b",
+            "string é😀",
+        ] {
+            assert!(seen.contains(kind), "{kind} was never drawn: {seen:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_byte_picks_an_operation_and_where_the_file_comes_from() {
+        assert_eq!(
+            (0..=11).map(operation).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3]
+        );
+        assert_eq!(operation(255), 3);
+        assert!(raw_file(0) && raw_file(3) && !raw_file(4) && !raw_file(15));
+        assert!(raw_file(16) && !raw_file(20) && !raw_file(255));
+    }
+
+    #[test]
+    fn a_drawn_template_is_the_mcp_one_the_recommendations_or_the_document() {
+        let value = Gen::Object(vec![("x".to_owned(), Gen::Number("7".to_owned()))]);
+        assert!(template_for(0, &value).to_compact().contains("\"servers\""));
+        assert!(
+            template_for(1, &value)
+                .to_compact()
+                .contains("recommendations")
+        );
+        assert_eq!(template_for(2, &value).to_compact(), "{\"x\":7}");
+        assert_eq!(template_for(7, &value).to_compact(), "{\"x\":7}");
+    }
+
+    #[test]
+    fn a_drawn_entry_of_the_users_is_each_of_the_five_kinds() {
+        assert_eq!(mine_for(0), "");
+        assert!(mine_for(1).contains("null"));
+        assert!(mine_for(2).contains("/custom/opentide"));
+        assert!(mine_for(3).contains("/mine"));
+        assert!(mine_for(4).contains("not an object"));
+        assert_eq!(mine_for(9), mine_for(4));
+    }
+
+    #[test]
+    fn the_target_reads_the_input_it_is_given() {
+        for first in [0_u8, 1, 2, 4, 8, 16, 100, 255] {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(&bytes_of(u32::from(first)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok(), "{first}");
+            assert!(u.len() < bytes.len() - 1, "{first} read nothing");
+        }
+    }
+
+    #[test]
+    fn a_merge_is_returned_and_held_to_what_a_merge_keeps() {
+        let template = Json::parse(TEMPLATE).expect("the template");
+        let text = "{\"a\": 1}";
+        let out = merged(text, &template, false).expect("a merge");
+        assert!(
+            out.contains("\"servers\"") && out.contains("\"a\": 1"),
+            "{out}"
+        );
+        assert_eq!(merged(text, &template, true).map(|m| m == out), Some(true));
+        // A file setup refuses is no merge.
+        assert_eq!(merged("{\"a\": ", &template, false), None);
+        let fails = |out: &str| {
+            std::panic::catch_unwind(|| {
+                let template = Json::parse(TEMPLATE).expect("the template");
+                check_merge("{\"a\": 1, \"z\": 2}", &template, false, out);
+            })
+            .is_err()
+        };
+        // Not a document; a key of the file's changed or lost; the template
+        // not merged in.
+        assert!(fails("{\"a\": "));
+        assert!(fails("{\"a\": 1, \"servers\": {}}"));
+        assert!(fails("{\"a\": 2, \"z\": 2, \"servers\": {}}"));
+        assert!(fails("{\"a\": 1, \"z\": 2}"));
+    }
+
+    #[test]
+    fn a_merge_that_changed_no_value_that_rewrote_the_bytes_is_caught() {
+        let template = Json::parse(r#"{"x": 1}"#).expect("a template");
+        let held = |text: &str, out: &str| {
+            let template = template.clone();
+            let (text, out) = (text.to_owned(), out.to_owned());
+            std::panic::catch_unwind(move || check_merge(&text, &template, false, &out)).is_ok()
+        };
+        assert!(held("{\"x\": 1}", "{\"x\": 1}"));
+        assert!(!held("{\"x\": 1}", "{\"x\":1}"));
+    }
+
+    #[test]
+    fn comments_go_and_a_string_that_looks_like_one_stays() {
+        let plain = Lenient::default();
+        let quotes = Lenient {
+            single_quotes: true,
+            ..Lenient::default()
+        };
+        assert_eq!(strip_comments("1 // c", plain).as_deref(), Some("1 "));
+        assert_eq!(strip_comments("1 // c\n2", plain).as_deref(), Some("1 \n2"));
+        assert_eq!(strip_comments("1/* c */2", plain).as_deref(), Some("1 2"));
+        assert_eq!(strip_comments("/* c *", plain), None);
+        assert_eq!(strip_comments("/* c", plain), None);
+        assert_eq!(strip_comments("/**/", plain).as_deref(), Some(" "));
+        assert_eq!(
+            strip_comments("\"a // b\"", plain).as_deref(),
+            Some("\"a // b\"")
+        );
+        assert_eq!(
+            strip_comments("\"a\\\"//\"", plain).as_deref(),
+            Some("\"a\\\"//\"")
+        );
+        assert_eq!(strip_comments("\u{feff}1", plain).as_deref(), Some("1"));
+        // A single-quoted string, as one in double quotes, only when shared.
+        assert_eq!(strip_comments("'a'", plain).as_deref(), Some("'a'"));
+        assert_eq!(strip_comments("'a'", quotes).as_deref(), Some("\"a\""));
+        assert_eq!(strip_comments("'a", quotes), None);
+        assert_eq!(strip_comments("'", quotes), None);
+        assert_eq!(
+            strip_comments("'it\\'s'", quotes).as_deref(),
+            Some("\"it's\"")
+        );
+        assert_eq!(
+            strip_comments("'a\\nb'", quotes).as_deref(),
+            Some("\"a\\nb\"")
+        );
+        assert_eq!(
+            strip_comments("'a\"b'", quotes).as_deref(),
+            Some("\"a\\\"b\"")
+        );
+        assert_eq!(
+            strip_comments("'// x'", quotes).as_deref(),
+            Some("\"// x\"")
+        );
     }
 }

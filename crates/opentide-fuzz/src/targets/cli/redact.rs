@@ -222,4 +222,76 @@ mod tests {
         let dropped = ["12345".to_owned(), "abcdefgh".to_owned()];
         assert!(std::panic::catch_unwind(|| cli(&dropped, "x")).is_err());
     }
+
+    /// The bytes a seed draws from: the same stream the first test reads.
+    fn bytes_of(seed: u8) -> Vec<u8> {
+        (0..64)
+            .map(|i| seed.wrapping_mul(31).wrapping_add(i))
+            .collect()
+    }
+
+    #[test]
+    fn a_derived_secret_takes_every_shape_the_longest_first_cases_need() {
+        // What `derived_from` made, read against the first: each shape has a
+        // seed, and a shape whose arm is gone is never made.
+        let (mut prefix, mut suffix, mut middle, mut contains) = (false, false, false, false);
+        let (mut overlaps, mut other_case, mut independent) = (false, false, false);
+        for seed in 0_u8..=255 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            let Ok(first) = secret(&mut u) else { continue };
+            let Ok(made) = derived_from(&mut u, &first) else {
+                continue;
+            };
+            if made == first {
+                continue;
+            }
+            let shared = |n: usize| first.as_bytes()[first.len() - n..] == made.as_bytes()[..n];
+            if made.len() < first.len() && first.starts_with(&made) {
+                prefix = true;
+            } else if made.len() < first.len() && first.ends_with(&made) {
+                suffix = true;
+            } else if made.len() < first.len() && first.contains(&made) {
+                middle = true;
+            } else if made.len() > first.len() && made.contains(&first) {
+                contains = true;
+            } else if made.len() > first.len() && (1..=12.min(first.len())).any(shared) {
+                overlaps = true;
+            } else if made.eq_ignore_ascii_case(&first) {
+                other_case = true;
+            } else {
+                independent = true;
+            }
+        }
+        assert!(prefix, "no prefix of the first");
+        assert!(suffix, "no suffix of the first");
+        assert!(middle, "no middle part of the first");
+        assert!(contains, "no superstring of the first");
+        assert!(overlaps, "no secret that starts with the first's end");
+        assert!(other_case, "no secret that is the first in the other case");
+        assert!(independent, "no independent secret");
+    }
+
+    #[test]
+    fn the_planted_text_holds_every_secret_in_every_style() {
+        let secrets = ["Secret0one".to_owned(), "Secret2two".to_owned()];
+        // One piece for each length that picks a style, the second a byte
+        // longer each time: 0 to 7 bytes, so every style is drawn.
+        let pieces: Vec<String> = (0..8).map(|n| "p".repeat(n)).collect();
+        let text = plant(&secrets, &pieces);
+        for expected in [
+            "Secret0one\n",
+            "p\"Secret2two\"\n",
+            "pp\"Secret0one\"\n",
+            "ppphttps://user:Secret2two@host.example/path?x=1\n",
+            "ppppAuthorization: Bearer Secret0one\n",
+            "pppppassword=Secret2two\n",
+            "pppppp{\"token\":\"Secret0one\"}\n",
+            "pppppppapi_key=Secret2two&x=1\n",
+        ] {
+            assert!(text.contains(expected), "{expected:?} not in {text}");
+        }
+        // And each secret alone on a line at the end.
+        assert!(text.ends_with("Secret0one\nSecret2two\n"), "{text}");
+    }
 }
