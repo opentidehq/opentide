@@ -181,7 +181,7 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     // is a secret made of the mask's own bytes (`**` under the mask `*`): the
     // masks written next to one another spell it, so no text can hide it.
     // `mask_secrets` promises nothing then (`scrub`'s `made_of_mask`, proved in
-    // `opentide_core::mask`); the oracle does not either (#2997).
+    // `opentide_core::mask`), so this check asks nothing of it either (#2997).
     let live: Vec<&&str> = refs.iter().filter(|s| !s.is_empty()).collect();
     let spelled_by_mask = |secret: &str| secret.bytes().all(|b| mask.as_bytes().contains(&b));
     if refs.iter().all(|s| s.len() > mask.len()) && !live.iter().any(|s| spelled_by_mask(s)) {
