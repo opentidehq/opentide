@@ -718,6 +718,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_far_below_the_limit_is_still_answered_when_refused() {
+        // 2 MiB: well over a few KiB or a MiB, well under what `rmcp` reads.
+        let long = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"ping","params":5,"pad":"{}"}}"#,
+            "x".repeat(2 * 1024 * 1024)
+        );
+        let (passed, answers) = refused(&format!("{long}\n"), 1 << 16).await;
+        assert_eq!(passed, "");
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["id"], 5);
+    }
+
+    /// What `Frames` writes for the one `line`.
+    async fn written(line: &str) -> String {
+        through(&[line.as_bytes(), b"\n"], 4096).await
+    }
+
+    #[tokio::test]
+    async fn an_error_answer_with_no_id_is_written_with_a_null_id() {
+        let out = written(r#"{"jsonrpc":"2.0","error":{"code":-1,"message":"m"}}"#).await;
+        let value: Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(value["id"], Value::Null);
+        assert!(value.as_object().unwrap().contains_key("id"));
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_is_not_an_error_answer_is_written_as_it_was() {
+        for line in [
+            // The key is not written out, so the frame is not looked into.
+            r#"{"jsonrpc":"2.0","\u0065rror":{"code":-1,"message":"m"}}"#,
+            // A request that carries an `error` member is not an answer.
+            r#"{"jsonrpc":"2.0","method":"m","error":{"code":-1}}"#,
+            // `error` only deeper down.
+            r#"{"jsonrpc":"2.0","result":{"error":1}}"#,
+            // Already has an id.
+            r#"{"jsonrpc":"2.0","id":3,"error":{"code":-1}}"#,
+        ] {
+            assert_eq!(written(line).await, format!("{line}\n"), "{line}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_client_that_does_not_read_stops_the_writes_instead_of_filling_memory() {
         // Nothing reads the other end of a 1-byte pipe: the task blocks on the
         // first frame, and the queue (QUEUE frames) then holds the writer back.

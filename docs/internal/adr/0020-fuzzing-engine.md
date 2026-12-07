@@ -121,12 +121,18 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   the first, and one that breaks instrumentation or the loop fails both.
 - CmpLog is not complete: a comparison against a constant the input is too short to hold is logged
   but cannot be solved by replacement alone (an input that is exactly the first constant has no
-  bytes for the second), so a seed can fail where its neighbours succeed. The seed that solves
-  `magic` also depends on the instrumented binary's layout, which any change to the crate moves
-  (#3059: seed 1 solved it in 0.2 s on one commit and not in 60 s on the next), so `smoke` tries
-  four fixed seeds (15 s each, the budget it had) and passes when one solves it. What it is for
-  still fails it: `cargo xtask fuzz smoke --no-cmplog` runs the engine without comparison
-  tracing, and no seed solves `magic` then.
+  bytes for the second), so a seed can fail where its neighbours succeed, and `smoke` tries four
+  fixed seeds (15 s each, the budget it had) and passes when one solves it. What it is for still
+  fails it: `cargo xtask fuzz smoke --no-cmplog` runs the engine without comparison tracing, and
+  no seed solves `magic` then.
+- Whether `magic` was solved also depended on the instrumented binary's layout, which any change
+  to the crate moves (#3059: seed 1 solved it in 0.2 s on one commit and not in 60 s on the next).
+  The cause was not CmpLog, which logged the right comparison on every layout, but the pruning
+  below: the round that fuzzes did not observe the piece of counters holding the branch the
+  solving input takes, unless the seed touched code in the same piece, so that input showed no new
+  edge and was dropped (`--no-prune` solved it at once). The linker's placement decided it. A
+  pruned round now reads the counters it does not observe after each input and keeps one that hit
+  one.
 - One engine process stops at its first crash: LibAFL's in-process handler saves the input to
   `<out>/crashes` and ends the process (status 134 on a panic, 55 on a signal). `cargo xtask
   fuzz run` is a supervisor over such processes (the next section).
@@ -211,9 +217,12 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   counters observed (the review of #2796 measured 0.67 ns each, and `kql` carries the counters of
   every target). A worker therefore runs in rounds: a scan round loads the corpus over every counter,
   cut into pieces of 256; the round that fuzzes observes only the pieces some input touched;
-  after 100,000 inputs the next scan looks at every counter again, so code that became reachable is
-  not ignored for good. The corpus is on disk, so each round loads it again. Measurements are in the
-  pull request.
+  after 100,000 inputs the next scan looks at every counter again. That scan only runs the corpus,
+  so it cannot find code that only an input outside the corpus reaches; the round therefore reads
+  the counters it does not observe after each input (one OR over them, a few microseconds, against
+  0.67 ns each to observe them), and an input that hit one is written to the corpus and ends the
+  round, so that the scan after it observes that piece (#3059). The corpus is on disk, so each
+  round loads it again. Measurements are in the pull request.
 - **The comparison log is bounded per site** (#2811; `--cmp-per-site`, 4). LLVM's hooks name no call
   site, so a site is stood in for by what repeats at one: the constant of a constant comparison
   (a `switch` logs every case at every call; a hot `x == CONST` logs one constant with a new `x`

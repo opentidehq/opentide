@@ -386,6 +386,18 @@ impl Answer {
         self.text().chars().take(chars).collect()
     }
 
+    /// The body as text, invalid UTF-8 replaced, with the request's
+    /// credentials and *also* (secrets the request did not send: a token an
+    /// earlier attempt used, a credential's other forms) masked by `***` in
+    /// one pass of the proved kernel (`opentide_core::mask`, #2632), so an
+    /// occurrence of one that overlaps another's is masked whole (#2933). An
+    /// empty secret is no secret.
+    pub(crate) fn text_masking(&self, also: &[&str]) -> String {
+        let mut secrets: Vec<&str> = self.credentials.0.iter().map(String::as_str).collect();
+        secrets.extend(also.iter().copied().filter(|secret| !secret.is_empty()));
+        opentide_core::mask::mask_secrets(&String::from_utf8_lossy(&self.body), &secrets, "***")
+    }
+
     /// Why a page that should be JSON is not, naming its `Content-Type`
     /// (`the page is not JSON (Content-Type text/html): HTTP 200 with an HTML
     /// page titled "Sign in"`), else `None`: a listing reads such a page as
@@ -858,5 +870,54 @@ mod tests {
         // Longest first: the `+` form is masked before a shorter one could
         // leave part of it.
         assert!(forms.windows(2).all(|pair| pair[0].len() >= pair[1].len()));
+    }
+
+    #[test]
+    fn a_proxy_authorization_header_masks_its_parameter_and_keeps_the_scheme() {
+        let credentials = Credentials::of(&request_with(
+            "proxy-authorization",
+            "Bearer abcdefgh12345678",
+        ));
+        let masked = credentials.mask(b"Bearer abcdefgh12345678".to_vec());
+        assert_eq!(String::from_utf8(masked).unwrap(), "Bearer ***");
+    }
+
+    #[test]
+    fn a_header_that_is_not_authorization_is_a_credential_whole_and_by_part() {
+        // Not `Authorization`: no scheme is kept. Each `;`- or space-separated part is one,
+        // and so is what a `name=value` part writes.
+        let credentials = Credentials::of(&request_with(
+            "x-api-key",
+            "Bearer abcdefgh12345678; sid=ijklmnop87654321",
+        ));
+        let masked = credentials.mask(b"1 abcdefgh12345678 2 ijklmnop87654321 3".to_vec());
+        assert_eq!(String::from_utf8(masked).unwrap(), "1 *** 2 *** 3");
+        let whole = "Bearer abcdefgh12345678; sid=ijklmnop87654321";
+        assert_eq!(credentials.mask_text(whole), "***");
+        // A cookie's parts split at `;` alone, with no space after it.
+        let cookie = Credentials::of(&request_with(
+            "x-api-key",
+            "a=abcdefgh12345678;b=ijklmnop87654321",
+        ));
+        let masked = cookie.mask_text("abcdefgh12345678 ijklmnop87654321");
+        assert_eq!(masked, "*** ***");
+    }
+
+    #[test]
+    fn lower_hex_lowers_the_two_digits_after_each_percent_and_no_others() {
+        assert_eq!(lower_hex("%2F/AbC%2F"), "%2f/AbC%2f");
+        assert_eq!(lower_hex("%AB%CDxYZ%"), "%ab%cdxYZ%");
+        assert_eq!(lower_hex("%A"), "%a");
+        assert_eq!(lower_hex("QRS"), "QRS");
+    }
+
+    #[test]
+    fn written_values_are_those_of_the_credential_fields_as_written() {
+        let found: Vec<String> =
+            written_values("grant=x&client_secret=a%7Eb&token=%2f&Q=z&=y&noequals", '&').collect();
+        assert_eq!(found, vec!["a%7Eb".to_string(), "%2f".to_string()]);
+        let found: Vec<String> = written_values("password=p;api_key=k;x=1", ';').collect();
+        assert_eq!(found, vec!["p".to_string(), "k".to_string()]);
+        assert_eq!(written_values("", '&').count(), 0);
     }
 }

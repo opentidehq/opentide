@@ -895,4 +895,48 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_vocabulary_word_is_respelled_in_each_of_five_ways() {
+        let respell_with = |arm: u8| {
+            let data = [arm, 0, 0];
+            let mut u = Unstructured::new(&data);
+            respell(&mut Draw::new(&mut u), "Foo Bar_baz")
+        };
+        assert_eq!(respell_with(0), "foo bar_baz");
+        assert_eq!(respell_with(1), "FOO BAR_BAZ");
+        assert_eq!(respell_with(2), "Foo_Bar_baz");
+        assert_eq!(respell_with(3), "foo-bar-baz");
+        assert_eq!(respell_with(4), "FooBar_baz ");
+    }
+
+    #[test]
+    fn the_files_that_are_not_objects_come_in_all_six_kinds() {
+        let mut seen: std::collections::BTreeMap<String, Vec<u8>> =
+            std::collections::BTreeMap::new();
+        for seed in 0..600 {
+            for entry in drawn(&spread(seed))
+                .entries
+                .into_iter()
+                .filter(|e| e.kind.is_none())
+            {
+                seen.insert(entry.path, entry.bytes);
+            }
+        }
+        let want: [(&str, &[u8]); 6] = [
+            ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
+            ("objects/threats/binary.yaml", b"\xff\xfe not text"),
+            ("objects/objectives/empty.yaml", b""),
+            (
+                "objects/rules/no-uuid.yaml",
+                b"name: no uuid\nmetadata:\n  name: x\n",
+            ),
+            ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
+            ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
+        ];
+        for (path, bytes) in want {
+            assert_eq!(seen.get(path).map(Vec::as_slice), Some(bytes), "{path}");
+        }
+        assert_eq!(seen.len(), 6);
+    }
 }

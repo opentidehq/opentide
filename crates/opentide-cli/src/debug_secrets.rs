@@ -18,6 +18,16 @@ fn assert_clean(what: &str, text: &str) {
     }
 }
 
+/// `text` names `what` and shows the proxy as `scheme://host:port`: a `Debug`
+/// that prints nothing would be clean too.
+fn assert_shows_the_proxy(what: &str, text: &str) {
+    assert!(text.contains(what), "{what} is not named: {text}");
+    assert!(
+        text.contains("http://proxy.corp:3128"),
+        "{what} does not show the proxy: {text}"
+    );
+}
+
 fn both(value: &impl std::fmt::Debug) -> String {
     format!("{value:?} {value:#?}")
 }
@@ -37,7 +47,10 @@ fn globals_print_the_proxy_without_its_credentials() {
 fn the_root_options_print_the_proxy_without_its_credentials() {
     let cli = crate::tree::Cli::try_parse_from(["opentide", "--proxy", &proxy(), "doctor"])
         .expect("parses");
-    assert_clean("Cli", &both(&cli));
+    let text = both(&cli);
+    assert_clean("Cli", &text);
+    assert_shows_the_proxy("Cli", &text);
+    assert!(text.contains("command"), "{text}");
 }
 
 #[test]
@@ -46,12 +59,16 @@ fn both_launches_print_the_proxy_without_its_credentials() {
         proxy: Some(proxy()),
         ..Default::default()
     };
-    assert_clean("serve::Launch", &both(&serve));
+    let text = both(&serve);
+    assert_clean("serve::Launch", &text);
+    assert_shows_the_proxy("Launch", &text);
     let mcp = crate::mcp::Launch {
         proxy: Some(proxy()),
         ..Default::default()
     };
-    assert_clean("mcp::Launch", &both(&mcp));
+    let text = both(&mcp);
+    assert_clean("mcp::Launch", &text);
+    assert_shows_the_proxy("Launch", &text);
 }
 
 #[test]
@@ -79,7 +96,9 @@ fn the_validate_context_prints_the_proxy_without_its_credentials() {
         terminal: &terminal,
         proxy: Some(&proxy),
     };
-    assert_clean("validate::Context", &both(&cx));
+    let text = both(&cx);
+    assert_clean("validate::Context", &text);
+    assert_shows_the_proxy("Context", &text);
 }
 
 #[test]

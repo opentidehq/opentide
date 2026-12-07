@@ -289,6 +289,17 @@ pub fn push_lexeme(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: u
     out.push(Lexeme { kind, range: range(start, end) });
 }
 
+/// The span of `l`, as `lexeme_span` reads it: rowan's `TextRange` read back
+/// as offsets. Trusted, with `push_lexeme` (docs/internal/proofs.md): the one
+/// read of a lexeme's span every proved lexer can share.
+#[verifier::external_body]
+pub fn lexeme_bounds(l: &Lexeme) -> (r: (usize, usize))
+    ensures
+        (r.0 as int, r.1 as int) == lexeme_span(*l),
+{
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
 /// The lexemes' spans tile `b` up to `pos`: in order, each non-empty, the
 /// first from 0, each from where the last ended, each ending on a char
 /// boundary, and the last at `pos`.
@@ -769,5 +780,43 @@ impl<'s> Input<'s> {
     /// The `n`th significant lexeme.
     pub(crate) fn significant(&self, n: usize) -> Option<&Lexeme> {
         self.significant.get(n).and_then(|&i| self.lexemes.get(i))
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    /// `Glued` is what a lexer at the start reads of the byte order mark and `a`;
+    /// started after the mark it reads `Plain`: the same end, a different token.
+    #[derive(logos::Logos, Clone, Copy, Debug, PartialEq, Eq)]
+    enum Token {
+        #[token("\u{feff}a")]
+        Glued,
+        #[token("a")]
+        Plain,
+    }
+
+    #[test]
+    fn the_lexer_starts_after_a_byte_order_mark_over_the_same_source() {
+        let kind = |token: Result<Token, ()>, _: &str| match token {
+            Ok(Token::Glued) => SyntaxKind(1),
+            Ok(Token::Plain) => SyntaxKind(2),
+            Err(()) => SyntaxKind(3),
+        };
+        let lexemes = lex_bom::<Token>("\u{feff}a", SyntaxKind(9), kind);
+        assert_eq!(
+            lexemes,
+            vec![
+                Lexeme {
+                    kind: SyntaxKind(9),
+                    range: range(0, 3)
+                },
+                Lexeme {
+                    kind: SyntaxKind(2),
+                    range: range(3, 4)
+                },
+            ]
+        );
     }
 }

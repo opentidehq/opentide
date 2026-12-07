@@ -24,7 +24,7 @@ use libafl::feedback_or_fast;
 use libafl::feedbacks::{CrashFeedback, MapFeedbackMetadata, MaxMapFeedback, TimeoutFeedback};
 use libafl::fuzzer::{Fuzzer, HasScheduler, StdFuzzer};
 use libafl::generators::RandBytesGenerator;
-use libafl::inputs::{BytesInput, HasTargetBytes};
+use libafl::inputs::{BytesInput, HasTargetBytes, Input};
 use libafl::monitors::SimpleMonitor;
 use libafl::mutators::{
     HavocScheduledMutator, I2SRandReplace, Tokens, havoc_mutations::havoc_mutations,
@@ -40,7 +40,7 @@ use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
@@ -192,6 +192,62 @@ fn chunks(regions: &[(usize, usize)], size: usize) -> Vec<(usize, usize)> {
     pieces
 }
 
+/// The counters of `regions` that no piece of `observed` covers, as `(address, length)` runs.
+fn gaps(regions: &[(usize, usize)], observed: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut covered = observed.to_vec();
+    covered.sort_unstable();
+    let mut out = Vec::new();
+    for &(start, length) in regions {
+        let end = start + length;
+        let mut at = start;
+        for &(from, len) in covered
+            .iter()
+            .filter(|&&(from, len)| from < end && from + len > start)
+        {
+            if from > at {
+                out.push((at, from - at));
+            }
+            at = at.max(from + len);
+        }
+        if at < end {
+            out.push((at, end - at));
+        }
+    }
+    out
+}
+
+/// Whether the target hit any counter of `pieces`, which no observer reads, since they were last
+/// cleared; the ones it hit are cleared. One OR over each run: far cheaper than observing the
+/// counters, which resets, classifies and compares each one.
+fn take_hits(pieces: &[(usize, usize)]) -> bool {
+    let mut hit = false;
+    for &(start, length) in pieces {
+        #[expect(
+            unsafe_code,
+            reason = "the counters are registered as addresses by the hooks"
+        )]
+        // SAFETY: each run lies in a counter array that an instrumented module (or the `STAND_IN`
+        // static) owns for the whole process; the observer's maps cover the pieces this run is
+        // not part of (`gaps`), and the target has returned, so nothing else reads or writes it.
+        let counters = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, length) };
+        if counters.iter().fold(0u8, |any, &counter| any | counter) != 0 {
+            counters.fill(0);
+            hit = true;
+        }
+    }
+    hit
+}
+
+/// Writes `input` into the corpus folder under the name LibAFL gives it, so that the scan which
+/// loads the folder next finds it, and keeping it there writes no second file.
+fn keep_in_corpus(dir: &Path, input: &BytesInput) {
+    let name = input.generate_name(None);
+    let partial = dir.join(format!("{name}.partial"));
+    if std::fs::write(&partial, input.target_bytes().to_slice()).is_ok() {
+        let _ = std::fs::rename(&partial, dir.join(name));
+    }
+}
+
 /// The pieces of `pieces` that some input touched: those with a non-zero counter in the
 /// feedback's history (laid out in the order of the observer's maps, which is `pieces`').
 fn touched<S: HasNamedMetadata>(state: &S, pieces: &[(usize, usize)]) -> Vec<(usize, usize)> {
@@ -230,6 +286,27 @@ fn covered<S: HasNamedMetadata>(state: &S) -> usize {
 /// corpus is written while this one syncs from it.
 fn is_vanished_file(error: &libafl::Error) -> bool {
     matches!(error, libafl::Error::OsError(io, _, _) if io.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Whether the loop writes `stats.json` now, `since` being the time since it last did (`None`:
+/// it has not).
+fn stats_due(since: Option<Duration>) -> bool {
+    since.is_none_or(|elapsed| elapsed >= STATS_EVERY)
+}
+
+/// Whether the run takes in other cores' entries.
+fn is_syncing(options: &Options) -> bool {
+    !options.sync.is_empty()
+}
+
+/// How many vanished files in a row the loop goes on after.
+const MOST_VANISHED: u32 = 50;
+
+/// The count of vanished files in a row after `error` when the loop goes on (a core that syncs
+/// lost a file it had listed, and has not lost `MOST_VANISHED` in a row), or `None` when `error`
+/// ends the loop, `vanished` being the count before it.
+fn tolerate(error: &libafl::Error, syncing: bool, vanished: u32) -> Option<u32> {
+    (is_vanished_file(error) && syncing && vanished < MOST_VANISHED).then(|| vanished + 1)
 }
 
 /// How often the stage that takes in the other cores' entries looks.
@@ -445,6 +522,14 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     // Inputs the harness let go by after the deadline: they are not executions.
     let skipped = AtomicU64::new(0);
     let hard = plan.hard;
+    // The counters this round does not observe, and whether an input has hit one. A pruned round
+    // observes only the pieces the corpus touched: an input that reaches code outside them would
+    // show no new edge, and the entry would be lost for good (`magic` is solved on a layout where
+    // its branch shares a piece with code the seed touched, and never on one where it does not).
+    // The input is kept and the round ends, so that the scan after it loads it over every counter.
+    let unobserved = gaps(&regions(), plan.observed);
+    let reached = AtomicBool::new(false);
+    let corpus_dir = options.out.join("corpus");
     let mut harness = |input: &BytesInput| {
         // One clock read (tens of nanoseconds) for each input, so that a target taking 100 ms
         // overruns by one input, not by the stages' batch of them.
@@ -458,6 +543,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         guard::enter(bytes);
         let _ = run(&mut Unstructured::new(bytes));
         guard::leave();
+        if !unobserved.is_empty() && take_hits(&unobserved) {
+            keep_in_corpus(&corpus_dir, input);
+            reached.store(true, Ordering::Relaxed);
+        }
         ExitKind::Ok
     };
 
@@ -554,11 +643,12 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
     while plan.until.is_some_and(|until| Instant::now() < until)
+        && !reached.load(Ordering::Relaxed)
         && plan
             .max_execs
             .is_none_or(|most| executed(&state, &skipped) < most)
     {
-        if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
+        if stats_due(written.map(|at| at.elapsed())) {
             write_stats(
                 &options.out,
                 &state,
@@ -575,10 +665,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             Ok(_) => vanished = 0,
             // The sync stage lists another core's corpus while that core writes into it: a
             // file it listed is renamed before it is read. The stage goes on at its next turn.
-            Err(error) if is_vanished_file(&error) && !options.sync.is_empty() && vanished < 50 => {
-                vanished += 1;
-            }
-            Err(error) => return Err(lib(error)),
+            Err(error) => match tolerate(&error, is_syncing(options), vanished) {
+                Some(count) => vanished = count,
+                None => return Err(lib(error)),
+            },
         }
     }
     write_stats(
@@ -864,6 +954,185 @@ mod tests {
         assert_eq!(whole.observed, 256, "{whole:?}");
     }
 
+    #[test]
+    fn the_counters_no_piece_covers_are_the_gaps() {
+        assert_eq!(
+            gaps(&[(100, 10)], &[(102, 3), (106, 2)]),
+            [(100, 2), (105, 1), (108, 2)]
+        );
+        assert_eq!(gaps(&[(100, 10), (200, 4)], &[(100, 10)]), [(200, 4)]);
+        assert_eq!(gaps(&[(100, 10)], &[]), [(100, 10)]);
+        assert!(gaps(&[(100, 10)], &[(100, 10)]).is_empty());
+        assert!(gaps(&[], &[(100, 10)]).is_empty());
+    }
+
+    #[test]
+    fn a_piece_that_does_not_reach_a_region_leaves_all_of_it_a_gap() {
+        // After the region (a run that starts past its end must not cut a gap out of it).
+        assert_eq!(gaps(&[(100, 10)], &[(200, 5)]), [(100, 10)]);
+        // Before the region.
+        assert_eq!(gaps(&[(100, 10)], &[(10, 5)]), [(100, 10)]);
+    }
+
+    #[test]
+    fn a_piece_that_spans_a_region_covers_all_of_it() {
+        // It starts at 0 and is 200 long: it covers 100..110 whatever the product of the two.
+        assert!(gaps(&[(100, 10)], &[(0, 200)]).is_empty());
+        assert_eq!(gaps(&[(100, 10)], &[(95, 10)]), [(105, 5)]);
+    }
+
+    #[test]
+    fn a_hit_on_an_unobserved_counter_is_taken_once() {
+        static LOCAL: [AtomicU8; 8] = [const { AtomicU8::new(0) }; 8];
+        let runs = [(LOCAL.as_ptr() as usize, 8)];
+        assert!(!take_hits(&runs));
+        LOCAL[5].store(3, Relaxed);
+        assert!(take_hits(&runs));
+        assert_eq!(LOCAL[5].load(Relaxed), 0, "the hit is cleared");
+        assert!(!take_hits(&runs), "and counted once");
+    }
+
+    #[test]
+    fn two_equal_hits_in_a_run_are_still_a_hit() {
+        static LOCAL: [AtomicU8; 4] = [const { AtomicU8::new(0) }; 4];
+        let runs = [(LOCAL.as_ptr() as usize, 4)];
+        // The same count twice: their exclusive or is 0, their union is not.
+        LOCAL[1].store(1, Relaxed);
+        LOCAL[2].store(1, Relaxed);
+        assert!(take_hits(&runs));
+        assert_eq!(LOCAL[1].load(Relaxed), 0);
+        assert_eq!(LOCAL[2].load(Relaxed), 0);
+        // A hit in the second of two runs counts, the first being quiet.
+        static OTHER: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
+        let two = [(LOCAL.as_ptr() as usize, 4), (OTHER.as_ptr() as usize, 2)];
+        OTHER[1].store(9, Relaxed);
+        assert!(take_hits(&two));
+        assert_eq!(OTHER[1].load(Relaxed), 0);
+    }
+
+    #[test]
+    fn a_carried_history_counts_the_counters_it_hit_and_no_others() {
+        static LOCAL: [AtomicU8; 4] = [const { AtomicU8::new(0) }; 4];
+        let maps = maps_of(&[(LOCAL.as_ptr() as usize, 4)]);
+        let edges =
+            HitcountsIterableMapObserver::new(MultiMapObserver::new("edges", maps)).track_indices();
+        let mut feedback = MaxMapFeedback::new(&edges);
+        let mut objective = feedback_or_fast!(CrashFeedback::new(), TimeoutFeedback::new());
+        let mut state = StdState::new(
+            StdRand::with_seed(1),
+            libafl::corpus::InMemoryCorpus::<BytesInput>::new(),
+            libafl::corpus::InMemoryCorpus::<BytesInput>::new(),
+            &mut feedback,
+            &mut objective,
+        )
+        .expect("a state");
+        let mut fuzzer = StdFuzzer::new(QueueScheduler::new(), feedback, objective);
+        let carry = Carry {
+            inputs: vec![BytesInput::new(vec![1]), BytesInput::new(vec![2])],
+            history: vec![0, 3, 0, 7],
+        };
+        take_in(&mut fuzzer, &mut state, &carry).expect("the carry is taken in");
+        let metadata = state
+            .named_metadata::<MapFeedbackMetadata<u8>>("edges")
+            .expect("the feedback's history");
+        assert_eq!(metadata.history_map, [0, 3, 0, 7]);
+        assert_eq!(metadata.num_covered_map_indexes, 2);
+        assert_eq!(state.corpus().count(), 2);
+    }
+
+    /// Whether the slow target has been through already.
+    static SLOWED: AtomicBool = AtomicBool::new(false);
+
+    /// Takes 1.5 s for its first input: longer than the backstop would be were it `EXEC_TIMEOUT`
+    /// less a second, and shorter than the monitor's own limit.
+    fn slow_once(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        if !SLOWED.swap(true, Relaxed) {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_the_monitor_lets_pass_is_not_cut_short_by_the_backstop() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(slow_once, Duration::from_secs(30), out.path().join("a"));
+        options.seed = Some(5);
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        assert!(
+            Duration::from_millis(1500) < EXEC_TIMEOUT,
+            "the monitor lets 1.5 s pass"
+        );
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = Plan {
+            observed: &pieces,
+            until: Some(began + Duration::from_secs(30)),
+            hard: began + options.duration,
+            max_execs: Some(1),
+            with_seeds: false,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry: None,
+        };
+        SLOWED.store(false, Relaxed);
+        let done = round(&options, &plan).expect("the round runs");
+        assert!(SLOWED.load(Relaxed), "the slow input ran");
+        assert!(
+            done.report.executions >= 1,
+            "it ran to its end: {:?}",
+            done.report
+        );
+        assert_eq!(
+            std::fs::read_dir(options.out.join("crashes")).map_or(0, |dir| dir.flatten().count()),
+            0,
+            "a run under the limit saves no timeout"
+        );
+    }
+
+    /// Counter 0 always; counter 200, a piece no seed touches, for an input that starts with 7.
+    fn late(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        STAND_IN[0].fetch_add(1, Relaxed);
+        if input.peek_bytes(1).is_some_and(|first| first == [7]) {
+            STAND_IN[200].fetch_add(1, Relaxed);
+        }
+        Ok(())
+    }
+
+    /// #3059: a pruned round observes only the pieces the corpus touched, so an input that
+    /// reached a counter outside them showed no new edge and was lost: `magic` was solved or not
+    /// by where the linker put its branch. Such an input is kept, and the next scan observes
+    /// its piece.
+    #[test]
+    fn an_input_that_reaches_a_pruned_piece_is_kept_and_its_piece_observed() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        std::fs::write(seeds.join("zeros"), [0, 0, 0]).expect("a seed");
+        let mut options = Options::new(late, Duration::from_secs(3), out.path().join("run"));
+        options.seed = Some(4);
+        options.chunk = 16;
+        options.seeds = vec![seeds];
+        let report = fuzz(&options).expect("the loop runs");
+        assert_eq!(
+            report.observed, 32,
+            "the piece of counter 200 joined that of counter 0: {report:?}"
+        );
+        assert!(report.end_edges >= 2, "{report:?}");
+    }
+
     /// Takes 100 ms for an input, as `kql` does under instrumentation.
     fn slow(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         std::thread::sleep(Duration::from_millis(100));
@@ -1014,6 +1283,11 @@ mod tests {
         RUNS.store(0, Relaxed);
         let scan = round(&options, &plan(&pieces, None, None, true)).expect("the scan runs");
         assert_eq!(RUNS.load(Relaxed), 12, "the scan runs each seed once");
+        assert_eq!(
+            scan.report.end_edges, 12,
+            "each seed's first byte has a counter of its own: {:?}",
+            scan.report
+        );
         let keep = if scan.touched.is_empty() {
             pieces.clone()
         } else {
@@ -1062,5 +1336,242 @@ mod tests {
         assert!(report.per_second() > 0.0);
         assert!(out.path().join("corpus").is_dir());
         assert!(out.path().join("crashes").is_dir());
+    }
+
+    #[test]
+    fn a_vanished_file_is_gone_by_only_while_syncing_and_not_fifty_times_running() {
+        let gone = || libafl::Error::os_error(std::io::ErrorKind::NotFound.into(), "read");
+        assert_eq!(tolerate(&gone(), true, 0), Some(1));
+        assert_eq!(tolerate(&gone(), true, 7), Some(8));
+        assert_eq!(tolerate(&gone(), true, 49), Some(50));
+        assert_eq!(
+            tolerate(&gone(), true, 50),
+            None,
+            "the fiftieth in a row ends it"
+        );
+        assert_eq!(tolerate(&gone(), true, 51), None);
+        assert_eq!(
+            tolerate(&gone(), false, 0),
+            None,
+            "a core that syncs from none"
+        );
+        let denied = libafl::Error::os_error(std::io::ErrorKind::PermissionDenied.into(), "read");
+        assert_eq!(tolerate(&denied, true, 0), None);
+        assert_eq!(tolerate(&libafl::Error::unknown("x"), true, 0), None);
+    }
+
+    #[test]
+    fn a_run_starts_from_its_corpus_folder_when_it_holds_entries_and_from_the_seeds_otherwise() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let seed = dir.path().join("seed");
+        std::fs::write(&seed, "s").expect("a seed");
+        let missing = dir.path().join("missing-seed");
+        let mut options = Options::new(bump, Duration::from_secs(1), dir.path().join("out"));
+        options.seeds = vec![seed.clone(), missing];
+        let own = options.out.join("corpus");
+        // No folder: the seeds that exist.
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&seed));
+        assert_eq!(initial_inputs(&options, true), std::slice::from_ref(&seed));
+        // Only a hidden file (LibAFL's lock): not an entry.
+        std::fs::create_dir_all(&own).expect("the corpus");
+        std::fs::write(own.join(".lock"), "x").expect("a hidden file");
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&seed));
+        // An entry: the folder, and the seeds only when they are asked for.
+        std::fs::write(own.join("entry"), "x").expect("an entry");
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&own));
+        assert_eq!(initial_inputs(&options, true), [own, seed]);
+    }
+
+    #[test]
+    fn a_round_with_no_inputs_left_to_run_runs_none() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        std::fs::write(seeds.join("a"), [1, 2, 3]).expect("a seed");
+        let mut options = Options::new(counts_runs, Duration::from_secs(30), out.path().join("a"));
+        options.seed = Some(3);
+        options.seeds = vec![seeds];
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = |until, max_execs, carry, with_seeds| Plan {
+            observed: &pieces,
+            until,
+            hard: began + options.duration,
+            max_execs,
+            with_seeds,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry,
+        };
+        let scan = round(&options, &plan(None, Some(0), None, true)).expect("the scan runs");
+        let carry = Carry {
+            history: scan.loaded.history,
+            inputs: scan.loaded.inputs,
+        };
+        // Nothing was run by the load, and none may run: `0 < 0` is false.
+        let later = Some(began + Duration::from_secs(30));
+        RUNS.store(0, Relaxed);
+        let done = round(&options, &plan(later, Some(0), Some(carry), false)).expect("the round");
+        assert_eq!(done.report.loop_executions, 0, "{:?}", done.report);
+        assert_eq!(RUNS.load(Relaxed), 0);
+    }
+
+    static SAW_TOKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Notes an input that holds the dictionary's token.
+    fn looks_for_the_token(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let bytes = input.peek_bytes(input.len()).unwrap_or_default();
+        if bytes.windows(9).any(|window| window == b"TOKEN-XYZ") {
+            SAW_TOKEN.store(true, Relaxed);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_dictionary_is_put_into_inputs_and_an_empty_one_is_not_added() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(
+            looks_for_the_token,
+            Duration::from_secs(4),
+            out.path().to_path_buf(),
+        );
+        options.seed = Some(21);
+        options.tokens = vec![b"TOKEN-XYZ".to_vec()];
+        SAW_TOKEN.store(false, Relaxed);
+        fuzz(&options).expect("the loop runs");
+        assert!(
+            SAW_TOKEN.load(Relaxed),
+            "a token was never put into an input"
+        );
+    }
+
+    #[test]
+    fn a_rate_is_the_inputs_over_the_seconds() {
+        let report = |executions, elapsed| Report {
+            instrumented: 0,
+            executions,
+            corpus: 0,
+            start_edges: 0,
+            end_edges: 0,
+            elapsed,
+            loop_executions: 0,
+            loop_elapsed: Duration::ZERO,
+            observed: 0,
+        };
+        assert!((report(500, Duration::from_secs(10)).per_second() - 50.0).abs() < 1e-9);
+        assert!((report(3, Duration::from_millis(500)).per_second() - 6.0).abs() < 1e-9);
+        assert!(
+            report(5, Duration::ZERO).per_second() > 1e9,
+            "no time at all is not a rate of one"
+        );
+    }
+
+    #[test]
+    fn the_maps_are_the_regions_the_hooks_hold() {
+        let held = regions();
+        let maps = maps();
+        assert!(!maps.is_empty());
+        assert_eq!(maps.len(), held.len());
+        for (map, &(start, length)) in maps.iter().zip(&held) {
+            assert_eq!(map.len(), length);
+            assert_eq!(map.as_ptr() as usize, start);
+        }
+    }
+
+    #[test]
+    fn the_stats_are_written_first_and_then_every_quarter_second() {
+        assert!(stats_due(None));
+        assert!(!stats_due(Some(Duration::ZERO)));
+        assert!(!stats_due(Some(
+            STATS_EVERY
+                .checked_sub(Duration::from_millis(1))
+                .expect("a quarter second is more than a millisecond")
+        )));
+        assert!(stats_due(Some(STATS_EVERY)));
+        assert!(stats_due(Some(STATS_EVERY + Duration::from_millis(1))));
+    }
+
+    #[test]
+    fn a_run_syncs_only_when_it_has_peers() {
+        let mut options = Options::new(bump, Duration::from_secs(1), PathBuf::from("o"));
+        assert!(!is_syncing(&options));
+        options.sync = vec![PathBuf::from("peer")];
+        assert!(is_syncing(&options));
+    }
+
+    #[test]
+    fn a_history_is_cut_to_the_pieces_kept_where_each_lies() {
+        let history: Vec<u8> = (0..12).collect();
+        let pieces = [(0, 4), (4, 4), (8, 4)];
+        assert_eq!(project(&history, &pieces, &pieces), history);
+        assert_eq!(
+            project(&history, &pieces, &[(4, 4), (8, 4)]),
+            [4, 5, 6, 7, 8, 9, 10, 11]
+        );
+        assert_eq!(project(&history, &pieces, &[(8, 4)]), [8, 9, 10, 11]);
+        assert_eq!(
+            project(&history, &pieces, &[(0, 4), (8, 4)]),
+            [0, 1, 2, 3, 8, 9, 10, 11]
+        );
+        assert!(project(&history, &pieces, &[]).is_empty());
+        // A history shorter than the pieces is cut where it ends.
+        assert_eq!(project(&history[..6], &pieces, &[(4, 4)]), [4, 5]);
+    }
+
+    #[test]
+    fn the_fuzzing_figures_leave_out_what_loading_the_corpus_ran() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        for number in 0..12u8 {
+            std::fs::write(seeds.join(format!("seed{number}")), [number, 7, 7]).expect("a seed");
+        }
+        let mut options = Options::new(counts_runs, Duration::from_secs(5), out.path().join("a"));
+        options.seed = Some(13);
+        options.seeds = vec![seeds];
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = Plan {
+            observed: &pieces,
+            until: Some(began + Duration::from_secs(5)),
+            hard: began + options.duration,
+            max_execs: Some(400),
+            with_seeds: true,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry: None,
+        };
+        let done = round(&options, &plan).expect("the round runs");
+        let report = &done.report;
+        assert!(report.executions >= 400, "{report:?}");
+        assert_eq!(report.loop_executions + 12, report.executions, "{report:?}");
+        let stats = read_stats(&options.out).expect("stats.json was written");
+        assert_eq!(stats.executions, report.executions, "{stats:?}");
+        assert_eq!(stats.fuzz_executions, report.loop_executions, "{stats:?}");
     }
 }
