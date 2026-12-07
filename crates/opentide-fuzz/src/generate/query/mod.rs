@@ -32,6 +32,11 @@ pub mod kql;
 pub mod kuery;
 pub mod lucene;
 pub mod spl;
+pub mod yara;
+pub mod yaral;
+
+#[cfg(test)]
+mod rule_validity;
 
 #[cfg(test)]
 mod elastic;

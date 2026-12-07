@@ -95,6 +95,31 @@ impl Kind {
         }
     }
 
+    /// The query as the rewriter trims it. KQL's loses the `;` that ends it
+    /// (and any that follow, white space or comments between), since a pipe
+    /// after one starts a statement (#2983).
+    fn trimmed(self, query: &str) -> String {
+        match self {
+            Self::Kql => {
+                let text = query.trim_end().trim_end_matches(';').trim_end();
+                let code = mask_query(text, true);
+                let mut cut = Vec::new();
+                for (at, byte) in code.bytes().enumerate().rev() {
+                    if byte == b';' {
+                        cut.push(at);
+                    } else if !byte.is_ascii_whitespace() {
+                        break;
+                    }
+                }
+                text.char_indices()
+                    .filter(|(at, _)| !cut.contains(at))
+                    .map(|(_, c)| c)
+                    .collect()
+            }
+            _ => query.trim().to_owned(),
+        }
+    }
+
     /// What the rewriter is documented to write: the query as the rewriter
     /// trims it, and, unless it has the limit stage its dialect looks for
     /// (read from the query with its strings and comments blanked), one
@@ -105,10 +130,8 @@ impl Kind {
     /// `limit` stage.
     fn expected(self, query: &str, limit: usize) -> String {
         let n = limit.saturating_add(1);
-        let text = match self {
-            Self::Kql => query.trim_end().trim_end_matches(';').trim_end(),
-            _ => query.trim(),
-        };
+        let text = self.trimmed(query);
+        let text = text.as_str();
         let blank = mask_query(text, false);
         let (has, stage) = match self {
             Self::Kql => (
@@ -143,13 +166,18 @@ impl Kind {
 /// `(`, `,`, `:`, `<`, `>`, `!` or `~`) is one `/` atom, so a pipe or a bracket
 /// inside it counts for nothing, as the lexer reads it (a body is one or more
 /// of anything but `/`, `\`, `[` and a line break, an escape, or a class).
+/// A `//` right after a word character is no comment: a pattern holds slashes
+/// (`%//H` is one word, as the lexer reads it, #2982).
 fn cql_steps(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut steps = vec![String::new()];
     let (mut depth, mut at) = (0_i32, 0);
     let mut previous: Option<char> = None;
+    // The character just before is part of a word, with nothing between.
+    let mut in_word = false;
     while let Some(&c) = chars.get(at) {
         let next = chars.get(at + 1).copied();
+        let word = std::mem::take(&mut in_word);
         if c == '"' {
             at += 1;
             while let Some(&d) = chars.get(at) {
@@ -164,7 +192,7 @@ fn cql_steps(text: &str) -> Vec<String> {
             previous = Some('"');
             continue;
         }
-        if c == '/' && next == Some('/') {
+        if c == '/' && next == Some('/') && !word {
             while chars.get(at).is_some_and(|d| *d != '\n') {
                 at += 1;
             }
@@ -204,9 +232,19 @@ fn cql_steps(text: &str) -> Vec<String> {
         if !c.is_whitespace() {
             previous = Some(c);
         }
+        in_word = is_word_char(c);
         at += 1;
     }
     steps
+}
+
+/// A character a CQL word (a field name or a pattern) is made of: a letter,
+/// a digit, `_`, `#`, `%`, `&`, `.`, `@`, `^`, `~`, `\\`, `*`, `+`, `-`, `/`, `:`,
+/// or any other that is no ASCII.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || "_#%&.@^~\\*+-/:".contains(c)
+        || (!c.is_ascii() && !c.is_whitespace() && !c.is_control())
 }
 
 /// `c` at the end of the last step.
@@ -397,10 +435,19 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     // `well_formed` leaves it out and the model needs no rule for them.
     if well_formed && !control && !block_comment {
         let expected = kind.expected(query, limit);
-        assert_eq!(
-            once, expected,
-            "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
-        );
+        // KQL leaves a query as it is, with no stage, only where the stage
+        // would not parse after it: no tabular expression to limit (a text
+        // that ends in a `let`, #2981).
+        let declined = kind == Kind::Kql
+            && once == kind.trimmed(query)
+            && language
+                .is_some_and(|language| !oracles::syntax_errors(language, &expected).is_empty());
+        if !declined {
+            assert_eq!(
+                once, expected,
+                "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
+            );
+        }
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.

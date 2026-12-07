@@ -680,8 +680,6 @@ macro_rules! language {
 
 language! {
     raw {
-        yara: "yara" => Yara,
-        yaral: "yaral" => Yaral,
     }
     generated {
         kql: "kql" => Kql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kql::query(u),
@@ -694,6 +692,8 @@ language! {
         falco: "falco" => Falco via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::falco::query(u),
         cql: "cql" => Cql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::cql::query(u),
         exabeam: "exabeam" => Exabeam via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::exabeam::query(u),
+        yara: "yara" => Yara via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::yara::rule_for(u, s.platform),
+        yaral: "yaral" => Yaral via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::yaral::query(u),
     }
 }
 

@@ -191,11 +191,21 @@ const NAMES: [&str; 3] = ["renamed", "$renamed", "é"];
 fn yara(text: &str) {
     let language = LanguageId::Yara;
     if let Some(formatted) = opentide_analysis::format(language, text) {
-        oracles::reparses(language, &formatted);
-        oracles::idempotent(
-            |t: &String| opentide_analysis::format(language, t).unwrap_or_else(|| t.clone()),
-            &formatted,
-        );
+        // `format` is `None` for a text that does not parse, so an editor never
+        // rewrites a broken buffer: a text the analysis refuses is its own class
+        // (#2961), and what it wrote is not held to the reparse.
+        if parses(language, text) {
+            oracles::reparses(language, &formatted);
+            oracles::idempotent(
+                |t: &String| opentide_analysis::format(language, t).unwrap_or_else(|| t.clone()),
+                &formatted,
+            );
+        } else {
+            crate::known::fail(
+                "format_of_broken_text",
+                &format!("format wrote a text the analysis refuses: {text:?}"),
+            );
+        }
     }
     if let Some(folds) = opentide_analysis::folding(language, text) {
         oracles::spans_valid(text, &folds);

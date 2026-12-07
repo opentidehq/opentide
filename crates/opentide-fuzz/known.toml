@@ -1,0 +1,10 @@
+[[known]]
+target = "yara"
+input = "known/yara/empty-text-string"
+issue = 2961
+
+[[class]]
+target = "yara"
+code = "format_of_broken_text"
+issue = 2961
+reason = "yara::format rewrites a text the analysis refuses (an empty text string, which only the checker reports as yara_parse_error)"
