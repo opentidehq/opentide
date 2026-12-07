@@ -579,6 +579,12 @@ FlowType_s = { type = "string" }
             declared(&text, "sentinel", "B_CL"),
             format!("logsources = [\n  {a} # note\n  ,\n  {b},\n]\n")
         );
+        // A comma at the start of its line: the entry goes after it, not before.
+        let text = format!("logsources = [\n  {a} # note\n,\n]\n");
+        assert_eq!(
+            declared(&text, "sentinel", "B_CL"),
+            format!("logsources = [\n  {a} # note\n,\n  {b},\n]\n")
+        );
         // The element after the comment is not mistaken for the comma.
         let text = format!("logsources = [\n  {a} # note\n]\n");
         assert_eq!(
