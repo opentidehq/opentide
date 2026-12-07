@@ -1181,4 +1181,61 @@ mod tests {
         }
         assert_eq!(seen.len(), 6, "{seen:?}");
     }
+
+    #[test]
+    fn a_last_item_has_a_trailing_comma_one_time_in_four_and_never_a_missing_one_between() {
+        for shape in [
+            Gen::Array(vec![Gen::Number("1".to_owned())]),
+            Gen::Object(vec![("a".to_owned(), Gen::Number("1".to_owned()))]),
+        ] {
+            let (mut with, mut without) = (0, 0);
+            for seed in 0..400 {
+                let bytes = bytes_of(seed);
+                let mut out = String::new();
+                write_value(&mut Unstructured::new(&bytes), &shape, "\n", &mut out)
+                    .expect("written");
+                if out.contains(',') {
+                    with += 1;
+                } else {
+                    without += 1;
+                }
+            }
+            assert!(
+                with > 20 && without > with,
+                "{with} with, {without} without"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mutation_deletes_replaces_or_inserts_one_byte() {
+        let mut empty = String::new();
+        mutate(&mut Unstructured::new(&[1, 2, 3, 4]), &mut empty).expect("mutated");
+        assert_eq!(empty, "");
+        let (mut shorter, mut longer, mut same_len, mut unchanged) = (0, 0, 0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let mut text = "abcdef".to_owned();
+            mutate(&mut Unstructured::new(&bytes), &mut text).expect("mutated");
+            match text.len().cmp(&6) {
+                std::cmp::Ordering::Less => {
+                    shorter += 1;
+                    assert_eq!(text.len(), 5);
+                }
+                std::cmp::Ordering::Greater => {
+                    longer += 1;
+                    assert_eq!(text.len(), 7);
+                }
+                std::cmp::Ordering::Equal => {
+                    same_len += 1;
+                    unchanged += usize::from(text == "abcdef");
+                }
+            }
+        }
+        assert!(
+            shorter > 50 && longer > 50 && same_len > 50,
+            "{shorter} {longer} {same_len}"
+        );
+        assert!(unchanged < same_len, "a replacement never changed a byte");
+    }
 }

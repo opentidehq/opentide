@@ -231,6 +231,12 @@ fn depth_for(choice: u32, u: &mut Unstructured<'_>) -> Result<usize> {
 /// the tree's bound covers a walk of it, and a graft of it counts again.
 fn built(u: &mut Unstructured<'_>) -> Result<()> {
     let depth = depth_for(u.int_in_range(0..=5)?, u)?;
+    built_at(u, depth)
+}
+
+/// [`built`] for a tree of `depth` collections (0: a value drawn from the
+/// bytes).
+fn built_at(u: &mut Unstructured<'_>, depth: usize) -> Result<()> {
     let drawn = if depth > 0 {
         chain(u, depth)?
     } else {
@@ -685,5 +691,20 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_tree_of_each_depth_near_the_limit_builds_reads_back_and_grafts() {
+        let mut depths = vec![0, 1, 2, 3, 10];
+        depths.extend(MAX_DEPTH - 3..=MAX_DEPTH + 9);
+        for depth in depths {
+            for seed in 0..6 {
+                let bytes = bytes_of(seed);
+                assert!(
+                    built_at(&mut Unstructured::new(&bytes), depth).is_ok(),
+                    "depth {depth}"
+                );
+            }
+        }
     }
 }
