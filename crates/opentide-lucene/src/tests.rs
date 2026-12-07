@@ -64,6 +64,50 @@ fn find(src: &str, code: &str) -> Option<Diagnostic> {
         .find(|d| d.code == code)
 }
 
+/// #3053: Lucene's QueryParser refuses a `/regexp/` that `RegExp` cannot read,
+/// and so does Elasticsearch for a term with a field. With no field,
+/// `query_string` searches every field (`*`) leniently, so the term matches
+/// nothing and the query runs (live Elasticsearch 8.19 to 9.x, `lucene/
+/// regexp_unclosed_class_default_field`): a warning that says so. The weekly
+/// differential found both bodies and listed them in `exceptions.toml`.
+#[test]
+fn a_regexp_lucene_refuses_is_a_warning_with_no_field_and_an_error_with_one() {
+    const LENIENT: &str = "; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing";
+    // `RegExp`: "unexpected end-of-string" (a backslash ends the body), and
+    // "expected ')'" (a group is never closed).
+    for (body, refusal) in [
+        (
+            r"/@++[+++++o\/",
+            "invalid Lucene regular expression: the expression ends too early",
+        ),
+        (
+            "/(a/",
+            "invalid Lucene regular expression: the group opened at position 0 is never closed",
+        ),
+    ] {
+        let bare = find(body, codes::LUCENE_REGEXP).expect(body);
+        assert_eq!(bare.severity, Severity::Warning, "{body}");
+        assert_eq!(bare.message, format!("{refusal}{LENIENT}"), "{body}");
+        let fielded = format!("f:{body}");
+        let d = find(&fielded, codes::LUCENE_REGEXP).expect(&fielded);
+        assert_eq!(d.severity, Severity::Error, "{fielded}");
+        assert_eq!(d.message, refusal, "{fielded}");
+        // One finding each, and the regexp term is its range: the field is not.
+        for (src, d) in [(body, &bare), (fielded.as_str(), &d)] {
+            let found = analyze(src)
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == codes::LUCENE_REGEXP)
+                .count();
+            assert_eq!(found, 1, "{src}");
+            assert_eq!(d.range.start.line, 0, "{src}");
+            let start = src.chars().count() - body.chars().count();
+            assert_eq!(d.range.start.character as usize, start, "{src}");
+            assert_eq!(d.range.end.character as usize, src.chars().count(), "{src}");
+        }
+    }
+}
+
 #[test]
 fn regexp_bodies_follow_lucene() {
     // Rejected by RegExp: PCRE escapes, an unclosed quote, `<` intervals.
