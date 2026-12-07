@@ -2946,4 +2946,73 @@ mod tests {
         assert!(validate_changed(&workspace, &[]).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A workspace of one rule with a deployment state shard that has a finding (a
+    /// rule published to a tenant it has no block for), and its path.
+    fn rule_with_a_shard(name: &str) -> (PathBuf, PathBuf) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join(".opentide/states/deployment")).unwrap();
+        std::fs::copy(
+            source.join("rules/rule-1.0.yaml"),
+            root.join("objects/rules/rule-1.0.yaml"),
+        )
+        .unwrap();
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        let shard = root.join(format!(".opentide/states/deployment/{uuid}.json"));
+        std::fs::write(
+            &shard,
+            format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{uuid}","platforms":{{"sentinel":{{"prod":"12"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        (root, shard)
+    }
+
+    fn state_codes(found: &Findings) -> Vec<String> {
+        let mut codes: Vec<String> = found
+            .values()
+            .flatten()
+            .filter(|d| d.code.starts_with("deployment_state_"))
+            .map(|d| d.code.clone())
+            .collect();
+        codes.sort();
+        codes
+    }
+
+    /// The kept findings scan the deployment state shards again only when one was reported
+    /// as changed: not when nothing changed, and not as a run of the objects.
+    #[test]
+    fn a_shard_is_scanned_again_only_when_it_was_reported_as_changed() {
+        let (root, shard) = rule_with_a_shard("kept-shard-scan");
+        let mut kept = RootChecks::default();
+        let first = kept.all_findings(&root, Buffers::default(), 0, 0);
+        assert!(
+            !state_codes(&first).is_empty(),
+            "the shard has a finding: {first:?}"
+        );
+        assert_eq!(kept.validations, (1, 0));
+
+        // The shard goes, and the disk is read again (an unrelated file is reported), but no
+        // shard was reported: the kept findings are not scanned for shards.
+        std::fs::remove_file(&shard).unwrap();
+        kept.changed([root.join("README.md")]);
+        let unscanned = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(unscanned, first, "no shard was reported as changed");
+        assert_eq!(kept.validations, (1, 0));
+
+        // Now it is reported: the shards are scanned, and only they: no object is checked.
+        kept.changed([shard.clone()]);
+        let scanned = kept.all_findings(&root, Buffers::default(), 2, 0);
+        assert!(state_codes(&scanned).is_empty(), "{scanned:?}");
+        assert_eq!(
+            scanned,
+            RootChecks::default().all_findings(&root, Buffers::default(), 0, 0)
+        );
+        assert_eq!(kept.validations, (1, 0), "a shard change checks no object");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
