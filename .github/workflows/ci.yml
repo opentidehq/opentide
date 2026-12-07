@@ -2145,15 +2145,6 @@ jobs:
           path: fuzz-work/triage
           if-no-files-found: ignore
           retention-days: 14
-      # What the fuzzer added: an artifact only, nothing is committed.
-      - name: Upload the new corpus entries
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-pr-corpus-${{ matrix.shard }}
-          path: fuzz-work/corpus
-          if-no-files-found: ignore
-          retention-days: 7
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second

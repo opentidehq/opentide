@@ -330,3 +330,122 @@ fn epss(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is left of *bytes* after *run* drew from it.
+    fn left(bytes: &[u8], run: fn(&mut Unstructured<'_>) -> arbitrary::Result<()>) -> usize {
+        let mut u = Unstructured::new(bytes);
+        run(&mut u).expect("run");
+        u.len()
+    }
+
+    const DRAWN: [fn(&mut Unstructured<'_>) -> arbitrary::Result<()>; 6] = [
+        misp_answer,
+        ledger_file,
+        ledger_records,
+        tide_document,
+        vulnerability_record,
+        epss,
+    ];
+
+    /// 48 bytes of a fixed pattern: enough for each run to draw from.
+    fn input() -> Vec<u8> {
+        (0..48u8)
+            .map(|n| n.wrapping_mul(37).wrapping_add(11))
+            .collect()
+    }
+
+    #[test]
+    fn each_run_draws_from_the_input() {
+        let input = input();
+        for (kind, run) in DRAWN.iter().enumerate() {
+            assert!(left(&input, *run) < input.len(), "run {kind} drew nothing");
+        }
+    }
+
+    #[test]
+    fn the_first_byte_picks_the_run() {
+        let input = input();
+        let epss_left = left(&input, epss);
+        for (kind, run) in DRAWN.iter().enumerate() {
+            let mut bytes = vec![u8::try_from(kind).expect("u8")];
+            bytes.extend_from_slice(&input);
+            let mut u = Unstructured::new(&bytes);
+            share(&mut u).expect("share");
+            assert_eq!(u.len(), left(&input, *run), "byte {kind}");
+            if kind < 5 {
+                assert_ne!(left(&input, *run), epss_left, "run {kind} is not epss");
+            }
+        }
+    }
+
+    #[test]
+    fn the_answer_of_a_server_is_an_object_two_times_in_three() {
+        let object = payload(&mut Unstructured::new(&[0, 0, 0, 0])).expect("payload");
+        assert!(matches!(object, Json::Object(_)), "{object:?}");
+        // Not an object: a string (kind 4).
+        let other = payload(&mut Unstructured::new(&[2, 4, 0, 0, 0, 0])).expect("payload");
+        assert!(matches!(other, Json::Str(_)), "{other:?}");
+    }
+
+    #[test]
+    fn the_saved_ledger_is_read_back_as_written() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("sharing.jsonl");
+        std::fs::write(&path, b"{\"a\":1}\n").expect("write");
+        assert_eq!(read_back(&path), b"{\"a\":1}\n");
+    }
+
+    #[test]
+    fn a_record_whose_identity_is_empty_is_not_expected_back() {
+        let at = KEYS
+            .iter()
+            .position(|key| *key == "object_uuid")
+            .expect("key");
+        // One record: a member `object_uuid` holding the empty string (the
+        // first of the strings); the other two identity keys are set, that
+        // one is left; no second record.
+        let bytes = [
+            1,
+            1,
+            0,
+            u8::try_from(at).expect("u8"),
+            4,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        ledger_records(&mut Unstructured::new(&bytes)).expect("run");
+    }
+
+    /// A record with the three identity keys set, each to `"a"` (the first of
+    /// the five picks), and no other member.
+    const RECORD: [u8; 7] = [0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn a_record_with_an_identity_is_expected_back_once() {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&RECORD);
+        bytes.push(0);
+        ledger_records(&mut Unstructured::new(&bytes)).expect("run");
+    }
+
+    #[test]
+    fn a_record_put_again_replaces_the_one_before() {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&RECORD);
+        bytes.push(1);
+        bytes.extend_from_slice(&RECORD);
+        bytes.push(0);
+        ledger_records(&mut Unstructured::new(&bytes)).expect("run");
+    }
+}

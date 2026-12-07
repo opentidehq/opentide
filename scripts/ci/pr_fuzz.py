@@ -356,6 +356,9 @@ def shards_for(selection: Selection) -> list[dict[str, Any]]:
                 "name": str(index + 1),
                 # `nightly_fuzz.py shard` keeps each target's figures under its class (a KeyError
                 # without one: every shard of the PR tier died after its first target, #2978).
+                # The PR tier keeps no corpus (nothing is committed or carried): no `cmin`, which
+                # took 140-280 s after a 120 s run (#2978).
+                "cmin": False,
                 "class": "pr",
                 "class_minutes": selection.minutes,
                 "floors": {},

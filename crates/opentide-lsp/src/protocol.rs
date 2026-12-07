@@ -1064,4 +1064,13 @@ mod tests {
         assert_eq!((id, code), (json!(3), ErrorCode::InvalidRequest as i32));
         assert!(matches!(frame_of(""), Frame::Invalid { .. }));
     }
+
+    #[test]
+    fn a_frame_with_an_empty_body_is_an_error_not_an_invalid_request() {
+        // A body of no bytes is no message to answer: `Content-Length: 0` ends the input
+        // with the parse error, as a header that cannot be framed does.
+        let mut reader: &[u8] = b"Content-Length: 0\r\n\r\n";
+        let err = read_frame(&mut reader).err().expect("an error");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
 }

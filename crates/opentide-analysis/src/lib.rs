@@ -962,6 +962,12 @@ fn query_signature_help(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_kql_query_with_no_exclusions_compiles_to_its_own_text() {
+        let text = "SecurityEvent | where EventID == 4688 | take 1";
+        assert_eq!(compiled_kql(text, "tenant"), text);
+    }
+
     /// A query in `language` that parses, and one that does not.
     /// `LanguageId` is non-exhaustive, so this `match` and the ones in this
     /// crate have a wildcard arm: a language added to `QUERY_LANGUAGES`

@@ -768,6 +768,7 @@ def test_a_pr_shard_has_no_floor_and_files_figures_under_the_prs_minutes() -> No
     selection = pf.select([("crates/opentide-kql/src/a.rs", 3)], targets, real_metadata())
     for shard in pf.shards_for(selection):
         assert shard["floors"] == {} and shard["class_minutes"] == pf.MINUTES
+        assert shard["cmin"] is False, "the PR tier keeps no corpus: `cmin` cost 140-280 s"
 
 
 def test_the_selection_writes_the_runs_of_the_corpus_and_of_the_engine(

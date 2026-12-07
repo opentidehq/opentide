@@ -450,7 +450,10 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
             failed.append(f"{target}: run exited {code}")
         keep_stats(chosen, target, out, args.work)
         corpus = out / "corpus"
-        if corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
+        # A plan may skip the minimising (`"cmin": false`): the PR tier keeps no corpus, and `cmin`
+        # on the carried one took 140-280 s of a 120 s run (#2978).
+        minimise = chosen.get("cmin", True)
+        if minimise and corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
             # The unminimised corpus is better than none.
             failed.append(f"{target}: cmin failed")
             shutil.copytree(corpus, args.work / "corpus" / target, dirs_exist_ok=True)

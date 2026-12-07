@@ -15656,3 +15656,33 @@ kql_parse_error error 0:19-0:24 KQL syntax error: `where` is a keyword; to use i
 39..40 operator.pipe
 41..45 keyword
 46..48 number
+== oracles/kql/white_space_byte_order_mark.kql
+0..13 type
+16..17 operator.pipe
+18..23 keyword
+24..31 property
+32..34 operator
+35..39 number
+42..43 operator.pipe
+44..48 keyword
+51..53 number
+== oracles/kql/white_space_line_separator.broken.kql
+kql_parse_error error 0:13-0:14 KQL syntax error: unexpected input after the query; expected `|`
+0..13 type
+16..17 operator.pipe
+23..25 number
+== oracles/kql/white_space_next_line.broken.kql
+kql_parse_error error 0:13-0:14 KQL syntax error: unexpected input after the query; expected `|`
+0..13 type
+15..16 operator.pipe
+22..24 number
+== oracles/kql/white_space_paragraph_separator.broken.kql
+kql_parse_error error 0:13-0:14 KQL syntax error: unexpected input after the query; expected `|`
+0..13 type
+16..17 operator.pipe
+23..25 number
+== oracles/kql/white_space_vertical_tab.broken.kql
+kql_parse_error error 0:13-0:14 KQL syntax error: unexpected input after the query; expected `|`
+0..13 type
+14..15 operator.pipe
+21..23 number
