@@ -700,7 +700,7 @@ fn mine_for(choice: u32) -> &'static str {
 }
 
 /// A configuration written from drawn parts, and what must survive.
-fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+fn drawn_parts(u: &mut Unstructured<'_>) -> arbitrary::Result<Drawn> {
     let newline = if u.arbitrary()? { "\r\n" } else { "\n" };
     let bom = if u.arbitrary()? { "\u{feff}" } else { "" };
     let trailing = if u.arbitrary()? { "," } else { "" };
@@ -711,11 +711,7 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             return Ok(String::new());
         }
         let mark = format!("mark-{at}-{}", u.int_in_range(0..=99)?);
-        let text = if block && at.is_multiple_of(2) {
-            format!("/* {mark} */")
-        } else {
-            format!("// {mark}")
-        };
+        let text = comment_text(block, at, &mark);
         marks.push(mark);
         Ok(text)
     };
@@ -728,6 +724,46 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let text = format!(
         "{bom}{c0}{newline}{{{newline}  {c1}{newline}  \"servers\": {{ {c2}{newline}    {mine}{newline}    \"other\": {{\"command\": \"other\", \"args\": [\"a\", \"b\"]}}{trailing}{newline}    {c3}{newline}  }},{newline}  \"unrelated\": [1, 2]{trailing} {c4}{newline}}}{newline}"
     );
+    Ok(Drawn {
+        text,
+        marks,
+        mine,
+        newline,
+        bom: !bom.is_empty(),
+    })
+}
+
+/// A configuration drawn from parts: its text and what the checks need.
+struct Drawn {
+    text: String,
+    /// The comments' marks, each of which must survive a merge.
+    marks: Vec<String>,
+    /// The `opentide` entry the file already has.
+    mine: &'static str,
+    newline: &'static str,
+    /// Whether the text starts with a byte-order mark.
+    bom: bool,
+}
+
+/// The comment holding `mark` at place `at`: a block at an even place when
+/// `block`, a line comment otherwise.
+fn comment_text(block: bool, at: usize, mark: &str) -> String {
+    if block && at.is_multiple_of(2) {
+        format!("/* {mark} */")
+    } else {
+        format!("// {mark}")
+    }
+}
+
+/// A configuration written from drawn parts, and what must survive.
+fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let Drawn {
+        text,
+        marks,
+        mine,
+        newline,
+        bom,
+    } = drawn_parts(u)?;
     let template = Json::parse(TEMPLATE).unwrap_or(Json::Null);
     let before = jsonc::parse(&text);
     for keeping in [false, true] {
@@ -746,11 +782,7 @@ fn drawn(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
                 "comment {mark} lost: {text:?} -> {out:?}"
             );
         }
-        assert_eq!(
-            out.starts_with('\u{feff}'),
-            !bom.is_empty(),
-            "byte-order mark: {out:?}"
-        );
+        assert_eq!(out.starts_with('\u{feff}'), bom, "byte-order mark: {out:?}");
         if newline == "\r\n" {
             assert!(
                 !out.replace("\r\n", "").contains('\n'),
@@ -1294,5 +1326,42 @@ mod tests {
         );
         assert_eq!(round_trips("{}"), Some("{}".to_owned()));
         assert_eq!(round_trips("{\"a\": "), None);
+    }
+
+    #[test]
+    fn a_comment_is_a_block_at_an_even_place_when_asked_and_a_line_otherwise() {
+        assert_eq!(comment_text(true, 0, "m"), "/* m */");
+        assert_eq!(comment_text(true, 2, "m"), "/* m */");
+        assert_eq!(comment_text(true, 1, "m"), "// m");
+        assert_eq!(comment_text(false, 0, "m"), "// m");
+        assert_eq!(comment_text(false, 2, "m"), "// m");
+    }
+
+    #[test]
+    fn a_drawn_configuration_has_the_comments_the_bom_and_the_endings_its_draws_say() {
+        // Draws that are all false: no comment, no mark, LF, no BOM.
+        let plain = drawn_parts(&mut Unstructured::new(&[0; 64])).expect("parts");
+        assert!(
+            plain.marks.is_empty() && !plain.bom && plain.newline == "\n",
+            "{:?}",
+            plain.marks
+        );
+        assert!(!plain.text.contains("//") && !plain.text.contains("/*"));
+        // Draws that are all true: five comments, a BOM, CRLF, a trailing comma.
+        let full = drawn_parts(&mut Unstructured::new(&[0xff; 64])).expect("parts");
+        assert_eq!(full.marks.len(), 5);
+        assert!(full.bom && full.newline == "\r\n");
+        assert!(full.text.starts_with('\u{feff}'));
+        assert!(full.text.contains("/* mark-0-"), "{}", full.text);
+        assert!(full.text.contains("// mark-1-"), "{}", full.text);
+        assert!(
+            full.text.contains("\"unrelated\": [1, 2], "),
+            "a trailing comma: {}",
+            full.text
+        );
+        assert!(!plain.text.contains("[1, 2],"));
+        for mark in &full.marks {
+            assert!(full.text.contains(mark.as_str()));
+        }
     }
 }
