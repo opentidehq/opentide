@@ -2748,4 +2748,34 @@ mod tests {
         assert_eq!(id_for(3), 1_000_003);
         assert_eq!(id_for(5), 1_000_005);
     }
+
+    /// A save of an open buffer writes its text to disk and is reported twice:
+    /// `didSave`, then the watcher (a create when the file was not on disk).
+    #[test]
+    fn a_save_writes_the_buffer_and_is_reported_as_a_change_or_a_creation() {
+        let open = |file| Op::Open {
+            file,
+            text: "new".to_string(),
+        };
+        let model = model_watching(
+            true,
+            vec![open(0), edit(0, 3, "XY", 0), Op::Save { file: 0 }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[2].message["method"], "textDocument/didSave");
+        assert_eq!(sent[2].effects.len(), 1);
+        assert!(matches!(&sent[2].effects[0], Effect::Write(path, text)
+            if path == Path::new("/ws/objects/rules/a.yaml") && text == "XY"));
+        assert_eq!(model.disk[0].as_deref(), Some("XY"));
+        assert_eq!(sent[3].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[3].message["params"]["changes"][0]["type"], 2);
+        // File 1 is not on disk: the save creates it.
+        let model = model_watching(true, vec![open(1), Op::Save { file: 1 }]);
+        let sent = made(&model);
+        assert_eq!(model.disk[1].as_deref(), Some("new"));
+        assert_eq!(sent[2].message["params"]["changes"][0]["type"], 1);
+        // A save of a buffer that is not open does nothing.
+        assert!(made(&model_watching(true, vec![Op::Save { file: 0 }])).is_empty());
+    }
 }
