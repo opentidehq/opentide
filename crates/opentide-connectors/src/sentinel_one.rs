@@ -1203,6 +1203,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tenant_is_reached_with_the_connectors_retries_and_the_default_timeout() {
+        let settings = http_settings();
+        assert_eq!(settings.retry, crate::retry::RetryPolicy::standard());
+        assert_ne!(settings.retry, crate::retry::RetryPolicy::none());
+        let default = HttpSettings::default();
+        assert_eq!(
+            settings,
+            HttpSettings {
+                retry: crate::retry::RetryPolicy::standard(),
+                ..default
+            }
+        );
+    }
+
+    #[test]
     fn only_the_outer_pipeline_is_left_outside_parentheses() {
         // A closing parenthesis ends the blanking: what follows it is the outer pipeline.
         assert_eq!(outside_parentheses("a (b) c"), "a     c");
