@@ -160,7 +160,12 @@ const SYSTEMS: &[&str] = &[
 /// A string for a TOML value: odd characters, blanks that trimming removes,
 /// the empty string.
 fn string(u: &mut Unstructured<'_>) -> Result<String> {
-    Ok(match u.int_in_range(0..=7)? {
+    string_for(u.int_in_range(0..=7)?, u)
+}
+
+/// The string a draw picks.
+fn string_for(choice: u32, u: &mut Unstructured<'_>) -> Result<String> {
+    Ok(match choice {
         0 => String::new(),
         1 => "  ".to_owned(),
         2 => format!(" {} ", u.arbitrary::<String>()?),
@@ -1142,5 +1147,25 @@ mod tests {
             }
         }
         assert!(pieces && slow && own, "{pieces} {slow} {own}");
+    }
+
+    #[test]
+    fn a_toml_string_draw_picks_each_kind() {
+        let own = [b'x', b'y', b'z', b'w', 4, 5, 6, 7, 8, 9, 10, 11];
+        let pick = |choice| string_for(choice, &mut Unstructured::new(&own)).expect("a string");
+        assert_eq!(pick(0), "");
+        assert_eq!(pick(1), "  ");
+        let padded = pick(2);
+        assert!(
+            padded.starts_with(' ') && padded.ends_with(' ') && padded.len() > 2,
+            "{padded:?}"
+        );
+        assert_eq!(pick(3), "logs-*");
+        assert_eq!(pick(4), "Sec*_CL");
+        assert_eq!(pick(5), "tab\tnew\nline\"quote'\\");
+        for choice in [6, 7, 99] {
+            let own_text = pick(choice);
+            assert!(!own_text.is_empty() && own_text != padded, "{own_text:?}");
+        }
     }
 }
