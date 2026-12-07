@@ -633,7 +633,8 @@ mod tests {
 
     #[test]
     fn a_generated_shard_is_json_whose_platforms_and_ids_come_from_the_pools() {
-        let (mut platforms, mut tenants, mut ids) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let (mut platforms, mut tenants, mut ids) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         for seed in 0..60u8 {
             let data: Vec<u8> = (0..400u32)
                 .map(|at| u8::try_from((at * 31 + u32::from(seed) * 7919) % 256).unwrap_or(0))
@@ -702,10 +703,7 @@ mod tests {
         fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
             self.0.kind(path)
         }
-        fn read_dir(
-            &self,
-            path: &Path,
-        ) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
             self.0.read_dir(path)
         }
         fn resolve(&self, path: &Path) -> std::path::PathBuf {

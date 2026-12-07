@@ -864,7 +864,12 @@ mod tests {
         assert_eq!(before(&[3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT + 1)), 0);
         assert!(before(&[3, 0, 1, 2, 3, 0, 1, 2, 3], &"a".repeat(MAX_TEXT)) > 0);
         // Characters, not bytes: a boundary never cuts one.
-        before(&[12, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 1, 2, 3], "é😀é");
+        before(
+            &[
+                12, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 1, 2, 3,
+            ],
+            "é😀é",
+        );
     }
 
     #[test]
