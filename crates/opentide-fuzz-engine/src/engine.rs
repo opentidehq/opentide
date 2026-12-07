@@ -326,6 +326,11 @@ fn initial_inputs(options: &Options, with_seeds: bool) -> Vec<PathBuf> {
 
 /// Takes `carry`'s entries into the corpus without running them, and tells the feedback what
 /// the run that loaded them saw.
+///
+/// Entries added this way carry no `MapIndexesMetadata` (the edges each one touched): only
+/// a scheduler that reads it (a minimising or weighted one) would miss it, and `QueueScheduler`
+/// does not. Saving an entry again under its hash name writes no second file: LibAFL keeps a
+/// counter in a hidden lock file and writes the content once.
 fn take_in<F, S, Sc>(
     fuzzer: &mut impl HasScheduler<F, S, Scheduler = Sc>,
     state: &mut S,
@@ -335,12 +340,13 @@ where
     S: HasCorpus<BytesInput> + HasNamedMetadata,
     Sc: Scheduler<BytesInput, S>,
 {
-    if let Ok(metadata) = state.named_metadata_mut::<MapFeedbackMetadata<u8>>("edges") {
-        // LibAFL leaves the map empty and sizes it at the first input it judges.
-        metadata.history_map.clear();
-        metadata.history_map.extend_from_slice(&carry.history);
-        metadata.num_covered_map_indexes = metadata.history_map.iter().filter(|&&h| h > 0).count();
-    }
+    // The feedback adds this metadata when the state is made: its absence is a bug, and an
+    // unprimed history would count every carried entry as new coverage.
+    let metadata = state.named_metadata_mut::<MapFeedbackMetadata<u8>>("edges")?;
+    // LibAFL leaves the map empty and sizes it at the first input it judges.
+    metadata.history_map.clear();
+    metadata.history_map.extend_from_slice(&carry.history);
+    metadata.num_covered_map_indexes = metadata.history_map.iter().filter(|&&h| h > 0).count();
     for input in &carry.inputs {
         let id = state.corpus_mut().add(Testcase::new(input.clone()))?;
         fuzzer.scheduler_mut().on_add(state, id)?;
@@ -983,6 +989,16 @@ mod tests {
         assert_eq!(done.report.corpus, 12, "{:?}", done.report);
         assert_eq!(done.report.executions, 0, "{:?}", done.report);
         assert_eq!(done.report.start_edges, scan.report.end_edges);
+        // The scan saved each entry; taking them in again writes no second file.
+        let files = |hidden: bool| {
+            std::fs::read_dir(options.out.join("corpus"))
+                .expect("the corpus folder")
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with('.') == hidden)
+                .count()
+        };
+        assert_eq!(files(false), 12, "one file for each entry, none twice");
+        assert_eq!(files(true), 12, "one lock file for each entry");
     }
 
     #[test]
