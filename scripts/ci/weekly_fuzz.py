@@ -475,12 +475,17 @@ def ensure_epic_label(run_gh: Run, repo: str) -> None:
 
 # --- The canary ----------------------------------------------------------------
 
-#: A mutant the replay is known to catch, which each shard runs before its sample: the
-#: first `cut` of Kibana KQL's parser entry point, replaced by "" (the saved corpus's
-#: `kuery` inputs reach it). If it survives, the replay is no judge in this run.
+#: A mutant the replay is known to catch, which each shard runs before its sample: Kibana KQL's
+#: `debug_lex` replaced by `vec![]`, which the target's lexeme-tiling check fails on (about 25 s of
+#: replay, the saved corpus loaded or not). Not an entry point: `analyze -> Default::default()` and
+#: `parse_tree -> 0` survive the `_saved` replay, as `cut -> ""` does. If it survives, the replay
+#: is no judge in this run.
 CANARY_PACKAGE = "opentide-kuery"
 CANARY_FILE = "crates/opentide-kuery/src/lib.rs"
-CANARY_FILTER = rust_regex('replace cut -> &str with ""')[1:-1]
+CANARY_FILTER = r"replace debug_lex -> .* with vec!\[\]$"
+#: Seconds a mutant's tests may take: cargo-mutants' default with `--baseline skip` is 300 s,
+#: and a replay that outgrows it would count as a timeout, which is a catch.
+MUTANT_TIMEOUT = 900
 
 
 def canary_arguments() -> list[str]:

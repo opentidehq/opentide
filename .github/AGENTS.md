@@ -331,8 +331,9 @@ trigger stays harmless.
   `scripts/ci/last_release.toml`) and of the current build, and feeds the vendor oracles: `oracles`
   calls oracle.yml with its `feed` input, which runs only the oracles that read a feed (Kusto.Language,
   the Elastic and Lucene parsers, YARA-X, Falco) and reports, never fails on, a disagreement; each is a `::warning::` and `differential-report` files one
-  issue per oracle and signature (label `fuzz-differential`, deduped by key, at most 3 a run). The two report
-  jobs alone hold `issues: write`. A release
+  issue per oracle and signature (label `fuzz-differential`, deduped by key, at most 3 a run). The signature is coarse (the language, the engine's verdict and codes, the
+  reference's verdict; not the query's words), so two different bugs that share one are a single issue, and
+  a closed one hides the later ones until its key changes. The two report jobs alone hold `issues: write`. A release
   moves the pin (release-management, step 5). `scripts/ci/weekly_fuzz.py` holds the logic (tests:
   `tests/test_ci/test_weekly_fuzz.py`); it reuses `nightly_mutants.py`'s shard packing, `mutants.out`
   reader, survivor keys and issue format.

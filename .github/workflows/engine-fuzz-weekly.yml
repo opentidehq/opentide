@@ -169,14 +169,14 @@ jobs:
         timeout-minutes: 40
         run: cargo nextest run --package opentide-fuzz --locked --profile mutants --test replay -E "${REPLAY_FILTER}"
       # The canary: one mutant the replay is known to catch (a replaced return in Kibana
-      # KQL's entry point, which the saved corpus reaches). If it survives, the replay is
-      # no judge in this run, and the shard fails before it spends its box.
+      # KQL's `debug_lex`, which the lexeme-tiling check of the replay fails on). If it survives,
+      # the replay is no judge in this run, and the shard fails before it spends its box.
       - name: Canary, a mutant the replay must catch
         run: |
           python3 scripts/ci/weekly_fuzz.py canary-args > "${RUNNER_TEMP}/canary.txt"
           mapfile -t canary < "${RUNNER_TEMP}/canary.txt"
           status=0
-          cargo mutants --in-place "${canary[@]}" --baseline skip --timeout-multiplier 3 \
+          cargo mutants --in-place "${canary[@]}" --baseline skip --timeout 900 \
             --caught --unviable --cargo-test-arg=--profile=mutants \
             --output replay-canary -- --test replay -E "${REPLAY_FILTER}" || status=$?
           case "${status}" in 0 | 2 | 3) ;; *) echo "::error::the canary: cargo mutants exited ${status}"; exit 1 ;; esac
@@ -191,7 +191,7 @@ jobs:
             > "${RUNNER_TEMP}/replay-scope.txt"
           mapfile -t scope < "${RUNNER_TEMP}/replay-scope.txt"
           timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
-            cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout-multiplier 3 \
+            cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout 900 \
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output replay-shard -- --test replay -E "${REPLAY_FILTER}" || status=$?
           echo "${status}" > replay-shard/status

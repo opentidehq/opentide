@@ -928,10 +928,13 @@ def test_the_canary_is_one_mutant_judged_by_the_replay() -> None:
     assert argv[:4] == ["--package", "opentide-kuery", "--test-package", "opentide-fuzz"]
     assert argv[argv.index("-f") + 1] == "crates/opentide-kuery/src/lib.rs"
     pattern = argv[argv.index("--re") + 1]
-    assert re.search(pattern, 'crates/opentide-kuery/src/lib.rs:21:5: replace cut -> &str with ""')
-    assert not re.search(
-        pattern, 'crates/opentide-kuery/src/lib.rs:21:5: replace cut -> &str with "xyzzy"'
+    lex = (
+        "crates/opentide-kuery/src/lib.rs:153:5: "
+        "replace debug_lex -> Vec<(String, std::ops::Range<usize>)>"
     )
+    assert re.search(pattern, f"{lex} with vec![]")
+    assert not re.search(pattern, f"{lex} with vec![(String::new(), Range::new())]")
+    assert not re.search(pattern, 'lib.rs:21:5: replace cut -> &str with ""')
 
 
 def canary_out(tmp_path: Path, **outcomes: list[str]) -> argparse.Namespace:
