@@ -3905,3 +3905,5 @@ mod tests {
         }
     }
 }
+
+// measurement (#2978): a one-line change that selects the kql target
