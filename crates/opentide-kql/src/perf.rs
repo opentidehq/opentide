@@ -197,6 +197,9 @@ enum Kind {
     String,
     /// A number (`2`, `1.5`, `10m`): a scalar, never a table (`2 * 3`).
     Number,
+    /// Any other token (an operator, a bracket, a character no token takes):
+    /// it takes the place it stands in, so a `*` after it is no table.
+    Other,
 }
 
 struct Tok {
@@ -205,128 +208,35 @@ struct Tok {
     kind: Kind,
 }
 
+/// The tokens the scope checks read: the lexer's lexemes (`lexer::lex_kql`),
+/// trivia left out, so a string, a verbatim string, a comment and a fence end
+/// where the lexer ends them (#2915). A word is any lexeme that starts with a
+/// letter or `_` (names, keywords, word operators, a hyphen keyword whole); a
+/// quoted name (`['x']`) counts as a string, as its quotes did.
 fn tokenize(source: &str) -> Vec<Tok> {
-    let bytes = source.as_bytes();
-    let mut i = 0;
-    let mut out = Vec::new();
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if c == b'@' && matches!(bytes.get(i + 1), Some(b'"' | b'\'')) {
-            let quote = bytes[i + 1];
-            let start = i;
-            i += 2;
-            while i < bytes.len() && bytes[i] != quote {
-                i += 1;
-            }
-            i = (i + 1).min(bytes.len());
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::String,
-            });
-            continue;
-        }
-        if c == b'"' || c == b'\'' {
-            let start = i;
-            i = end_quoted(bytes, i);
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::String,
-            });
-            continue;
-        }
-        if let Some(kind) = punctuation(c) {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind,
-            });
-            i += 1;
-            continue;
-        }
-        if c.is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
-                i += 1;
-            }
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::Number,
-            });
-            continue;
-        }
-        if c.is_ascii_alphabetic() || c == b'_' {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
-            {
-                i += 1;
-            }
-            #[expect(
-                clippy::string_slice,
-                reason = "`start..i` is a run of ASCII name bytes: char boundaries"
-            )]
-            let word = &source[start..i];
-            out.push(Tok {
-                start,
-                end: i,
-                kind: Kind::Word(word.to_string()),
-            });
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-/// The kind of a one-byte punctuation token.
-fn punctuation(c: u8) -> Option<Kind> {
-    match c {
-        b'*' => Some(Kind::Star),
-        b'|' => Some(Kind::Pipe),
-        b'(' => Some(Kind::LParen),
-        b')' => Some(Kind::RParen),
-        b';' => Some(Kind::Semi),
-        _ => None,
-    }
-}
-
-fn end_quoted(bytes: &[u8], start: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    bytes.len()
+    use crate::syntax::SyntaxKind as K;
+    crate::lexer::lex_kql(source)
+        .into_iter()
+        .filter_map(|l| {
+            let (start, end) = (usize::from(l.range.start()), usize::from(l.range.end()));
+            let text = source.get(start..end)?;
+            let kind = match K::from_raw(l.kind) {
+                K::WHITESPACE | K::COMMENT => return None,
+                K::STRING | K::QUOTED_IDENT => Kind::String,
+                K::NUMBER | K::TIMESPAN => Kind::Number,
+                K::STAR => Kind::Star,
+                K::PIPE => Kind::Pipe,
+                K::L_PAREN => Kind::LParen,
+                K::R_PAREN => Kind::RParen,
+                K::SEMICOLON => Kind::Semi,
+                _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
+                    Kind::Word(text.to_string())
+                }
+                _ => Kind::Other,
+            };
+            Some(Tok { start, end, kind })
+        })
+        .collect()
 }
 
 enum SearchShape {
@@ -418,7 +328,7 @@ fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
                 if at_source {
                     at_source = false;
                 }
@@ -476,7 +386,7 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
                 at_source = false;
                 after_pipe = false;
             }
@@ -701,6 +611,38 @@ mod tests {
         assert!(has(
             "search in (SecurityEvent, *) \"error\"",
             codes::KQL_WILDCARD_TABLE
+        ));
+    }
+
+    /// The scope checks read the query's tokens as the lexer does (#2915): a
+    /// verbatim string takes a backslash as itself and `""` as a quote, a
+    /// backslash before a line break leaves a string open to the end, and a
+    /// `search` the lexer reads as code is one.
+    #[test]
+    fn the_scope_checks_read_strings_as_the_lexer_does() {
+        // `@"a""\"` is one verbatim string: the `search` after it is a statement.
+        assert!(has(
+            "print @\"a\"\"\\\" ; search x ; \"z\"",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // `@'a''\'` likewise.
+        assert!(has(
+            "print @'a''\\' ; search x ; 'z'",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // A backslash before a line break leaves the string open: no `search`
+        // follows it, only more of the string.
+        assert!(!has(
+            "print \"a\\\n\" ; search x",
+            codes::KQL_UNSCOPED_SEARCH
+        ));
+        // A comment hides a `search`; a string's `//` is no comment.
+        assert!(!has("print 1 // ; search x", codes::KQL_UNSCOPED_SEARCH));
+        assert!(has("print \"//\" ; search x", codes::KQL_UNSCOPED_SEARCH));
+        // A fenced string hides what it holds.
+        assert!(!has(
+            "print ```\n; search x\n```",
+            codes::KQL_UNSCOPED_SEARCH
         ));
     }
 
