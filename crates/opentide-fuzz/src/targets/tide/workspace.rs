@@ -1319,6 +1319,29 @@ fn overlay_kind(family: &str) -> ObjectKind {
     }
 }
 
+/// Whether a file written at `path` is where a full load reads it: it is a file already, or its
+/// folder is there.
+fn has_a_place(fs: &MemoryFs, path: &Path) -> bool {
+    fs.is_file(path) || path.parent().is_some_and(|dir| fs.is_dir(dir))
+}
+
+/// Whether every signal the objectives define is in the index once: the count of the signals the
+/// objective files list is the index's.
+fn signals_are_defined_once(index: &opentide_workspace::Index) -> bool {
+    let defined: usize = index
+        .objects
+        .get("objective")
+        .into_iter()
+        .flat_map(|members| members.values())
+        .filter_map(|object| {
+            let root = object.document.root_node()?;
+            let signals = root.get("objective")?.get("signals")?;
+            Some(signals.items().map_or(0, |items| items.len()))
+        })
+        .sum();
+    defined == index.signals.len()
+}
+
 /// Puts new documents in an index the way the in-flight preview does
 /// (`Index::overlay`, `reindex_signals`, `refresh_references`): the index is
 /// then the one a full load of the written files makes.
@@ -1391,7 +1414,7 @@ fn overlay_check(
             continue;
         };
         // A new file takes the place a full load finds it at.
-        if !fs.is_file(&path) && path.parent().is_none_or(|dir| !fs.is_dir(dir)) {
+        if !has_a_place(fs, &path) {
             continue;
         }
         fs.write(&path, bytes);
@@ -1408,19 +1431,7 @@ fn overlay_check(
     };
     // A signal two objectives define belongs to one of them, by the order the
     // files are read in: an overlay has no such order to follow.
-    let defined: usize = fresh
-        .index()
-        .objects
-        .get("objective")
-        .into_iter()
-        .flat_map(|members| members.values())
-        .filter_map(|object| {
-            let root = object.document.root_node()?;
-            let signals = root.get("objective")?.get("signals")?;
-            Some(signals.items().map_or(0, |items| items.len()))
-        })
-        .sum();
-    if defined != fresh.index().signals.len() {
+    if !signals_are_defined_once(fresh.index()) {
         return;
     }
     let (overlaid, loaded) = (projection(&index), projection(fresh.index()));
@@ -1832,5 +1843,50 @@ mod tests {
         assert_eq!(overlay_kind("threat"), ObjectKind::ThreatV1_0);
         assert_eq!(overlay_kind("objective"), ObjectKind::ObjectiveV1_0);
         assert_eq!(overlay_kind("anything else"), ObjectKind::ObjectiveV1_0);
+    }
+
+    #[test]
+    fn a_new_file_has_a_place_where_it_is_or_its_folder_is() {
+        let fs = MemoryFs::new();
+        fs.create_dir("/w/objects/rules");
+        fs.write("/w/objects/rules/a.yaml", "x");
+        assert!(
+            has_a_place(&fs, Path::new("/w/objects/rules/a.yaml")),
+            "a file that is there"
+        );
+        assert!(
+            has_a_place(&fs, Path::new("/w/objects/rules/new.yaml")),
+            "a new file in a folder"
+        );
+        assert!(
+            !has_a_place(&fs, Path::new("/w/objects/missing/new.yaml")),
+            "its folder is not there"
+        );
+        assert!(!has_a_place(&fs, Path::new("")), "no folder at all");
+    }
+
+    #[test]
+    fn the_signals_of_the_objectives_are_counted_against_the_index() {
+        let (mut once, mut other) = (0, 0);
+        for (_, _, workspace) in spread_workspaces(0..200) {
+            if signals_are_defined_once(workspace.index()) {
+                once += 1;
+            } else {
+                other += 1;
+            }
+        }
+        assert!(
+            once > 0,
+            "no workspace of the spread defines each signal once"
+        );
+        assert!(
+            other > 0,
+            "no workspace of the spread defines a signal twice"
+        );
+        // A signal is defined twice only by an input made to (4 of 200 workspaces of the spread).
+        assert!(
+            once > other * 10,
+            "{once} define each signal once, {other} do not"
+        );
     }
 }
