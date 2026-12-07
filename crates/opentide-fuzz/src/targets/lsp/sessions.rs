@@ -2565,4 +2565,321 @@ mod tests {
         check(&plan, Mode::Stepwise);
         assert_eq!(RERUNS.load(Ordering::Relaxed), 0);
     }
+
+    /// The supplied documents are `{ uri, text }` in number order, under the
+    /// objects folder of the workspace.
+    #[test]
+    fn the_supplied_documents_are_listed_by_number_under_the_workspace() {
+        let supplied = BTreeMap::from([(2, "two".to_string()), (0, "zero".to_string())]);
+        assert_eq!(
+            supplied_documents(&supplied, Path::new("/ws")),
+            json!([
+                { "uri": "file:///ws/objects/rules/supplied-0.yaml", "text": "zero" },
+                { "uri": "file:///ws/objects/rules/supplied-2.yaml", "text": "two" },
+            ])
+        );
+        assert_eq!(
+            supplied_uri(Path::new("/w"), 7),
+            "file:///w/objects/rules/supplied-7.yaml"
+        );
+        assert_eq!(
+            supplied_documents(&BTreeMap::new(), Path::new("/ws")),
+            json!([])
+        );
+    }
+
+    /// Every byte the same, so the draw does not depend on the order the bytes
+    /// are read in.
+    fn same(byte: u8) -> Vec<u8> {
+        vec![byte; 8]
+    }
+
+    /// A rule is drawn as a Tide rule for 0 to 3, as broken YAML for 4 and as
+    /// nothing for 5.
+    #[test]
+    fn a_rule_is_drawn_as_a_rule_broken_yaml_or_nothing() {
+        for byte in 0..=3 {
+            let text = rule_text(&mut Unstructured::new(&same(byte))).expect("a rule");
+            assert!(text.starts_with("name: Rule "), "{byte}: {text}");
+            assert!(text.contains("sentinel:"), "{byte}: {text}");
+        }
+        assert_eq!(
+            rule_text(&mut Unstructured::new(&same(4))).expect("a rule"),
+            "name: [\n"
+        );
+        assert_eq!(
+            rule_text(&mut Unstructured::new(&same(5))).expect("a rule"),
+            ""
+        );
+    }
+
+    /// A new file's text follows its language; the sixth draw is arbitrary
+    /// text for any of them.
+    #[test]
+    fn a_new_file_has_the_text_of_its_language() {
+        let kql = "SecurityEvent\n| where EventID == 4688\n| take 10\n";
+        let spl = "index=main sourcetype=WinEventLog | stats count by host\n";
+        let yara = "rule r : tag {\n  strings:\n    $a = \"x\"\n  condition:\n    $a\n}\n";
+        for byte in 0..=4 {
+            let text = |file| file_text(&mut Unstructured::new(&same(byte)), file).expect("text");
+            assert_eq!(text(3), kql);
+            assert_eq!(text(4), spl);
+            assert_eq!(text(5), yara);
+            for file in 0..=2 {
+                let rule = text(file);
+                if byte == 4 {
+                    assert_eq!(rule, "name: [\n");
+                } else {
+                    assert!(rule.starts_with("name: Rule "), "{file} {byte}: {rule}");
+                }
+            }
+        }
+        for file in 0..FILES.len() {
+            let text = file_text(&mut Unstructured::new(&same(5)), file).expect("text");
+            assert!(text.len() <= 120);
+            assert!(
+                ![kql, spl, yara].contains(&text.as_str()) && !text.starts_with("name: Rule "),
+                "{file}: {text:?}"
+            );
+        }
+    }
+
+    /// The end of a session asks what the advertised requests answer, for each
+    /// open document, then reads the buffers back and shuts down.
+    #[test]
+    fn a_session_ends_with_its_comparisons_its_reads_and_the_shutdown() {
+        let mut model = model_after(
+            "abc",
+            vec![Op::Open {
+                file: 0,
+                text: String::new(),
+            }],
+        );
+        let before = model.sent.len();
+        finish(&mut model);
+        let sent = &model.sent[before..];
+        let methods: Vec<&str> = sent
+            .iter()
+            .map(|sent| sent.message["method"].as_str().expect("a method"))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "textDocument/documentSymbol",
+                "textDocument/semanticTokens/full",
+                "textDocument/formatting",
+                "opentide/fs/read",
+                "shutdown",
+                "exit",
+            ]
+        );
+        let uri = model.uri(0);
+        for (index, expected) in [
+            json!({ "textDocument": { "uri": uri } }),
+            json!({ "textDocument": { "uri": uri } }),
+            json!({ "textDocument": { "uri": uri },
+                "options": { "tabSize": 2, "insertSpaces": true } }),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(&sent[index].message["params"], expected);
+        }
+        // The shutdown is the last id taken, and the next one is after it.
+        let shutdown = sent[4].id.expect("an id");
+        assert_eq!(shutdown, 5);
+        assert_eq!(model.next_id, shutdown + 1);
+        assert_eq!(
+            sent[5].message,
+            json!({ "jsonrpc": "2.0", "method": "exit" })
+        );
+    }
+
+    /// What the disk holds at the start: the folders, and the files of the plan.
+    #[test]
+    fn the_disk_is_prepared_with_the_folders_and_the_files_of_the_plan() {
+        let scratch = tempfile::tempdir().expect("a directory");
+        let base = scratch.path().join("ws");
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some("name: x\n".to_string());
+        disk[3] = Some("T\n".to_string());
+        let plan = Plan {
+            init: Init::default(),
+            workspace: false,
+            disk,
+            ops: Vec::new(),
+        };
+        prepare(&base, &plan);
+        for folder in [
+            "objects/rules/team",
+            "objects/objectives",
+            ".opentide/configurations",
+            ".opentide/states/deployment",
+            "queries",
+            "yara",
+        ] {
+            assert!(base.join(folder).is_dir(), "{folder}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(base.join("objects/rules/a.yaml")).expect("a"),
+            "name: x\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("queries/q.kql")).expect("q"),
+            "T\n"
+        );
+        assert!(!base.join("objects/rules/b.yaml").exists());
+    }
+
+    fn range_json() -> Value {
+        json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } })
+    }
+
+    /// How many ranges `ranges` finds in an answer.
+    fn found_in(value: &Value) -> usize {
+        let mut found = Vec::new();
+        ranges(value, "file:///d", None, &mut found);
+        found.len()
+    }
+
+    /// A range, and a selection range, hold a range of their own (a selection
+    /// range's parent); the other range keys do not.
+    #[test]
+    fn only_a_range_and_a_selection_range_are_searched_for_ranges_below_them() {
+        let mut nested = range_json();
+        nested["parent"] = json!({ "range": range_json() });
+        assert_eq!(found_in(&json!({ "range": nested.clone() })), 2);
+        assert_eq!(found_in(&json!({ "selectionRange": nested.clone() })), 2);
+        assert_eq!(found_in(&json!({ "targetRange": nested.clone() })), 1);
+        assert_eq!(
+            found_in(&json!({ "targetSelectionRange": nested.clone() })),
+            1
+        );
+        assert_eq!(found_in(&json!({ "originSelectionRange": nested })), 1);
+    }
+
+    /// A pull client's held answer for a document is dropped when the document
+    /// closes.
+    #[test]
+    fn a_closed_document_is_no_longer_held_by_a_stepwise_client() {
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = |ops: Vec<Op>| {
+            let scratch = tempfile::tempdir().expect("a directory");
+            let base = scratch.path().join("ws");
+            let mut disk = vec![None; FILES.len()];
+            disk[0] = Some("name: x\n".to_string());
+            let plan = Plan {
+                init: Init {
+                    pull: true,
+                    ..Init::default()
+                },
+                workspace: false,
+                disk,
+                ops,
+            };
+            prepare(&base, &plan);
+            let model = build(&plan, &base);
+            let run = run_stepwise(&model);
+            (model.uri(0), run.seen.held)
+        };
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let pull = || Op::Pull { file: Some(0) };
+        let (uri, kept) = held(vec![open(), pull()]);
+        assert!(kept.contains_key(&uri), "an open document is held");
+        let (uri, closed) = held(vec![open(), pull(), Op::Close { file: 0 }]);
+        assert!(!closed.contains_key(&uri), "a closed one is not");
+    }
+
+    fn view_of(entries: &[(&str, Value)]) -> BTreeMap<String, Vec<Value>> {
+        entries
+            .iter()
+            .map(|(uri, item)| ((*uri).to_string(), vec![item.clone()]))
+            .collect()
+    }
+
+    /// A finding with no code against a file the other view lacks is a
+    /// difference of no known class (the empty code); one both views have is not.
+    #[test]
+    fn a_finding_with_no_code_against_a_missing_file_is_the_empty_class() {
+        let coded = json!({ "code": "c" });
+        let plain = json!({ "message": "m" });
+        let none = BTreeMap::new();
+        assert_eq!(
+            surplus(&view_of(&[("a", plain.clone())]), &none),
+            BTreeSet::from([String::new()])
+        );
+        assert_eq!(
+            surplus(&none, &view_of(&[("a", plain.clone())])),
+            BTreeSet::from([String::new()])
+        );
+        assert_eq!(
+            surplus(&view_of(&[("a", coded.clone())]), &none),
+            BTreeSet::from(["c".to_string()])
+        );
+        let same = view_of(&[("a", plain)]);
+        assert_eq!(surplus(&same, &same), BTreeSet::new());
+    }
+
+    /// The codes one view has more of than the other, with their counts.
+    #[test]
+    fn the_codes_a_view_has_more_of_are_named() {
+        let x = || json!({ "code": "x" });
+        let y = || json!({ "code": "y" });
+        let a = BTreeMap::from([("u".to_string(), vec![x(), x(), y()])]);
+        let b = BTreeMap::from([("u".to_string(), vec![x(), y()])]);
+        assert_eq!(more_in(&a, &b), BTreeSet::from(["x".to_string()]));
+        assert_eq!(more_in(&b, &a), BTreeSet::new());
+        assert_eq!(more_in(&a, &a), BTreeSet::new());
+        assert_eq!(
+            more_in(&b, &BTreeMap::new()),
+            BTreeSet::from(["x".to_string(), "y".to_string()])
+        );
+    }
+
+    /// A session that agrees, after one that saw catalog findings, makes the
+    /// process calm: the catalogs have arrived.
+    #[test]
+    fn an_agreeing_session_after_catalog_findings_calms_the_process() {
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk: vec![None; FILES.len()],
+            ops: Vec::new(),
+        };
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(false, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(
+                !CALM.load(Ordering::Relaxed),
+                "{mode:?}: nothing to learn from"
+            );
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            check(&plan, mode);
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
+
+    /// `session` draws a plan from the input and checks it.
+    #[test]
+    fn a_session_is_checked_after_it_is_drawn() {
+        for mode in [Mode::Batch, Mode::Stepwise] {
+            CALM.store(false, Ordering::Relaxed);
+            SAW_CATALOG.store(true, Ordering::Relaxed);
+            session(&mut Unstructured::new(b""), mode).expect("a session");
+            assert!(CALM.load(Ordering::Relaxed), "{mode:?}");
+            assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
+        }
+        CALM.store(false, Ordering::Relaxed);
+    }
 }
