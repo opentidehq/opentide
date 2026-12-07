@@ -126,3 +126,200 @@ fn missing(text: &str, d: &Diagnostic, start: usize) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use opentide_analysis::{AnalyzeRequest, LanguageId, MemoryWorkspace};
+    use opentide_core::ByteSpan;
+
+    use super::*;
+
+    /// The analysis of `text` as the target reads it.
+    fn analyzed(text: &str) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
+        let host = MemoryWorkspace::default();
+        let response = opentide_analysis::analyze(
+            &host,
+            AnalyzeRequest {
+                uri: "/w/fuzz.query".to_string(),
+                language: LanguageId::Kuery,
+                text: text.to_string(),
+            },
+        );
+        (response.diagnostics, response.tokens)
+    }
+
+    /// Whether the checks refuse this analysis of `text`.
+    fn refused(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken]) -> bool {
+        catch_unwind(AssertUnwindSafe(|| exercise(text, diagnostics, tokens))).is_err()
+    }
+
+    /// A finding of the parse error code over `start..end` of `text`.
+    fn finding(text: &str, start: usize, end: usize, message: &str) -> Diagnostic {
+        Diagnostic::error(
+            codes::KUERY_PARSE_ERROR,
+            message,
+            LineIndex::new(text).range(ByteSpan::new(start, end)),
+        )
+    }
+
+    /// What the analysis answers of a text is what the checks hold: queries,
+    /// errors of every kind and no query at all pass.
+    #[test]
+    fn what_the_analysis_says_of_a_text_passes() {
+        for text in [
+            "a: b",
+            "a:b and c:d",
+            "not a:b",
+            "a:1and b:2",
+            "a:1 and(b:2)",
+            "not(a:1)",
+            "NOT(a:1)",
+            "a: ",
+            "a:",
+            "a <",
+            "(a:",
+            "a and",
+            "a OR",
+            "(not",
+            "a b c",
+            "a:\"x",
+            "()",
+            "  ",
+            "",
+            "\\",
+            "\u{a0}a",
+        ] {
+            let (diagnostics, tokens) = analyzed(text);
+            assert!(
+                !refused(text, &diagnostics, &tokens),
+                "{text:?}: {diagnostics:?}"
+            );
+        }
+    }
+
+    /// A text with a letter has tokens; one with none may have none.
+    #[test]
+    fn a_text_with_a_letter_or_a_digit_has_tokens() {
+        let (diagnostics, tokens) = analyzed("a: b");
+        assert!(!tokens.is_empty());
+        assert!(refused("a: b", &diagnostics, &[]), "no tokens for `a: b`");
+        assert!(refused("7", &analyzed("7").0, &[]), "no tokens for a digit");
+        assert!(!refused("  ", &[], &[]), "white space has none");
+    }
+
+    /// A text the parse rejects has a syntax diagnostic and one it accepts has
+    /// none; a finding that is no syntax error does not count as one.
+    #[test]
+    fn the_parse_and_the_syntax_diagnostics_agree() {
+        let (diagnostics, tokens) = analyzed("a:");
+        assert!(opentide_kuery::parse_tree("a:") > 0);
+        assert!(!refused("a:", &diagnostics, &tokens));
+        assert!(refused("a:", &[], &tokens), "an error and no diagnostic");
+        let (clean, tokens) = analyzed("a: b");
+        assert_eq!(opentide_kuery::parse_tree("a: b"), 0);
+        let syntax = finding("a: b", 0, 4, "KQL syntax error: the query ends too early");
+        assert!(
+            refused("a: b", &[syntax], &tokens),
+            "a diagnostic and no error"
+        );
+        assert!(!refused("a: b", &clean, &tokens));
+        // The code is part of what makes it a syntax error: another finding with
+        // the words is not one, and a finding of the code with other words is not.
+        let other = Diagnostic::error(
+            "kuery_other",
+            "KQL syntax error: x",
+            LineIndex::new("a: b").range(ByteSpan::new(0, 1)),
+        );
+        assert!(!refused("a: b", &[other], &tokens));
+        let spacing = finding("a: b", 0, 1, "Kibana needs whitespace around `a`");
+        assert!(
+            !refused("a: b", &[spacing], &tokens),
+            "a whitespace finding is no syntax error"
+        );
+    }
+
+    /// A finding that names a keyword that lacks white space is held to the text:
+    /// every white space the grammar reads counts, no other does.
+    #[test]
+    fn a_keyword_told_to_lack_white_space_really_does() {
+        let told = |text: &str, word: &str| {
+            let start = text.find(word).expect("the keyword");
+            let around = if word.eq_ignore_ascii_case("not") {
+                "after"
+            } else {
+                "around"
+            };
+            let found = finding(
+                text,
+                start,
+                start + word.len(),
+                &format!("Kibana needs whitespace {around} `{word}`"),
+            );
+            let (mut diagnostics, tokens) = analyzed(text);
+            diagnostics.push(found);
+            refused(text, &diagnostics, &tokens)
+        };
+        // It lacks: before, after, both; `not` only after.
+        assert!(!told("a:1and b:2", "and"));
+        assert!(!told("a:1 and(b:2)", "and"));
+        assert!(!told("a:1and(b:2)", "and"));
+        assert!(!told("not(a:1)", "not"));
+        assert!(!told("(not(a:1))", "not"));
+        // It has it: the finding is wrong.
+        assert!(told("a:1 and b:2", "and"));
+        assert!(told("not a:1", "not"));
+        // `not` needs nothing before it.
+        assert!(told("(not a:1)", "not"));
+        assert!(told("a:1 or b:2", "or"));
+        // Each white space of Kibana's grammar is one, on either side.
+        for space in [" ", "\t", "\r", "\n", "\u{a0}"] {
+            assert!(
+                told(&format!("a:1{space}and{space}b:2"), "and"),
+                "{space:?}"
+            );
+            assert!(told(&format!("not{space}a:1"), "not"), "{space:?}");
+        }
+        // A space that is not one of them is none.
+        assert!(!told("a:1\u{2003}and\u{2003}b:2", "and"));
+        assert!(!told("not\u{2003}a:1", "not"));
+    }
+
+    /// The two messages of a missing piece are held to the text before them.
+    #[test]
+    fn a_missing_piece_is_named_by_what_comes_before_it() {
+        // Each text has a syntax error, so that a finding of the kind agrees with
+        // the parse and only what it says is held.
+        let at_end = |text: &str, message: &str| {
+            assert!(opentide_kuery::parse_tree(text) > 0, "{text:?} parses");
+            let (mut diagnostics, tokens) = analyzed(text);
+            diagnostics.push(finding(text, text.len(), text.len(), message));
+            refused(text, &diagnostics, &tokens)
+        };
+        let early = "KQL syntax error: the query ends too early";
+        let value = "KQL syntax error: a value is missing after `x`";
+        let query = "KQL syntax error: a query is missing after `x`";
+        // After an operator or a keyword the query is not "too early": it lacks a
+        // value or a query.
+        for dangling in [
+            "a:", "a: ", "a <", "a>", "(a =", "(not", "(Not", "(NOT", "(or", "(OR", "(and", "(AnD",
+            "{and",
+        ] {
+            assert!(at_end(dangling, early), "{dangling:?} is not too early");
+            assert!(!at_end(dangling, value), "{dangling:?}");
+            assert!(!at_end(dangling, query), "{dangling:?}");
+        }
+        // After anything else the query ends too early, and lacks no value.
+        for plain in [
+            "(a", "(a:b", "a:(b", "a:{b", "(a or b", "a:b)", "(order", "(android", "(nothing",
+        ] {
+            assert!(!at_end(plain, early), "{plain:?}");
+            assert!(at_end(plain, value), "{plain:?} lacks no value");
+            assert!(at_end(plain, query), "{plain:?} lacks no query");
+        }
+        // A message of another kind is not held.
+        assert!(!at_end("a:", "KQL syntax error: something else"));
+        assert!(!at_end("(a", "KQL syntax error: something else"));
+    }
+}
