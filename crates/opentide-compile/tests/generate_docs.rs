@@ -1408,3 +1408,97 @@ fn cve_details_are_needed_with_retrieve_details_on() {
     let (_dir, workspace) = open("tide-corpus");
     assert!(needed(&workspace, &Scope::ALL, None).is_empty());
 }
+
+/// The page written at `path`.
+fn page_at<'a>(written: &'a BTreeMap<String, String>, path: &str) -> &'a str {
+    written
+        .get(path)
+        .unwrap_or_else(|| panic!("no page {path}: {:?}", written.keys()))
+}
+
+/// A rule's playbook is in its overview and in its response table; a TLP
+/// value the vocabulary lacks is the object's own text, with no marking id.
+#[test]
+fn a_rules_playbook_and_an_unknown_tlp_are_shown_on_its_page() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text
+            .replacen(
+                "  alert_severity: High\n",
+                "  alert_severity: High\n  playbook: PB-77\n",
+                1,
+            )
+            .replacen("  tlp: clear\n", "  tlp: bogus-tlp\n", 1);
+        std::fs::write(&file, text).unwrap();
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = page_at(&written, "docs/rules/sentinel-kql-rule.md");
+    assert_eq!(page.matches("| Playbook | PB-77 |").count(), 2, "{page}");
+    assert!(page.contains("| TLP | bogus-tlp |"), "{page}");
+}
+
+/// An actor's sighting replaces the vocabulary's description, and aliases
+/// past the fourth are counted.
+#[test]
+fn a_threats_actors_show_their_sighting_and_count_the_aliases_left_out() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text.replacen(
+            "    - name: att&ck::G0006\n",
+            "    - name: att&ck::G0006\n      sighting: Seen in the lab.\n    - name: att&ck::G0016\n",
+            1,
+        );
+        std::fs::write(&file, text).unwrap();
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = page_at(&written, "docs/threats/simulated-actor.md");
+    let rows: Vec<&str> = page
+        .lines()
+        .filter(|l| l.contains("| `att&ck::G000") || l.contains("| `att&ck::G001"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{page}");
+    assert!(rows[0].ends_with("| Seen in the lab. |"), "{}", rows[0]);
+    assert!(!rows[0].contains("Chinese"), "{}", rows[0]);
+    assert!(
+        rows[1].contains("NobleBaron, Dark Halo and 10 more*"),
+        "{}",
+        rows[1]
+    );
+}
+
+/// Threat vectors with a kill-chain phase are listed by phase, each phase a
+/// heading of its own; the phases stay out of the page's contents line (the
+/// index is short, its headings are the page).
+#[test]
+fn the_threat_index_groups_by_phase_and_keeps_them_out_of_the_contents() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (i, phase) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
+            let copy = text
+                .replace("Simulated Actor", &format!("Actor {phase}"))
+                .replace(
+                    "uuid: 00000000-0000-4000-8001-000000000001",
+                    &format!("uuid: 00000000-0000-4000-8001-00000000010{i}"),
+                )
+                .replacen(
+                    "  mitre_attack:\n",
+                    &format!("  killchain:\n    - {phase}\n  mitre_attack:\n"),
+                    1,
+                );
+            std::fs::write(
+                ws.join(format!("objects/threats/threat-010{i}-{phase}.yaml")),
+                copy,
+            )
+            .unwrap();
+        }
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let index = page_at(&written, "docs/threats/README.md");
+    for phase in ["Alpha", "Beta", "Gamma", "Delta"] {
+        assert!(index.contains(&format!("## {phase}\n")), "{phase}: {index}");
+    }
+    assert!(!index.contains("On this page"), "{index}");
+}
