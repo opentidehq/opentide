@@ -379,7 +379,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         asked.tide = true;
     }
     if small {
-        metamorphic::exercise(language, text, setting);
+        metamorphic::exercise(language, text, setting, metamorphic::rewrites);
         asked.rewrites = true;
     }
     assert_eq!(
