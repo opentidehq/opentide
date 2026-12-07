@@ -11,6 +11,7 @@ use crate::Target;
 use crate::input::text;
 use crate::oracles::{self, Cover, budgets};
 
+mod kuery;
 mod metamorphic;
 mod query_at;
 mod requests;
@@ -256,6 +257,9 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
             lines.range(token.span),
             "{language:?}: a token's range is not its span's: {token:?}"
         );
+    }
+    if language == LanguageId::Kuery {
+        kuery::exercise(text, &response.diagnostics, &response.tokens);
     }
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
