@@ -874,6 +874,8 @@ mod tests {
         let cases: &[(&str, usize, &[(&str, TermKind)])] = &[
             ("a  b", 4, &[("a", Word), ("b", Word)]),
             ("[x y] z", 7, &[("z", Word)]),
+            ("[xy] z", 6, &[("z", Word)]),
+            ("] [a b] c", 9, &[("c", Word)]),
             ("[x y", 4, &[]),
             ("x [a \"b c\" d", 12, &[("x", Word)]),
             ("[a [b] c", 8, &[]),
@@ -924,5 +926,49 @@ mod tests {
         assert!(quote_closes(text, 3, text.len(), &mut [Some(3), None]));
         assert!(!quote_closes(text, 3, text.len(), &mut [Some(2), None]));
         assert!(quote_closes(text, 3, text.len(), &mut [Some(4), None]));
+    }
+
+    /// Runs `f` on the whole of `src` as a stage of a walk, which is where a closed subsearch's
+    /// end is known (`closing_bracket`); outside a walk every `[` is scanned through.
+    #[cfg(debug_assertions)]
+    fn in_walk<T>(src: &str, f: impl Fn(usize, usize) -> T) -> T {
+        let mut out = None;
+        walk_pipelines(
+            src,
+            (0, src.len()),
+            HiddenRule::Scan,
+            Order::SubsearchesFirst,
+            |_| (),
+            |(), _, (start, end)| {
+                if (start, end) == (0, src.len()) {
+                    out = Some(f(start, end));
+                }
+            },
+        );
+        out.expect("the whole text is a stage")
+    }
+
+    /// A closed subsearch is jumped over, not scanned byte by byte; one that is not closed
+    /// before `end` is scanned (debug builds count the scans).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn search_terms_jumps_over_a_closed_subsearch() {
+        let run = |src: &str, cut_at: Option<usize>| {
+            in_walk(src, |start, end| {
+                let before = crate::scan::nested_scans();
+                let terms: Vec<_> = search_terms(src, start, cut_at.unwrap_or(end))
+                    .into_iter()
+                    .map(|t| &src[t.start..t.end])
+                    .collect();
+                (terms.join(" "), crate::scan::nested_scans() - before)
+            })
+        };
+        assert_eq!(run("a [xy] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x y] z", None), ("a z".to_string(), 0));
+        assert_eq!(run("a [x [y] z] b", None), ("a b".to_string(), 0));
+        assert_eq!(run("] [a b] c", None), ("c".to_string(), 0));
+        // The `]` lies at the cut: the subsearch is not closed before it.
+        assert_eq!(run("a [xy] z", Some(5)), ("a".to_string(), 1));
+        assert_eq!(run("a [xy] z", Some(6)), ("a".to_string(), 0));
     }
 }
