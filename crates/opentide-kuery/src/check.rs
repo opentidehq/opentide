@@ -243,44 +243,33 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
         end += rest.chars().next().map_or(0, char::len_utf8);
     }
     let window = source.get(start..end)?;
-    re.find_iter(window)
+    let m = re
+        .find_iter(window)
         .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
-    let diagnostic = Diagnostic::error(
-        codes::KUERY_PARSE_ERROR,
-        "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
-        // The whole value: the quick fix replaces the diagnostic's range, so a
-        // range on `not` alone wrote the quoted value in its place (#2925).
-        range(lines, node_span(node.text_range())),
-    );
-    // The value as Kibana decodes it unquoted, then trims. A wildcard is
-    // literal inside quotes, so a value with one gets no suggestion: quoting
-    // it would search another value.
-    let (value, wildcard) = crate::ecs::literal(&NodeOrToken::Node(node.clone()), source);
-    Some(if wildcard {
-        diagnostic
-    } else {
-        diagnostic.with_suggestion(quoted(value.trim()))
-    })
+    let at = start + m.start();
+    // `not` is ASCII (the regex's three letters), so `at..at + 3` is on char
+    // boundaries.
+    let word = source.get(at..at + 3)?;
+    Some(
+        Diagnostic::error(
+            codes::KUERY_PARSE_ERROR,
+            "Kibana ends an unquoted value at `not ` and rejects the query; write its `n` as `\\u006E`, which reads as the same value",
+            range(lines, ByteSpan::new(at, at + 3)),
+        )
+        .with_suggestion(escaped_not(word)),
+    )
 }
 
-/// `value` as a Kibana quoted string that reads back as `value`: `\` and `"`
-/// escaped, a tab, carriage return and line feed written `\t`, `\r` and `\n`
-/// (Kibana's `QuotedCharacter`), every other character as it is.
-pub(crate) fn quoted(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\n' => out.push_str("\\n"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+/// `not` (any case) with its first letter as a Unicode escape: `\u006Eot`,
+/// `\u004EOT`. Kibana decodes the escape before it looks for a keyword
+/// (`UnquotedCharacter`'s `EscapedUnicodeSequence` comes before `!Keyword`),
+/// so the value is the same text, unquoted: still a `match`, a wildcard
+/// still a wildcard. Quoting it would make the search a `match_phrase` and
+/// a `*` literal (#2925).
+fn escaped_not(word: &str) -> String {
+    let mut chars = word.chars();
+    let first = chars.next().map_or(0x6E, u32::from);
+    format!("\\u{first:04X}{}", chars.as_str())
 }
 
 /// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.

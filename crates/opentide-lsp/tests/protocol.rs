@@ -785,8 +785,9 @@ fn code_actions_follow_the_context() {
     assert!(found.iter().all(|a| a["kind"] == "quickfix"), "{found:#?}");
 }
 
-/// #2925: the embedded `not` quick fix quotes the whole value in its place;
-/// it replaced `not` alone (`message: can"cannot run" run`).
+/// #2925: the embedded `not` quick fix writes `not`'s `n` as `\u006E`, on
+/// `not` alone, so the value reads as the same text. It wrote the whole value
+/// quoted over `not` (`message: can"cannot run" run`).
 #[test]
 fn the_embedded_not_quick_fix_replaces_the_value() {
     let (mut lsp, _) = start(json!({ "capabilities": {} }));
@@ -820,7 +821,7 @@ fn the_embedded_not_quick_fix_replaces_the_value() {
         edit["newText"].as_str().unwrap(),
         &text[at("end")..]
     );
-    assert_eq!(fixed, r#"message: "a:b cannot run" and x:1"#, "{edit}");
+    assert_eq!(fixed, r"message: a\:b can\u006Eot run and x:1", "{edit}");
 }
 
 /// A Microsoft Defender rule whose block names a column its query does not

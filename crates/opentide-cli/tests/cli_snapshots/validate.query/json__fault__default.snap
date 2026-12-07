@@ -50,7 +50,7 @@ findings: 48
   kql_type_mismatch | error | objects/rules/scheduled-tunnel-rule-0113.yaml | 52 | 26
   eql_not_boolean | error | objects/rules/silent-beacon-rule-0162.yaml | 43 | 21
   kql_unknown_column | error | objects/rules/silent-loader-rule-0125.yaml | 86 | 15
-  kuery_parse_error | error | objects/rules/silent-spray-rule-0058.yaml | 77 | 16
+  kuery_parse_error | error | objects/rules/silent-spray-rule-0058.yaml | 77 | 19
   esql_unknown_command | error | objects/rules/staged-exfiltration-rule-0120.yaml | 40 | 34
   falco_transformer | error | objects/rules/staged-loader-rule-0345.yaml | 39 | 27
   esql_unknown_type | error | objects/rules/staged-relay-rule-0190.yaml | 58 | 56

@@ -61,11 +61,13 @@ fn not_inside_an_unquoted_value_fails_in_kibana() {
     assert!(codes_of("file.name:PROGRA~1").is_empty());
 }
 
-/// The embedded `not` finding covers the value and suggests it quoted: the
-/// quick fix replaces the finding's range, so a range on `not` alone made
-/// `message: cannot run` into `message: can"cannot run" run` (#2925).
+/// The embedded `not` fix writes `not`'s `n` as `\u006E`, on `not`'s three
+/// bytes: Kibana decodes the escape before it looks for the keyword, so the
+/// value is the same unquoted text, a `match` and not a `match_phrase`, and a
+/// wildcard stays one. Quoting the value changed the search; quoting it over
+/// `not` alone wrote `can"cannot run" run` (#2925).
 #[test]
-fn the_embedded_not_fix_quotes_the_whole_value() {
+fn the_embedded_not_fix_escapes_its_n() {
     let fix = |src: &str| {
         let d = find(src, codes::KUERY_PARSE_ERROR).unwrap_or_else(|| panic!("{src}"));
         let span = (
@@ -74,93 +76,73 @@ fn the_embedded_not_fix_quotes_the_whole_value() {
         );
         (src.get(span.0..span.1).unwrap().to_owned(), d.suggestion)
     };
-    let quoted = |s: &str| Some(s.to_owned());
-    assert_eq!(
-        fix("message: cannot run"),
-        ("cannot run".into(), quoted("\"cannot run\""))
-    );
-    assert_eq!(
-        fix("message:cannot "),
-        ("cannot".into(), quoted("\"cannot\""))
-    );
-    // The value is quoted as Kibana reads it unquoted, and escaped for the
-    // quotes: `\"`, `\\` and `\t` stay what they were, `\:` is a `:`.
-    assert_eq!(
-        fix(r#"message: a\"b cannot run"#),
-        (r#"a\"b cannot run"#.into(), quoted(r#""a\"b cannot run""#))
-    );
-    assert_eq!(
-        fix(r"message: C\\temp cannot run"),
-        (
-            r"C\\temp cannot run".into(),
-            quoted(r#""C\\temp cannot run""#)
-        )
-    );
-    assert_eq!(
-        fix(r"message: a\tb cannot run"),
-        (r"a\tb cannot run".into(), quoted(r#""a\tb cannot run""#))
-    );
-    assert_eq!(
-        fix(r"message: a\:b cannot run"),
-        (r"a\:b cannot run".into(), quoted(r#""a:b cannot run""#))
-    );
-    assert_eq!(
-        fix(r"message: \*cannot run"),
-        (r"\*cannot run".into(), quoted(r#""*cannot run""#))
-    );
-    // Kibana trims the decoded value, an escaped tab at its end with it.
-    assert_eq!(
-        fix(r"message: cannot run\t"),
-        (r"cannot run\t".into(), quoted(r#""cannot run""#))
-    );
-    // A wildcard is literal in quotes: no fix, the finding stays.
-    assert_eq!(fix("message: can*not run"), ("can*not run".into(), None));
+    let escaped = |s: &str| ("not".to_owned(), Some(s.to_owned()));
+    assert_eq!(fix("message: cannot run"), escaped(r"\u006Eot"));
+    assert_eq!(fix("message:cannot "), escaped(r"\u006Eot"));
+    assert_eq!(fix("message: can*not run"), escaped(r"\u006Eot"));
+    let upper = fix("message: CANNOT run");
+    assert_eq!(upper, ("NOT".into(), Some(r"\u004EOT".into())));
+    let mixed = fix("message: canNoT run");
+    assert_eq!(mixed, ("NoT".into(), Some(r"\u004EoT".into())));
 }
 
-/// `check::quoted` reads back, through the parser and Kibana's decoding, as
-/// the value it quotes, and is one quoted string: every text of up to three
-/// characters drawn from the ones its escaping is about.
+/// Every embedded `not` fixed, by one edit each as `source.fixAll` applies
+/// them: the query parses with no error and no new finding, and each value
+/// reads as it did before (its text, and whether it is a wildcard), with
+/// tabs, line breaks, escapes, wildcards and multi-byte text around it.
 #[test]
-fn a_quoted_value_reads_back_as_itself() {
+fn the_fixed_query_reads_as_the_same_value() {
     use crate::syntax::SyntaxKind as K;
-    // Exactly: control characters as escapes, so the value stays on one line.
-    assert_eq!(
-        crate::check::quoted("a\t\r\nb\\\"é\u{b}"),
-        "\"a\\t\\r\\nb\\\\\\\"é\u{b}\""
-    );
-    let alphabet = [
-        'a', '\\', '"', '\t', '\r', '\n', '*', ' ', 'é', '😀', 'u', '0', '\u{b}',
-    ];
-    let mut values = vec![String::new()];
-    let mut last = values.clone();
-    for _ in 0..3 {
-        last = last
-            .iter()
-            .flat_map(|v| alphabet.iter().map(move |c| format!("{v}{c}")))
+    let values = |src: &str| -> Vec<(String, bool)> {
+        let parsed = crate::parser::parse_memo(src);
+        let (root, _) = &*parsed;
+        root.descendants()
+            .filter(|n| n.kind() == K::UnquotedLiteral)
+            .filter(|n| n.parent().is_some_and(|p| p.kind() != K::Field))
+            .map(|n| crate::ecs::literal(&rowan::NodeOrToken::Node(n), src))
+            .collect()
+    };
+    // Applies every embedded `not` fix of `text`, from the last so earlier
+    // offsets stay right, and returns the fixes applied.
+    let fix_once = |text: &mut String| -> Vec<Diagnostic> {
+        let mut found: Vec<Diagnostic> = analyze(text)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::KUERY_PARSE_ERROR)
             .collect();
-        values.extend(last.iter().cloned());
-    }
-    for value in values {
-        let text = crate::check::quoted(&value);
-        let source = format!("message:{text}");
-        let parsed = crate::parser::parse_memo(&source);
-        let (root, parse) = &*parsed;
-        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
-        let strings: Vec<_> = root
-            .descendants_with_tokens()
-            .filter(|e| e.kind() == K::QuotedString)
-            .collect();
-        assert_eq!(strings.len(), 1, "{source:?}");
-        assert_eq!(
-            usize::from(strings[0].text_range().len()),
-            text.len(),
-            "{source:?}"
-        );
-        assert_eq!(
-            crate::ecs::literal(&strings[0], &source),
-            (value.clone(), false),
-            "{source:?}"
-        );
+        found.sort_by_key(|d| std::cmp::Reverse((d.range.start.line, d.range.start.character)));
+        let source = text.clone();
+        for d in &found {
+            let start = opentide_core::position_to_offset(&source, d.range.start);
+            let end = opentide_core::position_to_offset(&source, d.range.end);
+            text.replace_range(start..end, d.suggestion.as_deref().unwrap());
+        }
+        found
+    };
+    for src in [
+        "message: cannot run",
+        "message: CANNOT run and x:1",
+        "message: can*not run",
+        "message: a\\tb cannot run\\n",
+        "message: a\\:b cannot run",
+        "message: café 😀 cannot run",
+        "message: cannot knot run",
+        "message: cannot\trun",
+        "message: cannot\nrun",
+        "message: x\\*cannot run*",
+    ] {
+        // A value with two embedded `not`s has one finding at a time, the
+        // first: applied until none is left, as a second `source.fixAll` would.
+        let mut fixed = src.to_owned();
+        assert!(!fix_once(&mut fixed).is_empty(), "{src:?}");
+        for _ in 0..4 {
+            if fix_once(&mut fixed).is_empty() {
+                break;
+            }
+        }
+        let after = analyze(&fixed).diagnostics;
+        assert!(after.is_empty(), "{src:?} -> {fixed:?}: {after:?}");
+        assert_eq!(values(&fixed), values(src), "{src:?} -> {fixed:?}");
     }
 }
 

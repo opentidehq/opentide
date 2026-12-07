@@ -189,7 +189,7 @@ kuery_range_type hint 0:0-0:18 ECS v9.5.0 maps `event.code` as `keyword`: a rang
 29..30 operator
 31..34 number
 == corpus/kuery/unquoted_literal__invalid.kuery
-kuery_parse_error error 0:8-0:18 Kibana ends an unquoted value at `not ` and rejects the query; quote the value
+kuery_parse_error error 0:11-0:14 Kibana ends an unquoted value at `not ` and rejects the query; write its `n` as `\u006E`, which reads as the same value
 0..7 property
 7..8 operator
 8..14 string

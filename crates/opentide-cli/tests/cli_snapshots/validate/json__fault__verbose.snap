@@ -99,7 +99,7 @@ findings: 109
   kql_unknown_column | error | <WS>/objects/rules/silent-loader-rule-0125.yaml | 86 | 15
   schema_validation | error | <WS>/objects/rules/silent-spray-rule-0014.yaml | 9 | 13
   config_enum_unknown | error | <WS>/objects/rules/silent-spray-rule-0017.yaml | 37 | 15
-  kuery_parse_error | error | <WS>/objects/rules/silent-spray-rule-0058.yaml | 77 | 16
+  kuery_parse_error | error | <WS>/objects/rules/silent-spray-rule-0058.yaml | 77 | 19
   esql_unknown_command | error | <WS>/objects/rules/staged-exfiltration-rule-0120.yaml | 40 | 34
   schema_validation | error | <WS>/objects/rules/staged-harvest-rule-0010.yaml | 9 | 13
   missing_uuid | error | <WS>/objects/rules/staged-implant-rule-0006.yaml | - | -
