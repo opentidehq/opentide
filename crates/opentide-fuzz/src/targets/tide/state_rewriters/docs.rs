@@ -347,6 +347,23 @@ fn code_span_problem(span: &str, text: &str) -> Option<String> {
 
 const KINDS: [NodeKind; 3] = [NodeKind::Threat, NodeKind::Rule, NodeKind::Phase];
 
+/// The word a build puts in a place: `drawn` itself, or, in the plain copy,
+/// `x` and the number of the first place that had these words (`seen` holds
+/// the words in order); blank words stay as they are.
+fn plain_word(seen: &mut Vec<String>, drawn: String, plain: bool) -> String {
+    if !plain || !drawn.chars().any(|c| !c.is_whitespace()) {
+        return drawn;
+    }
+    let at = seen
+        .iter()
+        .position(|known| *known == drawn)
+        .unwrap_or_else(|| {
+            seen.push(drawn);
+            seen.len() - 1
+        });
+    format!("x{at}")
+}
+
 /// A diagram from the bytes: nodes, links and lanes with the texts in `words`
 /// (a node's label and caption, a link's label, a lane's title, the diagram's
 /// title and description); `plain` has "x" in each place.
@@ -359,17 +376,7 @@ fn build(u: &mut Unstructured<'_>, plain: bool) -> arbitrary::Result<Diagram> {
     let mut words = |u: &mut Unstructured<'_>| -> arbitrary::Result<String> {
         let drawn: String = u.arbitrary()?;
         let drawn: String = drawn.chars().take(40).collect();
-        if !plain || !drawn.chars().any(|c| !c.is_whitespace()) {
-            return Ok(drawn);
-        }
-        let at = seen
-            .iter()
-            .position(|known| *known == drawn)
-            .unwrap_or_else(|| {
-                seen.push(drawn);
-                seen.len() - 1
-            });
-        Ok(format!("x{at}"))
+        Ok(plain_word(&mut seen, drawn, plain))
     };
     let mut diagram = Diagram::new(&words(u)?, &words(u)?);
     let count = u.int_in_range(0..=5)?;
@@ -411,6 +418,7 @@ fn build(u: &mut Unstructured<'_>, plain: bool) -> arbitrary::Result<Diagram> {
 /// A diagram has as many lines, in each dialect, whatever its texts say: a
 /// label is a label, never a statement of its own.
 fn diagram(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    DIAGRAMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same bytes drive both builds: the structure is the same, only the
     // words differ.
     let mut first = Unstructured::new(u.peek_bytes(u.len()).unwrap_or_default());
@@ -432,6 +440,9 @@ fn diagram(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     Ok(())
 }
+
+/// How many times `diagram` ran in this process.
+static DIAGRAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // ---- Pages and exports ----
 
@@ -786,20 +797,22 @@ fn check_pages(names: &Names, flavor: &str) {
     use std::sync::atomic::Ordering::Relaxed;
     let result = render_all(names, flavor);
     let (rendered, skipped) = match &result {
-        Ok(_) => (RENDERED.fetch_add(1, Relaxed) + 1, SKIPPED.load(Relaxed)),
-        Err(_) => (RENDERED.load(Relaxed), SKIPPED.fetch_add(1, Relaxed) + 1),
+        Ok(_) => tally(true, RENDERED.fetch_add(1, Relaxed), SKIPPED.load(Relaxed)),
+        Err(_) => tally(false, RENDERED.load(Relaxed), SKIPPED.fetch_add(1, Relaxed)),
     };
     // A name that does not make a workspace is not a fault, but a target
     // that skips most of them checks little: the count is said at each power
     // of two of the workspaces tried.
-    let tried = rendered + skipped;
-    if tried.is_power_of_two() && tried >= 64 {
-        eprintln!("docs: {rendered} of {tried} workspaces rendered, {skipped} skipped");
+    if say_counts(rendered, skipped) {
+        eprintln!(
+            "docs: {rendered} of {} workspaces rendered, {skipped} skipped",
+            rendered + skipped
+        );
     }
     match result {
         Ok(rendered) => {
             let written = &rendered.pages;
-            if !rendered.export_errors.is_empty() && EXPORT_ERRORS.fetch_add(1, Relaxed) == 0 {
+            if first_export_failure(&rendered.export_errors, &EXPORT_ERRORS) {
                 eprintln!(
                     "docs: an export failed: {}",
                     rendered.export_errors.join("; ")
@@ -812,11 +825,40 @@ fn check_pages(names: &Names, flavor: &str) {
             }
         }
         Err(why) => {
-            if skipped == 1 {
+            if first_skip(skipped) {
                 eprintln!("docs: a workspace that does not render is skipped: {why}");
             }
         }
     }
+}
+
+/// The counts of rendered and skipped workspaces after one more, given those
+/// before it.
+fn tally(rendered_ok: bool, rendered: usize, skipped: usize) -> (usize, usize) {
+    if rendered_ok {
+        (rendered + 1, skipped)
+    } else {
+        (rendered, skipped + 1)
+    }
+}
+
+/// Whether the counts are said: at each power of two of the workspaces
+/// tried, from 64.
+fn say_counts(rendered: usize, skipped: usize) -> bool {
+    let tried = rendered + skipped;
+    tried.is_power_of_two() && tried >= 64
+}
+
+/// Whether these export failures are the first of the process (`seen` counts
+/// the renders that had one): only the first is said.
+fn first_export_failure(errors: &[String], seen: &std::sync::atomic::AtomicUsize) -> bool {
+    !errors.is_empty() && seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0
+}
+
+/// Whether `skipped` workspaces (this one included) make this the first one
+/// skipped.
+fn first_skip(skipped: usize) -> bool {
+    skipped == 1
 }
 
 /// How many workspaces `check_pages` rendered and skipped in this process.
@@ -973,5 +1015,127 @@ mod tests {
         ];
         assert_eq!(names[..7], seven);
         assert_eq!(names[7..], seven, "the mode is the byte modulo 7");
+    }
+
+    // part B
+
+    #[test]
+    fn the_plain_copy_of_a_word_keeps_blank_and_same_and_different() {
+        let mut seen = Vec::new();
+        let mut word = |drawn: &str, plain: bool| plain_word(&mut seen, drawn.to_owned(), plain);
+        // Not the plain copy: the words as drawn.
+        assert_eq!(word("a<b", false), "a<b");
+        assert_eq!(word("a<b", false), "a<b");
+        // Blank stays blank, in the plain copy too.
+        assert_eq!(word("", true), "");
+        assert_eq!(word(" \t", true), " \t");
+        // Words become the number of their first place: the same the same, others apart.
+        assert_eq!(word("a", true), "x0");
+        assert_eq!(word("b", true), "x1");
+        assert_eq!(word("a", true), "x0");
+        assert_eq!(word("c", true), "x2");
+        assert_eq!(word("b", true), "x1");
+    }
+
+    #[test]
+    fn a_diagram_is_built_and_compared() {
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|at| u8::try_from(at * 7 % 251).unwrap_or(1))
+            .collect();
+        let before = DIAGRAMS.load(std::sync::atomic::Ordering::Relaxed);
+        diagram(&mut Unstructured::new(&bytes)).expect("a long input is read");
+        assert!(DIAGRAMS.load(std::sync::atomic::Ordering::Relaxed) > before);
+        // The two builds of one input have the same structure, whatever the words.
+        let said = build(&mut Unstructured::new(&bytes), false).expect("built");
+        let plain = build(&mut Unstructured::new(&bytes), true).expect("built");
+        assert_eq!(said.nodes.len(), plain.nodes.len());
+        assert_eq!(said.links.len(), plain.links.len());
+    }
+
+    #[test]
+    fn a_name_is_an_attack_or_drawn_text() {
+        let zeros = [0u8; 8];
+        let drawn = name(&mut Unstructured::new(&zeros)).expect("enough bytes");
+        assert!(
+            ATTACKS.iter().any(|attack| drawn.starts_with(attack)),
+            "{drawn:?}"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for start in 0..=255u8 {
+            let data: Vec<u8> = (0..24u8)
+                .map(|at| start.wrapping_add(at.wrapping_mul(37)))
+                .collect();
+            let name = name(&mut Unstructured::new(&data)).expect("enough bytes");
+            assert_ne!(name, "xyzzy");
+            seen.insert(name);
+        }
+        assert!(seen.len() > 20, "{} names", seen.len());
+    }
+
+    #[test]
+    fn the_workspace_is_the_folder_of_the_template() {
+        let (_fs, workspace) = workspace(&Names::plain()).expect("opens");
+        assert_eq!(workspace.root(), std::path::Path::new("/ws"));
+        assert_eq!(workspace.roots().workspace, std::path::PathBuf::from("/ws"));
+        assert_eq!(workspace.roots().repo, std::path::PathBuf::from("/ws"));
+    }
+
+    #[test]
+    #[should_panic(expected = "a name changed the page")]
+    fn a_page_with_markup_a_name_made_is_a_fault() {
+        let names = Names::plain();
+        let rendered = render_all(&names, "github").expect("renders");
+        let (path, page) = rendered.pages.first().expect("a page").clone();
+        let page = format!("{page}\n<script>zq9</script>\n");
+        no_markup_from_a_name("github", &path, &page, &names, false);
+    }
+
+    #[test]
+    fn check_pages_renders_a_workspace_and_counts_it() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let before = RENDERED.load(Relaxed);
+        check_pages(&Names::plain(), "github");
+        assert!(RENDERED.load(Relaxed) > before);
+    }
+
+    #[test]
+    fn the_counts_after_one_more_workspace() {
+        assert_eq!(tally(true, 3, 2), (4, 2));
+        assert_eq!(tally(false, 3, 2), (3, 3));
+        assert_eq!(tally(true, 0, 0), (1, 0));
+        assert_eq!(tally(false, 0, 0), (0, 1));
+    }
+
+    #[test]
+    fn the_counts_are_said_at_each_power_of_two_from_64() {
+        assert!(say_counts(64, 0));
+        assert!(say_counts(0, 64));
+        assert!(say_counts(32, 32));
+        assert!(say_counts(63, 1));
+        assert!(say_counts(100, 28));
+        assert!(!say_counts(63, 0));
+        assert!(!say_counts(32, 0));
+        assert!(!say_counts(2, 0));
+        assert!(!say_counts(100, 0));
+        assert!(!say_counts(65, 0));
+        assert!(!say_counts(0, 0));
+    }
+
+    #[test]
+    fn only_the_first_export_failure_is_said() {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let failed = vec!["x: broke".to_owned()];
+        assert!(!first_export_failure(&[], &seen));
+        assert!(!first_export_failure(&[], &seen));
+        assert!(first_export_failure(&failed, &seen));
+        assert!(!first_export_failure(&failed, &seen));
+        assert!(!first_export_failure(&[], &seen));
+    }
+
+    #[test]
+    fn only_the_first_skipped_workspace_is_said() {
+        assert!(first_skip(1));
+        assert!(!first_skip(0));
+        assert!(!first_skip(2));
     }
 }
