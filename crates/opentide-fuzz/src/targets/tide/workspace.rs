@@ -1309,6 +1309,15 @@ fn issues(workspace: &Workspace) -> Vec<IssueKey> {
     keys
 }
 
+/// The kind of object an overlay writes into the family: a rule is a rule of the newest revision.
+fn overlay_kind(family: &str) -> ObjectKind {
+    match family {
+        "rule" => ObjectKind::RuleV1_1,
+        "threat" => ObjectKind::ThreatV1_0,
+        _ => ObjectKind::ObjectiveV1_0,
+    }
+}
+
 /// Puts new documents in an index the way the in-flight preview does
 /// (`Index::overlay`, `reindex_signals`, `refresh_references`): the index is
 /// then the one a full load of the written files makes.
@@ -1329,11 +1338,7 @@ fn overlay_check(
     let mut names = Names::default();
     for (family, members) in &index.objects {
         for object in members.values() {
-            let kind = match family.as_str() {
-                "rule" => ObjectKind::RuleV1_1,
-                "threat" => ObjectKind::ThreatV1_0,
-                _ => ObjectKind::ObjectiveV1_0,
-            };
+            let kind = overlay_kind(family);
             if let Some(root) = object.document.root_node() {
                 names.add(kind, &opentide_core::json::Json::from_node(root));
             }
@@ -1374,11 +1379,7 @@ fn overlay_check(
         } else {
             draw.pick_ref(&existing).clone()
         };
-        let kind = match family.as_str() {
-            "rule" => ObjectKind::RuleV1_1,
-            "threat" => ObjectKind::ThreatV1_0,
-            _ => ObjectKind::ObjectiveV1_0,
-        };
+        let kind = overlay_kind(&family);
         let mut value = linked(draw, kind, &names);
         set_uuid(&mut value, &uuid);
         let bytes = valid_file_text(draw, kind, value);
@@ -1825,5 +1826,13 @@ mod tests {
         };
         assert!(!plain.fix);
         assert_eq!(plain.cwd, fix.cwd);
+    }
+
+    #[test]
+    fn an_overlay_writes_each_family_its_own_kind() {
+        assert_eq!(overlay_kind("rule"), ObjectKind::RuleV1_1);
+        assert_eq!(overlay_kind("threat"), ObjectKind::ThreatV1_0);
+        assert_eq!(overlay_kind("objective"), ObjectKind::ObjectiveV1_0);
+        assert_eq!(overlay_kind("anything else"), ObjectKind::ObjectiveV1_0);
     }
 }
