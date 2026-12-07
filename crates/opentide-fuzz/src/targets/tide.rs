@@ -859,9 +859,11 @@ mod tests {
     /// The rule of the seed with its first `query:` made `query`.
     fn with_query(seed: u64, query: &str) -> Vec<u8> {
         let rule = valid_rule(ObjectKind::RuleV1_1, seed);
-        let at = rule.find("      query: ").expect("the rule has a query");
-        let end = rule[at..].find('\n').map_or(rule.len(), |e| at + e);
-        format!("{}      query: {query}{}", &rule[..at], &rule[end..]).into_bytes()
+        let (head, tail) = rule
+            .split_once("      query: ")
+            .expect("the rule has a query");
+        let after = tail.split_once('\n').map_or("", |(_, after)| after);
+        format!("{head}      query: {query}\n{after}").into_bytes()
     }
 
     #[test]
@@ -906,6 +908,31 @@ mod tests {
             .payload
             .get("strategies")
             .expect("the payload names its strategies");
+        assert_eq!(
+            format!("{strategies:?}"),
+            r#"Array([Str("PREVIEW"), Str("RELEASE")])"#
+        );
+        // Paths are shown from the working directory, which is the workspace.
+        let unreadable = semantic_run(b"\xff\xfe: x").expect("runs");
+        assert_eq!(
+            unreadable
+                .dry_run
+                .payload
+                .get("message")
+                .and_then(|m| m.as_str()),
+            Some(
+                "objects/rules/fuzz.yaml: the file is not UTF-8 text (byte 0xff at offset 0); save it as UTF-8"
+            )
+        );
+        let nameless = semantic_run(b"name: x\n").expect("runs");
+        assert_eq!(
+            nameless
+                .dry_run
+                .payload
+                .get("message")
+                .and_then(|m| m.as_str()),
+            Some("/ws/objects/rules/fuzz.yaml: rule has no uuid")
+        );
         let payloads = run.dry_run.payload.get("payloads").expect("payloads");
         assert!(format!("{payloads:?}").len() > 40, "{payloads:?}");
     }
