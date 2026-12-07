@@ -171,7 +171,62 @@ pub struct Problem {
 /// `ALL | DEPRECATED_COMPLEMENT`: the `query_string` `/…/` term, EQL `regex`,
 /// and ES|QL `RLIKE` all compile it this way.
 pub fn elasticsearch_problems(body: &str) -> Vec<Problem> {
+    // The problems are a function of the body, and finding them can cost tens of
+    // milliseconds (two automata constructions that run up to `WORK_BUDGET`): an
+    // editor analyses the same buffer again at every keystroke and every request
+    // (#3011), so the last bodies' answers are kept.
+    if body.len() > MEMO_BODY_LIMIT {
+        return find_problems(body);
+    }
+    let memo = memo();
+    let kept = memo
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(body)
+        .cloned();
+    if let Some(problems) = kept {
+        return problems;
+    }
+    let problems = find_problems(body);
+    let mut memo = memo
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if memo.len() >= MEMO_ENTRIES {
+        memo.clear();
+    }
+    memo.insert(body.to_owned(), problems.clone());
+    problems
+}
+
+/// The bodies [`elasticsearch_problems`] remembers: at most this many, and none longer
+/// than [`MEMO_BODY_LIMIT`] bytes, so the memory held is bounded (about a megabyte).
+const MEMO_ENTRIES: usize = 256;
+
+/// The longest body [`elasticsearch_problems`] remembers, in bytes.
+const MEMO_BODY_LIMIT: usize = 4096;
+
+fn memo() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<Problem>>> {
+    static MEMO: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<Problem>>>,
+    > = std::sync::OnceLock::new();
+    MEMO.get_or_init(Default::default)
+}
+
+thread_local! {
+    static COMPUTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has found a body's problems rather than remembered them
+/// ([`elasticsearch_problems`]): what a test holds to a bound, which a clock cannot.
+/// Not part of the API.
+#[doc(hidden)]
+pub fn problems_computed_here() -> u64 {
+    COMPUTED.with(std::cell::Cell::get)
+}
+
+fn find_problems(body: &str) -> Vec<Problem> {
     use opentide_core::Severity;
+    COMPUTED.with(|n| n.set(n.get() + 1));
     let es9 = check(body, Stack::Es9);
     let es8 = check(body, Stack::Es8);
     let deep = |stack: &str| {
