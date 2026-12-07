@@ -196,6 +196,18 @@ pub fn missing_required_column_groups(query: &str, returned: &[&str]) -> Vec<Str
 /// (characters) kept (`query.runner.kql_code`). Kusto has no `/* */`
 /// comments, so those stay code.
 pub fn kql_code(query: &str) -> String {
+    blanked(query, true)
+}
+
+/// [`kql_code`] for a language that has the quotes and `//` comments but not
+/// Kusto's `~~~` multi-line string (PowerQuery: `~` is no quote there, and a
+/// `~~~` that was read as one swallowed what follows it, a stage included).
+pub fn quoted_code(query: &str) -> String {
+    blanked(query, false)
+}
+
+/// [`kql_code`], with the `~~~` string read as one or not (`tildes`).
+fn blanked(query: &str, tildes: bool) -> String {
     let chars: Vec<char> = query.chars().collect();
     let length = chars.len();
     let mut out = String::with_capacity(query.len());
@@ -213,7 +225,7 @@ pub fn kql_code(query: &str) -> String {
         }
         // A multi-line string (```…``` or ~~~…~~~) has no escapes and ends at
         // the next chord of the same kind (the Kusto grammar's `KqlTokens.g4`).
-        if (character == '`' || character == '~')
+        if (character == '`' || (tildes && character == '~'))
             && chars.get(index + 1) == Some(&character)
             && chars.get(index + 2) == Some(&character)
         {

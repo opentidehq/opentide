@@ -923,7 +923,9 @@ pub fn columns_of(rows: &[Row]) -> Vec<QueryColumn> {
 /// *query* with its `//` comments and string literals blanked
 /// (`query.runner.kql_code`): opentide-schema's, which the offline Defender
 /// checks read too (#1885).
-pub use opentide_schema::objects::platform::microsoft_defender::required_columns::kql_code;
+pub use opentide_schema::objects::platform::microsoft_defender::required_columns::{
+    kql_code, quoted_code,
+};
 
 /// *query* with `| take limit+1` on a line of its own, unless it already
 /// ends in `take` or `limit` (`query.runner.kql_with_limit`), or is a
@@ -933,6 +935,13 @@ pub use opentide_schema::objects::platform::microsoft_defender::required_columns
 /// stages of its own (`.show tables | where ...`) too: that has rows, and the
 /// tenant's own row cap, not this limit, bounds them. A text that does not
 /// parse as a command (`print 1; .show tables`) is limited as any query.
+///
+/// The stage must parse after the text, so the tree decides where it goes
+/// (#2981, #2983): a text whose last statement is a `let` has no tabular
+/// expression to limit and is left as written (`let x = 5` plus `| take 11`
+/// reads as an error), and a `;` that ends the last query, with a comment
+/// after it (`T; // done`), is taken out, as a trailing one is, since a pipe
+/// after it would start a statement.
 pub fn kql_with_limit(query: &str, limit: usize) -> String {
     static TAIL: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim_end().trim_end_matches(';').trim_end();
@@ -942,6 +951,18 @@ pub fn kql_with_limit(query: &str, limit: usize) -> String {
     ) {
         return text.to_owned();
     }
+    let ending = opentide_kql::ending(text);
+    if !ending.tabular {
+        return text.to_owned();
+    }
+    let unterminated;
+    let text = match ending.semicolon.and_then(|at| text.split_at_checked(at)) {
+        Some((before, after)) => {
+            unterminated = format!("{before}{}", after.strip_prefix(';').unwrap_or(after));
+            unterminated.as_str()
+        }
+        None => text,
+    };
     let ends_in_take = TAIL
         .get_or_init(|| regex::Regex::new(r"(?i)\|\s*(?:take|limit)\s+\d+\s*$").ok())
         .as_ref()
@@ -1534,6 +1555,57 @@ mod tests {
             kql_with_limit("print 1; .show tables", 10),
             "print 1; .show tables\n| take 11"
         );
+    }
+
+    /// #2981: `let x = 5` has no tabular expression, and `| take 11` after it
+    /// reads as `expected ;`. It is left as written, a `;` and a comment too.
+    #[test]
+    fn a_text_ending_in_a_let_is_left_as_written() {
+        for (query, kept) in [
+            ("let x=5", "let x=5"),
+            ("let x=5;", "let x=5"),
+            ("let x=_<x", "let x=_<x"),
+            ("let x = 5; // done", "let x = 5; // done"),
+            ("let t = T | take 5;", "let t = T | take 5"),
+        ] {
+            let sent = kql_with_limit(query, 10);
+            assert_eq!(sent, kept, "{query:?}");
+            assert_eq!(kql_with_limit(&sent, 10), sent, "{query:?} again");
+        }
+        // A query after the lets is limited.
+        assert_eq!(
+            kql_with_limit("let x = 5; T | where a == x", 10),
+            "let x = 5; T | where a == x\n| take 11"
+        );
+    }
+
+    /// #2983: `S;// c` is a query, a `;` and a comment: a pipe after them
+    /// starts a statement (`expected a name`). The `;` is taken out, as a
+    /// trailing one is, and the comment stays.
+    #[test]
+    fn a_semicolon_before_a_trailing_comment_is_taken_out() {
+        for (query, sent) in [
+            ("S;//", "S//\n| take 11"),
+            (
+                "SecurityEvent;// | take 5",
+                "SecurityEvent// | take 5\n| take 11",
+            ),
+            ("T ; // done\n", "T  // done\n| take 11"),
+            (
+                "T | where a == \";\"; // c",
+                "T | where a == \";\" // c\n| take 11",
+            ),
+        ] {
+            let written = kql_with_limit(query, 10);
+            assert_eq!(written, sent, "{query:?}");
+            assert!(
+                opentide_kql::ending(&written).semicolon.is_none(),
+                "{written:?}"
+            );
+            assert_eq!(kql_with_limit(&written, 10), written, "{query:?} again");
+        }
+        // One that already ends in a take keeps it, the `;` gone.
+        assert_eq!(kql_with_limit("T | take 5; // c", 10), "T | take 5 // c");
     }
 
     #[test]

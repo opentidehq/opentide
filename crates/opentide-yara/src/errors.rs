@@ -5,7 +5,7 @@
 use crate::Finding;
 use opentide_core::{Severity, codes};
 use yara_x_parser::Span;
-use yara_x_parser::ast::Error as ParseError;
+use yara_x_parser::ast::{AST, Error as ParseError, Pattern, TextPattern};
 
 /// The diagnostic for one yara-x-parser error.
 pub fn classify(error: &ParseError, source: &str) -> Finding {
@@ -70,6 +70,28 @@ pub fn classify(error: &ParseError, source: &str) -> Finding {
         ),
     };
     Finding::new(code, Severity::Error, message, span.start(), span.end())
+}
+
+/// The message for an empty text string: libyara's `ERROR_EMPTY_STRING`.
+pub const EMPTY_TEXT_STRING: &str = "a text string cannot be empty";
+
+/// Whether a text string is empty, the one `yara_parse_error` that the
+/// checker reports and the parser does not.
+pub fn is_empty_text(text: &TextPattern<'_>) -> bool {
+    text.text.value.is_empty()
+}
+
+/// Whether `ast` has a syntax error: the text is one the analysis reports
+/// `yara_parse_error` on. The parser's errors, and each empty text string
+/// (`check.rs` reports it through [`is_empty_text`]). `format` and the
+/// analysis both read this, so they cannot disagree on what a broken text is.
+pub fn has_syntax_errors(ast: &AST<'_>) -> bool {
+    !ast.errors().is_empty()
+        || ast
+            .rules()
+            .filter_map(|rule| rule.patterns.as_ref())
+            .flatten()
+            .any(|pattern| matches!(pattern, Pattern::Text(text) if is_empty_text(text)))
 }
 
 pub fn span(error: &ParseError) -> Span {
