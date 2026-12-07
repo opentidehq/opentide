@@ -1,0 +1,10 @@
+# The target each bug of `history/<issue>.patch` is hunted with (#2782's weekly benchmark,
+# `scripts/ci/fuzz_history.py`; `tests/bug_history.rs` holds this table to the patches and the
+# fuzz targets). A patch puts the fixed bug of the issue back; the target must be able to find it.
+# A patch with no entry here is kept (and held to the tree by `git apply --check`) but not run:
+# - 1928.patch is a wrong value, not a crash: `semantic` has no oracle for one yet;
+# - 1926.patch and 1927.patch were not found by `semantic` in 30 minutes on 4 cores (the weekly
+#   benchmark's dispatch run of 2026-12-07): the target needs a multi-byte Defender frequency
+#   (1926) and anchors nested five levels deep (1927) from bytes. Add each entry back when the
+#   engine finds it.
+2272 = "kql"

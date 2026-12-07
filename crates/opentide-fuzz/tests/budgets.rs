@@ -165,6 +165,8 @@ fn spl_shapes() -> Vec<Shape> {
         "index=x {}a",
         "[search ".repeat(k)
     ));
+    // One byte a level: the densest shape (#2995, #3016, #3022).
+    l!("unclosed [", |k| "[".repeat(k));
     s!("nocmd", |k| format!("index=x{}", " | nocmd".repeat(k)));
     s!("nocmd3", |k| format!(
         "index=x{}",

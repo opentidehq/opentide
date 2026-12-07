@@ -142,6 +142,7 @@ def test_the_plan_writes_the_matrix_and_the_corpus_run(
     monkeypatch.setenv("BASE_BRANCH", "development")
     args = argparse.Namespace(
         config=CONFIG, targets_file=None, only="kql, tide", minutes="2", out=out, no_corpus=False,
+        weekly=False, week="",
     )  # fmt: skip
     assert nf.plan(args, FakeGh(artifact(7, "2026-12-01T00:00:00Z"))) == 0
     values = dict(line.split("=", 1) for line in github_output.read_text().splitlines())
@@ -157,6 +158,73 @@ def test_the_plan_writes_the_matrix_and_the_corpus_run(
     assert "Corpus carried from run: 7" in capsys.readouterr().out
 
 
+# --- The weekly plan (#2782) ---------------------------------------------------
+
+
+def test_the_weekly_plan_runs_six_deep_targets_and_the_long_ones_a_shard_each() -> None:
+    _, class_of = nf.read_classes(CONFIG)
+    weekly = nf.read_weekly(CONFIG)
+    for week in range(6):
+        shards = nf.plan_weekly(weekly, class_of, week)
+        deep = [s for s in shards if s["class"] == "deep"]
+        assert [s["targets"] for s in deep] == [[t] for t in weekly.rotation[week % 3]]
+        assert len(deep) == 6
+        assert {(s["cores"], s["minutes"], s["plateau_minutes"]) for s in deep} == {
+            (4, 240.0, None)
+        }
+        long = [s for s in shards if s["class"] == "long"]
+        assert [s["targets"] for s in long] == [["session"], ["serve"], ["mcp"]]
+        assert {(s["cores"], s["minutes"]) for s in long} == {(4, 120.0)}
+        # A job's limit is 6 hours.
+        assert all(nf.timeout_minutes(s) <= 360 for s in shards)
+    names = [s["name"] for s in nf.plan_weekly(weekly, class_of, 0)]
+    assert len(set(names)) == len(names)
+
+
+def test_every_deep_target_comes_round_within_the_rotation() -> None:
+    classes, class_of = nf.read_classes(CONFIG)
+    weekly = nf.read_weekly(CONFIG)
+    seen = {t for week in range(len(weekly.rotation)) for t in weekly.rotation[week]}
+    assert seen == {t for t, c in class_of.items() if c == "deep"}
+    assert "deep" in classes
+
+
+def test_the_week_turns_over_on_thursday_and_minutes_replace_both_times() -> None:
+    from datetime import UTC, datetime
+
+    assert nf.week_of(datetime(1970, 1, 1, tzinfo=UTC)) == 0
+    assert nf.week_of(datetime(1970, 1, 8, tzinfo=UTC)) == 1
+    assert nf.week_of(datetime(1970, 1, 7, 23, tzinfo=UTC)) == 0
+    _, class_of = nf.read_classes(CONFIG)
+    shards = nf.plan_weekly(nf.read_weekly(CONFIG), class_of, 1, minutes=2.0, only=["kql", "mcp"])
+    assert [(s["targets"], s["minutes"]) for s in shards] == [(["kql"], 2.0), (["mcp"], 2.0)]
+
+
+def test_a_weekly_target_without_a_class_fails_and_names_it() -> None:
+    weekly = nf.Weekly([["ghost"]], 4, 240.0, [], 4, 120.0)
+    with pytest.raises(ValueError, match="ghost"):
+        nf.plan_weekly(weekly, {"kql": "deep"}, 0)
+
+
+def test_the_weekly_plan_writes_the_matrix_and_names_the_rotation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    github_output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
+    args = argparse.Namespace(
+        config=CONFIG, targets_file=None, only="", minutes="3", out=tmp_path / "out",
+        no_corpus=True, weekly=True, week="1",
+    )  # fmt: skip
+    assert nf.plan(args) == 0
+    values = dict(line.split("=", 1) for line in github_output.read_text().splitlines())
+    matrix = json.loads(values["shards"])["include"]
+    assert [m["shard"] for m in matrix][:2] == ["weekly-eql", "weekly-kuery"]
+    assert values["shard-count"] == "9" and values["target-count"] == "9"
+    assert all(m["timeout"] == 63 for m in matrix)
+    printed = capsys.readouterr().out
+    assert "week 2 of 3" in printed and "- **2: eql, kuery, lucene, cql, datadog, kql**" in printed
+
+
 def test_the_first_night_has_no_corpus_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -164,6 +232,7 @@ def test_the_first_night_has_no_corpus_run(
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     args = argparse.Namespace(
         config=CONFIG, targets_file=None, only="", minutes="", out=tmp_path, no_corpus=False,
+        weekly=False, week="",
     )  # fmt: skip
     assert nf.plan(args, FakeGh("")) == 0
     printed = capsys.readouterr().out

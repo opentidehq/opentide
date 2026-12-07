@@ -252,12 +252,10 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 ),
                 range(text, to_text(place(span))),
             );
-            let names = ctx
-                .macros
-                .keys()
-                .map(String::as_str)
-                .chain(catalog.macros.keys().map(String::as_str));
-            if let Some(near) = near_miss(&name, names) {
+            // A name the default rules define for another source is not a
+            // typo: the macro is only missing from this source.
+            let elsewhere = catalog.macros.contains_key(&name);
+            if !elsewhere && let Some(near) = macro_near_miss(catalog, ctx, &name) {
                 d = d.with_suggestion(near);
             }
             out.push(d);
@@ -427,6 +425,34 @@ pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> O
     #[cfg(test)]
     FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
     opentide_core::suggest::closest(name, candidates).map(str::to_string)
+}
+
+/// The macro `name` most likely means, among the block's and the default
+/// rules'. The default rules' names are prepared once ([`near_miss`] prepared
+/// all of them for each unknown macro); a block that defines macros of its
+/// own keeps the call, which ranks both sets together.
+fn macro_near_miss(catalog: &'static Catalog, ctx: &Context, name: &str) -> Option<String> {
+    type Prepared = (Vec<&'static str>, opentide_core::suggest::Candidates);
+    static PREPARED: std::sync::OnceLock<Prepared> = std::sync::OnceLock::new();
+    if !ctx.macros.is_empty() || !std::ptr::eq(catalog, Catalog::cached()) {
+        let names = ctx
+            .macros
+            .keys()
+            .map(String::as_str)
+            .chain(catalog.macros.keys().map(String::as_str));
+        return near_miss(name, names);
+    }
+    let (names, prepared) = PREPARED.get_or_init(|| {
+        #[cfg(test)]
+        FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
+        let names: Vec<&'static str> = catalog.macros.keys().map(String::as_str).collect();
+        let prepared = opentide_core::suggest::Candidates::new(names.iter().copied());
+        (names, prepared)
+    });
+    prepared
+        .closest(name)
+        .and_then(|i| names.get(i))
+        .map(|s| (*s).to_owned())
 }
 
 fn range(text: &str, span: ByteSpan) -> Range {
