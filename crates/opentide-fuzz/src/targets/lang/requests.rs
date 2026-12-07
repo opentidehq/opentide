@@ -333,4 +333,23 @@ mod tests {
             assert!(text.is_char_boundary(at), "{at}");
         }
     }
+    /// The offsets a saved input asks are fixed: pinned for a text with tokens
+    /// and for one with wide characters, a CRLF and none of either's tokens.
+    #[test]
+    fn the_offsets_of_a_text_are_pinned() {
+        let text = "a".repeat(1000);
+        let tokens = [token(10, 20), token(500, 510), token(700, 703)];
+        assert_eq!(
+            offsets(&text, &tokens, 12),
+            [0, 1000, 333, 500, 700, 10, 20, 892, 213, 703, 589, 700]
+        );
+        assert_eq!(
+            offsets("a\nb\nc\n", &[], 12),
+            [0, 6, 2, 3, 3, 5, 1, 4, 0, 0, 6, 4]
+        );
+        assert_eq!(
+            offsets("a😀b\r\nc é\r\n😀", &[], 12),
+            [0, 18, 6, 9, 13, 18, 7, 6, 13, 10, 10, 13]
+        );
+    }
 }
