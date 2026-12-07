@@ -967,6 +967,21 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_that_does_not_reach_a_region_leaves_all_of_it_a_gap() {
+        // After the region (a run that starts past its end must not cut a gap out of it).
+        assert_eq!(gaps(&[(100, 10)], &[(200, 5)]), [(100, 10)]);
+        // Before the region.
+        assert_eq!(gaps(&[(100, 10)], &[(10, 5)]), [(100, 10)]);
+    }
+
+    #[test]
+    fn a_piece_that_spans_a_region_covers_all_of_it() {
+        // It starts at 0 and is 200 long: it covers 100..110 whatever the product of the two.
+        assert!(gaps(&[(100, 10)], &[(0, 200)]).is_empty());
+        assert_eq!(gaps(&[(100, 10)], &[(95, 10)]), [(105, 5)]);
+    }
+
+    #[test]
     fn a_hit_on_an_unobserved_counter_is_taken_once() {
         static LOCAL: [AtomicU8; 8] = [const { AtomicU8::new(0) }; 8];
         let runs = [(LOCAL.as_ptr() as usize, 8)];
@@ -975,6 +990,113 @@ mod tests {
         assert!(take_hits(&runs));
         assert_eq!(LOCAL[5].load(Relaxed), 0, "the hit is cleared");
         assert!(!take_hits(&runs), "and counted once");
+    }
+
+    #[test]
+    fn two_equal_hits_in_a_run_are_still_a_hit() {
+        static LOCAL: [AtomicU8; 4] = [const { AtomicU8::new(0) }; 4];
+        let runs = [(LOCAL.as_ptr() as usize, 4)];
+        // The same count twice: their exclusive or is 0, their union is not.
+        LOCAL[1].store(1, Relaxed);
+        LOCAL[2].store(1, Relaxed);
+        assert!(take_hits(&runs));
+        assert_eq!(LOCAL[1].load(Relaxed), 0);
+        assert_eq!(LOCAL[2].load(Relaxed), 0);
+        // A hit in the second of two runs counts, the first being quiet.
+        static OTHER: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
+        let two = [(LOCAL.as_ptr() as usize, 4), (OTHER.as_ptr() as usize, 2)];
+        OTHER[1].store(9, Relaxed);
+        assert!(take_hits(&two));
+        assert_eq!(OTHER[1].load(Relaxed), 0);
+    }
+
+    #[test]
+    fn a_carried_history_counts_the_counters_it_hit_and_no_others() {
+        static LOCAL: [AtomicU8; 4] = [const { AtomicU8::new(0) }; 4];
+        let maps = maps_of(&[(LOCAL.as_ptr() as usize, 4)]);
+        let edges =
+            HitcountsIterableMapObserver::new(MultiMapObserver::new("edges", maps)).track_indices();
+        let mut feedback = MaxMapFeedback::new(&edges);
+        let mut objective = feedback_or_fast!(CrashFeedback::new(), TimeoutFeedback::new());
+        let mut state = StdState::new(
+            StdRand::with_seed(1),
+            libafl::corpus::InMemoryCorpus::<BytesInput>::new(),
+            libafl::corpus::InMemoryCorpus::<BytesInput>::new(),
+            &mut feedback,
+            &mut objective,
+        )
+        .expect("a state");
+        let mut fuzzer = StdFuzzer::new(QueueScheduler::new(), feedback, objective);
+        let carry = Carry {
+            inputs: vec![BytesInput::new(vec![1]), BytesInput::new(vec![2])],
+            history: vec![0, 3, 0, 7],
+        };
+        take_in(&mut fuzzer, &mut state, &carry).expect("the carry is taken in");
+        let metadata = state
+            .named_metadata::<MapFeedbackMetadata<u8>>("edges")
+            .expect("the feedback's history");
+        assert_eq!(metadata.history_map, [0, 3, 0, 7]);
+        assert_eq!(metadata.num_covered_map_indexes, 2);
+        assert_eq!(state.corpus().count(), 2);
+    }
+
+    /// Whether the slow target has been through already.
+    static SLOWED: AtomicBool = AtomicBool::new(false);
+
+    /// Takes 1.5 s for its first input: longer than the backstop would be were it `EXEC_TIMEOUT`
+    /// less a second, and shorter than the monitor's own limit.
+    fn slow_once(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        if !SLOWED.swap(true, Relaxed) {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_the_monitor_lets_pass_is_not_cut_short_by_the_backstop() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(slow_once, Duration::from_secs(30), out.path().join("a"));
+        options.seed = Some(5);
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        assert!(
+            Duration::from_millis(1500) < EXEC_TIMEOUT,
+            "the monitor lets 1.5 s pass"
+        );
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = Plan {
+            observed: &pieces,
+            until: Some(began + Duration::from_secs(30)),
+            hard: began + options.duration,
+            max_execs: Some(1),
+            with_seeds: false,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry: None,
+        };
+        SLOWED.store(false, Relaxed);
+        let done = round(&options, &plan).expect("the round runs");
+        assert!(SLOWED.load(Relaxed), "the slow input ran");
+        assert!(
+            done.report.executions >= 1,
+            "it ran to its end: {:?}",
+            done.report
+        );
+        assert_eq!(
+            std::fs::read_dir(options.out.join("crashes")).map_or(0, |dir| dir.flatten().count()),
+            0,
+            "a run under the limit saves no timeout"
+        );
     }
 
     /// Counter 0 always; counter 200, a piece no seed touches, for an input that starts with 7.
@@ -1374,7 +1496,11 @@ mod tests {
     fn the_stats_are_written_first_and_then_every_quarter_second() {
         assert!(stats_due(None));
         assert!(!stats_due(Some(Duration::ZERO)));
-        assert!(!stats_due(Some(STATS_EVERY - Duration::from_millis(1))));
+        assert!(!stats_due(Some(
+            STATS_EVERY
+                .checked_sub(Duration::from_millis(1))
+                .expect("a quarter second is more than a millisecond")
+        )));
         assert!(stats_due(Some(STATS_EVERY)));
         assert!(stats_due(Some(STATS_EVERY + Duration::from_millis(1))));
     }

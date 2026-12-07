@@ -449,6 +449,10 @@ fn record_switch(value: u64, table: &[u64]) {
 
 #[cfg(test)]
 mod tests {
+    /// The hooks write to one log for the process, and so does every loop the engine's tests
+    /// run: they all take turns on the engine's lock.
+    static SERIAL: &std::sync::Mutex<()> = &crate::engine::ONE_LOOP_AT_A_TIME;
+
     use super::*;
 
     #[test]
@@ -620,8 +624,7 @@ mod tests {
     #[test]
     fn a_switch_logs_each_case_against_the_value() {
         // Serialised through the one process-wide log the hooks write to.
-        static GUARD: Mutex<()> = Mutex::new(());
-        let _guard = GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         LOG.clear();
         let table: [u64; 5] = [3, 32, 10, 20, 30];
         __sanitizer_cov_trace_switch(20, table.as_ptr());
@@ -657,6 +660,8 @@ mod tests {
 
     #[test]
     fn a_degenerate_switch_logs_nothing() {
+        let _guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        LOG.clear();
         __sanitizer_cov_trace_switch(1, std::ptr::null());
         record_switch(1, &[]);
         record_switch(1, &[0]);
@@ -666,6 +671,7 @@ mod tests {
         __sanitizer_cov_trace_switch(1, hostile.as_ptr());
         let past: [u64; 3] = [MAX_CASES as u64 + 1, 32, 1];
         __sanitizer_cov_trace_switch(1, past.as_ptr());
+        assert_eq!(LOG.len(), 0);
     }
 
     #[test]
@@ -690,7 +696,7 @@ mod tests {
     /// Sites that a weaker mix of the operands would take for one: pairs of comparisons whose
     /// table slot and tag the real mix keeps apart, as `(left, right, constant)` each. Found by
     /// search over the mix with one step weakened at a time.
-    const APART: [(Comparison, Comparison); 12] = [
+    const APART: [(Comparison, Comparison); 14] = [
         (
             (12_329_675, 336_046_899, false),
             (1_509_538_681, 1_804_672_919, false),
@@ -720,6 +726,16 @@ mod tests {
         (
             (4_100_328_278, 3_032_316_056, false),
             (1_954_284_341, 441_310_622, false),
+        ),
+        // The two operands joined with `|` instead of `^` (the same slot and tag then).
+        (
+            (564_226_838, 3_801_864_079, false),
+            (1_804_516_631, 3_382_605_962, false),
+        ),
+        // The key folded with its low bits shifted up instead of its high bits down.
+        (
+            (3_479_269_890, 373_633_234, false),
+            (2_329_489_215, 339_677_523, false),
         ),
     ];
 
@@ -768,9 +784,6 @@ mod tests {
         }
     }
 
-    /// The hooks write to one log for the process: tests of it take turns.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn the_process_log_takes_the_allowance_it_is_given() {
         let _guard = SERIAL
@@ -789,6 +802,21 @@ mod tests {
         }
         assert_eq!(log_len(), 6);
         set_per_site(DEFAULT_PER_SITE);
+        clear_log();
+    }
+
+    #[test]
+    fn the_process_log_can_be_turned_off_and_on() {
+        let _guard = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_log();
+        set_cmplog(false);
+        log_comparison(5, 6);
+        assert_eq!(log_len(), 0, "a log that is off drops the comparison");
+        set_cmplog(true);
+        log_comparison(5, 6);
+        assert_eq!(log_len(), 1, "a log that is on keeps it");
         clear_log();
     }
 
