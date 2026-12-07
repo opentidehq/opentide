@@ -40,6 +40,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use rmcp::model::ClientJsonRpcMessage;
 use serde_json::{Value, json};
@@ -106,26 +107,44 @@ pub struct Drain {
     task: Task,
 }
 
+/// How long [`Drain::finish`] waits for a client that does not read: as long as
+/// `rmcp` waits for the handlers' answers at the end of the input.
+const DRAIN: Duration = Duration::from_secs(5);
+
 impl Drain {
     /// Returns once the writer has written what was queued and shut the
-    /// stream. Call it after the [`Frames`] and the [`Refuse`] are dropped
+    /// stream, or after [`DRAIN`] when the client does not read what is left
+    /// (the writer is then stopped, and the frames it did not write are lost: a
+    /// client that stopped reading cannot be waited for, or the process would
+    /// never end). Call it after the [`Frames`] and the [`Refuse`] are dropped
     /// (the queue is then closed, and the writer ends when it is empty); one
     /// whose shutdown already finished the task has nothing left to wait for.
     ///
     /// # Errors
     ///
-    /// The stream refused a frame or its shutdown.
+    /// The stream refused a frame or its shutdown, or the wait timed out.
     pub async fn finish(self) -> io::Result<()> {
+        self.finish_within(DRAIN).await
+    }
+
+    async fn finish_within(self, limit: Duration) -> io::Result<()> {
         let task = self
             .task
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        match task {
-            Some(task) => task
-                .await
-                .unwrap_or_else(|error| Err(io::Error::other(error))),
-            None => Ok(()),
+        let Some(mut task) = task else {
+            return Ok(());
+        };
+        match tokio::time::timeout(limit, &mut task).await {
+            Ok(outcome) => outcome.unwrap_or_else(|error| Err(io::Error::other(error))),
+            Err(_elapsed) => {
+                task.abort();
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the client did not read the last frames",
+                ))
+            }
         }
     }
 }
@@ -438,6 +457,20 @@ mod tests {
         drain.finish().await.unwrap();
         let out = String::from_utf8(reader.await.unwrap().unwrap()).unwrap();
         assert_eq!(out, String::from_utf8(frame.repeat(3)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn drain_gives_up_on_a_client_that_does_not_read() {
+        // Nothing reads the other end of a 1-byte pipe: the task blocks on the first frame.
+        let (inner, _unread) = tokio::io::duplex(1);
+        let (mut frames, input, drain) = pair(inner, tokio::io::empty());
+        frames
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+            .await
+            .unwrap();
+        drop((frames, input));
+        let outcome = drain.finish_within(Duration::from_millis(100)).await;
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
     }
 
     #[tokio::test]
