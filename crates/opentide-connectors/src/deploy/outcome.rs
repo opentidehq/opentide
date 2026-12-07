@@ -254,6 +254,10 @@ pub enum Did {
 ///   rule is missing, or where the connector said so, and then always;
 /// - `NoId` only for a create answered without an id; `NotANumber` only on a
 ///   platform that keeps numbers, for an id that is not a decimal id.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the decision table's inputs, one column each"
+)]
 pub fn decide(
     keeps: Keeps,
     did: Did,
