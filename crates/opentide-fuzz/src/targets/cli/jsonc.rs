@@ -1247,4 +1247,34 @@ mod tests {
         assert_eq!(strip_comments("/* ** */1", plain).as_deref(), Some(" 1"));
         assert_eq!(strip_comments("/* a *", plain), None);
     }
+
+    #[test]
+    fn a_comma_is_put_between_two_values_that_have_none() {
+        for (text, expected) in [
+            ("[1 [2]]", "[1 ,[2]]"),
+            ("[1] [2]", "[1] ,[2]"),
+            ("{} {}", "{} ,{}"),
+            (r#"["a" {"b":1}]"#, r#"["a" ,{"b":1}]"#),
+            ("[1 2]", "[1 ,2]"),
+            (r#"{"a":1 "b":2}"#, r#"{"a":1 ,"b":2}"#),
+            ("[{} 1]", "[{} ,1]"),
+            ("[[] []]", "[[] ,[]]"),
+            ("[1,2]", "[1,2]"),
+            ("[]", "[]"),
+        ] {
+            assert_eq!(insert_missing_commas(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_raw_control_in_a_string_is_written_as_its_escape_and_a_space_is_not_one() {
+        assert_eq!(escape_controls("\"a b\"", true), "\"a b\"");
+        assert_eq!(escape_controls("\"a\tb\"", true), "\"a\\u0009b\"");
+        assert_eq!(
+            escape_controls("\"a\u{1f}b\" x\u{1}", true),
+            "\"a\\u001fb\" x\u{1}"
+        );
+        assert_eq!(escape_controls("\"a\\\n\"", true), "\"a\\\n\"");
+        assert_eq!(escape_controls("\"a\tb\"", false), "\"a\tb\"");
+    }
 }
