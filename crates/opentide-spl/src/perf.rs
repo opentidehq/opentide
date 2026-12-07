@@ -836,7 +836,7 @@ mod tests {
     fn terms(src: &str) -> Vec<(&str, TermKind)> {
         search_terms(src, 0, src.len())
             .into_iter()
-            .map(|t| (&src[t.start..t.end], t.kind))
+            .map(|t| (cut(src, t.start, t.end), t.kind))
             .collect()
     }
 
@@ -871,7 +871,8 @@ mod tests {
     #[test]
     fn search_terms_splits_words_phrases_macros_and_subsearches() {
         use TermKind::{Macro, Quoted, Word};
-        let cases: &[(&str, usize, &[(&str, TermKind)])] = &[
+        type Case = (&'static str, usize, &'static [(&'static str, TermKind)]);
+        let cases: &[Case] = &[
             ("a  b", 4, &[("a", Word), ("b", Word)]),
             ("[x y] z", 7, &[("z", Word)]),
             ("[xy] z", 6, &[("z", Word)]),
@@ -904,7 +905,7 @@ mod tests {
         for (src, end, want) in cases {
             let got: Vec<_> = search_terms(src, 0, *end)
                 .into_iter()
-                .map(|t| (&src[t.start..t.end], t.kind))
+                .map(|t| (cut(src, t.start, t.end), t.kind))
                 .collect();
             assert_eq!(&got, want, "{src:?} up to {end}");
         }
@@ -959,7 +960,7 @@ mod tests {
                 let before = crate::scan::nested_scans();
                 let terms: Vec<_> = search_terms(src, start, cut_at.unwrap_or(end))
                     .into_iter()
-                    .map(|t| &src[t.start..t.end])
+                    .map(|t| cut(src, t.start, t.end))
                     .collect();
                 (terms.join(" "), crate::scan::nested_scans() - before)
             })

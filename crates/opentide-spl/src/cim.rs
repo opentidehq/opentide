@@ -1148,7 +1148,7 @@ mod tests {
         fn toks<'a>(s: &'a str, w: &str) -> Vec<&'a str> {
             field_tokens(s, 0, s.len(), w)
                 .into_iter()
-                .map(|(a, b)| &s[a..b])
+                .map(|(a, b)| cut(s, a, b))
                 .collect()
         }
         assert_eq!(toks("f(x.a,y.b|z.c", "by"), ["x.a", "y.b", "z.c"]);
@@ -1172,7 +1172,7 @@ mod tests {
         fn toks<'a>(s: &'a str, w: &str) -> Vec<&'a str> {
             field_tokens(s, 0, s.len(), w)
                 .into_iter()
-                .map(|(a, b)| &s[a..b])
+                .map(|(a, b)| cut(s, a, b))
                 .collect()
         }
         assert_eq!(toks("\"x a.b\" c.d", "by"), ["c.d"]);

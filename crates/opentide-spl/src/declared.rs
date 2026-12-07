@@ -428,7 +428,7 @@ mod tests {
     fn scanned(src: &str) -> Vec<&str> {
         let mut out = Vec::new();
         scan_terms(src, 0, src.len(), &mut out);
-        out.iter().map(|r| &src[r.start..r.end]).collect()
+        out.iter().map(|r| cut(src, r.start, r.end)).collect()
     }
 
     #[test]
