@@ -1187,6 +1187,58 @@ pub fn lower(source: &str) -> Hir {
     check::lower(&SyntaxNode::new_root(parsed.green), source)
 }
 
+/// Where a pipe stage may be written after a query: what [`ending`] reads from
+/// the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ending {
+    /// The text's last statement is a query, which a stage can follow. A text
+    /// whose last statement is a `let` (`let x = 5`), a `declare`, or is none
+    /// has no tabular expression to add a stage to.
+    pub tabular: bool,
+    /// The byte offset of the `;` that ends that last query: a stage written
+    /// after it is a pipe that starts a statement (`expected a name`), so the
+    /// stage must follow the query with the `;` taken out.
+    pub semicolon: Option<usize>,
+}
+
+/// The [`Ending`] of `source`, from the tree of its parse. A text with a
+/// syntax error is not read: it is a query without a `;` of its own, as it
+/// was before the tree decided (the recovered tree of a broken text says
+/// nothing of how it would end).
+pub fn ending(source: &str) -> Ending {
+    let parsed = parser::parse_once(source);
+    if !parsed.errors.is_empty() {
+        return Ending {
+            tabular: true,
+            semicolon: None,
+        };
+    }
+    let root = SyntaxNode::new_root(parsed.green);
+    let last = root.children().last();
+    if last
+        .as_ref()
+        .is_none_or(|node| node.kind() != SyntaxKind::QUERY)
+    {
+        return Ending {
+            tabular: false,
+            semicolon: None,
+        };
+    }
+    // The `;` of a query follows it in the source file, trivia between.
+    let semicolon = last.and_then(|query| {
+        std::iter::successors(query.next_sibling_or_token(), |next| {
+            next.next_sibling_or_token()
+        })
+        .find(|next| !matches!(next.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT))
+        .filter(|next| next.kind() == SyntaxKind::SEMICOLON)
+        .map(|next| usize::from(next.text_range().start()))
+    });
+    Ending {
+        tabular: true,
+        semicolon,
+    }
+}
+
 pub use opentide_highlight::AnalyzeResult;
 
 /// What [`analyze_with_catalog`] finds in one query: the shared
@@ -1783,6 +1835,27 @@ impl<K: PartialEq + Clone> Recent<K, Arc<Catalog>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a stage may follow (#2981, #2983).
+    #[test]
+    fn ending_reads_the_last_statement_and_its_semicolon() {
+        let ending = |source: &str| {
+            let e = super::ending(source);
+            (e.tabular, e.semicolon)
+        };
+        assert_eq!(ending("T | take 5"), (true, None));
+        assert_eq!(ending("T;"), (true, Some(1)));
+        assert_eq!(ending("S;//"), (true, Some(1)));
+        assert_eq!(ending("T ; // c\n"), (true, Some(2)));
+        assert_eq!(ending("let x = 5; T"), (true, None));
+        assert_eq!(ending("let x=5"), (false, None));
+        assert_eq!(ending("let x = 5;"), (false, None));
+        assert_eq!(ending("T; let x = 5;"), (false, None));
+        assert_eq!(ending(""), (false, None));
+        assert_eq!(ending("// c"), (false, None));
+        // A text with a syntax error is not read.
+        assert_eq!(ending("T | where ("), (true, None));
+    }
 
     /// Each product's dialect reads that product's declarations, and an
     /// unknown platform (or none) is Sentinel's (ADR 0015 §3).
@@ -2781,6 +2854,25 @@ mod tests {
         assert!(c.operator("where").is_some());
         assert!(c.function("ago").is_some());
         assert!(c.table("SecurityEvent").is_some());
+    }
+
+    #[test]
+    fn a_last_let_statement_needs_no_semicolon_and_no_body() {
+        // Kusto takes `let x = 1` alone as a query (#2979): no code, however
+        // it is spelled, and wrapped in parentheses it is a parse error.
+        for query in ["let r=n", "let r = n\n", "let r = 1"] {
+            let r = analyze(query, Dialect::Core);
+            assert!(r.diagnostics.is_empty(), "{query}: {:?}", r.diagnostics);
+        }
+        let wrapped = analyze("(let r=n\n)", Dialect::Core);
+        assert!(
+            wrapped
+                .diagnostics
+                .iter()
+                .any(|d| d.code == codes::KQL_PARSE_ERROR),
+            "{:?}",
+            wrapped.diagnostics
+        );
     }
 
     #[test]

@@ -606,10 +606,10 @@ impl<'a> Checker<'a> {
                 if text.text.literal.starts_with("\"\"\"") {
                     self.yara_x_only("A `\"\"\"` string", text_at);
                 }
-                if value.is_empty() {
+                if crate::errors::is_empty_text(text) {
                     self.error(
                         codes::YARA_PARSE_ERROR,
-                        "a text string cannot be empty".to_string(),
+                        crate::errors::EMPTY_TEXT_STRING.to_string(),
                         text_at,
                     );
                     return;
