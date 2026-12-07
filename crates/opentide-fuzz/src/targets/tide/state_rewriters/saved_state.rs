@@ -943,6 +943,23 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_failed_must_be_left_as_it_was() {
+        let broken = "rule_id: [unclosed\n";
+        let fs = MemoryFs::new();
+        fs.write(RULE, broken);
+        // The rule on disk differs from the one the check was given: flagged.
+        let changed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            migrates_in(&fs, "name: other\n", &[], "")
+        }));
+        assert!(
+            changed.is_err(),
+            "a failed rule that changed passed the check"
+        );
+        // The same text on disk and as the rule: nothing changed, nothing to flag.
+        assert_eq!(migrates_in(&fs, broken, &[], ""), 0);
+    }
+
+    #[test]
     fn a_migration_that_writes_passes_the_check() {
         let rule = migratable_rule();
         let (ids, edited) = migrate::plan(Path::new(RULE), &rule);
