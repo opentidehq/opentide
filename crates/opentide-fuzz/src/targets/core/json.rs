@@ -13,16 +13,35 @@ use crate::input::text;
 const DEPTH: usize = 5;
 
 pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
-    match u.arbitrary::<u8>()? % 4 {
-        0 => parsed(text(u)),
-        1 => {
+    match facet_for(u.arbitrary::<u8>()?) {
+        Facet::Parsed => parsed(text(u)),
+        Facet::Value => {
             let value = value(u, 0)?;
             holds(&value);
         }
-        2 => numbers(u)?,
-        _ => toml_text(text(u)),
+        Facet::Numbers => numbers(u)?,
+        Facet::Toml => toml_text(text(u)),
     }
     Ok(())
+}
+
+/// The four runs, by the next byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facet {
+    Parsed,
+    Value,
+    Numbers,
+    Toml,
+}
+
+/// The run a first byte picks: its remainder by four.
+fn facet_for(byte: u8) -> Facet {
+    match byte % 4 {
+        0 => Facet::Parsed,
+        1 => Facet::Value,
+        2 => Facet::Numbers,
+        _ => Facet::Toml,
+    }
 }
 
 /// A value from the bytes: every variant, floats that JSON cannot write
@@ -308,6 +327,27 @@ mod tests {
             let mut u = Unstructured::new(&bytes);
             assert!(run(&mut u).is_ok());
             assert!(u.len() < bytes.len() - 1, "{first} read nothing");
+        }
+    }
+
+    #[test]
+    fn a_first_byte_picks_a_run_by_its_remainder_by_four() {
+        let order = [Facet::Parsed, Facet::Value, Facet::Numbers, Facet::Toml];
+        let picked: Vec<Facet> = (0..=11).map(facet_for).collect();
+        assert_eq!(picked[..4], order);
+        assert_eq!(picked[4..8], order);
+        assert_eq!(facet_for(255), Facet::Toml);
+    }
+
+    /// Every run's checks hold on a spread of inputs.
+    #[test]
+    fn the_checks_hold_over_a_spread_of_inputs() {
+        for seed in 0..1500 {
+            for first in 0_u8..4 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
         }
     }
 }
