@@ -105,8 +105,10 @@ fn glob_piece(u: &mut Unstructured<'_>, with_star: bool) -> Result<String> {
     Ok(out)
 }
 
-fn globs(u: &mut Unstructured<'_>) -> Result<()> {
-    let (pattern, subject) = match u.int_in_range(0..=2)? {
+/// A pattern and a text to match it against: made of pieces, made to be slow
+/// for a backtracking matcher, or the input's own strings.
+fn glob_case(u: &mut Unstructured<'_>) -> Result<(String, String)> {
+    Ok(match u.int_in_range(0..=2)? {
         0 => {
             let stars = u.arbitrary()?;
             (glob_piece(u, true)?, glob_piece(u, stars)?)
@@ -123,7 +125,11 @@ fn globs(u: &mut Unstructured<'_>) -> Result<()> {
             let subject = u.arbitrary::<String>()?;
             (pattern, subject)
         }
-    };
+    })
+}
+
+fn globs(u: &mut Unstructured<'_>) -> Result<()> {
+    let (pattern, subject) = glob_case(u)?;
     let found = glob_matches(&pattern, &subject);
     assert_eq!(
         found,
@@ -1114,5 +1120,27 @@ mod tests {
         assert_eq!(sources[1]["columns"]["c"]["type"].as_str(), Some("string"));
         assert_eq!(sources[1]["description"].as_str(), Some("d"));
         assert_eq!(sources[1]["name"].as_str(), Some("B"));
+    }
+
+    #[test]
+    fn a_glob_case_is_pieces_a_slow_run_or_the_inputs_own_strings() {
+        let (mut pieces, mut slow, mut own) = (false, false, false);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let (pattern, subject) = glob_case(&mut Unstructured::new(&bytes)).expect("a case");
+            if pattern.starts_with("a*") && subject.chars().all(|c| c == 'a') {
+                slow = true;
+                assert!(subject.len() <= 2400);
+            } else if !pattern.is_empty()
+                && !subject.is_empty()
+                && pattern.chars().all(|c| "abé😀*".contains(c))
+                && subject.chars().all(|c| "abé😀".contains(c) || c == '*')
+            {
+                pieces = true;
+            } else {
+                own = true;
+            }
+        }
+        assert!(pieces && slow && own, "{pieces} {slow} {own}");
     }
 }
