@@ -1260,6 +1260,24 @@ mod tests {
     }
 
     #[test]
+    fn yara_array_fields_are_plain_integers_and_strings_that_are_no_keyword() {
+        let catalog = Catalog::cached();
+        let mut fields = 0;
+        for (name, module) in modules() {
+            for (path, members) in &module.arrays {
+                for (leaf, kind) in members {
+                    fields += 1;
+                    let at = format!("{name}.{path}[].{leaf}");
+                    assert!(matches!(kind, Kind::Integer | Kind::String), "{at}");
+                    assert!(!leaf.contains(['[', '{']), "{at}");
+                    assert!(!catalog.keywords.contains(leaf.as_str()), "{at}");
+                }
+            }
+        }
+        assert!(fields > 10, "array fields read: {fields}");
+    }
+
+    #[test]
     fn yara_catalog_overloads_never_take_a_bool_or_an_optional_argument() {
         let mut functions = 0;
         for (name, module) in modules() {

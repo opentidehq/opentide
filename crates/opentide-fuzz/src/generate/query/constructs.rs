@@ -116,24 +116,19 @@ fn kql_writes_a_datetime_literal_and_lists_after_the_membership_operators() {
 #[test]
 fn kql_summarize_has_aggregates_or_a_by_clause_never_neither() {
     let all = texts(6_000, |u| super::kql::query(u));
-    let mut bare = 0;
     let mut by_only = 0;
     for text in &all {
         for stage in text.split('|') {
             let stage = stage.trim();
-            if stage == "summarize" {
-                bare += 1;
-            }
-            if let Some(rest) = stage.strip_prefix("summarize by ") {
-                // `by` with no aggregate: `count()` is written first, so the
-                // text never starts with `by`.
-                let _ = rest;
+            assert_ne!(stage, "summarize", "a summarize with nothing in it");
+            // No aggregate: `by` follows the empty list, and `count()` is not
+            // added when there are columns to group by.
+            if stage.starts_with("summarize  by ") {
                 by_only += 1;
             }
         }
     }
-    assert_eq!(bare, 0, "a summarize with nothing in it");
-    assert_eq!(by_only, 0, "a summarize that starts with by");
+    assert!(by_only > 0, "a summarize of columns only");
 }
 
 #[test]
@@ -146,9 +141,16 @@ fn spl_starts_without_a_space_and_writes_its_conditions() {
     // `condition`'s first arm compares a field with a number.
     let compares = lines_where(&all, |l| l.contains(" > ") && l.contains("where"));
     assert!(compares > 0, "a `where field > n`");
-    // `table` and `dedup` (command_a's arms 3 and 7) take a list of fields.
-    assert!(any_has(&all, "| table "), "table");
-    assert!(any_has(&all, "| dedup "), "dedup");
+    // `table` and `dedup` (command_a's arms 3 and 7) take a list of fields; the
+    // command of the catalog written by its name alone takes none.
+    for command in ["| table ", "| dedup "] {
+        assert!(
+            all.iter().any(|t| t
+                .match_indices(command)
+                .any(|(at, _)| t[at + command.len()..].starts_with(|c: char| c.is_alphabetic()))),
+            "{command}with fields"
+        );
+    }
 }
 
 #[test]
@@ -159,33 +161,60 @@ fn spl_function_calls_are_never_the_placeholder() {
 }
 
 #[test]
-fn cql_writes_a_platform_tag_a_call_stage_and_arithmetic() {
+fn cql_writes_a_platform_tag_a_call_stage_and_a_number_expression() {
     let all = texts(6_000, |u| super::cql::query(u));
     // `tag_filter` arm 1: the platform tag.
-    assert!(any_has(&all, "#Vendor"), "a platform tag filter");
-    assert!(any_has(&all, " + 1"), "the `-field + 1` expression");
-    // A bare call is a stage of the pipeline: a `|` then a call, not an empty one.
     assert!(
-        all.iter().all(|t| !t.contains("| |") && !t.contains("||")),
-        "an empty stage"
+        ["Win", "Mac", "Lin", "K8S"]
+            .iter()
+            .any(|p| any_has(&all, &format!("event_platform={p}"))),
+        "a platform tag filter"
+    );
+    assert!(any_has(&all, " + 1"), "the `-field + 1` expression");
+    // A stage is never empty (a `call_stage` of nothing is a line of `| `).
+    for text in &all {
+        for line in text.lines() {
+            assert_ne!(line.trim(), "|", "an empty stage in {text}");
+        }
+    }
+    // `expression` arm 2: a number on the right of an assignment.
+    assert!(
+        lines_where(&all, |l| {
+            l.split_once(" := ").is_some_and(|(_, v)| {
+                let v = v.split(" //").next().unwrap_or(v).trim();
+                !v.is_empty() && v.chars().all(|c| c.is_ascii_digit())
+            })
+        }) > 0,
+        "an assignment of a number"
     );
 }
 
 #[test]
 fn datadog_writes_a_phrase_with_no_attribute() {
     let all = texts(6_000, |u| super::datadog::query(u));
+    // A phrase is a quoted text on its own; a quoted attribute name is followed
+    // by `:`.
     assert!(
-        all.iter().any(|t| t
-            .split(" AND ")
-            .any(|c| c.starts_with('"') && c.ends_with('"'))),
-        "a quoted phrase on its own"
+        all.iter().any(|t| {
+            t.strip_prefix('"')
+                .and_then(|rest| rest.find('"').map(|end| (&rest[..end], &rest[end + 1..])))
+                .is_some_and(|(body, after)| !body.contains(':') && !after.starts_with(':'))
+        }),
+        "a phrase with no attribute"
     );
 }
 
 #[test]
 fn eql_and_esql_write_each_string_form() {
     let eql = texts(6_000, |u| super::eql::query(u));
-    assert!(any_has(&eql, "\"\""), "the empty string");
+    assert!(
+        eql.iter().any(|t| {
+            let b = t.as_bytes();
+            (1..b.len().saturating_sub(2))
+                .any(|i| b[i] == b'"' && b[i + 1] == b'"' && b[i - 1] != b'"' && b[i + 2] != b'"')
+        }),
+        "the empty string on its own"
+    );
     let esql = texts(6_000, |u| super::esql::query(u, None));
     assert!(any_has(&esql, "\\n\\t"), "an escaped newline and tab");
     assert!(
@@ -198,19 +227,39 @@ fn eql_and_esql_write_each_string_form() {
 }
 
 #[test]
-fn esql_writes_a_ts_source_a_sort_and_a_keep_in_a_subquery() {
-    let esql = texts(6_000, |u| super::esql::query(u, Some("9.3.0")));
+fn esql_writes_a_ts_subquery_only_where_the_stack_has_ts() {
+    // `ts` is in the catalog from 9.2.
+    let lower = |stack: &str| -> Vec<String> {
+        texts(6_000, |u| super::esql::query(u, Some(stack)))
+            .into_iter()
+            .map(|t| t.to_lowercase())
+            .collect()
+    };
     assert!(
-        any_has(&esql, "TS ") || any_has(&esql, "ts "),
-        "a ts source"
+        !lower("9.0").iter().any(|t| t.contains("(ts ")),
+        "a ts subquery on a stack that has no ts"
     );
     assert!(
-        any_has(&esql, " asc") || any_has(&esql, " desc"),
+        lower("9.3").iter().any(|t| t.contains("(ts ")),
+        "a ts subquery on a stack that has it"
+    );
+}
+
+#[test]
+fn esql_a_fork_branch_may_start_with_a_keep_and_a_sort_is_ordered() {
+    let esql: Vec<String> = texts(6_000, |u| super::esql::query(u, Some("9.3")))
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    assert!(
+        esql.iter().any(|t| t.contains("(keep ")),
+        "a branch of keep"
+    );
+    assert!(!esql.iter().any(|t| t.contains("xyzzy")), "the placeholder");
+    assert!(
+        esql.iter()
+            .any(|t| t.contains(" asc") || t.contains(" desc")),
         "an order"
-    );
-    assert!(
-        !any_has(&esql, "xyzzy"),
-        "the placeholder replaced a sort key"
     );
 }
 
@@ -224,10 +273,32 @@ fn exabeam_writes_a_star_column_and_a_null_boolean_value() {
 #[test]
 fn falco_writes_each_transformer_and_a_bare_word() {
     let all = texts(6_000, |u| super::falco::query(u));
-    assert!(any_has(&all, "join("), "join");
+    assert!(any_has(&all, "join(\",\", (\""), "join of a quoted item");
     assert!(any_has(&all, "concat("), "concat");
     assert!(any_has(&all, "getopt("), "getopt");
     assert!(any_has(&all, "len(())"), "len");
+    // A bare word of the generator's word list on the right of a comparison
+    // (`string` arm 0; an event type is a bare word too, but not of that list).
+    let words: std::collections::BTreeSet<&str> = buffers(200, SEED)
+        .iter()
+        .flat_map(|b| {
+            let mut u = Unstructured::new(b);
+            let mut draw = Draw::new(&mut u);
+            (0..40).map(|_| draw.word()).collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(words.len() > 20, "words: {}", words.len());
+    assert!(
+        all.iter().any(|t| t.match_indices(" = ").any(|(at, _)| {
+            let rest = &t[at + 3..];
+            let token: String = rest
+                .chars()
+                .take_while(|c| !matches!(c, ' ' | ',' | ')'))
+                .collect();
+            words.contains(token.as_str())
+        })),
+        "a bare word"
+    );
 }
 
 #[test]
@@ -300,14 +371,20 @@ fn yara_conditions_use_every_term_form() {
         }),
         "a constant as a term"
     );
-    // for_term arm 0: a `for` over strings.
+    // for_term arm 0: a `for` over strings, whose body is one of a few.
     assert!(
-        any_has(&all, "for any of ") || any_has(&all, "for all of "),
+        any_has(&all, " : ( # > 1 )") || any_has(&all, " : ( @ < 1000 )"),
         "for .. of a set"
     );
-    // int_expr arm 2: a sum times a factor.
+    // int_expr arm 2: a parenthesised sum on the right of `uint32(0) <op>`
+    // (`offset` writes the same sum, but never after a comparison).
     assert!(
-        all.iter().any(|t| t.contains(") * ") && t.contains(" + ")),
+        all.iter()
+            .any(|t| t.match_indices("uint32(0) ").any(|(at, _)| {
+                t[at + "uint32(0) ".len()..]
+                    .split_once(' ')
+                    .is_some_and(|(_, rest)| rest.starts_with('('))
+            })),
         "a sum times a factor"
     );
 }
@@ -384,7 +461,10 @@ fn yara_a_tuple_of_booleans_takes_no_position() {
 fn yaral_outcomes_divide_a_maximum() {
     let all = texts(3_000, |u| super::yaral::query(u));
     let divides = lines_where(&all, |l| {
-        l.trim_start().starts_with('$') && l.contains("= max($") && l.contains(") / ")
+        l.trim_start().starts_with('$')
+            && l.contains("= max($")
+            && l.split_once(") / ")
+                .is_some_and(|(_, d)| d.chars().all(|c| c.is_ascii_digit()) && !d.is_empty())
     });
     assert!(divides > 0, "an outcome that divides a maximum");
 }
