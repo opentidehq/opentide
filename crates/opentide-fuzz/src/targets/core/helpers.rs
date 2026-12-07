@@ -53,6 +53,14 @@ fn predicates() -> [fn(char) -> bool; 3] {
     ]
 }
 
+/// The offset a BOM strip moves: the far end, or a small one.
+fn bom_offset(u: &mut Unstructured<'_>) -> Result<usize> {
+    Ok(match u.int_in_range(0..=2)? {
+        0 => usize::MAX,
+        _ => usize::from(u.arbitrary::<u8>()?),
+    })
+}
+
 fn words(u: &mut Unstructured<'_>) -> Result<()> {
     let text = piece(u, 16)?;
     let keep = predicates()[usize::from(u.int_in_range(0..=2u8)?)];
@@ -65,10 +73,7 @@ fn words(u: &mut Unstructured<'_>) -> Result<()> {
     );
 
     // The mark of a mark: a BOM is not a column.
-    let offset = match u.int_in_range(0..=2)? {
-        0 => usize::MAX,
-        _ => usize::from(u.arbitrary::<u8>()?),
-    };
+    let offset = bom_offset(u)?;
     let (stripped, moved) = strip_bom_at(&text, offset);
     assert_eq!(stripped, strip_bom(&text));
     let shift = if text.starts_with('\u{feff}') { 3 } else { 0 };
@@ -460,5 +465,48 @@ mod tests {
         assert!(words(&mut u).is_ok());
         assert!(u.len() < before);
         bytes.clear();
+    }
+
+    #[test]
+    fn a_bom_strip_asks_about_the_far_end_and_a_small_offset() {
+        let (mut far, mut small) = (false, false);
+        for seed in 0..100 {
+            let bytes = bytes_of(seed);
+            let offset = bom_offset(&mut Unstructured::new(&bytes)).expect("an offset");
+            far |= offset == usize::MAX;
+            small |= offset < 256;
+            assert!(offset == usize::MAX || offset < 256, "{offset}");
+        }
+        assert!(far && small, "{far} {small}");
+    }
+
+    #[test]
+    fn a_coordinate_is_at_the_edge_small_a_byte_or_anything() {
+        let (mut edge, mut tiny, mut byte, mut wide) = (false, false, false, false);
+        let mut zero_one = std::collections::BTreeSet::new();
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let c = coordinate(&mut Unstructured::new(&bytes)).expect("a coordinate");
+            edge |= c >= usize::MAX - 2;
+            tiny |= c < 4;
+            byte |= (4..256).contains(&c);
+            wide |= (256..usize::MAX - 2).contains(&c);
+            zero_one.insert(c.min(5));
+        }
+        assert!(edge && tiny && byte && wide, "{edge} {tiny} {byte} {wide}");
+        assert!(zero_one.len() >= 4, "{zero_one:?}");
+    }
+
+    /// Every facet's checks hold on a spread of inputs: an oracle whose
+    /// arithmetic is changed disagrees with the product on some of them.
+    #[test]
+    fn the_checks_hold_over_a_spread_of_inputs() {
+        for seed in 0..1200 {
+            for first in 0_u8..6 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
+        }
     }
 }
