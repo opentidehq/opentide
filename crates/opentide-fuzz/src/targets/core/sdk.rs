@@ -122,9 +122,18 @@ fn edited(u: &mut Unstructured<'_>, base: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A file: a path and its bytes.
+type File = (String, Vec<u8>);
+
 /// One file: a path and its bytes.
-fn file(u: &mut Unstructured<'_>) -> Result<(String, Vec<u8>)> {
-    Ok(match u.int_in_range(0..=5)? {
+fn file(u: &mut Unstructured<'_>) -> Result<File> {
+    file_for(u.int_in_range(0..=5)?, u)
+}
+
+/// The file a draw picks: an object or a configuration the bytes edit, a
+/// stray path with any bytes, or any path with any bytes.
+fn file_for(choice: u32, u: &mut Unstructured<'_>) -> Result<File> {
+    Ok(match choice {
         0 | 1 => {
             let (path, base) = OBJECTS[usize::from(u.arbitrary::<u8>()?) % OBJECTS.len()];
             (format!("objects/{path}"), edited(u, base)?)
@@ -142,7 +151,8 @@ fn file(u: &mut Unstructured<'_>) -> Result<(String, Vec<u8>)> {
     })
 }
 
-pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+/// The root and the files of a run: up to six, within [`MAX_BYTES`] together.
+fn drawn_files(u: &mut Unstructured<'_>) -> Result<(&'static str, Vec<File>)> {
     let root = ROOTS[usize::from(u.arbitrary::<u8>()?) % ROOTS.len()];
     let mut files = Vec::new();
     let mut total = 0;
@@ -154,6 +164,11 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
         }
         files.push((path, bytes));
     }
+    Ok((root, files))
+}
+
+pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
+    let (root, files) = drawn_files(u)?;
     let queries = u.arbitrary::<bool>()?;
     let technique = u.arbitrary::<String>()?;
 
@@ -288,5 +303,61 @@ mod tests {
             edited(&mut Unstructured::new(&[]), "").expect("an edit"),
             b""
         );
+    }
+
+    #[test]
+    fn a_file_is_an_object_a_configuration_a_stray_path_or_anything() {
+        for byte in 0..=255_u8 {
+            let input = [byte, 0, 0, 0, 0];
+            for choice in [0, 1] {
+                let (path, bytes) =
+                    file_for(choice, &mut Unstructured::new(&input)).expect("a file");
+                let (name, _) = OBJECTS[usize::from(byte) % OBJECTS.len()];
+                assert_eq!(path, format!("objects/{name}"));
+                assert!(!bytes.is_empty());
+            }
+            for choice in [2, 3] {
+                let (path, _) = file_for(choice, &mut Unstructured::new(&input)).expect("a file");
+                assert_eq!(
+                    path,
+                    CONFIGURATIONS[usize::from(byte) % CONFIGURATIONS.len()].0
+                );
+            }
+            let (path, _) = file_for(4, &mut Unstructured::new(&input)).expect("a file");
+            assert_eq!(path, STRAY[usize::from(byte) % STRAY.len()]);
+        }
+        let (path, bytes) =
+            file_for(5, &mut Unstructured::new(b"stray path and bytes")).expect("a file");
+        assert!(
+            !STRAY.contains(&path.as_str()) && !bytes.is_empty()
+                || path.is_empty()
+                || bytes.is_empty()
+        );
+        assert!(!path.starts_with("objects/"));
+    }
+
+    #[test]
+    fn a_run_is_opened_at_a_root_with_at_most_six_files_within_the_size_a_run_allows() {
+        for byte in 0..=255_u8 {
+            let (root, _) = drawn_files(&mut Unstructured::new(&[byte, 0, 0, 0])).expect("files");
+            assert_eq!(root, ROOTS[usize::from(byte) % ROOTS.len()]);
+        }
+        let mut most = 0;
+        for seed in 0..300_u32 {
+            let bytes: Vec<u8> = (0..60_000_u32)
+                .map(|i| {
+                    (seed
+                        .wrapping_mul(2_654_435_761)
+                        .wrapping_add(i.wrapping_mul(40_503))
+                        >> 11) as u8
+                })
+                .collect();
+            let (_, files) = drawn_files(&mut Unstructured::new(&bytes)).expect("files");
+            assert!(files.len() <= 6);
+            let total: usize = files.iter().map(|(p, b)| p.len() + b.len()).sum();
+            assert!(total <= MAX_BYTES, "{total} bytes");
+            most = most.max(files.len());
+        }
+        assert!(most >= 4, "{most}");
     }
 }

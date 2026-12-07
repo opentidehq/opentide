@@ -53,8 +53,13 @@ fn part(text: &str, from: usize, to: usize) -> String {
 }
 
 fn derived_from(u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<String> {
+    derived_by(u.int_in_range(0..=6)?, u, first)
+}
+
+/// The second secret a draw makes from `first`.
+fn derived_by(choice: u32, u: &mut Unstructured<'_>, first: &str) -> arbitrary::Result<String> {
     let bytes = first.len();
-    Ok(match u.int_in_range(0..=6)? {
+    Ok(match choice {
         // Independent of the first.
         0 => secret(u)?,
         // A prefix of it, 8 bytes or more.
@@ -103,16 +108,19 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let first = secret(u)?;
     let second = derived(u, &first)?;
     let secrets = [first, second];
-    let data = rest(u);
-    let pieces: Vec<String> = data
-        .split(|b| *b == 0)
-        .take(12)
-        .map(|field| String::from_utf8_lossy(field).into_owned())
-        .collect();
+    let pieces = pieces_of(rest(u));
     let text = plant(&secrets, &pieces);
     cli(&secrets, &text);
     cassette(&secrets, &text, &pieces);
     Ok(())
+}
+
+/// The pieces of a text: up to twelve `\0`-separated fields, read lossily.
+fn pieces_of(data: &[u8]) -> Vec<String> {
+    data.split(|b| *b == 0)
+        .take(12)
+        .map(|field| String::from_utf8_lossy(field).into_owned())
+        .collect()
 }
 
 /// The text: each piece, then a secret in the style its length picks.
@@ -321,5 +329,56 @@ mod tests {
         assert_eq!(part("abcdefghij", 2, 5), "cde");
         assert_eq!(part("abcdefghij", 7, 10), "hij");
         assert_eq!(part("abcdefghij", 4, 4), "");
+    }
+
+    #[test]
+    fn a_text_is_cut_into_twelve_nul_separated_pieces_at_most() {
+        assert_eq!(pieces_of(b""), [""]);
+        assert_eq!(pieces_of(b"a\0b\0\0c"), ["a", "b", "", "c"]);
+        assert_eq!(pieces_of(b"\xffx"), ["\u{fffd}x"]);
+        let long = b"x\0".repeat(30);
+        assert_eq!(pieces_of(&long).len(), 12);
+    }
+
+    #[test]
+    fn each_way_of_deriving_a_secret_makes_its_own_kind() {
+        let first = "Abcdef1234567890";
+        for seed in 0..60 {
+            let bytes = bytes_of(seed);
+            let by = |choice| {
+                derived_by(choice, &mut Unstructured::new(&bytes), first).expect("a secret")
+            };
+            let prefix = by(1);
+            assert!(prefix.len() >= 8 && first.starts_with(&prefix), "{prefix}");
+            let suffix = by(2);
+            assert!(suffix.len() >= 8 && first.ends_with(&suffix), "{suffix}");
+            let middle = by(3);
+            assert!(middle.len() >= 8 && first.contains(&middle), "{middle}");
+            let around = by(4);
+            assert!(
+                around.len() > first.len() && around.contains(first),
+                "{around}"
+            );
+            let overlap = by(5);
+            assert!(
+                (1..=12).any(|n| overlap
+                    .as_bytes()
+                    .starts_with(&first.as_bytes()[first.len() - n..]))
+                    && overlap.len() > 1,
+                "{overlap}"
+            );
+            assert_eq!(by(6), "aBCDEF1234567890");
+            let independent = by(0);
+            assert!((8..=24).contains(&independent.len()), "{independent}");
+        }
+    }
+
+    #[test]
+    fn the_redact_target_reads_the_whole_input() {
+        let mut bytes = bytes_of(2)[..40].to_vec();
+        bytes.extend_from_slice(b"piece one\0piece two\0");
+        let mut u = Unstructured::new(&bytes);
+        assert!(target(&mut u).is_ok());
+        assert_eq!(u.len(), 0);
     }
 }
