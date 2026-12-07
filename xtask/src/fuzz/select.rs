@@ -1063,7 +1063,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 "crates/opentide-fuzz/tests/classes.rs",
                 "crates/opentide-fuzz/README.md",
             ],
-            &["src/opentide/cli.py", "scripts/ci/changes.py"],
+            &["src/opentide/__init__.py", "scripts/ci/changes.py"],
             &[],
         ];
         for paths in sets {
