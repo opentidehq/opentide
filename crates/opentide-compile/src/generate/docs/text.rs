@@ -604,7 +604,7 @@ mod tests {
     fn closing_fences_follow_commonmark() {
         // Too short, a different character, text after it, four spaces in:
         // none closes the block, so the tag stays code.
-        for closer in ["``", "~~~", "``` x", "    ```"] {
+        for closer in ["``", "``  ", "~~~", "``` x", "    ```"] {
             let text = format!("```\n{closer}\n<b>\n");
             assert_eq!(escape_html(&text), text, "{closer:?}");
         }
@@ -617,6 +617,13 @@ mod tests {
                 "{closer:?}"
             );
         }
+    }
+
+    #[test]
+    fn backtick_runs_are_the_lengths_of_the_maximal_runs() {
+        assert_eq!(backtick_runs("a `` b ``` c ` d"), [2, 3, 1]);
+        assert_eq!(backtick_runs("````"), [4]);
+        assert!(backtick_runs("no ticks").is_empty());
     }
 
     proptest! {
