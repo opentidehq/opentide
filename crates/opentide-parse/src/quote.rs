@@ -12,14 +12,14 @@
 //!
 //! Proved, for every text, rule and memo the lexer holds:
 //!
-//! - [`quote_end`] answers as [`quoted_ref`], the plain scan with no memo,
-//!   whatever the memo holds, and leaves the memo true ([`Skip::wf`]).
+//! - [`quote_end`] answers as `quoted_ref`, the plain scan with no memo,
+//!   whatever the memo holds, and leaves the memo true (`Skip::wf`).
 //! - The end it returns is after the closing delimiter, which is ASCII, so on
 //!   a char boundary, and inside the text.
-//! - Its reads are paid ([`opentide_spec::paid`] with `k = 0`): every byte a
+//! - Its reads are paid (`opentide_spec::paid` with `k = 0`): every byte a
 //!   scan reads is past the memo's front, which then moves over it, so over a
 //!   lex the scans of one memo read each byte at most once
-//!   ([`opentide_spec::lemma_chain_bound`] with `f = 1` per memo).
+//!   (`opentide_spec::lemma_chain_bound` with `f = 1` per memo).
 //!
 //! A language keeps what is its own around the kernel: EQL's and ES|QL's
 //! triple quotes, SPL's quote a word continues inside a search, KQL's typed
@@ -183,7 +183,7 @@ pub open spec fn quoted_ref(b: Seq<u8>, rule: QuoteRule, i: int) -> Result<int, 
     }
 }
 
-/// A scan's answer, as the `Result` [`quoted_ref`] gives.
+/// A scan's answer, as the `Result` `quoted_ref` gives.
 pub open spec fn res(r: Result<usize, usize>) -> Result<int, int> {
     match r {
         Ok(e) => Ok(e as int),
@@ -199,7 +199,7 @@ pub open spec fn opt(r: Option<usize>) -> Option<int> {
     }
 }
 
-/// The end [`quoted_ref`] closes at, or none.
+/// The end `quoted_ref` closes at, or none.
 pub open spec fn closed(r: Result<int, int>) -> Option<int> {
     match r {
         Ok(e) => Some(e),
@@ -275,7 +275,7 @@ pub proof fn lemma_fails_from(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
     }
 }
 
-/// The plain scan of a body from `from`, a byte at a time: [`quoted_ref`].
+/// The plain scan of a body from `from`, a byte at a time: `quoted_ref`.
 pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> (r: Result<usize, usize>)
     requires
         from <= b@.len(),
@@ -366,7 +366,7 @@ pub struct Skip {
 }
 
 impl Skip {
-    /// The bytes read and the front, as [`opentide_spec::Work`].
+    /// The bytes read and the front, as `opentide_spec::Work`.
     pub closed spec fn work(self) -> Work {
         Work { reads: self.reads as int, front: self.front@ }
     }
@@ -452,7 +452,7 @@ proof fn lemma_not_skipped(m: Skip, b: Seq<u8>, rule: QuoteRule, start: int)
 
 /// The scan of the quoted string whose opening delimiter is at `start` of
 /// `text`, under `rule`, through `memo`: the index after its closing
-/// delimiter, or none when it is unclosed. It is [`quoted_ref`] from after
+/// delimiter, or none when it is unclosed. It is `quoted_ref` from after
 /// the delimiter whatever the memo says of the text, and the memo stays
 /// true: a scan that fails records where, so a later start before it is not
 /// scanned again. Every byte it reads is past the memo's front, which moves

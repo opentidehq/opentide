@@ -18,8 +18,8 @@
 //!   a scan that finds no closing quote reads to where it stopped once, and a
 //!   later scan from a quote it passed fails without reading (#2910).
 //!
-//! Each scan is paid by the token it cuts ([`opentide_spec::paid`]), so over a
-//! whole lex the scans read at most `7 * len` bytes ([`lex_reads_linear`]).
+//! Each scan is paid by the token it cuts (`opentide_spec::paid`), so over a
+//! whole lex the scans read at most `7 * len` bytes (`lex_reads_linear`).
 
 use opentide_parse::{ByteSet, Escape, QuoteRule, Skip, quote_end};
 #[cfg(verus_keep_ghost)]
@@ -284,7 +284,7 @@ pub open spec fn work_c() -> int {
 /// each text): the quote memo, and the bytes the word scans read (a ghost).
 #[derive(Clone, Copy)]
 pub struct Memo {
-    /// The quote scans' memo ([`opentide_parse::Skip`]) under [`RULE`].
+    /// The quote scans' memo (`opentide_parse::Skip`) under [`RULE`].
     pub quote: Skip,
     /// The bytes the word scans have read.
     pub words: Ghost<int>,
@@ -321,7 +321,7 @@ impl Memo {
 
 /// The scan of the quoted string whose `"` is at `start`, through the
 /// lexer's memo: the kernel's [`quote_end`] under [`RULE`], so the end after
-/// the closing quote, or none, as [`opentide_parse::quoted_ref`] reads it
+/// the closing quote, or none, as `opentide_parse::quoted_ref` reads it
 /// without a memo, on a char boundary. Paid by the token it cuts: the string,
 /// or the `"` alone when it is unclosed.
 pub fn quote_scan(text: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
