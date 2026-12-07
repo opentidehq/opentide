@@ -1100,6 +1100,9 @@ def fed(language: str) -> int:
                     "id": query.id,
                     "ours": f"rejects ({ours_errors[0]})" if ours_errors else "accepts",
                     "theirs": f"rejects ({theirs[0]})" if theirs else "accepts",
+                    # Every code ours reported, any severity: `exceptions.toml` lists a class
+                    # of disagreement by code (scripts/ci/weekly_fuzz.py).
+                    "codes": ",".join(sorted({d["code"] for d in diagnostics[query.id]})),
                 }
             )
     feed.write_report(language, REFERENCE[language], len(queries), differ)
