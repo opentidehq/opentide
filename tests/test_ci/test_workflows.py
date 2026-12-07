@@ -95,10 +95,11 @@ def nightly_only(job: dict[str, Any]) -> bool:
 # --- The one required check ------------------------------------------------
 
 
-#: The PR fuzzing runs beside the gate, not in it, until 20 pull requests pass without a false
-#: alarm (#2766, .github/AGENTS.md, "PR fuzzing"): joining it is a one-line follow-up that
-#: removes the jobs from this set.
-OUTSIDE_THE_GATE = {"fuzz-pr-select", "fuzz-pr"}
+#: Jobs that run beside the gate, not in it: none (the PR fuzzing joined it in #2978, on the
+#: evidence in .github/AGENTS.md, "PR fuzzing").
+OUTSIDE_THE_GATE: set[str] = set()
+#: The PR fuzzing's jobs: in the gate, and held to the rules of a job a fork's pull request runs.
+PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
 
 
 def test_the_gate_needs_every_job_that_is_not_the_nightlys() -> None:
@@ -720,14 +721,14 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
     assert (ROOT / "scripts" / "av" / "clamav-scan.sh").is_file()
 
 
-def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() -> None:
+def test_the_pr_fuzzing_has_no_secret_and_no_write_and_is_in_the_gate() -> None:
     """A fork's pull request runs it: a read-only token, no secret, no `pull_request_target`,
     nothing saved to a cache. Both jobs run on a pull request only (#2766)."""
     jobs = ci_jobs()
     text = CI.read_text(encoding="utf-8")
-    for job_id in OUTSIDE_THE_GATE:
+    for job_id in PR_FUZZ_JOBS:
         job = jobs[job_id]
-        assert job_id not in jobs["gate"]["needs"]
+        assert job_id in jobs["gate"]["needs"], "joined in #2978"
         assert set(job["permissions"].values()) == {"read"}, job_id
         assert "secrets." not in json.dumps(job), job_id
         assert not any("sccache-save" in str(s.get("uses", "")) for s in job["steps"]), job_id
@@ -735,19 +736,21 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
         for step in job["steps"]:
             if "actions/cache/save" in str(step.get("uses", "")):
                 assert "head.repo.full_name == github.repository" in str(step["if"]), job_id
-    # Opt-in (#2958): the `fuzz` label on a pull request, or Run workflow with `fuzz-base`.
+    # Every pull request (#2978), or Run workflow with `fuzz-base`: never a push, the merge queue
+    # or the nightly (a skipped need passes the gate), and no label to ask for it.
     gate = " ".join(str(jobs["fuzz-pr-select"]["if"]).split())
     assert gate == (
-        "(github.event_name == 'pull_request' && "
-        "contains(github.event.pull_request.labels.*.name, 'fuzz')) "
+        "github.event_name == 'pull_request' "
         "|| (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')"
     )
+    assert "labels" not in gate
     triggers = yaml.safe_load(CI.read_text(encoding="utf-8"))[True]
     assert "labeled" in triggers["pull_request"]["types"]  # labelling starts the run
     assert triggers["workflow_dispatch"]["inputs"]["fuzz-base"]["default"] == ""
     # Nothing else runs it: no other job needs the selection, and `fuzz-pr` waits for it.
     assert [j for j, job in jobs.items() if "fuzz-pr-select" in str(job.get("needs"))] == [
-        "fuzz-pr"
+        "fuzz-pr",
+        "gate",
     ]
     assert jobs["fuzz-pr"]["needs"] == "fuzz-pr-select"
     assert "pull_request_target" not in text
@@ -861,3 +864,15 @@ def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
     # The script reads the variable the workflow sets: the names must be the same string.
     assert nf.XTASK_BINARY_VAR == "OPENTIDE_XTASK"
     assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"
+
+
+def test_the_pr_fuzzing_in_the_gate_passes_when_skipped_and_fails_otherwise() -> None:
+    """#2978: the gate takes a skipped need as a pass (a push, the merge queue, a change that
+    reaches no fuzzed code), and a failed or cancelled one as a failure."""
+    gate = ci_jobs()["gate"]
+    script = next(s["run"] for s in gate["steps"] if s.get("name") == "Every needed job passed")
+    assert 'not in ("success", "skipped")' in script
+    needs = gate["needs"]
+    assert "fuzz-pr-select" in needs and "fuzz-pr" in needs
+    # `fuzz-pr` runs only when the selection says so, so a clean change skips it.
+    assert ci_jobs()["fuzz-pr"]["if"] == "needs.fuzz-pr-select.outputs.any == 'true'"
