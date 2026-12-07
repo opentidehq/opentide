@@ -422,16 +422,19 @@ pub fn semantic(data: &[u8]) {
     let Some((validation, dry_run)) = semantic_run_in(data, None) else {
         return;
     };
-    semantic_check(data, &validation, dry_run.as_ref());
+    semantic_check(data, &validation, dry_run.as_ref(), true);
 }
 
 /// What a `validate` and a dry run of the rule file `data` must hold (#2774):
 /// every issue has a code and a line inside the file, the dry run ends in an
-/// exit code the command has, and its payload is JSON that reads back.
+/// exit code the command has, its payload is JSON that reads back, and the
+/// values of a Splunk lookback are right (`semantic_values`; `exact` when the
+/// workspace's settings are the template's, which a drawn configuration may not be).
 pub fn semantic_check(
     data: &[u8],
     validation: &opentide_workspace::validate::Validation,
     dry_run: Option<&opentide_compile::dry_run::Outcome>,
+    exact: bool,
 ) {
     use opentide_core::json::Json;
     // An upper bound on the file's lines (`\r\n` counts twice here).
@@ -465,4 +468,124 @@ pub fn semantic_check(
         Json::parse(&payload).is_ok(),
         "the dry run's payload is not JSON: {payload}"
     );
+    semantic_values(data, validation, outcome, exact);
+}
+
+/// The value oracle (#2991) on the dry run's Splunk payload: a rule's
+/// `lookback` becomes `dispatch.earliest_time` `-<N>m@m`, and a wrong `N`
+/// is no crash (#1928 wrapped one into `--4046744073709553152m@m` in a
+/// release build). So, for a rule whose Splunk block has a `lookback` and
+/// no `earliest` of its own:
+/// - the time is never negative: no `--`, and an `N` that reads as an `i64`
+///   of at least 0;
+/// - with `exact` (the template's settings: no skew, no offset), a lookback
+///   `validate` accepts compiles to the minutes it names, computed here in
+///   `u128` from the digits and the unit, and one past `i64` is refused.
+///
+/// An `earliest` the rule writes is copied as it is (`-24h@h` is Splunk's own
+/// syntax), so it is not held to this.
+fn semantic_values(
+    data: &[u8],
+    validation: &opentide_workspace::validate::Validation,
+    outcome: &opentide_compile::dry_run::Outcome,
+    exact: bool,
+) {
+    use opentide_core::json::Json;
+    let Ok(document) = opentide_schema::node::load_bytes(data) else {
+        return;
+    };
+    let Some(root) = document.root_node() else {
+        return;
+    };
+    let rule = Json::from_node(root);
+    let Some(timerange) = ["configurations", "splunk", "scheduling", "timerange"]
+        .iter()
+        .try_fold(&rule, |at, key| at.get(key))
+    else {
+        return;
+    };
+    let Some(lookback) = timerange.get("lookback").and_then(Json::as_str) else {
+        return;
+    };
+    if timerange.get("earliest").is_some_and(Json::is_filled) {
+        return;
+    }
+    let mut times = Vec::new();
+    if let Some(Json::Object(payloads)) = outcome.payload.get("payloads")
+        && let Some(splunk) = payloads.get("splunk")
+    {
+        earliest_times(splunk, &mut times);
+    }
+    for time in &times {
+        assert!(
+            !time.starts_with("--"),
+            "the lookback {lookback:?} wrote the earliest time {time:?}"
+        );
+        if let Some(minutes) = time.strip_prefix('-').and_then(|t| t.strip_suffix("m@m")) {
+            assert!(
+                minutes.parse::<i64>().is_ok_and(|minutes| minutes >= 0),
+                "the lookback {lookback:?} wrote the earliest time {time:?}"
+            );
+        }
+    }
+    if !exact {
+        return;
+    }
+    let rejected = validation.report.issues.iter().any(|issue| {
+        issue.file_path.as_deref() == Some(std::path::Path::new(SEMANTIC_RULE))
+            && issue.field_path.last().is_some_and(|key| key == "lookback")
+            && issue.field_path.iter().any(|key| key == "splunk")
+    });
+    let Some(expected) = lookback_minutes(lookback) else {
+        return;
+    };
+    if rejected {
+        return;
+    }
+    // Accepted: it is at most `i64::MAX` minutes, and the time says so.
+    assert!(
+        i64::try_from(expected).is_ok(),
+        "validate accepted the lookback {lookback:?}, whose {expected} minutes are past i64"
+    );
+    let want = format!("-{expected}m@m");
+    for time in &times {
+        assert_eq!(
+            time, &want,
+            "the lookback {lookback:?} is {expected} minutes"
+        );
+    }
+}
+
+/// Every `dispatch.earliest_time` string under `json`.
+fn earliest_times(json: &opentide_core::json::Json, into: &mut Vec<String>) {
+    use opentide_core::json::Json;
+    match json {
+        Json::Object(object) => {
+            for (key, value) in object {
+                match (key.as_str(), value.as_str()) {
+                    ("dispatch.earliest_time", Some(time)) => into.push(time.to_owned()),
+                    _ => earliest_times(value, into),
+                }
+            }
+        }
+        Json::Array(items) => items.iter().for_each(|item| earliest_times(item, into)),
+        _ => {}
+    }
+}
+
+/// The minutes of a Splunk lookback written as digits and one unit (`m`,
+/// `h`, `d`), by the oracle's own arithmetic; `None` for any other shape.
+fn lookback_minutes(lookback: &str) -> Option<u128> {
+    let text = lookback.trim();
+    let (digits, unit) = text.split_at(text.len().checked_sub(1)?);
+    let per: u128 = match unit {
+        "m" => 1,
+        "h" => 60,
+        "d" => 1440,
+        _ => return None,
+    };
+    if digits.is_empty() || digits.len() > 30 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u128>().ok()?.checked_mul(per)
 }
