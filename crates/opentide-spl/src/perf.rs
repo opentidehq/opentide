@@ -832,4 +832,39 @@ mod tests {
         assert_eq!(wildcards("é😀=* process=\"*\" x=é*"), 0);
         assert_eq!(wildcards("index=é é*😀"), 0);
     }
+
+    fn terms(src: &str) -> Vec<(&str, TermKind)> {
+        search_terms(src, 0, src.len())
+            .into_iter()
+            .map(|t| (&src[t.start..t.end], t.kind))
+            .collect()
+    }
+
+    #[test]
+    fn search_terms_reads_quoted_phrases_and_quoted_values() {
+        assert_eq!(terms("\"a b\""), [("\"a b\"", TermKind::Quoted)]);
+        assert_eq!(terms("'a b'"), [("'a b'", TermKind::Quoted)]);
+        assert_eq!(
+            terms("f=\"a b\" x"),
+            [("f=\"a b\"", TermKind::Word), ("x", TermKind::Word)]
+        );
+        assert_eq!(
+            terms("f='a b' x"),
+            [("f='a b'", TermKind::Word), ("x", TermKind::Word)]
+        );
+    }
+
+    #[test]
+    fn quote_closes_finds_the_closing_quote_before_end() {
+        let mut none = [None; 2];
+        assert!(quote_closes(b"\"ab\"", 0, 4, &mut none));
+        // The closing quote lies past `end`.
+        assert!(!quote_closes(b"\"ab\"", 0, 3, &mut [None; 2]));
+        // An escaped quote does not close; the escape skips exactly one byte.
+        assert!(!quote_closes(b"\"ab\\\"", 0, 5, &mut [None; 2]));
+        assert!(quote_closes(b"\"ab\\x\"", 0, 6, &mut [None; 2]));
+        // Single quotes are their own kind.
+        assert!(quote_closes(b"'ab'", 0, 4, &mut [None; 2]));
+        assert!(!quote_closes(b"'ab\"", 0, 4, &mut [None; 2]));
+    }
 }

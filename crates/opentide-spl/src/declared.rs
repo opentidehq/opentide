@@ -423,4 +423,74 @@ mod tests {
         let other_platform = DeclaredDatasets::from_names([("sentinel", &["SigninLogs"][..])]);
         assert!(undeclared("sourcetype=syslog", &other_platform).is_empty());
     }
+
+    /// The spans `scan_terms` reads as sourcetype values in `src`.
+    fn scanned(src: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        scan_terms(src, 0, src.len(), &mut out);
+        out.iter().map(|r| &src[r.start..r.end]).collect()
+    }
+
+    #[test]
+    fn a_stray_backtick_is_skipped_not_looped_on() {
+        assert_eq!(scanned("` sourcetype=a"), ["a"]);
+        assert_eq!(scanned("`"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_macro_hides_the_sourcetype_inside_it() {
+        assert_eq!(scanned("`m(sourcetype=bad)` sourcetype=good"), ["good"]);
+    }
+
+    #[test]
+    fn a_quoted_term_hides_the_sourcetype_inside_it() {
+        assert_eq!(scanned("\"x sourcetype=bad\" sourcetype=good"), ["good"]);
+        assert_eq!(scanned("'x sourcetype=bad' sourcetype=good"), ["good"]);
+    }
+
+    #[test]
+    fn a_quoted_value_of_another_field_hides_the_sourcetype_inside_it() {
+        assert_eq!(scanned("f=\"x sourcetype=bad\" sourcetype=good"), ["good"]);
+        assert_eq!(scanned("f='x sourcetype=bad' sourcetype=good"), ["good"]);
+    }
+
+    #[test]
+    fn term_values_reads_each_operator_exactly() {
+        let tv = |s: &str| term_values(s, 10, s.len());
+        assert_eq!(tv("sourcetype!=a"), (Some((vec![], true)), 13));
+        assert_eq!(tv("sourcetype::a"), (Some((vec![(12, 13)], false)), 13));
+        assert_eq!(tv("sourcetype=abc"), (Some((vec![(11, 14)], false)), 14));
+        assert_eq!(tv("sourcetype==abc"), (None, 12));
+        assert_eq!(tv("sourcetype IN x"), (None, 10));
+        assert_eq!(
+            tv("sourcetype in (a, b)"),
+            (Some((vec![(15, 16), (18, 19)], false)), 20)
+        );
+        assert_eq!(tv("sourcetype IN (a)"), (Some((vec![(15, 16)], false)), 17));
+    }
+
+    #[test]
+    fn term_values_never_reads_past_the_end() {
+        // The text ends in the middle of every operator; indexing past it would panic.
+        for s in [
+            "sourcetype!",
+            "sourcetype:",
+            "sourcetype=",
+            "sourcetype IN",
+            "sourcetype IN ",
+            "sourcetype IN (",
+            "sourcetype IN (a",
+            "sourcetype IN (a,",
+            "sourcetype IN (a, ",
+        ] {
+            let _ = term_values(s, 10, s.len());
+        }
+        // A segment that ends inside the operator does not see the rest of the text.
+        assert_eq!(term_values("sourcetype!=a", 10, 11), (None, 11));
+        assert_eq!(term_values("sourcetype::a", 10, 11), (None, 11));
+        assert_eq!(
+            term_values("sourcetype IN (a,b,c)", 10, 17),
+            (Some((vec![(15, 16)], false)), 17)
+        );
+    }
 }
