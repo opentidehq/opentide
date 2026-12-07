@@ -1256,7 +1256,7 @@ mod tests {
         assert_eq!(unescaped_len("\\\""), 1);
         assert_eq!(unescaped_len("\\n"), 1);
         assert_eq!(unescaped_len("\u{e9}"), 2);
-        assert_eq!(unescaped_len("\\xa"), 1 + 0);
+        assert_eq!(unescaped_len("\\xa"), 1);
     }
 
     #[test]

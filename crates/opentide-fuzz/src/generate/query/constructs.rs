@@ -6,6 +6,11 @@
 //! all or that a shape never does. A generator whose arm can never be reached,
 //! or whose guard has gone wrong, fails here.
 
+#![expect(
+    clippy::string_slice,
+    reason = "every slice is cut at the edge of a match or a delimiter the test just found"
+)]
+
 use arbitrary::Unstructured;
 use opentide_yara::Dialect;
 
@@ -81,7 +86,7 @@ fn a_list_has_the_length_its_bounds_allow() {
 
 #[test]
 fn kql_writes_a_datetime_literal_and_lists_after_the_membership_operators() {
-    let all = texts(6_000, |u| super::kql::query(u));
+    let all = texts(6_000, super::kql::query);
     assert!(any_has(&all, "datetime(2024-0"), "a datetime literal");
     // The left operand of a membership operator is a column, and the right a
     // parenthesised list of literals; the mutant that drops the arm writes two
@@ -115,7 +120,7 @@ fn kql_writes_a_datetime_literal_and_lists_after_the_membership_operators() {
 
 #[test]
 fn kql_summarize_has_aggregates_or_a_by_clause_never_neither() {
-    let all = texts(6_000, |u| super::kql::query(u));
+    let all = texts(6_000, super::kql::query);
     let mut by_only = 0;
     for text in &all {
         for stage in text.split('|') {
@@ -133,7 +138,7 @@ fn kql_summarize_has_aggregates_or_a_by_clause_never_neither() {
 
 #[test]
 fn spl_starts_without_a_space_and_writes_its_conditions() {
-    let all = texts(6_000, |u| super::spl::query(u));
+    let all = texts(6_000, super::spl::query);
     assert!(
         all.iter().all(|t| !t.starts_with(' ')),
         "a query that starts with a space"
@@ -155,14 +160,14 @@ fn spl_starts_without_a_space_and_writes_its_conditions() {
 
 #[test]
 fn spl_function_calls_are_never_the_placeholder() {
-    let all = texts(6_000, |u| super::spl::query(u));
+    let all = texts(6_000, super::spl::query);
     assert!(!any_has(&all, "xyzzy"));
     assert!(any_has(&all, "count("), "an aggregate call");
 }
 
 #[test]
 fn cql_writes_a_platform_tag_a_call_stage_and_a_number_expression() {
-    let all = texts(6_000, |u| super::cql::query(u));
+    let all = texts(6_000, super::cql::query);
     // `tag_filter` arm 1: the platform tag.
     assert!(
         ["Win", "Mac", "Lin", "K8S"]
@@ -191,7 +196,7 @@ fn cql_writes_a_platform_tag_a_call_stage_and_a_number_expression() {
 
 #[test]
 fn datadog_writes_a_phrase_with_no_attribute() {
-    let all = texts(6_000, |u| super::datadog::query(u));
+    let all = texts(6_000, super::datadog::query);
     // A phrase is a quoted text on its own; a quoted attribute name is followed
     // by `:`.
     assert!(
@@ -206,19 +211,19 @@ fn datadog_writes_a_phrase_with_no_attribute() {
 
 #[test]
 fn eql_and_esql_write_each_string_form() {
-    let eql = texts(6_000, |u| super::eql::query(u));
+    let eql_texts = texts(6_000, super::eql::query);
     assert!(
-        eql.iter().any(|t| {
+        eql_texts.iter().any(|t| {
             let b = t.as_bytes();
             (1..b.len().saturating_sub(2))
                 .any(|i| b[i] == b'"' && b[i + 1] == b'"' && b[i - 1] != b'"' && b[i + 2] != b'"')
         }),
         "the empty string on its own"
     );
-    let esql = texts(6_000, |u| super::esql::query(u, None));
-    assert!(any_has(&esql, "\\n\\t"), "an escaped newline and tab");
+    let with_none = texts(6_000, |u| super::esql::query(u, None));
+    assert!(any_has(&with_none, "\\n\\t"), "an escaped newline and tab");
     assert!(
-        esql.iter().any(|t| t
+        with_none.iter().any(|t| t
             .as_bytes()
             .windows(3)
             .any(|w| w[0].is_ascii_digit() && w[1] == b'e' && w[2].is_ascii_digit())),
@@ -265,14 +270,14 @@ fn esql_a_fork_branch_may_start_with_a_keep_and_a_sort_is_ordered() {
 
 #[test]
 fn exabeam_writes_a_star_column_and_a_null_boolean_value() {
-    let all = texts(6_000, |u| super::exabeam::query(u));
+    let all = texts(6_000, super::exabeam::query);
     assert!(any_has(&all, "select *") || any_has(&all, "SELECT *") || any_has(&all, ", *"));
     assert!(any_has(&all, "null"), "a null value");
 }
 
 #[test]
 fn falco_writes_each_transformer_and_a_bare_word() {
-    let all = texts(6_000, |u| super::falco::query(u));
+    let all = texts(6_000, super::falco::query);
     assert!(any_has(&all, "join(\",\", (\""), "join of a quoted item");
     assert!(any_has(&all, "concat("), "concat");
     assert!(any_has(&all, "getopt("), "getopt");
@@ -473,7 +478,7 @@ fn yara_a_tuple_of_booleans_takes_no_position() {
 
 #[test]
 fn yaral_outcomes_divide_a_maximum() {
-    let all = texts(3_000, |u| super::yaral::query(u));
+    let all = texts(3_000, super::yaral::query);
     let divides = lines_where(&all, |l| {
         l.trim_start().starts_with('$')
             && l.contains("= max($")
