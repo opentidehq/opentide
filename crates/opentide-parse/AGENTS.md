@@ -8,7 +8,7 @@ names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no worksp
 |--------|------|
 | `token_set.rs` | `TokenSet`: a 512-kind bitset (expected sets, recovery sets); a kind past `CAPACITY` panics, never vanishes |
 | `input.rs` | `Grammar`, `Lexeme`, `lex` (a logos token source that resumes one character after an error), `Input` (trivia kept, skipped for lookahead) |
-| `quote.rs` | `QuoteRule`, `ByteSet`, `quote_end`, `Skip`: the quoted-string scanner every lexer shares (#2903, #2910), proved equal to the plain scan `quoted_ref` whatever its memo holds, its end a char boundary, its reads paid with nothing per byte (each byte read once per memo) |
+| `quote.rs` | `QuoteRule`, `ByteSet`, `quote_end`, `Skip`: the quoted-string scanner every lexer shares (#2903, #2910), proved equal to the plain scan `quoted_ref` whatever its memo holds, its end a char boundary, its reads counted in the loop and paid with two bytes per token byte (`Skip::decline` for a string the lexer declines, `Skip::pass` past a token of its own; `quoted_body` alone over a slice for a scan bounded before the text's end) |
 | `memo.rs` | `LastParse`: the last parse of a text, which a language keeps in a `thread_local!` of its own so the highlighting, fields and diagnostics of one text share one parse (`parse_memo` in Falco, Exabeam and Kibana KQL); a text past `MEMO_MAX` (64 KiB) is not kept |
 | `parser.rs` | `Parser` (`nth`/`at`/`eat`/`expect`/`bump_as`/`err_*`/`enter`/`exit`), `Marker`/`CompletedMarker::precede`, `Event`, `ErrorKind` |
 | `tree.rs` | `build`: events to a lossless rowan `GreenNode` and `SyntaxError`s, iteratively, no deeper than `MAX_TREE_DEPTH` |

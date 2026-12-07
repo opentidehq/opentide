@@ -6,7 +6,7 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::rowan;
-use opentide_parse::{Grammar, Input, Lexeme, set_kind};
+use opentide_parse::{Grammar, Input, Lexeme, lexeme_bounds, set_kind};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiled_rekinded, lexeme_span, tiled};
 use vstd::prelude::*;
@@ -209,15 +209,6 @@ pub(crate) fn input(source: &str, mask: bool, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source, mask), grammar)
 }
 
-/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
-#[verifier::external_body]
-fn lexeme_range(l: &Lexeme) -> (r: (usize, usize))
-    ensures
-        (r.0 as int, r.1 as int) == lexeme_span(*l),
-{
-    (usize::from(l.range.start()), usize::from(l.range.end()))
-}
-
 /// Lexeme `k` of `lexemes` is a quote the lexer left unclosed: a `"` alone.
 /// The lexer's `"` token is the quote scan's (`scan::quote_scan`): a string
 /// it closes is `"…"`, two bytes at least, and one it does not close is logos's
@@ -253,7 +244,7 @@ pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> (r: Option<usi
             forall|j: int| 0 <= j < k ==> !#[trigger] unclosed_at(lexemes@, b@, j),
         decreases lexemes@.len() - k,
     {
-        let (start, end) = lexeme_range(&lexemes[k]);
+        let (start, end) = lexeme_bounds(&lexemes[k]);
         if start < b.len() && end == start + 1 && b[start] == b'"' {
             proof {
                 assert(unclosed_at(lexemes@, b@, k as int));
@@ -439,9 +430,9 @@ mod tests {
         let mut lexer = Token::lexer(source);
         while lexer.next().is_some() {}
         assert!(
-            lexer.extras.quote.reads() <= source.len(),
+            lexer.extras.quote.spans() <= source.len(),
             "{} reads of {source:?}",
-            lexer.extras.quote.reads()
+            lexer.extras.quote.spans()
         );
     }
 
@@ -450,13 +441,13 @@ mod tests {
         let mut lexer = Token::lexer("\"abc\"");
         while lexer.next().is_some() {}
         assert!(
-            lexer.extras.quote.reads() > 0,
+            lexer.extras.quote.spans() > 0,
             "a quoted string is read, not skipped"
         );
         // The reads add up over the quotes of one text.
         let mut twice = Token::lexer("\"abc\" \"abc\"");
         while twice.next().is_some() {}
-        assert!(twice.extras.quote.reads() > lexer.extras.quote.reads());
+        assert!(twice.extras.quote.spans() > lexer.extras.quote.spans());
     }
 
     #[test]
