@@ -2030,16 +2030,20 @@ mod tests {
     }
 
     /// Operations drawn from a long run of bytes, by xorshift: the same every run.
-    fn drawn_ops() -> Vec<Op> {
+    fn drawn_bytes() -> Vec<u8> {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let bytes: Vec<u8> = (0..400_000)
+        (0..400_000)
             .map(|_| {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
                 u8::try_from((state >> 24) & 0xff).unwrap_or(0)
             })
-            .collect();
+            .collect()
+    }
+
+    fn drawn_ops() -> Vec<Op> {
+        let bytes = drawn_bytes();
         let mut u = Unstructured::new(&bytes);
         let mut ops = Vec::new();
         while u.len() > 64 && ops.len() < 6000 {
@@ -2881,5 +2885,332 @@ mod tests {
             assert!(!SAW_CATALOG.load(Ordering::Relaxed), "{mode:?}");
         }
         CALM.store(false, Ordering::Relaxed);
+    }
+
+    /// `initializationOptions` is sent when documents are supplied, and only then.
+    #[test]
+    fn initialization_options_carry_the_supplied_documents_and_only_them() {
+        let base = Path::new("/b");
+        let plain = Init::default().initialize(3, None, base);
+        assert_eq!(plain["id"], 3);
+        assert_eq!(plain["method"], "initialize");
+        assert!(plain["params"].get("initializationOptions").is_none());
+        assert!(plain["params"].get("rootUri").is_none());
+        let init = Init {
+            supplied: BTreeMap::from([(1, "one".to_string())]),
+            ..Init::default()
+        };
+        let sent = init.initialize(0, Some(Path::new("/root")), base);
+        assert_eq!(
+            sent["params"]["initializationOptions"],
+            json!({ "workspace": { "documents": [
+                { "uri": "file:///b/objects/rules/supplied-1.yaml", "text": "one" }
+            ] } })
+        );
+        assert_eq!(sent["params"]["rootUri"], "file:///root");
+    }
+
+    /// The model's texts are its open buffers, by the URI of their file.
+    #[test]
+    fn the_texts_of_a_model_are_its_open_buffers_by_uri() {
+        let open = Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("abc", vec![open]);
+        assert_eq!(
+            model.texts(),
+            BTreeMap::from([(
+                "file:///ws/objects/rules/a.yaml".to_string(),
+                "abc".to_string()
+            )])
+        );
+        assert!(model_after("abc", Vec::new()).texts().is_empty());
+    }
+
+    /// About a third of the files of a plan are not on disk at the start.
+    #[test]
+    fn a_plan_leaves_about_a_third_of_its_files_off_disk() {
+        let bytes = drawn_bytes();
+        let mut u = Unstructured::new(&bytes);
+        let (mut absent, mut total) = (0usize, 0usize);
+        while u.len() > 4000 && total < 6000 {
+            let plan = Plan::draw(&mut u).expect("a plan");
+            absent += plan.disk.iter().filter(|d| d.is_none()).count();
+            total += plan.disk.len();
+        }
+        assert!(total > 600, "{total} files");
+        assert!(
+            absent * 5 > total && absent * 5 < total * 2,
+            "{absent} of {total} absent"
+        );
+    }
+
+    /// A model of a client that `watch`es or not, with file 0 on disk.
+    fn model_watching(watch: bool, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = Some("abc".to_string());
+        let plan = Plan {
+            init: Init {
+                watch,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// The messages a model has made after `initialize` and `initialized`.
+    fn made(model: &Model) -> Vec<&Sent> {
+        model.sent.iter().skip(2).collect()
+    }
+
+    /// Each request has the next id, from 1.
+    #[test]
+    fn each_request_has_the_next_id() {
+        let model = model_watching(
+            true,
+            vec![
+                Op::Pull { file: Some(0) },
+                Op::Pull { file: None },
+                Op::Pull { file: Some(0) },
+            ],
+        );
+        let ids: Vec<Option<u64>> = made(&model).iter().map(|sent| sent.id).collect();
+        assert_eq!(ids, [Some(1), Some(2), Some(3)]);
+        assert_eq!(model.ids, [1, 2, 3]);
+        assert_eq!(model.next_id, 4);
+    }
+
+    /// A client that watches is told of a change; one that does not is told
+    /// nothing, and a change to the disk rides on an ignored notification.
+    #[test]
+    fn a_watched_change_is_reported_only_to_a_client_that_watches() {
+        let spurious = || Op::Spurious { file: 0, kind: 2 };
+        let model = model_watching(true, vec![spurious()]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(
+            sent[0].message["params"]["changes"],
+            json!([{ "uri": "file:///ws/objects/rules/a.yaml", "type": 2 }])
+        );
+        // No watching, no effects: nothing is sent.
+        assert!(made(&model_watching(false, vec![spurious()])).is_empty());
+        // No watching, a change on disk: it rides on a message that tells nothing.
+        let model = model_watching(
+            false,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message["method"], "$/fuzz/ignored");
+        assert_eq!(sent[0].effects.len(), 1);
+        // Watching: the change is reported and carries its effect.
+        let model = model_watching(
+            true,
+            vec![Op::Write {
+                file: 0,
+                text: "new".to_string(),
+            }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[0].effects.len(), 1);
+    }
+
+    /// Nothing to report and nothing to apply sends nothing, watching or not.
+    #[test]
+    fn nothing_to_tell_sends_nothing() {
+        for watch in [true, false] {
+            let mut model = model_watching(watch, Vec::new());
+            model.watched(&[], Vec::new());
+            assert!(made(&model).is_empty(), "watch {watch}");
+        }
+        // Changes with no effects, watched or not.
+        let mut model = model_watching(false, Vec::new());
+        model.watched(&[(0, 2)], Vec::new());
+        assert!(made(&model).is_empty());
+        // Effects with no changes, watching: the ignored notification.
+        let mut model = model_watching(true, Vec::new());
+        model.watched(&[], vec![Effect::Remove(PathBuf::from("/x"))]);
+        assert_eq!(made(&model)[0].message["method"], "$/fuzz/ignored");
+    }
+
+    /// A cancellation names the request sent `back` requests ago, else an id
+    /// nothing was sent under.
+    #[test]
+    fn a_cancellation_names_the_request_sent_back_requests_ago() {
+        let pulls = || {
+            vec![
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+                Op::Pull { file: None },
+            ]
+        };
+        let id_for = |back: u8| {
+            let mut ops = pulls();
+            ops.push(Op::Cancel { back });
+            let model = model_watching(true, ops);
+            made(&model).last().expect("a cancel").message["params"]["id"].clone()
+        };
+        assert_eq!(id_for(0), 3);
+        assert_eq!(id_for(1), 2);
+        assert_eq!(id_for(2), 1);
+        assert_eq!(id_for(3), 1_000_003);
+        assert_eq!(id_for(5), 1_000_005);
+    }
+
+    /// A save of an open buffer writes its text to disk and is reported twice:
+    /// `didSave`, then the watcher (a create when the file was not on disk).
+    #[test]
+    fn a_save_writes_the_buffer_and_is_reported_as_a_change_or_a_creation() {
+        let open = |file| Op::Open {
+            file,
+            text: "new".to_string(),
+        };
+        let model = model_watching(
+            true,
+            vec![open(0), edit(0, 3, "XY", 0), Op::Save { file: 0 }],
+        );
+        let sent = made(&model);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[2].message["method"], "textDocument/didSave");
+        assert_eq!(sent[2].effects.len(), 1);
+        assert!(matches!(&sent[2].effects[0], Effect::Write(path, text)
+            if path == Path::new("/ws/objects/rules/a.yaml") && text == "XY"));
+        assert_eq!(model.disk[0].as_deref(), Some("XY"));
+        assert_eq!(sent[3].message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(sent[3].message["params"]["changes"][0]["type"], 2);
+        // File 1 is not on disk: the save creates it.
+        let model = model_watching(true, vec![open(1), Op::Save { file: 1 }]);
+        let sent = made(&model);
+        assert_eq!(model.disk[1].as_deref(), Some("new"));
+        assert_eq!(sent[2].message["params"]["changes"][0]["type"], 1);
+        // A save of a buffer that is not open does nothing.
+        assert!(made(&model_watching(true, vec![Op::Save { file: 0 }])).is_empty());
+    }
+
+    /// A model watching, with files 0 and 1 on disk as `disk` says.
+    fn model_with_disk(first: Option<&str>, second: Option<&str>, ops: Vec<Op>) -> Model {
+        let mut disk = vec![None; FILES.len()];
+        disk[0] = first.map(str::to_string);
+        disk[1] = second.map(str::to_string);
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk,
+            ops,
+        };
+        build(&plan, Path::new("/ws"))
+    }
+
+    /// A delete of a file on disk removes it and is reported; one of a file that
+    /// is not there is not.
+    #[test]
+    fn a_delete_is_reported_only_for_a_file_on_disk() {
+        let model = model_with_disk(Some("abc"), None, vec![Op::Delete { file: 0 }]);
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(model.disk[0], None);
+        assert_eq!(sent[0].message["params"]["changes"][0]["type"], 3);
+        assert!(matches!(&sent[0].effects[..], [Effect::Remove(path)]
+            if path == Path::new("/ws/objects/rules/a.yaml")));
+        let model = model_with_disk(None, None, vec![Op::Delete { file: 0 }]);
+        assert!(made(&model).is_empty());
+    }
+
+    /// A rename moves the text, and reports a delete and a create, or a change
+    /// when the target existed; it does nothing to itself or for a source that is
+    /// not on disk.
+    #[test]
+    fn a_rename_moves_a_file_that_exists_to_another() {
+        let rename = |from, to| vec![Op::Rename { from, to }];
+        let model = model_with_disk(Some("abc"), None, rename(0, 1));
+        let sent = made(&model);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (model.disk[0].as_deref(), model.disk[1].as_deref()),
+            (None, Some("abc"))
+        );
+        let changes = &sent[0].message["params"]["changes"];
+        assert_eq!(changes[0]["type"], 3);
+        assert_eq!(changes[1]["type"], 1);
+        assert!(
+            changes[0]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("a.yaml"))
+        );
+        assert!(
+            changes[1]["uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("b.yaml"))
+        );
+        assert!(matches!(&sent[0].effects[..], [Effect::Rename(from, to)]
+            if from == Path::new("/ws/objects/rules/a.yaml")
+                && to == Path::new("/ws/objects/rules/b.yaml")));
+        // Over a file that exists: a change.
+        let model = model_with_disk(Some("abc"), Some("old"), rename(0, 1));
+        assert_eq!(made(&model)[0].message["params"]["changes"][1]["type"], 2);
+        assert_eq!(model.disk[1].as_deref(), Some("abc"));
+        // Onto itself: nothing happens, the file stays.
+        let model = model_with_disk(Some("abc"), None, rename(0, 0));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[0].as_deref(), Some("abc"));
+        // A source that is not on disk: nothing.
+        let model = model_with_disk(None, Some("old"), rename(0, 1));
+        assert!(made(&model).is_empty());
+        assert_eq!(model.disk[1].as_deref(), Some("old"));
+    }
+
+    /// A supplied document is set or removed, and told to the server.
+    #[test]
+    fn a_workspace_change_sets_or_removes_a_supplied_document() {
+        let mut model = model_watching(
+            true,
+            vec![Op::Workspace {
+                number: 1,
+                text: Some("t".to_string()),
+            }],
+        );
+        assert_eq!(model.supplied, BTreeMap::from([(1, "t".to_string())]));
+        let sent = made(&model);
+        assert_eq!(sent[0].message["method"], "opentide/didChangeWorkspace");
+        assert_eq!(
+            sent[0].message["params"],
+            json!({ "documents": [
+                { "uri": "file:///ws/objects/rules/supplied-1.yaml", "text": "t" }
+            ] })
+        );
+        model.apply(&Op::Workspace {
+            number: 1,
+            text: None,
+        });
+        assert!(model.supplied.is_empty());
+        assert_eq!(
+            model.sent.last().expect("a message").message["params"],
+            json!({ "removed": ["file:///ws/objects/rules/supplied-1.yaml"] })
+        );
+    }
+
+    /// A position is the byte `at` taken modulo the text's length plus one, as a line and
+    /// column of the document, with the document's URI.
+    #[test]
+    fn a_position_is_at_modulo_the_text_and_has_the_documents_uri() {
+        let model = model_after("abcdef", Vec::new());
+        let at = |at: u32| model.position(0, at);
+        let uri = "file:///ws/objects/rules/a.yaml".to_string();
+        assert_eq!(at(9), (uri.clone(), json!({ "line": 0, "character": 2 })));
+        assert_eq!(at(6), (uri.clone(), json!({ "line": 0, "character": 6 })));
+        assert_eq!(at(7), (uri.clone(), json!({ "line": 0, "character": 0 })));
+        assert_eq!(at(0), (uri, json!({ "line": 0, "character": 0 })));
     }
 }
