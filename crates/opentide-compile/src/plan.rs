@@ -1711,6 +1711,457 @@ pub fn route(
     Routes { reached, unrouted }
 }
 
+/// Whether `v` holds `x`.
+pub open spec fn contains_index(v: Seq<usize>, x: int) -> bool {
+    exists|j: int| 0 <= j < v.len() && v[j] == x
+}
+
+/// Whether `v` is strictly increasing: in order, each value once.
+pub open spec fn increasing(v: Seq<usize>) -> bool {
+    forall|j: int, l: int| 0 <= j < l < v.len() ==> v[j] < v[l]
+}
+
+/// Whether the rule `read` reaches `tenants[t]` in a run of `runs`: the
+/// routing read it, and its block reaches that tenant.
+pub open spec fn rule_reaches(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    t: int,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    &&& 0 <= t < tenants.len()
+    &&& match read.strategy {
+        Some(rule) => reaches(tenants[t], read.listed@, rule, runs, wide),
+        None => false,
+    }
+}
+
+/// Whether the rule `read` reaches no tenant of `tenants` in a run of `runs`.
+pub open spec fn reaches_none(
+    tenants: Seq<Tenant>,
+    read: RuleRead,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+) -> bool {
+    forall|t: int| !#[trigger] rule_reaches(tenants, read, t, runs, wide)
+}
+
+/// The planned rules by tenant ([`route_by_tenant`]): the shape of the
+/// deploy's and the dry run's targets before the tenants and rules are named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByTenant {
+    /// The tenants some rule reaches, as indices, each once, in the order
+    /// the rules first reach them.
+    pub tenants: Vec<usize>,
+    /// For each of `tenants`, the rules that reach it, as indices, in order,
+    /// each once.
+    pub rules: Vec<Vec<usize>>,
+    /// The rules, in order, that reach no tenant.
+    pub unrouted: Vec<usize>,
+}
+
+/// Whether `v` holds `x` ([`contains_index`]).
+fn holds_index(v: &[usize], x: usize) -> (r: bool)
+    ensures
+        r == contains_index(v@, x as int),
+{
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            0 <= i <= v@.len(),
+            forall|j: int| 0 <= j < i ==> v@[j] != x,
+        decreases v@.len() - i,
+    {
+        if v[i] == x {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The rules of `reached` (each rule's tenants) that reach the tenant `t`,
+/// in order, each once.
+fn rules_reaching(reached: &[Vec<usize>], t: usize) -> (r: Vec<usize>)
+    ensures
+        increasing(r@),
+        forall|j: int| 0 <= j < r@.len() ==> r@[j] < reached@.len(),
+        forall|k: int|
+            0 <= k < reached@.len() ==> (contains_index(r@, k) <==> contains_index(#[trigger] reached@[k]@, t as int)),
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            increasing(out@),
+            forall|j: int| 0 <= j < out@.len() ==> out@[j] < k,
+            forall|m: int| 0 <= m < k ==> (contains_index(out@, m) <==> contains_index(#[trigger] reached@[m]@, t as int)),
+        decreases reached@.len() - k,
+    {
+        let ghost before = out@;
+        let here = holds_index(reached[k].as_slice(), t);
+        if here {
+            out.push(k);
+        }
+        proof {
+            assert forall|m: int| 0 <= m < k + 1 implies (contains_index(out@, m) <==> contains_index(
+                #[trigger] reached@[m]@,
+                t as int,
+            )) by {
+                if contains_index(out@, m) {
+                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == m;
+                    if j < before.len() {
+                        assert(before[j] == m);
+                        assert(contains_index(before, m));
+                    }
+                }
+                if m < k && contains_index(before, m) {
+                    let j = choose|j: int| 0 <= j < before.len() && before[j] == m;
+                    assert(out@[j] == m);
+                }
+                if m == k && here {
+                    assert(out@[before.len() as int] == k);
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// The tenants `reached` names, each once, in the order the rules first
+/// reach them; each below `bound` when every one `reached` names is.
+fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<usize>)
+    requires
+        forall|k: int, i: int|
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> #[trigger] reached@[k]@[i]
+                < bound,
+    ensures
+        forall|a: int, b: int| 0 <= a < b < r@.len() ==> r@[a] != r@[b],
+        forall|k: int, i: int|
+            #![trigger reached@[k]@[i]]
+            0 <= k < reached@.len() && 0 <= i < reached@[k]@.len() ==> contains_index(
+                r@,
+                reached@[k]@[i] as int,
+            ),
+        forall|a: int| 0 <= a < r@.len() ==> #[trigger] r@[a] < bound,
+{
+    let mut order: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < reached.len()
+        invariant
+            0 <= k <= reached@.len(),
+            forall|k2: int, i: int|
+                0 <= k2 < reached@.len() && 0 <= i < reached@[k2]@.len() ==> #[trigger] reached@[k2]@[i]
+                    < bound,
+            forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+            forall|m: int, i: int|
+                #![trigger reached@[m]@[i]]
+                0 <= m < k && 0 <= i < reached@[m]@.len() ==> contains_index(order@, reached@[m]@[i] as int),
+            forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+        decreases reached@.len() - k,
+    {
+        let these = reached[k].as_slice();
+        let mut i = 0;
+        while i < these.len()
+            invariant
+                0 <= k < reached@.len(),
+                these@ == reached@[k as int]@,
+                0 <= i <= these@.len(),
+                forall|k2: int, i2: int|
+                    0 <= k2 < reached@.len() && 0 <= i2 < reached@[k2]@.len()
+                        ==> #[trigger] reached@[k2]@[i2] < bound,
+                forall|a: int, b: int| 0 <= a < b < order@.len() ==> order@[a] != order@[b],
+                forall|m: int, i2: int|
+                    #![trigger reached@[m]@[i2]]
+                    0 <= m < k && 0 <= i2 < reached@[m]@.len() ==> contains_index(
+                        order@,
+                        reached@[m]@[i2] as int,
+                    ),
+                forall|i2: int| 0 <= i2 < i ==> contains_index(order@, #[trigger] these@[i2] as int),
+                forall|a: int| 0 <= a < order@.len() ==> #[trigger] order@[a] < bound,
+            decreases these@.len() - i,
+        {
+            let t = these[i];
+            let ghost before = order@;
+            if !holds_index(order.as_slice(), t) {
+                order.push(t);
+                proof {
+                    assert(t < bound) by {
+                        assert(reached@[k as int]@[i as int] == t);
+                    }
+                    assert forall|x: int| contains_index(before, x) implies contains_index(order@, x) by {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == x;
+                        assert(order@[j] == x);
+                    }
+                    assert(contains_index(order@, t as int)) by {
+                        assert(order@[before.len() as int] == t);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|m: int, i2: int|
+                #![trigger reached@[m]@[i2]]
+                0 <= m < k + 1 && 0 <= i2 < reached@[m]@.len() implies contains_index(
+                order@,
+                reached@[m]@[i2] as int,
+            ) by {
+                if m == k {
+                    assert(reached@[m]@[i2] == these@[i2]);
+                }
+            }
+        }
+        k += 1;
+    }
+    order
+}
+
+/// Each index in `reached[k]` is a tenant's, and it is there exactly when
+/// `reads[k]` reaches that tenant: [`route`]'s contract read per tenant.
+proof fn lemma_reached_per_tenant(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+)
+    requires
+        reached.len() == reads.len(),
+        forall|k: int|
+            0 <= k < reads.len() ==> routes_rule(#[trigger] reached[k]@, tenants, reads[k], runs, wide),
+    ensures
+        forall|k: int, i: int|
+            0 <= k < reads.len() && 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i]
+                < tenants.len(),
+        forall|k: int, t: int|
+            0 <= k < reads.len() ==> (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants,
+                reads[k],
+                t,
+                runs,
+                wide,
+            )),
+{
+    assert forall|k: int, i: int|
+        0 <= k < reads.len() && 0 <= i < reached[k]@.len() implies #[trigger] reached[k]@[i]
+        < tenants.len() by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+    }
+    assert forall|k: int, t: int| 0 <= k < reads.len() implies (contains_index(reached[k]@, t)
+        <==> #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)) by {
+        assert(routes_rule(reached[k]@, tenants, reads[k], runs, wide));
+        match reads[k].strategy {
+            Some(rule) => {
+                if 0 <= t < tenants.len() {
+                    assert(reaches(tenants[t], reads[k].listed@, rule, runs, wide) <==> exists|
+                        j: int,
+                    | 0 <= j < reached[k]@.len() && reached[k]@[j] == t);
+                } else if contains_index(reached[k]@, t) {
+                    let j = choose|j: int| 0 <= j < reached[k]@.len() && reached[k]@[j] == t;
+                    assert(reached[k]@[j] < tenants.len());
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+/// Where the planned rules `reads` go, by tenant ([`route`] grouped): each
+/// tenant some rule reaches, once, with exactly the rules that reach it, in
+/// order, each once; every rule that reaches no tenant (or cannot be read)
+/// listed once, in order, in `unrouted`. No rule is left out (#2937): a rule
+/// is under each tenant it reaches, or unrouted.
+#[verifier::rlimit(30)]
+pub fn route_by_tenant(
+    tenants: &[Tenant],
+    reads: &[RuleRead],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (r: ByTenant)
+    ensures
+        r.tenants@.len() == r.rules@.len(),
+        forall|a: int, b: int| 0 <= a < b < r.tenants@.len() ==> r.tenants@[a] != r.tenants@[b],
+        forall|a: int| 0 <= a < r.tenants@.len() ==> #[trigger] r.tenants@[a] < tenants@.len(),
+        forall|g: int| 0 <= g < r.rules@.len() ==> increasing(#[trigger] r.rules@[g]@),
+        forall|g: int, j: int|
+            0 <= g < r.rules@.len() && 0 <= j < r.rules@[g]@.len() ==> #[trigger] r.rules@[g]@[j]
+                < reads@.len(),
+        forall|g: int, k: int|
+            #![trigger r.rules@[g], reads@[k]]
+            0 <= g < r.rules@.len() && 0 <= k < reads@.len() ==> (contains_index(r.rules@[g]@, k)
+                <==> rule_reaches(tenants@, reads@[k], r.tenants@[g] as int, runs@, wide)),
+        forall|k: int, t: int|
+            0 <= k < reads@.len() && #[trigger] rule_reaches(tenants@, reads@[k], t, runs@, wide)
+                ==> contains_index(r.tenants@, t),
+        increasing(r.unrouted@),
+        forall|j: int| 0 <= j < r.unrouted@.len() ==> r.unrouted@[j] < reads@.len(),
+        forall|k: int|
+            #![trigger reads@[k]]
+            0 <= k < reads@.len() ==> (contains_index(r.unrouted@, k) <==> reaches_none(tenants@, reads@[k], runs@, wide)),
+{
+    let routes = route(tenants, reads, runs, wide);
+    let ghost reached = routes.reached@;
+    proof {
+        lemma_reached_per_tenant(tenants@, reads@, reached, runs@, wide);
+    }
+    let order = first_reached(routes.reached.as_slice(), Ghost(tenants@.len() as int));
+    let mut rules: Vec<Vec<usize>> = Vec::new();
+    let mut g = 0;
+    while g < order.len()
+        invariant
+            0 <= g <= order@.len(),
+            rules@.len() == g,
+            reached == routes.reached@,
+            reached.len() == reads@.len(),
+            forall|a: int| 0 <= a < g ==> increasing(#[trigger] rules@[a]@),
+            forall|a: int, j: int|
+                0 <= a < g && 0 <= j < rules@[a]@.len() ==> #[trigger] rules@[a]@[j] < reads@.len(),
+            forall|a: int, k: int|
+                #![trigger rules@[a], reached[k]]
+                0 <= a < g && 0 <= k < reads@.len() ==> (contains_index(rules@[a]@, k) <==> contains_index(
+                    reached[k]@,
+                    order@[a] as int,
+                )),
+        decreases order@.len() - g,
+    {
+        let these = rules_reaching(routes.reached.as_slice(), order[g]);
+        let ghost old_rules = rules@;
+        rules.push(these);
+        proof {
+            assert forall|a: int, k: int|
+                #![trigger rules@[a], reached[k]]
+                0 <= a < g + 1 && 0 <= k < reads@.len() implies (contains_index(rules@[a]@, k) <==> contains_index(
+                reached[k]@,
+                order@[a] as int,
+            )) by {
+                if a == g {
+                    assert(rules@[a] == these);
+                    assert(contains_index(these@, k) <==> contains_index(reached[k]@, order@[g as int] as int));
+                } else {
+                    assert(rules@[a] == old_rules[a]);
+                }
+            }
+        }
+        g += 1;
+    }
+    proof {
+        lemma_by_tenant(tenants@, reads@, reached, runs@, wide, order@, rules@, routes.unrouted@);
+    }
+    ByTenant { tenants: order, rules, unrouted: routes.unrouted }
+}
+
+/// [`route_by_tenant`]'s contract from the loop's: the rules of each tenant
+/// are those that reach it, and `unrouted` those that reach none.
+proof fn lemma_by_tenant(
+    tenants: Seq<Tenant>,
+    reads: Seq<RuleRead>,
+    reached: Seq<Vec<usize>>,
+    runs: Seq<StatusStrategy>,
+    wide: bool,
+    order: Seq<usize>,
+    rules: Seq<Vec<usize>>,
+    unrouted: Seq<usize>,
+)
+    requires
+        reached.len() == reads.len(),
+        rules.len() == order.len(),
+        forall|k: int, i: int|
+            0 <= k < reads.len() && 0 <= i < reached[k]@.len() ==> #[trigger] reached[k]@[i]
+                < tenants.len(),
+        forall|k: int, t: int|
+            0 <= k < reads.len() ==> (contains_index(reached[k]@, t) <==> #[trigger] rule_reaches(
+                tenants,
+                reads[k],
+                t,
+                runs,
+                wide,
+            )),
+        forall|k: int, i: int|
+            #![trigger reached[k]@[i]]
+            0 <= k < reached.len() && 0 <= i < reached[k]@.len() ==> contains_index(
+                order,
+                reached[k]@[i] as int,
+            ),
+        forall|a: int, k: int|
+            #![trigger rules[a], reached[k]]
+            0 <= a < order.len() && 0 <= k < reads.len() ==> (contains_index(rules[a]@, k) <==> contains_index(
+                reached[k]@,
+                order[a] as int,
+            )),
+        forall|k: int|
+            0 <= k < reads.len() ==> ((#[trigger] reached[k]@).len() == 0 <==> exists|j: int|
+                0 <= j < unrouted.len() && unrouted[j] == k),
+    ensures
+        forall|g: int, k: int|
+            #![trigger rules[g], reads[k]]
+            0 <= g < rules.len() && 0 <= k < reads.len() ==> (contains_index(rules[g]@, k) <==> rule_reaches(
+                tenants,
+                reads[k],
+                order[g] as int,
+                runs,
+                wide,
+            )),
+        forall|k: int, t: int|
+            0 <= k < reads.len() && #[trigger] rule_reaches(tenants, reads[k], t, runs, wide)
+                ==> contains_index(order, t),
+        forall|k: int|
+            #![trigger reads[k]]
+            0 <= k < reads.len() ==> (contains_index(unrouted, k) <==> reaches_none(tenants, reads[k], runs, wide)),
+{
+    assert forall|g: int, k: int|
+        #![trigger rules[g], reads[k]]
+        0 <= g < rules.len() && 0 <= k < reads.len() implies (contains_index(rules[g]@, k) <==> rule_reaches(
+        tenants,
+        reads[k],
+        order[g] as int,
+        runs,
+        wide,
+    )) by {
+        assert(contains_index(rules[g]@, k) <==> contains_index(reached[k]@, order[g] as int));
+        assert(contains_index(reached[k]@, order[g] as int) <==> rule_reaches(
+            tenants,
+            reads[k],
+            order[g] as int,
+            runs,
+            wide,
+        ));
+    }
+    assert forall|k: int, t: int|
+        0 <= k < reads.len() && #[trigger] rule_reaches(tenants, reads[k], t, runs, wide) implies contains_index(
+        order,
+        t,
+    ) by {
+        assert(contains_index(reached[k]@, t));
+        let j = choose|j: int| 0 <= j < reached[k]@.len() && reached[k]@[j] == t;
+        assert(contains_index(order, reached[k]@[j] as int));
+    }
+    assert forall|k: int|
+        #![trigger reads[k]]
+        0 <= k < reads.len() implies (contains_index(unrouted, k) <==> reaches_none(tenants, reads[k], runs, wide)) by {
+        assert((reached[k]@).len() == 0 <==> exists|j: int|
+            0 <= j < unrouted.len() && unrouted[j] == k);
+        if reached[k]@.len() > 0 {
+            let t = reached[k]@[0] as int;
+            assert(contains_index(reached[k]@, t));
+            assert(rule_reaches(tenants, reads[k], t, runs, wide));
+            assert(!reaches_none(tenants, reads[k], runs, wide));
+            assert(!contains_index(unrouted, k));
+        } else {
+            assert forall|t: int| !#[trigger] rule_reaches(tenants, reads[k], t, runs, wide) by {
+                if rule_reaches(tenants, reads[k], t, runs, wide) {
+                    assert(contains_index(reached[k]@, t));
+                }
+            }
+            assert(reaches_none(tenants, reads[k], runs, wide));
+            assert(contains_index(unrouted, k));
+        }
+    }
+}
+
 } // verus!
 
 impl Tenant {
@@ -1801,6 +2252,139 @@ pub fn unrouted_reason(
 /// Why a planned rule the workspace's index does not hold is not sent: the
 /// run routes a rule by the block the index reads (#2618).
 pub const UNREAD_REASON: &str = "not sent: the workspace index holds no rule with this uuid";
+
+/// Each platform's tenants and the rules each takes, in the deployment's
+/// order (`deploy`'s and the dry run's targets).
+pub type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
+
+/// A rule no tenant of a platform takes: (platform, uuid, reason).
+pub type Unrouted = Vec<(String, String, String)>;
+
+/// Why a rule reaches no tenant: the status the routing read (its block
+/// is read again for a rule that reaches none, so a run keeps no copy of
+/// every rule's block), or the reason it could not read them.
+enum Unread {
+    /// The rule's status on the platform and its strategy.
+    Block {
+        status: String,
+        strategy: StatusStrategy,
+    },
+    /// The index does not hold it, or its status maps to no strategy.
+    Reason(String),
+}
+
+/// Where the rules of `deployment` go, per platform but those of `skip`
+/// (the dry run reports tenantless platforms on their own): each rule to
+/// the tenants it reaches, or in the unrouted rules with why. The deploy
+/// sends and the dry run previews this one routing (#2936, #2937): a rule
+/// the index does not hold, or whose status names no strategy, reaches no
+/// tenant and is listed, never dropped (#2618), and the status is read as
+/// the plan selected it (a number is its text). Proved
+/// ([`route_by_tenant`]): every rule is under exactly the tenants it
+/// reaches, each once and in the rules' order, or unrouted, once.
+pub fn targets(
+    workspace: &opentide_workspace::Workspace,
+    owned: &crate::Owned,
+    deployment: &IndexMap<String, Vec<String>>,
+    skip: &[&String],
+    runs: &[StatusStrategy],
+    wide: bool,
+) -> (Targets, Unrouted) {
+    let index = workspace.index();
+    let mut targets: Targets = IndexMap::new();
+    let mut unrouted: Unrouted = Vec::new();
+    for (platform, uuids) in deployment {
+        if skip.contains(&platform) {
+            continue;
+        }
+        let tenants: Vec<Tenant> = tenants(&owned.config, &PlatformKey::new(platform))
+            .iter()
+            .map(Tenant::from_config)
+            .collect();
+        // The rule's block on the platform; `None` when the index does not
+        // hold the rule.
+        let block_of = |uuid: &String| -> Option<Json> {
+            let rule = index.get("rule", uuid).and_then(|object| object.root())?;
+            Some(
+                Json::from_node(rule)
+                    .get("configurations")
+                    .and_then(|configurations| configurations.get(platform))
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            )
+        };
+        let unread = |reason: String| {
+            let read = RuleRead {
+                listed: Vec::new(),
+                strategy: None,
+            };
+            (read, Unread::Reason(reason))
+        };
+        let read = |uuid: &String| -> (RuleRead, Unread) {
+            let Some(block) = block_of(uuid) else {
+                return unread(UNREAD_REASON.to_owned());
+            };
+            // The status as the plan read it (`select`): a number is its text.
+            let status = block
+                .get("status")
+                .filter(|status| status.is_filled())
+                .map(Json::to_text)
+                .unwrap_or_default();
+            match owned.statuses.strategy(&status) {
+                Ok(strategy) => {
+                    let read = RuleRead {
+                        listed: listed_tenants(&block),
+                        strategy: Some(strategy),
+                    };
+                    (read, Unread::Block { status, strategy })
+                }
+                Err(error) => unread(format!("not sent: {error}")),
+            }
+        };
+        let (reads, why): (Vec<RuleRead>, Vec<Unread>) = uuids.iter().map(read).unzip();
+        let routes = route_by_tenant(&tenants, &reads, runs, wide);
+        // Two tenants of one name (no check refuses them) share a list, in
+        // the rules' order, as the deploy has always sent them.
+        let mut by_name: IndexMap<String, Vec<usize>> = IndexMap::new();
+        // `route_by_tenant` proves every index here is a tenant's and a rule's.
+        for (&at, rules) in routes.tenants.iter().zip(&routes.rules) {
+            if let Some(tenant) = tenants.get(at) {
+                by_name
+                    .entry(tenant.name.clone())
+                    .or_default()
+                    .extend(rules);
+            }
+        }
+        let per_tenant: IndexMap<String, Vec<String>> = by_name
+            .into_iter()
+            .map(|(name, mut rules)| {
+                rules.sort_unstable();
+                let named = rules
+                    .iter()
+                    .filter_map(|&k| uuids.get(k))
+                    .map(|uuid| canonical_uuid(uuid))
+                    .collect();
+                (name, named)
+            })
+            .collect();
+        let listed = routes
+            .unrouted
+            .iter()
+            .filter_map(|&at| Some((uuids.get(at)?, why.get(at)?)));
+        for (uuid, unread) in listed {
+            let reason = match unread {
+                Unread::Reason(reason) => reason.clone(),
+                Unread::Block { status, strategy } => {
+                    let block = block_of(uuid).unwrap_or(Json::Null);
+                    unrouted_reason(platform, &tenants, &block, status, *strategy, runs, wide)
+                }
+            };
+            unrouted.push((platform.clone(), canonical_uuid(uuid), reason));
+        }
+        targets.insert(platform.clone(), per_tenant);
+    }
+    (targets, unrouted)
+}
 
 verus! {
 
