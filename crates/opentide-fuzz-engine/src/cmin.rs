@@ -97,6 +97,22 @@ pub fn union_size(traced: &[Traced]) -> usize {
         .len()
 }
 
+/// The edges `maps` hold a counter for, numbered across the maps as one: the second map's first
+/// counter follows the first map's last.
+fn touched_edges(maps: &[&[u8]]) -> Vec<usize> {
+    let mut edges = Vec::new();
+    let mut base = 0usize;
+    for map in maps {
+        for (at, counter) in map.iter().enumerate() {
+            if *counter != 0 {
+                edges.push(base + at);
+            }
+        }
+        base += map.len();
+    }
+    edges
+}
+
 /// The `trace` child: runs each input of `list` from line `from`, and prints `<line>\t<edges>`
 /// as it finishes one.
 ///
@@ -127,16 +143,11 @@ pub fn trace_child(
         guard::enter(&bytes);
         let _ = run(&mut Unstructured::new(&bytes));
         guard::leave();
-        let mut edges = Vec::new();
-        let mut base = 0usize;
-        for map in &maps {
-            for (at, counter) in map.iter().enumerate() {
-                if *counter != 0 {
-                    edges.push((base + at).to_string());
-                }
-            }
-            base += map.len();
-        }
+        let slices: Vec<&[u8]> = maps.iter().map(|map| &**map).collect();
+        let edges: Vec<String> = touched_edges(&slices)
+            .iter()
+            .map(usize::to_string)
+            .collect();
         let mut out = stdout.lock();
         writeln!(out, "{line}\t{}", edges.join(","))?;
         out.flush()?;
@@ -371,5 +382,46 @@ mod tests {
         assert_eq!(traced[kept[0]].path, PathBuf::from("a"));
         assert!(choose(&[]).is_empty());
         assert_eq!(union_size(&[]), 0);
+    }
+
+    #[test]
+    fn edges_are_numbered_across_every_map() {
+        let first = [0_u8, 3, 0];
+        let second = [1_u8, 0, 9, 0];
+        let third = [0_u8, 0, 5];
+        assert_eq!(touched_edges(&[&first, &second, &third]), [1, 3, 5, 9]);
+        assert_eq!(touched_edges(&[&first]), [1]);
+        assert!(touched_edges(&[]).is_empty());
+        assert!(touched_edges(&[&[0, 0], &[0]]).is_empty());
+    }
+
+    #[test]
+    fn out_may_not_be_one_of_several_folders_read_but_may_be_the_only_one() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::create_dir_all(&one).expect("a folder");
+        std::fs::create_dir_all(&two).expect("a folder");
+        let options = |dirs: Vec<PathBuf>, out: PathBuf| Options {
+            exe: dir.path().join("no-such-engine"),
+            target: String::from("plant-bytes"),
+            dirs,
+            out,
+            rss_limit_mb: 0,
+        };
+        let error = cmin(&options(vec![one.clone(), two.clone()], two.clone()))
+            .expect_err("out is read as well");
+        assert!(
+            format!("{error:#}").contains("--out is one of the folders"),
+            "{error:#}"
+        );
+        // The only folder, in place and not committed: the check passes, and the trace of its
+        // inputs is what fails here, with no engine to start.
+        std::fs::write(one.join("a"), "x").expect("an input");
+        let error = cmin(&options(vec![one.clone()], one.clone())).expect_err("no engine");
+        assert!(
+            !format!("{error:#}").contains("--out is one of"),
+            "{error:#}"
+        );
+        assert!(!format!("{error:#}").contains("committed"), "{error:#}");
     }
 }

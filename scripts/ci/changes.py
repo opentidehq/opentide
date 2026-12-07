@@ -290,8 +290,9 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # pull request that drops a language from one fails its gate. A crate's
     # change runs it in `build` (xtask is in every crate's reverse closure);
     # the workflows and this file are EVERYTHING. Also xtask's whole-tree source tests
-    # (`unsafe_listing`, `engine_vocabulary`: they read every crate's Rust, so a crate xtask does
-    # not depend on, like opentide-fuzz-engine, still has to run them, #3074): any Rust file.
+    # (`unsafe_listing`, `engine_vocabulary`, `masking`: they read every crate's Rust, so a
+    # crate xtask does not depend on, like opentide-fuzz-engine, still has to run them,
+    # #3074): any Rust file.
     "wiring": (
         "*.rs",
         "scripts/engine/wasm-smoke.mjs",

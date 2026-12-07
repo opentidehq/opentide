@@ -1,0 +1,288 @@
+//! `cargo run -p xtask-verus` end to end, on a copy of this workspace's pin, manifest and lock
+//! and a stand-in `cargo` (`metadata` and `verus focus`): the exit status is the verdict (0 every
+//! proof holds, 1 one failed, the pin disagrees or a crate is past its budget, 2 it could not run)
+//! and what the run prints says which.
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions"
+)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Writes an executable from a `/bin/sh` child, so that no fork of this process holds the file
+/// open for writing when it is run (the "text file busy" of a script written and run at once).
+fn write_executable(path: &Path, text: &str) {
+    use std::io::Write as _;
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+struct Fake {
+    dir: PathBuf,
+}
+
+impl Fake {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("xtask-verus-{name}-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("xtask")).unwrap();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let real = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        for file in ["xtask/verus.toml", "Cargo.toml", "Cargo.lock"] {
+            std::fs::copy(real.join(file), root.join(file)).unwrap();
+        }
+        let pin = xtask_verus::Pin::read(&root).unwrap();
+        let packages: Vec<_> = pin
+            .crates
+            .verified
+            .iter()
+            .map(|name| serde_json::json!({"name": name, "metadata": {"verus": {"verify": true}}}))
+            .collect();
+        let metadata = serde_json::json!({
+            "workspace_root": root.display().to_string(),
+            "packages": packages,
+        });
+        std::fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+        let here = dir.display();
+        // `metadata` prints the workspace (and fails after printing it when `metadata-fails`
+        // exists); `verus` logs its arguments and environment, writes a timing report under its
+        // `--target-dir` (every crate takes `seconds` seconds) and exits with `verus-status`.
+        write_executable(
+            &dir.join("bin/cargo"),
+            &format!(
+                "#!/bin/sh\n\
+                 case \"$1\" in\n\
+                 metadata) cat '{here}/metadata.json'\n\
+                   [ -e '{here}/metadata-fails' ] && exit 1\n\
+                   exit 0;;\n\
+                 verus)\n\
+                   echo \"$*\" >> '{here}/verus.log'\n\
+                   echo \"RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN CARGO=${{CARGO-unset}}\" >> '{here}/verus.log'\n\
+                   pwd >> '{here}/verus.log'\n\
+                   prev=\n\
+                   for a in \"$@\"; do [ \"$prev\" = --target-dir ] && target=$a; prev=$a; done\n\
+                   mkdir -p \"$target/cargo-timings\"\n\
+                   cp '{here}/report.html' \"$target/cargo-timings/cargo-timing.html\"\n\
+                   exit \"$(cat '{here}/verus-status' 2>/dev/null || echo 0)\";;\n\
+                 esac\n"
+            ),
+        );
+        let fake = Self { dir };
+        fake.report(&[]);
+        fake
+    }
+
+    /// The timing report: each `(crate, seconds)`.
+    fn report(&self, times: &[(&str, f64)]) {
+        let units: Vec<String> = times
+            .iter()
+            .map(|(name, seconds)| {
+                format!(r#"{{"i":1,"name":"{name}","target":" (check)","duration":{seconds}}}"#)
+            })
+            .collect();
+        std::fs::write(
+            self.dir.join("report.html"),
+            format!(
+                "<script>\nconst UNIT_DATA = [{}];\n</script>",
+                units.join(",")
+            ),
+        )
+        .unwrap();
+    }
+
+    fn set(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
+    }
+
+    fn log(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.dir.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Command::new(env!("CARGO_BIN_EXE_xtask-verus"))
+            .args(args)
+            .current_dir(&self.dir)
+            .env("PATH", path)
+            .env("CARGO", self.dir.join("bin/cargo"))
+            .env("CARGO_TARGET_DIR", self.dir.join("target"))
+            .output()
+            .expect("run xtask-verus")
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+const BUDGETS: &str = "[policy]\nfactor = 2.0\nslack_s = 1.0\n\n[budget]\nopentide-spec = 10.0\n";
+
+#[test]
+fn check_says_the_pin_agrees_and_exits_0() {
+    let fake = Fake::new("check");
+    let output = fake.run(&["--check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        text(&output).contains("verify: xtask/verus.toml agrees with the workspace (Verus 0."),
+        "{}",
+        text(&output)
+    );
+    assert!(fake.log("verus.log").is_empty(), "--check runs no Verus");
+}
+
+#[test]
+fn a_lock_that_disagrees_with_the_pin_exits_1_before_any_proof() {
+    let fake = Fake::new("disagree");
+    let lock = fake.dir.join("root/Cargo.lock");
+    let text_of = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(
+        &lock,
+        text_of.replace("name = \"vstd\"", "name = \"vstd-gone\""),
+    )
+    .unwrap();
+    let output = fake.run(&[]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("verify: "), "{}", text(&output));
+    assert!(fake.log("verus.log").is_empty(), "no proof ran");
+}
+
+#[test]
+fn a_run_proves_the_selected_crates_on_the_pinned_rust_and_exits_0() {
+    let fake = Fake::new("prove");
+    fake.report(&[("opentide-spec", 2.5), ("opentide-core", 7.0)]);
+    let output = fake.run(&["-p", "opentide-spec", "-p", "opentide-core"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let printed = text(&output);
+    assert!(
+        printed.contains("verify: opentide-core, opentide-spec proved in ")
+            || printed.contains("verify: opentide-spec, opentide-core proved in "),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("each crate's proving time, slowest first"),
+        "{printed}"
+    );
+    let log = fake.log("verus.log");
+    let pin = xtask_verus::Pin::read(&fake.dir.join("root")).unwrap();
+    assert!(log.contains("verus focus --locked -p "), "{log}");
+    assert!(log.contains("--target-dir "), "{log}");
+    assert!(log.contains(" --timings"), "{log}");
+    assert!(
+        log.contains(&format!("RUSTUP_TOOLCHAIN={} CARGO=unset", pin.verus.rust)),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("{}/root", fake.dir.display())),
+        "run in the root: {log}"
+    );
+    assert!(!printed.contains("past its budget"), "{printed}");
+}
+
+#[test]
+fn a_proof_that_fails_exits_1_and_says_so() {
+    let fake = Fake::new("fail");
+    fake.set("verus-status", "1");
+    let output = fake.run(&["-p", "opentide-spec"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("verify: opentide-spec: FAILED in "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_crate_past_its_budget_fails_the_run_and_one_within_it_does_not() {
+    let fake = Fake::new("budget");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(&budget, BUDGETS).unwrap();
+    let budget = budget.to_str().unwrap();
+    fake.report(&[("opentide-spec", 3.0)]);
+    let output = fake.run(&["-p", "opentide-spec", "--budget", budget]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(text(&output).contains("budget 10.0 s"), "{}", text(&output));
+    assert!(
+        !text(&output).contains("past its budget"),
+        "{}",
+        text(&output)
+    );
+    // limit = 10 * 2 + 1 = 21
+    fake.report(&[("opentide-spec", 30.0)]);
+    let output = fake.run(&["-p", "opentide-spec", "--budget", budget]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("OVER"), "{}", text(&output));
+    assert!(
+        text(&output).contains("a crate's proving time is past its budget's limit"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn record_writes_the_times_into_the_budget_file() {
+    let fake = Fake::new("record");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(&budget, BUDGETS).unwrap();
+    fake.report(&[("opentide-spec", 12.34)]);
+    let output = fake.run(&["-p", "opentide-spec", "--record", budget.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let written = std::fs::read_to_string(&budget).unwrap();
+    assert!(written.contains("opentide-spec = 12.3\n"), "{written}");
+    assert!(
+        text(&output).contains("verify: recorded 1 crates' times in "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_failed_cargo_metadata_is_a_run_that_could_not_happen() {
+    let fake = Fake::new("metadata");
+    std::fs::write(fake.dir.join("metadata-fails"), "").unwrap();
+    let output = fake.run(&["--check"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("xtask verify: cargo metadata failed"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_run_with_no_timing_report_exits_2() {
+    let fake = Fake::new("no-report");
+    std::fs::remove_file(fake.dir.join("report.html")).unwrap();
+    std::fs::write(fake.dir.join("report.html"), "<html></html>").unwrap();
+    let output = fake.run(&["-p", "opentide-spec"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+}

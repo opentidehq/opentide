@@ -89,7 +89,7 @@ opentide-cassette = { path = "crates/opentide-cassette" }
 # The fuzz targets as plain functions (never shipped): the engine and `cargo xtask fuzz` call it.
 opentide-fuzz = { path = "crates/opentide-fuzz" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # Canonical paths without Windows' `\\?\` prefix (the CLI's E2E tests).
 dunce = "1"
 toml = "0.8"

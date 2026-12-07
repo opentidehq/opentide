@@ -10,7 +10,9 @@ each oracle compares the engine and its reference on those entries only (no ledg
 names, no recorded verdicts), prints the disagreements and, when
 `OPENTIDE_ORACLE_FEED_REPORT` names a folder, writes `oracle-feed-<language>.json` there:
 
-    {"language", "reference", "queries", "disagreements": [{"id", "ours", "theirs"}]}
+    {"language", "reference", "queries", "disagreements": [{"id", "ours", "theirs", "codes"}]}
+
+(`codes`: the diagnostic codes the engine reported on the entry, comma-separated, any severity.)
 
 and exits 0 whatever it found. `scripts/ci/weekly_fuzz.py` reads the reports.
 """
