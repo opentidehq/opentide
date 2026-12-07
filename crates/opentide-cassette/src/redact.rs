@@ -101,8 +101,9 @@ impl Redaction {
             .into_iter()
             .filter(|secret| secret.len() >= 3)
             .collect();
-        // Longest first: a secret that contains another is replaced whole.
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        // Sorted for `dedup` only: the kernel masks secrets that contain or
+        // overlap one another whole, whatever their order.
+        secrets.sort();
         secrets.dedup();
         Self { secrets }
     }
@@ -215,14 +216,18 @@ impl Redaction {
                 }
             }
         }
-        let mut out = text.to_owned();
-        values.sort_by_key(|value| std::cmp::Reverse(value.len()));
-        for value in values {
-            if value.len() >= 3 && value != REDACTED {
-                out = out.replace(&value, REDACTED);
-            }
-        }
-        self.text(&out).into_bytes()
+        let mut secrets: Vec<&str> = values
+            .iter()
+            .map(String::as_str)
+            .filter(|value| value.len() >= 3 && *value != REDACTED)
+            .collect();
+        secrets.extend(self.secrets.iter().map(String::as_str));
+        // One pass of the proved kernel (`opentide_core::mask`, #2632) over
+        // the values and the known secrets together (#2932): replacing each
+        // in turn left `CDEFGH` of `12345678ABCDEFGH` once `12345678AB` was
+        // replaced, and a known secret masked after the values could no
+        // longer be found where a value had eaten part of it.
+        opentide_core::mask::mask_secrets(text, &secrets, REDACTED).into_bytes()
     }
 }
 
@@ -289,5 +294,26 @@ mod tests {
             format!("pw={REDACTED}&x=1")
         );
         assert_eq!(redaction.text("nothing"), "nothing");
+    }
+
+    /// #2932: the values of secret keys that overlap in the body, and a value
+    /// that overlaps a known secret, are masked whole, in one pass.
+    #[test]
+    fn body_values_that_overlap_are_replaced_whole() {
+        let none = Redaction::default();
+        let body = br#"{"token":"12345678AB","password":"ABCDEFGH","echo":"12345678ABCDEFGH"}"#;
+        let masked = String::from_utf8(none.body(body)).unwrap();
+        assert_eq!(
+            masked,
+            format!(r#"{{"token":"{REDACTED}","password":"{REDACTED}","echo":"{REDACTED}"}}"#)
+        );
+        // A form's value, and a known secret it overlaps.
+        let known = Redaction::new(["ABCDEFGH".to_owned()]);
+        let masked =
+            String::from_utf8(known.body(b"api_key=12345678AB&q=12345678ABCDEFGH")).unwrap();
+        assert_eq!(masked, format!("api_key={REDACTED}&q={REDACTED}"));
+        // The rest of the body's bytes stay as they were.
+        let masked = String::from_utf8(none.body(br#"{ "token" : "abcdef", "n": 1 }"#)).unwrap();
+        assert_eq!(masked, format!(r#"{{ "token" : "{REDACTED}", "n": 1 }}"#));
     }
 }

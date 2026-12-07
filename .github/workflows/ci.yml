@@ -66,7 +66,7 @@ on:
         options: [full, release, nightly]
         default: full
       fuzz-base:
-        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as the `fuzz` label does for a pull request. The rest of the push's jobs run too (scope above)"
+        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as a pull request's run does. The rest of the push's jobs run too (scope above)"
         type: string
         default: ""
   schedule:
@@ -545,7 +545,8 @@ jobs:
   # language_wiring test, the add-language skill): when a file outside a crate
   # that the test reads changes. A crate's change runs it in `build`. Also xtask's
   # whole-tree source tests, which read every crate's Rust (`unsafe_listing`:
-  # docs/internal/unsafe.md lists each `unsafe`; `engine_vocabulary`, `lint_policy`): on any
+  # docs/internal/unsafe.md lists each `unsafe`; `engine_vocabulary`, `lint_policy`; `masking`:
+  # no secret masked with `str::replace`, #2932): on any
   # `.rs` change, since xtask is not in the reverse closure of every crate (#3074).
   wiring:
     name: Language wiring
@@ -581,7 +582,7 @@ jobs:
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
 
       - name: Every query language is wired, and the docs' platform tables are the registry's
-        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs --test unsafe_listing --test engine_vocabulary --test lint_policy
+        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs --test unsafe_listing --test engine_vocabulary --test lint_policy --test masking
 
       # The fuzz floors only rise (#2891): xtask/coverage.toml's [fuzz.floor] and
       # xtask/fuzz.toml's floor_inputs against the base's. A pull request that
@@ -1926,8 +1927,26 @@ jobs:
           tools: sccache@0.19.0
           cache: fuzz-smoke
 
+      # The xtask binary the PR tier restores (`fuzz-pr`): saved here, from development only, so a
+      # pull request (whose caches no other can read) finds it.
+      - name: The xtask binary
+        id: xtask-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
+
       - name: cargo xtask fuzz smoke
         run: cargo xtask fuzz smoke
+
+      - name: Save the xtask binary
+        if: >-
+          github.ref == 'refs/heads/development' && job.status == 'success'
+          && steps.xtask-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
 
       # The run's crash inputs (also printed in base64 in the log): the next
       # step is replaying one (`cargo xtask fuzz replay`), and a run is time-boxed,
@@ -1948,57 +1967,102 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The pull request's fuzzing (#2766, ADR 0020, scripts/ci/pr_fuzz.py), opt-in: a pull
-  # request with the `fuzz` label, or Run workflow with `fuzz-base` (the build is 9-13
-  # minutes cold, so the tier does not fit the 10 minutes #2766 asks for). Only the
+  # The pull request's fuzzing (#2766, ADR 0020, `cargo xtask fuzz select` and scripts/ci/pr_fuzz.py), in `gate` (#2978): every pull
+  # request, or Run workflow with `fuzz-base` (about 10 minutes end to end with the xtask
+  # binary cached, 15-17 once after a lockfile or xtask change; a skipped job passes the gate:
+  # a push, the merge queue, a change that reaches no fuzzed code). Only the
   # targets the change reaches, from the seeds, the regressions and the last
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
   # workflows select nothing, the harness or Cargo.lock every target for 30
-  # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
-  # each (the rest wait for the nightly); the build instruments only the changed
-  # crates (OPENTIDE_FUZZ_INSTRUMENT). A crash no known class or open
+  # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 2 minutes
+  # each (the rest wait for the nightly); the build instruments every crate, as the
+  # nightly's does, so the compiler cache serves it (#2978). A crash no known class or open
   # `area:fuzzing` issue holds, and the nightly's engine does not crash on either (#2976), fails `fuzz-pr`, and its input is the job's
   # `fuzz-pr-triage-*` artifact. A fork's pull request runs the same with a
   # read-only token and no secret: nothing here writes except this run's own
-  # artifacts. Both jobs stay outside `gate` until 20 pull requests pass
-  # without a false alarm (.github/AGENTS.md, "PR fuzzing").
+  # artifacts (.github/AGENTS.md, "PR fuzzing").
   fuzz-pr-select:
     name: Fuzz selection
-    # Opt-in: a pull request with the `fuzz` label, or Run workflow with `fuzz-base`. The build is
-    # 9-13 minutes cold (#2958), so a pull request that does not ask for it pays nothing.
+    # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
+    # nightly skip it, and a skipped need passes `gate`.
     if: >-
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
+      github.event_name == 'pull_request'
       || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
+    # never saved).
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read # the last night's fuzz-corpus artifact (gh api)
     outputs:
       any: ${{ steps.select.outputs.any }}
       shards: ${{ steps.select.outputs.shards }}
-      instrument: ${{ steps.select.outputs.instrument }}
-      instrument-key: ${{ steps.select.outputs.instrument-key }}
-      corpus-run: ${{ steps.select.outputs.corpus-run }}
-      engine-run: ${{ steps.select.outputs.engine-run }}
+      corpus-run: ${{ steps.corpus.outputs.corpus-run }}
+      engine-run: ${{ steps.corpus.outputs.engine-run }}
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_BRANCH: ${{ github.base_ref || 'development' }}
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's head and base, for `git diff base...head`.
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: fuzz-smoke
+      # xtask's binary, restored (`fuzz-smoke` saves it on every push to development) rather than
+      # compiled here (about 200 s): the shards restore the same one. On a miss this job builds it
+      # and saves it, so the shards (which wait for this job) find it.
+      - name: The xtask binary
+        id: xtask-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
+      - name: The last night's corpus
+        id: corpus
+        run: python3 scripts/ci/pr_fuzz.py corpus-run
+      # The reach map of each target (#2889), of the night whose corpus the shards start from:
+      # a target is selected when its map holds a changed line. None (no night, expired, a run
+      # without the reach job) is the crate lists of xtask/fuzz.toml alone.
+      - name: The last night's reach maps
+        if: steps.corpus.outputs.corpus-run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-reach
+          path: fuzz-reach
+          run-id: ${{ steps.corpus.outputs.corpus-run }}
+          github-token: ${{ github.token }}
       - name: The targets this change reaches
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          # The runner's stable cargo reads the manifests: no toolchain install.
-          RUSTUP_TOOLCHAIN: stable
-        run: python3 scripts/ci/pr_fuzz.py select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
+          XTASK_CACHED: ${{ steps.xtask-cache.outputs.cache-hit }}
+        # The head rotates the order of targets that tie, so a change to a low crate does not
+        # always run the same eight.
+        run: |
+          if [[ "${XTASK_CACHED}" == "true" ]]; then xtask=target/debug/xtask; else xtask="cargo xtask"; fi
+          ${xtask} fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --reach fuzz-reach --seed "${HEAD_SHA}" --out fuzz-pr-plan
+      - name: Save the xtask binary
+        if: >-
+          steps.xtask-cache.outputs.cache-hit != 'true'
+          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:
@@ -2026,8 +2090,6 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_IDLE_TIMEOUT: "0"
-      # Coverage feedback counts the changed crates' edges only; empty: every crate.
-      OPENTIDE_FUZZ_INSTRUMENT: ${{ needs.fuzz-pr-select.outputs.instrument }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2038,35 +2100,32 @@ jobs:
         with:
           tools: sccache@0.19.0
           cache: fuzz-smoke
-      # The build of this list of crates, cached by the list and the lock: the first pull request
-      # to instrument them builds cold, the next (or this one's next push) restores it. A fork
-      # restores and never saves. The default list (every crate) builds in `target/`, not cached.
-      - name: The instrumented build
-        id: build-cache
-        if: needs.fuzz-pr-select.outputs.instrument != ''
+      # Every crate instrumented, as the nightly's and `fuzz-smoke`'s builds are: the flags of each
+      # compiler call are the same, so the compiler cache (restored above, saved by `fuzz-smoke` on
+      # a push) serves every crate the change does not touch. A narrowed list changed the flags of
+      # every crate that left it, and the build was cold (9-13 minutes, #2978).
+      # `cargo xtask` compiles xtask first (about 130 s, the build's other half): xtask is the
+      # compiler wrapper, so a restored binary of the same sources is used as it is. `fuzz-smoke`
+      # saves it on every push to development; a pull request restores it (a run of this
+      # repository's selection job saves it when none was there). The key is xtask/, the lock and the toolchain.
+      - name: The xtask binary
+        id: xtask-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/fuzz-instrument
-          key: fuzz-pr-build-${{ needs.fuzz-pr-select.outputs.instrument-key }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          # Another lock or toolchain: the nearest build of this list of crates; cargo rebuilds
-          # what changed (the key is by the list first, so a prefix finds it).
-          restore-keys: fuzz-pr-build-${{ needs.fuzz-pr-select.outputs.instrument-key }}-
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       # Separate build and fuzz seconds in the summary, so the wall time can be read.
       - name: Build the engine
+        env:
+          XTASK_CACHED: ${{ steps.xtask-cache.outputs.cache-hit }}
         run: |
           start=$(date +%s)
-          cargo xtask fuzz build
+          if [[ "${XTASK_CACHED}" == "true" ]]; then
+            target/debug/xtask fuzz build
+          else
+            cargo xtask fuzz build
+          fi
           echo "build_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_ENV}"
-      - name: Save the instrumented build
-        if: >-
-          needs.fuzz-pr-select.outputs.instrument != ''
-          && steps.build-cache.outputs.cache-hit != 'true'
-          && matrix.shard == '1'
-          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/fuzz-instrument
-          key: fuzz-pr-build-${{ needs.fuzz-pr-select.outputs.instrument-key }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       # No corpus (none yet, or expired) is the seeds and regressions alone.
       - name: The last night's corpus
         if: needs.fuzz-pr-select.outputs.corpus-run != ''
@@ -2084,12 +2143,14 @@ jobs:
       - name: Fuzz the shard
         env:
           SHARD: ${{ matrix.shard }}
+          # The built xtask runs each `fuzz` command: `cargo xtask` would compile it again (about
+          # 200 s a command, #2978).
+          OPENTIDE_XTASK: ${{ github.workspace }}/target/debug/xtask
         run: |
           start=$(date +%s)
           python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-pr-plan --shard "${SHARD}" --carried fuzz-carried || status=$?
           {
             echo "### Fuzz (PR ${SHARD}) timing"
-            echo "- cache hit: \`${{ steps.build-cache.outputs.cache-hit || 'n/a' }}\`"
             echo "- build: ${build_seconds} s"
             echo "- fuzz and triage: $(( $(date +%s) - start )) s"
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -2126,15 +2187,6 @@ jobs:
           path: fuzz-work/triage
           if-no-files-found: ignore
           retention-days: 14
-      # What the fuzzer added: an artifact only, nothing is committed.
-      - name: Upload the new corpus entries
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-pr-corpus-${{ matrix.shard }}
-          path: fuzz-work/corpus
-          if-no-files-found: ignore
-          retention-days: 7
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
@@ -2459,6 +2511,8 @@ jobs:
       - textmate
       - verify
       - fuzz-smoke
+      - fuzz-pr-select
+      - fuzz-pr
       - deny
       - release
       - python-matrix

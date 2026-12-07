@@ -501,3 +501,139 @@ pub fn object(draw: &mut Draw<'_, '_>) -> Object {
     let kind = draw.pick(&ObjectKind::ALL);
     of_kind(draw, kind)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use arbitrary::Unstructured;
+
+    use super::*;
+
+    fn seeded(seed: u32) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..512)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x.to_be_bytes()[0]
+            })
+            .collect()
+    }
+
+    /// `f` over 300 seeds, then over no bytes and over all ones.
+    fn over_seeds<T>(mut f: impl FnMut(&mut Draw<'_, '_>) -> T) -> Vec<T> {
+        let mut all: Vec<T> = (0..300)
+            .map(|seed| {
+                let data = seeded(seed);
+                let mut u = Unstructured::new(&data);
+                f(&mut Draw::new(&mut u))
+            })
+            .collect();
+        for data in [&[][..], &[0xff; 512][..]] {
+            let mut u = Unstructured::new(data);
+            all.push(f(&mut Draw::new(&mut u)));
+        }
+        all
+    }
+
+    fn len_of(value: &Json, key: &str) -> usize {
+        value.get(key).and_then(Json::as_array).map_or(0, Vec::len)
+    }
+
+    #[test]
+    fn modified_is_never_before_created_and_is_sometimes_after() {
+        let mut later = false;
+        for meta in over_seeds(|d| metadata(d, "rule::1.1", true, true)) {
+            let created = meta.get("created").and_then(Json::as_str).expect("created");
+            let modified = meta
+                .get("modified")
+                .and_then(Json::as_str)
+                .expect("modified");
+            assert!(modified >= created, "{created} {modified}");
+            later |= modified > created;
+        }
+        assert!(later);
+    }
+
+    #[test]
+    fn public_references_are_numbered_from_one() {
+        let mut counts = BTreeSet::new();
+        for refs in over_seeds(references) {
+            let Some(public) = refs.get("public").and_then(Json::as_object) else {
+                continue;
+            };
+            let keys: Vec<&str> = public.iter().map(|(k, _)| k.as_str()).collect();
+            let want: Vec<String> = (1..=keys.len()).map(|n| n.to_string()).collect();
+            assert_eq!(keys, want);
+            counts.insert(keys.len());
+        }
+        assert_eq!(counts, [1, 2, 3].into());
+    }
+
+    #[test]
+    fn a_response_has_a_severity_and_one_or_two_searches_when_it_has_any() {
+        let all = over_seeds(response);
+        let mut searches = BTreeSet::new();
+        for value in &all {
+            assert!(value.get("alert_severity").and_then(Json::as_str).is_some());
+            if let Some(found) = value.get("procedure").and_then(|p| p.get("searches")) {
+                searches.insert(found.as_array().expect("searches").len());
+            }
+        }
+        assert_eq!(searches, [1, 2].into());
+    }
+
+    #[test]
+    fn a_block_keeps_the_keys_of_a_block_of_the_pool_and_varies_its_values() {
+        for platform in opentide_schema::platforms::PLATFORMS {
+            let pool = pools::blocks_of(platform.id);
+            let shapes: BTreeSet<Vec<String>> = pool
+                .iter()
+                .map(|b| {
+                    b.as_object()
+                        .expect("object")
+                        .iter()
+                        .map(|(k, _)| k.clone())
+                        .collect()
+                })
+                .collect();
+            // No bytes: no chance comes up, so the first block comes back as it is.
+            let first = block(&mut Draw::new(&mut Unstructured::new(&[])), platform.id);
+            assert_eq!(first, pool[0], "{}", platform.id);
+            let blocks = over_seeds(|d| block(d, platform.id));
+            let mut unchanged = false;
+            for block in &blocks {
+                let keys: Vec<String> = block
+                    .as_object()
+                    .expect("object")
+                    .iter()
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                assert!(shapes.contains(&keys), "{}: {keys:?}", platform.id);
+                unchanged |= pool.contains(block);
+            }
+            assert!(unchanged, "{}", platform.id);
+            if pool.iter().any(|b| b.get("enabled").is_some()) {
+                assert!(
+                    blocks
+                        .iter()
+                        .any(|b| b.get("enabled") == Some(&Json::Bool(false)))
+                );
+            }
+        }
+        let fallback = block(
+            &mut Draw::new(&mut Unstructured::new(&[])),
+            "no such platform",
+        );
+        assert_eq!(fallback, Json::object([("enabled", Json::Bool(true))]));
+    }
+
+    #[test]
+    fn an_objective_has_one_to_three_signals() {
+        let counts: BTreeSet<usize> = over_seeds(objective)
+            .iter()
+            .map(|o| len_of(o.get("objective").expect("body"), "signals"))
+            .collect();
+        assert_eq!(counts, [1, 2, 3].into());
+    }
+}

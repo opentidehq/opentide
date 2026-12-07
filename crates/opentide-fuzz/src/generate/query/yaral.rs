@@ -993,3 +993,27 @@ impl Gen<'_, '_> {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yaral_transforms_take_exactly_one_string() {
+        let transforms = catalog()
+            .transforms
+            .iter()
+            .map(|(n, _, _)| n.as_str())
+            .collect::<Vec<_>>();
+        assert!(!transforms.is_empty());
+        let functions = opentide_yaral::catalog::Functions::cached();
+        for name in transforms {
+            let f = functions
+                .all()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("{name}"));
+            assert_eq!((f.min_args, f.max_args), (1, Some(1)), "{name}");
+            assert_eq!(f.result.as_deref(), Some("STRING"), "{name}");
+        }
+    }
+}
