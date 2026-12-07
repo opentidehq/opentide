@@ -20,7 +20,7 @@
 use std::path::Path;
 
 use arbitrary::Unstructured;
-use opentide_workspace::fs::{FileSystem, MemoryFs, WriteFs};
+use opentide_workspace::fs::{MemoryFs, WriteFs};
 use opentide_workspace::review::{WINDOW_POSITIVE, WINDOW_SHAPE, Window, window_text};
 use opentide_workspace::state::SCHEMA_ID;
 use opentide_workspace::state::migrate::run::{self, RuleOutcome};
@@ -50,7 +50,9 @@ pub(super) fn state(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let mode = u.arbitrary::<u8>()? % 5;
     match mode {
         // The bytes as they are: a BOM, CRLF and what is no UTF-8 reach the reader.
-        0 => shard(rest(u)),
+        0 => {
+            shard(rest(u));
+        }
         1 => {
             let file = shard_file(u)?;
             shard(file.as_bytes());
@@ -74,9 +76,10 @@ fn shard_path() -> std::path::PathBuf {
 
 /// Loads `file` as the shard of [`UUID`], both ways ([`Shard::from_file`] and
 /// [`Shard::load`]), and when it loads, checks that it renders to itself.
-fn shard(file: &[u8]) {
+/// Returns whether it was read: `false` for a file over [`MAX_TEXT`].
+fn shard(file: &[u8]) -> bool {
     if file.len() > MAX_TEXT {
-        return;
+        return false;
     }
     let fs = MemoryFs::new();
     let path = shard_path();
@@ -99,7 +102,7 @@ fn shard(file: &[u8]) {
         );
     }
     let Ok(shard) = from_file else {
-        return;
+        return true;
     };
     assert!(shard.exists, "a shard read from a file exists");
     for (platform, tenants) in &shard.platforms {
@@ -114,6 +117,7 @@ fn shard(file: &[u8]) {
         }
     }
     renders_to_itself(&shard);
+    true
 }
 
 /// `shard` rendered, written and read again is `shard`, and its render is
@@ -363,7 +367,12 @@ fn expected_bindings(rule: &str) -> Vec<(String, String, String)> {
 fn migrates(rule: &str, bindings: &[Binding], edited: &str) {
     let fs = MemoryFs::new();
     fs.write(RULE, rule);
-    let migration = run::migrate(&fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
+    migrates_in(&fs, rule, bindings, edited);
+}
+
+/// [`migrates`] over `fs`, which holds the rule at [`RULE`].
+fn migrates_in<F: WriteFs>(fs: &F, rule: &str, bindings: &[Binding], edited: &str) {
+    let migration = run::migrate(fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
     let after = fs.read(Path::new(RULE)).unwrap_or_default();
     for report in &migration.rules {
         match &report.outcome {
@@ -380,7 +389,7 @@ fn migrates(rule: &str, bindings: &[Binding], edited: &str) {
                 let Some(uuid) = &report.uuid else {
                     continue;
                 };
-                let kept = Shard::load(&fs, Path::new(WORKSPACE), uuid);
+                let kept = Shard::load(fs, Path::new(WORKSPACE), uuid);
                 for binding in moved {
                     let held = kept
                         .as_ref()
@@ -407,7 +416,7 @@ fn migrates(rule: &str, bindings: &[Binding], edited: &str) {
         }
     }
     // A second run finds nothing more to move.
-    let second = run::migrate(&fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
+    let second = run::migrate(fs as &dyn WriteFs, Path::new(WORKSPACE), Path::new(RULES));
     assert!(
         second.ids == 0
             && second
@@ -530,6 +539,10 @@ fn window(text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use opentide_workspace::fs::FileSystem;
+
     use super::*;
 
     #[test]
@@ -586,5 +599,172 @@ mod tests {
         shard(b"{}");
         shard(b"\xef\xbb\xbf{}");
         shard(b"{\"a\": \xff}");
+    }
+
+    /// Bytes for a target: its first byte is the mode, then a long run of one byte.
+    fn input(mode: u8, fill: u8, len: usize) -> Vec<u8> {
+        let mut data = vec![fill; len];
+        data[0] = mode;
+        data
+    }
+
+    /// How many bytes of `data` the target `state` left unread.
+    fn left_unread(data: &[u8]) -> usize {
+        let mut u = Unstructured::new(data);
+        state(&mut u).expect("a long input is read");
+        u.len()
+    }
+
+    #[test]
+    fn the_modes_take_the_rest_or_draw_what_they_need() {
+        // 0, 2 and 4 read the rest of the input as text: nothing is left. 1 and 3 draw a
+        // shard file and a rule file from the bytes, and leave the rest of a long input.
+        for mode in [0u8, 2, 4] {
+            assert_eq!(left_unread(&input(mode, b'a', 4000)), 0, "mode {mode}");
+        }
+        for mode in [1u8, 3] {
+            assert!(left_unread(&input(mode, 0x41, 4000)) > 0, "mode {mode}");
+        }
+        // The mode is the byte modulo 5: 5 is 0, 6 is 1, 8 is 3, 9 is 4.
+        assert_eq!(left_unread(&input(5, b'a', 4000)), 0);
+        assert!(left_unread(&input(6, 0x41, 4000)) > 0);
+        assert!(left_unread(&input(8, 0x41, 4000)) > 0);
+        assert_eq!(left_unread(&input(9, b'a', 4000)), 0);
+        assert_eq!(left_unread(&input(255, b'a', 4000)), 0);
+    }
+
+    #[test]
+    fn a_generated_shard_is_json_whose_platforms_and_ids_come_from_the_pools() {
+        let (mut platforms, mut tenants, mut ids) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for seed in 0..60u8 {
+            let data: Vec<u8> = (0..400u32)
+                .map(|at| u8::try_from((at * 31 + u32::from(seed) * 7919) % 256).unwrap_or(0))
+                .collect();
+            // A drawn UUID asks the bytes for a member of an empty pool: that input is
+            // unreadable, not a shard.
+            let Ok(file) = shard_file(&mut Unstructured::new(&data)) else {
+                continue;
+            };
+            let value: Value = serde_json::from_str(&file).expect("a shard file is JSON");
+            let Value::Object(root) = value else {
+                panic!("not an object: {file}");
+            };
+            if let Some(Value::Object(found)) = root.get("platforms") {
+                for (platform, tenant_map) in found {
+                    platforms.insert(platform.clone());
+                    if let Value::Object(tenant_map) = tenant_map {
+                        for (tenant, id) in tenant_map {
+                            tenants.insert(tenant.clone());
+                            if let Value::String(id) = id {
+                                ids.insert(id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for want in ["sentinel_one", "crowdstrike", "splunk"] {
+            assert!(platforms.contains(want), "{platforms:?}");
+        }
+        for want in ["prod", "dev"] {
+            assert!(tenants.contains(want), "{tenants:?}");
+        }
+        assert!(ids.contains("123456789012345678"), "{ids:?}");
+    }
+
+    #[test]
+    fn pick_takes_from_the_pool_and_sometimes_from_the_bytes() {
+        let pool = ["alpha", "beta"];
+        // A byte that draws the pool (7 in 8) takes its member.
+        let mut u = Unstructured::new(&[0, 0, 0, 0]);
+        assert_eq!(pick(&mut u, &pool).unwrap(), "alpha");
+        let mut u = Unstructured::new(&[0, 1, 0, 0]);
+        assert_eq!(pick(&mut u, &pool).unwrap(), "beta");
+        // A byte that draws from the bytes takes up to 24 characters of a string.
+        let mut data = vec![255u8];
+        data.extend(b"abcdefghij".repeat(6));
+        let drawn = pick(&mut Unstructured::new(&data), &pool).unwrap();
+        assert_eq!(drawn, "abcdefghijabcdefghijabcd", "cut at 24 characters");
+    }
+
+    #[test]
+    fn a_shard_over_the_limit_is_not_read() {
+        assert!(shard(b"{}"));
+        assert!(shard(&vec![b' '; MAX_TEXT]));
+        assert!(!shard(&vec![b' '; MAX_TEXT + 1]));
+    }
+
+    /// A filesystem that reads as the memory one does and refuses every write.
+    struct Refusing(MemoryFs);
+
+    impl FileSystem for Refusing {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+        fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+            self.0.kind(path)
+        }
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+            self.0.read_dir(path)
+        }
+        fn resolve(&self, path: &Path) -> std::path::PathBuf {
+            self.0.resolve(path)
+        }
+    }
+
+    impl WriteFs for Refusing {
+        fn replace(
+            &self,
+            _: &Path,
+            _: &[u8],
+            _: &[u8],
+        ) -> Result<(), opentide_workspace::fs::WriteError> {
+            Err(opentide_workspace::fs::WriteError::Io(refused()))
+        }
+        fn write_durable(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+            Err(refused())
+        }
+        fn remove_durable(&self, _: &Path) -> std::io::Result<()> {
+            Err(refused())
+        }
+        fn rename_file(&self, _: &Path, _: &Path) -> std::io::Result<()> {
+            Err(refused())
+        }
+        fn same_file(&self, a: &Path, b: &Path) -> bool {
+            a == b
+        }
+    }
+
+    fn refused() -> std::io::Error {
+        std::io::Error::other("refused")
+    }
+
+    fn migratable_rule() -> String {
+        format!(
+            "name: R\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
+             sentinel_one:\n    rule_id::prod: 12345\n    query: q\n"
+        )
+    }
+
+    #[test]
+    #[should_panic(expected = "a write to memory failed")]
+    fn a_migration_whose_write_fails_is_a_failure_of_the_check() {
+        let rule = migratable_rule();
+        let (ids, edited) = migrate::plan(Path::new(RULE), &rule);
+        let edited = edited.expect("the rule has an id to move");
+        let fs = Refusing(MemoryFs::new());
+        fs.0.write(RULE, rule.as_str());
+        migrates_in(&fs, &rule, &ids.bindings, &edited);
+    }
+
+    #[test]
+    fn a_migration_that_writes_passes_the_check() {
+        let rule = migratable_rule();
+        let (ids, edited) = migrate::plan(Path::new(RULE), &rule);
+        let edited = edited.expect("the rule has an id to move");
+        let fs = MemoryFs::new();
+        fs.write(RULE, rule.as_str());
+        migrates_in(&fs, &rule, &ids.bindings, &edited);
     }
 }

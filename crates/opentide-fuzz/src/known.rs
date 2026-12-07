@@ -65,12 +65,23 @@ pub fn parse_classes(text: &str) -> Result<Vec<Class>, toml::de::Error> {
 /// # Panics
 /// When the file does not parse.
 pub fn classes() -> &'static [Class] {
+    // A unit test gives its thread rows of its own: the real file may have none.
+    #[cfg(test)]
+    if let Some(rows) = TEST_CLASSES.with_borrow(|rows| *rows) {
+        return rows;
+    }
     static CLASSES: OnceLock<Vec<Class>> = OnceLock::new();
     CLASSES.get_or_init(|| {
         let path = crate_dir().join("known.toml");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         parse_classes(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The rows [`classes`] answers on this thread, for a test (`with_classes`).
+    static TEST_CLASSES: RefCell<Option<&'static [Class]>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -187,14 +198,24 @@ pub fn tolerated_count(target: &str, code: &str) -> u64 {
 /// Prints, for each class of `target` that hid a failure, how many it hid: the
 /// summary at the end of a random run or a replay, so a log shows how often a
 /// class row stood between a run and its fault. Prints nothing when none did.
-pub fn report(target: &str) {
-    for class in classes().iter().filter(|class| class.target == target) {
+pub fn report(target: &str) -> usize {
+    let mut said = 0;
+    report_in(classes(), target, &mut |line| {
+        said += 1;
+        eprintln!("{line}");
+    });
+    said
+}
+
+/// [`report`] against `rows`, each line given to `say`.
+pub fn report_in(rows: &[Class], target: &str, say: &mut dyn FnMut(String)) {
+    for class in rows.iter().filter(|class| class.target == target) {
         let n = tolerated_count(target, &class.code);
         if n > 0 {
-            eprintln!(
+            say(format!(
                 "{target}: {n} `{}` failures tolerated (known, issue #{}): {}",
                 class.code, class.issue, class.reason
-            );
+            ));
         }
     }
 }
@@ -204,11 +225,22 @@ pub fn report(target: &str) {
 /// # Panics
 /// Unless the class is tolerated.
 pub fn fail_in(rows: &[Class], code: &str, message: &str) {
+    fail_noting(rows, code, message, &mut |line| eprintln!("{line}"));
+}
+
+/// [`fail_in`], the line it shows for the first tolerated failure of a class
+/// given to `say`.
+///
+/// # Panics
+/// Unless the class is tolerated.
+pub fn fail_noting(rows: &[Class], code: &str, message: &str, say: &mut dyn FnMut(String)) {
     if tolerated_here_in(rows, code) {
         let target = current().map_or("", |(target, _)| target);
         // The first of each class is shown whole; [`report`] counts the rest.
         if count(target, code) == 1 {
-            eprintln!("{target}: tolerated a known `{code}` failure: {message}");
+            say(format!(
+                "{target}: tolerated a known `{code}` failure: {message}"
+            ));
         }
         return;
     }
@@ -218,6 +250,14 @@ pub fn fail_in(rows: &[Class], code: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs `f` with `rows` as this thread's `known.toml` classes.
+    fn with_classes<T>(rows: Vec<Class>, f: impl FnOnce() -> T) -> T {
+        TEST_CLASSES.with_borrow_mut(|slot| *slot = Some(Vec::leak(rows)));
+        let out = f();
+        TEST_CLASSES.with_borrow_mut(|slot| *slot = None);
+        out
+    }
 
     const TEXT: &str = r#"
 [[known]]
@@ -344,5 +384,114 @@ reason = "the tree drops a byte"
             .unwrap_or_default();
         assert_eq!(other, (false, true));
         assert!(strict());
+    }
+
+    fn class(target: &str, code: &str, issue: u64) -> Class {
+        Class {
+            target: target.into(),
+            code: code.into(),
+            issue,
+            reason: format!("why {code}"),
+        }
+    }
+
+    #[test]
+    fn the_first_tolerated_failure_of_a_class_is_shown_whole_and_the_rest_counted() {
+        let rows = [class("noting-probe", "lossless", 5)];
+        let _scope = Scope::enter("noting-probe", false);
+        let mut lines = Vec::new();
+        fail_noting(&rows, "lossless", "first", &mut |line| lines.push(line));
+        assert_eq!(
+            lines,
+            ["noting-probe: tolerated a known `lossless` failure: first"]
+        );
+        fail_noting(&rows, "lossless", "second", &mut |line| lines.push(line));
+        fail_noting(&rows, "lossless", "third", &mut |line| lines.push(line));
+        assert_eq!(lines.len(), 1, "only the first of a class is shown");
+        assert_eq!(tolerated_count("noting-probe", "lossless"), 3);
+        // Another class of the same target has a first of its own.
+        let rows = [
+            class("noting-probe", "lossless", 5),
+            class("noting-probe", "ranges_valid", 6),
+        ];
+        fail_noting(&rows, "ranges_valid", "other", &mut |line| lines.push(line));
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "[lossless] a failure nobody tolerates")]
+    fn a_class_that_is_not_tolerated_panics() {
+        fail_in(&[], "lossless", "a failure nobody tolerates");
+    }
+
+    #[test]
+    fn the_report_names_each_class_that_hid_a_failure_of_the_target() {
+        let rows = [
+            class("report-probe", "lossless", 5),
+            class("report-probe", "ranges_valid", 6),
+            class("report-other", "lossless", 7),
+        ];
+        let say = |target: &str| {
+            let mut lines = Vec::new();
+            report_in(&rows, target, &mut |line| lines.push(line));
+            lines
+        };
+        // Nothing hidden yet: nothing said, though the rows are there.
+        assert_eq!(say("report-probe"), Vec::<String>::new());
+        let _scope = Scope::enter("report-probe", false);
+        fail_noting(&rows, "lossless", "a", &mut |_| {});
+        assert_eq!(
+            say("report-probe"),
+            ["report-probe: 1 `lossless` failures tolerated (known, issue #5): why lossless"]
+        );
+        fail_noting(&rows, "lossless", "b", &mut |_| {});
+        fail_noting(&rows, "ranges_valid", "c", &mut |_| {});
+        assert_eq!(
+            say("report-probe"),
+            [
+                "report-probe: 2 `lossless` failures tolerated (known, issue #5): why lossless",
+                "report-probe: 1 `ranges_valid` failures tolerated (known, issue #6): why ranges_valid",
+            ]
+        );
+        // A row of another target is not this target's.
+        assert_eq!(say("report-other"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_class_row_of_known_toml_tolerates_its_target_and_code_and_nothing_else() {
+        let rows = vec![class("wired-probe", "lossless", 3)];
+        with_classes(rows, || {
+            assert_eq!(classes().len(), 1);
+            assert!(tolerated("wired-probe", "lossless"));
+            assert!(!tolerated("wired-probe", "ranges_valid"));
+            assert!(!tolerated("other-probe", "lossless"));
+            // Outside a scope nothing is tolerated here; in the target's scope its class is.
+            assert!(!tolerated_here("lossless"));
+            let scope = Scope::enter("wired-probe", false);
+            assert!(tolerated_here("lossless"));
+            assert!(!tolerated_here("ranges_valid"));
+            // A failure of the class goes on and is counted; one of another class panics.
+            fail("lossless", "first");
+            assert_eq!(report("wired-probe"), 1);
+            assert_eq!(report("other-probe"), 0);
+            let panicked = std::panic::catch_unwind(|| fail("ranges_valid", "not a class"));
+            assert!(panicked.is_err());
+            drop(scope);
+            let _strict = Scope::enter("wired-probe", true);
+            assert!(
+                !tolerated("wired-probe", "lossless"),
+                "a strict scope tolerates none"
+            );
+            assert!(!tolerated_here("lossless"));
+        });
+        // Without rows of its own the thread sees the file's: none in this crate.
+        assert_eq!(
+            classes(),
+            parse_classes(
+                &std::fs::read_to_string(crate_dir().join("known.toml")).unwrap_or_default()
+            )
+            .unwrap()
+            .as_slice()
+        );
     }
 }
