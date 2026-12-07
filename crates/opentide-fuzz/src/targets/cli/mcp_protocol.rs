@@ -1051,4 +1051,20 @@ not json
         assert_eq!(written, 2);
         assert_eq!(session("2025-06-18", &[]), 1);
     }
+
+    #[test]
+    fn a_request_whose_id_cannot_be_read_is_answered_by_an_error_that_names_nothing() {
+        // An object is no id the server echoes: it answers `-32600` with a
+        // null id, which the client takes as the answer and goes on.
+        let written = session(
+            "2025-06-18",
+            &lines(&[
+                json!({"jsonrpc":"2.0","id":{"a":1},"method":"ping"}),
+                json!({"jsonrpc":"2.0","id":[1],"method":"ping"}),
+                json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
+            ]),
+        );
+        // `initialize`, two nameless errors and the ping's answer.
+        assert_eq!(written, 4);
+    }
 }

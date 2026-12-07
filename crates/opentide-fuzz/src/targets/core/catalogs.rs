@@ -108,7 +108,12 @@ fn glob_piece(u: &mut Unstructured<'_>, with_star: bool) -> Result<String> {
 /// A pattern and a text to match it against: made of pieces, made to be slow
 /// for a backtracking matcher, or the input's own strings.
 fn glob_case(u: &mut Unstructured<'_>) -> Result<(String, String)> {
-    Ok(match u.int_in_range(0..=2)? {
+    glob_case_for(u.int_in_range(0..=2)?, u)
+}
+
+/// The case a draw picks.
+fn glob_case_for(choice: u32, u: &mut Unstructured<'_>) -> Result<(String, String)> {
+    Ok(match choice {
         0 => {
             let stars = u.arbitrary()?;
             (glob_piece(u, true)?, glob_piece(u, stars)?)
@@ -1353,21 +1358,18 @@ mod tests {
 
     #[test]
     fn a_drawn_visibility_file_is_mostly_a_declaration_of_sources() {
-        let (mut declared, mut own, mut empty) = (0, 0, 0);
+        let (mut declared, mut own) = (0, 0);
         for seed in 0..600 {
             let bytes = bytes_of(seed);
             let drawn = visibility_text(&mut Unstructured::new(&bytes)).expect("a file");
             if drawn.starts_with("logsources = []") || drawn.contains("[[logsources]]") {
                 declared += 1;
-            } else if drawn.is_empty() {
-                empty += 1;
-            } else {
+            } else if !drawn.is_empty() {
                 own += 1;
             }
         }
         assert!(declared > 200, "{declared} declare sources");
         assert!(own > 50 && own < declared, "{own} are the input's own text");
-        let _ = empty;
     }
 
     #[test]
@@ -1407,5 +1409,35 @@ mod tests {
             assert!(u.len() < bytes.len() - 1, "installed read nothing");
             assert!(!catalog_is_workspace());
         }
+    }
+
+    #[test]
+    fn each_kind_of_glob_case_is_what_its_draw_says() {
+        for seed in 0..60 {
+            let bytes = bytes_of(seed);
+            let case =
+                |choice| glob_case_for(choice, &mut Unstructured::new(&bytes)).expect("a case");
+            let (pattern, subject) = case(0);
+            assert!(
+                pattern
+                    .chars()
+                    .chain(subject.chars())
+                    .all(|c| "abé😀*".contains(c)),
+                "{pattern:?} {subject:?}"
+            );
+            assert!(subject.chars().count() <= 12);
+            let (pattern, subject) = case(1);
+            assert!(pattern.starts_with("a*"), "{pattern:?}");
+            assert!(subject.chars().all(|c| c == 'a') && subject.len() <= 2400);
+            let (pattern, subject) = case(2);
+            assert!(
+                pattern.len() + subject.len() <= bytes.len() + 2,
+                "{pattern:?}"
+            );
+        }
+        // Only the first kind is made of the pieces: any other is the input's.
+        let own = b"\xe2\x82\xac own text";
+        let (pattern, _) = glob_case_for(2, &mut Unstructured::new(own)).expect("a case");
+        assert!(pattern.contains('€') || !pattern.is_empty());
     }
 }

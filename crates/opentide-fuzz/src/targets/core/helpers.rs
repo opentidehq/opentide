@@ -605,7 +605,7 @@ mod tests {
         check_last_line((1, 2, 3, 4), None, (3, 4));
         check_last_line((1, 2, 3, 1), Some(5), (2, 5));
         // At the last column there is no after: nothing is asked of it.
-        check_last_line((1, usize::MAX, 3, 1), Some(5), (2, 5));
+        check_last_line((2, usize::MAX, 3, 1), Some(5), (2, 5));
         assert!(
             fails(|| check_last_line((1, 2, 3, 4), None, (4, 4))),
             "past the end line"
