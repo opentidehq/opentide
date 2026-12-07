@@ -193,7 +193,9 @@ fn cql_steps(text: &str) -> Vec<String> {
             continue;
         }
         if c == '/' && next == Some('/') && !word {
-            while chars.get(at).is_some_and(|d| *d != '\n') {
+            // To the end of the line: the lexer's line break is `\r` or `\n`
+            // (`line_break`), so a `|` after a `\r` is outside the comment.
+            while chars.get(at).is_some_and(|d| !matches!(d, '\n' | '\r')) {
                 at += 1;
             }
             continue;
@@ -807,6 +809,17 @@ mod tests {
         }
         // A base a stage follows is still held to it.
         compile_text("T\0| take 1\0E\0v");
+    }
+
+    /// #3021: a CQL `//` comment ends at a `\r` as at a `\n`, so the `|` after
+    /// it is the query's own and the rewriter writes no second one. The model
+    /// read the comment to the `\n` and expected a pipe.
+    #[test]
+    fn a_cql_comment_ends_at_a_carriage_return() {
+        assert!(cql_trailing_pipe("a //\r|"));
+        assert!(!cql_trailing_pipe("a //\n|x"));
+        assert!(!cql_trailing_pipe("a //\r|x"));
+        limited("a //\r|", 10, Kind::Cql);
     }
 
     #[test]

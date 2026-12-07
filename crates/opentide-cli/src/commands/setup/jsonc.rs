@@ -104,7 +104,16 @@ fn check_strict(body: &str) -> Result<(), String> {
         let (at_line, at_column) = (line, column);
         step(ch, &mut line, &mut column);
         match ch {
-            c if c.is_whitespace() => {}
+            ' ' | '\t' | '\n' | '\r' => {}
+            // JSON's whitespace is these four: a vertical tab, a form feed
+            // or a no-break space is a stray byte, not a gap between tokens.
+            c if c.is_whitespace() => {
+                return fail(
+                    &format!("Unexpected whitespace character U+{:04X}", u32::from(c)),
+                    at_line,
+                    at_column,
+                );
+            }
             '/' if chars.peek() == Some(&'/') => {
                 for next in chars.by_ref() {
                     step(next, &mut line, &mut column);
@@ -494,6 +503,36 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vertical_tab_or_form_feed_is_not_whitespace() {
+        // The reader behind `options` takes them as the gaps between tokens;
+        // JSON has four (#3002 to #3008), and the fuzz reference refuses the rest.
+        for text in [
+            "\u{b}1",
+            "5E2\u{c}",
+            "{\"\":\u{c}null}",
+            "{}\u{c}",
+            "[1,\u{a0}2]",
+            "\u{feff}{}\u{c}\r\u{c}\r",
+            "//\n{\u{b}\"\":1}",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(error.contains("Unexpected whitespace"), "{text:?}: {error}");
+            assert!(
+                merge(text, &Json::Object(Object::new())).is_err(),
+                "{text:?}"
+            );
+        }
+        // Inside a string or a comment they are text, and the four stay.
+        assert!(
+            parse("[\"a\u{c}b\"] // \u{b}\n").is_err(),
+            "a raw control in a string"
+        );
+        assert!(parse("[1,\t2,\r\n3] /* \u{b} */").is_ok());
+        let error = parse("[1,\n \u{c}2]").expect_err("position");
+        assert!(error.contains("line 2 column 2"), "{error}");
+    }
 
     #[test]
     fn a_malformed_number_is_refused_with_its_position() {
