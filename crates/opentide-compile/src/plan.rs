@@ -1899,7 +1899,7 @@ fn first_reached(reached: &[Vec<usize>], Ghost(bound): Ghost<int>) -> (r: Vec<us
                     assert(contains_index(order@, t as int)) by {
                         assert(order@[before.len() as int] == t);
                     }
-                }
+                };
             }
             i += 1;
         }
