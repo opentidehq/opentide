@@ -298,8 +298,17 @@ fn read_back(item: &str) -> Option<(String, bool)> {
     let b = item.as_bytes();
     if let Some(&q) = b.first().filter(|q| matches!(q, b'"' | b'\'')) {
         // `lex_quoted_str`: the first delimiter no backslash comes before,
-        // past the opening one, closes the string; it must end the item.
-        let close = (1..b.len()).find(|&k| b[k] == q && b[k - 1] != b'\\')?;
+        // past the opening one, closes the string; it must end the item. The
+        // lexer's own scan (`opentide_parse::quoted_body` under libsinsp's rule).
+        let rule = if q == b'"' {
+            crate::lexer::DOUBLE
+        } else {
+            crate::lexer::SINGLE
+        };
+        let close =
+            opentide_parse::quoted_body(b, 1, rule, &mut vstd::prelude::Ghost::assume_new())
+                .ok()?
+                - 1;
         let value = (close == b.len() - 1).then(|| expr::unescape_str(b).ok())??;
         return Some((String::from_utf8_lossy(&value).into_owned(), false));
     }

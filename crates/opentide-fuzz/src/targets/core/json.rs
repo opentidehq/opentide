@@ -13,16 +13,35 @@ use crate::input::text;
 const DEPTH: usize = 5;
 
 pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
-    match u.arbitrary::<u8>()? % 4 {
-        0 => parsed(text(u)),
-        1 => {
+    match facet_for(u.arbitrary::<u8>()?) {
+        Facet::Parsed => parsed(text(u)),
+        Facet::Value => {
             let value = value(u, 0)?;
             holds(&value);
         }
-        2 => numbers(u)?,
-        _ => toml_text(text(u)),
+        Facet::Numbers => numbers(u)?,
+        Facet::Toml => toml_text(text(u)),
     }
     Ok(())
+}
+
+/// The four runs, by the next byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facet {
+    Parsed,
+    Value,
+    Numbers,
+    Toml,
+}
+
+/// The run a first byte picks: its remainder by four.
+fn facet_for(byte: u8) -> Facet {
+    match byte % 4 {
+        0 => Facet::Parsed,
+        1 => Facet::Value,
+        2 => Facet::Numbers,
+        _ => Facet::Toml,
+    }
 }
 
 /// A value from the bytes: every variant, floats that JSON cannot write
@@ -225,5 +244,155 @@ fn signed_of(negative: bool, magnitude: u128) -> i128 {
 fn toml_text(text: &str) {
     if let Ok(table) = toml::from_str::<TomlTable>(text) {
         holds(&Json::Object(table.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes a seed draws from.
+    fn bytes_of(seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12345);
+        (0..400)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[1]
+            })
+            .collect()
+    }
+
+    fn depth_of(json: &Json) -> usize {
+        match json {
+            Json::Array(items) => 1 + items.iter().map(depth_of).max().unwrap_or(0),
+            Json::Object(object) => 1 + object.iter().map(|(_, m)| depth_of(m)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_drawn_value_stops_nesting_at_the_depth_limit() {
+        let mut deepest = 0;
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            deepest = deepest.max(depth_of(&drawn));
+            // At the limit a value is a scalar.
+            let bytes = bytes_of(seed + 1000);
+            let at_limit = value(&mut Unstructured::new(&bytes), DEPTH).expect("a value");
+            assert_eq!(depth_of(&at_limit), 0, "{at_limit:?}");
+        }
+        assert_eq!(deepest, DEPTH, "the draw reaches the limit");
+    }
+
+    #[test]
+    fn a_number_that_does_not_fit_is_not_held_to_an_integer() {
+        // Every seed draws a run of digits; the long ones are past `u64`.
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            assert!(numbers(&mut Unstructured::new(&bytes)).is_ok());
+        }
+        // Twenty digits past `u64::MAX` and twenty that fit, by hand: the
+        // bytes of the three numbers, the sign, the length and the digits.
+        for digits in ["99999999999999999999", "18446744073709551615"] {
+            let mut bytes = vec![0_u8; 24];
+            bytes.push(0);
+            bytes.push(19);
+            bytes.extend(digits.bytes().map(|d| d - b'0'));
+            assert!(numbers(&mut Unstructured::new(&bytes)).is_ok(), "{digits}");
+        }
+    }
+
+    #[test]
+    fn a_whole_number_is_narrowest_in_an_array_and_an_object_too() {
+        let held = |json: Json| std::panic::catch_unwind(move || narrowest(&json)).is_ok();
+        assert!(held(Json::UInt(u64::MAX)));
+        assert!(held(Json::Int(-1)));
+        assert!(!held(Json::UInt(5)));
+        assert!(!held(Json::Array(vec![Json::Null, Json::UInt(5)])));
+        assert!(held(Json::Array(vec![Json::Null, Json::UInt(u64::MAX)])));
+        let mut object = Object::new();
+        object.put("k".to_owned(), Json::Array(vec![Json::UInt(1)]));
+        assert!(!held(Json::Object(object)));
+    }
+
+    #[test]
+    fn the_run_reads_its_input_in_each_of_its_four_ways() {
+        for first in 0_u8..4 {
+            let mut bytes = vec![first];
+            bytes.extend_from_slice(b"{\"a\": [1, 2.5, \"x\"]}");
+            bytes.extend_from_slice(&bytes_of(u32::from(first)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "{first} read nothing");
+        }
+    }
+
+    #[test]
+    fn a_first_byte_picks_a_run_by_its_remainder_by_four() {
+        let order = [Facet::Parsed, Facet::Value, Facet::Numbers, Facet::Toml];
+        let picked: Vec<Facet> = (0..=11).map(facet_for).collect();
+        assert_eq!(picked[..4], order);
+        assert_eq!(picked[4..8], order);
+        assert_eq!(facet_for(255), Facet::Toml);
+    }
+
+    /// Every run's checks hold on a spread of inputs.
+    #[test]
+    fn the_checks_hold_over_a_spread_of_inputs() {
+        for seed in 0..1500 {
+            for first in 0_u8..4 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                assert!(run(&mut Unstructured::new(&bytes)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn a_drawn_value_is_every_variant_json_has_and_arrays_of_values() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            let mut stack = vec![drawn];
+            while let Some(next) = stack.pop() {
+                kinds.insert(match &next {
+                    Json::Null => "null",
+                    Json::Bool(_) => "bool",
+                    Json::Int(_) => "int",
+                    Json::UInt(_) => "uint",
+                    Json::Float(_) => "float",
+                    Json::Str(_) => "str",
+                    Json::Array(items) => {
+                        stack.extend(items.iter().cloned());
+                        "array"
+                    }
+                    Json::Object(object) => {
+                        stack.extend(object.iter().map(|(_, m)| m.clone()));
+                        "object"
+                    }
+                });
+            }
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            [
+                "array", "bool", "float", "int", "null", "object", "str", "uint"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_first_byte_of_two_reads_a_number_and_a_larger_one_by_its_remainder() {
+        // The remainder by four, not a quotient or a sum: 6 and 10 are 2.
+        assert_eq!(facet_for(6), Facet::Numbers);
+        assert_eq!(facet_for(10), Facet::Numbers);
+        assert_eq!(facet_for(7), Facet::Toml);
+        assert_eq!(facet_for(5), Facet::Value);
+        assert_eq!(facet_for(9), Facet::Value);
+        assert_eq!(facet_for(8), Facet::Parsed);
     }
 }
