@@ -38,8 +38,8 @@ use vstd::utf8::{
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 #[logos(extras = Memo)]
 enum Token {
-    /// What Kusto.Language reads as white space (measured against 12.4.1 over
-    /// every character of the Basic Multilingual Plane, #3054): not Unicode's
+    /// What Kusto's lexer reads as white space (measured with the reference
+    /// parser, 12.4.1, over every character of the Basic Multilingual Plane, #3054): not Unicode's
     /// `White_Space`. U+000B, U+0085, U+2028 and U+2029 are errors there, and
     /// U+180E, U+200B and U+FEFF (a byte-order mark) are white space. One
     /// character by the regex, the rest of the run by [`white_space_run`]: a
@@ -631,11 +631,11 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (r: (usize, boo
     (len, false)
 }
 
-/// Whether a white-space character starts at `i` of `b`, as Kusto.Language
-/// lexes it (#3054), as UTF-8 bytes: U+0009, U+000A, U+000C, U+000D, U+0020,
+/// Whether a white-space character starts at `i` of `b`, as Kusto's lexer
+/// reads it (#3054), as UTF-8 bytes: U+0009, U+000A, U+000C, U+000D, U+0020,
 /// U+00A0, U+1680, U+180E, U+2000 to U+200B, U+202F, U+205F, U+3000 and
 /// U+FEFF. Unicode's `White_Space` (`opentide_spec::white_space_at`) has
-/// U+000B, U+0085, U+2028 and U+2029 too, which Kusto.Language rejects, and
+/// U+000B, U+0085, U+2028 and U+2029 too, which Kusto's lexer rejects, and
 /// lacks U+180E, U+200B and U+FEFF, which it accepts. A test holds the byte
 /// reader to a list of characters over every `char`.
 pub open spec fn kql_white_space_at(b: Seq<u8>, i: int) -> bool {
@@ -687,7 +687,7 @@ fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
 
 /// Where `white_space_run` ends the run of white space of `s` whose first
 /// character ends at `at`: at the first character
-/// from `at` that is not white space (Kusto.Language's, read from its UTF-8
+/// from `at` that is not white space (Kusto's, read from its UTF-8
 /// bytes, `kql_white_space_at`, which a test holds to a list of characters for
 /// every `char`), or the end. Each white-space
 /// character starts with a lead byte, so the end is `at` or a char boundary;
@@ -1844,7 +1844,7 @@ pub(crate) mod tests {
         (bytes.len(), false)
     }
 
-    /// What Kusto.Language reads as white space (#3054), by `char`: the
+    /// What Kusto's lexer reads as white space (#3054), by `char`: the
     /// measured set `kql_white_space_at` and the lexer's regex both follow.
     fn is_kusto_white_space(c: char) -> bool {
         matches!(
@@ -2313,11 +2313,11 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// #3054: the white space is Kusto.Language's, measured over the Basic
+    /// #3054: the white space is Kusto's, measured over the Basic
     /// Multilingual Plane, not Unicode's `White_Space` (tree-sitter's `\s`,
     /// which the lexer used to read). Every `char`, between two words.
     #[test]
-    fn white_space_is_the_set_kusto_language_reads() {
+    fn white_space_is_the_set_kusto_reads() {
         for c in (0..=0xFFFF).filter_map(char::from_u32) {
             let white = is_kusto_white_space(c);
             assert_eq!(
@@ -2344,11 +2344,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// #3054: each of these is white space in Kusto.Language and was not
+    /// #3054: each of these is white space to Kusto's lexer and was not
     /// here, or the reverse, one case a character.
     #[test]
-    fn the_characters_kusto_language_and_unicode_disagree_on() {
-        // Kusto.Language reads them as white space.
+    fn the_characters_kusto_and_unicode_disagree_on() {
+        // Kusto's lexer reads them as white space.
         for (name, c) in [
             ("MONGOLIAN VOWEL SEPARATOR", '\u{180E}'),
             ("ZERO WIDTH SPACE", '\u{200B}'),
