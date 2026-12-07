@@ -1169,4 +1169,21 @@ mod tests {
         assert_eq!(cql_steps("abcdef/* */| y"), ["abcdef", " y"]);
         assert_eq!(cql_steps("abcdef/* | */ y"), ["abcdef y"]);
     }
+
+    #[test]
+    fn a_cql_word_is_made_of_letters_marks_and_non_ascii_text() {
+        for word in [
+            'a', 'Z', '7', '_', '#', '%', '&', '.', '@', '^', '~', '\\', '*', '+', '-', '/', ':',
+        ] {
+            assert!(is_word_char(word), "{word:?}");
+        }
+        // Non-ASCII, and no letter: a symbol is a word character.
+        assert!(is_word_char('\u{2192}'));
+        assert!(is_word_char('\u{e9}'));
+        for other in [
+            ' ', '(', ')', '|', '"', ',', '=', '\t', '\n', '\u{a0}', '\u{90}', '\u{2028}',
+        ] {
+            assert!(!is_word_char(other), "{other:?}");
+        }
+    }
 }
