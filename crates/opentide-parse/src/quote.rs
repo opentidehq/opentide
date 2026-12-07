@@ -16,15 +16,25 @@
 //!   whatever the memo holds, and leaves the memo true (`Skip::wf`).
 //! - The end it returns is after the closing delimiter, which is ASCII, so on
 //!   a char boundary, and inside the text.
-//! - Its reads are paid (`opentide_spec::paid` with `k = 0`): every byte a
-//!   scan reads is past the memo's front, which then moves over it, so over a
-//!   lex the scans of one memo read each byte at most once
-//!   (`opentide_spec::lemma_chain_bound` with `f = 1` per memo).
+//! - Its reads, counted in the loop as it reads ([`quoted_body`]), are paid
+//!   (`opentide_spec::paid` with `k = 2`): a scan the memo does not answer
+//!   starts at most one byte before the memo's front, reads the bytes up to
+//!   where it answers and at most two more (a `\`'s next byte where it fails,
+//!   and under [`Escape::Prev`] the byte before its start), and moves the
+//!   front to where it stopped reading. Over a lex, one memo's scans read at
+//!   most the text once and two bytes per scan
+//!   (`opentide_spec::lemma_chain_bound` with `k = 2`, `f = 1` per memo).
 //!
-//! A language keeps what is its own around the kernel: EQL's and ES|QL's
-//! triple quotes, SPL's quote a word continues inside a search, KQL's typed
-//! literals, and the trust in logos calling its callbacks at increasing
-//! starts.
+//! A lexer whose scan must stop before the end of the text (Datadog's
+//! template strings end with their tag) runs [`quoted_body`] over the slice
+//! up to that end: it needs no memo, since its unclosed string takes the rest
+//! of the slice. A lexer that declines a string the kernel closed (SPL's `'`
+//! a word continues in a search) says so with [`Skip::decline`], and one that
+//! cuts a token of its own over a delimiter (a triple-quoted string) moves
+//! the memo on with [`Skip::pass`]. A language keeps what is its own around
+//! the kernel: EQL's and ES|QL's triple quotes, SPL's continuation decision,
+//! KQL's typed literals, and the trust in logos calling its callbacks at
+//! increasing starts.
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
@@ -275,18 +285,41 @@ pub proof fn lemma_fails_from(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
     }
 }
 
+/// Where an answer of [`quoted_body`] is: the end after the close, or where
+/// the string was left unclosed.
+pub open spec fn end_or(r: Result<int, int>) -> int {
+    match r {
+        Ok(e) => e,
+        Err(f) => f,
+    }
+}
+
 /// The plain scan of a body from `from`, a byte at a time: `quoted_ref`.
-pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> (r: Result<usize, usize>)
+/// `reads` counts every byte the loop reads, as it reads it: each byte up to
+/// where it answers once, and at most two more (a `\`'s next byte where it
+/// fails, and under [`Escape::Prev`] the byte before `from`, read once and
+/// then carried).
+pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int>) -> (r: Result<
+    usize,
+    usize,
+>)
     requires
         from <= b@.len(),
     ensures
         res(r) == quoted_ref(b@, rule, from as int),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + (end_or(res(r)) - from) + 2,
 {
     let backslash = match rule.escape {
         Escape::Backslash => true,
         Escape::Prev => false,
     };
     let len = b.len();
+    // Under `Prev`, whether the byte before `i` is a `\`.
+    let mut after_backslash = false;
+    if !backslash && from > 0 {
+        *reads = Ghost(reads@ + 1);
+        after_backslash = b[from - 1] == 0x5C;
+    }
     let mut i = from;
     while i < len
         invariant
@@ -294,20 +327,32 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> (r: Result<usize, 
             from <= i <= len,
             backslash == (rule.escape is Backslash),
             quoted_ref(b@, rule, i as int) == quoted_ref(b@, rule, from as int),
+            !backslash ==> after_backslash == (i > 0 && b@[i - 1] == 0x5Cu8),
+            old(reads)@ <= reads@ <= old(reads)@ + (i - from) + if backslash {
+                0int
+            } else {
+                1int
+            },
         decreases len - i,
     {
         let c = b[i];
+        *reads = Ghost(reads@ + 1);
         if backslash && c == 0x5C {
-            if i + 1 < len && !rule.unescaped.contains(b[i + 1]) {
-                i += 2;
-            } else {
+            if i + 1 >= len {
                 return Err(i);
             }
+            let next = b[i + 1];
+            *reads = Ghost(reads@ + 1);
+            if rule.unescaped.contains(next) {
+                return Err(i);
+            }
+            i += 2;
         } else if rule.stops.contains(c) {
             return Err(i);
-        } else if c == rule.delim && (backslash || i == 0 || b[i - 1] != 0x5C) {
+        } else if c == rule.delim && (backslash || !after_backslash) {
             return Ok(i + 1);
         } else {
+            after_backslash = c == 0x5C;
             i += 1;
         }
     }
@@ -323,6 +368,17 @@ pub open spec fn fails(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int) -> bool {
             rule,
             k + 1,
         ) is Err
+}
+
+/// Every scan from after a delimiter in `lo..hi` closes at `end`.
+#[verifier::opaque]
+pub open spec fn closes_at(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int, end: int) -> bool {
+    forall|k: int|
+        lo <= k < hi && k < b.len() && #[trigger] b[k] == rule.delim ==> quoted_ref(
+            b,
+            rule,
+            k + 1,
+        ) == Ok::<int, int>(end)
 }
 
 /// A scan that fails from after the delimiter at `start`, at `f`, fails from
@@ -349,18 +405,86 @@ proof fn lemma_fails_record(b: Seq<u8>, rule: QuoteRule, start: int, f: int)
     }
 }
 
-/// The memo of one rule's scans over one text: every scan from a delimiter in
-/// `lo..hi` fails, `hi` being where a failed scan stopped. It counts the bytes
-/// its scans read after their opening delimiter (`reads`: the bodies, and a
-/// closing delimiter or the byte a failed scan stopped at), where the reading
-/// has got to (`front`, a ghost) and where the last scan's token ended
-/// (`last`, a ghost). A lexer keeps one per rule in its `extras`, fresh for
-/// each text.
+/// A scan that closes from `i` at `e` closes at `e` from after every
+/// delimiter at or after `i` and before the closing one: the scan from `i`
+/// escaped that delimiter and went on from the byte after it, as the scan
+/// from there does.
+pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
+    requires
+        rule.wf(),
+        0 <= i,
+        quoted_ref(b, rule, i) == Ok::<int, int>(e),
+    ensures
+        forall|k: int|
+            i <= k < e - 1 && #[trigger] b[k] == rule.delim ==> quoted_ref(b, rule, k + 1) == Ok::<
+                int,
+                int,
+            >(e),
+    decreases b.len() - i,
+{
+    if i < b.len() {
+        if rule.escape is Backslash && b[i] == 0x5Cu8 {
+            if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
+                lemma_closes_from(b, rule, i + 2, e);
+                assert forall|k: int| i <= k < e - 1 && #[trigger] b[k] == rule.delim implies quoted_ref(
+                    b,
+                    rule,
+                    k + 1,
+                ) == Ok::<int, int>(e) by {
+                    if k == i + 1 {
+                        assert(quoted_ref(b, rule, i + 2) == quoted_ref(b, rule, k + 1));
+                    }
+                }
+            }
+        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
+            && i > 0 && b[i - 1] == 0x5Cu8)) {
+            lemma_closes_from(b, rule, i + 1, e);
+        }
+    }
+}
+
+/// A scan that closes from after the delimiter at `start`, at `e`, closes at
+/// `e` from every delimiter in `start..e - 1`.
+proof fn lemma_closes_record(b: Seq<u8>, rule: QuoteRule, start: int, e: int)
+    requires
+        rule.wf(),
+        0 <= start,
+        quoted_ref(b, rule, start + 1) == Ok::<int, int>(e),
+    ensures
+        closes_at(b, rule, start, e - 1, e),
+{
+    lemma_closes_from(b, rule, start + 1, e);
+    reveal(closes_at);
+    assert forall|k: int|
+        start <= k < e - 1 && k < b.len() && #[trigger] b[k] == rule.delim implies quoted_ref(
+        b,
+        rule,
+        k + 1,
+    ) == Ok::<int, int>(e) by {
+        if k != start {
+            assert(start + 1 <= k);
+        }
+    }
+}
+
+/// The memo of one rule's scans over one text. Every scan from a delimiter
+/// in `lo..hi` fails, `hi` being where a failed scan stopped; every scan from
+/// one in `clo..chi` closes at `cend`, a string the lexer declined
+/// ([`Skip::decline`]: SPL's quote a word continues in a search). It counts
+/// the bytes its scans read (`reads`, a ghost, counted in the loop), where the
+/// reading has got to (`front`, a ghost), where the last scan's token ended
+/// (`last`, a ghost), and, at run time, the bytes its scans spanned after
+/// their opening delimiter (`spans`, the tests' count). A lexer keeps one per
+/// rule in its `extras`, fresh for each text.
 #[derive(Clone, Copy)]
 pub struct Skip {
     lo: usize,
     hi: usize,
-    reads: usize,
+    clo: usize,
+    chi: usize,
+    cend: usize,
+    spans: usize,
+    reads: Ghost<int>,
     front: Ghost<int>,
     last: Ghost<int>,
 }
@@ -368,7 +492,7 @@ pub struct Skip {
 impl Skip {
     /// The bytes read and the front, as `opentide_spec::Work`.
     pub closed spec fn work(self) -> Work {
-        Work { reads: self.reads as int, front: self.front@ }
+        Work { reads: self.reads@, front: self.front@ }
     }
 
     /// Where the last scan's token ended: the next scan starts there or later.
@@ -377,28 +501,41 @@ impl Skip {
     }
 
     /// What the memo says of the text `b` is true, and its counts are in step:
-    /// every scan from a delimiter in `lo..hi` fails; the memo lies inside the
-    /// text, `hi` being where a failed scan stopped, which is no delimiter;
-    /// the bytes read are at most where the reading has got to, which is
-    /// inside the text and no further than the last token's end, or one past
-    /// `hi`.
+    /// every scan from a delimiter in `lo..hi` fails, and every one from a
+    /// delimiter in `clo..chi` closes at `cend`, inside the text; the front is
+    /// inside the text and no further than the last token's end, or than one
+    /// past `hi` or `chi`, so a scan the memo does not answer starts at most
+    /// one byte before it (`lemma_not_skipped`).
     pub closed spec fn wf(self, b: Seq<u8>, rule: QuoteRule) -> bool {
         &&& self.lo <= self.hi <= b.len()
         &&& fails(b, rule, self.lo as int, self.hi as int)
+        &&& self.clo <= self.chi
+        &&& self.clo < self.chi ==> self.chi < self.cend <= b.len()
+        &&& closes_at(b, rule, self.clo as int, self.chi as int, self.cend as int)
         &&& self.lo <= self.last@ <= b.len()
-        &&& 0 <= self.reads <= self.front@ <= b.len()
-        &&& self.front@ <= self.last@ || self.front@ <= self.hi + 1
-        &&& self.lo < self.hi ==> self.hi == b.len() || b[self.hi as int] != rule.delim
-        &&& self.lo == self.hi ==> self.front@ <= self.last@
+        &&& self.clo <= self.last@
+        &&& 0 <= self.reads@
+        &&& self.spans <= self.front@ <= b.len()
+        &&& self.front@ <= self.last@ || self.front@ <= self.hi + 1 || self.front@ <= self.chi + 1
     }
 
-    /// A true memo's counts: the reads are at most the front, the front and
-    /// the last end inside the text.
+    /// The string whose delimiter is at `start` just closed at `end` through
+    /// this memo ([`quote_end`]), so the lexer may decline it.
+    pub closed spec fn declinable(self, start: int, end: int) -> bool {
+        &&& self.last@ == end
+        &&& self.lo <= start
+        &&& self.clo <= start
+        &&& self.front@ <= end || self.front@ <= self.hi + 1
+    }
+
+    /// A true memo's counts: its reads, front and last end are inside the
+    /// text.
     pub proof fn lemma_wf(self, b: Seq<u8>, rule: QuoteRule)
         requires
             self.wf(b, rule),
         ensures
-            0 <= self.work().reads <= self.work().front <= b.len(),
+            0 <= self.work().reads,
+            0 <= self.work().front <= b.len(),
             0 <= self.last() <= b.len(),
     {
     }
@@ -411,43 +548,99 @@ impl Skip {
             r.last() == 0,
             r.work() == no_work(),
     {
-        let r = Skip { lo: 0, hi: 0, reads: 0, front: Ghost(0), last: Ghost(0) };
+        let r = Skip {
+            lo: 0,
+            hi: 0,
+            clo: 0,
+            chi: 0,
+            cend: 0,
+            spans: 0,
+            reads: Ghost(0),
+            front: Ghost(0),
+            last: Ghost(0),
+        };
         proof {
             assert forall|b: Seq<u8>, rule: QuoteRule| #[trigger] r.wf(b, rule) by {
                 reveal(fails);
+                reveal(closes_at);
             }
         }
         r
     }
 
-    /// The bytes the scans through this memo have read.
+    /// The bytes the scans through this memo spanned after their opening
+    /// delimiter, at run time: what the tests hold to the text's length (the
+    /// proof counts every byte the scans read, `work()`).
     #[must_use]
-    pub fn reads(&self) -> (r: usize)
+    pub fn spans(&self) -> usize {
+        self.spans
+    }
+
+    /// The lexer moved on to `end` without a scan of this memo (a token of
+    /// its own, such as a triple-quoted string): the memo stays true, and
+    /// nothing is read.
+    pub fn pass(&mut self, Ghost(end): Ghost<int>)
+        requires
+            old(self).last() <= end,
         ensures
-            r == self.work().reads,
+            final(self).last() == end,
+            final(self).work() == old(self).work(),
+            forall|b: Seq<u8>, rule: QuoteRule|
+                old(self).wf(b, rule) && end <= b.len() ==> #[trigger] final(self).wf(b, rule),
     {
-        self.reads
+        self.last = Ghost(end);
+    }
+
+    /// The lexer declined the string whose delimiter is at `start`, which
+    /// [`quote_end`] just closed at `end`: it goes on after the delimiter
+    /// alone, `start + 1` (SPL's `'` that a word continues in a search). The
+    /// memo remembers that every scan from a delimiter in `start..end - 1`
+    /// closes at `end` (each escaped one inside the string), so the lexer's
+    /// scans from them read nothing, and the one from the closing delimiter
+    /// reads past the front. Nothing is read.
+    pub fn decline(
+        &mut self,
+        Ghost(b): Ghost<Seq<u8>>,
+        Ghost(rule): Ghost<QuoteRule>,
+        start: usize,
+        end: usize,
+    )
+        requires
+            rule.wf(),
+            old(self).wf(b, rule),
+            start < b.len(),
+            b[start as int] == rule.delim,
+            quoted_ref(b, rule, start as int + 1) == Ok::<int, int>(end as int),
+            old(self).declinable(start as int, end as int),
+        ensures
+            final(self).wf(b, rule),
+            final(self).last() == start + 1,
+            final(self).work() == old(self).work(),
+    {
+        proof {
+            lemma_quoted(b, rule, start as int + 1);
+            lemma_closes_record(b, rule, start as int, end as int);
+        }
+        self.clo = start;
+        self.chi = end - 1;
+        self.cend = end;
+        self.last = Ghost(start as int + 1);
     }
 }
 
-/// A scan the memo does not skip starts past what the last scan read: that
-/// was no further than the last token's end, or it stopped at `hi`, which is
-/// not the delimiter at `start`.
+/// A scan the memo does not answer starts at most one byte before what the
+/// last scan read: that was no further than the last token's end, or it
+/// stopped at `hi` or `chi + 1`, and the scan starts at or past both.
 proof fn lemma_not_skipped(m: Skip, b: Seq<u8>, rule: QuoteRule, start: int)
     requires
         m.wf(b, rule),
         0 <= start < b.len(),
-        b[start] == rule.delim,
         m.last@ <= start,
         !(m.lo <= start < m.hi),
+        !(m.clo <= start < m.chi),
     ensures
-        m.front@ <= start,
+        m.front@ <= start + 1,
 {
-    if !(m.front@ <= m.last@) {
-        assert(m.lo < m.hi);
-        assert(start >= m.hi);
-        assert(start != m.hi);
-    }
 }
 
 /// The scan of the quoted string whose opening delimiter is at `start` of
@@ -455,9 +648,11 @@ proof fn lemma_not_skipped(m: Skip, b: Seq<u8>, rule: QuoteRule, start: int)
 /// delimiter, or none when it is unclosed. It is `quoted_ref` from after
 /// the delimiter whatever the memo says of the text, and the memo stays
 /// true: a scan that fails records where, so a later start before it is not
-/// scanned again. Every byte it reads is past the memo's front, which moves
-/// over it (`paid` with nothing per byte of the token), so the scans of one
-/// memo read each byte of the text at most once. The scans start at or after
+/// scanned again, and one in a declined string answers its end. A scan the
+/// memo does not answer starts at most one byte before the memo's front,
+/// which then moves to where it stopped reading, and reads at most two bytes
+/// more than it moves the front (`quoted_body`), so it is `paid` with two
+/// bytes per byte of its token, one at least. The scans start at or after
 /// the last one's token (`last`): logos calls a callback at each token's
 /// start, in order, which the callback cannot state (trusted,
 /// docs/internal/proofs.md). The end is after a delimiter, which is ASCII, so
@@ -472,13 +667,17 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
     ensures
         final(memo).wf(text.spec_bytes(), rule),
         opt(r) == closed(quoted_ref(text.spec_bytes(), rule, start as int + 1)),
-        r matches Some(e) ==> start < e <= text.spec_bytes().len() && text.spec_bytes()[e - 1]
-            == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
+        r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e
+            - 1] == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
+        r matches Some(e) ==> final(memo).declinable(start as int, e as int),
         final(memo).last() == scan_end(start as int, r),
-        paid(0, old(memo).work(), final(memo).work(), start as int, scan_end(start as int, r)),
+        paid(2, old(memo).work(), final(memo).work(), start as int, scan_end(start as int, r)),
 {
     let b = text.as_bytes();
     let len = b.len();
+    proof {
+        lemma_quoted(b@, rule, start as int + 1);
+    }
     if memo.lo <= start && start < memo.hi {
         proof {
             reveal(fails);
@@ -486,17 +685,27 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
         memo.last = Ghost(start as int + 1);
         return None;
     }
+    if memo.clo <= start && start < memo.chi {
+        proof {
+            reveal(closes_at);
+            encode_utf8_valid_utf8(text@);
+            lemma_ascii_char(b@, memo.cend as int - 1);
+        }
+        memo.last = Ghost(memo.cend as int);
+        return Some(memo.cend);
+    }
     proof {
         lemma_not_skipped(*memo, b@, rule, start as int);
-        lemma_quoted(b@, rule, start as int + 1);
     }
-    match quoted_body(b, start + 1, rule) {
+    let mut scanned: Ghost<int> = Ghost(0);
+    match quoted_body(b, start + 1, rule, &mut scanned) {
         Ok(end) => {
             proof {
                 encode_utf8_valid_utf8(text@);
                 lemma_ascii_char(b@, end as int - 1);
             }
-            memo.reads += end - (start + 1);
+            memo.reads = Ghost(memo.reads@ + scanned@);
+            memo.spans += end - (start + 1);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
             Some(end)
@@ -510,7 +719,8 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             } else {
                 len
             };
-            memo.reads += read - (start + 1);
+            memo.reads = Ghost(memo.reads@ + scanned@);
+            memo.spans += read - (start + 1);
             memo.front = Ghost(read as int);
             memo.last = Ghost(start as int + 1);
             memo.lo = start;
@@ -533,7 +743,10 @@ impl std::fmt::Debug for Skip {
         f.debug_struct("Skip")
             .field("lo", &self.lo)
             .field("hi", &self.hi)
-            .field("reads", &self.reads)
+            .field("clo", &self.clo)
+            .field("chi", &self.chi)
+            .field("cend", &self.cend)
+            .field("spans", &self.spans)
             .finish_non_exhaustive()
     }
 }
@@ -588,7 +801,7 @@ mod tests {
 
     /// The scan of a body from `from`, by characters: what the rule says.
     fn plain(text: &str, from: usize, rule: QuoteRule) -> Option<usize> {
-        let mut prev = None;
+        let mut prev = text.get(..from)?.chars().next_back();
         let mut chars = text.get(from..)?.char_indices();
         while let Some((i, c)) = chars.next() {
             let byte = u8::try_from(c).ok();
@@ -643,14 +856,12 @@ mod tests {
         for rule in rules() {
             for text in small_strings(&alphabet, 5) {
                 for from in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
-                    let byte = quoted_body(text.as_bytes(), from, rule).ok();
-                    // The character scan's `prev` starts at the opening delimiter.
-                    let want = if from > 0 && text.as_bytes()[from - 1] == rule.delim {
-                        plain(&text, from, rule)
-                    } else {
-                        byte
-                    };
-                    assert_eq!(byte, want, "{rule:?} {text:?} from {from}");
+                    let byte = quoted_body(text.as_bytes(), from, rule, &mut Ghost::assume_new());
+                    assert_eq!(
+                        byte.ok(),
+                        plain(&text, from, rule),
+                        "{rule:?} {text:?} from {from}"
+                    );
                 }
             }
         }
@@ -672,13 +883,45 @@ mod tests {
                     let got = quote_end(&text, start, rule, &mut memo);
                     assert_eq!(
                         got,
-                        quoted_body(text.as_bytes(), start + 1, rule).ok(),
+                        quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new())
+                            .ok(),
                         "{rule:?} {text:?} from {start}"
                     );
                     last = got.unwrap_or(start + 1);
                 }
-                assert!(memo.reads() <= text.len(), "{rule:?} {text:?}");
+                assert!(memo.spans() <= text.len(), "{rule:?} {text:?}");
             }
+        }
+    }
+
+    /// SPL's `'` in a search: a string a word continues is declined, and the
+    /// lexer goes on after its opening quote, scanning again from the quotes
+    /// inside it. The memo answers those as the scan without it does.
+    #[test]
+    fn a_declined_string_answers_its_quotes_as_the_scan_does() {
+        let rule = eql_single();
+        let alphabet = ["'", "\\", "\\'", "a", "\n", " "];
+        for text in small_strings(&alphabet, 7) {
+            let mut memo = Skip::new();
+            let mut last = 0;
+            for start in (0..text.len()).filter(|i| text.as_bytes()[*i] == b'\'') {
+                if start < last {
+                    continue;
+                }
+                let got = quote_end(&text, start, rule, &mut memo);
+                let want = quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new());
+                assert_eq!(got, want.ok(), "{text:?} from {start}");
+                // Decline every string followed by a letter, as a word continues it.
+                last = match got {
+                    Some(end) if text.as_bytes().get(end) == Some(&b'a') => {
+                        memo.decline(Ghost::assume_new(), Ghost::assume_new(), start, end);
+                        start + 1
+                    }
+                    Some(end) => end,
+                    None => start + 1,
+                };
+            }
+            assert!(memo.spans() <= text.len(), "{text:?}");
         }
     }
 
@@ -699,7 +942,7 @@ mod tests {
                     start += 1;
                 }
             }
-            assert!(memo.reads() <= text.len(), "{rule:?}: {}", memo.reads());
+            assert!(memo.spans() <= text.len(), "{rule:?}: {}", memo.spans());
         }
     }
 }
