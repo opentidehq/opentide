@@ -66,7 +66,7 @@ on:
         options: [full, release, nightly]
         default: full
       fuzz-base:
-        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as the `fuzz` label does for a pull request. The rest of the push's jobs run too (scope above)"
+        description: "A revision to diff against: runs the PR tier of the fuzzing (fuzz-pr-*) on this branch's change since it, as a pull request's run does. The rest of the push's jobs run too (scope above)"
         type: string
         default: ""
   schedule:
@@ -1966,9 +1966,10 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The pull request's fuzzing (#2766, ADR 0020, `cargo xtask fuzz select` and scripts/ci/pr_fuzz.py), opt-in: a pull
-  # request with the `fuzz` label, or Run workflow with `fuzz-base` (the build is 9-13
-  # minutes cold, so the tier does not fit the 10 minutes #2766 asks for). Only the
+  # The pull request's fuzzing (#2766, ADR 0020, `cargo xtask fuzz select` and scripts/ci/pr_fuzz.py), in `gate` (#2978): every pull
+  # request, or Run workflow with `fuzz-base` (about 10 minutes end to end with the xtask
+  # binary cached, 15-17 once after a lockfile or xtask change; a skipped job passes the gate:
+  # a push, the merge queue, a change that reaches no fuzzed code). Only the
   # targets the change reaches, from the seeds, the regressions and the last
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
@@ -1979,14 +1980,13 @@ jobs:
   # `area:fuzzing` issue holds, and the nightly's engine does not crash on either (#2976), fails `fuzz-pr`, and its input is the job's
   # `fuzz-pr-triage-*` artifact. A fork's pull request runs the same with a
   # read-only token and no secret: nothing here writes except this run's own
-  # artifacts. Both jobs stay outside `gate` until 20 pull requests pass
-  # without a false alarm (.github/AGENTS.md, "PR fuzzing").
+  # artifacts (.github/AGENTS.md, "PR fuzzing").
   fuzz-pr-select:
     name: Fuzz selection
-    # Opt-in: a pull request with the `fuzz` label, or Run workflow with `fuzz-base`. The build is
-    # 9-13 minutes cold (#2958), so a pull request that does not ask for it pays nothing.
+    # Every pull request, or Run workflow with `fuzz-base` (#2978). A push, the merge queue and the
+    # nightly skip it, and a skipped need passes `gate`.
     if: >-
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fuzz'))
+      github.event_name == 'pull_request'
       || (github.event_name == 'workflow_dispatch' && inputs.fuzz-base != '')
     runs-on: ubuntu-latest
     # xtask is restored from the cache, or built here on a miss (the compiler cache is restored,
@@ -2510,6 +2510,8 @@ jobs:
       - textmate
       - verify
       - fuzz-smoke
+      - fuzz-pr-select
+      - fuzz-pr
       - deny
       - release
       - python-matrix
