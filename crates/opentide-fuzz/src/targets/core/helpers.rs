@@ -105,7 +105,32 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
         coordinate(u)?,
     ];
     // A range that marks at least one character.
-    let (l, c, el, ec) = nonempty_range(line, column, end_line, end_column);
+    check_nonempty(
+        (line, column, end_line, end_column),
+        nonempty_range(line, column, end_line, end_column),
+    );
+
+    // The end of a span on the line of its last character.
+    let last_length = if u.arbitrary::<bool>()? {
+        Some(coordinate(u)?)
+    } else {
+        None
+    };
+    check_last_line(
+        (line, column, end_line, end_column),
+        last_length,
+        end_on_last_line(line, column, end_line, end_column, last_length),
+    );
+    Ok(())
+}
+
+/// What holds of `nonempty_range` of `(line, column, end_line, end_column)`:
+/// it starts where the range does, ends where the range does when that is
+/// after the start and one column on otherwise, and is after its start.
+fn check_nonempty(
+    (line, column, end_line, end_column): (usize, usize, usize, usize),
+    (l, c, el, ec): (usize, usize, usize, usize),
+) {
     assert_eq!((l, c), (line, column));
     if after(end_line, end_column, line, column) {
         assert_eq!((el, ec), (end_line, end_column));
@@ -115,14 +140,16 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
     if column < usize::MAX {
         assert!(after(el, ec, line, column));
     }
+}
 
-    // The end of a span on the line of its last character.
-    let last_length = if u.arbitrary::<bool>()? {
-        Some(coordinate(u)?)
-    } else {
-        None
-    };
-    let (rl, rc) = end_on_last_line(line, column, end_line, end_column, last_length);
+/// What holds of `end_on_last_line` of the same span and `last_length`: its
+/// line is not past the span's, it is the span's end unless that is column 1
+/// of a later line, and it is after the start.
+fn check_last_line(
+    (line, column, end_line, end_column): (usize, usize, usize, usize),
+    last_length: Option<usize>,
+    (rl, rc): (usize, usize),
+) {
     assert!(
         rl <= end_line,
         "{line} {column} {end_line} {end_column} {last_length:?}"
@@ -136,7 +163,6 @@ fn ranges(u: &mut Unstructured<'_>) -> Result<()> {
             "{line} {column} {end_line} {end_column} {last_length:?}: {rl} {rc}"
         );
     }
-    Ok(())
 }
 
 /// `CharLines`, held to a pass over the characters.
@@ -508,5 +534,71 @@ mod tests {
                 assert!(run(&mut Unstructured::new(&bytes)).is_ok());
             }
         }
+    }
+
+    #[test]
+    fn a_position_is_after_another_only_when_it_comes_later() {
+        assert!(!after(1, 1, 1, 1));
+        assert!(after(1, 2, 1, 1));
+        assert!(!after(1, 0, 1, 1));
+        assert!(after(2, 0, 1, 5));
+        assert!(!after(0, 9, 1, 0));
+    }
+
+    fn fails(check: impl FnOnce() + std::panic::UnwindSafe) -> bool {
+        std::panic::catch_unwind(check).is_err()
+    }
+
+    #[test]
+    fn a_nonempty_range_is_held_to_its_start_its_end_and_to_marking_a_character() {
+        check_nonempty((1, 2, 3, 4), (1, 2, 3, 4));
+        check_nonempty((1, 2, 1, 2), (1, 2, 1, 3));
+        check_nonempty((1, usize::MAX, 0, 0), (1, usize::MAX, 1, usize::MAX));
+        assert!(
+            fails(|| check_nonempty((1, 2, 3, 4), (1, 3, 3, 4))),
+            "a start"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 3, 4), (1, 2, 3, 5))),
+            "an end past"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 1, 2), (1, 2, 1, 2))),
+            "an empty one"
+        );
+        assert!(
+            fails(|| check_nonempty((1, 2, 0, 0), (1, 2, 1, 4))),
+            "a wrong end"
+        );
+    }
+
+    #[test]
+    fn an_end_on_the_last_line_is_held_to_staying_on_the_span_and_after_its_start() {
+        check_last_line((1, 2, 3, 4), None, (3, 4));
+        check_last_line((1, 2, 3, 1), Some(5), (2, 5));
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 4), None, (4, 4))),
+            "past the end line"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 4), None, (3, 5))),
+            "moved"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 3, 1), Some(5), (1, 0))),
+            "before the start"
+        );
+        assert!(
+            fails(|| check_last_line((1, 2, 1, 1), None, (1, 2))),
+            "a column-1 end on the start line moved"
+        );
+    }
+
+    #[test]
+    fn the_ranges_facet_reads_its_draws() {
+        let bytes = bytes_of(8);
+        let mut u = Unstructured::new(&bytes);
+        assert!(ranges(&mut u).is_ok());
+        assert!(u.len() < bytes.len());
     }
 }

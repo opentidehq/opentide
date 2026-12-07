@@ -236,9 +236,9 @@ pub fn parse_line(line: &str) -> Option<Operation> {
 
 /// Runs `operations` on a server over a copy of the corpus workspace, and
 /// checks each answer.
-pub fn exercise(operations: &[Operation], credential: &str) {
+pub fn exercise(operations: &[Operation], credential: &str) -> usize {
     let Some((_scratch, server)) = corpus_server(credential) else {
-        return;
+        return 0;
     };
     for operation in operations {
         match operation {
@@ -254,6 +254,7 @@ pub fn exercise(operations: &[Operation], credential: &str) {
             }
         }
     }
+    operations.len()
 }
 
 /// A server over a copy of the corpus workspace (kept by the returned folder),
@@ -684,5 +685,36 @@ mod tests {
         assert_eq!(deepest, 1);
         assert!(with_keys > 400, "{with_keys} of 800 have arguments");
         assert!(keys_seen.len() > 15, "{keys_seen:?}");
+    }
+
+    #[test]
+    fn the_operations_of_a_run_are_all_made_and_checked() {
+        let operations = [
+            Operation::Read("opentide://index".to_owned()),
+            Operation::Call("search".to_owned(), Map::new()),
+            Operation::Read("opentide://nowhere".to_owned()),
+        ];
+        assert_eq!(exercise(&operations, "planted-credential-3"), 3);
+        assert_eq!(exercise(&[], "planted-credential-3"), 0);
+    }
+
+    #[test]
+    fn an_odd_first_byte_is_a_script_to_the_end_and_an_even_one_a_draw() {
+        let mut odd = vec![1_u8];
+        odd.extend_from_slice(b"read opentide://index\n");
+        odd.extend_from_slice(&bytes_of(1));
+        let mut u = Unstructured::new(&odd);
+        assert!(target(&mut u).is_ok());
+        assert_eq!(u.len(), 0, "a script was not read to the end");
+        for even in [0_u8, 2, 254] {
+            let mut bytes = vec![even];
+            bytes.extend_from_slice(&bytes_of(u32::from(even)));
+            let mut u = Unstructured::new(&bytes);
+            assert!(target(&mut u).is_ok());
+            assert!(
+                !u.is_empty() || bytes.len() < 3,
+                "{even}: a draw took every byte"
+            );
+        }
     }
 }
