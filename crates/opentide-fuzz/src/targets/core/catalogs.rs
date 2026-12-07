@@ -988,4 +988,60 @@ mod tests {
         assert!(text_only > 0, "the input's own text was never used");
         assert!(wrong_type > 0, "no row held the wrong type for a key");
     }
+
+    #[test]
+    fn the_reference_glob_matches_by_characters_and_a_star_is_any_run() {
+        for (pattern, text, expected) in [
+            ("", "", true),
+            ("", "a", false),
+            ("a", "", false),
+            ("a", "a", true),
+            ("a", "b", false),
+            ("a", "aa", false),
+            ("*", "", true),
+            ("*", "abc", true),
+            ("a*", "a", true),
+            ("a*", "abc", true),
+            ("a*", "ba", false),
+            ("*c", "abc", true),
+            ("*c", "abd", false),
+            ("a*c", "abc", true),
+            ("a*c", "ac", true),
+            ("a*c", "acb", false),
+            ("a*b*c", "axxbyyc", true),
+            ("a*b*c", "axxcyyb", false),
+            ("**", "x", true),
+            ("é*", "éa😀", true),
+            ("?", "a", false),
+            ("?", "?", true),
+        ] {
+            assert_eq!(
+                reference_glob(pattern, text),
+                expected,
+                "{pattern:?} on {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_globs_visibility_declaring_and_tenants_facets_read_their_draws() {
+        for first in [0_u8, 1, 2, 3] {
+            for seed in 0..4 {
+                let mut bytes = vec![first];
+                bytes.extend(bytes_of(seed));
+                let mut u = Unstructured::new(&bytes);
+                assert!(catalogs(&mut u).is_ok());
+                assert!(u.len() < bytes.len() - 1, "facet {first}: nothing was read");
+            }
+        }
+    }
+
+    #[test]
+    fn the_glob_facet_holds_over_a_spread_of_inputs() {
+        for seed in 0..600 {
+            let mut bytes = vec![0_u8];
+            bytes.extend(bytes_of(seed));
+            assert!(globs(&mut Unstructured::new(&bytes[1..])).is_ok());
+        }
+    }
 }
