@@ -336,14 +336,12 @@ impl TokenCache {
                  permissions",
                 label.tenant
             );
-            // What the API said, any token it echoes masked in the whole body
-            // first: cutting first would leave the head of a token that
-            // straddles the cut.
-            let masked = [&first.token, &second.token]
-                .iter()
-                .map(|token| token.expose())
-                .filter(|token| !token.is_empty())
-                .fold(answer.text(), |text, token| text.replace(token, "***"));
+            // What the API said, both tokens and the request's credentials
+            // masked in the whole body first, in one pass (#2933): masking
+            // each in turn left the part of one that an occurrence of the
+            // other overlapped; cutting first would leave the head of a
+            // token that straddles the cut.
+            let masked = answer.text_masking(&[first.token.expose(), second.token.expose()]);
             let said: String = masked.chars().take(DETAIL_CHARS).collect();
             let said = said.trim();
             return Err(ConnectorError::Authentication {

@@ -242,6 +242,44 @@ async fn a_second_401_keeps_what_the_api_said_with_no_token() {
     }
 }
 
+/// #2933: an API that refuses both tokens and echoes them where they overlap
+/// (`12345678AB` then `ABCDEFGH`, as `12345678ABCDEFGH`): no part of either
+/// reaches the error. Masked one after the other, `12345678` was left.
+#[tokio::test]
+async fn a_second_401_masks_two_tokens_that_overlap_whole() {
+    let stand = Stand::start("lab", SECRET).await;
+    let issued = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(move |_: &Request| {
+            let n = issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let token = ["12345678AB", "ABCDEFGH"][n.min(1)];
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"access_token": token, "expires_in": 3600}))
+        })
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rules"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("{\"seen\":\"12345678ABCDEFGH\"}"))
+        .mount(&stand.server)
+        .await;
+    let error = post(&stand, &TokenCache::new()).await.unwrap_err();
+    let ConnectorError::Authentication {
+        detail: Some(detail),
+        ..
+    } = &error
+    else {
+        panic!("no detail: {error:?}");
+    };
+    assert_eq!(detail, "{\"seen\":\"***\"}");
+    for shown in [error.text(), format!("{error:?}")] {
+        for part in ["12345678", "CDEFGH"] {
+            assert!(!shown.contains(part), "{part} in {shown}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn calls_answered_401_at_once_sign_in_again_once() {
     let stand = Stand::start("a", SECRET).await;
