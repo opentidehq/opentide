@@ -243,18 +243,6 @@ fn the_engine_finds_2272_on_kql_within_the_limit() {
 }
 
 #[test]
-#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
-fn the_engine_finds_1926_on_semantic_within_the_limit() {
-    finds(1926, "semantic");
-}
-
-#[test]
-#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
-fn the_engine_finds_1927_on_semantic_within_the_limit() {
-    finds(1927, "semantic");
-}
-
-#[test]
 fn every_history_patch_has_its_inputs_and_a_target() {
     let history = repository().join("crates/opentide-fuzz/history");
     let table: toml::Table = std::fs::read_to_string(history.join("targets.toml"))

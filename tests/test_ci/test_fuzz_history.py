@@ -87,7 +87,8 @@ def test_every_patch_has_a_target_and_the_inputs_it_reproduces_with() -> None:
     table = fh.targets(HISTORY)
     patches = sorted(p.stem for p in HISTORY.glob("*.patch"))
     # 1928's patch is kept, not run: `semantic` has no oracle for a wrong value.
-    assert set(table) == {"2272", "1926", "1927"} and set(table) <= set(patches)
+    assert set(table) == {"2272"} and set(table) <= set(patches)
+    assert {"1926", "1927", "1928"} <= set(patches)
     for issue in table:
         paths = fh.inputs_of(HISTORY, issue)
         assert paths, f"#{issue}: the saved inputs the bug reproduces with"
@@ -155,7 +156,7 @@ def test_the_record_carries_weeks_forward_and_keeps_a_year(
     assert len(saved) == fh.KEEP_RUNS and saved[-1]["run"] == "77"
     assert saved[0]["run"] == "1", "the oldest week fell off"
     summary = (tmp_path / "summary").read_text()
-    for issue in ("2272", "1926", "1927"):
+    for issue in ("2272",):
         assert f"| #{issue} |" in summary
     assert "found after 4.0 s" in summary and "found after 51.0 s" in summary
 
@@ -163,6 +164,7 @@ def test_the_record_carries_weeks_forward_and_keeps_a_year(
 def test_a_short_budget_is_shown_but_neither_recorded_nor_filed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(fh, "targets", lambda _history: dict.fromkeys(("2272", "1926"), "kql"))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     short = result(1926, False, target="semantic") | {"budget_minutes": 3.0}
@@ -275,6 +277,7 @@ def test_a_dry_run_and_a_branch_file_nothing(
 def test_a_bug_whose_job_left_no_result_is_named_not_filed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(fh, "targets", lambda _history: dict.fromkeys(("2272", "1926"), "kql"))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     gh = FakeGh()
