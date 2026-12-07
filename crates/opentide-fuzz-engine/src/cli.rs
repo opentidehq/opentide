@@ -465,30 +465,40 @@ fn trace(args: &TraceArgs) -> ExitCode {
 }
 
 /// The lines `cargo xtask fuzz` reads back.
-#[expect(clippy::cast_precision_loss, reason = "an average for the log")]
 fn print_report(report: &Report) {
-    eprintln!(
-        "start: edges {} of {} counters",
-        report.start_edges, report.instrumented
-    );
-    eprintln!(
-        "end: {} s, {} execs, {:.0} execs/s, corpus {}, edges {} -> {}, {} counters observed",
-        report.elapsed.as_secs(),
-        report.executions,
-        report.per_second(),
-        report.corpus,
-        report.start_edges,
-        report.end_edges,
-        report.observed
-    );
-    let (clears, entries, overflowed) = hooks::fill();
+    for line in report_lines(report, hooks::fill()) {
+        eprintln!("{line}");
+    }
+}
+
+/// The lines of `report`, with what the comparison log held (`hooks::fill`).
+#[expect(clippy::cast_precision_loss, reason = "an average for the log")]
+fn report_lines(report: &Report, fill: (u64, u64, u64)) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "start: edges {} of {} counters",
+            report.start_edges, report.instrumented
+        ),
+        format!(
+            "end: {} s, {} execs, {:.0} execs/s, corpus {}, edges {} -> {}, {} counters observed",
+            report.elapsed.as_secs(),
+            report.executions,
+            report.per_second(),
+            report.corpus,
+            report.start_edges,
+            report.end_edges,
+            report.observed
+        ),
+    ];
+    let (clears, entries, overflowed) = fill;
     if clears > 0 {
-        eprintln!(
+        lines.push(format!(
             "cmplog: {clears} logs, {:.0} entries on average, {overflowed} past the {} the log holds",
             entries as f64 / clears as f64,
             hooks::LOG_CAPACITY
-        );
+        ));
     }
+    lines
 }
 
 #[cfg(test)]
@@ -627,5 +637,38 @@ mod tests {
         options.seeds = vec![out.path().join("absent")];
         options.out = out.path().join("run2");
         assert!(engine::fuzz(&options).is_ok());
+    }
+
+    fn report() -> Report {
+        Report {
+            instrumented: 40,
+            executions: 500,
+            corpus: 7,
+            start_edges: 3,
+            end_edges: 9,
+            elapsed: Duration::from_secs(10),
+            loop_executions: 400,
+            loop_elapsed: Duration::from_secs(8),
+            observed: 16,
+        }
+    }
+
+    #[test]
+    fn the_report_has_the_lines_the_xtask_reads_back() {
+        let lines = report_lines(&report(), (4, 11, 1));
+        assert_eq!(
+            lines,
+            [
+                "start: edges 3 of 40 counters",
+                "end: 10 s, 500 execs, 50 execs/s, corpus 7, edges 3 -> 9, 16 counters observed",
+                "cmplog: 4 logs, 3 entries on average, 1 past the 16384 the log holds",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_of_no_cleared_logs_has_no_comparison_line() {
+        assert_eq!(report_lines(&report(), (0, 0, 0)).len(), 2);
+        assert_eq!(report_lines(&report(), (1, 0, 0)).len(), 3);
     }
 }

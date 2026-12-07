@@ -274,6 +274,11 @@ fn keep_crashes(shared: &Shared<'_>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `remaining` in whole seconds, rounded up: the budget a worker is started with.
+fn whole_seconds(remaining: Duration) -> u64 {
+    remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
+}
+
 /// One core's loop: a worker, and another after each crash, until the time is up.
 fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
     let options = shared.options;
@@ -286,7 +291,7 @@ fn core_loop(shared: &Shared<'_>, index: usize) -> Core {
             break;
         }
         let remaining = shared.deadline - now;
-        let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+        let seconds = whole_seconds(remaining);
         let command = worker_command(options, index, &dir, seconds, core.restarts);
         let _ = std::fs::remove_file(dir.join("stats.json"));
         let spawned = Instant::now();
@@ -654,6 +659,413 @@ mod tests {
         options.duration = Duration::from_secs(1);
         let quick = run(&options).expect("the run ends");
         assert!(!quick.cores[0].overran, "{quick:?}");
+    }
+
+    /// Options for a run of the stand-in worker `script`, written to `dir/worker.sh`.
+    fn stand_in(dir: &Path, script: &str, seconds: u64) -> Options {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = dir.join("worker.sh");
+        std::fs::write(&exe, script).expect("the stand-in");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Options {
+            exe,
+            target: String::from("plant-bytes"),
+            duration: Duration::from_secs(seconds),
+            cores: 1,
+            seed: Some(5),
+            out: dir.join("run"),
+            seeds: Vec::new(),
+            plateau: None,
+            max_restarts: 10,
+            rss_limit_mb: 0,
+            prune: true,
+            chunk: 256,
+            recheck_execs: 1000,
+            cmp_per_site: 0,
+        }
+    }
+
+    /// A stand-in that appends its arguments, one process a line, to `<out>/args.log`, then
+    /// runs `rest`.
+    fn recording(rest: &str) -> String {
+        format!(
+            "#!/bin/sh\nargs=\"$*\"\nwhile [ \"$1\" != \"--out\" ]; do shift; done\nout=$2\n\
+             echo \"$args\" >> \"$out/args.log\"\n{rest}\n"
+        )
+    }
+
+    fn lines(path: &Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .expect("the log")
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The value after `flag` in a recorded command line.
+    fn after<'a>(line: &'a str, flag: &str) -> Option<&'a str> {
+        let words: Vec<&str> = line.split(' ').collect();
+        let at = words.iter().position(|word| *word == flag)?;
+        words.get(at + 1).copied()
+    }
+
+    #[test]
+    fn a_seed_is_derived_from_the_core_and_the_restart() {
+        assert_eq!(derive_seed(10, 0, 0), 10);
+        assert_eq!(derive_seed(10, 2, 3), 10 + 2 * 1_000_003 + 3 * 7_919);
+        assert_eq!(derive_seed(u64::MAX, 1, 1), 1_000_003 + 7_919 - 1);
+    }
+
+    #[test]
+    fn the_budget_is_rounded_up_to_whole_seconds() {
+        assert_eq!(whole_seconds(Duration::ZERO), 0);
+        assert_eq!(whole_seconds(Duration::from_secs(3)), 3);
+        assert_eq!(whole_seconds(Duration::from_millis(2_001)), 3);
+        assert_eq!(whole_seconds(Duration::from_nanos(1)), 1);
+        assert_eq!(whole_seconds(Duration::new(2, 999_999_999)), 3);
+    }
+
+    #[test]
+    fn a_worker_command_names_its_target_folder_peers_and_limits() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(dir.path(), "", 1);
+        options.cores = 3;
+        options.rss_limit_mb = 512;
+        options.chunk = 64;
+        options.recheck_execs = 99;
+        options.cmp_per_site = 4;
+        let core = options.out.join("cores/1");
+        let command = worker_command(&options, 1, &core, 9, 2);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let line = args.join(" ");
+        assert_eq!(args[0], "worker");
+        assert_eq!(args[1], "plant-bytes");
+        assert_eq!(after(&line, "--seconds"), Some("9"));
+        assert_eq!(after(&line, "--out"), Some(core.to_str().expect("UTF-8")));
+        assert_eq!(after(&line, "--rss-limit-mb"), Some("512"));
+        assert_eq!(after(&line, "--prune-chunk"), Some("64"));
+        assert_eq!(after(&line, "--recheck-execs"), Some("99"));
+        assert_eq!(after(&line, "--cmp-per-site"), Some("4"));
+        assert_eq!(
+            after(&line, "--seed"),
+            Some(derive_seed(5, 1, 2).to_string().as_str())
+        );
+        assert!(!args.contains(&"--no-prune".to_string()), "{line}");
+        // Every core but its own is a peer to sync from.
+        let peers: Vec<&String> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| *arg == "--sync")
+            .map(|(at, _)| &args[at + 1])
+            .collect();
+        let corpus = |n: &str| {
+            options
+                .out
+                .join("cores")
+                .join(n)
+                .join("corpus")
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(peers, [&corpus("0"), &corpus("2")]);
+        options.prune = false;
+        options.seed = None;
+        let command = worker_command(&options, 1, &core, 9, 2);
+        let args: Vec<_> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--no-prune".to_string()));
+        assert!(!args.contains(&"--seed".to_string()));
+    }
+
+    #[test]
+    fn seeds_start_a_core_that_has_no_corpus_and_a_corpus_after_them() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(dir.path(), "", 1);
+        options.cores = 1;
+        options.seeds = vec![PathBuf::from("/seed/a"), PathBuf::from("/seed/b")];
+        let core = options.out.join("cores/0");
+        std::fs::create_dir_all(core.join("corpus")).expect("the core's corpus");
+        let args = |options: &Options| -> Vec<String> {
+            worker_command(options, 0, &core, 1, 0)
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let tail_after_dashes = |args: &[String]| -> Option<Vec<String>> {
+            args.iter()
+                .position(|arg| arg == "--")
+                .map(|at| args[at + 1..].to_vec())
+        };
+        // No corpus anywhere: the seeds alone.
+        assert_eq!(
+            tail_after_dashes(&args(&options)),
+            Some(vec!["/seed/a".to_string(), "/seed/b".to_string()])
+        );
+        // A merged corpus of an earlier run follows the seeds.
+        let merged = options.out.join("corpus");
+        std::fs::create_dir_all(&merged).expect("the merged corpus");
+        std::fs::write(merged.join(".hidden"), "x").expect("a hidden file");
+        assert_eq!(
+            tail_after_dashes(&args(&options)).expect("seeds").len(),
+            2,
+            "a hidden file is not a corpus entry"
+        );
+        std::fs::write(merged.join("entry"), "x").expect("an entry");
+        assert_eq!(
+            tail_after_dashes(&args(&options)),
+            Some(vec![
+                "/seed/a".to_string(),
+                "/seed/b".to_string(),
+                merged.to_string_lossy().into_owned()
+            ])
+        );
+        // A core with a corpus of its own starts from it: no seeds.
+        assert!(!has_corpus(&core));
+        std::fs::write(core.join("corpus/own"), "x").expect("its own entry");
+        assert!(has_corpus(&core));
+        assert_eq!(tail_after_dashes(&args(&options)), None);
+    }
+
+    #[test]
+    fn a_worker_that_ends_well_is_not_started_again() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let options = stand_in(dir.path(), &recording("sleep 0.2\nexit 0"), 5);
+        let report = run(&options).expect("the run ends");
+        assert_eq!(lines(&options.out.join("cores/0/args.log")).len(), 1);
+        assert_eq!(report.restarts(), 0);
+        assert_eq!(report.ended, Ended::TimeUp);
+        assert!(!report.cores[0].overran);
+        assert!(report.cores[0].elapsed_ms >= 200, "{report:?}");
+    }
+
+    #[test]
+    fn a_worker_that_crashes_is_started_again_with_a_new_seed_until_the_restarts_are_used() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(dir.path(), &recording("exit 1"), 30);
+        options.max_restarts = 3;
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::RestartsExhausted);
+        assert_eq!(report.restarts(), 3, "{report:?}");
+        assert_eq!(report.cores[0].restarts, 3);
+        let log = lines(&options.out.join("cores/0/args.log"));
+        assert_eq!(
+            log.len(),
+            4,
+            "the first process and three restarts: {log:?}"
+        );
+        let seeds: Vec<Option<&str>> = log.iter().map(|line| after(line, "--seed")).collect();
+        let wanted: Vec<String> = (0..4).map(|n| derive_seed(5, 0, n).to_string()).collect();
+        assert_eq!(
+            seeds,
+            wanted
+                .iter()
+                .map(|seed| Some(seed.as_str()))
+                .collect::<Vec<_>>()
+        );
+        assert!(report.elapsed < Duration::from_secs(10), "{report:?}");
+    }
+
+    #[test]
+    fn a_run_with_no_restarts_allowed_ends_at_the_first_crash() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(dir.path(), &recording("exit 1"), 30);
+        options.max_restarts = 0;
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::RestartsExhausted);
+        assert_eq!(report.restarts(), 0);
+        assert_eq!(lines(&options.out.join("cores/0/args.log")).len(), 1);
+    }
+
+    #[test]
+    fn a_worker_that_fails_with_an_engine_error_ends_the_run_with_its_log() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let script = recording("for n in 1 2 3 4 5 6 7; do echo \"line $n\" >&2; done\nexit 2");
+        let options = stand_in(dir.path(), &script, 30);
+        let started = Instant::now();
+        let error = run(&options).expect_err("an engine error is an error");
+        let message = format!("{error:#}");
+        assert_eq!(
+            message,
+            "core 0: the worker failed: line 3 | line 4 | line 5 | line 6 | line 7"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(lines(&options.out.join("cores/0/args.log")).len(), 1);
+    }
+
+    #[test]
+    fn the_tail_is_the_last_five_lines_of_the_log() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let log = dir.path().join("log");
+        assert_eq!(tail(&log), "", "no log");
+        std::fs::write(&log, "one\ntwo\n").expect("the log");
+        assert_eq!(tail(&log), "one | two");
+        std::fs::write(&log, "1\n2\n3\n4\n5\n6\n").expect("the log");
+        assert_eq!(tail(&log), "2 | 3 | 4 | 5 | 6");
+    }
+
+    #[test]
+    fn a_core_adds_up_the_figures_of_each_of_its_processes() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let script = recording(
+            "echo '{\"executions\":7,\"elapsed_ms\":1,\"corpus\":1,\"edges\":4,\"fuzz_executions\":3,\"fuzz_ms\":5}' > \"$out/stats.json\"\n\
+             n=$(cat \"$out/n\" 2>/dev/null || echo 0)\n\
+             echo $((n + 1)) > \"$out/n\"\n\
+             sleep 0.2\n\
+             if [ \"$n\" -lt 2 ]; then exit 1; fi\n\
+             exit 0",
+        );
+        let options = stand_in(dir.path(), &script, 30);
+        let report = run(&options).expect("the run ends");
+        let core = &report.cores[0];
+        assert_eq!(core.restarts, 2, "{report:?}");
+        assert_eq!(core.executions, 21, "three processes of 7");
+        assert_eq!(core.fuzz_executions, 9);
+        assert_eq!(core.fuzz_ms, 15);
+        assert_eq!(core.edges, 4, "the last process's, not a sum");
+        assert!(
+            core.elapsed_ms >= 600,
+            "three processes of 200 ms: {report:?}"
+        );
+        assert!(core.elapsed_ms < 10_000, "{report:?}");
+        assert_eq!(report.ended, Ended::TimeUp);
+    }
+
+    #[test]
+    fn a_worker_is_started_with_what_is_left_of_the_time() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let options = stand_in(dir.path(), &recording("exit 0"), 3);
+        run(&options).expect("the run ends");
+        let log = lines(&options.out.join("cores/0/args.log"));
+        assert_eq!(after(&log[0], "--seconds"), Some("3"), "{log:?}");
+    }
+
+    #[test]
+    fn a_stopped_run_starts_no_worker() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let options = stand_in(dir.path(), &recording("exit 0"), 0);
+        let report = run(&options).expect("the run ends");
+        assert!(!options.out.join("cores/0/args.log").exists());
+        assert_eq!(report.restarts(), 0);
+        assert_eq!(report.ended, Ended::TimeUp);
+    }
+
+    #[test]
+    fn a_plateau_ends_the_run_and_a_run_with_new_entries_is_not_on_one() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        // No entry is ever written: a plateau of one second ends the run long before 30.
+        let mut options = stand_in(dir.path(), &recording("exec sleep 30"), 30);
+        options.plateau = Some(Duration::from_secs(1));
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::Plateau);
+        assert!(report.elapsed >= Duration::from_secs(1), "{report:?}");
+        assert!(report.elapsed < Duration::from_secs(10), "{report:?}");
+        // A long plateau is not reached: the worker ends and the time was up.
+        let other = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(other.path(), &recording("sleep 1\nexit 0"), 30);
+        options.plateau = Some(Duration::from_secs(60));
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::TimeUp, "{report:?}");
+    }
+
+    #[test]
+    fn the_merge_credits_a_name_to_the_core_that_wrote_it_first() {
+        use std::fs::FileTimes;
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let options = stand_in(dir.path(), "", 1);
+        let corpus = |index: usize| {
+            options
+                .out
+                .join("cores")
+                .join(index.to_string())
+                .join("corpus")
+        };
+        let write = |index: usize, name: &str, age: u64| {
+            std::fs::create_dir_all(corpus(index)).expect("the core's corpus");
+            let file = File::create(corpus(index).join(name)).expect("an entry");
+            file.set_times(
+                FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(age)),
+            )
+            .expect("its time");
+        };
+        write(0, "later", 200);
+        write(1, "later", 100);
+        write(0, "tie", 100);
+        write(1, "tie", 100);
+        write(0, "earlier", 100);
+        write(1, "earlier", 200);
+        write(1, "alone", 5);
+        let mut cores = vec![Core::default(), Core::default()];
+        let merged = merge(&options, &mut cores).expect("the merge");
+        assert_eq!(merged, 4);
+        assert_eq!(cores[0].corpus, 3);
+        assert_eq!(cores[1].corpus, 4);
+        // `earlier` and `tie` are the first core's; `later` and `alone` the second's.
+        assert_eq!(cores[0].found, 2, "{cores:?}");
+        assert_eq!(cores[1].found, 2, "{cores:?}");
+        assert!(options.out.join("corpus/alone").is_file());
+    }
+
+    #[test]
+    fn the_report_says_what_each_core_did_in_figures() {
+        let report = Report {
+            ended: Ended::RestartsExhausted,
+            elapsed: Duration::from_secs(4),
+            cores: vec![
+                Core {
+                    executions: 100,
+                    elapsed_ms: 2000,
+                    restarts: 2,
+                    corpus: 9,
+                    found: 4,
+                    overran: true,
+                    ..Core::default()
+                },
+                Core {
+                    executions: 30,
+                    elapsed_ms: 0,
+                    corpus: 1,
+                    found: 3,
+                    ..Core::default()
+                },
+            ],
+            corpus: 10,
+            signatures: vec![String::from("sig")],
+        };
+        let text = render(&report);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "fuzz: 4 s, 2 core(s), 2 restart(s), ended: the restarts were used up"
+        );
+        assert_eq!(
+            lines[1],
+            "fuzz: core 0: still running 5 s past the time, stopped"
+        );
+        assert_eq!(
+            lines[2],
+            "fuzz: core 0: 100 execs, 50 execs/s, 2 restart(s), corpus 9 (4 found here, 5 from the other cores)"
+        );
+        assert!(
+            lines[3].starts_with("fuzz: core 1: 30 execs, "),
+            "{}",
+            lines[3]
+        );
+        assert!(
+            lines[3].ends_with("corpus 1 (3 found here, 0 from the other cores)"),
+            "{}",
+            lines[3]
+        );
+        assert_eq!(
+            lines[4],
+            "fuzz: 130 execs in all, corpus 10, 1 crash signature(s)"
+        );
+        assert_eq!(lines[5], "fuzz: crash: sig");
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

@@ -229,6 +229,16 @@ fn is_vanished_file(error: &libafl::Error) -> bool {
     matches!(error, libafl::Error::OsError(io, _, _) if io.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// How many vanished files in a row the loop goes on after.
+const MOST_VANISHED: u32 = 50;
+
+/// The count of vanished files in a row after `error` when the loop goes on (a core that syncs
+/// lost a file it had listed, and has not lost `MOST_VANISHED` in a row), or `None` when `error`
+/// ends the loop, `vanished` being the count before it.
+fn tolerate(error: &libafl::Error, syncing: bool, vanished: u32) -> Option<u32> {
+    (is_vanished_file(error) && syncing && vanished < MOST_VANISHED).then(|| vanished + 1)
+}
+
 /// How often the stage that takes in the other cores' entries looks.
 const SYNC_EVERY: Duration = Duration::from_secs(3);
 
@@ -572,10 +582,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             Ok(_) => vanished = 0,
             // The sync stage lists another core's corpus while that core writes into it: a
             // file it listed is renamed before it is read. The stage goes on at its next turn.
-            Err(error) if is_vanished_file(&error) && !options.sync.is_empty() && vanished < 50 => {
-                vanished += 1;
-            }
-            Err(error) => return Err(lib(error)),
+            Err(error) => match tolerate(&error, !options.sync.is_empty(), vanished) {
+                Some(count) => vanished = count,
+                None => return Err(lib(error)),
+            },
         }
     }
     write_stats(
@@ -1058,5 +1068,126 @@ mod tests {
         assert!(report.per_second() > 0.0);
         assert!(out.path().join("corpus").is_dir());
         assert!(out.path().join("crashes").is_dir());
+    }
+
+    #[test]
+    fn a_vanished_file_is_gone_by_only_while_syncing_and_not_fifty_times_running() {
+        let gone = || libafl::Error::os_error(std::io::ErrorKind::NotFound.into(), "read");
+        assert_eq!(tolerate(&gone(), true, 0), Some(1));
+        assert_eq!(tolerate(&gone(), true, 7), Some(8));
+        assert_eq!(tolerate(&gone(), true, 49), Some(50));
+        assert_eq!(
+            tolerate(&gone(), true, 50),
+            None,
+            "the fiftieth in a row ends it"
+        );
+        assert_eq!(tolerate(&gone(), true, 51), None);
+        assert_eq!(
+            tolerate(&gone(), false, 0),
+            None,
+            "a core that syncs from none"
+        );
+        let denied = libafl::Error::os_error(std::io::ErrorKind::PermissionDenied.into(), "read");
+        assert_eq!(tolerate(&denied, true, 0), None);
+        assert_eq!(tolerate(&libafl::Error::unknown("x"), true, 0), None);
+    }
+
+    #[test]
+    fn a_run_starts_from_its_corpus_folder_when_it_holds_entries_and_from_the_seeds_otherwise() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let seed = dir.path().join("seed");
+        std::fs::write(&seed, "s").expect("a seed");
+        let missing = dir.path().join("missing-seed");
+        let mut options = Options::new(bump, Duration::from_secs(1), dir.path().join("out"));
+        options.seeds = vec![seed.clone(), missing];
+        let own = options.out.join("corpus");
+        // No folder: the seeds that exist.
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&seed));
+        assert_eq!(initial_inputs(&options, true), std::slice::from_ref(&seed));
+        // Only a hidden file (LibAFL's lock): not an entry.
+        std::fs::create_dir_all(&own).expect("the corpus");
+        std::fs::write(own.join(".lock"), "x").expect("a hidden file");
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&seed));
+        // An entry: the folder, and the seeds only when they are asked for.
+        std::fs::write(own.join("entry"), "x").expect("an entry");
+        assert_eq!(initial_inputs(&options, false), std::slice::from_ref(&own));
+        assert_eq!(initial_inputs(&options, true), [own, seed]);
+    }
+
+    #[test]
+    fn a_round_with_no_inputs_left_to_run_runs_none() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        std::fs::write(seeds.join("a"), [1, 2, 3]).expect("a seed");
+        let mut options = Options::new(counts_runs, Duration::from_secs(30), out.path().join("a"));
+        options.seed = Some(3);
+        options.seeds = vec![seeds];
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = |until, max_execs, carry, with_seeds| Plan {
+            observed: &pieces,
+            until,
+            hard: began + options.duration,
+            max_execs,
+            with_seeds,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry,
+        };
+        let scan = round(&options, &plan(None, Some(0), None, true)).expect("the scan runs");
+        let carry = Carry {
+            history: scan.loaded.history,
+            inputs: scan.loaded.inputs,
+        };
+        // Nothing was run by the load, and none may run: `0 < 0` is false.
+        let later = Some(began + Duration::from_secs(30));
+        RUNS.store(0, Relaxed);
+        let done = round(&options, &plan(later, Some(0), Some(carry), false)).expect("the round");
+        assert_eq!(done.report.loop_executions, 0, "{:?}", done.report);
+        assert_eq!(RUNS.load(Relaxed), 0);
+    }
+
+    static SAW_TOKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Notes an input that holds the dictionary's token.
+    fn looks_for_the_token(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let bytes = input.peek_bytes(input.len()).unwrap_or_default();
+        if bytes.windows(9).any(|window| window == b"TOKEN-XYZ") {
+            SAW_TOKEN.store(true, Relaxed);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_dictionary_is_put_into_inputs_and_an_empty_one_is_not_added() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let mut options = Options::new(
+            looks_for_the_token,
+            Duration::from_secs(4),
+            out.path().to_path_buf(),
+        );
+        options.seed = Some(21);
+        options.tokens = vec![b"TOKEN-XYZ".to_vec()];
+        SAW_TOKEN.store(false, Relaxed);
+        fuzz(&options).expect("the loop runs");
+        assert!(
+            SAW_TOKEN.load(Relaxed),
+            "a token was never put into an input"
+        );
     }
 }

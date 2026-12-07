@@ -628,4 +628,144 @@ mod tests {
                 .any(|&(at, len)| at <= start && start + 16 <= at + len)
         );
     }
+
+    /// A comparison as `(left, right, constant)`.
+    type Comparison = (u64, u64, bool);
+
+    /// Sites that a weaker mix of the operands would take for one: pairs of comparisons whose
+    /// table slot and tag the real mix keeps apart, as `(left, right, constant)` each. Found by
+    /// search over the mix with one step weakened at a time.
+    const APART: [(Comparison, Comparison); 12] = [
+        (
+            (12_329_675, 336_046_899, false),
+            (1_509_538_681, 1_804_672_919, false),
+        ),
+        ((1_404_715_894, 0, true), (2_914_751_604, 0, true)),
+        (
+            (1_580_740_285, 3_657_865_117, false),
+            (2_098_512_694, 4_009_084_855, false),
+        ),
+        ((4_061_328_998, 0, true), (1_862_998_944, 0, true)),
+        (
+            (3_306_182_432, 3_354_209_160, false),
+            (184_220_370, 3_178_329_001, false),
+        ),
+        ((3_851_160_842, 0, true), (1_872_267_483, 0, true)),
+        ((2_070_974_584, 0, true), (2_734_139_680, 0, true)),
+        ((1_696_594_879, 0, true), (282_031_300, 0, true)),
+        (
+            (155_990_008, 850_395_897, false),
+            (2_420_166_971, 1_352_489_777, false),
+        ),
+        (
+            (3_148_131_915, 3_595_587_422, false),
+            (2_758_006_090, 2_340_788_888, false),
+        ),
+        ((3_726_763_033, 0, true), (3_724_514_234, 0, true)),
+        (
+            (4_100_328_278, 3_032_316_056, false),
+            (1_954_284_341, 441_310_622, false),
+        ),
+    ];
+
+    #[test]
+    fn two_different_comparisons_are_two_sites() {
+        for (one, other) in APART {
+            let log = CmpLog::<8>::new();
+            log.set_per_site(1);
+            log.record(one.0, one.1, 4, one.2);
+            log.record(other.0, other.1, 4, other.2);
+            assert_eq!(log.len(), 2, "{one:?} and {other:?} share a site");
+        }
+    }
+
+    #[test]
+    fn a_site_is_told_apart_by_its_width_and_by_being_a_constant() {
+        let log = CmpLog::<4096>::new();
+        log.set_per_site(1);
+        let mut wanted = 0;
+        for n in 1..=64_u64 {
+            for width in [1_u8, 2, 4, 8] {
+                for constant in [false, true] {
+                    log.record(n * 0x1234_5679, n * 0x0fed_cba7 + 1, width, constant);
+                    wanted += 1;
+                }
+            }
+        }
+        assert_eq!(log.len(), wanted, "a site was taken for another");
+        assert_eq!(log.attempts(), wanted);
+    }
+
+    #[test]
+    fn a_site_logs_up_to_its_allowance_exactly() {
+        for most in [1_u8, 2, 5] {
+            let log = CmpLog::<64>::new();
+            log.set_per_site(most);
+            for n in 0..20 {
+                log.record(0x77, 0x1000 + n, 2, true);
+            }
+            assert_eq!(log.len(), usize::from(most));
+            log.clear();
+            for n in 0..20 {
+                log.record(0x77, 0x1000 + n, 2, true);
+            }
+            assert_eq!(log.len(), usize::from(most), "the allowance comes back");
+        }
+    }
+
+    /// The hooks write to one log for the process: tests of it take turns.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_process_log_takes_the_allowance_it_is_given() {
+        let _guard = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_log();
+        set_per_site(2);
+        for _ in 0..6 {
+            log_comparison(5, 6);
+        }
+        assert_eq!(log_len(), 2);
+        set_per_site(0);
+        clear_log();
+        for _ in 0..6 {
+            log_comparison(5, 6);
+        }
+        assert_eq!(log_len(), 6);
+        set_per_site(DEFAULT_PER_SITE);
+        clear_log();
+    }
+
+    #[test]
+    fn a_reset_counts_the_log_and_whether_it_overflowed() {
+        let _guard = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_per_site(0);
+        let mut map = GlobalCmpLog;
+        let reset = |map: &mut GlobalCmpLog| {
+            let before = fill();
+            map.reset().expect("reset never fails");
+            let after = fill();
+            (after.0 - before.0, after.1 - before.1, after.2 - before.2)
+        };
+        clear_log();
+        for n in 0..3 {
+            log_comparison(n, n + 100);
+        }
+        assert_eq!(reset(&mut map), (1, 3, 0));
+        // Exactly full is not an overflow: an entry past the capacity is.
+        let capacity = LOG_CAPACITY as u64;
+        for n in 0..capacity {
+            log_comparison(n, n + 1_000_000);
+        }
+        assert_eq!(reset(&mut map), (1, capacity, 0));
+        for n in 0..=capacity {
+            log_comparison(n, n + 1_000_000);
+        }
+        assert_eq!(reset(&mut map), (1, capacity, 1));
+        assert_eq!(log_len(), 0, "a reset empties the log");
+        set_per_site(DEFAULT_PER_SITE);
+    }
 }
