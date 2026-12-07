@@ -2377,9 +2377,10 @@ mod tests {
     /// Each rerun has the next number.
     #[test]
     fn the_reruns_are_numbered_in_order() {
-        let first = next_rerun();
-        assert_eq!(next_rerun(), first + 1);
-        assert_eq!(next_rerun(), first + 2);
+        RERUNS.store(0, Ordering::Relaxed);
+        assert_eq!(next_rerun(), 1);
+        assert_eq!(next_rerun(), 2);
+        assert_eq!(next_rerun(), 3);
     }
 
     /// The class a disagreement is looked up under in `known.toml`.
@@ -2451,5 +2452,117 @@ mod tests {
         let range = &sent.message["params"]["contentChanges"][0]["range"];
         assert_eq!(range["end"], json!({ "line": 1, "character": 8 }));
         assert_eq!(range["start"], json!({ "line": 1, "character": 1 }));
+    }
+    /// The server answers a client that offers UTF-8 positions with UTF-16, and
+    /// only the `initialize` answer (id 0) is held to it.
+    #[test]
+    fn only_the_initialize_answer_is_held_to_utf16() {
+        let answer = |id: u64, encoding: &str| json!({ "id": id, "result": { "capabilities": { "positionEncoding": encoding } } });
+        let absorbed = |message: Value| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut run = Run {
+                    seen: Seen::default(),
+                };
+                run.absorb(
+                    &[message],
+                    &BTreeMap::new(),
+                    &BTreeMap::new(),
+                    true,
+                    &BTreeMap::new(),
+                );
+            }))
+        };
+        assert!(absorbed(answer(0, "utf-16")).is_ok());
+        assert!(
+            absorbed(answer(0, "utf-8")).is_err(),
+            "another encoding is refused"
+        );
+        assert!(
+            absorbed(answer(7, "utf-8")).is_ok(),
+            "only the initialize answer counts"
+        );
+        assert!(absorbed(json!({ "id": 0, "result": {} })).is_ok());
+    }
+
+    /// A pulled report of a document is held by the client: its result id and
+    /// findings, when the report is a full one.
+    #[test]
+    fn a_pull_answer_is_held_under_its_document() {
+        let uri = "file:///ws/a.kql";
+        let sent = Sent {
+            message: json!({ "id": 3, "method": "textDocument/diagnostic",
+                "params": { "textDocument": { "uri": uri } } }),
+            id: Some(3),
+            kind: Kind::Pull(uri.to_string()),
+            effects: Vec::new(),
+            texts: BTreeMap::new(),
+            previous: true,
+        };
+        let answers = BTreeMap::from([(3, &sent)]);
+        let mut run = Run {
+            seen: Seen::default(),
+        };
+        let report = json!({ "kind": "full", "resultId": "r1", "items": [{ "code": "c" }] });
+        run.absorb(
+            &[json!({ "id": 3, "result": report })],
+            &answers,
+            &BTreeMap::new(),
+            true,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            run.seen.held.get(uri),
+            Some(&("r1".to_string(), vec![json!({ "code": "c" })]))
+        );
+    }
+
+    /// What a default client is offered: the requests of the server's
+    /// capabilities that are on, in order, then the public ones.
+    #[test]
+    fn a_default_client_is_offered_these_requests() {
+        assert_eq!(
+            advertised(&Init::default()),
+            [
+                "textDocument/hover",
+                "textDocument/completion",
+                "textDocument/signatureHelp",
+                "textDocument/definition",
+                "textDocument/references",
+                "textDocument/documentSymbol",
+                "workspace/symbol",
+                "textDocument/semanticTokens/full",
+                "textDocument/codeAction",
+                "textDocument/foldingRange",
+                "textDocument/formatting",
+                "textDocument/documentHighlight",
+                "textDocument/selectionRange",
+                "textDocument/inlayHint",
+                "textDocument/documentLink",
+                "textDocument/codeLens",
+                "opentide/analyze",
+                "opentide/highlight",
+                "opentide/compiledKql",
+                "opentide/compiledSpl",
+                "opentide/fs/read",
+                "opentide/catalog",
+            ]
+        );
+    }
+
+    /// A session that agrees with a fresh server is not run again.
+    #[test]
+    fn a_session_that_agrees_is_not_rerun() {
+        RERUNS.store(0, Ordering::Relaxed);
+        let plan = Plan {
+            init: Init {
+                watch: true,
+                ..Init::default()
+            },
+            workspace: false,
+            disk: vec![None; FILES.len()],
+            ops: Vec::new(),
+        };
+        check(&plan, Mode::Stepwise);
+        assert_eq!(RERUNS.load(Ordering::Relaxed), 0);
     }
 }
