@@ -100,6 +100,18 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
     }
 }
 
+/// The targets that read a Tide object file (YAML) and have a dictionary.
+pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
+
+/// What a byte mutation of a YAML file rarely writes by chance (#2993): an anchor, an alias, an
+/// alias and the comma that follows it in a list, for the first anchors a document names
+/// (`generate::alias` names a chain's `a0`, `a1`, ...) and the merge key.
+const ALIAS_TOKENS: &[&str] = &[
+    "&a0 ", "&a1 ", "&a2 ", "*a0", "*a1", "*a2", "*a3", "*a0, ", "*a1, ", "*a2, ", "*a3, ",
+    "<<: *a0
+",
+];
+
 /// The tokens of a language: its keywords and punctuation, its function names and what
 /// `extra` adds, each once and none empty, sorted.
 pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
@@ -116,9 +128,15 @@ pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The dictionary of the target called `target`: the tokens of its language, none for a target
-/// that is not one.
+/// The dictionary of the target called `target`: the tokens of its language, [`ALIAS_TOKENS`] for
+/// a Tide file target, none for any other.
 pub fn tokens(target: &str) -> Vec<Vec<u8>> {
+    if TIDE_TARGETS.contains(&target) {
+        return ALIAS_TOKENS
+            .iter()
+            .map(|token| token.as_bytes().to_vec())
+            .collect();
+    }
     language(target).map(language_tokens).unwrap_or_default()
 }
 
@@ -240,10 +258,21 @@ mod tests {
 
     #[test]
     fn other_targets_have_no_dictionary() {
-        for target in ["magic", "tide", "config", "cli", "serve", "nope", ""] {
+        for target in ["magic", "config", "cli", "serve", "lint", "nope", ""] {
             assert!(tokens(target).is_empty(), "{target}");
         }
         assert_eq!(language("kql"), Some(LanguageId::Kql));
         assert_eq!(language("tide"), None);
+    }
+
+    /// #2993: the Tide file targets write anchors and aliases into a file.
+    #[test]
+    fn the_tide_targets_have_alias_tokens() {
+        for target in TIDE_TARGETS {
+            let dictionary = tokens(target);
+            for word in [&b"&a0 "[..], b"*a0", b"*a0, "] {
+                assert!(dictionary.iter().any(|token| token == word), "{target}");
+            }
+        }
     }
 }

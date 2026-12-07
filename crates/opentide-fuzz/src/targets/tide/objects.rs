@@ -27,6 +27,7 @@ use opentide_schema::revisions::{self, Selection, TideObject, dispatch};
 use opentide_schema::vocab::{Version, Vocabulary, parse_version};
 
 use crate::Target;
+use crate::generate::alias;
 use crate::generate::config::{self, Config};
 use crate::generate::objects::{self, Object, ObjectKind};
 use crate::generate::{Draw, vocab};
@@ -91,6 +92,10 @@ pub fn objects_from(u: &mut Unstructured<'_>) -> Object {
     objects::object(&mut Draw::new(u))
 }
 
+/// How often the generated mode of `semantic` ends its rule with a chain of anchors and aliases
+/// (`generate::alias`): one rule in this many (#2993).
+const ALIAS_ONE_IN: u8 = 4;
+
 /// The generated mode of `semantic`: a rule and a configuration folder drawn
 /// together, the folder written into the workspace the rule is validated in.
 /// A rule of any revision, valid or with one field wrong, over a folder that
@@ -102,8 +107,12 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
     } else {
         ObjectKind::RuleV1_0
     };
-    let rule = objects::of_kind(&mut draw, kind);
+    let mut rule = objects::of_kind(&mut draw, kind);
     let config = config::configuration(&mut draw);
+    // After every other choice, so that an input saved before this one reads as it did (#1927).
+    if draw.chance(1, ALIAS_ONE_IN) {
+        rule.text.push_str(&alias::chain(&mut draw));
+    }
     if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
     {
         super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref());
