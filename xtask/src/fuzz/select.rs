@@ -1412,8 +1412,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         };
         assert_eq!(
             summary(&out),
-            "### PR fuzzing\n\nMode: **targets**: 2 target(s), 2 cores x 3 min each on up to 8 \
-             runners.\n\nInstrumented crates: `opentide-kql`.\n\n- `kql`\n- `cli`\n\n\
+            "### PR fuzzing\n\nMode: **targets**: 2 target(s), 2 cores x 2 min each on up to 8 \
+             runners.\n\nChanged crates the targets reach: `opentide-kql`; the engine is built \
+             with every crate instrumented, as the nightly's is, so the compiler cache serves \
+             it.\n\n- `kql`\n- `cli`\n\n\
              Left for the nightly (more than 8 targets reach the change): `spl`\n"
         );
         let all = Selection {
@@ -1426,7 +1428,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             text.contains("Mode: **all**: 1 target(s), 2 cores x 0.5 min"),
             "{text}"
         );
-        assert!(text.contains("Instrumented crates: `every crate`."));
+        assert!(text.contains("Changed crates the targets reach: `none`;"));
         assert!(!text.contains("Left for the nightly"));
     }
 
@@ -1738,7 +1740,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         assert_eq!(none[1].1, r#"{"include":[]}"#);
         let some = outputs(&shards_for(&pick(&["crates/opentide-kql/src/a.rs:3"]))).unwrap();
         assert_eq!(some[0].1, "true");
-        assert_eq!(some[1].1, r#"{"include":[{"shard":"1","timeout":27},{"shard":"2","timeout":27}]}"#);
+        assert_eq!(
+            some[1].1,
+            r#"{"include":[{"shard":"1","timeout":27},{"shard":"2","timeout":27}]}"#
+        );
     }
 
     #[test]
