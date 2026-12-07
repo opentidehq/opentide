@@ -876,6 +876,23 @@ not json
             );
         }
         assert!(text > 0, "no line of plain text was drawn");
+        // A request with a method of its own: one that is no method of the
+        // protocol (arm 9 of the draw).
+        assert!(
+            methods.iter().any(|m| !m.starts_with("notifications/")
+                && ![
+                    "tools/list",
+                    "resources/list",
+                    "resources/templates/list",
+                    "resources/read",
+                    "tools/call",
+                    "ping",
+                    "prompts/list",
+                    "logging/setLevel",
+                ]
+                .contains(&m.as_str())),
+            "no request with a method of its own: {methods:?}"
+        );
     }
 
     #[test]

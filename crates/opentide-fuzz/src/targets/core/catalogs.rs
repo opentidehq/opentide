@@ -1157,7 +1157,8 @@ mod tests {
         for seed in 0..600 {
             let bytes = bytes_of(seed);
             let (pattern, subject) = glob_case(&mut Unstructured::new(&bytes)).expect("a case");
-            if pattern.starts_with("a*") && subject.chars().all(|c| c == 'a') {
+            if pattern.starts_with("a*") && subject.len() > 12 && subject.chars().all(|c| c == 'a')
+            {
                 slow = true;
                 assert!(subject.len() <= 2400);
             } else if !pattern.is_empty()
