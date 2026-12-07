@@ -807,11 +807,13 @@ pub proof fn lemma_paid_earlier(before: Work, after: Work, earlier: int, start: 
 }
 
 /// Adds to this thread's count, in tests, the bytes a quote memo spanned
-/// between two of its counts (`opentide_parse::Skip::spans`, which only grows).
-fn count_spans(before: usize, after: usize) {
-    if before <= after {
-        count_reads(after - before);
-    }
+/// between two of its counts (`opentide_parse::Skip::spans`, which only grows:
+/// `quote_end` ensures it).
+fn count_spans(before: usize, after: usize)
+    requires
+        before <= after,
+{
+    count_reads(after - before);
 }
 
 /// A string after the opening `"` that ends at `m`, through the memo: its
