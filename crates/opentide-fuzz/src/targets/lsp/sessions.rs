@@ -1431,6 +1431,15 @@ fn run_stepwise_with(model: &Model, skip: Option<&str>) -> Run {
     run
 }
 
+/// How a fresh server's client starts: as the kept one did, with the documents
+/// supplied as the plan left them.
+fn fresh_init(model: &Model) -> Init {
+    Init {
+        supplied: model.supplied.clone(),
+        ..model.init.clone()
+    }
+}
+
 /// What a fresh server's client sees on the disk as it is, with the documents
 /// open as the plan left them: its view of the diagnostics and its answers to
 /// the requests both servers must answer alike.
@@ -1438,10 +1447,7 @@ fn fresh_view(model: &Model, open: &BTreeSet<String>) -> Views {
     let mut fresh = Model {
         base: model.base.clone(),
         root: model.root.clone(),
-        init: Init {
-            supplied: model.supplied.clone(),
-            ..model.init.clone()
-        },
+        init: fresh_init(model),
         supplied: model.supplied.clone(),
         disk: model.disk.clone(),
         open: BTreeMap::new(),
@@ -1686,10 +1692,10 @@ fn check(plan: &Plan, mode: Mode) {
     let off = std::env::var_os("OPENTIDE_FUZZ_NO_RERUN").is_some();
     let mut found = attempt_of(plan, mode, None);
     for round in 1..=WARM_UP_RERUNS {
-        if off || !found.as_ref().is_some_and(catalogs_still_arriving) {
+        if !should_rerun(off, found.as_ref()) {
             break;
         }
-        let n = RERUNS.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = next_rerun();
         eprintln!(
             "{mode:?}: rerun {n} (#2814): {:?} differ before any session of the process agreed",
             found.as_ref().map(|difference| &difference.codes)
@@ -1707,17 +1713,8 @@ fn check(plan: &Plan, mode: Mode) {
             // A class `known.toml` names is looked past in a random run: the
             // one code only the kept server's view has (`kept_has:<code>`),
             // else the one code that differs, else `kept_vs_fresh`.
-            let kept_has;
-            let extra: Vec<&String> = difference.kept_extra.iter().collect();
-            let differing: Vec<&String> = difference.codes.iter().collect();
-            let code = match (extra.as_slice(), differing.as_slice()) {
-                ([code], _) => {
-                    kept_has = format!("kept_has:{code}");
-                    kept_has.as_str()
-                }
-                (_, [code]) if !code.is_empty() => code.as_str(),
-                _ => "kept_vs_fresh",
-            };
+            let code = class_of(&difference);
+            let code = code.as_str();
             known::fail(
                 code,
                 &format!(
@@ -1727,6 +1724,30 @@ fn check(plan: &Plan, mode: Mode) {
                 ),
             );
         }
+    }
+}
+
+/// Whether a disagreement is run again: not when reruns are off, and only for
+/// one the catalogs may account for.
+fn should_rerun(off: bool, found: Option<&Difference>) -> bool {
+    !off && found.is_some_and(catalogs_still_arriving)
+}
+
+/// Counts a rerun, in all: the number of this one.
+fn next_rerun() -> u64 {
+    RERUNS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The class of a disagreement, as `known.toml` names it: the one code only the
+/// kept server's view has (`kept_has:<code>`), else the one code that differs,
+/// else `kept_vs_fresh`.
+fn class_of(difference: &Difference) -> String {
+    let extra: Vec<&String> = difference.kept_extra.iter().collect();
+    let differing: Vec<&String> = difference.codes.iter().collect();
+    match (extra.as_slice(), differing.as_slice()) {
+        ([code], _) => format!("kept_has:{code}"),
+        (_, [code]) if !code.is_empty() => (*code).clone(),
+        _ => "kept_vs_fresh".to_string(),
     }
 }
 
@@ -2271,5 +2292,111 @@ mod tests {
         assert_eq!(warm_up_wait(1), Duration::from_millis(200));
         assert_eq!(warm_up_wait(2), Duration::from_millis(400));
         assert_eq!(warm_up_wait(3), Duration::from_millis(600));
+    }
+    /// The ids of the files an operation names are those of a file.
+    #[test]
+    fn an_operation_names_a_file_that_exists() {
+        for op in drawn_ops() {
+            match op {
+                Op::Open { file, .. }
+                | Op::Close { file }
+                | Op::Edit { file, .. }
+                | Op::Save { file }
+                | Op::Write { file, .. }
+                | Op::Delete { file }
+                | Op::Spurious { file, .. }
+                | Op::RenameSymbol { file, .. }
+                | Op::Request { file, .. } => assert!(file < FILES.len()),
+                Op::Rename { from, to } => assert!(from < FILES.len() && to < FILES.len()),
+                Op::Pull { file } => assert!(file.is_none_or(|f| f < FILES.len())),
+                Op::Workspace { number, .. } => assert!(number <= 2),
+                Op::Cancel { back } => assert!(back <= 5),
+            }
+        }
+        // The last file is reached as a rename's target.
+        assert!(
+            drawn_ops()
+                .iter()
+                .any(|op| matches!(op, Op::Rename { to, .. } if *to == FILES.len() - 1))
+        );
+    }
+
+    /// An edit of kind 10 puts its empty range inside the first surrogate pair,
+    /// which is rounded up to after the pair; the others do not.
+    #[test]
+    fn an_edit_of_shape_10_lands_after_the_first_surrogate_pair() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("a😀b😀c", vec![open(), edit(0, 0, "X", 10)]);
+        assert_eq!(open_text(&model), "a😀Xb😀c");
+        let model = model_after("a😀b😀c", vec![open(), edit(0, 0, "X", 0)]);
+        assert_eq!(open_text(&model), "Xa😀b😀c");
+        // Without a surrogate pair there is nothing to land in: the range is the drawn one.
+        let model = model_after("abc", vec![open(), edit(1, 2, "X", 10)]);
+        assert_eq!(open_text(&model), "aXc");
+    }
+
+    /// A fresh server starts with the documents the plan left supplied.
+    #[test]
+    fn a_fresh_client_is_supplied_what_the_plan_left() {
+        let mut model = model_after("", Vec::new());
+        model.init.supplied.insert(0, "old".to_string());
+        model.supplied = BTreeMap::from([(1, "new".to_string())]);
+        let init = fresh_init(&model);
+        assert_eq!(init.supplied, BTreeMap::from([(1, "new".to_string())]));
+        assert_eq!((init.utf8, init.pull, init.watch), (false, false, false));
+    }
+
+    fn difference_of(codes: &[&str], extra: &[&str], answers: bool) -> Difference {
+        Difference {
+            text: String::new(),
+            codes: codes.iter().map(|c| (*c).to_string()).collect(),
+            kept_extra: extra.iter().map(|c| (*c).to_string()).collect(),
+            answers,
+        }
+    }
+
+    /// A disagreement is run again only when the catalogs may be the cause and
+    /// reruns are not switched off.
+    #[test]
+    fn only_a_catalog_disagreement_is_run_again() {
+        CALM.store(false, Ordering::Relaxed);
+        let catalog = difference_of(&["schema_validation"], &[], false);
+        let other = difference_of(&["duplicate_id"], &[], false);
+        assert!(should_rerun(false, Some(&catalog)));
+        assert!(!should_rerun(true, Some(&catalog)));
+        assert!(!should_rerun(false, Some(&other)));
+        assert!(!should_rerun(false, None));
+    }
+
+    /// Each rerun has the next number.
+    #[test]
+    fn the_reruns_are_numbered_in_order() {
+        let first = next_rerun();
+        assert_eq!(next_rerun(), first + 1);
+        assert_eq!(next_rerun(), first + 2);
+    }
+
+    /// The class a disagreement is looked up under in `known.toml`.
+    #[test]
+    fn a_disagreement_is_classed_by_its_one_code() {
+        assert_eq!(
+            class_of(&difference_of(&["a"], &["b"], false)),
+            "kept_has:b"
+        );
+        assert_eq!(
+            class_of(&difference_of(&["a", "z"], &["b"], false)),
+            "kept_has:b"
+        );
+        assert_eq!(class_of(&difference_of(&["a"], &[], false)), "a");
+        assert_eq!(class_of(&difference_of(&[""], &[], false)), "kept_vs_fresh");
+        assert_eq!(
+            class_of(&difference_of(&["a", "z"], &[], false)),
+            "kept_vs_fresh"
+        );
+        assert_eq!(class_of(&difference_of(&["a"], &["b", "c"], false)), "a");
+        assert_eq!(class_of(&difference_of(&[], &[], true)), "kept_vs_fresh");
     }
 }
