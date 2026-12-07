@@ -731,6 +731,7 @@ mod tests {
         assert_eq!(options.chunk, 32);
         assert_eq!(options.recheck_execs, 77);
         assert_eq!(options.cmp_per_site, 3);
+        assert!(options.cmplog);
         let Command::Worker(args) = parse(&["worker", "magic", "--no-prune"])
             .expect("worker")
             .command
@@ -738,6 +739,13 @@ mod tests {
             panic!("not a worker");
         };
         assert!(!worker_options(&args, nothing, PathBuf::from("o")).prune);
+        let Command::Worker(args) = parse(&["worker", "magic", "--no-cmplog"])
+            .expect("worker")
+            .command
+        else {
+            panic!("not a worker");
+        };
+        assert!(!worker_options(&args, nothing, PathBuf::from("o")).cmplog);
     }
 
     #[test]

@@ -323,4 +323,65 @@ mod tests {
         let query = "from (from a | where x == \"(\"), logs";
         assert_eq!(parenthesised(LanguageId::Esql, query), None);
     }
+    /// The `let` of a KQL query is renamed everywhere as a whole word, and only
+    /// then: names with an underscore, a digit and a leading underscore too.
+    #[test]
+    fn the_one_let_of_a_query_is_renamed_as_a_whole_word() {
+        let cases = [
+            ("let x = 1; print x", "let renamed_x = 1; print renamed_x"),
+            (
+                "let abc = 1; print abc + abcd",
+                "let renamed_abc = 1; print renamed_abc + abcd",
+            ),
+            (
+                "let _y = 2; print _y",
+                "let renamed__y = 2; print renamed__y",
+            ),
+            (
+                "let a1_b = 3; print a1_b",
+                "let renamed_a1_b = 3; print renamed_a1_b",
+            ),
+            ("LET z = 1; print z\nlet", "LET z = 1; print z\nlet"),
+        ];
+        for (text, want) in &cases[..4] {
+            assert_eq!(renamed_let(text).as_deref(), Some(*want), "{text}");
+        }
+        // `LET` is not `let`, and a trailing `let` has no name: nothing to rename.
+        assert_eq!(renamed_let(cases[4].0), None);
+        // A name that starts with a digit is no name.
+        assert_eq!(renamed_let("let 1x = 1; print 1x"), None);
+        // Two lets, or none, are left alone.
+        assert_eq!(renamed_let("let a = 1; let b = 2; print a"), None);
+        assert_eq!(renamed_let("print 1"), None);
+    }
+
+    /// A quote, a comment, an at sign or an earlier rename in the text keeps the
+    /// rewrite from applying: a use of the name could hide there.
+    #[test]
+    fn a_text_that_could_hide_a_use_of_the_name_is_not_renamed() {
+        for hiding in ["'", "\"", "`", "/", "@"] {
+            let text = format!("let x = 1; print x {hiding}");
+            assert_eq!(renamed_let(&text), None, "{hiding}");
+        }
+        assert_eq!(renamed_let("let x = 1; print x, renamed_"), None);
+        // Neither alone is enough to rename: each of the two guards holds on its own.
+        assert_eq!(renamed_let("let x = 1; print x // c"), None);
+        assert!(renamed_let("let x = 1; print x").is_some());
+    }
+
+    /// `rewrites` offers the rename for KQL and for no other language.
+    #[test]
+    fn a_let_is_renamed_for_kql_only() {
+        let text = "let x = 1; print x";
+        let names = |language| -> Vec<&'static str> {
+            rewrites(language, text, &[])
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert!(names(LanguageId::Kql).contains(&"a let renamed"));
+        for language in [LanguageId::Spl, LanguageId::Esql, LanguageId::Eql] {
+            assert!(!names(language).contains(&"a let renamed"), "{language:?}");
+        }
+    }
 }
