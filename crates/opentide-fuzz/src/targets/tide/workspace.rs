@@ -1879,6 +1879,9 @@ mod tests {
             once > 0,
             "no workspace of the spread defines each signal once"
         );
-        eprintln!("PROBE once {once} other {other}");
+        assert!(
+            other > 0,
+            "no workspace of the spread defines a signal twice"
+        );
     }
 }
