@@ -938,7 +938,7 @@ not json
         bytes.extend_from_slice(&bytes_of(5));
         let mut u = Unstructured::new(&bytes);
         assert!(protocol(&mut u).is_ok());
-        assert!(u.len() > 0, "drawn messages took the whole input");
+        assert!(!u.is_empty(), "drawn messages took the whole input");
         assert!(u.len() < bytes.len() - 1, "nothing was drawn");
     }
 

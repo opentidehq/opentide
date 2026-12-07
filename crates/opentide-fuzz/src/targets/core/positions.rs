@@ -68,11 +68,7 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     );
 
     let index = LineIndex::new(text);
-    let mut boundaries = vec![0];
-    boundaries.extend(text.char_indices().skip(1).map(|(at, _)| at));
-    if !text.is_empty() {
-        boundaries.push(text.len());
-    }
+    let boundaries = boundaries_of(text);
     let mut last = Position::default();
     for &offset in &boundaries {
         let position = offset_to_position(text, offset);
@@ -157,6 +153,17 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The offsets the run converts: 0, the start of each character after the
+/// first, and the end of a text that is not empty.
+fn boundaries_of(text: &str) -> Vec<usize> {
+    let mut boundaries = vec![0];
+    boundaries.extend(text.char_indices().skip(1).map(|(at, _)| at));
+    if !text.is_empty() {
+        boundaries.push(text.len());
+    }
+    boundaries
+}
+
 /// The positions the run asks about: each asked (line, column) with the line
 /// wrapped to the text's lines and two past them, then the far corner and
 /// the far end of the first line.
@@ -172,9 +179,11 @@ fn positions_asked(text: &str, asked: &[(u8, u8)]) -> Vec<Position> {
 }
 
 /// The per-line conversions: UTF-16 columns and code points.
-fn lines_of(text: &str, asked: &[(u8, u8)]) {
+fn lines_of(text: &str, asked: &[(u8, u8)]) -> usize {
+    let mut checked = 0;
     for line in text.split('\n') {
         for &(units, points) in asked {
+            checked += 1;
             let (units, points) = (u32::from(units), usize::from(points));
             // The fewest chars that reach the column.
             let mut taken = 0;
@@ -202,6 +211,7 @@ fn lines_of(text: &str, asked: &[(u8, u8)]) {
             );
         }
     }
+    checked
 }
 
 #[cfg(test)]
@@ -251,5 +261,20 @@ mod tests {
             assert!(run(&mut u).is_ok(), "{text:?}");
             assert_eq!(u.len(), 0, "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_offsets_converted_are_the_starts_of_the_characters_and_the_end() {
+        assert_eq!(boundaries_of(""), [0]);
+        assert_eq!(boundaries_of("a"), [0, 1]);
+        assert_eq!(boundaries_of("aé😀"), [0, 1, 3, 7]);
+    }
+
+    #[test]
+    fn the_per_line_conversions_are_made_for_each_line_and_each_asked_pair() {
+        assert_eq!(lines_of("", &[]), 0);
+        assert_eq!(lines_of("", &[(1, 2)]), 1);
+        assert_eq!(lines_of("a\nb\n", &[(0, 0), (3, 4), (200, 200)]), 9);
+        assert_eq!(lines_of("é😀\nx", &[(1, 1), (2, 2)]), 4);
     }
 }

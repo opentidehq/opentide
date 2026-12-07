@@ -176,6 +176,6 @@ mod tests {
         bytes.extend(bytes_of(3, 100));
         let mut u = Unstructured::new(&bytes);
         assert!(run(&mut u).is_ok());
-        assert!(u.len() > 0 && u.len() < bytes.len() - 1);
+        assert!(!u.is_empty() && u.len() < bytes.len() - 1);
     }
 }

@@ -1101,7 +1101,7 @@ mod tests {
         bytes.extend_from_slice(&bytes_of(3));
         let mut u = Unstructured::new(&bytes);
         assert!(target(&mut u).is_ok());
-        assert!(u.len() > 0, "operation 3 read the whole input");
+        assert!(!u.is_empty(), "operation 3 read the whole input");
         // Operations 0 to 2 on a raw file take the rest.
         for first in [0_u8, 1, 2] {
             let mut bytes = vec![first];
@@ -1237,5 +1237,14 @@ mod tests {
             "{shorter} {longer} {same_len}"
         );
         assert!(unchanged < same_len, "a replacement never changed a byte");
+    }
+
+    #[test]
+    fn a_block_comment_ends_only_at_a_star_and_a_slash_together() {
+        let plain = Lenient::default();
+        assert_eq!(strip_comments("/* a * b */1", plain).as_deref(), Some(" 1"));
+        assert_eq!(strip_comments("/* a / b */1", plain).as_deref(), Some(" 1"));
+        assert_eq!(strip_comments("/* ** */1", plain).as_deref(), Some(" 1"));
+        assert_eq!(strip_comments("/* a *", plain), None);
     }
 }
