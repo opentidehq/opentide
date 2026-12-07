@@ -1926,6 +1926,18 @@ jobs:
       - name: cargo xtask fuzz smoke
         run: cargo xtask fuzz smoke
 
+      # The run's crash inputs (also printed in base64 in the log): the next
+      # step is replaying one (`cargo xtask fuzz replay`), and a run is time-boxed,
+      # so a second one may not find it again (#3051).
+      - name: Upload the crash inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-smoke-crashes
+          path: target/fuzz-smoke-crashes/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save
