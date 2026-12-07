@@ -196,6 +196,16 @@ mod tests {
     }
 
     #[test]
+    fn the_planted_hang_and_memory_targets_return_for_an_input_without_the_trigger() {
+        // They fail only on the trigger as the first byte; any other input, and an empty one,
+        // returns at once (a mutant that fails on the others never returns, or runs out of memory).
+        for input in [&[1u8, TRIGGER][..], &[], &[TRIGGER + 1]] {
+            assert!(plant_hang(&mut Unstructured::new(input)).is_ok());
+            assert!(plant_memory(&mut Unstructured::new(input)).is_ok());
+        }
+    }
+
+    #[test]
     fn the_slow_target_takes_its_time_for_each_input() {
         let started = std::time::Instant::now();
         assert!(plant_slow(&mut Unstructured::new(b"abc")).is_ok());
