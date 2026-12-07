@@ -258,6 +258,36 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> No
     assert not (ROOT / "scripts" / "ci" / "website-sync.sh").exists()
 
 
+def test_the_deny_job_fails_on_an_exception_that_no_longer_matches() -> None:
+    """An `[advisories] ignore` entry removes itself (docs/internal/supply-chain.md): cargo-deny
+    reports an ignored advisory no crate matches as the lint `advisory-not-detected`, a warning
+    unless denied. The workspace run denies it, so the entry for libafl's bincode fails CI the day
+    a libafl release drops bincode. The placeholder crate's run reads the same deny.toml but never
+    has libafl, so it must not carry the flag."""
+    job = ci_jobs()["deny"]
+    commands = {
+        str(step["name"]): str(step["run"]).strip() for step in job["steps"] if "run" in step
+    }
+    workspace = commands["cargo deny (workspace)"]
+    assert "--manifest-path" not in workspace
+    assert re.search(r"\bcheck\b.* -D advisory-not-detected\b", workspace), workspace
+    placeholder = commands["cargo deny (publishing/ placeholder crate)"]
+    assert "--manifest-path publishing/placeholders/crates/opentide/Cargo.toml" in placeholder
+    assert "advisory-not-detected" not in placeholder
+    # The lint and the flag exist in the version CI pins (0.20.2): a pin moved to a release that
+    # renames the lint needs this test and the docs to follow.
+    tools = [
+        str((step.get("with") or {}).get("tools", ""))
+        for step in job["steps"]
+        if "rust-setup" in str(step.get("uses", ""))
+    ]
+    assert tools == ["cargo-deny@0.20.2"]
+    # Every exception is accepted risk or has an issue, and none is left without a way out.
+    deny = (ROOT / "deny.toml").read_text(encoding="utf-8")
+    assert "advisory-not-detected" in deny
+    assert "2786" not in deny
+
+
 # --- What no workflow does ---------------------------------------------------
 
 

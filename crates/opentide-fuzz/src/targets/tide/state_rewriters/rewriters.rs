@@ -134,8 +134,11 @@ impl Kind {
         let text = text.as_str();
         let blank = mask_query(text, false);
         let (has, stage) = match self {
+            // No stage follows a text whose last statement is no query (a
+            // `let`: `let x = x` and `| take 11` parses, but limits the value,
+            // #3058), the reading `kql_with_limit` goes by.
             Self::Kql => (
-                ends_in_stage(&blank, &["take", "limit"]),
+                ends_in_stage(&blank, &["take", "limit"]) || !opentide_kql::ending(text).tabular,
                 format!("\n| take {n}"),
             ),
             Self::Cql => {
@@ -437,19 +440,10 @@ fn limited(query: &str, limit: usize, kind: Kind) {
     // `well_formed` leaves it out and the model needs no rule for them.
     if well_formed && !control && !block_comment {
         let expected = kind.expected(query, limit);
-        // KQL leaves a query as it is, with no stage, only where the stage
-        // would not parse after it: no tabular expression to limit (a text
-        // that ends in a `let`, #2981).
-        let declined = kind == Kind::Kql
-            && once == kind.trimmed(query)
-            && language
-                .is_some_and(|language| !oracles::syntax_errors(language, &expected).is_empty());
-        if !declined {
-            assert_eq!(
-                once, expected,
-                "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
-            );
-        }
+        assert_eq!(
+            once, expected,
+            "{kind:?}: the rewrite of {query:?} is not the query and one limit stage"
+        );
     }
     // Writing it again changes nothing. A text that is no query (an unclosed
     // string swallows what follows it) has no stages to read.
@@ -759,7 +753,17 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
     let alone = exclusions
         .iter()
         .all(|e| oracles::syntax_errors(LanguageId::Kql, &format!("T\n{}", e.query)).is_empty());
-    if alone && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
+    // A tail is written after the base on a line of its own, so it reads as
+    // the base's stage only where the base ends in a query with no `;` of its
+    // own: not a blank or comment-only base, one that ends in a `let`, or one
+    // that ends in a `;` (#3020: `let E = "";` and a lone `;` is an empty
+    // statement). The same reading `kql_with_limit` goes by.
+    let tails = exclusions
+        .iter()
+        .any(|e| e.tenant.as_deref().is_none_or(|t| t == tenant));
+    let ending = opentide_kql::ending(base);
+    let stageable = !tails || (ending.tabular && ending.semicolon.is_none());
+    if alone && stageable && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
         oracles::reparses(LanguageId::Kql, &out);
     }
 }
@@ -780,6 +784,27 @@ mod tests {
         telemetry("DNS  q=1");
     }
 
+    /// #3020: a tail written after a base that no stage can follow (blank, a
+    /// comment, a `let`, a `;`) is not a stage, so the whole need not parse:
+    /// `let E = "";` and a lone `;` is `expected a name`. The product writes
+    /// what it is given; the check took every base that parses for one a stage
+    /// follows.
+    #[test]
+    fn a_tail_after_a_base_no_stage_can_follow_is_not_read_as_a_stage() {
+        for (base, tail) in [
+            ("", ";"),
+            ("", "| take 1"),
+            ("// c", "| take 1"),
+            ("let x = 1", "| take 1"),
+            ("T;", "| take 1"),
+        ] {
+            let text = format!("{base}\0{tail}\0E\0");
+            compile_text(&text);
+        }
+        // A base a stage follows is still held to it.
+        compile_text("T\0| take 1\0E\0v");
+    }
+
     /// #3021: a CQL `//` comment ends at a `\r` as at a `\n`, so the `|` after
     /// it is the query's own and the rewriter writes no second one. The model
     /// read the comment to the `\n` and expected a pipe.
@@ -789,6 +814,21 @@ mod tests {
         assert!(!cql_trailing_pipe("a //\n|x"));
         assert!(!cql_trailing_pipe("a //\r|x"));
         limited("a //\r|", 10, Kind::Cql);
+    }
+
+    /// #3058: a text whose last statement is a `let` has no query to limit,
+    /// though `let x = x` and `| take 11` parses (it limits the value): it is
+    /// kept as written, and the check expects that, not a stage.
+    #[test]
+    fn a_kql_text_ending_in_a_let_expects_no_stage() {
+        assert_eq!(Kind::Kql.expected("let x =x;", 10), "let x =x");
+        assert_eq!(kql_with_limit("let x =x;", 10), "let x =x");
+        assert_eq!(
+            Kind::Kql.expected("let x = 1; T", 10),
+            "let x = 1; T\n| take 11"
+        );
+        limited("let x =x;", 10, Kind::Kql);
+        limited("let x = 1; T", 10, Kind::Kql);
     }
 
     #[test]

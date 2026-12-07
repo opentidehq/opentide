@@ -1,24 +1,43 @@
 //! `cargo xtask fuzz smoke`: the engine finds what it should, and a real target
 //! survives a short run.
 
-use super::{build, run_engine};
+use super::{build, run_engine, run_engine_with};
 use anyhow::{Context, Result};
 use clap::Args;
 use std::path::Path;
 
-/// The seed, fixed, from which `magic` is solved well inside its budget (see ADR 0020).
-pub const MAGIC_SEED: u64 = 1;
-/// How long `magic` may take to be solved.
+/// The seeds, fixed, `magic` is tried from, in this order, until one solves it (see ADR 0020).
+///
+/// CmpLog is incomplete, so whether a seed solves `magic` depends on the instrumented binary's
+/// layout, which any change to the crate moves (#3059: seed 1 solved it in 0.2 s on one commit
+/// and not in 60 s on the next). A check that passes when any of a few seeds solves it fails on
+/// what it is for, a change that breaks the tracing (every seed fails, and `--no-cmplog` shows
+/// it), and not on code that has nothing to do with it.
+pub const MAGIC_SEEDS: [u64; 4] = [1, 2, 3, 4];
+/// How long `magic` may take to be solved, over all the seeds.
 pub const MAGIC_SECONDS: u64 = 60;
+/// How long each seed gets: a seed that solves it does so within a second, so the budget is
+/// split, not stretched.
+pub const MAGIC_SECONDS_PER_SEED: u64 = MAGIC_SECONDS / MAGIC_SEEDS.len() as u64;
 /// How long `kql` runs.
 pub const KQL_SECONDS: u64 = 30;
 
 /// `cargo xtask fuzz smoke`'s arguments.
 #[derive(Debug, Args)]
 pub struct SmokeArgs {
-    /// The seed `magic` starts from
-    #[arg(long, default_value_t = MAGIC_SEED)]
-    pub seed: u64,
+    /// Try `magic` from this one seed instead of [`MAGIC_SEEDS`]
+    #[arg(long)]
+    pub seed: Option<u64>,
+    /// Run the engine without comparison tracing: `magic` must then stay unsolved and the
+    /// smoke run fails, which shows that the check is not satisfied by luck
+    #[arg(long)]
+    pub no_cmplog: bool,
+}
+
+/// The seeds `magic` is tried from: the one asked for, else [`MAGIC_SEEDS`].
+#[must_use]
+pub fn magic_seeds(asked: Option<u64>) -> Vec<u64> {
+    asked.map_or_else(|| MAGIC_SEEDS.to_vec(), |seed| vec![seed])
 }
 
 /// The two constants `magic` (`crates/opentide-fuzz/src/targets/builtin.rs`) compares against,
@@ -55,29 +74,56 @@ pub fn run(args: &SmokeArgs) -> Result<u8> {
     let scratch = tempfile::tempdir().context("make a scratch directory")?;
     let mut failed = false;
 
-    let out = scratch.path().join("magic");
-    eprintln!("smoke: magic, seed {}, up to {MAGIC_SECONDS} s", args.seed);
-    let started = std::time::Instant::now();
+    let seeds = magic_seeds(args.seed);
+    let each = if args.seed.is_some() {
+        MAGIC_SECONDS
+    } else {
+        MAGIC_SECONDS_PER_SEED
+    };
+    let extra: &[&str] = if args.no_cmplog {
+        &["--no-cmplog"]
+    } else {
+        &[]
+    };
     let seed_file = root.join(MAGIC_SEED_FILE);
-    let outcome = run_engine(
-        &binary,
-        "magic",
-        MAGIC_SECONDS,
-        Some(args.seed),
-        &out,
-        &[seed_file],
-    )?;
-    let inputs: Vec<Vec<u8>> = outcome
-        .crashes
-        .iter()
-        .filter_map(|file| std::fs::read(file).ok())
-        .collect();
-    let solved = magic_solved(outcome.code, &inputs);
-    eprintln!(
-        "smoke: magic {} in {:.1} s",
-        if solved { "solved" } else { "NOT solved" },
-        started.elapsed().as_secs_f64()
-    );
+    let started = std::time::Instant::now();
+    let mut solved = false;
+    for (attempt, seed) in seeds.iter().enumerate() {
+        let out = scratch.path().join(format!("magic-{attempt}"));
+        eprintln!("smoke: magic, seed {seed}, up to {each} s");
+        let outcome = run_engine_with(
+            &binary,
+            "magic",
+            each,
+            Some(*seed),
+            &out,
+            std::slice::from_ref(&seed_file),
+            extra,
+        )?;
+        let inputs: Vec<Vec<u8>> = outcome
+            .crashes
+            .iter()
+            .filter_map(|file| std::fs::read(file).ok())
+            .collect();
+        solved = magic_solved(outcome.code, &inputs);
+        if solved {
+            eprintln!(
+                "smoke: magic solved from seed {seed} (try {} of {}) in {:.1} s",
+                attempt + 1,
+                seeds.len(),
+                started.elapsed().as_secs_f64()
+            );
+            break;
+        }
+        eprintln!("smoke: magic not solved from seed {seed} in {each} s");
+    }
+    if !solved {
+        eprintln!(
+            "smoke: magic NOT solved from any of {} seed(s) in {:.1} s",
+            seeds.len(),
+            started.elapsed().as_secs_f64()
+        );
+    }
     failed |= !solved;
 
     let out = scratch.path().join("kql");
@@ -130,6 +176,21 @@ mod tests {
             !magic_solved(Some(134), &[vec![0; 12], MAGIC_INPUT[..11].to_vec()]),
             "an unrelated crash, or one constant, is not magic"
         );
+    }
+
+    #[test]
+    fn magic_is_tried_from_several_seeds_unless_one_is_asked_for() {
+        assert_eq!(magic_seeds(None), MAGIC_SEEDS.to_vec());
+        assert!(
+            MAGIC_SEEDS.len() > 1,
+            "one seed is the layout lottery of #3059"
+        );
+        assert_eq!(magic_seeds(Some(9)), vec![9]);
+        // The seeds share the budget the one seed had.
+        assert!(MAGIC_SECONDS_PER_SEED * MAGIC_SEEDS.len() as u64 <= MAGIC_SECONDS);
+        let mut distinct = MAGIC_SEEDS.to_vec();
+        distinct.dedup();
+        assert_eq!(distinct.len(), MAGIC_SEEDS.len());
     }
 
     #[test]

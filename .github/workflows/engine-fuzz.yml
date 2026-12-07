@@ -401,7 +401,7 @@ jobs:
       fail-fast: false
       matrix:
         # One per entry of history/targets.toml (tests/test_ci/test_workflows.py holds the two).
-        issue: ["1927", "2272"]
+        issue: ["1926", "1927", "2272", "1928"]
     permissions:
       contents: read
     env:

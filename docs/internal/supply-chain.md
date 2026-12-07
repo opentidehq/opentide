@@ -33,12 +33,39 @@ checkout, and build dependencies (`cc`) run at build time and link nothing in, a
 `ignore-build-dependencies` says.
 
 **Advisories.** Vulnerable, unsound, unmaintained and yanked crates all fail. An exception is an
-`[advisories] ignore` entry with its reason and its follow-up issue; `cargo audit` reads the same
-list (`scripts/engine/audit.py ignores`). Today there is one: RUSTSEC-2025-0141 (`bincode` 2.0.1,
-unmaintained), which `libafl` 0.16.1, the fuzzing engine's core (`crates/opentide-fuzz-engine`,
-[ADR 0020](adr/0020-fuzzing-engine.md)), serialises its state with. The engine is Linux-only,
-`publish = false` and in no wheel, package or binary we ship, and its follow-up is
-[#2786](https://github.com/opentidehq/opentide/issues/2786): drop the entry when `libafl` moves off `bincode`.
+`[advisories] ignore` entry with its reason; `cargo audit` reads the same list
+(`scripts/engine/audit.py ignores`).
+
+*Policy for an exception.* Two cases only:
+
+1. **Fixable or shipped: a follow-up issue.** A vulnerability, an unsound crate, a yanked
+   version, or anything that reaches an artifact we ship (the wheel, the npm packages, the
+   binaries) is excepted only with a reason and an issue of ours that removes it.
+2. **An unmaintained advisory in a tool: accepted risk, no issue of ours.** An `unmaintained`
+   advisory (never a vulnerability or an unsound one) in a crate reached only through tool crates
+   that ship in no artifact (`publish = false`, not in the wheel, the npm packages or the
+   binaries) may be excepted as accepted risk. The reason names the path (the crate that brings
+   it, and the tool) and the upstream issue that will remove it; no follow-up issue of ours is
+   opened, because nothing is ours to do until upstream moves.
+
+*The tripwire.* Every exception removes itself. ci.yml's `Supply chain (cargo deny)` job runs the
+workspace with `-D advisory-not-detected` (cargo-deny 0.20.2), which turns the lint that reports
+an `ignore` entry no crate of the graph matches into an error. When the dependency that carried
+the advisory goes, or moves to a release without it, the next run on a pull request or on a push
+to `development` fails until the entry is deleted from `deny.toml`. Nobody needs to remember to
+check. The flag is on the workspace run only: the `publishing/` placeholder crate's run reads the
+same `deny.toml` but never has the tools' dependencies, so the flag there would fail on every
+entry.
+
+Today there is one exception: RUSTSEC-2025-0141 (`bincode` 2.0.1, unmaintained; a team that ceased
+development, not a vulnerability), case 2. It comes only through `libafl` 0.16.1, whose `std`
+feature enables `bincode`, in the fuzzing engine (`crates/opentide-fuzz-engine`,
+[ADR 0020](adr/0020-fuzzing-engine.md)), which is Linux-only, `publish = false` and in no wheel,
+package or binary we ship. On LibAFL's `main` nothing uses `bincode` any more (concolic, its last
+user, was removed in LibAFL#3714); the upstream fix is tracked in
+[LibAFL#3273](https://github.com/AFLplusplus/LibAFL/issues/3273). The tripwire fires when a
+`libafl` release without `bincode` is locked: delete the entry then (the newest release,
+0.16.1, still has it).
 
 RUSTSEC-2026-0542 (`humantime`, unmaintained) came only through the dev-dependency `trycmd` 1.2.1,
 which has no release without it; the command-line cases now run on `snapbox` (which has no

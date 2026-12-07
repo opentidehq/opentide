@@ -1,14 +1,16 @@
 # The target each bug of `history/<issue>.patch` is hunted with (#2782's weekly benchmark,
 # `scripts/ci/fuzz_history.py`; `tests/bug_history.rs` holds this table to the patches and the
 # fuzz targets). A patch puts the fixed bug of the issue back; the target must be able to find it.
-# A patch with no entry here is kept (and held to the tree by `git apply --check`) but not run:
-# - 1928.patch is a wrong value, not a crash: `semantic` has no oracle for one yet;
-# - 1926.patch was not found by `semantic` in 30 minutes on 4 cores either (the weekly
-#   benchmark's dispatch run of 2026-12-07): it needs a multi-byte Defender frequency (#2992).
-#   Add its entry back when the engine finds it.
+# A patch with no entry here is kept (and held to the tree by `git apply --check`) but not run (every patch has one today).
+# 1926.patch (a multi-byte last character in a Defender frequency) is found by `semantic` through
+# its generated mode: the fault of a short text ending in a character of more than one byte
+# (`generate::fault::Kind::Multibyte`), the seeds of a rule a platform and the dictionary of the
+# Tide targets (#2992).
+1926 = "semantic"
 # 1927.patch (anchors nested past the loader's budget: it ends in a timeout, not a crash) is found
 # by `semantic` through its generated mode, which ends a rule with a chain of anchored lists that
 # repeat one another through aliases (`generate::alias`), and the alias tokens of the Tide
 # targets' dictionary (#2993).
 1927 = "semantic"
 2272 = "kql"
+1928 = "semantic"   # a wrong value: `semantic`'s value oracle (#2991) turns it into a failure

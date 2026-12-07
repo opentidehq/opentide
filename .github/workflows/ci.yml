@@ -2108,8 +2108,10 @@ jobs:
   # publishing/ placeholder crate (its own lock, published) is checked for
   # everything. The advisory database is fetched fresh,
   # so a new advisory fails the next pull request until it is fixed or
-  # excepted with a reason in deny.toml. cargo-deny is the prebuilt release,
-  # checksum-checked, at the version pinned here.
+  # excepted with a reason in deny.toml. An exception that no longer matches
+  # fails the workspace run (`-D advisory-not-detected`), so it removes itself
+  # (docs/internal/supply-chain.md, "Advisories"). cargo-deny is the prebuilt
+  # release, checksum-checked, at the version pinned here.
   deny:
     name: Supply chain (cargo deny)
     needs: changes
@@ -2132,8 +2134,11 @@ jobs:
         with:
           tools: cargo-deny@0.20.2
           fallback: none
+      # `-D advisory-not-detected`: an `ignore` entry whose advisory no crate
+      # of the graph matches any more is an error, not a warning. The
+      # placeholder run below never has libafl, so the flag is for this run only.
       - name: cargo deny (workspace)
-        run: cargo deny --config deny.toml --locked check
+        run: cargo deny --config deny.toml --locked check -D advisory-not-detected
       # The crate that reserves `opentide` on crates.io: a workspace and lock of
       # its own, published, so every check applies.
       - name: cargo deny (publishing/ placeholder crate)
