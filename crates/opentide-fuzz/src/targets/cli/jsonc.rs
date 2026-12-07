@@ -42,8 +42,8 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         let template = template_for(u.int_in_range(0..=2)?, &value);
         (text, template)
     };
-    reference(&text);
-    round_trips(&text);
+    let _read = reference(&text);
+    let _merged = round_trips(&text);
     apply(op, &text, &template);
     Ok(())
 }
@@ -585,8 +585,10 @@ fn explain(text: &str, theirs: &Result<Value, String>) -> Vec<&'static str> {
 /// `jsonc::parse` reads what the independent reader reads, to the same
 /// value, and refuses what it refuses; each known leniency fails under its own
 /// code, any other disagreement under `jsonc_reference`.
-fn reference(text: &str) {
-    compare(text, &jsonc::parse(text));
+fn reference(text: &str) -> Result<Value, String> {
+    let theirs = jsonc::parse(text);
+    compare(text, &theirs);
+    theirs
 }
 
 fn compare(text: &str, theirs: &Result<Value, String>) {
@@ -603,10 +605,10 @@ fn compare(text: &str, theirs: &Result<Value, String>) {
 }
 
 /// A document merged with nothing is the document: the tree keeps every byte.
-fn round_trips(text: &str) {
-    if let Ok(out) = jsonc::merge(text, &Json::Object(opentide_cli::json::Object::new())) {
-        assert_eq!(out, text, "merging nothing changed the bytes");
-    }
+fn round_trips(text: &str) -> Option<String> {
+    let out = jsonc::merge(text, &Json::Object(opentide_cli::json::Object::new())).ok()?;
+    assert_eq!(out, text, "merging nothing changed the bytes");
+    Some(out)
 }
 
 fn merge_of(text: &str, template: &Json, keeping: bool) -> Result<String, jsonc::MergeError> {
@@ -1276,5 +1278,21 @@ mod tests {
         );
         assert_eq!(escape_controls("\"a\\\n\"", true), "\"a\\\n\"");
         assert_eq!(escape_controls("\"a\tb\"", false), "\"a\tb\"");
+    }
+
+    #[test]
+    fn a_reference_read_returns_what_the_parser_said_and_a_merge_of_nothing_the_text() {
+        assert_eq!(reference("[1, 2]"), Ok(serde_json::json!([1, 2])));
+        assert_eq!(
+            reference("{\"a\": /* c */ 1,}"),
+            Ok(serde_json::json!({"a": 1}))
+        );
+        assert!(reference("[1,").is_err());
+        assert_eq!(
+            round_trips("{\"a\": 1} // c"),
+            Some("{\"a\": 1} // c".to_owned())
+        );
+        assert_eq!(round_trips("{}"), Some("{}".to_owned()));
+        assert_eq!(round_trips("{\"a\": "), None);
     }
 }

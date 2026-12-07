@@ -466,6 +466,6 @@ mod tests {
         assert_eq!(at(1, &zeros), TEXT_LIMIT);
         assert_eq!(at(1, &[3]), TEXT_LIMIT + 3);
         assert!(at(2, &[0xff; 16]) > u64::from(u32::MAX));
-        assert!(at(3, &[0xff; 16]) <= u64::from(u16::MAX));
+        assert!(u16::try_from(at(3, &[0xff; 16])).is_ok());
     }
 }

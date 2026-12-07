@@ -86,6 +86,29 @@ const STRAY: &[&str] = &[
     "objects/rules",
 ];
 
+/// One edit of `bytes` at `at`: cut off there, a byte changed, a run (up to
+/// 16 bytes) removed, up to 16 bytes inserted, or a run (up to 40) repeated.
+fn apply_edit(kind: u32, at: usize, u: &mut Unstructured<'_>, bytes: &mut Vec<u8>) -> Result<()> {
+    match kind {
+        0 => bytes.truncate(at),
+        1 => bytes[at] = u.arbitrary()?,
+        2 => {
+            let end = (at + u.int_in_range(0..=16)?).min(bytes.len());
+            bytes.drain(at..end);
+        }
+        3 => {
+            let piece: Vec<u8> = u.arbitrary::<Vec<u8>>()?.into_iter().take(16).collect();
+            bytes.splice(at..at, piece);
+        }
+        _ => {
+            let end = (at + u.int_in_range(0..=40)?).min(bytes.len());
+            let copy = bytes[at..end].to_vec();
+            bytes.splice(at..at, copy);
+        }
+    }
+    Ok(())
+}
+
 /// Edits to `base` from the bytes: a file as an author leaves it, broken.
 fn edited(u: &mut Unstructured<'_>, base: &str) -> Result<Vec<u8>> {
     let mut bytes = base.as_bytes().to_vec();
@@ -94,23 +117,7 @@ fn edited(u: &mut Unstructured<'_>, base: &str) -> Result<Vec<u8>> {
             break;
         }
         let at = u.int_in_range(0..=bytes.len() - 1)?;
-        match u.int_in_range(0..=4)? {
-            0 => bytes.truncate(at),
-            1 => bytes[at] = u.arbitrary()?,
-            2 => {
-                let end = (at + u.int_in_range(0..=16)?).min(bytes.len());
-                bytes.drain(at..end);
-            }
-            3 => {
-                let piece: Vec<u8> = u.arbitrary::<Vec<u8>>()?.into_iter().take(16).collect();
-                bytes.splice(at..at, piece);
-            }
-            _ => {
-                let end = (at + u.int_in_range(0..=40)?).min(bytes.len());
-                let copy = bytes[at..end].to_vec();
-                bytes.splice(at..at, copy);
-            }
-        }
+        apply_edit(u.int_in_range(0..=4)?, at, u, &mut bytes)?;
     }
     Ok(bytes)
 }
@@ -222,5 +229,64 @@ mod tests {
             assert!(run(&mut u).is_ok(), "{first}");
             assert!(u.len() < bytes.len() - 2, "{first}: little was read");
         }
+    }
+    #[test]
+    fn the_size_of_a_workspace_is_a_few_kilobytes() {
+        assert_eq!(MAX_BYTES, 24_576);
+    }
+
+    #[test]
+    fn an_edit_cuts_changes_removes_inserts_or_repeats() {
+        let base = b"abcdefghij".to_vec();
+        let edit = |kind, at, input: &[u8]| {
+            let mut bytes = base.clone();
+            apply_edit(kind, at, &mut Unstructured::new(input), &mut bytes).expect("an edit");
+            bytes
+        };
+        assert_eq!(edit(0, 3, &[]), b"abc");
+        assert_eq!(edit(1, 3, b"Z"), b"abcZefghij");
+        // A run of the first byte's remainder by 17, from `at`.
+        assert_eq!(edit(2, 2, &[3]), b"abfghij");
+        assert_eq!(edit(2, 8, &[9]), b"abcdefgh");
+        let mut grew = false;
+        for seed in 0..40_u8 {
+            let input: Vec<u8> = (0..24)
+                .map(|i| seed.wrapping_mul(7).wrapping_add(i))
+                .collect();
+            let inserted = edit(3, 4, &input);
+            assert!(inserted.len() <= base.len() + 16, "{inserted:?}");
+            assert_eq!(&inserted[..4], b"abcd");
+            grew |= inserted.len() > base.len();
+        }
+        assert!(grew, "an insert never added a byte");
+        let repeated = edit(4, 2, &[4]);
+        assert_eq!(repeated.len(), base.len() + 4, "{repeated:?}");
+        assert_eq!(&repeated[2..6], &repeated[6..10], "{repeated:?}");
+    }
+
+    #[test]
+    fn an_edited_file_is_the_base_cut_changed_removed_or_grown() {
+        let base = "0123456789".repeat(8);
+        let (mut same, mut shorter, mut longer, mut changed) = (0, 0, 0, 0);
+        for seed in 0..500_u32 {
+            let bytes: Vec<u8> = (0..200)
+                .map(|i| (seed.wrapping_mul(31).wrapping_add(i * 7) >> 1) as u8)
+                .collect();
+            let out = edited(&mut Unstructured::new(&bytes), &base).expect("an edit");
+            match out.len().cmp(&base.len()) {
+                std::cmp::Ordering::Less => shorter += 1,
+                std::cmp::Ordering::Greater => longer += 1,
+                std::cmp::Ordering::Equal if out == base.as_bytes() => same += 1,
+                std::cmp::Ordering::Equal => changed += 1,
+            }
+        }
+        assert!(
+            same > 10 && shorter > 50 && longer > 50 && changed > 10,
+            "{same} {shorter} {longer} {changed}"
+        );
+        assert_eq!(
+            edited(&mut Unstructured::new(&[]), "").expect("an edit"),
+            b""
+        );
     }
 }
