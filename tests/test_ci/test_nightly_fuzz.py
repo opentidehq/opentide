@@ -1262,7 +1262,7 @@ def test_the_plan_downloads_the_corpus_runs_reach_and_narrows_from_it(
     )
     args = argparse.Namespace(
         config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
-        no_corpus=False, reach=None, fetch_reach=tmp_path / "prev", root=root,
+        no_corpus=False, weekly=False, week="", reach=None, fetch_reach=tmp_path / "prev", root=root,
     )  # fmt: skip
     assert nf.plan(args, Gh(artifacts=artifacts)) == 0
     assert asked and asked[0][2] == "77" and "fuzz-reach" in asked[0]
@@ -1286,7 +1286,7 @@ def test_a_corpus_run_with_no_reach_instruments_every_crate(
     )
     args = argparse.Namespace(
         config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
-        no_corpus=False, reach=None, fetch_reach=tmp_path / "prev", root=tmp_path,
+        no_corpus=False, weekly=False, week="", reach=None, fetch_reach=tmp_path / "prev", root=tmp_path,
     )  # fmt: skip
     assert nf.plan(args, Gh(artifacts=artifacts)) == 0
     shards = json.loads((tmp_path / "plan" / "shards.json").read_text())
@@ -1313,7 +1313,7 @@ def test_a_plan_that_wants_no_baseline_asks_for_none(
     folder = reach_folder(tmp_path, {"kql": KQL}, ALL)
     args = argparse.Namespace(
         config=CONFIG, targets_file=None, only="kql", minutes="", out=tmp_path / "plan",
-        no_corpus=True, reach=folder, fetch_reach=None, root=root, baseline="never",
+        no_corpus=True, weekly=False, week="", reach=folder, fetch_reach=None, root=root, baseline="never",
     )  # fmt: skip
     assert nf.plan(args) == 0
     assert "baseline-count=0" in capsys.readouterr().out
