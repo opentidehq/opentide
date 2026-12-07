@@ -111,7 +111,7 @@ pub fn target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let pieces = pieces_of(rest(u));
     let text = plant(&secrets, &pieces);
     cli(&secrets, &text);
-    cassette(&secrets, &text, &pieces);
+    let _masked = cassette(&secrets, &text, &pieces);
     Ok(())
 }
 
@@ -177,10 +177,11 @@ fn cli(secrets: &[String; 2], text: &str) {
     oracles::no_secret(&planted, &masked);
 }
 
-fn cassette(secrets: &[String; 2], text: &str, pieces: &[String]) {
+fn cassette(secrets: &[String; 2], text: &str, pieces: &[String]) -> String {
     let redaction = Redaction::new(secrets.iter().cloned());
     let planted = checkable(secrets, CASSETTE_MASK);
-    oracles::no_secret(&planted, &redaction.text(text));
+    let masked = redaction.text(text);
+    oracles::no_secret(&planted, &masked);
     oracles::no_secret(
         &planted,
         &redaction.url(text.lines().next().unwrap_or_default()),
@@ -197,6 +198,7 @@ fn cassette(secrets: &[String; 2], text: &str, pieces: &[String]) {
     let json = serde_json::json!({"k": text, "token": text}).to_string();
     let body = redaction.body(json.as_bytes());
     oracles::no_secret(&planted, &String::from_utf8_lossy(&body));
+    masked
 }
 
 #[cfg(test)]
@@ -386,5 +388,36 @@ mod tests {
         let mut u = Unstructured::new(&bytes);
         assert!(target(&mut u).is_ok());
         assert_eq!(u.len(), 0);
+    }
+
+    #[test]
+    fn a_piece_of_no_length_is_followed_by_the_secret_bare() {
+        let secrets = ["Secret0one".to_owned(), "Secret2two".to_owned()];
+        assert_eq!(
+            plant(&secrets, &[String::new()]),
+            "Secret0one\nSecret0one\nSecret2two\n"
+        );
+        assert_eq!(plant(&secrets, &[]), "Secret0one\nSecret2two\n");
+    }
+
+    #[test]
+    fn a_secret_the_mask_spells_is_no_check_for_the_output() {
+        let secrets = ["abcdefgh".to_owned(), "zzzzzzzz".to_owned()];
+        assert_eq!(checkable(&secrets, "***"), ["abcdefgh", "zzzzzzzz"]);
+        assert_eq!(checkable(&secrets, "xxabcdefghxx"), ["zzzzzzzz"]);
+        assert!(checkable(&secrets, "abcdefgh zzzzzzzz").is_empty());
+    }
+
+    #[test]
+    fn the_cassettes_redaction_masks_the_text_it_is_given() {
+        let secrets = ["Secret0one".to_owned(), "Secret2two".to_owned()];
+        let pieces = vec!["a".to_owned(), "bb".to_owned()];
+        let text = plant(&secrets, &pieces);
+        let masked = cassette(&secrets, &text, &pieces);
+        assert!(masked.contains(CASSETTE_MASK), "{masked}");
+        assert!(
+            !masked.contains("Secret0one") && !masked.contains("Secret2two"),
+            "{masked}"
+        );
     }
 }
