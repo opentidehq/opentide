@@ -294,11 +294,25 @@ pub open spec fn end_or(r: Result<int, int>) -> int {
     }
 }
 
+/// How far an answer of [`quoted_body`] over `len` bytes read: to the end
+/// after the close, or past where the string was left unclosed and the byte
+/// after it (a `\`'s next byte), within the text.
+pub open spec fn reach(len: int, r: Result<int, int>) -> int {
+    match r {
+        Ok(e) => e,
+        Err(f) => if f + 2 <= len {
+            f + 2
+        } else {
+            len
+        },
+    }
+}
+
 /// The plain scan of a body from `from`, a byte at a time: `quoted_ref`.
 /// `reads` counts every byte the loop reads, as it reads it: each byte up to
-/// where it answers once, and at most two more (a `\`'s next byte where it
-/// fails, and under [`Escape::Prev`] the byte before `from`, read once and
-/// then carried).
+/// how far it read (`reach`) once, and under [`Escape::Prev`] the byte before
+/// `from`, read once and then carried; so at most two more than where it
+/// answers.
 pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int>) -> (r: Result<
     usize,
     usize,
@@ -308,6 +322,12 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
     ensures
         res(r) == quoted_ref(b@, rule, from as int),
         old(reads)@ <= final(reads)@ <= old(reads)@ + (end_or(res(r)) - from) + 2,
+        final(reads)@ <= old(reads)@ + (reach(b@.len() as int, res(r)) - from) + if rule.escape
+            is Backslash {
+            0int
+        } else {
+            1int
+        },
 {
     let backslash = match rule.escape {
         Escape::Backslash => true,
