@@ -17,6 +17,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# `fuzz smoke` prints a crash input in the log, to replay it with `base64 -d`.
+base64.workspace = true
 clap.workspace = true
 # `parallel::in_order`: a run's cases on every core, in order.
 rayon.workspace = true

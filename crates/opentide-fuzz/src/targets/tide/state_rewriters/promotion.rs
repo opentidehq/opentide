@@ -150,15 +150,16 @@ fn promoted_values(
     (values, moves, keeps)
 }
 
-/// Promotes `statuses` to `target` in `text` and checks what came out.
-fn promote(target: &str, statuses: &[String], text: &str) {
+/// Promotes `statuses` to `target` in `text` and checks what came out. Returns whether it
+/// took the text: `false` for one over [`MAX_TEXT`] or one that starts with a byte order mark.
+fn promote(target: &str, statuses: &[String], text: &str) -> bool {
     // A byte order mark is the host's to strip (`document.source()` is the
     // text without it), so a text that starts with one is not a source.
     if text.len() > MAX_TEXT || text.starts_with('\u{feff}') {
-        return;
+        return false;
     }
     let Ok(document) = node::load(text) else {
-        return;
+        return true;
     };
     let result = promote_block_statuses(&document, statuses, target);
     let (expected, moves, _) = promoted_values(&document, statuses, target);
@@ -207,6 +208,7 @@ fn promote(target: &str, statuses: &[String], text: &str) {
             );
         }
     }
+    true
 }
 
 /// Whether `error` is one a file like this may give.
@@ -496,5 +498,61 @@ mod tests {
         let block = "configurations:\n  s:\n    status: |\n      A\n";
         let document = node::load(block).unwrap();
         assert!(error_is_expected(&spurious, &document, "B", block));
+    }
+
+    #[test]
+    fn a_text_over_the_limit_or_with_a_byte_order_mark_is_not_taken() {
+        let statuses = ["Draft".to_owned()];
+        assert!(promote("Production", &statuses, "name: R\n"));
+        assert!(promote("Production", &statuses, &" ".repeat(MAX_TEXT)));
+        assert!(!promote("Production", &statuses, &" ".repeat(MAX_TEXT + 1)));
+        assert!(!promote("Production", &statuses, "\u{feff}name: R\n"));
+        // Not YAML at all: taken, and nothing to check.
+        assert!(promote("Production", &statuses, "a: [\n"));
+    }
+
+    #[test]
+    fn the_modes_take_the_rest_or_draw_a_rule() {
+        let left = |data: &[u8]| {
+            let mut u = Unstructured::new(data);
+            promotion(&mut u).expect("a long input is read");
+            u.len()
+        };
+        let long = |mode: u8, fill: u8| {
+            let mut data = vec![fill; 4000];
+            data[0] = mode;
+            data
+        };
+        // 0 reads the rest, and 2 draws splice spans from what it has.
+        assert_eq!(left(&long(0, b'a')), 0);
+        assert_eq!(left(&long(3, b'a')), 0);
+        // 1 draws a target, statuses and a rule from the bytes, and leaves the rest.
+        assert!(left(&long(1, 0x41)) > 0);
+        assert!(left(&long(4, 0x41)) > 0);
+        assert_eq!(left(&long(255, b'a')), left(&long(0, b'a')));
+    }
+
+    #[test]
+    fn a_generated_rule_has_a_target_statuses_and_platform_blocks() {
+        let mut seen_blocks = false;
+        for seed in 0..40u32 {
+            let data: Vec<u8> = (0..300u32)
+                .map(|at| u8::try_from((at * 37 + seed * 101) % 256).unwrap_or(0))
+                .collect();
+            let Ok((target, statuses, text)) = generated(&mut Unstructured::new(&data)) else {
+                continue;
+            };
+            assert!((1..=3).contains(&statuses.len()), "{statuses:?}");
+            assert!(text.starts_with("name: Rule"), "{text:?}");
+            assert!(text.contains("configurations:"), "{text:?}");
+            assert!(!target.chars().all(char::is_whitespace) || target.is_empty());
+            seen_blocks |= text.contains("status");
+        }
+        assert!(seen_blocks);
+        // Every status is of the pool, or drawn from the bytes.
+        let data = [0u8; 64];
+        let (target, statuses, _) = generated(&mut Unstructured::new(&data)).unwrap();
+        assert_eq!(target, TARGETS[0]);
+        assert_eq!(statuses, [STATUSES[0]]);
     }
 }

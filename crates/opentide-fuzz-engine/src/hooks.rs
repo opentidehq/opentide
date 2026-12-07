@@ -16,7 +16,9 @@
 use libafl::Error;
 use libafl::observers::cmp::{CmpMap, CmpValues};
 use libafl_bolts::HasLen;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed,
+};
 use std::sync::{Mutex, PoisonError};
 
 /// How many comparisons one execution logs; the rest are dropped.
@@ -53,6 +55,8 @@ pub struct CmpLog<const N: usize> {
     width: [AtomicU8; N],
     /// Entries a site may log (0: no bound).
     per_site: AtomicU8,
+    /// Whether comparisons are logged at all; off, CmpLog has nothing to replace.
+    enabled: AtomicBool,
     /// Which clear the allowances below belong to.
     generation: AtomicU32,
     /// Per site: the generation (high 32 bits), a tag of the site's key (next 16) and the entries
@@ -83,6 +87,7 @@ impl<const N: usize> CmpLog<N> {
             right: [const { AtomicU64::new(0) }; N],
             width: [const { AtomicU8::new(0) }; N],
             per_site: AtomicU8::new(DEFAULT_PER_SITE),
+            enabled: AtomicBool::new(true),
             generation: AtomicU32::new(1),
             sites: [const { AtomicU64::new(0) }; SITES],
         }
@@ -91,6 +96,11 @@ impl<const N: usize> CmpLog<N> {
     /// Sets how many entries a site may log between clears (0: no bound).
     pub fn set_per_site(&self, most: u8) {
         self.per_site.store(most, Relaxed);
+    }
+
+    /// Turns the logging on or off; off, [`record`](Self::record) drops every comparison.
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Relaxed);
     }
 
     /// Whether the site of this comparison has used its allowance; counts one otherwise.
@@ -131,7 +141,8 @@ impl<const N: usize> CmpLog<N> {
     /// not one LLVM emits; both are dropped, as are entries past the capacity.
     #[inline]
     pub fn record(&self, left: u64, right: u64, width: u8, left_is_constant: bool) {
-        if left == right
+        if !self.enabled.load(Relaxed)
+            || left == right
             || !matches!(width, 1 | 2 | 4 | 8)
             || self.site_is_full(left, right, width, left_is_constant)
         {
@@ -237,6 +248,13 @@ pub fn clear_log() {
 /// Sets how many entries one comparison site may log between clears (0: no bound).
 pub fn set_per_site(most: u8) {
     LOG.set_per_site(most);
+}
+
+/// Turns the comparison log on or off (on by default): with it off, CmpLog's input-to-state
+/// replacement has no operands to work from, which is what `smoke` uses to show that it is
+/// what solves `magic`.
+pub fn set_cmplog(on: bool) {
+    LOG.set_enabled(on);
 }
 
 /// What the log held when it was cleared, summed: `(clears, entries, clears that dropped some)`.
@@ -515,6 +533,18 @@ mod tests {
         }
         assert_eq!(log.len(), 50);
         assert_eq!(log.attempts(), 50);
+    }
+
+    #[test]
+    fn a_log_that_is_off_keeps_nothing_and_on_again_keeps_what_follows() {
+        let log = CmpLog::<8>::new();
+        log.set_enabled(false);
+        log.record(1, 2, 4, true);
+        log.record(3, 4, 8, false);
+        assert_eq!((log.len(), log.attempts()), (0, 0));
+        log.set_enabled(true);
+        log.record(1, 2, 4, true);
+        assert_eq!(log.len(), 1);
     }
 
     #[test]

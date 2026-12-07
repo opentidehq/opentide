@@ -150,6 +150,14 @@ id = "lucene-elasticsearch-fuzziness"
 reason = "Lucene's QueryParser reads `~0.7` as a legacy similarity; Elasticsearch's query_string parses fuzziness with Fuzziness.fromString and fails on a fraction, so ours reports lucene_fuzzy."
 paths = ["crates/testdata/conformance/external/lucene-queryparser/cases.tsv:61"]
 
+[[lucene]]
+id = "lucene-regexp-with-no-field-is-lenient"
+reason = "A `/regexp/` with no field that Lucene's RegExp refuses. Lucene's QueryParser fails the whole query, but Elasticsearch's query_string with no field searches every field (`*`) leniently, so the term silently matches nothing and the query runs; live Elasticsearch 8.19 to 9.x answers OK (crates/testdata/oracles/elasticsearch/expected.tsv, lucene/regexp_unclosed_class_default_field.lucene). Ours reports lucene_regexp as a warning there, and as an error once the term has a field, where Lucene and Elasticsearch both fail it, so it is not in the reject set the oracle compares."
+paths = [
+  "crates/testdata/oracles/lucene/regexp_default_field_ends_too_early.lucene",
+  "crates/testdata/oracles/lucene/regexp_default_field_unclosed_group.lucene",
+]
+
 # ---------------------------------------------------------------------------
 # YARA: YARA-X 1.23.0 (the yara-x wheel), the language (#1225)
 # (scripts/engine/oracles/yara/oracle.py). A [[yara]] entry also has `check`:

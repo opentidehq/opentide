@@ -11,8 +11,10 @@
 //! What the tables leave out is a short list here: the boolean words and comparison words some
 //! languages' lexers know that no highlight capture of their own names.
 //!
-//! Only the language targets have one: a target named for a query language
-//! (`opentide_core::LanguageId::QUERY_LANGUAGES`). Every other target's is empty.
+//! The language targets have one: a target named for a query language
+//! (`opentide_core::LanguageId::QUERY_LANGUAGES`). The Tide file targets (`semantic`, `tide`,
+//! `from_node`) have a short one of their own, [`TIDE_TOKENS`] and [`ALIAS_TOKENS`] (#2992, #2993). Every other target's is
+//! empty.
 
 use std::collections::BTreeSet;
 
@@ -31,20 +33,6 @@ pub fn language(target: &str) -> Option<LanguageId> {
 /// comparison words and the literals a query is made of.
 fn extra(language: LanguageId) -> &'static [&'static str] {
     match language {
-        LanguageId::Kql => &[
-            "and",
-            "or",
-            "not",
-            "has",
-            "contains",
-            "startswith",
-            "endswith",
-            "in",
-            "!in",
-            "between",
-            "=~",
-            "!~",
-        ],
         LanguageId::Spl => &[
             "AND",
             "OR",
@@ -100,6 +88,50 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
     }
 }
 
+/// The targets that read a Tide object file (YAML) and have a dictionary.
+pub const TIDE_TARGETS: &[&str] = &["semantic", "tide", "from_node"];
+
+/// What a byte mutation of a YAML file rarely writes by chance (#2993): an anchor, an alias, an
+/// alias and the comma that follows it in a list, for the first anchors a document names
+/// (`generate::alias` names a chain's `a0`, `a1`, ...) and the merge key.
+pub const ALIAS_TOKENS: &[&str] = &[
+    "&a0 ",
+    "&a1 ",
+    "&a2 ",
+    "*a0",
+    "*a1",
+    "*a2",
+    "*a3",
+    "*a0, ",
+    "*a1, ",
+    "*a2, ",
+    "*a3, ",
+    "<<: *a0\n",
+];
+
+/// What a byte mutation of a YAML rule rarely writes by chance (#2992): characters of more than
+/// one byte (two, three and four: `é`, `日`, `😀`), which a model that treats a scalar's last
+/// byte as its last character fails on (#1926), and the closing quotes and unit letters of the
+/// durations (`1h`, `30m`) such a character is put after.
+pub const TIDE_TOKENS: &[&str] = &[
+    "\u{e9}",
+    "\u{df}",
+    "\u{65e5}",
+    "\u{20ac}",
+    "\u{1f600}",
+    "\u{1f525}",
+    "\u{200b}",
+    "h",
+    "m",
+    "d",
+    "s",
+    "1h",
+    "5m",
+    "1d",
+    "\"",
+    "'",
+];
+
 /// The tokens of a language: its keywords and punctuation, its function names and what
 /// `extra` adds, each once and none empty, sorted.
 pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
@@ -116,9 +148,16 @@ pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The dictionary of the target called `target`: the tokens of its language, none for a target
-/// that is not one.
+/// The dictionary of the target called `target`: the tokens of its language, [`TIDE_TOKENS`] and
+/// [`ALIAS_TOKENS`] for a Tide file target, none for any other.
 pub fn tokens(target: &str) -> Vec<Vec<u8>> {
+    if TIDE_TARGETS.contains(&target) {
+        return TIDE_TOKENS
+            .iter()
+            .chain(ALIAS_TOKENS)
+            .map(|token| token.as_bytes().to_vec())
+            .collect();
+    }
     language(target).map(language_tokens).unwrap_or_default()
 }
 
@@ -240,10 +279,119 @@ mod tests {
 
     #[test]
     fn other_targets_have_no_dictionary() {
-        for target in ["magic", "tide", "config", "cli", "serve", "nope", ""] {
+        for target in ["magic", "config", "cli", "serve", "lint", "nope", ""] {
             assert!(tokens(target).is_empty(), "{target}");
         }
         assert_eq!(language("kql"), Some(LanguageId::Kql));
         assert_eq!(language("tide"), None);
+    }
+
+    /// #2992: the Tide file targets write characters of every length into a rule.
+    #[test]
+    fn the_tide_targets_have_multi_byte_tokens_of_every_length() {
+        for target in TIDE_TARGETS {
+            let dictionary = tokens(target);
+            for length in 2..=4 {
+                assert!(
+                    dictionary.iter().any(|token| {
+                        std::str::from_utf8(token)
+                            .is_ok_and(|text| text.chars().count() == 1 && text.len() == length)
+                    }),
+                    "{target} has no character of {length} bytes"
+                );
+            }
+        }
+    }
+
+    /// #2993: the Tide file targets write anchors and aliases into a file.
+    #[test]
+    fn the_tide_targets_have_alias_tokens() {
+        for target in TIDE_TARGETS {
+            let dictionary = tokens(target);
+            for word in [&b"&a0 "[..], b"*a0", b"*a0, "] {
+                assert!(dictionary.iter().any(|token| token == word), "{target}");
+            }
+        }
+    }
+
+    /// The words of `extra` that neither the highlight table nor the catalog of the language lists.
+    fn only_in_extra(language: LanguageId) -> Vec<&'static str> {
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        if let Some(table) = opentide_highlight::keywords(language) {
+            listed.extend(table.iter().map(|(token, _)| *token));
+        }
+        listed.extend(opentide_highlight::function_names(language).iter().copied());
+        extra(language)
+            .iter()
+            .copied()
+            .filter(|word| !listed.contains(word))
+            .collect()
+    }
+
+    #[test]
+    fn the_words_only_the_extras_know_are_in_the_dictionary_of_their_language() {
+        let pinned: &[(LanguageId, &[&str])] = &[
+            (LanguageId::Spl, &["index=", "earliest=", "latest="]),
+            (LanguageId::Esql, &["is null", "is not null"]),
+            (LanguageId::Eql, &["true", "false", "null"]),
+            (
+                LanguageId::Yara,
+                &[
+                    "true",
+                    "false",
+                    "filesize",
+                    "entrypoint",
+                    "uint8",
+                    "uint32",
+                    "all of them",
+                ],
+            ),
+            (
+                LanguageId::Yaral,
+                &["true", "false", "$e", "$e.metadata.event_type"],
+            ),
+        ];
+        for (language, words) in pinned {
+            // The tables do not list them: only `extra` can put them in.
+            assert_eq!(&only_in_extra(*language), words, "{language:?}");
+            let tokens = language_tokens(*language);
+            for word in *words {
+                assert!(
+                    tokens.iter().any(|token| token == word.as_bytes()),
+                    "{language:?}: `{word}` is not in the dictionary"
+                );
+            }
+        }
+        // KQL has no extras: its highlight table lists every word its lexer reads as one.
+        let kql = language_tokens(LanguageId::Kql);
+        for word in [
+            "and",
+            "or",
+            "not",
+            "has",
+            "contains",
+            "startswith",
+            "endswith",
+            "in",
+            "!in",
+            "between",
+            "=~",
+            "!~",
+        ] {
+            assert!(
+                kql.iter().any(|token| token == word.as_bytes()),
+                "kql: `{word}`"
+            );
+        }
+        // Every word `extra` adds is in, whatever the tables hold.
+        for language in LanguageId::QUERY_LANGUAGES {
+            let tokens = language_tokens(*language);
+            for word in extra(*language) {
+                assert!(
+                    tokens.iter().any(|token| token == word.as_bytes()),
+                    "{language:?}: `{word}` is not in the dictionary"
+                );
+            }
+        }
     }
 }

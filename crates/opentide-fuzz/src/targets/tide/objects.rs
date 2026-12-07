@@ -30,6 +30,7 @@ use crate::Target;
 use crate::generate::config::{self, Config};
 use crate::generate::objects::{self, Object, ObjectKind};
 use crate::generate::{Draw, vocab};
+use crate::generate::{alias, fault, render};
 use crate::input::rest;
 use crate::oracles;
 
@@ -91,6 +92,14 @@ pub fn objects_from(u: &mut Unstructured<'_>) -> Object {
     objects::object(&mut Draw::new(u))
 }
 
+/// How often the generated mode of `semantic` ends a short text of its rule (a duration) with a
+/// character of more than one byte: one rule in this many (#2992).
+const MULTIBYTE_ONE_IN: u8 = 3;
+
+/// How often the generated mode of `semantic` ends its rule with a chain of anchors and aliases
+/// (`generate::alias`): one rule in this many (#2993).
+const ALIAS_ONE_IN: u8 = 4;
+
 /// The generated mode of `semantic`: a rule and a configuration folder drawn
 /// together, the folder written into the workspace the rule is validated in.
 /// A rule of any revision, valid or with one field wrong, over a folder that
@@ -102,8 +111,16 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
     } else {
         ObjectKind::RuleV1_0
     };
-    let rule = objects::of_kind(&mut draw, kind);
+    let mut rule = objects::of_kind(&mut draw, kind);
     let config = config::configuration(&mut draw);
+    // After every other choice, so that an input saved before this one reads as it did (#1926).
+    if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(&mut draw, &mut rule.value).is_some() {
+        rule.text = render::yaml(&mut draw, &rule.value);
+    }
+    // After the multi-byte step, for the same reason (#1927).
+    if draw.chance(1, ALIAS_ONE_IN) {
+        rule.text.push_str(&alias::chain(&mut draw));
+    }
     if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
     {
         super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref(), false);
@@ -138,7 +155,9 @@ const SCHEMAS: &[&str] = &[
 
 fn revisions_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     match mode(u) {
-        Mode::Raw => revisions(rest(u)),
+        Mode::Raw => {
+            revisions(rest(u));
+        }
         Mode::Generated => {
             let mut draw = Draw::new(u);
             let kind = draw.pick(&ObjectKind::ALL);
@@ -160,8 +179,9 @@ fn revisions_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// read}`) and, when it reads, through the migrations
 /// (`migration::{path, chain}`, `TideObject::migrate_to`). A migrated object
 /// validates: written and read back through the registry it is the same
-/// object, and migrating it again changes nothing.
-pub fn revisions(data: &[u8]) {
+/// object, and migrating it again changes nothing. Returns whether `data` was a document the
+/// registry was asked about.
+pub fn revisions(data: &[u8]) -> bool {
     // A reader that keeps repeated keys reads whatever the strict one reads,
     // with at least as many entries.
     if let Ok(text) = std::str::from_utf8(data)
@@ -175,7 +195,7 @@ pub fn revisions(data: &[u8]) {
         );
     }
     let Ok(document) = node::load_bytes(data) else {
-        return;
+        return false;
     };
     for family in FAMILIES {
         let selected = dispatch::select(&document, family);
@@ -200,12 +220,15 @@ pub fn revisions(data: &[u8]) {
             continue;
         };
         match &read.result {
-            Ok(object) => migrate(family, &read.selection, object),
+            Ok(object) => {
+                migrate(family, &read.selection, object);
+            }
             Err(errors) => {
                 assert!(!errors.is_empty(), "{family}: a failed read with no error");
             }
         }
     }
+    true
 }
 
 fn entry_count(document: &node::Document) -> usize {
@@ -215,7 +238,8 @@ fn entry_count(document: &node::Document) -> usize {
     })
 }
 
-fn migrate(family: &str, selection: &Selection, object: &TideObject) {
+/// Returns how many revisions of the family the object was migrated towards.
+fn migrate(family: &str, selection: &Selection, object: &TideObject) -> usize {
     let newest = revisions::newest(family).map(|revision| revision.identifier);
     let moved = object.clone().into_newest();
     assert_eq!(
@@ -237,7 +261,9 @@ fn migrate(family: &str, selection: &Selection, object: &TideObject) {
         &moved,
     );
     let from = selection.revision().identifier;
+    let mut towards = 0;
     for target in revisions::revisions_of(family) {
+        towards += 1;
         match migration::path(from, target.identifier) {
             Ok(path) => {
                 // The chain a migration walks ends at the target.
@@ -294,6 +320,7 @@ fn migrate(family: &str, selection: &Selection, object: &TideObject) {
             "{family}: the chain skips a revision"
         );
     }
+    towards
 }
 
 // --- config_resolve -----------------------------------------------------------
@@ -303,24 +330,7 @@ const CONFIG_ROOT: &str = "<root>/ws/.opentide/configurations";
 fn config_resolve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     match mode(u) {
         Mode::Raw => {
-            // `<file byte><text>`, one file for each `\0`-separated part.
-            let mut files: Vec<(String, String)> = Vec::new();
-            for part in rest(u).split(|b| *b == 0) {
-                let Some((&pick, text)) = part.split_first() else {
-                    continue;
-                };
-                let Ok(text) = std::str::from_utf8(text) else {
-                    continue;
-                };
-                let name = CONFIGURATION_FILES
-                    .get(usize::from(pick) % CONFIGURATION_FILES.len())
-                    .copied()
-                    .unwrap_or("deployment.toml");
-                if !files.iter().any(|(existing, _)| existing == name) {
-                    files.push((name.to_owned(), text.to_owned()));
-                }
-            }
-            config_resolve(&files, None);
+            config_resolve(&raw_files(rest(u)), None);
         }
         Mode::Generated => {
             let mut draw = Draw::new(u);
@@ -340,6 +350,27 @@ fn config_resolve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `<file byte><text>`, one file for each `\0`-separated part: the file the byte picks, once.
+fn raw_files(data: &[u8]) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for part in data.split(|b| *b == 0) {
+        let Some((&pick, text)) = part.split_first() else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(text) else {
+            continue;
+        };
+        let name = CONFIGURATION_FILES
+            .get(usize::from(pick) % CONFIGURATION_FILES.len())
+            .copied()
+            .unwrap_or("deployment.toml");
+        if !files.iter().any(|(existing, _)| existing == name) {
+            files.push((name.to_owned(), text.to_owned()));
+        }
+    }
+    files
 }
 
 /// Whether `path`, less its last step, leads somewhere in `tree`: a finding
@@ -393,8 +424,8 @@ fn json_of(tree: &opentide_schema::tree::NodeRef) -> Json {
 /// text): each file parsed, checked as a buffer and as text, the folder
 /// resolved, its layers merged, `lint` and `sharing` read. Every finding
 /// lands on a key of its document, carries a code, and the merge keeps what
-/// it was given.
-pub fn config_resolve(files: &[(String, String)], lint: Option<&str>) {
+/// it was given. Returns how many of the files are TOML.
+pub fn config_resolve(files: &[(String, String)], lint: Option<&str>) -> usize {
     let parsed = check_files(files);
     check_merge(&parsed);
     check_sharing(&parsed);
@@ -404,6 +435,7 @@ pub fn config_resolve(files: &[(String, String)], lint: Option<&str>) {
     {
         let _ = parse_lint_config(Some(tree.node()));
     }
+    parsed.len()
 }
 
 type Parsed = Vec<(String, opentide_schema::tree::NodeRef)>;
@@ -427,15 +459,7 @@ fn check_files(files: &[(String, String)]) -> Parsed {
         {
             assert!(!finding.code.is_empty(), "{name}: {finding:?}");
             if let Some(tree) = &document {
-                // A finding of the file's own text names a key of it, or of
-                // the bundled file of the same name it is layered onto.
-                if finding.file_path.as_deref() == Some(path.as_str()) {
-                    let layered = layered_json(name, tree);
-                    assert!(
-                        lands(&layered, &finding.field_path),
-                        "{name}: {finding:?} is on no key of\n{text}"
-                    );
-                }
+                own_finding_lands(name, &path, text, tree, &finding);
             }
         }
         if let Some(tree) = document {
@@ -445,9 +469,28 @@ fn check_files(files: &[(String, String)]) -> Parsed {
     parsed
 }
 
+/// A finding of the file's own text names a key of it, or of the bundled file of the same name it
+/// is layered onto. One about another file is not held to this.
+fn own_finding_lands(
+    name: &str,
+    path: &str,
+    text: &str,
+    tree: &opentide_schema::tree::NodeRef,
+    finding: &opentide_schema::configuration::Finding,
+) {
+    if finding.file_path.as_deref() == Some(path) {
+        let layered = layered_json(name, tree);
+        assert!(
+            lands(&layered, &finding.field_path),
+            "{name}: {finding:?} is on no key of\n{text}"
+        );
+    }
+}
+
 /// The merge keeps what it is given: one layer is itself, and the keys of
-/// every layer are in the result.
-fn check_merge(parsed: &Parsed) {
+/// every layer are in the result. Returns how many keys it found in the result.
+fn check_merge(parsed: &Parsed) -> usize {
+    let mut kept = 0;
     let nodes: Vec<_> = parsed.iter().map(|(_, tree)| tree.node()).collect();
     if let Ok(merged) = merge_layers(nodes.iter().copied()) {
         let merged_json = json_of(&merged);
@@ -459,6 +502,7 @@ fn check_merge(parsed: &Parsed) {
                             map.contains_key(key.as_str()),
                             "{name}: the merge lost the key {key:?}"
                         );
+                        kept += 1;
                     }
                 }
             }
@@ -473,10 +517,12 @@ fn check_merge(parsed: &Parsed) {
             );
         }
     }
+    kept
 }
 
-/// Sharing: every `sharing.toml` layer, with the bundled statuses.
-fn check_sharing(parsed: &Parsed) {
+/// Sharing: every `sharing.toml` layer, with the bundled statuses. Returns how many layers there
+/// were.
+fn check_sharing(parsed: &Parsed) -> usize {
     let statuses = checks::bundled_status_names();
     let tlp: Vec<String> = crate::generate::pools::vocabulary("tlp").to_vec();
     let sharing_layers: Vec<_> = parsed
@@ -502,10 +548,12 @@ fn check_sharing(parsed: &Parsed) {
     {
         assert!(sharing.blocks.is_empty(), "blocks left after an error");
     }
+    sharing_layers.len()
 }
 
-/// The folder resolves, or says why not; its findings land in the merge.
-fn check_folder(files: &[(String, String)], parsed: &Parsed) {
+/// The folder resolves, or says why not; its findings land in the merge. Returns how many
+/// findings it checked, `None` when the folder does not resolve.
+fn check_folder(files: &[(String, String)], parsed: &Parsed) -> Option<usize> {
     let folder = Folder {
         path: CONFIG_ROOT.to_owned(),
         files: files.to_vec(),
@@ -518,7 +566,9 @@ fn check_folder(files: &[(String, String)], parsed: &Parsed) {
     };
     if let Ok(resolved) = resolve(&instance) {
         let merged = json_of(&resolved.tree);
+        let mut checked = 0;
         for finding in resolved.issues() {
+            checked += 1;
             assert!(!finding.code.is_empty(), "{finding:?}");
             // A finding names the file it is about (`context.file`) and the
             // path in that file; one with no file is on the merged tree.
@@ -541,7 +591,9 @@ fn check_folder(files: &[(String, String)], parsed: &Parsed) {
         let _ = parse_lint_config(resolved.get("lint"));
         let _ = resolved.to_json();
         let _ = resolved.enabled_platform_ids();
+        return Some(checked);
     }
+    None
 }
 
 // --- vocabularies -------------------------------------------------------------
@@ -550,9 +602,7 @@ fn vocabularies_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     match mode(u) {
         Mode::Raw => {
             // `<version text>\0<vocabulary document>`.
-            let data = rest(u);
-            let (version, document) =
-                data.split_at(data.iter().position(|b| *b == 0).unwrap_or(data.len()));
+            let (version, document) = split_version(rest(u));
             versions(version);
             if let Ok(text) = std::str::from_utf8(document.get(1..).unwrap_or_default()) {
                 let _ = Vocabulary::parse(text, "fuzz.vocab.toml");
@@ -571,9 +621,15 @@ fn vocabularies_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
+/// `<version text>\0<vocabulary document>`: the text before the first NUL, and the rest from it
+/// (the NUL included).
+fn split_version(data: &[u8]) -> (&[u8], &[u8]) {
+    data.split_at(data.iter().position(|b| *b == 0).unwrap_or(data.len()))
+}
+
 /// `version::parse_version` on `text`: what it reads, it reads back the same
-/// from what [`Version`] prints.
-pub fn versions(text: &[u8]) {
+/// from what [`Version`] prints. Returns whether `text` read as a version.
+pub fn versions(text: &[u8]) -> bool {
     if let Some(version) = parse_version(text) {
         let printed = version.to_string();
         assert_eq!(
@@ -583,13 +639,16 @@ pub fn versions(text: &[u8]) {
         );
         // A version is its two numbers: nothing else is in the text.
         assert_eq!(printed.split('.').count(), 2, "{printed:?}");
+        return true;
     }
+    false
 }
 
 /// A generated vocabulary through `Vocabulary::{parse, from_file}`: a valid
 /// document reads with every key it has, at its versions; a broken one is
 /// read or refused, never a panic.
-pub fn vocabulary(document: &vocab::Document) {
+/// Returns whether the document was held to its keys: `false` for one with a fault.
+pub fn vocabulary(document: &vocab::Document) -> bool {
     let parsed = Vocabulary::parse(&document.text, &document.file_name);
     let by_file = Vocabulary::from_file(&document.file_name, &document.text);
     assert_eq!(
@@ -598,7 +657,7 @@ pub fn vocabulary(document: &vocab::Document) {
         "parse and from_file disagree"
     );
     if document.fault.is_some() {
-        return;
+        return false;
     }
     let vocabulary = match by_file {
         Ok(vocabulary) => vocabulary,
@@ -629,10 +688,303 @@ pub fn vocabulary(document: &vocab::Document) {
             );
         }
     }
+    true
 }
 
 /// A [`Config`] as the resolver's folder (re-exported for the targets of
 /// #2775, which lint and index the same workspace).
 pub fn folder_of(config: &Config) -> Folder {
     config.folder(CONFIG_ROOT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deterministic bytes, as the generator tests draw them.
+    fn bytes(seed: u64, len: usize) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u8::try_from((state >> 24) & 0xff).unwrap_or(0)
+            })
+            .collect()
+    }
+
+    fn target(name: &str) -> &'static Target {
+        super::super::objects::TARGETS
+            .iter()
+            .find(|target| target.name == name)
+            .unwrap_or_else(|| panic!("no target {name}"))
+    }
+
+    /// How many bytes of `data` the target `name` read.
+    fn read_by(name: &str, data: &[u8]) -> usize {
+        let mut u = Unstructured::new(data);
+        assert!(target(name).call(&mut u).is_ok(), "{name}");
+        data.len() - u.len()
+    }
+
+    /// A rule of `kind`, valid by construction.
+    fn valid_rule(kind: ObjectKind, seed: u64) -> String {
+        let data = bytes(seed, 600);
+        let mut u = Unstructured::new(&data);
+        let mut draw = Draw::new(&mut u);
+        let value = objects::valid(&mut draw, kind);
+        objects::finish_without_fault(&mut draw, kind, value).text
+    }
+
+    #[test]
+    fn every_target_of_the_area_reads_its_input() {
+        let data = bytes(3, 400);
+        for name in ["revisions", "config_resolve", "vocabularies"] {
+            assert!(read_by(name, &data) >= 1, "{name} (generated)");
+            let mut raw = vec![0u8];
+            raw.extend_from_slice(b"a: 1\n");
+            assert!(read_by(name, &raw) >= 1, "{name} (raw)");
+        }
+        let mut u = Unstructured::new(&data);
+        semantic_generated(&mut u);
+        assert!(u.len() < data.len(), "semantic_generated read nothing");
+    }
+
+    #[test]
+    fn a_document_goes_through_the_registry_and_a_non_document_does_not() {
+        assert!(revisions(valid_rule(ObjectKind::RuleV1_1, 4).as_bytes()));
+        assert!(revisions(b"a: 1\n"));
+        assert!(!revisions(b"\xff\xfe"));
+        assert!(!revisions(b"a: [\n"));
+    }
+
+    #[test]
+    fn an_object_is_migrated_towards_every_revision_of_its_family() {
+        for (kind, family) in [
+            (ObjectKind::RuleV1_0, "rule"),
+            (ObjectKind::RuleV1_1, "rule"),
+            (ObjectKind::ThreatV1_0, "threat"),
+            (ObjectKind::ObjectiveV1_0, "objective"),
+        ] {
+            let text = valid_rule(kind, 8);
+            let document = node::load(&text).expect("a generated object is YAML");
+            let read = dispatch::read(&document, family).expect("it selects a revision");
+            let object = read.result.expect("it reads");
+            let towards = migrate(family, &read.selection, &object);
+            assert_eq!(towards, revisions::revisions_of(family).len(), "{family}");
+            assert!(towards >= 1, "{family}");
+        }
+        assert_eq!(revisions::revisions_of("rule").len(), 2);
+    }
+
+    #[test]
+    fn the_entries_of_a_document_are_the_keys_of_its_root_map() {
+        let count = |text: &str| entry_count(&node::load(text).expect("YAML"));
+        assert_eq!(count("a: 1\nb: 2\nc: 3\n"), 3);
+        assert_eq!(count("a: 1\n"), 1);
+        assert_eq!(count("- a\n- b\n"), 0);
+        assert_eq!(count("just a scalar\n"), 0);
+        assert_eq!(count(""), 0);
+        let kept = node::load_keeping_repeated_keys("a: 1\na: 2\n").expect("YAML");
+        assert_eq!(entry_count(&kept), 2);
+    }
+
+    #[test]
+    fn a_raw_configuration_input_is_a_file_a_part_by_its_byte_picked_once() {
+        let mut data = vec![1u8];
+        data.extend_from_slice(b"a = 1");
+        data.extend_from_slice(b"\0\x02b = 2");
+        let files = raw_files(&data);
+        assert_eq!(
+            files,
+            [
+                (CONFIGURATION_FILES[1].to_owned(), "a = 1".to_owned()),
+                (CONFIGURATION_FILES[2].to_owned(), "b = 2".to_owned()),
+            ]
+        );
+        // The byte picks a file modulo the files there are, and a file already taken is not
+        // taken again.
+        let wrap = u8::try_from(CONFIGURATION_FILES.len()).unwrap() + 1;
+        let again = [&[1u8][..], b"x\0", &[wrap][..], b"y\0\x02z"].concat();
+        let files = raw_files(&again);
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert_eq!(
+            files[0],
+            (CONFIGURATION_FILES[1].to_owned(), "x".to_owned())
+        );
+        assert_eq!(files[1].0, CONFIGURATION_FILES[2]);
+        // A part with no byte, and one that is not text, are no file.
+        assert!(raw_files(b"").is_empty());
+        assert!(raw_files(b"\0\0").is_empty());
+        assert!(raw_files(b"\x03\xff\xfe").is_empty());
+    }
+
+    #[test]
+    fn a_finding_lands_where_its_parent_is_in_the_tree() {
+        let tree = Json::parse(r#"{"a":{"b":[1,{"c":2}]}}"#).expect("JSON");
+        let path = |steps: &[&str]| steps.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(lands(&tree, &[]));
+        assert!(
+            lands(&tree, &path(&["zz"])),
+            "a key the document lacks, whose parent is there"
+        );
+        assert!(lands(&tree, &path(&["a", "b", "1", "c"])));
+        assert!(lands(&tree, &path(&["a", "b", "0"])));
+        assert!(
+            lands(&tree, &path(&["a", "b", "9"])),
+            "a missing item of a list that is there"
+        );
+        assert!(!lands(&tree, &path(&["a", "x", "c"])));
+        assert!(!lands(&tree, &path(&["a", "b", "5", "c"])));
+        assert!(!lands(&tree, &path(&["a", "b", "k", "c"])));
+        assert!(
+            !lands(&tree, &path(&["a", "b", "0", "c", "d"])),
+            "through a number"
+        );
+        assert!(!lands(&tree, &path(&["q", "r"])));
+    }
+
+    fn files(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_files_that_are_toml_are_parsed_and_the_rest_are_left() {
+        let given = files(&[
+            ("deployment.toml", "a = 1\n"),
+            ("paths.toml", "= not toml"),
+            ("sharing.toml", "b = 2\n"),
+        ]);
+        let parsed = check_files(&given);
+        let names: Vec<&str> = parsed.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["deployment.toml", "sharing.toml"]);
+        assert_eq!(config_resolve(&given, None), 2);
+        assert_eq!(config_resolve(&[], None), 0);
+    }
+
+    #[test]
+    fn a_finding_of_the_files_own_text_must_land_on_a_key_of_it() {
+        use opentide_schema::configuration::{Finding, Severity};
+        let path = "/ws/.opentide/configurations/deployment.toml";
+        let tree = config_toml::parse("a = 1\n").expect("TOML");
+        let finding = |file: &str, steps: &[&str]| {
+            Finding::new(
+                "x",
+                Severity::Error,
+                steps.iter().map(|s| (*s).to_owned()).collect(),
+                "m",
+                Some(file),
+            )
+        };
+        // On a key of the file, or about another file: nothing to say.
+        own_finding_lands(
+            "deployment.toml",
+            path,
+            "a = 1\n",
+            &tree,
+            &finding(path, &["a"]),
+        );
+        own_finding_lands(
+            "deployment.toml",
+            path,
+            "a = 1\n",
+            &tree,
+            &finding("/ws/other.toml", &["no", "such", "key"]),
+        );
+        let outcome = std::panic::catch_unwind(|| {
+            let tree = config_toml::parse("a = 1\n").expect("TOML");
+            own_finding_lands(
+                "deployment.toml",
+                path,
+                "a = 1\n",
+                &tree,
+                &finding(path, &["no", "such", "key"]),
+            );
+        });
+        assert!(
+            outcome.is_err(),
+            "a finding on no key of its own file passes"
+        );
+    }
+
+    #[test]
+    fn the_merge_keeps_every_key_of_every_layer() {
+        let one = check_files(&files(&[("deployment.toml", "x = 1\ny = 2\n")]));
+        assert_eq!(check_merge(&one), 2);
+        let two = check_files(&files(&[
+            ("deployment.toml", "x = 1\ny = 2\n"),
+            ("paths.toml", "z = 3\n"),
+        ]));
+        assert_eq!(check_merge(&two), 3);
+        assert_eq!(check_merge(&Vec::new()), 0);
+    }
+
+    #[test]
+    fn the_sharing_layers_are_the_files_named_sharing() {
+        let parsed = check_files(&files(&[
+            ("deployment.toml", "x = 1\n"),
+            ("sharing.toml", "y = 2\n"),
+            ("paths.toml", "z = 3\n"),
+        ]));
+        assert_eq!(check_sharing(&parsed), 1);
+        assert_eq!(check_sharing(&Vec::new()), 0);
+    }
+
+    #[test]
+    fn a_folder_of_files_resolves_and_its_findings_are_checked() {
+        let given = files(&[("deployment.toml", "no_such_key = 1\n")]);
+        let parsed = check_files(&given);
+        let checked = check_folder(&given, &parsed).expect("the folder resolves");
+        assert!(checked >= 1, "no finding was checked: {checked}");
+        let clean = files(&[("deployment.toml", "[deployment]\n")]);
+        let parsed = check_files(&clean);
+        assert!(check_folder(&clean, &parsed).is_some());
+    }
+
+    #[test]
+    fn the_version_text_ends_at_the_first_nul() {
+        assert_eq!(split_version(b"1.2\0doc"), (&b"1.2"[..], &b"\0doc"[..]));
+        assert_eq!(split_version(b"1.2"), (&b"1.2"[..], &b""[..]));
+        assert_eq!(split_version(b"\0doc"), (&b""[..], &b"\0doc"[..]));
+        assert_eq!(split_version(b"a\0b\0c"), (&b"a"[..], &b"\0b\0c"[..]));
+        assert_eq!(split_version(b""), (&b""[..], &b""[..]));
+    }
+
+    #[test]
+    fn a_version_reads_and_a_vocabulary_is_held_to_its_keys() {
+        assert!(versions(b"1.2"));
+        assert!(!versions(b"not a version"));
+        assert!(!versions(b""));
+        let (mut valid, mut broken) = (0, 0);
+        for seed in 0..60 {
+            let data = bytes(seed, 400);
+            let mut u = Unstructured::new(&data);
+            let mut draw = Draw::new(&mut u);
+            let document = vocab::document(&mut draw);
+            let held = vocabulary(&document);
+            assert_eq!(held, document.fault.is_none(), "{}", document.text);
+            if held {
+                valid += 1;
+            } else {
+                broken += 1;
+            }
+        }
+        assert!(valid > 0 && broken > 0, "{valid} valid, {broken} broken");
+    }
+
+    #[test]
+    fn the_resolver_folder_is_the_generated_files_under_the_root() {
+        let data = bytes(5, 400);
+        let mut u = Unstructured::new(&data);
+        let config = config::configuration(&mut Draw::new(&mut u));
+        let folder = folder_of(&config);
+        assert_eq!(folder.path, CONFIG_ROOT);
+        assert!(!folder.files.is_empty());
+        assert_eq!(folder.files.len(), config.files.len());
+        assert!(folder.folders.contains(&"platforms".to_owned()));
+    }
 }
