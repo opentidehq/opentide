@@ -282,6 +282,9 @@ mod tests {
         assert_eq!(parse_change("a/b.rs:x"), Change::new("a/b.rs:x", 1));
         assert_eq!(parse_change("a/b.rs:"), Change::new("a/b.rs:", 1));
         assert_eq!(parse_change(":3"), Change::new("", 3));
+        // `u64::parse` takes a sign; a line count does not.
+        assert_eq!(parse_change("a/b.rs:+5"), Change::new("a/b.rs:+5", 1));
+        assert_eq!(parse_change("a/b.rs:+5-+7"), Change::new("a/b.rs:+5-+7", 1));
         let range = parse_change("a/b.rs:10-12");
         assert_eq!((range.lines, range.hunks), (3, vec![hunk(10, 12, 3)]));
         // A range that runs backwards, or has no end, is no range.

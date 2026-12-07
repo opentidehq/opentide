@@ -110,8 +110,8 @@ docs = { class = "structured", crates = ["opentide-analysis", "opentide-compile"
 session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
 message_session = { class = "structured", crates = ["opentide-lsp", "opentide-analysis"] }
 cli = { class = "structured", crates = ["opentide-cli"], deep = true }
-# `serve`'s reach map (the nightly's `fuzz-reach`, #2975) holds four crates: the command line, the
-# connectors, `compile` and `core`. `deep` would follow it into all 27.
+# `serve`'s reach map (the nightly's `fuzz-reach`, as of #2975) held four crates: the command line,
+# the connectors, `compile` and `core`. `deep` would follow it into all 27.
 serve = { class = "structured", crates = ["opentide-cli", "opentide-connectors", "opentide-compile", "opentide-core"] }
 mcp = { class = "structured", crates = ["opentide-cli"], deep = true }
 extract = { class = "structured", crates = ["opentide-connectors", "opentide-core", "opentide-schema"] }
