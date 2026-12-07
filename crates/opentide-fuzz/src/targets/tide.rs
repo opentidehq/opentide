@@ -479,7 +479,7 @@ pub fn semantic_check(
 /// - the time is never negative: no `--`, and an `N` that reads as an `i64`
 ///   of at least 0;
 /// - with `exact` (the template's settings: no skew, no offset), a lookback
-///   `validate` accepts compiles to the minutes it names, computed here in
+///   of a rule `validate` accepts (no issue at all) compiles to the minutes it names, computed here in
 ///   `u128` from the digits and the unit, and one past `i64` is refused.
 ///
 /// An `earliest` the rule writes is copied as it is (`-24h@h` is Splunk's own
@@ -531,11 +531,9 @@ fn semantic_values(
     if !exact {
         return;
     }
-    let rejected = validation.report.issues.iter().any(|issue| {
-        issue.file_path.as_deref() == Some(std::path::Path::new(SEMANTIC_RULE))
-            && issue.field_path.last().is_some_and(|key| key == "lookback")
-            && issue.field_path.iter().any(|key| key == "splunk")
-    });
+    // Only a rule `validate` accepted as a whole: one it refuses for another reason
+    // (a mangled uuid) never reaches the Splunk block, so no issue names the lookback.
+    let rejected = !validation.report.issues.is_empty();
     let Some(expected) = lookback_minutes(lookback) else {
         return;
     };

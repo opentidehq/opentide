@@ -137,6 +137,25 @@ fn the_value_oracle_catches_a_wrapped_lookback() {
     assert!(!wrong("-90m@m"), "the lookback's own minutes pass");
 }
 
+/// #2991: a rule `validate` refuses for another reason (a mangled uuid) has no issue at its
+/// lookback and no Splunk payload: the value oracle holds nothing to it.
+#[test]
+fn the_value_oracle_leaves_a_rule_validate_refused_for_another_reason() {
+    let path = crate_dir().join("regressions/semantic/splunk-lookback-with-a-mangled-uuid.yaml");
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(bytes.first(), Some(&0));
+    let run = semantic_run(&bytes[1..]).unwrap();
+    assert!(!run.validation.report.issues.is_empty());
+    assert!(
+        !issues(&run.validation)
+            .iter()
+            .any(|issue| issue.ends_with("lookback")),
+        "{:?}",
+        issues(&run.validation)
+    );
+    semantic(&bytes[1..]);
+}
+
 /// #1927: nested aliases past the loader's budget are a YAML error for
 /// validate and for the dry run; within it, the dry run copies them out and
 /// compiles every block.
