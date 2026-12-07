@@ -70,9 +70,10 @@ nightly = _load("nightly_fuzz")
 #: instruments, ci.yml's `fuzz-pr`).
 MAX_TARGETS = 8
 SHARDS = 8
-#: One target's run: cores and minutes. At most 8 runners x 2 cores x 3 minutes of fuzzing.
+#: One target's run: cores and minutes. At most 8 runners x 2 cores x 2 minutes of fuzzing (3 made
+#: a shard 10-13 minutes with the build, #2978; the bar is 12 at the 90th percentile).
 CORES = 2
-MINUTES = 3.0
+MINUTES = 2.0
 #: The harness changed: every target (about 50), 30 seconds each, over the same 8 runners (6 each).
 #: This tier is not held to the targeted run's time.
 FULL_MINUTES = 0.5

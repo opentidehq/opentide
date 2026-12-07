@@ -1926,8 +1926,26 @@ jobs:
           tools: sccache@0.19.0
           cache: fuzz-smoke
 
+      # The xtask binary the PR tier restores (`fuzz-pr`): saved here, from development only, so a
+      # pull request (whose caches no other can read) finds it.
+      - name: The xtask binary
+        id: xtask-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
+
       - name: cargo xtask fuzz smoke
         run: cargo xtask fuzz smoke
+
+      - name: Save the xtask binary
+        if: >-
+          github.ref == 'refs/heads/development' && job.status == 'success'
+          && steps.xtask-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
 
       # The run's crash inputs (also printed in base64 in the log): the next
       # step is replaying one (`cargo xtask fuzz replay`), and a run is time-boxed,
@@ -1955,7 +1973,7 @@ jobs:
   # night's corpus, for a few minutes each. `select` maps the diff to crates and
   # the crates to targets (xtask/fuzz.toml's `crates`); docs, tests and
   # workflows select nothing, the harness or Cargo.lock every target for 30
-  # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 3 minutes
+  # seconds (not held to the targeted run's time). Budget: at most 8 targets, one a runner, 2 cores x 2 minutes
   # each (the rest wait for the nightly); the build instruments every crate, as the
   # nightly's does, so the compiler cache serves it (#2978). A crash no known class or open
   # `area:fuzzing` issue holds, and the nightly's engine does not crash on either (#2976), fails `fuzz-pr`, and its input is the job's
@@ -2038,12 +2056,37 @@ jobs:
       # compiler call are the same, so the compiler cache (restored above, saved by `fuzz-smoke` on
       # a push) serves every crate the change does not touch. A narrowed list changed the flags of
       # every crate that left it, and the build was cold (9-13 minutes, #2978).
+      # `cargo xtask` compiles xtask first (about 130 s, the build's other half): xtask is the
+      # compiler wrapper, so a restored binary of the same sources is used as it is. `fuzz-smoke`
+      # saves it on every push to development; a pull request restores it (a run of this
+      # repository saves it too, when none was there). The key is xtask/, the lock and the toolchain.
+      - name: The xtask binary
+        id: xtask-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       # Separate build and fuzz seconds in the summary, so the wall time can be read.
       - name: Build the engine
+        env:
+          XTASK_CACHED: ${{ steps.xtask-cache.outputs.cache-hit }}
         run: |
           start=$(date +%s)
-          cargo xtask fuzz build
+          if [[ "${XTASK_CACHED}" == "true" ]]; then
+            target/debug/xtask fuzz build
+          else
+            cargo xtask fuzz build
+          fi
           echo "build_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_ENV}"
+      - name: Save the xtask binary
+        if: >-
+          steps.xtask-cache.outputs.cache-hit != 'true'
+          && matrix.shard == '1'
+          && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/xtask
+          key: fuzz-xtask-${{ hashFiles('xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
       # No corpus (none yet, or expired) is the seeds and regressions alone.
       - name: The last night's corpus
         if: needs.fuzz-pr-select.outputs.corpus-run != ''

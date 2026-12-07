@@ -278,8 +278,8 @@ def test_the_shards_deal_the_targets_over_at_most_eight_runners(config: dict[str
 
 
 def test_the_budget_bounds_the_cost() -> None:
-    # Targeted: 8 targets x 3 min, one a runner of 2 cores; harness: ~50 x 45 s over the same 8.
-    assert (pf.MAX_TARGETS, pf.SHARDS, pf.CORES, pf.MINUTES) == (8, 8, 2, 3.0)
+    # Targeted: 8 targets x 2 min, one a runner of 2 cores; harness: ~50 x 45 s over the same 8.
+    assert (pf.MAX_TARGETS, pf.SHARDS, pf.CORES, pf.MINUTES) == (8, 8, 2, 2.0)
     assert pf.MAX_TARGETS <= pf.SHARDS  # one target a runner
     assert pf.FULL_MINUTES == 0.5  # 30 s a target: the harness tier is not held to 10 minutes
 
@@ -760,3 +760,38 @@ def test_the_selection_names_the_run_of_the_nightly_engine(
     assert pf.nightly_corpus_run() == "11"
     assert pf.nightly_corpus_run(pf.ENGINE_ARTIFACT) == "12"
     assert asked == ["development:fuzz-corpus", "development:fuzz-engine"]
+
+
+def test_a_pr_shard_has_no_floor_and_files_figures_under_the_prs_minutes() -> None:
+    """No `floors`: a floor of the nightly's classes would warn a 2-minute run for few inputs."""
+    targets = pf.read_targets(CONFIG)
+    selection = pf.select([("crates/opentide-kql/src/a.rs", 3)], targets, real_metadata())
+    for shard in pf.shards_for(selection):
+        assert shard["floors"] == {} and shard["class_minutes"] == pf.MINUTES
+
+
+def test_the_selection_writes_the_runs_of_the_corpus_and_of_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argparse
+
+    def corpus_run(_gh: Any, _repo: str, _branch: str, artifact: str = "fuzz-corpus") -> str:
+        return {"fuzz-corpus": "11", "fuzz-engine": "12"}[artifact]
+
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GH_TOKEN", "t")
+    monkeypatch.setattr(pf.nightly, "corpus_run", corpus_run)
+    meta = tmp_path / "meta.json"
+    meta.write_text(json.dumps(real_metadata()), encoding="utf-8")
+    args = argparse.Namespace(
+        config=CONFIG, metadata=meta, paths=["crates/opentide-kql/src/a.rs:3"],
+        base="", head="HEAD", dry_run=False, out=None,
+    )  # fmt: skip
+    assert pf.select_command(args) == 0
+    written = dict(line.split("=", 1) for line in output.read_text("utf-8").splitlines())
+    assert written["any"] == "true"
+    assert written["corpus-run"] == "11" and written["engine-run"] == "12"
+    assert "instrument" not in written, "the build instruments every crate"
