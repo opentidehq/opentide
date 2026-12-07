@@ -555,6 +555,32 @@ mod tests {
     }
 
     #[test]
+    fn regions_stay_in_address_order_wherever_one_is_added() {
+        let regions = Regions::new();
+        regions.add(200, 10);
+        regions.add(100, 10);
+        regions.add(400, 10);
+        regions.add(300, 10);
+        assert_eq!(
+            regions.snapshot(),
+            [(100, 10), (200, 10), (300, 10), (400, 10)]
+        );
+        regions.add(250, 10);
+        assert_eq!(
+            regions.snapshot(),
+            [(100, 10), (200, 10), (250, 10), (300, 10), (400, 10)]
+        );
+        assert_eq!(regions.counters(), 50);
+    }
+
+    #[test]
+    fn the_largest_switch_is_the_one_whose_table_still_fits_an_allocation() {
+        let words = |cases: usize| (cases + 2) as u128 * size_of::<u64>() as u128;
+        assert!(words(MAX_CASES) <= isize::MAX as u128);
+        assert!(words(MAX_CASES + 1) > isize::MAX as u128);
+    }
+
+    #[test]
     fn an_empty_region_is_ignored() {
         let regions = Regions::new();
         regions.add(100, 0);
@@ -622,10 +648,9 @@ mod tests {
         __sanitizer_cov_8bit_counters_init(range.end, range.start); // reversed: ignored
         let start = range.start as usize;
         assert!(
-            regions()
-                .snapshot()
-                .iter()
-                .any(|&(at, len)| at <= start && start + 16 <= at + len)
+            regions().snapshot().contains(&(start, 16)),
+            "the region is its start and its length: {:?}",
+            regions().snapshot()
         );
     }
 

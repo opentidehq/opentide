@@ -1020,6 +1020,11 @@ mod tests {
         RUNS.store(0, Relaxed);
         let scan = round(&options, &plan(&pieces, None, None, true)).expect("the scan runs");
         assert_eq!(RUNS.load(Relaxed), 12, "the scan runs each seed once");
+        assert_eq!(
+            scan.report.end_edges, 12,
+            "each seed's first byte has a counter of its own: {:?}",
+            scan.report
+        );
         let keep = if scan.touched.is_empty() {
             pieces.clone()
         } else {
@@ -1189,5 +1194,38 @@ mod tests {
             SAW_TOKEN.load(Relaxed),
             "a token was never put into an input"
         );
+    }
+
+    #[test]
+    fn a_rate_is_the_inputs_over_the_seconds() {
+        let report = |executions, elapsed| Report {
+            instrumented: 0,
+            executions,
+            corpus: 0,
+            start_edges: 0,
+            end_edges: 0,
+            elapsed,
+            loop_executions: 0,
+            loop_elapsed: Duration::ZERO,
+            observed: 0,
+        };
+        assert!((report(500, Duration::from_secs(10)).per_second() - 50.0).abs() < 1e-9);
+        assert!((report(3, Duration::from_millis(500)).per_second() - 6.0).abs() < 1e-9);
+        assert!(
+            report(5, Duration::ZERO).per_second() > 1e9,
+            "no time at all is not a rate of one"
+        );
+    }
+
+    #[test]
+    fn the_maps_are_the_regions_the_hooks_hold() {
+        let held = regions();
+        let maps = maps();
+        assert!(!maps.is_empty());
+        assert_eq!(maps.len(), held.len());
+        for (map, &(start, length)) in maps.iter().zip(&held) {
+            assert_eq!(map.len(), length);
+            assert_eq!(map.as_ptr() as usize, start);
+        }
     }
 }

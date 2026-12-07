@@ -255,15 +255,9 @@ fn exe() -> Result<PathBuf, ExitCode> {
     std::env::current_exe().map_err(|error| fail(&error.into()))
 }
 
-fn supervise(args: &RunArgs) -> ExitCode {
-    if targets::find(&args.target).is_none() {
-        return unknown(&args.target);
-    }
-    let exe = match exe() {
-        Ok(exe) => exe,
-        Err(code) => return code,
-    };
-    let options = supervisor::Options {
+/// What `run` hands the supervisor.
+fn run_options(args: &RunArgs, exe: PathBuf) -> supervisor::Options {
+    supervisor::Options {
         exe,
         target: args.target.clone(),
         duration: Duration::from_secs(args.seconds),
@@ -278,7 +272,18 @@ fn supervise(args: &RunArgs) -> ExitCode {
         chunk: args.prune_chunk,
         recheck_execs: args.recheck_execs,
         cmp_per_site: args.cmp_per_site,
+    }
+}
+
+fn supervise(args: &RunArgs) -> ExitCode {
+    if targets::find(&args.target).is_none() {
+        return unknown(&args.target);
+    }
+    let exe = match exe() {
+        Ok(exe) => exe,
+        Err(code) => return code,
     };
+    let options = run_options(args, exe);
     match supervisor::run(&options) {
         Ok(report) => {
             eprint!("{}", supervisor::render(&report));
@@ -304,11 +309,8 @@ fn supervise(args: &RunArgs) -> ExitCode {
     }
 }
 
-fn work(args: &WorkerArgs) -> ExitCode {
-    let Some(run) = targets::find(&args.target) else {
-        return unknown(&args.target);
-    };
-    let out = out_of(args.out.as_ref(), &args.target);
+/// What `worker` hands the engine.
+fn worker_options(args: &WorkerArgs, run: engine::RunFn, out: PathBuf) -> Options {
     let mut options = Options::new(run, Duration::from_secs(args.seconds), out);
     options.seed = args.seed;
     options.seeds.clone_from(&args.seeds);
@@ -320,6 +322,15 @@ fn work(args: &WorkerArgs) -> ExitCode {
     options.chunk = args.prune_chunk;
     options.recheck_execs = args.recheck_execs;
     options.cmp_per_site = args.cmp_per_site;
+    options
+}
+
+fn work(args: &WorkerArgs) -> ExitCode {
+    let Some(run) = targets::find(&args.target) else {
+        return unknown(&args.target);
+    };
+    let out = out_of(args.out.as_ref(), &args.target);
+    let options = worker_options(args, run, out);
     if !args.quiet {
         eprintln!(
             "edges instrumented: {} in {} regions; dictionary of {} tokens",
@@ -670,5 +681,114 @@ mod tests {
     fn a_report_of_no_cleared_logs_has_no_comparison_line() {
         assert_eq!(report_lines(&report(), (0, 0, 0)).len(), 2);
         assert_eq!(report_lines(&report(), (1, 0, 0)).len(), 3);
+    }
+
+    fn nothing(_: &mut arbitrary::Unstructured<'_>) -> arbitrary::Result<()> {
+        Ok(())
+    }
+
+    #[test]
+    fn a_worker_is_set_up_from_its_arguments() {
+        let Command::Worker(args) = parse(&[
+            "worker",
+            "magic",
+            "--seconds",
+            "7",
+            "--seed",
+            "5",
+            "--rss-limit-mb",
+            "300",
+            "--prune-chunk",
+            "32",
+            "--recheck-execs",
+            "77",
+            "--cmp-per-site",
+            "3",
+            "--sync",
+            "peer",
+            "--",
+            "seed",
+        ])
+        .expect("worker")
+        .command
+        else {
+            panic!("not a worker");
+        };
+        let options = worker_options(&args, nothing, PathBuf::from("o"));
+        assert_eq!(options.duration, Duration::from_secs(7));
+        assert_eq!(options.seed, Some(5));
+        assert_eq!(options.out, PathBuf::from("o"));
+        assert_eq!(options.seeds, [PathBuf::from("seed")]);
+        assert_eq!(options.sync, [PathBuf::from("peer")]);
+        assert_eq!(options.name, "magic");
+        assert_eq!(options.rss_limit_mb, 300);
+        assert!(options.prune);
+        assert_eq!(options.chunk, 32);
+        assert_eq!(options.recheck_execs, 77);
+        assert_eq!(options.cmp_per_site, 3);
+        let Command::Worker(args) = parse(&["worker", "magic", "--no-prune"])
+            .expect("worker")
+            .command
+        else {
+            panic!("not a worker");
+        };
+        assert!(!worker_options(&args, nothing, PathBuf::from("o")).prune);
+    }
+
+    #[test]
+    fn a_run_is_set_up_from_its_arguments() {
+        let Command::Run(args) = parse(&[
+            "run",
+            "magic",
+            "--seconds",
+            "9",
+            "--cores",
+            "3",
+            "--seed",
+            "4",
+            "--plateau-seconds",
+            "30",
+            "--max-restarts",
+            "6",
+            "--rss-limit-mb",
+            "200",
+            "--prune-chunk",
+            "64",
+            "--recheck-execs",
+            "88",
+            "--cmp-per-site",
+            "2",
+            "--out",
+            "o",
+            "a",
+        ])
+        .expect("run")
+        .command
+        else {
+            panic!("not a run");
+        };
+        let options = run_options(&args, PathBuf::from("engine"));
+        assert_eq!(options.exe, PathBuf::from("engine"));
+        assert_eq!(options.target, "magic");
+        assert_eq!(options.duration, Duration::from_secs(9));
+        assert_eq!(options.cores, 3);
+        assert_eq!(options.seed, Some(4));
+        assert_eq!(options.out, PathBuf::from("o"));
+        assert_eq!(options.seeds, [PathBuf::from("a")]);
+        assert_eq!(options.plateau, Some(Duration::from_secs(30)));
+        assert_eq!(options.max_restarts, 6);
+        assert_eq!(options.rss_limit_mb, 200);
+        assert!(options.prune);
+        assert_eq!(options.chunk, 64);
+        assert_eq!(options.recheck_execs, 88);
+        assert_eq!(options.cmp_per_site, 2);
+        let Command::Run(args) = parse(&["run", "magic", "--no-prune"]).expect("run").command
+        else {
+            panic!("not a run");
+        };
+        let options = run_options(&args, PathBuf::from("engine"));
+        assert!(!options.prune);
+        assert_eq!(options.plateau, None);
+        assert_eq!(options.out, PathBuf::from("out-magic"));
     }
 }
