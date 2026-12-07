@@ -1134,4 +1134,22 @@ mod tests {
         rewriters(&mut u).expect("a long input is read");
         assert!(u.len() < data.len() - 2, "the mode's check read its input");
     }
+
+    #[test]
+    fn each_dialect_names_its_engine() {
+        assert_eq!(Kind::Kql.language(), Some(LanguageId::Kql));
+        assert_eq!(Kind::Cql.language(), Some(LanguageId::Cql));
+        assert_eq!(Kind::Esql.language(), Some(LanguageId::Esql));
+        assert_eq!(Kind::PowerQuery.language(), None);
+    }
+
+    /// A `;` before a comment that ends the query is cut with the last one:
+    /// the comment is no code to stop at (#2983).
+    #[test]
+    fn a_kql_semicolon_before_a_trailing_comment_is_cut() {
+        assert_eq!(Kind::Kql.trimmed("T; // c"), "T // c");
+        assert_eq!(Kind::Kql.trimmed("T;"), "T");
+        assert_eq!(Kind::Kql.trimmed("T ; ;"), "T ");
+        assert_eq!(Kind::Esql.trimmed(" T; "), "T;");
+    }
 }
