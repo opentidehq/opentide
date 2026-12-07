@@ -791,7 +791,7 @@ mod tests {
     /// #3020: a tail written after a base that no stage can follow (blank, a
     /// comment, a `let`, a `;`) is not a stage, so the whole need not parse:
     /// `let E = "";` and a lone `;` is `expected a name`. The product writes
-    /// what it is given; the oracle took every base that parses for one a stage
+    /// what it is given; the check took every base that parses for one a stage
     /// follows.
     #[test]
     fn a_tail_after_a_base_no_stage_can_follow_is_not_read_as_a_stage() {
