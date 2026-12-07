@@ -597,6 +597,9 @@ mod tests {
                         .collect()
                 })
                 .collect();
+            // No bytes: no chance comes up, so the first block comes back as it is.
+            let first = block(&mut Draw::new(&mut Unstructured::new(&[])), platform.id);
+            assert_eq!(first, pool[0], "{}", platform.id);
             let blocks = over_seeds(|d| block(d, platform.id));
             let mut unchanged = false;
             for block in &blocks {

@@ -153,7 +153,11 @@ mod tests {
             let text = version_text_for(u8::try_from(arm).unwrap());
             if arm == 2 {
                 let (major, minor) = text.split_once('.').expect("a dot");
-                assert!(major.parse::<u64>().expect("a number") > 99, "{text}");
+                // Wider than the near-miss of the last arm, which sits just past `u32`.
+                assert!(
+                    major.parse::<u64>().expect("a number") > 4_294_967_300,
+                    "{text}"
+                );
                 assert_eq!(minor, "9");
             } else {
                 assert_eq!(text, want, "arm {arm}");
