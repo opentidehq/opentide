@@ -933,6 +933,14 @@ mod tests {
                 .and_then(|m| m.as_str()),
             Some("/ws/objects/rules/fuzz.yaml: rule has no uuid")
         );
+        // The files the dry run could not read are named from the working directory too.
+        assert_eq!(
+            nameless.dry_run.payload.get("warnings").map(|w| format!("{w:?}")),
+            Some(
+                r#"Array([Str("1 object file could not be read: objects/rules/fuzz.yaml; opentide validate shows where")])"#
+                    .to_owned()
+            )
+        );
         let payloads = run.dry_run.payload.get("payloads").expect("payloads");
         assert!(format!("{payloads:?}").len() > 40, "{payloads:?}");
     }
