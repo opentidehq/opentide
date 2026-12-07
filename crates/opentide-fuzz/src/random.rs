@@ -513,7 +513,35 @@ mod tests {
         assert_eq!(within(Mode::Skip, Duration::from_secs(1)), 0);
         assert_eq!(within(Mode::Reproduce(0x1_0000_0020), Duration::ZERO), 1);
         assert_eq!(within(Mode::Fixed(9), Duration::ZERO), FIXED_INPUTS);
-        assert!(within(Mode::Search, Duration::from_millis(10)) >= 1);
+        // A search goes on until its budget is spent: many inputs, not one.
+        assert!(within(Mode::Search, Duration::from_millis(50)) > 1);
+    }
+
+    fn first_byte(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        SEEN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(u.arbitrary::<u64>().unwrap_or(0));
+        Ok(())
+    }
+    static SEEN: Mutex<std::collections::BTreeSet<u64>> =
+        Mutex::new(std::collections::BTreeSet::new());
+
+    #[test]
+    fn a_search_runs_a_different_input_each_time() {
+        let probe = Target {
+            name: "probe-distinct",
+            format: 1,
+            run: first_byte,
+        };
+        let ran = run_mode_within(
+            &probe,
+            Mode::Search,
+            Duration::from_millis(100),
+            Duration::from_secs(30),
+        );
+        let seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner).len();
+        assert!(ran > 3, "{ran}");
+        assert!(seen > 3, "{seen} distinct inputs in {ran} runs");
     }
 
     #[test]

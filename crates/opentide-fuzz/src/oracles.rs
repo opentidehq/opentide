@@ -1113,4 +1113,12 @@ mod tests {
         let message = panic_message(|| no_secret(&["abc", "abcde"], "an abcde here"));
         assert!(message.contains("no_secret: planted secret 1"), "{message}");
     }
+
+    #[test]
+    fn no_secret_blanks_the_long_secrets_and_leaves_the_short_ones_it_ignores() {
+        let message = panic_message(|| no_secret(&["abcdef", "abc"], "x abcdef y abc z"));
+        assert!(message.contains("no_secret: planted secret 0"), "{message}");
+        assert!(!message.contains("abcdef"), "{message}");
+        assert!(message.contains(" y abc z"), "{message}");
+    }
 }
