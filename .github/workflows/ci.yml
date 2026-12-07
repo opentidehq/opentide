@@ -2002,15 +2002,29 @@ jobs:
         with:
           tools: sccache@0.19.0
           cache: fuzz-smoke
+      - name: The last night's corpus
+        id: corpus
+        run: python3 scripts/ci/pr_fuzz.py corpus-run
+      # The reach map of each target (#2889), of the night whose corpus the shards start from:
+      # a target is selected when its map holds a changed line. None (no night, expired, a run
+      # without the reach job) is the crate lists of xtask/fuzz.toml alone.
+      - name: The last night's reach maps
+        if: steps.corpus.outputs.corpus-run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-reach
+          path: fuzz-reach
+          run-id: ${{ steps.corpus.outputs.corpus-run }}
+          github-token: ${{ github.token }}
       - name: The targets this change reaches
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.fuzz-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --out fuzz-pr-plan
-      - name: The last night's corpus
-        id: corpus
-        run: python3 scripts/ci/pr_fuzz.py corpus-run
+        # The head rotates the order of targets that tie, so a change to a low crate does not
+        # always run the same eight.
+        run: cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}" --reach fuzz-reach --seed "${HEAD_SHA}" --out fuzz-pr-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.select.outputs.any == 'true'
         with:

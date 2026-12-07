@@ -1,8 +1,9 @@
 //! `cargo xtask fuzz select`: the targets a pull request's change fuzzes (#2766, #2977).
 //!
-//! The selection reads the paths a change touches (`--base`/`--head`, or `--paths` for a dry run
-//! that reads no repository), maps them to workspace crates, and the crates to the targets that
-//! exercise them (`xtask/fuzz.toml`'s `crates`, followed through the dependency graph). It prints
+//! The selection reads the lines a change touches (`--base`/`--head`, or `--paths` for a dry run
+//! that reads no repository) and picks the targets whose reach map (`--reach`, the nightly's
+//! `fuzz-reach`, #2889) holds one. The crate lists of `xtask/fuzz.toml`, followed through the
+//! dependency graph, are the fallback for a file no map is hit by and a target with no map. It prints
 //! the selection as JSON and, with `--out`, writes the plan the shards run (the nightly's
 //! `shards.json` format) and sets the outputs of the CI job's step.
 //!
@@ -13,10 +14,11 @@
 //!   the classify script), `Cargo.lock` and the toolchain: every target, for a short run.
 //! * A change in a crate the harness depends on that no target names: every target, short.
 //! * A `seeds/<target>` or `regressions/<target>` change: that target.
-//! * Otherwise the targets whose crates the change touches, the ones that name a changed crate
-//!   first, then the ones that reach the most changed lines, at most [`MAX_TARGETS`]; the rest
-//!   wait for the nightly and are named in the summary.
+//! * Otherwise the targets whose maps hold the most changed lines first, then the ones that name a
+//!   changed crate, then the ones that reach the most changed lines; ties rotate with the seed;
+//!   at most [`MAX_TARGETS`], the rest wait for the nightly and are named in the summary.
 
+use super::reach::{Change, Files, Maps, parse_change, parse_diff, rotation};
 use super::workspace;
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -347,6 +349,11 @@ pub struct Selection {
     pub instrument: String,
     /// Per selected target, the changed lines it reaches.
     pub lines: BTreeMap<String, u64>,
+    /// Per selected target, the changed lines its reach map touches (none: it has no map, or the
+    /// change touches no line the map holds).
+    pub map_hits: BTreeMap<String, u64>,
+    /// How many targets had a reach map to select from.
+    pub maps: usize,
 }
 
 impl Selection {
@@ -359,6 +366,8 @@ impl Selection {
             waiting: Vec::new(),
             instrument: String::new(),
             lines: BTreeMap::new(),
+            map_hits: BTreeMap::new(),
+            maps: 0,
         }
     }
 
@@ -390,6 +399,7 @@ impl Selection {
             "waiting_for_the_nightly": self.waiting,
             "instrument": self.instrument,
             "lines_reached": self.lines,
+            "reach_maps": { "targets": self.maps, "lines_hit": self.map_hits },
             "budget": {
                 "cores": CORES,
                 "minutes_per_target": self.minutes(),
@@ -398,19 +408,6 @@ impl Selection {
             },
         })
     }
-}
-
-/// `path` or `path:N`, the lines it changes (default 1).
-#[must_use]
-pub fn parse_path(entry: &str) -> (String, u64) {
-    if let Some((path, count)) = entry.rsplit_once(':')
-        && !count.is_empty()
-        && count.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(count) = count.parse()
-    {
-        return (path.to_string(), count);
-    }
-    (entry.to_string(), 1)
 }
 
 /// The target a `seeds/<target>/...` or `regressions/<target>/...` file belongs to.
@@ -432,88 +429,149 @@ fn is_harness(path: &str) -> bool {
         })
 }
 
+/// The changed lines of each kind, by crate, and the lines each target's map is hit by.
+#[derive(Default)]
+struct Touched {
+    /// Lines in files no map was hit by: every target that reaches the crate counts them.
+    open: BTreeMap<String, u64>,
+    /// Lines in files a map was hit by: only the targets with no map count them by crate (the
+    /// targets with a map are selected by the lines their maps hold).
+    mapped: BTreeMap<String, u64>,
+    /// Per target with a map, the changed lines it holds.
+    hits: BTreeMap<String, u64>,
+}
+
+impl Touched {
+    /// Every crate a change touches.
+    fn crates(&self) -> BTreeSet<&str> {
+        self.open
+            .keys()
+            .chain(self.mapped.keys())
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The lines of a target's reach that count for it: those no map claimed, and, for a target
+    /// with no map, those a map claimed for another target.
+    fn counted(&self, has_map: bool, mut keep: impl FnMut(&str) -> bool) -> u64 {
+        let open: u64 = self
+            .open
+            .iter()
+            .filter(|(c, _)| keep(c))
+            .map(|(_, n)| n)
+            .sum();
+        if has_map {
+            return open;
+        }
+        open + self
+            .mapped
+            .iter()
+            .filter(|(c, _)| keep(c))
+            .map(|(_, n)| n)
+            .sum::<u64>()
+    }
+}
+
 /// The targets the changed lines reach, best first, with the lines each reaches.
 ///
-/// The targets that name a changed crate themselves come first, then the ones that reach the most
-/// changed lines, then the narrower ones (a parser's target before the command line's, which
-/// reaches it too), then by name. `saved` is the lines of each target's own saved inputs.
+/// The targets whose maps hold a changed line come first (the most lines first), then the ones
+/// that name a changed crate themselves, then the ones that reach the most changed lines, then
+/// by `seed`'s rotation (so a low crate's change does not always run the same targets), then by
+/// name. `saved` is the lines of each target's own saved inputs.
 fn rank<'a>(
     targets: &'a BTreeMap<String, Target>,
     reaches: &BTreeMap<&'a str, Option<BTreeSet<String>>>,
-    lines: &BTreeMap<String, u64>,
+    touched: &Touched,
     saved: BTreeMap<&'a str, u64>,
+    maps: &Maps,
+    seed: &str,
 ) -> (Vec<&'a str>, BTreeMap<&'a str, u64>) {
     let mut scored: BTreeMap<&str, u64> = saved;
     let mut direct: BTreeMap<&str, u64> = BTreeMap::new();
     for (name, reach) in reaches {
-        let hit: u64 = lines
-            .iter()
-            .filter(|(c, _)| reach.as_ref().is_none_or(|r| r.contains(*c)))
-            .map(|(_, n)| n)
-            .sum();
+        let has_map = maps.get(name).is_some();
+        let hit = touched.counted(has_map, |c| reach.as_ref().is_none_or(|r| r.contains(c)))
+            + touched.hits.get(*name).copied().unwrap_or(0);
         if hit > 0 {
             *scored.entry(name).or_default() += hit;
         }
         let named_here = targets[*name].crates.as_deref().unwrap_or_default();
-        let named_lines: u64 = lines
-            .iter()
-            .filter(|(c, _)| named_here.contains(c))
-            .map(|(_, n)| n)
-            .sum();
-        direct.insert(name, named_lines);
+        direct.insert(
+            name,
+            touched.counted(has_map, |c| named_here.iter().any(|n| n == c)),
+        );
     }
-    let width = |name: &str| {
-        reaches
-            .get(name)
-            .and_then(Option::as_ref)
-            .map_or(1_000_000, BTreeSet::len)
-    };
     let mut ordered: Vec<&str> = scored.keys().copied().collect();
-    ordered.sort_by_key(|n| {
+    ordered.sort_by_cached_key(|n| {
         (
+            std::cmp::Reverse(touched.hits.get(*n).copied().unwrap_or(0)),
             std::cmp::Reverse(direct.get(n).copied().unwrap_or(0)),
             std::cmp::Reverse(scored[n]),
-            width(n),
+            rotation(seed, n),
             *n,
         )
     });
     (ordered, scored)
 }
 
-/// What a change with these (path, changed lines) fuzzes.
-#[must_use]
-pub fn select(
-    changed: &[(String, u64)],
-    targets: &BTreeMap<String, Target>,
-    graph: &Graph,
-) -> Selection {
-    let reaches: BTreeMap<&str, Option<BTreeSet<String>>> = targets
-        .iter()
-        .map(|(name, target)| (name.as_str(), graph.reach(target)))
-        .collect();
-    let named: BTreeSet<&String> = reaches.values().flatten().flatten().collect();
-    let fuzzed: BTreeSet<String> = graph
-        .closure(["opentide-fuzz"], true)
-        .into_iter()
-        .filter(|c| !TOOLING.contains(&c.as_str()))
-        .collect();
+/// The crates a target with a map reaches: the owners of the files its map holds.
+fn map_reach(graph: &Graph, files: &Files) -> BTreeSet<String> {
+    files
+        .keys()
+        .filter_map(|path| graph.owning_crate(path))
+        .map(str::to_string)
+        .collect()
+}
 
-    let mut out = Selection::none();
-    let mut everything = false;
-    let mut saved: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut lines: BTreeMap<String, u64> = BTreeMap::new();
-    for (path, count) in changed {
+/// The changed lines each target's map holds in this file.
+fn map_hits_in(
+    change: &Change,
+    maps: &Maps,
+    targets: &BTreeMap<String, Target>,
+) -> BTreeMap<String, u64> {
+    maps.targets()
+        .filter(|name| targets.contains_key(*name))
+        .filter_map(|name| {
+            let ranges = maps.get(name)?.get(&change.path)?;
+            let hit = change.reached(ranges);
+            (hit > 0).then(|| (name.to_string(), hit))
+        })
+        .collect()
+}
+
+/// Where each changed file counts, before targets are chosen.
+#[derive(Default)]
+struct Sorted<'a> {
+    /// The harness or an unknown catalog changed: every target runs.
+    everything: bool,
+    /// The lines of each target's own saved inputs.
+    saved: BTreeMap<&'a str, u64>,
+    /// The fuzzed crates the change touches, and what the maps hold of it.
+    touched: Touched,
+}
+
+/// Sorts each changed file: the harness, a saved input, code under test (counted by crate, and
+/// by the maps that hold its lines) or nothing a target runs. Says why, a line for each file.
+fn sort_changes<'a>(
+    changed: &[Change],
+    targets: &'a BTreeMap<String, Target>,
+    graph: &Graph,
+    maps: &Maps,
+    fuzzed: &BTreeSet<String>,
+    reasons: &mut Vec<String>,
+) -> Sorted<'a> {
+    let mut sorted = Sorted::default();
+    for change in changed {
+        let (path, count) = (&change.path, change.lines);
         if is_harness(path) {
-            everything = true;
-            out.reasons
-                .push(format!("{path}: the harness or the toolchain"));
+            sorted.everything = true;
+            reasons.push(format!("{path}: the harness or the toolchain"));
             continue;
         }
         if let Some(owner) = saved_target(path) {
-            if targets.contains_key(owner) {
-                *saved.entry(owner).or_default() += count;
-                out.reasons
-                    .push(format!("{path}: a saved input of {owner}"));
+            if let Some((name, _)) = targets.get_key_value(owner) {
+                *sorted.saved.entry(name.as_str()).or_default() += count;
+                reasons.push(format!("{path}: a saved input of {owner}"));
             }
             continue;
         }
@@ -522,9 +580,8 @@ pub fn select(
         }
         let owners: Vec<String> = match data_readers(path) {
             Readers::Unknown => {
-                everything = true;
-                out.reasons
-                    .push(format!("{path}: a catalog no crate is known to read"));
+                sorted.everything = true;
+                reasons.push(format!("{path}: a catalog no crate is known to read"));
                 continue;
             }
             Readers::Crates(readers) => readers.into_iter().map(str::to_string).collect(),
@@ -534,16 +591,80 @@ pub fn select(
                 .into_iter()
                 .collect(),
         };
+        let hits = map_hits_in(change, maps, targets);
         for krate in owners {
             if !fuzzed.contains(&krate) {
                 continue; // not code under test
             }
-            out.reasons.push(format!("{path}: {krate}"));
-            *lines.entry(krate).or_default() += count;
+            if hits.is_empty() {
+                reasons.push(format!("{path}: {krate}"));
+                *sorted.touched.open.entry(krate).or_default() += count;
+            } else {
+                reasons.push(format!(
+                    "{path}: {krate}, in the map of {}",
+                    hits.keys().cloned().collect::<Vec<_>>().join(", ")
+                ));
+                *sorted.touched.mapped.entry(krate).or_default() += count;
+            }
+        }
+        for (target, hit) in hits {
+            *sorted.touched.hits.entry(target).or_default() += hit;
         }
     }
-    out.crates = lines.keys().cloned().collect();
-    let unnamed: Vec<&String> = lines.keys().filter(|c| !named.contains(c)).collect();
+    sorted
+}
+
+/// What a change fuzzes.
+///
+/// A target is selected when its reach map (`maps`, the nightly's `reach-by-target/`) holds a
+/// changed line. The crate lists of `xtask/fuzz.toml` are the fallback: for a file no map is hit
+/// by (a new file, a line nothing reaches, data no map covers) every target that reaches its
+/// crate counts it, and a target with no map is always selected that way. A target with a map
+/// reaches the crates its map's files belong to, wherever the dispatcher rule would stop.
+/// `seed` rotates the order of targets that tie.
+#[must_use]
+pub fn select(
+    changed: &[Change],
+    targets: &BTreeMap<String, Target>,
+    graph: &Graph,
+    maps: &Maps,
+    seed: &str,
+) -> Selection {
+    let reaches: BTreeMap<&str, Option<BTreeSet<String>>> = targets
+        .iter()
+        .map(|(name, target)| {
+            let reach = match maps.get(name) {
+                Some(files) => Some(map_reach(graph, files)),
+                None => graph.reach(target),
+            };
+            (name.as_str(), reach)
+        })
+        .collect();
+    let named: BTreeSet<&str> = reaches
+        .values()
+        .flatten()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let fuzzed: BTreeSet<String> = graph
+        .closure(["opentide-fuzz"], true)
+        .into_iter()
+        .filter(|c| !TOOLING.contains(&c.as_str()))
+        .collect();
+
+    let mut out = Selection::none();
+    let Sorted {
+        everything,
+        saved,
+        touched,
+    } = sort_changes(changed, targets, graph, maps, &fuzzed, &mut out.reasons);
+    out.crates = touched.crates().into_iter().map(str::to_string).collect();
+    out.maps = maps.targets().filter(|t| targets.contains_key(*t)).count();
+    let unnamed: Vec<&str> = touched
+        .crates()
+        .into_iter()
+        .filter(|c| !named.contains(c))
+        .collect();
     if everything || !unnamed.is_empty() {
         out.reasons
             .extend(unnamed.iter().map(|c| format!("{c}: no target names it")));
@@ -552,7 +673,7 @@ pub fn select(
         return out;
     }
 
-    let (ordered, scored) = rank(targets, &reaches, &lines, saved);
+    let (ordered, scored) = rank(targets, &reaches, &touched, saved, maps, seed);
     out.targets = ordered
         .iter()
         .take(MAX_TARGETS)
@@ -568,21 +689,22 @@ pub fn select(
         .iter()
         .map(|n| (n.clone(), scored[n.as_str()]))
         .collect();
+    out.map_hits = out
+        .targets
+        .iter()
+        .filter_map(|n| Some((n.clone(), *touched.hits.get(n)?)))
+        .collect();
     if !out.targets.is_empty() {
         out.mode = Mode::Targets;
-        let mut touched: BTreeSet<&str> = BTreeSet::new();
+        let crates = touched.crates();
+        let mut instrument: BTreeSet<&str> = BTreeSet::new();
         for name in &out.targets {
             match &reaches[name.as_str()] {
-                None => touched.extend(lines.keys().map(String::as_str)),
-                Some(reach) => touched.extend(
-                    lines
-                        .keys()
-                        .filter(|c| reach.contains(*c))
-                        .map(String::as_str),
-                ),
+                None => instrument.extend(&crates),
+                Some(reach) => instrument.extend(crates.iter().filter(|c| reach.contains(**c))),
             }
         }
-        out.instrument = touched.into_iter().collect::<Vec<_>>().join(",");
+        out.instrument = instrument.into_iter().collect::<Vec<_>>().join(",");
     }
     out
 }
@@ -679,33 +801,18 @@ pub fn summary(selection: &Selection) -> String {
     text
 }
 
-/// (path, changed lines) from `git diff --numstat` output, as git counts them: a binary file is
-/// one line, and a file counts at least one.
-#[must_use]
-pub fn parse_numstat(output: &str) -> Vec<(String, u64)> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
-            let count = added.parse::<u64>().unwrap_or(1) + removed.parse::<u64>().unwrap_or(0);
-            Some((path.to_string(), count.max(1)))
-        })
-        .collect()
-}
-
-/// (path, changed lines) of `base...head`. When git cannot tell, the answer is `Cargo.lock`
-/// alone: every target runs, briefly (fail open).
-fn changed_lines(root: &Path, base: &str, head: &str) -> Vec<(String, u64)> {
+/// The files of `base...head` with the lines changed, in the base's numbering. When git cannot
+/// tell, the answer is `Cargo.lock` alone: every target runs, briefly (fail open).
+fn changed_lines(root: &Path, base: &str, head: &str) -> Vec<Change> {
     let output = Command::new("git")
-        .args(["diff", "--no-renames", "--numstat"])
+        .args(["diff", "--no-renames", "-U0"])
         .arg(format!("{base}...{head}"))
         .current_dir(root)
         .stderr(Stdio::null())
         .output();
     match output {
-        Ok(done) if done.status.success() => parse_numstat(&String::from_utf8_lossy(&done.stdout)),
-        _ => vec![("Cargo.lock".to_string(), 1)],
+        Ok(done) if done.status.success() => parse_diff(&String::from_utf8_lossy(&done.stdout)),
+        _ => vec![Change::new("Cargo.lock", 1)],
     }
 }
 
@@ -743,6 +850,13 @@ pub struct SelectArgs {
     /// `cargo metadata --no-deps` JSON (default: run it)
     #[arg(long, value_name = "FILE")]
     pub metadata: Option<PathBuf>,
+    /// The nightly's `fuzz-reach` folder (`reach-by-target/<target>.json`): a target is selected
+    /// when its map holds a changed line (default: the crate lists of the config alone)
+    #[arg(long, value_name = "DIR")]
+    pub reach: Option<PathBuf>,
+    /// What rotates the order of targets that tie (default: `--head`)
+    #[arg(long, value_name = "TEXT")]
+    pub seed: Option<String>,
     /// Print the selection, write and set nothing
     #[arg(long)]
     pub dry_run: bool,
@@ -772,10 +886,25 @@ pub fn run(args: &SelectArgs) -> Result<u8> {
         None => cargo_metadata(&root)?,
     };
     let changed = match &args.paths {
-        Some(paths) => paths.iter().map(|p| parse_path(p)).collect(),
+        Some(paths) => paths.iter().map(|p| parse_change(p)).collect(),
         None => changed_lines(&root, &args.base, &args.head),
     };
-    let selection = select(&changed, &targets, &Graph::from_metadata(&metadata)?);
+    let maps = match &args.reach {
+        Some(dir) => Maps::read_dir(dir).unwrap_or_else(|error| {
+            // Maps that cannot be read select nothing: the crate lists do, as with no maps.
+            eprintln!("::warning::the reach maps are unusable, the crate lists select: {error:#}");
+            Maps::default()
+        }),
+        None => Maps::default(),
+    };
+    let seed = args.seed.as_deref().unwrap_or(&args.head);
+    let selection = select(
+        &changed,
+        &targets,
+        &Graph::from_metadata(&metadata)?,
+        &maps,
+        seed,
+    );
     let shards = shards_for(&selection);
     let mut result = selection.as_json();
     result["shards"] = serde_json::to_value(&shards)?;
@@ -863,6 +992,7 @@ fn summarise(path: Option<&Path>, text: &str, stdout: &mut impl Write) -> Result
 
 #[cfg(test)]
 mod tests {
+    use super::super::reach::Hunk;
     use super::*;
 
     /// name -> (directory, dependencies)
@@ -969,9 +1099,18 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         read_targets(FUZZ_TOML).unwrap()
     }
 
+    fn plain(
+        changed: &[(&str, u64)],
+        targets: &BTreeMap<String, Target>,
+        graph: &Graph,
+    ) -> Selection {
+        let changed: Vec<Change> = changed.iter().map(|(p, n)| Change::new(p, *n)).collect();
+        select(&changed, targets, graph, &Maps::default(), "")
+    }
+
     fn pick(paths: &[&str]) -> Selection {
-        let changed: Vec<(String, u64)> = paths.iter().map(|p| parse_path(p)).collect();
-        select(&changed, &config(), &graph())
+        let changed: Vec<Change> = paths.iter().map(|p| parse_change(p)).collect();
+        select(&changed, &config(), &graph(), &Maps::default(), "")
     }
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -1034,14 +1173,93 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 (n.clone(), target)
             })
             .collect();
-        let out = select(
-            &[("crates/opentide-kql/src/a.rs".into(), 5)],
-            &targets,
-            &graph(),
+        let out = plain(&[("crates/opentide-kql/src/a.rs", 5)], &targets, &graph());
+        assert_eq!(out.targets.len(), MAX_TARGETS);
+        assert_eq!(out.waiting.len(), names.len() - MAX_TARGETS);
+        let mut all: Vec<String> = out.targets.iter().chain(&out.waiting).cloned().collect();
+        all.sort();
+        assert_eq!(
+            all, names,
+            "every target that reaches the change is run or waits"
         );
-        assert_eq!(out.targets, names[..MAX_TARGETS]);
-        assert_eq!(out.waiting, names[MAX_TARGETS..]);
         assert_eq!(out.lines.len(), MAX_TARGETS);
+    }
+
+    #[test]
+    fn more_lines_reached_beat_the_rotation() {
+        // `spl` reaches 50 changed lines, `kql` 3: the seed never moves `kql` first.
+        let mut targets = config();
+        targets.retain(|n, _| ["kql", "spl"].contains(&n.as_str()));
+        let changed = [
+            ("crates/opentide-kql/src/a.rs", 3),
+            ("crates/opentide-spl/src/a.rs", 50),
+        ];
+        for seed in ["a", "b", "c", "d", "e"] {
+            let out = select(
+                &changed
+                    .iter()
+                    .map(|(p, n)| Change::new(p, *n))
+                    .collect::<Vec<_>>(),
+                &targets,
+                &graph(),
+                &Maps::default(),
+                seed,
+            );
+            assert_eq!(out.targets, strings(&["spl", "kql"]), "{seed}");
+        }
+    }
+
+    #[test]
+    fn ties_rotate_with_the_seed_and_hold_for_one_seed() {
+        // A change to `opentide-core`: `core` names it, the rest tie on what reaches it.
+        let order = |seed: &str| {
+            let changed = [Change::new("crates/opentide-core/src/lib.rs", 4)];
+            select(&changed, &config(), &graph(), &Maps::default(), seed).targets
+        };
+        assert_eq!(order("seed-1"), order("seed-1"));
+        // `core` and `jsonc` name the crate: they lead, in either order.
+        let lead: BTreeSet<String> = order("seed-1")[..2].iter().cloned().collect();
+        assert_eq!(
+            lead,
+            BTreeSet::from(["core".to_string(), "jsonc".to_string()])
+        );
+        let tail = |seed: &str| order(seed)[2..].to_vec();
+        let tails: BTreeSet<Vec<String>> = (0..8).map(|i| tail(&format!("seed-{i}"))).collect();
+        assert!(
+            tails.len() > 1,
+            "the order of ties never changes: {tails:?}"
+        );
+        // Whatever the order, the same targets run.
+        let sorted = |seed: &str| {
+            let mut targets = order(seed);
+            targets.sort();
+            targets
+        };
+        assert_eq!(sorted("seed-1"), sorted("seed-2"));
+    }
+
+    #[test]
+    fn a_low_crates_ties_are_not_always_the_same_targets_when_more_than_eight_tie() {
+        let names: Vec<String> = (0..12).map(|i| format!("t{i:02}")).collect();
+        let targets: BTreeMap<String, Target> = names
+            .iter()
+            .map(|n| {
+                let target = Target {
+                    name: n.clone(),
+                    crates: Some(strings(&["opentide-kql"])),
+                    deep: false,
+                };
+                (n.clone(), target)
+            })
+            .collect();
+        let chosen: BTreeSet<Vec<String>> = (0..6)
+            .map(|i| {
+                let changed = [Change::new("crates/opentide-kql/src/a.rs", 5)];
+                let seed = format!("head-{i}");
+                select(&changed, &targets, &graph(), &Maps::default(), &seed).targets
+            })
+            .collect();
+        assert!(chosen.len() > 1, "{chosen:?}");
     }
 
     #[test]
@@ -1059,10 +1277,11 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     }
 
     #[test]
-    fn the_narrower_target_wins_a_tie() {
-        // `kql` and `cli` both reach the crate; `kql` names it, and `cli` reaches more crates.
+    fn targets_that_tie_all_run_when_there_is_room() {
         let out = pick(&["crates/opentide-parse/src/a.rs:4"]);
-        assert_eq!(out.targets, strings(&["kql", "spl", "cli"]));
+        let set: BTreeSet<&str> = out.targets.iter().map(String::as_str).collect();
+        assert_eq!(set, BTreeSet::from(["kql", "spl", "cli"]));
+        assert!(out.waiting.is_empty());
     }
 
     #[test]
@@ -1158,8 +1377,8 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         // (without the `deep` command line's target): no target reaches it.
         let mut targets = config();
         targets.remove("cli");
-        let out = select(
-            &[("crates/opentide-highlight/src/lib.rs".into(), 1)],
+        let out = plain(
+            &[("crates/opentide-highlight/src/lib.rs", 1)],
             &targets,
             &graph(),
         );
@@ -1179,7 +1398,9 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             "crates/opentide-fuzz/regressions/spl/b2",
         ]);
         assert_eq!(out.mode, Mode::Targets);
-        assert_eq!(out.targets, strings(&["kql", "spl"]));
+        let mut selected = out.targets.clone();
+        selected.sort();
+        assert_eq!(selected, strings(&["kql", "spl"]));
         assert_eq!(out.instrument, "");
         assert_eq!(pick(&["crates/opentide-fuzz/known.toml"]).mode, Mode::None);
         assert_eq!(
@@ -1214,14 +1435,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 deep: false,
             },
         );
-        let out = select(
-            &[("crates/opentide-spl/src/a.rs".into(), 1)],
-            &targets,
-            &graph(),
-        );
+        let out = plain(&[("crates/opentide-spl/src/a.rs", 1)], &targets, &graph());
         assert!(out.targets.contains(&"bare".to_string()));
         assert!(
-            select(&[("docs/a.md".into(), 1)], &targets, &graph())
+            plain(&[("docs/a.md", 1)], &targets, &graph())
                 .targets
                 .is_empty()
         );
@@ -1333,7 +1550,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 )
             })
             .collect();
-        let out = select(&[("Cargo.lock".into(), 1)], &targets, &graph());
+        let out = plain(&[("Cargo.lock", 1)], &targets, &graph());
         let shards = shards_for(&out);
         assert_eq!(shards.len(), SHARDS);
         // Round robin: the first shard has t00, t08, t16; 19 targets over 8 runners.
@@ -1448,35 +1665,11 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     // --- Reading the change ---
 
     #[test]
-    fn a_path_may_carry_its_changed_lines() {
-        assert_eq!(parse_path("a/b.rs:7"), ("a/b.rs".to_string(), 7));
-        assert_eq!(parse_path("a/b.rs"), ("a/b.rs".to_string(), 1));
-        assert_eq!(parse_path("a/b.rs:x"), ("a/b.rs:x".to_string(), 1));
-        assert_eq!(parse_path("a/b.rs:"), ("a/b.rs:".to_string(), 1));
-        assert_eq!(parse_path(":3"), (String::new(), 3));
-    }
-
-    #[test]
-    fn numstat_counts_added_and_removed_lines() {
-        assert_eq!(
-            parse_numstat("3\t1\ta.rs\n-\t-\tlogo.png\n0\t0\tmode.sh\n2\t0\tdir/with space.rs\n"),
-            vec![
-                ("a.rs".to_string(), 4),
-                ("logo.png".to_string(), 1),
-                ("mode.sh".to_string(), 1),
-                ("dir/with space.rs".to_string(), 2),
-            ]
-        );
-        assert!(parse_numstat("").is_empty());
-        assert!(parse_numstat("not numstat\n").is_empty());
-    }
-
-    #[test]
     fn a_diff_git_cannot_read_runs_every_target() {
         let missing = std::env::temp_dir().join("opentide-no-such-repository");
         assert_eq!(
             changed_lines(&missing, "nope", "nope"),
-            vec![("Cargo.lock".to_string(), 1)]
+            vec![Change::new("Cargo.lock", 1)]
         );
     }
 
@@ -1500,7 +1693,15 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         git(&["commit", "-qam", "change"]);
         assert_eq!(
             changed_lines(dir.path(), "HEAD~1", "HEAD"),
-            vec![("a.rs".to_string(), 3)]
+            vec![Change {
+                path: "a.rs".into(),
+                lines: 3,
+                hunks: vec![Hunk {
+                    start: 2,
+                    end: 2,
+                    weight: 3
+                }],
+            }]
         );
     }
 
@@ -1618,6 +1819,260 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         assert_eq!(bare["x"].crates, None);
     }
 
+    // --- The reach maps ---
+
+    fn map(files: &[(&str, &[(u64, u64)])]) -> BTreeMap<String, Vec<(u64, u64)>> {
+        files
+            .iter()
+            .map(|(p, r)| ((*p).to_string(), r.to_vec()))
+            .collect()
+    }
+
+    /// `kql` and `spl` have maps (each holds its parser and part of `analysis`); `core`, `jsonc`
+    /// and `cli` have none.
+    fn maps() -> Maps {
+        Maps::from_files([
+            (
+                "kql".to_string(),
+                map(&[
+                    ("crates/opentide-kql/src/a.rs", &[(10, 20)]),
+                    ("crates/opentide-analysis/src/lib.rs", &[(1, 5)]),
+                ]),
+            ),
+            (
+                "spl".to_string(),
+                map(&[
+                    ("crates/opentide-spl/src/a.rs", &[(1, 9)]),
+                    ("crates/opentide-analysis/src/lib.rs", &[(6, 9)]),
+                ]),
+            ),
+        ])
+    }
+
+    fn with_maps(changed: &[Change]) -> Selection {
+        select(changed, &config(), &graph(), &maps(), "seed")
+    }
+
+    fn lines(path: &str, start: u64, end: u64) -> Change {
+        parse_change(&format!("{path}:{start}-{end}"))
+    }
+
+    #[test]
+    fn a_target_is_selected_when_its_map_holds_a_changed_line() {
+        let out = with_maps(&[lines("crates/opentide-kql/src/a.rs", 12, 14)]);
+        assert_eq!(out.mode, Mode::Targets);
+        // `kql`'s map holds the lines; `cli` has no map and reaches the crate (`deep`).
+        assert_eq!(out.targets, strings(&["kql", "cli"]));
+        assert_eq!(out.map_hits, BTreeMap::from([("kql".to_string(), 3)]));
+        assert_eq!(out.maps, 2);
+        assert!(
+            out.reasons.contains(
+                &"crates/opentide-kql/src/a.rs: opentide-kql, in the map of kql".to_string()
+            ),
+            "{:?}",
+            out.reasons
+        );
+        assert_eq!(out.instrument, "opentide-kql");
+    }
+
+    #[test]
+    fn a_dispatcher_change_selects_the_targets_whose_maps_hold_its_lines() {
+        // Without maps `analysis` selects every target that names it: `kql`, `spl` and `cli`.
+        // The maps show which of the two parsers' targets reach these lines.
+        let kql = with_maps(&[lines("crates/opentide-analysis/src/lib.rs", 2, 3)]);
+        assert_eq!(kql.targets, strings(&["kql", "cli"]));
+        assert_eq!(kql.map_hits, BTreeMap::from([("kql".to_string(), 2)]));
+        let spl = with_maps(&[lines("crates/opentide-analysis/src/lib.rs", 7, 8)]);
+        assert_eq!(spl.targets, strings(&["spl", "cli"]));
+        assert_eq!(spl.map_hits, BTreeMap::from([("spl".to_string(), 2)]));
+        let both = with_maps(&[lines("crates/opentide-analysis/src/lib.rs", 5, 6)]);
+        assert_eq!(both.map_hits.len(), 2);
+        assert_eq!(both.targets[2], "cli");
+    }
+
+    #[test]
+    fn the_targets_with_the_most_lines_in_their_maps_come_first() {
+        let out = with_maps(&[
+            lines("crates/opentide-analysis/src/lib.rs", 5, 6),
+            lines("crates/opentide-spl/src/a.rs", 1, 4),
+        ]);
+        // spl: 2 + 4 lines in its map; kql: 2 (line 5).. hits only the line it holds.
+        assert_eq!(out.targets[..2], strings(&["spl", "kql"])[..]);
+        assert_eq!(out.map_hits["spl"], 6);
+        assert_eq!(out.map_hits["kql"], 2);
+    }
+
+    #[test]
+    fn a_line_no_map_holds_falls_back_to_the_crates_that_reach_it() {
+        // A line in a file the maps hold, past the lines they run: the targets that reach the
+        // crate (a map's crates, or the lists) select it, as in the crate lists' selection.
+        let out = with_maps(&[lines("crates/opentide-kql/src/a.rs", 50, 51)]);
+        assert_eq!(out.targets, strings(&["kql", "cli"]));
+        assert!(out.map_hits.is_empty());
+        let analysis = with_maps(&[lines("crates/opentide-analysis/src/lib.rs", 30, 31)]);
+        let set: BTreeSet<&str> = analysis.targets.iter().map(String::as_str).collect();
+        assert_eq!(set, BTreeSet::from(["kql", "spl", "cli"]));
+    }
+
+    #[test]
+    fn a_new_file_falls_back_to_the_crate_lists() {
+        let out = with_maps(&[Change::new("crates/opentide-kql/src/new.rs", 40)]);
+        assert_eq!(out.targets, strings(&["kql", "cli"]));
+        assert!(out.map_hits.is_empty());
+        // A change to a file whose lines are unknown touches every line of a map that holds it.
+        let whole = with_maps(&[Change::new("crates/opentide-kql/src/a.rs", 6)]);
+        assert_eq!(whole.map_hits, BTreeMap::from([("kql".to_string(), 6)]));
+    }
+
+    #[test]
+    fn a_target_with_no_map_is_selected_by_its_crate_list_whatever_the_maps_say() {
+        // `core` has no map and names the crate: selected, though the maps hold the lines.
+        let out = with_maps(&[lines("crates/opentide-core/src/lib.rs", 1, 3)]);
+        assert!(
+            out.targets.contains(&"core".to_string()),
+            "{:?}",
+            out.targets
+        );
+        // `jsonc` names core and reaches nothing below the dispatcher `cli`: it is selected by
+        // naming `opentide-core` itself.
+        assert!(out.targets.contains(&"jsonc".to_string()));
+        assert!(out.map_hits.is_empty());
+    }
+
+    #[test]
+    fn a_target_with_a_map_reaches_the_crates_its_map_names() {
+        // `core` has the map of a target that runs `parse`, which its crate list never names.
+        let maps = Maps::from_files([(
+            "core".to_string(),
+            map(&[("crates/opentide-parse/src/lib.rs", &[(1, 9)])]),
+        )]);
+        let changed = [Change::new("crates/opentide-parse/src/other.rs", 2)];
+        let with = select(&changed, &config(), &graph(), &maps, "s");
+        assert!(
+            with.targets.contains(&"core".to_string()),
+            "{:?}",
+            with.targets
+        );
+        let without = select(&changed, &config(), &graph(), &Maps::default(), "s");
+        assert!(!without.targets.contains(&"core".to_string()));
+        assert!(with.instrument.contains("opentide-parse"));
+    }
+
+    #[test]
+    fn a_map_of_a_target_the_config_lacks_is_ignored() {
+        let maps = Maps::from_files([(
+            "retired".to_string(),
+            map(&[("crates/opentide-kql/src/a.rs", &[(1, 99)])]),
+        )]);
+        let changed = [lines("crates/opentide-kql/src/a.rs", 5, 6)];
+        let out = select(&changed, &config(), &graph(), &maps, "s");
+        assert!(out.map_hits.is_empty());
+        assert_eq!(out.maps, 0);
+        assert!(!out.targets.contains(&"retired".to_string()));
+    }
+
+    #[test]
+    fn a_map_never_narrows_the_harness_or_a_crate_no_target_names() {
+        assert_eq!(with_maps(&[Change::new("Cargo.lock", 1)]).mode, Mode::All);
+        let mut targets = config();
+        targets.remove("cli");
+        let changed = [Change::new("crates/opentide-highlight/src/lib.rs", 1)];
+        let out = select(&changed, &targets, &graph(), &maps(), "s");
+        assert_eq!(out.mode, Mode::All);
+    }
+
+    #[test]
+    fn the_map_hits_are_in_the_selection_json() {
+        let out = with_maps(&[lines("crates/opentide-kql/src/a.rs", 12, 14)]);
+        assert_eq!(
+            out.as_json()["reach_maps"],
+            json!({"targets": 2, "lines_hit": {"kql": 3}})
+        );
+        assert_eq!(pick(&["README.md"]).as_json()["reach_maps"]["targets"], 0);
+    }
+
+    #[test]
+    fn a_run_reads_the_maps_of_the_reach_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let reach = dir.path().join("fuzz-reach").join("reach-by-target");
+        std::fs::create_dir_all(&reach).unwrap();
+        std::fs::write(
+            reach.join("kql.json"),
+            r#"{"version":1,"target":"kql","files":{"crates/opentide-analysis/src/lib.rs":[[1,5]]}}"#,
+        )
+        .unwrap();
+        let out = dir.path().join("plan");
+        let mut selecting = args(
+            dir.path(),
+            &["crates/opentide-analysis/src/lib.rs:2-3"],
+            false,
+            Some(out.clone()),
+        );
+        selecting.reach = Some(dir.path().join("fuzz-reach"));
+        assert_eq!(run(&selecting).unwrap(), 0);
+        let selection: Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("selection.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            selection["reach_maps"],
+            json!({"targets": 1, "lines_hit": {"kql": 2}})
+        );
+        assert_eq!(selection["targets"][0], "kql");
+    }
+
+    #[test]
+    fn maps_that_cannot_be_read_leave_the_crate_lists_to_select() {
+        let dir = tempfile::tempdir().unwrap();
+        let reach = dir.path().join("reach");
+        std::fs::create_dir(&reach).unwrap();
+        std::fs::write(reach.join("kql.json"), "not json").unwrap();
+        let out = dir.path().join("plan");
+        let mut selecting = args(
+            dir.path(),
+            &["crates/opentide-analysis/src/lib.rs:2-3"],
+            false,
+            Some(out.clone()),
+        );
+        selecting.reach = Some(reach);
+        assert_eq!(run(&selecting).unwrap(), 0);
+        let selection: Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("selection.json")).unwrap())
+                .unwrap();
+        assert_eq!(selection["reach_maps"]["targets"], 0);
+        let set: BTreeSet<&str> = selection["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(set, BTreeSet::from(["kql", "spl", "cli"]));
+    }
+
+    #[test]
+    fn the_seed_defaults_to_the_head_and_the_flag_overrides_it() {
+        // Same change, same head: the same plan; another head can order ties another way.
+        let dir = tempfile::tempdir().unwrap();
+        let plan = |head: &str, seed: Option<&str>| {
+            let out = dir
+                .path()
+                .join(format!("plan-{head}-{}", seed.unwrap_or("none")));
+            let mut selecting = args(
+                dir.path(),
+                &["crates/opentide-core/src/lib.rs:4"],
+                false,
+                Some(out.clone()),
+            );
+            selecting.head = head.to_string();
+            selecting.seed = seed.map(ToString::to_string);
+            run(&selecting).unwrap();
+            std::fs::read_to_string(out.join("shards.json")).unwrap()
+        };
+        assert_eq!(plan("h1", None), plan("h1", None));
+        assert_eq!(plan("h1", Some("fixed")), plan("h2", Some("fixed")));
+        let heads: BTreeSet<String> = (0..8).map(|i| plan(&format!("head-{i}"), None)).collect();
+        assert!(heads.len() > 1, "the head never rotates the order");
+    }
+
     // --- The real repository ---
 
     fn real() -> (BTreeMap<String, Target>, Graph) {
@@ -1683,13 +2138,17 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     #[test]
     fn the_kql_example_of_the_issue_selects_kql_and_instruments_only_kql() {
         let (targets, graph) = real();
-        let out = select(
-            &[("crates/opentide-kql/src/schema/new_tree.rs".into(), 30)],
+        let out = plain(
+            &[("crates/opentide-kql/src/schema/new_tree.rs", 30)],
             &targets,
             &graph,
         );
         assert_eq!(out.mode, Mode::Targets);
-        assert_eq!(out.targets[0], "kql");
+        assert!(
+            out.targets.contains(&"kql".to_string()),
+            "{:?}",
+            out.targets
+        );
         assert_eq!(out.instrument, "opentide-kql");
         assert!(out.targets.len() <= MAX_TARGETS);
     }
@@ -1697,8 +2156,8 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     #[test]
     fn docs_only_on_the_real_config_selects_nothing() {
         let (targets, graph) = real();
-        let out = select(
-            &[("docs/cli/query.md".into(), 4), ("CHANGELOG.md".into(), 1)],
+        let out = plain(
+            &[("docs/cli/query.md", 4), ("CHANGELOG.md", 1)],
             &targets,
             &graph,
         );
@@ -1710,9 +2169,13 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         let (targets, graph) = real();
         for (lang, _) in LANGUAGE_CRATES {
             let path = format!("data/catalogs/{lang}/functions.toml");
-            let out = select(&[(path, 5)], &targets, &graph);
+            let out = plain(&[(&path, 5)], &targets, &graph);
             assert_eq!(out.mode, Mode::Targets, "{lang}");
-            assert_eq!(out.targets[0], *lang, "{lang}");
+            assert!(
+                out.targets.contains(&(*lang).to_string()),
+                "{lang}: {:?}",
+                out.targets
+            );
             let instrument: Vec<&str> = out.instrument.split(',').collect();
             assert!(
                 instrument.contains(&format!("opentide-{lang}").as_str()),
@@ -1790,6 +2253,8 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             paths: Some(paths.iter().map(ToString::to_string).collect()),
             config: Some(config),
             metadata: Some(meta),
+            reach: None,
+            seed: None,
             dry_run,
             out,
         }
@@ -1873,7 +2338,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         assert!(init.success());
         assert_eq!(
             changed_lines(dir.path(), "no-such-rev", "HEAD"),
-            vec![("Cargo.lock".to_string(), 1)]
+            vec![Change::new("Cargo.lock", 1)]
         );
     }
 
