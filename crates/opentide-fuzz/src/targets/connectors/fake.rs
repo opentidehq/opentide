@@ -254,10 +254,8 @@ impl Wire {
                 false,
             ));
         }
-        let sign_in = state.sign_in;
         match &mut state.mode {
-            Mode::Paged(paged) if !(signing_in && sign_in) => Ok(page(paged, request)),
-            Mode::Paged(_) => Ok(response(404, &[], b"{}".to_vec(), &url, false)),
+            Mode::Paged(paged) => Ok(page(paged, request)),
             Mode::Script(replies) => {
                 let reply = replies.pop_front();
                 match reply {
@@ -754,5 +752,472 @@ mod tests {
                 .as_str()
                 .is_some_and(|l| l.contains("page=1"))
         );
+    }
+
+    fn get(url: &str) -> Request {
+        Request::new(
+            opentide_connectors::transport::Method::GET,
+            url::Url::parse(url).expect("url"),
+        )
+    }
+
+    fn json_bytes(bytes: &[u8]) -> Value {
+        serde_json::from_slice(bytes).expect("json")
+    }
+
+    #[test]
+    fn the_recorded_answers_are_the_files_rows() {
+        let all: Value = serde_json::from_str(BODIES).expect("bodies.json");
+        for platform in opentide_schema::platforms::PlatformId::ALL {
+            let rows = all["answers"][platform.as_str()].as_array().expect("rows");
+            let expected: Vec<(u16, String)> = rows
+                .iter()
+                .map(|row| {
+                    (
+                        u16::try_from(row[0].as_u64().expect("status")).expect("u16"),
+                        row[1].as_str().expect("body").to_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(pool(platform.as_str()), expected, "{platform}");
+        }
+        assert!(pool("no-such-platform").is_empty());
+    }
+
+    #[test]
+    fn the_recorded_texts_are_the_files_rows() {
+        let all: Value = serde_json::from_str(BODIES).expect("bodies.json");
+        let mut some = 0;
+        for section in ["requests", "queries"] {
+            for platform in opentide_schema::platforms::PlatformId::ALL {
+                let expected: Vec<String> = all[section][platform.as_str()]
+                    .as_array()
+                    .expect("rows")
+                    .iter()
+                    .map(|row| row.as_str().expect("text").to_owned())
+                    .collect();
+                some += expected.len();
+                assert_eq!(texts(section, platform.as_str()), expected, "{platform}");
+            }
+        }
+        assert!(some > 2, "the file holds texts");
+        assert!(texts("requests", "no-such-platform").is_empty());
+        assert!(texts("no-such-section", "sentinel").is_empty());
+    }
+
+    #[test]
+    fn the_wire_reports_what_it_was_asked() {
+        let wire = Wire::new(Mode::Script(VecDeque::new()), false, false);
+        wire.answer(&get("https://one.invalid/a?x=1")).expect("a");
+        wire.answer(&get("https://two.invalid/b")).expect("b");
+        let seen = wire.seen();
+        assert_eq!(seen.requests, 2);
+        assert_eq!(seen.queries, ["x=1"]);
+        assert_eq!(seen.hosts, ["one.invalid", "two.invalid"]);
+    }
+
+    #[test]
+    fn a_token_or_oauth_path_is_signed_in_when_the_wire_signs_in() {
+        let wire = Wire::new(Mode::Script(VecDeque::new()), true, false);
+        for path in ["api/token", "oauth2/authorize"] {
+            let answer = wire
+                .answer(&get(&format!("https://t.invalid/{path}")))
+                .expect(path);
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+            assert_eq!(answer.headers()["content-type"], "application/json");
+        }
+        let other = wire.answer(&get("https://t.invalid/api/rules")).expect("r");
+        assert_eq!(other.status(), StatusCode::NOT_FOUND);
+        let closed = Wire::new(Mode::Script(VecDeque::new()), false, false);
+        let token = closed.answer(&get("https://t.invalid/token")).expect("t");
+        assert_eq!(token.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_paged_wire_pages_even_a_token_path_when_it_does_not_sign_in() {
+        let paged = Paged {
+            ids: vec!["i0".into()],
+            size: 1,
+            style: Style::Links("value", "nextLink"),
+            link: Link::Honest,
+        };
+        let wire = Wire::new(Mode::Paged(paged), false, false);
+        let answer = wire.answer(&get("https://t.invalid/token")).expect("page");
+        assert_eq!(answer.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn what_a_request_says_is_its_headers_and_body() {
+        let mut request = get("https://t.invalid/x");
+        request
+            .headers_mut()
+            .insert("x-a", HeaderValue::from_static("b"));
+        assert_eq!(said(&request), "x-a: b\n");
+        request.set_body(Some(b"body".to_vec()));
+        assert_eq!(said(&request), "x-a: b\nbody");
+    }
+
+    fn cursor_paged() -> Paged {
+        Paged {
+            ids: vec!["i0".into(), "i1".into(), "i2".into()],
+            size: 2,
+            style: Style::Cursor,
+            link: Link::Honest,
+        }
+    }
+
+    fn cursor_request(cursor: &str) -> Request {
+        let mut request = get("https://t.invalid/logs");
+        request.set_body(Some(
+            serde_json::json!({"page": {"cursor": cursor}})
+                .to_string()
+                .into_bytes(),
+        ));
+        request
+    }
+
+    #[test]
+    fn the_last_cursor_page_names_no_next_page() {
+        let paged = cursor_paged();
+        let first = json_bytes(&cursor_page(&paged, &cursor_request("c0")));
+        assert_eq!(first["data"].as_array().map(Vec::len), Some(2));
+        assert_eq!(first["meta"]["page"]["after"], "c1");
+        let last = json_bytes(&cursor_page(&paged, &cursor_request("c1")));
+        assert_eq!(last["data"].as_array().map(Vec::len), Some(1));
+        assert!(last["meta"]["page"].get("after").is_none(), "{last}");
+    }
+
+    #[test]
+    fn a_spoilt_link_comes_after_the_second_page() {
+        let mut paged = Paged {
+            ids: (0..5).map(|n| format!("i{n}")).collect(),
+            size: 2,
+            style: Style::Links("value", "nextLink"),
+            link: Link::Back,
+        };
+        let url = url::Url::parse("https://t.invalid/rules?page=1&k=v").expect("url");
+        let link = |paged: &Paged| {
+            let body = links_page(paged, &url, ("value", "nextLink"));
+            json_bytes(&body)["nextLink"]
+                .as_str()
+                .expect("link")
+                .to_owned()
+        };
+        assert_eq!(link(&paged), "https://t.invalid/rules");
+        paged.link = Link::Foreign;
+        assert_eq!(link(&paged), "https://elsewhere.invalid/next?page=2");
+        paged.link = Link::Honest;
+        assert_eq!(link(&paged), "https://t.invalid/rules?k=v&page=2");
+    }
+
+    /// `headers`' draws: the `Retry-After` pick (then its number's two bytes),
+    /// the content type's pick, the `Link` ratio.
+    fn drawn_headers(retry: u8, content: u8, link: bool) -> Vec<(String, String)> {
+        let mut bytes = vec![retry];
+        if retry == 0 {
+            bytes.extend([0, 7]);
+        }
+        bytes.push(content);
+        bytes.push(u8::from(!link));
+        headers(&mut Unstructured::new(&bytes)).expect("headers")
+    }
+
+    #[test]
+    fn each_retry_after_and_content_type_is_drawn() {
+        let retry = [
+            Some("7"),
+            Some("Wed, 21 Oct 2037 07:28:00 GMT"),
+            Some("soon"),
+            Some("-5"),
+            None,
+        ];
+        let content = [
+            "text/html",
+            "application/json; charset=utf-8",
+            "text/plain",
+            "application/x-ndjson",
+            "application/json",
+        ];
+        for (r, retry) in retry.iter().enumerate() {
+            for (c, content) in content.iter().enumerate() {
+                let mut expected = Vec::new();
+                if let Some(retry) = retry {
+                    expected.push(("retry-after".to_owned(), (*retry).to_owned()));
+                }
+                expected.push(("content-type".to_owned(), (*content).to_owned()));
+                let r = u8::try_from(r).expect("u8");
+                let c = u8::try_from(c).expect("u8");
+                assert_eq!(drawn_headers(r, c, false), expected, "{r} {c}");
+            }
+        }
+        let linked = drawn_headers(4, 4, true);
+        assert_eq!(linked.len(), 2);
+        assert_eq!(linked[1].0, "link");
+    }
+
+    fn status_of(reply: &Reply) -> u16 {
+        match &reply.outcome {
+            Outcome::Answer { status, .. } => *status,
+            Outcome::Failure(failure) => panic!("a failure: {failure:?}"),
+        }
+    }
+
+    #[test]
+    fn a_recorded_answer_wraps_around_the_pool() {
+        let pool = vec![
+            (201, "{}".to_owned()),
+            (202, "{}".to_owned()),
+            (203, "{}".to_owned()),
+        ];
+        for (at, status) in [(0, 201), (1, 202), (2, 203), (3, 201), (4, 202)] {
+            let reply = recorded(&mut Unstructured::new(&[1; 8]), &pool, at).expect("reply");
+            assert_eq!(status_of(&reply), status, "at {at}");
+        }
+        let none = recorded(&mut Unstructured::new(&[1; 8]), &[], 3).expect("reply");
+        assert_eq!(status_of(&none), 200);
+    }
+
+    fn failure(kind: u8) -> TransportFailure {
+        // No ratio spent on a status; the kind; the deadline's two bytes.
+        let bytes = [0, kind, 0, 5, 1, 1, 1, 1];
+        match reply(&mut Unstructured::new(&bytes), &[])
+            .expect("reply")
+            .outcome
+        {
+            Outcome::Failure(failure) => failure,
+            Outcome::Answer { .. } => panic!("an answer"),
+        }
+    }
+
+    #[test]
+    fn each_failure_of_the_wire_is_drawn() {
+        assert_eq!(
+            failure(0),
+            TransportFailure::Connect {
+                reason: "connection refused".into()
+            }
+        );
+        assert_eq!(failure(1), TransportFailure::Timeout);
+        assert_eq!(
+            failure(2),
+            TransportFailure::Deadline {
+                after: Duration::from_secs(6)
+            }
+        );
+        assert_eq!(
+            failure(3),
+            TransportFailure::CertificateRefused {
+                reason: "certificate expired".into()
+            }
+        );
+        assert_eq!(
+            failure(4),
+            TransportFailure::Unreachable {
+                reason: "connection reset".into()
+            }
+        );
+        assert_eq!(
+            failure(5),
+            TransportFailure::Answer {
+                reason: "body too large".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_reply_is_drawn_from_the_recorded_answers_when_there_are_some() {
+        let pool = vec![(298, "{}".to_owned()), (299, "{}".to_owned())];
+        // No failure; the pool (7 in 8); its second answer (3 % 2); no new
+        // status; no change to the body; no headers to speak of; not
+        // unreadable; no echo.
+        let bytes = [1, 0, 3, 1, 0, 15, 6, 5, 1, 1, 1, 1];
+        let reply = reply(&mut Unstructured::new(&bytes), &pool).expect("reply");
+        assert_eq!(status_of(&reply), 299);
+    }
+
+    #[test]
+    fn a_reply_with_no_recorded_answers_takes_a_status_from_the_list() {
+        let bytes = [1, 0, 1, 1, 0, 15, 6, 5, 1, 1, 1, 1];
+        let reply = reply(&mut Unstructured::new(&bytes), &[]).expect("reply");
+        assert!(STATUSES.contains(&status_of(&reply)));
+    }
+
+    /// `mutate`'s draws: the number of changes; then for each, the target
+    /// node, the change; the end's pick.
+    fn mutated(bytes: &[u8], text: &str) -> Vec<u8> {
+        mutate(&mut Unstructured::new(bytes), text).expect("mutate")
+    }
+
+    #[test]
+    fn a_value_is_replaced_by_a_leaf() {
+        for change in [0, 1] {
+            let bytes = mutated(&[1, 1, change, 0, 15], r#"{"a":1}"#);
+            assert_eq!(json_bytes(&bytes), serde_json::json!({"a": null}));
+        }
+    }
+
+    #[test]
+    fn a_key_is_dropped_from_an_object() {
+        let bytes = mutated(&[1, 0, 2, 15], r#"{"a":1}"#);
+        assert_eq!(json_bytes(&bytes), serde_json::json!({}));
+    }
+
+    #[test]
+    fn an_empty_object_has_no_key_to_drop() {
+        let bytes = mutated(&[1, 2, 15], "{}");
+        assert_eq!(bytes, b"{}");
+    }
+
+    #[test]
+    fn an_array_repeats_its_first_element() {
+        let bytes = mutated(&[1, 0, 3, 15], "[1,2]");
+        assert_eq!(json_bytes(&bytes), serde_json::json!([1, 2, 1]));
+    }
+
+    #[test]
+    fn a_document_is_wrapped_in_an_array() {
+        let bytes = mutated(&[1, 0, 4, 15], r#"{"a":1}"#);
+        assert_eq!(json_bytes(&bytes), serde_json::json!([{"a": 1}]));
+    }
+
+    #[test]
+    fn a_paging_key_is_set_to_each_kind_of_link() {
+        let links = [
+            (0, serde_json::json!("https://tenant.invalid/api?page=2")),
+            (1, serde_json::json!("https://elsewhere.invalid/api")),
+            (2, serde_json::json!("")),
+            (3, serde_json::json!(true)),
+            (4, serde_json::json!(null)),
+        ];
+        for (kind, link) in links {
+            // One change: the paging key, the first of them, the link, and
+            // for the last kind a leaf (null); then the end's pick.
+            let leaf = if kind == 4 { vec![0] } else { Vec::new() };
+            let mut draws = vec![1, 0, 5, 0, kind];
+            draws.extend(leaf);
+            draws.extend([15, 15]);
+            let bytes = mutated(&draws, r#"{"a":1}"#);
+            let mut expected = serde_json::json!({"a": 1});
+            expected["nextLink"] = link;
+            assert_eq!(json_bytes(&bytes), expected, "kind {kind}");
+        }
+        let bytes = mutated(&[1, 0, 5, 0, 3, 15], "[1]");
+        assert_eq!(
+            json_bytes(&bytes),
+            serde_json::json!({"nextLink": true, "value": [1]})
+        );
+    }
+
+    #[test]
+    fn the_end_of_a_document_may_be_cut() {
+        assert_eq!(mutated(&[0, 0, 1], "{}"), b"{");
+    }
+
+    #[test]
+    fn the_end_of_a_document_may_have_a_bit_flipped() {
+        // The 4th bit of the byte at 0 (the pick 2 wraps to it): `{` is `s`.
+        assert_eq!(mutated(&[0, 1, 2, 3], "{}"), b"s}");
+    }
+
+    #[test]
+    fn a_leaf_is_each_kind_of_value() {
+        let expected = [
+            (vec![0], Value::Null),
+            (vec![1], Value::Bool(true)),
+            (vec![2], Value::Bool(false)),
+            (vec![3], Value::from(0)),
+            (vec![4], Value::from(-1)),
+            (vec![5], Value::from(u64::MAX)),
+            (
+                vec![6],
+                Value::Number(serde_json::Number::from_f64(1e300).expect("number")),
+            ),
+            (vec![7], Value::String(String::new())),
+            (vec![8, 0, 3], Value::String("xxxx".into())),
+            (vec![9], Value::Array(Vec::new())),
+            (vec![10], Value::Object(serde_json::Map::new())),
+            (
+                vec![11],
+                Value::String("🙂 ünï \u{0} ' \" \\ ?a=b&c#d".into()),
+            ),
+        ];
+        for (bytes, value) in expected {
+            let drawn = leaf(&mut Unstructured::new(&bytes)).expect("leaf");
+            assert_eq!(drawn, value, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn an_item_carries_its_id_under_every_key_a_client_reads() {
+        assert_eq!(
+            item("i7"),
+            serde_json::json!({
+                "id": "i7", "name": "i7", "process_guid": "i7",
+                "properties": {"displayName": "i7"},
+                "attributes": {"timestamp": "2026-01-01T00:00:00Z", "message": "i7", "attributes": {"a": 1}},
+            })
+        );
+    }
+
+    #[test]
+    fn the_last_links_page_names_no_next_page() {
+        let paged = Paged {
+            ids: (0..3).map(|n| format!("i{n}")).collect(),
+            size: 2,
+            style: Style::Links("value", "nextLink"),
+            link: Link::Honest,
+        };
+        let url = url::Url::parse("https://t.invalid/rules?page=1").expect("url");
+        let body = json_bytes(&links_page(&paged, &url, ("value", "nextLink")));
+        assert_eq!(body["value"].as_array().map(Vec::len), Some(1));
+        assert!(body.get("nextLink").is_none(), "{body}");
+    }
+
+    fn offset(paged: &Paged, url: &str) -> (u16, Value) {
+        let (status, body) = offset_page(paged, &get(url));
+        (status, json_bytes(&body))
+    }
+
+    #[test]
+    fn a_process_search_answers_its_validation_job_progress_and_pages() {
+        let paged = Paged {
+            ids: (0..5).map(|n| format!("i{n}")).collect(),
+            size: 2,
+            style: Style::Offset,
+            link: Link::Honest,
+        };
+        let (status, valid) = offset(&paged, "https://t.invalid/api/search_validation");
+        assert_eq!(status, 200);
+        assert_eq!(
+            valid,
+            serde_json::json!({"valid": true, "value_search_query": true})
+        );
+        let (_, job) = offset(&paged, "https://t.invalid/api/search_jobs");
+        assert_eq!(job, serde_json::json!({"job_id": "fuzz-job"}));
+        let ids = |url: &str| -> Vec<String> {
+            let (status, body) = offset(&paged, url);
+            assert_eq!(status, 200);
+            body["results"]
+                .as_array()
+                .expect("results")
+                .iter()
+                .map(|row| row["id"].as_str().expect("id").to_owned())
+                .collect()
+        };
+        assert_eq!(
+            ids("https://t.invalid/api/results?start=0&rows=10"),
+            ["i0", "i1"]
+        );
+        assert_eq!(
+            ids("https://t.invalid/api/results?start=2&rows=2"),
+            ["i2", "i3"]
+        );
+        assert_eq!(ids("https://t.invalid/api/results?start=4&rows=2"), ["i4"]);
+        // A progress call asks for no rows; so does a call with no query.
+        assert!(ids("https://t.invalid/api/results?start=2&rows=0").is_empty());
+        assert_eq!(ids("https://t.invalid/api/results?rows=1"), ["i0"]);
+        let (_, progress) = offset(&paged, "https://t.invalid/api/results?rows=0");
+        assert_eq!(progress["num_found"], 5);
+        assert_eq!(progress["completed"], 1);
     }
 }
