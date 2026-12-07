@@ -371,8 +371,12 @@ jobs:
         with:
           pattern: oracle-feed-reports-*
           path: oracle-reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-oracle-feed
+          path: fuzz-oracle-feed
       - name: The vendor oracles' disagreements
-        run: python3 scripts/ci/weekly_fuzz.py summary --reports oracle-reports
+        run: python3 scripts/ci/weekly_fuzz.py summary --reports oracle-reports --feed fuzz-oracle-feed
 
   # One issue per oracle and signature of a disagreement, deduped by key (label
   # `fuzz-differential`, state=all: a closed one is never filed again), at most three a run.

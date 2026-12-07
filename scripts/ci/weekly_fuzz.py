@@ -1042,6 +1042,51 @@ def difference_json(d: Difference) -> dict[str, Any]:
 # --- The vendor feed's reports and the one summary -----------------------------
 
 
+#: The repository: where the oracles' ledger is.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EXCEPTIONS = Path("crates/testdata/oracles/exceptions.toml")
+#: A corpus fixture's tag line (`// prod:...`), which is no part of the query.
+FIXTURE_TAG = re.compile(r"\A(//|```|#) prod:[^\n]*\n")
+
+
+def normalise(text: str) -> str:
+    """A query as the ledger compares it: its words, whatever the spacing."""
+    return " ".join(text.split())
+
+
+def ledger_texts(root: Path = REPO_ROOT) -> dict[str, set[str]]:
+    """The queries `exceptions.toml` already lists, by language: the text of each file a
+    `[[language]]` entry names in `paths` (a query inside a Tide rule, `file#field`, is not read).
+    A disagreement on one of them is known: the oracles' ledger holds it and its reason."""
+    data = tomllib.loads((root / EXCEPTIONS).read_text(encoding="utf-8"))
+    found: dict[str, set[str]] = {}
+    for language, entries in data.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            for listed in entry.get("paths", []) if isinstance(entry, dict) else []:
+                path = root / str(listed).split("#", 1)[0]
+                if "#" in str(listed) or not path.is_file():
+                    continue
+                text = FIXTURE_TAG.sub("", path.read_text(encoding="utf-8", errors="replace"), 1)
+                found.setdefault(language, set()).add(normalise(text))
+    return found
+
+
+def split_known(
+    report: Mapping[str, Any], feed: Path | None, ledger: Mapping[str, set[str]]
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """A report's disagreements as (new, known): known when the fed query is in the ledger."""
+    new: list[dict[str, str]] = []
+    known: list[dict[str, str]] = []
+    listed = ledger.get(report["language"], set())
+    for row in report["disagreements"]:
+        path = (feed / report["language"] / row["id"]) if feed else None
+        text = path.read_text(encoding="utf-8", errors="replace") if path and path.is_file() else ""
+        (known if text and normalise(text) in listed else new).append(row)
+    return new, known
+
+
 def read_reports(folder: Path) -> list[dict[str, Any]]:
     """The oracles' feed reports under `folder`, by file name."""
     return [
@@ -1050,46 +1095,48 @@ def read_reports(folder: Path) -> list[dict[str, Any]]:
     ]
 
 
-def vendor_rows(folder: Path) -> list[str]:
-    """The summary's lines for the oracles' feed reports (`oracle-feed-<language>.json`)."""
+def vendor_rows(
+    folder: Path, feed: Path | None = None, ledger: Mapping[str, set[str]] | None = None
+) -> list[str]:
+    """The summary's lines for the oracles' feed reports (`oracle-feed-<language>.json`):
+    each disagreement new, or `known (ledger)` when `exceptions.toml` lists that query."""
+    reports = read_reports(folder)
+    if not reports:
+        return ["### Vendor differentials\n", "No oracle reported."]
     lines = [
         "### Vendor differentials\n",
-        "| Language | Reference | Queries | Disagreements |",
-        "|---|---|---|---|",
+        "| Language | Reference | Queries | New disagreements | Known (ledger) |",
+        "|---|---|---|---|---|",
     ]
-    found = False
-    for path in sorted(folder.glob("**/oracle-feed-*.json")):
-        found = True
-        report = json.loads(path.read_text(encoding="utf-8"))
+    split = [split_known(r, feed, ledger or {}) for r in reports]
+    for report, (new, known) in zip(reports, split, strict=True):
         lines.append(
             f"| {report['language']} | {report['reference']} | {report['queries']} | "
-            f"{len(report['disagreements'])} |"
+            f"{len(new)} | {len(known)} |"
         )
-    if not found:
-        return ["### Vendor differentials\n", "No oracle reported."]
-    for path in sorted(folder.glob("**/oracle-feed-*.json")):
-        report = json.loads(path.read_text(encoding="utf-8"))
-        rows = report["disagreements"]
+    for report, (new, known) in zip(reports, split, strict=True):
+        rows = [*((r, "new") for r in new), *((r, "known (ledger)") for r in known)]
         if rows:
             lines += [
                 "",
                 f"#### {report['language']} against {report['reference']}",
                 "",
-                "| Entry | Engine | Reference |",
-                "|---|---|---|",
+                "| Entry | Engine | Reference | |",
+                "|---|---|---|---|",
             ]
-            for row in rows[:40]:
-                lines.append(f"| `{row['id']}` | {row['ours']} | {row['theirs']} |")
+            for row, status in rows[:40]:
+                lines.append(f"| `{row['id']}` | {row['ours']} | {row['theirs']} | {status} |")
             if len(rows) > 40:
-                lines.append(f"\n({len(rows) - 40} more in `{path.name}`.)")
+                lines.append(f"\n({len(rows) - 40} more in the report.)")
     return lines
 
 
-def summary_command(args: argparse.Namespace) -> int:
-    lines = vendor_rows(args.reports) if args.reports else []
+def summary_command(args: argparse.Namespace, ledger: Mapping[str, set[str]] | None = None) -> int:
+    ledger = ledger_texts() if ledger is None else ledger
+    lines = vendor_rows(args.reports, args.feed, ledger) if args.reports else []
     summarise("\n".join(lines) + "\n")
     for report in read_reports(args.reports) if args.reports else []:
-        for row in report["disagreements"]:
+        for row in split_known(report, args.feed, ledger)[0]:
             sys.stdout.write(
                 annotate("warning", f"{report['language']} against {report['reference']}",
                          f"{row['id']}: ours {row['ours']}; {report['reference']} {row['theirs']}")
@@ -1138,13 +1185,18 @@ def release_signature(row: Mapping[str, Any]) -> str:
 
 
 def findings_of(
-    reports: Path | None, feed: Path | None, release: Path | None, queries: Path | None
+    reports: Path | None,
+    feed: Path | None,
+    release: Path | None,
+    queries: Path | None,
+    ledger: Mapping[str, set[str]] | None = None,
 ) -> list[Finding]:
     """The disagreements of the oracles' reports and of the release comparison, by signature."""
     found: dict[str, Finding] = {}
     for report in read_reports(reports) if reports and reports.is_dir() else []:
         language = report["language"]
-        for row in report["disagreements"]:
+        # A disagreement the oracles' ledger lists is known, and never filed.
+        for row in split_known(report, feed, ledger_texts() if ledger is None else ledger)[0]:
             path = (feed / language / row["id"]) if feed else None
             text = (
                 path.read_text(encoding="utf-8", errors="replace")
@@ -1302,6 +1354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--known", action="store_true", help="read the known keys anyway")
     p = commands.add_parser("summary", help="the vendor feed's reports, in the summary")
     p.add_argument("--reports", type=Path)
+    p.add_argument("--feed", type=Path, help="the vendor feed (the queries)")
     args = parser.parse_args(argv)
     handlers: dict[str, Callable[[argparse.Namespace], int]] = {
         "mutants-plan": plan_mutants,

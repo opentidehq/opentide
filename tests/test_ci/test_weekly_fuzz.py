@@ -1005,7 +1005,7 @@ def test_a_disagreement_is_a_warning_annotation_with_its_data_escaped(
             {"id": "a.kql", "ours": "rejects (kql_parse_error: m)", "theirs": "accepts"}
         ],
     }))  # fmt: skip
-    assert wf.summary_command(argparse.Namespace(reports=reports)) == 0
+    assert wf.summary_command(argparse.Namespace(reports=reports, feed=None)) == 0
     assert (
         "::warning title=kql against Kusto.Language::a.kql: ours rejects" in capsys.readouterr().out
     )
@@ -1121,3 +1121,59 @@ def test_off_development_the_differential_report_files_nothing(
     gh = FakeGh()
     wf.differential_report(args, run_gh=gh)
     assert gh.filed == [] and "not filed" in (tmp_path / "summary.md").read_text()
+
+
+LEDGERED = ".create table X (a:string)"
+
+
+def ledgered_report(tmp_path: Path) -> argparse.Namespace:
+    """A feed whose one KQL disagreement is the query `exceptions.toml`'s
+    `kql-control-command-arguments` entry lists (as fuzz-render wrote it, spacing aside)."""
+    reports, feed = tmp_path / "reports", tmp_path / "feed"
+    (reports / "kql").mkdir(parents=True)
+    (feed / "kql").mkdir(parents=True)
+    (feed / "kql" / "a.kql").write_text(f"  {LEDGERED}\n\n")
+    (feed / "kql" / "b.kql").write_text("T | where")
+    (reports / "kql" / "oracle-feed-kql.json").write_text(
+        json.dumps(
+            {
+                "language": "kql",
+                "reference": "Kusto.Language",
+                "queries": 2,
+                "disagreements": [
+                    {"id": "a.kql", "ours": "rejects (kql_parse_error: m)", "theirs": "accepts"},
+                    {"id": "b.kql", "ours": "accepts", "theirs": "rejects (x)"},
+                ],
+            }
+        )
+    )
+    return argparse.Namespace(
+        reports=reports, feed=feed, release_report=None, queries=None, file_issues=True, known=False
+    )
+
+
+def test_the_ledger_lists_the_control_command_the_fuzz_found() -> None:
+    assert wf.normalise(LEDGERED) in wf.ledger_texts()["kql"]
+    # A query inside a Tide rule (`file#field`) is not read as a file.
+    assert all("#" not in t for texts in wf.ledger_texts().values() for t in texts)
+
+
+def test_a_disagreement_the_ledger_lists_is_known_not_warned_and_never_filed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    args = ledgered_report(tmp_path)
+    assert wf.summary_command(argparse.Namespace(reports=args.reports, feed=args.feed)) == 0
+    out = capsys.readouterr().out
+    assert out.count("::warning title=kql against Kusto.Language") == 1
+    warnings = [x for x in out.splitlines() if x.startswith("::warning")]
+    assert len(warnings) == 1 and "b.kql" in warnings[0] and "a.kql" not in warnings[0]
+    text = (tmp_path / "summary.md").read_text()
+    assert "| kql | Kusto.Language | 2 | 1 | 1 |" in text
+    assert "| `a.kql` | rejects (kql_parse_error: m) | accepts | known (ledger) |" in text
+    assert "| `b.kql` | accepts | rejects (x) | new |" in text
+    gh = FakeGh()
+    wf.differential_report(args, run_gh=gh)
+    assert len(gh.filed) == 1 and "T | where" in gh.filed[0]["body"]
+    assert LEDGERED not in gh.filed[0]["body"]
