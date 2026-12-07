@@ -543,10 +543,11 @@ fn splunk(query: &str) -> bool {
 
 /// A mask is as long as the text, keeps a byte or blanks it, never touches a
 /// line break, is idempotent, and with `keep_strings` off blanks every byte
-/// that it blanks with it on.
-fn mask(query: &str) {
+/// that it blanks with it on. Returns whether it took the query: not one over
+/// [`MAX_TEXT`].
+fn mask(query: &str) -> bool {
     if query.len() > MAX_TEXT {
-        return;
+        return false;
     }
     let kept = mask_query(query, true);
     let blanked = mask_query(query, false);
@@ -573,6 +574,7 @@ fn mask(query: &str) {
         );
     }
     oracles::idempotent(|text: &String| mask_query(text, false), &blanked);
+    true
 }
 
 // ---- parse_telemetry_query ----
@@ -805,6 +807,12 @@ fn compile_text(text: &str) -> bool {
     true
 }
 
+/// Whether the compiled query is held to parse: with no tail there is nothing
+/// to stage, and with one the base must end in a query with no `;` of its own.
+fn is_stageable(tails: bool, tabular: bool, semicolon: bool) -> bool {
+    !tails || (tabular && !semicolon)
+}
+
 /// The compiled query holds the query, each let once, only the exclusions of
 /// its tenant, and parses when the pieces do. Returns the compiled query, `None` when the pieces
 /// do not compile.
@@ -849,7 +857,7 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) -> Option<String
         .iter()
         .any(|e| e.tenant.as_deref().is_none_or(|t| t == tenant));
     let ending = opentide_kql::ending(base);
-    let stageable = !tails || (ending.tabular && ending.semicolon.is_none());
+    let stageable = is_stageable(tails, ending.tabular, ending.semicolon.is_some());
     if alone && stageable && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
         oracles::reparses(LanguageId::Kql, &out);
     }
@@ -921,7 +929,76 @@ mod tests {
 
     #[test]
     fn a_mask_is_a_mask() {
-        mask("a \"b\" // c\n'd'");
+        assert!(mask("a \"b\" // c\n'd'"));
+    }
+
+    #[test]
+    fn a_mask_is_taken_up_to_the_size_limit() {
+        assert!(mask(&"a".repeat(MAX_TEXT)));
+        assert!(!mask(&"a".repeat(MAX_TEXT + 1)));
+    }
+
+    #[test]
+    fn a_text_of_exactly_the_size_limit_is_taken_by_telemetry_and_compile_text() {
+        // Not a telemetry query, so it is taken whatever it holds.
+        assert!(telemetry(&"x".repeat(MAX_TEXT)));
+        assert!(!telemetry(&"x".repeat(MAX_TEXT + 1)));
+        let head = "T\0| take 1\0E\0";
+        assert!(compile_text(&format!(
+            "{head}{}",
+            "v".repeat(MAX_TEXT - head.len())
+        )));
+        assert!(!compile_text(&format!(
+            "{head}{}",
+            "v".repeat(MAX_TEXT - head.len() + 1)
+        )));
+    }
+
+    #[test]
+    fn a_control_command_is_held_to_no_stage_only_in_kql() {
+        // KQL leaves it as written; the other dialects add their stage, so the
+        // "control command is unchanged" check must not run for them.
+        assert!(limited(".show tables", 10, Kind::Kql));
+        assert!(limited(".show tables", 10, Kind::Esql));
+        assert!(limited(".show tables", 10, Kind::PowerQuery));
+        // A block comment in KQL is not held to the model; a query without one is.
+        assert!(limited("T /* c */ | where A == 1", 10, Kind::Kql));
+        assert!(limited("T | where A == 1", 10, Kind::Kql));
+    }
+
+    #[test]
+    fn a_compiled_query_is_held_to_parse_with_no_tail_or_a_base_ending_in_a_query() {
+        // (tails, tabular, semicolon) -> stageable
+        for (tails, tabular, semicolon, want) in [
+            (false, false, false, true),
+            (false, false, true, true),
+            (false, true, false, true),
+            (false, true, true, true),
+            (true, false, false, false),
+            (true, false, true, false),
+            (true, true, false, true),
+            (true, true, true, false),
+        ] {
+            assert_eq!(
+                is_stageable(tails, tabular, semicolon),
+                want,
+                "tails {tails}, tabular {tabular}, semicolon {semicolon}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_exclusion_of_another_tenant_is_no_tail_of_the_compiled_query() {
+        let exclusion = |tenant: Option<&str>| Exclusion {
+            tenant: tenant.map(str::to_owned),
+            query: "| where A == 1".to_owned(),
+            lets: vec![],
+        };
+        // A base that ends in a `let` takes no stage: the same tenant's tail
+        // is not checked to parse after it, another tenant's is no tail.
+        assert!(compiled("let x = 1;", &[exclusion(Some("prod"))], "prod").is_some());
+        assert!(compiled("let x = 1;", &[exclusion(Some("dev"))], "prod").is_some());
+        assert!(compiled("T", &[exclusion(Some("dev"))], "prod").is_some());
     }
 
     #[test]
