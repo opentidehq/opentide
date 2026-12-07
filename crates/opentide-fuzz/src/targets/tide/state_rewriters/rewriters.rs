@@ -1210,4 +1210,66 @@ mod tests {
         assert!(!cql_limited("a | tail"));
         assert!(!cql_limited("a | b"));
     }
+
+    #[test]
+    fn a_trailing_cql_pipe_is_a_last_step_with_nothing_in_it() {
+        assert!(cql_trailing_pipe("a |"));
+        assert!(cql_trailing_pipe("a | b |  "));
+        assert!(!cql_trailing_pipe("a | b"));
+        // One step only: a blank text has no pipe.
+        assert!(!cql_trailing_pipe(""));
+        assert!(!cql_trailing_pipe("  "));
+    }
+
+    #[test]
+    fn a_stage_is_a_word_and_then_a_call_or_a_number() {
+        // A call: the word and then `(`, white space allowed between.
+        assert!(is_stage(" head(3)", &["head"], true));
+        assert!(is_stage("HEAD (3)", &["head"], true));
+        assert!(!is_stage("head 3", &["head"], true));
+        assert!(!is_stage("heads(3)", &["head"], true));
+        assert!(!is_stage("he", &["head"], true));
+        // A number: white space, then digits.
+        assert!(is_stage(" take 5", &["take", "limit"], false));
+        assert!(is_stage("LIMIT  7", &["take", "limit"], false));
+        assert!(!is_stage("take5", &["take"], false));
+        assert!(!is_stage("take", &["take"], false));
+        assert!(!is_stage("take x", &["take"], false));
+        assert!(!is_stage("limit 5", &["take"], false));
+        // A word with nothing after it: the stage is the word alone.
+        assert!(!is_stage("take", &["take"], true));
+        assert!(!is_stage("", &["take"], false));
+    }
+
+    #[test]
+    fn a_stage_is_read_after_a_pipe_only() {
+        assert!(any_stage("a | take 5", &["take"], false));
+        assert!(any_stage("a | b | take 5 | c", &["take"], false));
+        assert!(!any_stage("take 5", &["take"], false));
+        assert!(!any_stage("a | b", &["take"], false));
+        assert!(any_stage("a | head(1)", &["head"], true));
+    }
+
+    #[test]
+    fn a_query_ends_in_a_stage_when_the_last_one_is_the_stage_alone() {
+        assert!(ends_in_stage("a | take 5", &["take", "limit"]));
+        assert!(ends_in_stage("a | b | limit 5  ", &["take", "limit"]));
+        assert!(!ends_in_stage("a | take 5 | b", &["take", "limit"]));
+        assert!(!ends_in_stage("a | take 5 x", &["take", "limit"]));
+        assert!(!ends_in_stage("take 5", &["take", "limit"]));
+        assert!(!ends_in_stage("a | b", &["take", "limit"]));
+        // The pipe is needed, though the text reads as a stage.
+        assert!(!ends_in_stage("take 5", &["take"]));
+    }
+
+    #[test]
+    fn brackets_nest_when_each_closes_the_one_before() {
+        assert!(nested(""));
+        assert!(nested("a(b[c]{d})e"));
+        assert!(!nested("(]"));
+        assert!(!nested("([)]"));
+        assert!(!nested(")"));
+        assert!(!nested("(("));
+        assert!(!nested("(a"));
+    }
 }
