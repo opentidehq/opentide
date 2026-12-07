@@ -1042,6 +1042,12 @@ fn a_default_macro_of_another_source_is_unknown() {
         ..Context::default()
     };
     assert!(!unknown("kall", &k8s));
+    // A source the catalogue does not know is not judged.
+    let custom = Context {
+        source: Some("my_plugin".into()),
+        ..Context::default()
+    };
+    assert!(!unknown("spawned_process and kall", &custom));
     let mut own = Context::default();
     own.macros.insert("kall".into(), "evt.type=open".into());
     assert!(!unknown("kall", &own));
