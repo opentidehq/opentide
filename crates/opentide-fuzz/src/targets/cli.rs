@@ -154,7 +154,7 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 /// an error, a malformed or a doubled one, one held back or sent early, a
 /// cancel, leaving); the rest of the bytes are lines it sends first.
 fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    if u.int_in_range(0..=7)? == 0 {
+    if is_plain_session(u.int_in_range(0..=7)?) {
         serve(rest(u));
         return Ok(());
     }
@@ -164,6 +164,12 @@ fn serve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let split = session_bytes.len().min(48);
     let (draws, tail) = session_bytes.split_at(split);
     fetch::session(&mut Unstructured::new(draws), tail)
+}
+
+/// Whether the count a `serve` input starts with is 0: the input is the
+/// client's stdin and nothing else.
+fn is_plain_session(count: u32) -> bool {
+    count == 0
 }
 
 /// The `opentide` command line (UC-3.3, #825): `\0`-separated arguments
@@ -773,5 +779,11 @@ mod tests {
         let plan = NoRuns.plan(&request(&["serve"]));
         assert_eq!(plan.words, ["serve"]);
         assert!(plan.refused.is_some(), "{:?}", plan.refused);
+    }
+
+    #[test]
+    fn a_serve_input_with_a_count_of_zero_is_the_clients_stdin_and_nothing_else() {
+        assert!(is_plain_session(0));
+        assert!((1..=7).all(|count| !is_plain_session(count)));
     }
 }

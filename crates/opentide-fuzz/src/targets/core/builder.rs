@@ -557,4 +557,37 @@ mod tests {
         assert_eq!(run(&[Op::Map, Op::Scalar, Op::Seq, Op::End, Op::End]), None);
         assert_eq!(run(&[Op::Seq, Op::Seq, Op::End, Op::End]), None);
     }
+
+    #[test]
+    fn a_run_builds_a_tree_or_runs_a_stream_by_its_first_draw() {
+        for first in [0_u8, 1] {
+            let mut bytes = vec![first];
+            bytes.extend(bytes_of(u32::from(first) + 9));
+            let mut u = Unstructured::new(&bytes);
+            assert!(run(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "{first}: nothing was read");
+        }
+    }
+
+    #[test]
+    fn a_drawn_scalar_is_each_kind_a_tree_holds() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for seed in 0..300 {
+            let bytes = bytes_of(seed);
+            let drawn = scalar(&mut Unstructured::new(&bytes)).expect("a scalar");
+            kinds.insert(match drawn {
+                Model::Null => "null",
+                Model::Bool(_) => "bool",
+                Model::Int(_) => "int",
+                Model::Float(_) => "float",
+                Model::Str(_) => "str",
+                Model::Datetime(_) => "datetime",
+                Model::Seq(_) | Model::Map(_) => "collection",
+            });
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            ["bool", "datetime", "float", "int", "null", "str"]
+        );
+    }
 }

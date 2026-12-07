@@ -43,14 +43,19 @@ fn piece(u: &mut Unstructured<'_>, max: usize) -> Result<String> {
     Ok(out)
 }
 
-fn words(u: &mut Unstructured<'_>) -> Result<()> {
-    let text = piece(u, 16)?;
-    let predicates: [fn(char) -> bool; 3] = [
+/// What a word is made of, three ways: letters and digits, ASCII ones and
+/// `_`, anything but blanks.
+fn predicates() -> [fn(char) -> bool; 3] {
+    [
         char::is_alphanumeric,
         |c| c.is_ascii_alphanumeric() || c == '_',
         |c| !c.is_whitespace(),
-    ];
-    let keep = predicates[usize::from(u.int_in_range(0..=2u8)?)];
+    ]
+}
+
+fn words(u: &mut Unstructured<'_>) -> Result<()> {
+    let text = piece(u, 16)?;
+    let keep = predicates()[usize::from(u.int_in_range(0..=2u8)?)];
     let start = word_start(&text, keep);
     assert!(text.is_char_boundary(start), "{start} in {text:?}");
     assert!(text[start..].chars().all(keep), "{start} in {text:?}");
@@ -427,5 +432,33 @@ mod tests {
         assert_eq!(unquote("'open"), None);
         assert_eq!(unquote("\"open"), None);
         assert_eq!(unquote("a\\"), None);
+    }
+
+    #[test]
+    fn a_word_is_made_of_letters_of_ascii_and_an_underscore_or_of_anything_but_blanks() {
+        let [letters, ascii, visible] = predicates();
+        for (c, expected) in [
+            ('a', [true, true, true]),
+            ('Z', [true, true, true]),
+            ('7', [true, true, true]),
+            ('é', [true, false, true]),
+            ('_', [false, true, true]),
+            ('-', [false, false, true]),
+            ('*', [false, false, true]),
+            (' ', [false, false, false]),
+            ('\n', [false, false, false]),
+        ] {
+            assert_eq!([letters(c), ascii(c), visible(c)], expected, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_facet_reads_its_draws() {
+        let mut bytes = bytes_of(4);
+        let before = bytes.len();
+        let mut u = Unstructured::new(&bytes);
+        assert!(words(&mut u).is_ok());
+        assert!(u.len() < before);
+        bytes.clear();
     }
 }
