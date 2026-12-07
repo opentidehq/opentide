@@ -202,12 +202,17 @@ pub fn configuration(data: &[u8]) -> usize {
             "{d:?}"
         );
     }
-    for offset in [0, text.len() / 3, text.len() / 2, text.len()] {
-        let offset = text.floor_char_boundary(offset);
+    for offset in probe_offsets(text) {
         let _ = opentide_analysis::configuration_hover(schemas, &path, text, offset);
         let _ = opentide_analysis::configuration_completions(schemas, &path, text, offset);
     }
     diagnostics.len()
+}
+
+/// Where hover and completion are asked: the start, a third, a half and the end of the buffer,
+/// each moved back onto a character.
+fn probe_offsets(text: &str) -> [usize; 4] {
+    [0, text.len() / 3, text.len() / 2, text.len()].map(|at| text.floor_char_boundary(at))
 }
 
 /// The severity a finding's field path gives it: by its length, around the four.
@@ -943,5 +948,16 @@ mod tests {
         );
         let payloads = run.dry_run.payload.get("payloads").expect("payloads");
         assert!(format!("{payloads:?}").len() > 40, "{payloads:?}");
+    }
+
+    #[test]
+    fn hover_and_completion_are_asked_at_the_start_a_third_a_half_and_the_end() {
+        assert_eq!(probe_offsets(""), [0, 0, 0, 0]);
+        assert_eq!(probe_offsets("abcdefghijkl"), [0, 4, 6, 12]);
+        assert_eq!(probe_offsets("abcdefg"), [0, 2, 3, 7]);
+        // Never inside a character: a third of 8 bytes is 2 and a half is 4, both in the middle
+        // of an `é`, so each moves back to the start of it.
+        assert_eq!(probe_offsets("aéééa"), [0, 1, 3, 8]);
+        assert_eq!(probe_offsets("日日日"), [0, 3, 3, 9]);
     }
 }
