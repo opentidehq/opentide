@@ -3,11 +3,7 @@
 //! and its exit status (0 passed, 1 failed, 2 could not run).
 
 #![cfg(unix)]
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "test helpers outside #[test] functions"
-)]
+#![expect(clippy::unwrap_used, reason = "test helpers outside #[test] functions")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
