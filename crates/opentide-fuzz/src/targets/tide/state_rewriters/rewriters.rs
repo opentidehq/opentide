@@ -1126,4 +1126,12 @@ mod tests {
             assert_eq!(limit, LIMITS[usize::from(byte) % 5], "limit byte {byte}");
         }
     }
+
+    #[test]
+    fn the_target_reads_its_mode_from_the_input() {
+        let data = [&[8u8, 0][..], &[b'x'; 200][..]].concat();
+        let mut u = Unstructured::new(&data);
+        rewriters(&mut u).expect("a long input is read");
+        assert!(u.len() < data.len() - 2, "the mode's check read its input");
+    }
 }
