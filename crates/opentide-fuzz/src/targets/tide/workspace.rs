@@ -1687,7 +1687,16 @@ mod tests {
             assert_eq!(got.len(), report.findings.len());
             assert!(got.windows(2).all(|pair| pair[0] <= pair[1]), "{got:?}");
             for finding in &report.findings {
-                assert!(got.contains(&key(finding)), "{:?}", key(finding));
+                // What a finding is keyed by: its code, file, line and severity, as it says them.
+                let wanted = (
+                    finding.code().to_owned(),
+                    finding.path().to_owned(),
+                    finding.entry.yaml_line,
+                    finding.entry.severity.clone(),
+                );
+                assert_eq!(key(finding), wanted);
+                assert!(got.contains(&wanted), "{wanted:?}");
+                assert!(!wanted.0.is_empty() && !wanted.1.is_empty(), "{wanted:?}");
             }
             if got.len() >= 2 {
                 checked += 1;
