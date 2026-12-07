@@ -2936,11 +2936,11 @@ mod tests {
             [first.clone(), second.clone()]
         );
         assert_eq!(
-            keys(validate_changed(&workspace, &[first.clone()])),
-            [first.clone()]
+            keys(validate_changed(&workspace, std::slice::from_ref(&first))),
+            std::slice::from_ref(&first)
         );
         assert_eq!(
-            keys(validate_files(&workspace, &[second.clone()])),
+            keys(validate_files(&workspace, std::slice::from_ref(&second))),
             [second]
         );
         assert!(validate_changed(&workspace, &[]).is_empty());
