@@ -1104,11 +1104,13 @@ mod tests {
     #[test]
     fn a_drawn_source_names_each_system_and_keeps_its_column_keys_apart() {
         let mut systems = std::collections::BTreeSet::new();
+        let mut known_systems = 0;
         let (mut odd_system, mut columned, mut named, mut described) = (false, false, false, false);
         for seed in 0..800 {
             let bytes = bytes_of(seed);
             let drawn = source(&mut Unstructured::new(&bytes)).expect("a source");
             if SYSTEMS.contains(&drawn.system.as_str()) {
+                known_systems += 1;
                 systems.insert(drawn.system.clone());
             } else {
                 odd_system = true;
@@ -1123,6 +1125,7 @@ mod tests {
             assert!(drawn.columns.len() <= 3);
         }
         assert_eq!(systems.len(), SYSTEMS.len(), "{systems:?}");
+        assert!(known_systems > 600, "{known_systems} of 800 name a system");
         assert!(odd_system && columned && named && described);
     }
 
