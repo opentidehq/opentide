@@ -386,9 +386,9 @@ fn readable_id(id: &Value) -> bool {
 
 /// Runs a session: `initialize` with `version`, `initialized`, then each of
 /// `lines`, taking turns, then closes the input; checks what was written.
-fn session(version: &str, lines: &[Vec<u8>]) {
+fn session(version: &str, lines: &[Vec<u8>]) -> usize {
     let Some((_scratch, server)) = corpus_server(CREDENTIAL) else {
-        return;
+        return 0;
     };
     let initialize = json!({
         "jsonrpc": "2.0",
@@ -409,10 +409,7 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     // that names nothing.
     // Only an unreadable line may be answered with a response that names no request:
     // not a request, and not a notification as the protocol defines one.
-    let others = lines
-        .iter()
-        .filter(|l| request_id(l).is_none() && !notification(l))
-        .count();
+    let others = unreadable_lines(&lines);
     let outcome = opentide_connectors::runtime::block_on(async move {
         let written = turns;
         let (mut client_write, server_read) = tokio::io::duplex(1 << 16);
@@ -494,6 +491,16 @@ fn session(version: &str, lines: &[Vec<u8>]) {
     assert!(ended, "the server did not stop at the end of input");
     exactly_once(&sent, &lines, others, &forgiven);
     oracles::no_secret(&[CREDENTIAL], &lines.join("\n"));
+    lines.len()
+}
+
+/// How many of `lines` are no request and no notification: the lines that
+/// may each be answered by one error that names no request.
+fn unreadable_lines(lines: &[Vec<u8>]) -> usize {
+    lines
+        .iter()
+        .filter(|l| request_id(l).is_none() && !notification(l))
+        .count()
 }
 
 /// What the server wrote answers what was sent, and nothing else: each id got
@@ -1018,5 +1025,30 @@ not json
         assert_eq!(run(&[answer, answer], json!(1), 2, 0, false), Some(false));
         // Another id's answer is none of ours.
         assert_eq!(run(&[answer], json!(2), 1, 0, false), None);
+    }
+
+    #[test]
+    fn a_line_that_is_no_request_and_no_notification_is_unreadable() {
+        let all: Vec<Vec<u8>> = vec![
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_vec(),
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec(),
+            b"not json".to_vec(),
+            br#"{"jsonrpc":"2.0","id":null}"#.to_vec(),
+            br#"[1]"#.to_vec(),
+        ];
+        assert_eq!(unreadable_lines(&all), 3);
+        assert_eq!(unreadable_lines(&all[..2]), 0);
+        assert_eq!(unreadable_lines(&[]), 0);
+    }
+
+    #[test]
+    fn a_session_returns_the_lines_the_server_wrote() {
+        let written = session(
+            "2025-06-18",
+            &lines(&[json!({"jsonrpc":"2.0","id":1,"method":"ping"})]),
+        );
+        // The answer to `initialize` and the answer to the ping.
+        assert_eq!(written, 2);
+        assert_eq!(session("2025-06-18", &[]), 1);
     }
 }
