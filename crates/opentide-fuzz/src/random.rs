@@ -403,6 +403,15 @@ mod tests {
     }
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+    /// [`counting`] with a counter of its own, for the test of [`run`]: `cargo test` runs
+    /// tests on threads of one process, and a shared counter would race with
+    /// [`the_modes_run_the_target_as_they_say`]'s exact counts.
+    fn counting_for_run(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        RUN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    static RUN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
     fn failing(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         assert!(u.len() < 100, "an input of {} bytes", u.len());
         Ok(())
@@ -508,7 +517,9 @@ mod tests {
 
     #[test]
     fn a_run_counts_the_inputs_it_ran() {
-        let probe = target(counting);
+        // Counted by the run itself, so the target does nothing (and leaves `COUNT`, which
+        // another test holds to exact values, alone).
+        let probe = target(|_| Ok(()));
         let within = |mode, budget| run_mode_within(&probe, mode, budget, Duration::from_secs(30));
         assert_eq!(within(Mode::Skip, Duration::from_secs(1)), 0);
         assert_eq!(within(Mode::Reproduce(0x1_0000_0020), Duration::ZERO), 1);
@@ -548,14 +559,14 @@ mod tests {
     fn run_runs_the_target_as_the_environment_says() {
         // `run` reads the process's environment: a skip (a zero budget) is the
         // only plan that runs nothing.
-        let probe = target(counting);
+        let probe = target(counting_for_run);
         let (mode, _) = plan(probe.name, &|name| std::env::var(name).ok());
-        let before = COUNT.load(std::sync::atomic::Ordering::SeqCst);
         run(&probe);
-        let after = COUNT.load(std::sync::atomic::Ordering::SeqCst);
-        // Other tests share the counter under `cargo test`: it only grows.
-        if mode != Mode::Skip {
-            assert!(after > before, "run did not call the target");
+        let ran = RUN_COUNT.load(std::sync::atomic::Ordering::SeqCst);
+        if mode == Mode::Skip {
+            assert_eq!(ran, 0, "a skip ran the target");
+        } else {
+            assert!(ran > 0, "run did not call the target");
         }
     }
 }

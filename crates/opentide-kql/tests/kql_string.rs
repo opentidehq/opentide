@@ -1,11 +1,11 @@
-//! `kql_string` against the KQL lexer (#2658): what the writer emits lexes as
-//! exactly one string token whose value is the text written. The proof
-//! holds the writer to `kql_read`, a specification of KQL's reading of the
-//! escapes; this test holds that specification to the lexer the analysis
+//! `kql_string` against the KQL lexer (#2658, #2920): what the writer emits
+//! lexes as exactly one string token whose value is the text written. The
+//! proof holds the writer to `kql_read`, a specification of KQL's reading of
+//! the escapes; this test holds that specification to the lexer the analysis
 //! uses (`docs/internal/proofs.md`, the trusted base).
 
-use opentide_compile::kql::kql_string;
 use opentide_kql::inspect::string_value;
+use opentide_kql::kql_string;
 
 /// Every character below U+3000, one at a time and between others.
 #[test]
