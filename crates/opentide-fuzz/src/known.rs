@@ -188,13 +188,18 @@ pub fn tolerated_count(target: &str, code: &str) -> u64 {
 /// summary at the end of a random run or a replay, so a log shows how often a
 /// class row stood between a run and its fault. Prints nothing when none did.
 pub fn report(target: &str) {
-    for class in classes().iter().filter(|class| class.target == target) {
+    report_in(classes(), target, &mut |line| eprintln!("{line}"));
+}
+
+/// [`report`] against `rows`, each line given to `say`.
+pub fn report_in(rows: &[Class], target: &str, say: &mut dyn FnMut(String)) {
+    for class in rows.iter().filter(|class| class.target == target) {
         let n = tolerated_count(target, &class.code);
         if n > 0 {
-            eprintln!(
+            say(format!(
                 "{target}: {n} `{}` failures tolerated (known, issue #{}): {}",
                 class.code, class.issue, class.reason
-            );
+            ));
         }
     }
 }
@@ -204,11 +209,22 @@ pub fn report(target: &str) {
 /// # Panics
 /// Unless the class is tolerated.
 pub fn fail_in(rows: &[Class], code: &str, message: &str) {
+    fail_noting(rows, code, message, &mut |line| eprintln!("{line}"));
+}
+
+/// [`fail_in`], the line it shows for the first tolerated failure of a class
+/// given to `say`.
+///
+/// # Panics
+/// Unless the class is tolerated.
+pub fn fail_noting(rows: &[Class], code: &str, message: &str, say: &mut dyn FnMut(String)) {
     if tolerated_here_in(rows, code) {
         let target = current().map_or("", |(target, _)| target);
         // The first of each class is shown whole; [`report`] counts the rest.
         if count(target, code) == 1 {
-            eprintln!("{target}: tolerated a known `{code}` failure: {message}");
+            say(format!(
+                "{target}: tolerated a known `{code}` failure: {message}"
+            ));
         }
         return;
     }
@@ -344,5 +360,76 @@ reason = "the tree drops a byte"
             .unwrap_or_default();
         assert_eq!(other, (false, true));
         assert!(strict());
+    }
+
+    fn class(target: &str, code: &str, issue: u64) -> Class {
+        Class {
+            target: target.into(),
+            code: code.into(),
+            issue,
+            reason: format!("why {code}"),
+        }
+    }
+
+    #[test]
+    fn the_first_tolerated_failure_of_a_class_is_shown_whole_and_the_rest_counted() {
+        let rows = [class("noting-probe", "lossless", 5)];
+        let _scope = Scope::enter("noting-probe", false);
+        let mut lines = Vec::new();
+        fail_noting(&rows, "lossless", "first", &mut |line| lines.push(line));
+        assert_eq!(
+            lines,
+            ["noting-probe: tolerated a known `lossless` failure: first"]
+        );
+        fail_noting(&rows, "lossless", "second", &mut |line| lines.push(line));
+        fail_noting(&rows, "lossless", "third", &mut |line| lines.push(line));
+        assert_eq!(lines.len(), 1, "only the first of a class is shown");
+        assert_eq!(tolerated_count("noting-probe", "lossless"), 3);
+        // Another class of the same target has a first of its own.
+        let rows = [
+            class("noting-probe", "lossless", 5),
+            class("noting-probe", "ranges_valid", 6),
+        ];
+        fail_noting(&rows, "ranges_valid", "other", &mut |line| lines.push(line));
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "[lossless] a failure nobody tolerates")]
+    fn a_class_that_is_not_tolerated_panics() {
+        fail_in(&[], "lossless", "a failure nobody tolerates");
+    }
+
+    #[test]
+    fn the_report_names_each_class_that_hid_a_failure_of_the_target() {
+        let rows = [
+            class("report-probe", "lossless", 5),
+            class("report-probe", "ranges_valid", 6),
+            class("report-other", "lossless", 7),
+        ];
+        let say = |target: &str| {
+            let mut lines = Vec::new();
+            report_in(&rows, target, &mut |line| lines.push(line));
+            lines
+        };
+        // Nothing hidden yet: nothing said, though the rows are there.
+        assert_eq!(say("report-probe"), Vec::<String>::new());
+        let _scope = Scope::enter("report-probe", false);
+        fail_noting(&rows, "lossless", "a", &mut |_| {});
+        assert_eq!(
+            say("report-probe"),
+            ["report-probe: 1 `lossless` failures tolerated (known, issue #5): why lossless"]
+        );
+        fail_noting(&rows, "lossless", "b", &mut |_| {});
+        fail_noting(&rows, "ranges_valid", "c", &mut |_| {});
+        assert_eq!(
+            say("report-probe"),
+            [
+                "report-probe: 2 `lossless` failures tolerated (known, issue #5): why lossless",
+                "report-probe: 1 `ranges_valid` failures tolerated (known, issue #6): why ranges_valid",
+            ]
+        );
+        // A row of another target is not this target's.
+        assert_eq!(say("report-other"), Vec::<String>::new());
     }
 }

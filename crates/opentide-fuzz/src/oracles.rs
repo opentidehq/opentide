@@ -1037,4 +1037,75 @@ mod tests {
             &[diagnostic("a"), diagnostic("b")],
         );
     }
+
+    #[test]
+    fn around_shows_forty_bytes_each_side_of_the_offset() {
+        let text: String = ('a'..='z').cycle().take(200).collect();
+        // Mid-text: 40 before and 40 after the offset, 80 in all.
+        assert_eq!(around(&text, 100), text[60..140]);
+        // Near the start and the end the window is cut by the text.
+        assert_eq!(around(&text, 10), text[..50]);
+        assert_eq!(around(&text, 190), text[150..]);
+        // Past the end it is the end; an empty text shows nothing.
+        assert_eq!(around(&text, 5_000), text[160..]);
+        assert_eq!(around("", 0), "");
+        // Control characters are escaped: it is one line.
+        assert_eq!(around("a\nb", 1), "a\\nb");
+        // A window never cuts a character: the emoji (bytes 38..42) crosses the
+        // window's end at 40, so the end moves out to 42.
+        let wide = format!("{}😀{}", "a".repeat(38), "b".repeat(50));
+        assert_eq!(around(&wide, 0), format!("{}😀", "a".repeat(38)));
+        // An offset inside a character is moved back to its start.
+        assert_eq!(around(&wide, 40), wide[..78]);
+    }
+
+    #[test]
+    fn fingerprint_is_fnv_1a() {
+        assert_eq!(fingerprint(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fingerprint(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fingerprint(b"kql"), 0x3df2_3719_367d_f5b7);
+    }
+
+    #[test]
+    fn sampled_picks_these_one_byte_inputs() {
+        // One in SAMPLE, by the mixed hash: a change of the finalizer's xors or
+        // shifts moves the choice. The empty input is always in.
+        let picked: Vec<u8> = (0..=u8::MAX).filter(|byte| sampled(&[*byte])).collect();
+        assert_eq!(
+            picked,
+            [
+                0, 11, 20, 84, 90, 107, 115, 117, 146, 151, 178, 179, 194, 237, 243
+            ]
+        );
+        assert!(sampled(b""));
+    }
+
+    #[test]
+    fn lossless_names_the_first_byte_that_differs() {
+        let message = panic_message(|| lossless("abcdef", "abXdef"));
+        assert!(message.contains("differ at byte 2"), "{message}");
+        assert!(message.contains("(6 bytes against 6)"), "{message}");
+    }
+
+    #[test]
+    fn edits_in_spans_accepts_edits_and_names_the_first_changed_byte() {
+        edits_in_spans("hello world", &[(span(0, 5), "HELLO")], "HELLO world");
+        edits_in_spans("é", &[(span(0, 2), "e")], "e");
+        let message = panic_message(|| edits_in_spans("abcdef", &[(span(1, 2), "X")], "aXcdeZ"));
+        assert!(message.contains("at byte 5"), "{message}");
+        assert!(
+            message.contains("the edits give `aXcdef` and the answer `aXcdeZ`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn no_secret_ignores_a_planted_value_of_fewer_than_four_bytes() {
+        no_secret(&["abc"], "an abc in the output");
+        no_secret(&[""], "output");
+        let message = panic_message(|| no_secret(&["abcd"], "an abcd in the output"));
+        assert!(message.contains("no_secret: planted secret 0"), "{message}");
+        let message = panic_message(|| no_secret(&["abc", "abcde"], "an abcde here"));
+        assert!(message.contains("no_secret: planted secret 1"), "{message}");
+    }
 }
