@@ -86,9 +86,9 @@ def report_args(tmp_path: Path, results: Path, **extra: Any) -> argparse.Namespa
 def test_every_patch_has_a_target_and_the_inputs_it_reproduces_with() -> None:
     table = fh.targets(HISTORY)
     patches = sorted(p.stem for p in HISTORY.glob("*.patch"))
-    assert sorted(table) == patches
-    assert set(patches) == {"2272", "1926", "1927", "1928"}
-    for issue in patches:
+    # 1928's patch is kept, not run: `semantic` has no oracle for a wrong value.
+    assert set(table) == {"2272", "1926", "1927"} and set(table) <= set(patches)
+    for issue in table:
         paths = fh.inputs_of(HISTORY, issue)
         assert paths, f"#{issue}: the saved inputs the bug reproduces with"
         for path in paths:
@@ -155,9 +155,37 @@ def test_the_record_carries_weeks_forward_and_keeps_a_year(
     assert len(saved) == fh.KEEP_RUNS and saved[-1]["run"] == "77"
     assert saved[0]["run"] == "1", "the oldest week fell off"
     summary = (tmp_path / "summary").read_text()
-    for issue in ("2272", "1926", "1927", "1928"):
+    for issue in ("2272", "1926", "1927"):
         assert f"| #{issue} |" in summary
     assert "found after 4.0 s" in summary and "found after 51.0 s" in summary
+
+
+def test_a_short_budget_is_shown_but_neither_recorded_nor_filed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    short = result(1926, False, target="semantic") | {"budget_minutes": 3.0}
+    results = write_results(tmp_path / "r", short, result(2272, True, 7.0))
+    gh = FakeGh()
+    assert fh.report(report_args(tmp_path, results, file_issues=True), gh) == 0
+    saved = json.loads((tmp_path / "out" / "history.json").read_text())["runs"]
+    assert list(saved[0]["results"]) == ["2272"], "only the full budget is recorded"
+    assert gh.posted == [], "a short run opens no issue"
+    summary = (tmp_path / "summary").read_text()
+    assert "not found in 3 min" in summary and "is shown here only" in summary
+    only_short = write_results(tmp_path / "s", short)
+    assert fh.report(report_args(tmp_path, only_short, file_issues=True), gh) == 0
+    assert json.loads((tmp_path / "out" / "history.json").read_text())["runs"] == []
+
+
+def test_a_corrupt_record_warns_and_starts_a_new_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "history.json"
+    bad.write_text("not json")
+    assert fh.read_history(bad) == []
+    assert "::warning::" in capsys.readouterr().out
 
 
 def test_a_missing_or_foreign_history_starts_a_new_record(tmp_path: Path) -> None:

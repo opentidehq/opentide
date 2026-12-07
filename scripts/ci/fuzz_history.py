@@ -219,6 +219,7 @@ def read_history(path: Path | None) -> list[dict[str, Any]]:
     try:
         runs = json.loads(path.read_text(encoding="utf-8")).get("runs", [])
     except (ValueError, AttributeError):
+        sys.stdout.write(f"::warning::{path} is not a history record: starting a new one\n")
         return []
     return [run for run in runs if isinstance(run, dict) and "results" in run]
 
@@ -282,21 +283,33 @@ def report(args: argparse.Namespace, run_gh: Run = nf.gh) -> int:
     ids = sorted(targets(args.history), key=int)
     results = read_results(args.results)
     earlier = read_history(args.previous)
-    entry = {
-        "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "run": run_id,
-        "sha": os.environ.get("GITHUB_SHA", ""),
-        "results": results,
-    }
+    # Only a full budget is a measurement: a shorter manual run is shown in the summary and
+    # is neither recorded nor filed.
+    full = {i: r for i, r in results.items() if float(r["budget_minutes"]) >= BUDGET_MINUTES}
+    runs = list(earlier)
+    if full:
+        runs.append(
+            {
+                "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "run": run_id,
+                "sha": os.environ.get("GITHUB_SHA", ""),
+                "results": full,
+            }
+        )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "history.json").write_text(
-        json.dumps({"runs": [*earlier, entry][-KEEP_RUNS:]}, indent=2) + "\n", encoding="utf-8"
+        json.dumps({"runs": runs[-KEEP_RUNS:]}, indent=2) + "\n", encoding="utf-8"
     )
     lines = [f"### Fuzz bug history: {len(results)} of {len(ids)} bugs ran\n\n"]
+    if len(full) < len(results):
+        lines.append(
+            f"A budget under {BUDGET_MINUTES:g} minutes is shown here only: it is not recorded "
+            "in `history.json` and opens no issue.\n\n"
+        )
     lines.append(table(ids, results, earlier) + "\n")
     # A bug whose job produced no result did not run: that is a failed job, not a finding.
     lines += [f"- #{issue}: no result (its job failed)\n" for issue in ids if issue not in results]
-    lost = [r for r in results.values() if not r["found"]]
+    lost = [r for r in full.values() if not r["found"]]
     filing = bool(args.file_issues) and not args.dry_run
     known = nf.known_issues(run_gh, repo, MARKER) if filing or args.known else {}
     failures = 0

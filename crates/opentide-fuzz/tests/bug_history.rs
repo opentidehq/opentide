@@ -238,26 +238,20 @@ fn first_crash(crashes: &Path, started: std::time::SystemTime) -> Option<Duratio
 
 #[test]
 #[ignore = "builds the engine in a copy of the workspace, which takes minutes (#2782 runs it weekly)"]
-fn the_engine_finds_2272_on_kql_in_a_minute() {
+fn the_engine_finds_2272_on_kql_within_the_limit() {
     finds(2272, "kql");
 }
 
 #[test]
 #[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
-fn the_engine_finds_1926_on_semantic_in_a_minute() {
+fn the_engine_finds_1926_on_semantic_within_the_limit() {
     finds(1926, "semantic");
 }
 
 #[test]
 #[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
-fn the_engine_finds_1927_on_semantic_in_a_minute() {
+fn the_engine_finds_1927_on_semantic_within_the_limit() {
     finds(1927, "semantic");
-}
-
-#[test]
-#[ignore = "builds the engine in a copy of the workspace, which takes minutes"]
-fn the_engine_finds_1928_on_semantic_in_a_minute() {
-    finds(1928, "semantic");
 }
 
 #[test]
@@ -283,17 +277,29 @@ fn every_history_patch_has_its_inputs_and_a_target() {
         }
     }
     patches.sort();
-    let mut listed: Vec<String> = table.keys().cloned().collect();
-    listed.sort();
-    assert_eq!(
-        patches, listed,
-        "history/targets.toml names every patch's issue"
-    );
-    for issue in &patches {
+    // A patch may be kept without being run (no entry in targets.toml); an entry needs its patch.
+    for issue in table.keys() {
         assert!(
-            history.join(format!("{issue}.inputs")).is_file(),
-            "history/{issue}.inputs is missing"
+            patches.contains(issue),
+            "history/targets.toml: no {issue}.patch"
         );
+    }
+    for issue in &patches {
+        let text = std::fs::read_to_string(history.join(format!("{issue}.inputs")))
+            .unwrap_or_else(|error| panic!("history/{issue}.inputs: {error}"));
+        for path in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            assert!(
+                repository().join(path).is_file(),
+                "history/{issue}.inputs names {path}, which is not a file"
+            );
+        }
+        if !table.contains_key(issue) {
+            continue;
+        }
         let target = table[issue].as_str().unwrap_or_default();
         assert!(
             opentide_fuzz::find(target).is_some(),

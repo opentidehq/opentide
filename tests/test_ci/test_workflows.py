@@ -526,11 +526,13 @@ def test_the_weekly_run_has_a_schedule_and_one_history_job_per_patch() -> None:
     }
     for on in ("workflow_call", "workflow_dispatch"):
         assert {"mode", "week", "history-minutes"} <= set(triggers(workflow)[on]["inputs"])
-    patches = sorted(
-        path.stem for path in (ROOT / "crates" / "opentide-fuzz" / "history").glob("*.patch")
-    )
+    import tomllib
+
+    history = ROOT / "crates" / "opentide-fuzz" / "history"
+    hunted = sorted(tomllib.loads((history / "targets.toml").read_text(encoding="utf-8")))
     matrix = workflow["jobs"]["history"]["strategy"]["matrix"]["issue"]
-    assert sorted(matrix) == patches
+    assert sorted(matrix) == hunted
+    assert set(hunted) <= {path.stem for path in history.glob("*.patch")}
     for job in ("history", "history-report"):
         assert workflow["jobs"][job]["if"].endswith("needs.plan.outputs.mode == 'weekly'")
     text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))

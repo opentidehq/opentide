@@ -400,8 +400,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One per history/<issue>.patch (tests/test_ci/test_workflows.py holds the two).
-        issue: ["2272", "1926", "1927", "1928"]
+        # One per entry of history/targets.toml (tests/test_ci/test_workflows.py holds the two).
+        issue: ["2272", "1926", "1927"]
     permissions:
       contents: read
     env:
