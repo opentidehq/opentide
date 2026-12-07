@@ -590,4 +590,63 @@ mod tests {
             ["bool", "datetime", "float", "int", "null", "str"]
         );
     }
+
+    #[test]
+    fn a_chain_alternates_sequences_and_mappings_down_to_a_scalar() {
+        for depth in 1..=7 {
+            let bytes = bytes_of(depth as u32);
+            let mut at = chain(&mut Unstructured::new(&bytes), depth).expect("a chain");
+            // The outermost collection is the last level built: a sequence
+            // for an even level, a mapping for an odd one.
+            let mut level = depth;
+            while level > 0 {
+                level -= 1;
+                at = match (at, level % 2) {
+                    (Model::Seq(mut items), 0) => {
+                        assert_eq!(items.len(), 1);
+                        items.remove(0)
+                    }
+                    (Model::Map(mut entries), 1) => {
+                        assert_eq!(entries.len(), 1);
+                        assert_eq!(entries[0].0.key_text(), "k");
+                        entries.remove(0).1
+                    }
+                    (other, parity) => panic!("level {level} ({parity}) is {other:?}"),
+                };
+            }
+            assert!(!matches!(at, Model::Seq(_) | Model::Map(_)), "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_model_with_room_is_mostly_a_collection_with_mostly_text_keys() {
+        let (mut scalars, mut collections) = (0, 0);
+        let (mut text_keys, mut other_keys) = (0, 0);
+        for seed in 0..1500 {
+            let bytes = bytes_of(seed);
+            let drawn = model(&mut Unstructured::new(&bytes), 2).expect("a model");
+            match &drawn {
+                Model::Seq(_) | Model::Map(_) => collections += 1,
+                _ => scalars += 1,
+            }
+            if let Model::Map(entries) = &drawn {
+                for (key, _) in entries {
+                    if matches!(key, Model::Str(_)) {
+                        text_keys += 1;
+                    } else {
+                        other_keys += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            scalars > 100 && collections > scalars,
+            "{scalars} {collections}"
+        );
+        assert!(other_keys > 20, "keys are always text: {other_keys}");
+        assert!(
+            text_keys > 3 * other_keys,
+            "{text_keys} text, {other_keys} other keys"
+        );
+    }
 }
