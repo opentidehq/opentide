@@ -22,7 +22,9 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
             holds(&value);
         }
         Facet::Numbers => numbers(u)?,
-        Facet::Toml => toml_text(text(u)),
+        Facet::Toml => {
+            toml_text(text(u));
+        }
     }
     Ok(())
 }
@@ -260,10 +262,12 @@ fn signed_of(negative: bool, magnitude: u128) -> i128 {
 }
 
 /// TOML text read into a value: it holds as any value does.
-fn toml_text(text: &str) {
+fn toml_text(text: &str) -> bool {
     if let Ok(table) = toml::from_str::<TomlTable>(text) {
         holds(&Json::Object(table.0));
+        return true;
     }
+    false
 }
 
 #[cfg(test)]
@@ -479,5 +483,13 @@ mod tests {
         assert!(!held(Json::Float(0.5), true, 0));
         assert!(!held(Json::Int(5), true, 5), "a sign lost");
         assert!(!held(Json::Null, false, 1));
+    }
+
+    #[test]
+    fn a_text_is_read_as_toml_or_not() {
+        assert!(toml_text("a = 1\n[b]\nc = \"d\"\n"));
+        assert!(toml_text(""));
+        assert!(!toml_text("[["));
+        assert!(!toml_text("a = "));
     }
 }
