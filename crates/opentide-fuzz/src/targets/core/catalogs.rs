@@ -1065,4 +1065,54 @@ mod tests {
         }
         assert_eq!(seen.len(), 5, "{seen:?}");
     }
+
+    #[test]
+    fn a_drawn_source_names_each_system_and_keeps_its_column_keys_apart() {
+        let mut systems = std::collections::BTreeSet::new();
+        let (mut odd_system, mut columned, mut named, mut described) = (false, false, false, false);
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = source(&mut Unstructured::new(&bytes)).expect("a source");
+            if SYSTEMS.contains(&drawn.system.as_str()) {
+                systems.insert(drawn.system.clone());
+            } else {
+                odd_system = true;
+            }
+            columned |= drawn.columns.len() >= 2;
+            named |= drawn.name.is_some();
+            described |= drawn.description.is_some();
+            let mut keys: Vec<&String> = drawn.columns.iter().map(|c| &c.0).collect();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), drawn.columns.len(), "{drawn:?}");
+            assert!(drawn.columns.len() <= 3);
+        }
+        assert_eq!(systems.len(), SYSTEMS.len(), "{systems:?}");
+        assert!(odd_system && columned && named && described);
+    }
+
+    #[test]
+    fn a_visibility_file_declares_each_source_with_its_columns_after_its_values() {
+        let plain = Source {
+            system: "splunk".to_owned(),
+            name: Some("A".to_owned()),
+            description: None,
+            columns: Vec::new(),
+        };
+        let columned = Source {
+            system: "sentinel".to_owned(),
+            name: Some("B".to_owned()),
+            description: Some("d".to_owned()),
+            columns: vec![("c".to_owned(), Some("string".to_owned()), None)],
+        };
+        let text = visibility_file(&[plain.clone(), columned.clone()]);
+        let parsed: toml::Table = toml::from_str(&text).expect("TOML");
+        let sources = parsed["logsources"].as_array().expect("an array");
+        assert_eq!(sources.len(), 2);
+        assert!(sources[0].get("columns").is_none(), "{text}");
+        assert!(sources[0].get("description").is_none());
+        assert_eq!(sources[1]["columns"]["c"]["type"].as_str(), Some("string"));
+        assert_eq!(sources[1]["description"].as_str(), Some("d"));
+        assert_eq!(sources[1]["name"].as_str(), Some("B"));
+    }
 }
