@@ -169,15 +169,13 @@ fn promote(target: &str, statuses: &[String], text: &str) {
             // comment and its line ending: the promotion cuts the status
             // values and nothing else (a block scalar status takes its lines
             // with it, and the check stops there).
-            let (before, now): (Vec<&str>, Vec<&str>) = (
-                text.split_inclusive('\n').collect(),
-                promoted.split_inclusive('\n').collect(),
-            );
+            let (before, now): (Vec<&str>, Vec<&str>) =
+                (yaml_lines(text).collect(), yaml_lines(&promoted).collect());
             let block_status = block_scalar_status(text);
             if before.len() == now.len() && !block_status {
-                for (was, is) in before.iter().zip(&now) {
+                for (at, (was, is)) in before.iter().zip(&now).enumerate() {
                     assert!(
-                        was == is || was.contains("status"),
+                        was == is || was.contains("status") || continues_status(&before, at),
                         "a line that is no status line changed: {was:?} became {is:?}"
                     );
                 }
@@ -240,17 +238,60 @@ fn error_is_expected(error: &Error, document: &node::Document, target: &str, tex
 /// no YAML), which is the check doing its work, so such a file may be refused.
 /// A comment line, or a word that only holds "status", is not one.
 fn block_scalar_status(text: &str) -> bool {
-    text.lines().any(|line| {
+    yaml_lines(text).any(|line| {
         let line = line.trim_start();
         let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
-        let Some(rest) = ["status:", "\"status\":", "'status':"]
+        let Some(rest) = ["status", "\"status\"", "'status'"]
             .iter()
             .find_map(|key| line.strip_prefix(key))
         else {
             return false;
         };
+        // YAML allows blanks between a key and its colon (`status : |`).
+        let Some(rest) = rest.trim_start().strip_prefix(':') else {
+            return false;
+        };
         rest.trim_start().starts_with(['|', '>'])
     })
+}
+
+/// The lines of `text` as YAML breaks them, each with its line break: `\n`,
+/// `\r` and `\r\n` all end one (`str::lines` knows `\n` and `\r\n` only, and
+/// would read `a:\r b:` as one line).
+fn yaml_lines(text: &str) -> impl Iterator<Item = &str> {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start >= text.len() {
+            return None;
+        }
+        let mut end = start;
+        while end < bytes.len() && bytes[end] != b'\n' && bytes[end] != b'\r' {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
+            end += 1;
+        }
+        end = (end + 1).min(bytes.len());
+        let line = text.get(start..end)?;
+        start = end;
+        Some(line)
+    })
+}
+
+/// Whether line `at` continues the value of a status key above it: the
+/// nearest line before it that holds `status`, and every line since that one
+/// blank or indented deeper (`status:` with its value on the next line, or a
+/// plain scalar that runs over several lines), so the promotion rewrote it as
+/// the value it is.
+fn continues_status(lines: &[&str], at: usize) -> bool {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let Some(key) = (0..at).rev().find(|&at| lines[at].contains("status")) else {
+        return false;
+    };
+    lines[key + 1..=at]
+        .iter()
+        .all(|line| line.trim().is_empty() || indent(line) > indent(lines[key]))
 }
 
 /// A key of `configurations` that YAML 1.1 reads as something else than a
@@ -381,6 +422,47 @@ mod tests {
             spliced(b"abcdef", &[(1, 2), (4, 4)], b"XY"),
             Some(b"aXYcdXYef".to_vec())
         );
+    }
+
+    /// #3013: `status:` with its value on the next, deeper line is a status;
+    /// the promotion rewrites that line, and it is no line to hold unchanged.
+    #[test]
+    fn a_status_value_on_a_line_of_its_own_is_the_statuss_to_change() {
+        promote(
+            "",
+            &["Draft".to_owned()],
+            "configurations:\r s:\r  status:\n   Draft",
+        );
+        promote(
+            "Production",
+            &["Preview".to_owned()],
+            "configurations:\n  sentinel:\n    status:\n      Preview\n    other: 1\n",
+        );
+    }
+
+    /// #3014: a bare `\r` ends a YAML line, so this status is a block scalar
+    /// the read-back check may refuse (`str::lines` read one line).
+    #[test]
+    fn a_block_scalar_status_after_a_bare_carriage_return_is_one() {
+        let text = "configurations:\r s:\r  status: >\n   \"raft";
+        assert!(block_scalar_status(text));
+        promote("", &["\"raft".to_owned()], text);
+    }
+
+    /// #3015: YAML allows blanks between a key and its colon.
+    #[test]
+    fn a_block_scalar_status_key_may_have_a_blank_before_its_colon() {
+        let text = "configurations:\n c:\n  status : |\n \t";
+        assert!(block_scalar_status(text));
+        assert!(block_scalar_status("s:\n  \"status\" : >-\n    A\n"));
+        promote("", &vec![String::new(); 6], text);
+    }
+
+    #[test]
+    fn yaml_lines_end_at_every_line_break() {
+        let lines: Vec<&str> = yaml_lines("a\rb\r\nc\nd").collect();
+        assert_eq!(lines, ["a\r", "b\r\n", "c\n", "d"]);
+        assert_eq!(yaml_lines("").count(), 0);
     }
 
     #[test]

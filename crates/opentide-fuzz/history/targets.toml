@@ -2,7 +2,6 @@
 # `scripts/ci/fuzz_history.py`; `tests/bug_history.rs` holds this table to the patches and the
 # fuzz targets). A patch puts the fixed bug of the issue back; the target must be able to find it.
 # A patch with no entry here is kept (and held to the tree by `git apply --check`) but not run:
-# - 1928.patch is a wrong value, not a crash: `semantic` has no oracle for one yet;
 # - 1927.patch was not found by `semantic` in 30 minutes on 4 cores (the weekly benchmark's
 #   dispatch run of 2026-12-07): the target needs anchors nested five levels deep from bytes.
 #   Add its entry back when the engine finds it (#2993).
@@ -12,3 +11,4 @@
 # Tide targets (#2992).
 1926 = "semantic"
 2272 = "kql"
+1928 = "semantic"   # a wrong value: `semantic`'s value oracle (#2991) turns it into a failure

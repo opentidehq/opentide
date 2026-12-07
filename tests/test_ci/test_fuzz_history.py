@@ -86,9 +86,8 @@ def report_args(tmp_path: Path, results: Path, **extra: Any) -> argparse.Namespa
 def test_every_patch_has_a_target_and_the_inputs_it_reproduces_with() -> None:
     table = fh.targets(HISTORY)
     patches = sorted(p.stem for p in HISTORY.glob("*.patch"))
-    # 1927's patch is kept, not run, until `semantic` finds it (#2993); 1928's is a wrong value,
-    # which `semantic` has no oracle for.
-    assert set(table) == {"1926", "2272"} and set(table) <= set(patches)
+    # 1927's patch is kept, not run, until `semantic` finds it (#2993).
+    assert set(table) == {"1926", "2272", "1928"} and set(table) <= set(patches)
     assert {"1926", "1927", "1928"} <= set(patches)
     for issue in table:
         paths = fh.inputs_of(HISTORY, issue)

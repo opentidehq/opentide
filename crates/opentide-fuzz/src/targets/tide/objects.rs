@@ -115,7 +115,7 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
     }
     if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
     {
-        super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref());
+        super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref(), false);
     }
 }
 

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use opentide_compile::dry_run::Outcome;
 use opentide_core::json::Json;
 use opentide_fuzz::saved::crate_dir;
-use opentide_fuzz::targets::tide::{from_node, semantic_run};
+use opentide_fuzz::targets::tide::{from_node, semantic, semantic_check, semantic_run};
 use opentide_workspace::validate::Validation;
 
 /// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more.
@@ -98,6 +98,62 @@ fn an_overflowing_splunk_lookback_is_a_finding_not_a_wrapped_time() {
     );
     let payload = Json::Object(run.dry_run.payload.clone()).to_compact();
     assert!(!payload.contains("\"--"), "{payload}");
+}
+
+/// #2991: the value oracle of `semantic` passes on what the product writes for the
+/// #1928 seed, and fails on what a release build wrapped it into (`--4046744073709553152m@m`)
+/// and on a time that is non-negative but not the lookback's minutes.
+#[test]
+fn the_value_oracle_catches_a_wrapped_lookback() {
+    let rule = seed("splunk-lookback-overflow.yaml");
+    semantic(&rule);
+    let mut rule_ok = rule.clone();
+    let text = String::from_utf8(rule_ok.clone()).unwrap();
+    rule_ok = text.replace("9999999999999999d", "90m").into_bytes();
+    semantic(&rule_ok);
+    let run = semantic_run(&rule_ok).unwrap();
+    let wrong = |time: &str| {
+        let mut payload = Json::Object(run.dry_run.payload.clone()).to_compact();
+        assert!(payload.contains("-90m@m"), "{payload}");
+        payload = payload.replace("-90m@m", time);
+        let mut outcome = run.dry_run.clone();
+        outcome.payload = match Json::parse(&payload).unwrap() {
+            Json::Object(object) => object,
+            other => panic!("{other:?}"),
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            semantic_check(&rule_ok, &run.validation, Some(&outcome), true);
+        }))
+        .is_err()
+    };
+    assert!(
+        wrong("--4046744073709553152m@m"),
+        "a wrapped time is caught"
+    );
+    assert!(
+        wrong("-91m@m"),
+        "minutes that are not the lookback's are caught"
+    );
+    assert!(!wrong("-90m@m"), "the lookback's own minutes pass");
+}
+
+/// #2991: a rule `validate` refuses for another reason (a mangled uuid) has no issue at its
+/// lookback and no Splunk payload: the value oracle holds nothing to it.
+#[test]
+fn the_value_oracle_leaves_a_rule_validate_refused_for_another_reason() {
+    let path = crate_dir().join("regressions/semantic/splunk-lookback-with-a-mangled-uuid.yaml");
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(bytes.first(), Some(&0));
+    let run = semantic_run(&bytes[1..]).unwrap();
+    assert!(!run.validation.report.issues.is_empty());
+    assert!(
+        !issues(&run.validation)
+            .iter()
+            .any(|issue| issue.ends_with("lookback")),
+        "{:?}",
+        issues(&run.validation)
+    );
+    semantic(&bytes[1..]);
 }
 
 /// #1927: nested aliases past the loader's budget are a YAML error for

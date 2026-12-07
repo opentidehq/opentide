@@ -327,8 +327,17 @@ impl Run<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> std::io::Result<i32> {
+        // clap echoes what was typed (`unrecognized subcommand '<argument>'`),
+        // and an argument can hold a secret the run knows (#2996).
+        let redactor = self.redactor();
         if self.mode == Mode::Json {
-            let outcome = Outcome::failed(&problem.command, ExitCode::Usage, problem.failure);
+            let mut failure = problem.failure;
+            failure.message = redactor.redact(&failure.message);
+            failure.argument = failure.argument.map(|argument| redactor.redact(&argument));
+            failure.suggestion = failure
+                .suggestion
+                .map(|suggestion| redactor.redact(&suggestion));
+            let outcome = Outcome::failed(&problem.command, ExitCode::Usage, failure);
             return self.emit(&outcome, &[], out, err);
         }
         let console = self.console(self.host.stderr_tty);
@@ -337,7 +346,7 @@ impl Run<'_> {
         } else {
             problem.rendered.to_string()
         };
-        err.write_all(text.as_bytes())?;
+        err.write_all(redactor.redact(&text).as_bytes())?;
         err.write_all(console.agent_tip(self.mode).as_bytes())?;
         err.flush()?;
         Ok(USAGE_EXIT_CODE)
@@ -558,6 +567,16 @@ impl Run<'_> {
             (Some(cwd), false) => cwd.join(path),
             _ => path,
         }
+    }
+
+    /// What this run must not print: the secrets its workspaces and its
+    /// variables hold, and the credentials of `--proxy`.
+    fn redactor(&self) -> Redactor {
+        let mut redactor = workspace_redactor(&self.workspaces(), self.env);
+        if let Some(proxy) = &self.globals.proxy {
+            redactor = redactor.with_secrets(url_secrets(proxy).0);
+        }
+        redactor
     }
 
     fn workspaces(&self) -> Vec<PathBuf> {
@@ -819,10 +838,7 @@ fn run_with(
         host,
         started,
     };
-    let mut redactor = workspace_redactor(&run.workspaces(), env);
-    if let Some(proxy) = &run.globals.proxy {
-        redactor = redactor.with_secrets(url_secrets(proxy).0);
-    }
+    let redactor = run.redactor();
     let layer = LogLayer::new(
         logging::Config {
             debug,
