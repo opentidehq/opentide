@@ -299,20 +299,8 @@ fn helpers(text: &str) -> bool {
     for cell in [table_cell(text), table_cell(&name)] {
         let page = format!("| a |\n|---|\n| {cell} |\n");
         // The body's rows and their cells: the header is the page's own.
-        let (mut rows, mut cells, mut in_row) = (0, 0, false);
-        for event in events(&page) {
-            match event {
-                Event::Start(Tag::TableRow) => {
-                    rows += 1;
-                    in_row = true;
-                }
-                Event::End(TagEnd::TableRow) => in_row = false,
-                Event::Start(Tag::TableCell) if in_row => cells += 1,
-                _ => {}
-            }
-        }
         assert_eq!(
-            (rows, cells),
+            body_rows_and_cells(&page),
             (1, 1),
             "{cell:?} (of {text:?}) is not one cell of one row"
         );
@@ -327,6 +315,23 @@ fn helpers(text: &str) -> bool {
         }
     }
     true
+}
+
+/// The body rows of `page`'s tables and the cells in them (the header is the page's own).
+fn body_rows_and_cells(page: &str) -> (usize, usize) {
+    let (mut rows, mut cells, mut in_row) = (0, 0, false);
+    for event in events(page) {
+        match event {
+            Event::Start(Tag::TableRow) => {
+                rows += 1;
+                in_row = true;
+            }
+            Event::End(TagEnd::TableRow) => in_row = false,
+            Event::Start(Tag::TableCell) if in_row => cells += 1,
+            _ => {}
+        }
+    }
+    (rows, cells)
 }
 
 /// What is wrong with `span` as the code span of `text`, if anything: it is
@@ -1030,6 +1035,21 @@ mod tests {
         assert!(markup("a <i>x</i>"));
         assert!(markup("<div>\nx\n</div>\n"));
         assert!(!markup("plain *text* `code`"));
+    }
+
+    #[test]
+    fn body_rows_and_cells_count_the_body_of_a_table_only() {
+        assert_eq!(body_rows_and_cells("| a |\n|---|\n| b |\n"), (1, 1));
+        assert_eq!(
+            body_rows_and_cells("| a | c |\n|---|---|\n| b | d |\n| e | f |\n"),
+            (2, 4)
+        );
+        assert_eq!(body_rows_and_cells("plain"), (0, 0));
+        // A second table with a header and no body adds neither a row nor a cell.
+        assert_eq!(
+            body_rows_and_cells("| a |\n|---|\n| b |\n\n| x |\n|---|\n"),
+            (1, 1)
+        );
     }
 
     #[test]
