@@ -8,7 +8,7 @@ use opentide_core::{ByteSpan, Range, scans_from_the_start};
 use opentide_highlight::Profile;
 
 use crate::Target;
-use crate::input::text;
+use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
 mod kuery;
@@ -26,6 +26,39 @@ pub use requests::offsets;
 /// server's session and the rewrites cost far more than the analysis: such a
 /// text gets them on a sample of its lines (`SAMPLED_LINES`).
 pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
+
+/// The most text a language target reads. Its work is linear in the text, with
+/// about ten analyses of the whole of it (the analysis, the drawn setting, and
+/// the offsets' requests): Datadog's published rules, `published.jsonl`, 789
+/// KB, take 0.2 s on a release build and ran past the engine's 2 s timeout once
+/// on a slow, instrumented runner (#3087), though it is no slower a byte than a
+/// small query. A longer text is cut to its first whole lines (to the last
+/// character that fits when it has no line break): the corpus file that big is
+/// a list of queries, each of which the sampled lines and the corpora's own
+/// tests still hold.
+pub const MAX_TEXT: usize = 256 * 1024;
+
+/// `text`, or its first lines up to [`MAX_TEXT`] bytes when it is longer: up to
+/// and including its last line break that fits, else its longest prefix of whole
+/// characters that fits.
+#[must_use]
+pub fn capped(text: &str) -> &str {
+    if text.len() <= MAX_TEXT {
+        return text;
+    }
+    let fits = (0..=MAX_TEXT)
+        .rev()
+        .find(|&at| text.is_char_boundary(at))
+        .unwrap_or(0);
+    let head = text.get(..fits).unwrap_or_default();
+    let end = head.rfind('\n').map_or(fits, |at| at + 1);
+    text.get(..end).unwrap_or_default()
+}
+
+/// A language target's text: what [`input::text`] reads, within [`MAX_TEXT`].
+fn text<'a>(u: &mut Unstructured<'a>) -> &'a str {
+    capped(input::text(u))
+}
 
 /// How many lines of a text over [`EXTRA_MAX_INPUT`] get the extras
 /// themselves: a corpus file that big is a list of queries (Datadog's published
@@ -774,6 +807,90 @@ mod tests {
         assert!(!drawn.text.is_empty(), "a drawn query has text");
         assert_eq!(rendered("kql", &bytes), Some(drawn.clone()));
         assert_ne!(drawn.text, String::from_utf8_lossy(&bytes[4..]));
+    }
+
+    /// #3087: a text within [`MAX_TEXT`] is whole, and a longer one is cut to the
+    /// first lines that fit, or to the characters that fit when no line break does.
+    #[test]
+    fn a_text_over_the_most_is_cut_to_its_first_whole_lines() {
+        let line = format!("{}\n", "x".repeat(99));
+        let lines = line.repeat(MAX_TEXT / 50);
+        let cases: Vec<(&str, String, usize)> = vec![
+            // At the most: whole, with or without a line break at its end.
+            ("at the most", "a".repeat(MAX_TEXT), MAX_TEXT),
+            (
+                "at the most, ending a line",
+                format!("{}\n", "a".repeat(MAX_TEXT - 1)),
+                MAX_TEXT,
+            ),
+            ("empty", String::new(), 0),
+            // Over, with no line break: the characters that fit.
+            ("no line break", "a".repeat(MAX_TEXT + 10), MAX_TEXT),
+            // A two-byte character that does not fit is left out whole.
+            (
+                "a character cut",
+                format!("{}é{}", "a".repeat(MAX_TEXT - 1), "b"),
+                MAX_TEXT - 1,
+            ),
+            (
+                "a character that fits",
+                format!("{}é{}", "a".repeat(MAX_TEXT - 2), "b"),
+                MAX_TEXT,
+            ),
+            // Up to and including the last line break that fits.
+            ("whole lines", lines, MAX_TEXT / 100 * 100),
+            (
+                "the last break fits",
+                format!("{}\n{}", "a".repeat(MAX_TEXT - 1), "b".repeat(10)),
+                MAX_TEXT,
+            ),
+            (
+                "the break is one past",
+                format!("{}\nb", "a".repeat(MAX_TEXT)),
+                MAX_TEXT,
+            ),
+            (
+                "only a first empty line",
+                format!("\n{}", "a".repeat(MAX_TEXT + 5)),
+                1,
+            ),
+        ];
+        for (name, text, len) in cases {
+            let cut = capped(&text);
+            assert_eq!(cut.len(), len, "{name}");
+            assert!(text.starts_with(cut), "{name}: a prefix");
+        }
+    }
+
+    /// #3087: Datadog's published rules, the corpus file that was past the engine's
+    /// timeout, are read as their first whole lines, and a language target renders
+    /// (and so runs) exactly those.
+    #[test]
+    fn the_published_datadog_rules_are_read_as_their_first_whole_lines() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../testdata/conformance/external/datadog/published.jsonl");
+        let file = std::fs::read_to_string(path).expect("published.jsonl");
+        assert!(
+            file.len() > 3 * MAX_TEXT / 2,
+            "the file is the large one: {}",
+            file.len()
+        );
+        let cut = capped(&file);
+        assert!(
+            cut.len() <= MAX_TEXT && cut.len() > MAX_TEXT - 4096,
+            "{}",
+            cut.len()
+        );
+        assert!(cut.ends_with("}\n") && file.starts_with(cut));
+        assert!(cut.lines().all(|l| l.starts_with('{') && l.ends_with('}')));
+        let bytes: Vec<u8> = [0u8; 4].iter().copied().chain(file.bytes()).collect();
+        let big = rendered("datadog", &bytes).expect("datadog");
+        assert_eq!(big.text, cut);
+        // The raw text branch of a target that does not generate reads the same cap.
+        assert_eq!(
+            rendered("datadog", b"\0\0\0\0T:x").expect("datadog").text,
+            "T:x"
+        );
     }
 
     /// A target that reads no query has nothing to render.
