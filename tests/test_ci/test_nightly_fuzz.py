@@ -624,7 +624,8 @@ def stats_file(folder: Path, target: str, **over: Any) -> None:
     }  # fmt: skip
     figures.update(over)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{target}.json").write_text(json.dumps(figures))
+    name = f"{target}.{figures['variant']}" if "variant" in figures else target
+    (folder / f"{name}.json").write_text(json.dumps(figures))
 
 
 def test_the_config_has_a_floor_for_every_target() -> None:
@@ -1171,7 +1172,7 @@ def test_the_plan_command_narrows_from_the_last_reach(tmp_path: Path) -> None:
     assert "baseline-count=1" in done.stdout
 
 
-def test_the_baseline_runs_each_narrowed_target_on_the_full_build(tmp_path: Path) -> None:
+def test_the_baseline_runs_each_narrowed_target_on_both_builds(tmp_path: Path) -> None:
     ran: list[list[str]] = []
 
     def call(argv: Sequence[str], stdout_path: Path | None = None) -> int:
@@ -1193,34 +1194,44 @@ def test_the_baseline_runs_each_narrowed_target_on_the_full_build(tmp_path: Path
     (plan / "shards.json").write_text(json.dumps(shards))
     args = argparse.Namespace(plan=plan, work=tmp_path / "work", carried=None)
     assert nf.baseline(args, call) == 0
-    assert len(ran) == 1 and ran[0][:2] == ["cargo", "xtask"], "full build: no env prefix"
-    assert "OPENTIDE_FUZZ_INSTRUMENT" not in " ".join(ran[0])
-    assert (
-        ran[0][ran[0].index("--minutes") + 1] == f"{min(nf.BASELINE_MINUTES, SHARD['minutes']):g}"
-    )
-    kept = json.loads((tmp_path / "work/stats/kql.json").read_text())
-    assert kept["instrument"] == "" and kept["target"] == "kql"
+    assert len(ran) == 2, "kql on both builds; tide, on every crate, is its own baseline"
+    narrowed, full = ran
+    assert narrowed[:3] == ["env", "OPENTIDE_FUZZ_INSTRUMENT=opentide-kql", "cargo"]
+    assert full[:2] == ["cargo", "xtask"] and "OPENTIDE_FUZZ_INSTRUMENT" not in " ".join(full)
+    for command in ran:  # the same minute, and neither starts from the other's output
+        assert command[command.index("--minutes") + 1] == f"{min(nf.BASELINE_MINUTES, 1.0):g}"
+    assert narrowed[narrowed.index("--out") + 1] != full[full.index("--out") + 1]
+    kept = {
+        v: json.loads((tmp_path / f"work/stats/kql.{v}.json").read_text())
+        for v in ("narrowed", "full")
+    }
+    assert kept["narrowed"]["instrument"] == "opentide-kql" and kept["full"]["instrument"] == ""
+    assert kept["full"]["variant"] == "full" and kept["narrowed"]["target"] == "kql"
+    assert nf.baseline_timeout(shards) == 2 * 1 + nf.OVERHEAD_MINUTES
 
 
-def test_the_table_shows_each_targets_rate_beside_the_full_builds(tmp_path: Path) -> None:
-    stats_file(tmp_path / "s", "kql", executions=3000, instrument="opentide-kql,opentide-parse")
-    stats_file(tmp_path / "s", "tide", executions=2000)
-    stats_file(tmp_path / "b", "kql", executions=2000)
+def test_the_table_shows_the_gain_of_the_narrowed_build_over_the_full_one(
+    tmp_path: Path,
+) -> None:
+    stats_file(tmp_path / "s", "kql", instrument="opentide-kql,opentide-parse")
+    stats_file(tmp_path / "s", "tide")
+    stats_file(tmp_path / "b", "kql", variant="narrowed", executions=3000)
+    stats_file(tmp_path / "b", "kql", variant="full", executions=2000)
     rows = nf.read_throughput(tmp_path / "s")
-    base = {r.target: r for r in nf.read_throughput(tmp_path / "b")}
-    kql = next(r for r in rows if r.target == "kql")
-    assert nf.speedup(kql, base) == pytest.approx(0.5)
-    tide = next(r for r in rows if r.target == "tide")
-    assert nf.speedup(tide, base) is None, "a full build is its own baseline"
+    base = {(r.target, r.variant): r for r in nf.read_throughput(tmp_path / "b")}
+    assert nf.speedup("kql", base) == pytest.approx(0.5)
+    assert nf.speedup("tide", base) is None, "a full build is its own baseline"
     text = nf.render_throughput(rows, baseline=base)
-    assert "+50%" in text and "Full build/s" in text and "mean gain +50%" in text
-    assert "Full build/s" not in nf.render_throughput(rows)
+    assert "+50%" in text and "A/B full/s" in text and "mean gain +50%" in text
+    assert "A/B full/s" not in nf.render_throughput(rows)
 
 
-def test_a_target_without_a_baseline_run_shows_no_gain(tmp_path: Path) -> None:
+def test_a_target_without_both_baseline_runs_shows_no_gain(tmp_path: Path) -> None:
     stats_file(tmp_path / "s", "kql", instrument="opentide-kql")
+    stats_file(tmp_path / "b", "kql", variant="narrowed")
     rows = nf.read_throughput(tmp_path / "s")
-    assert nf.speedup(rows[0], {}) is None
+    base = {(r.target, r.variant): r for r in nf.read_throughput(tmp_path / "b")}
+    assert nf.speedup("kql", base) is None and nf.speedup("kql", {}) is None
     assert "| - | - |" in nf.render_throughput(rows, baseline={})
 
 
