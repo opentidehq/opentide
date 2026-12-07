@@ -1197,4 +1197,17 @@ mod tests {
         assert_eq!(regex_end(&chars("/[ab]/i"), 0), Some(7));
         assert_eq!(regex_end(&chars("/[ab"), 0), None);
     }
+
+    #[test]
+    fn a_cql_head_or_tail_step_is_the_limit_stage() {
+        assert!(cql_limited("a | head(limit=5)"));
+        assert!(cql_limited("a | TAIL(5)"));
+        assert!(cql_limited("head(3)"));
+        // The name and the bracket are both needed.
+        assert!(!cql_limited("a | head x"));
+        assert!(!cql_limited("a | abcd(x)"));
+        assert!(!cql_limited("a | headx(1)"));
+        assert!(!cql_limited("a | tail"));
+        assert!(!cql_limited("a | b"));
+    }
 }
