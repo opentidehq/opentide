@@ -266,4 +266,29 @@ mod tests {
         );
         assert!(!other.exists());
     }
+
+    #[test]
+    fn an_input_as_big_as_the_kept_one_does_not_replace_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let (first, second, kept) = (
+            dir.path().join("first"),
+            dir.path().join("second"),
+            dir.path().join("kept"),
+        );
+        save(&first, b"aaaa", Some("sig"));
+        let one = collect(&first, &kept, "t", &never).expect("the first collect");
+        assert_eq!(one.new_signatures, ["sig"]);
+        save(&second, b"bbbb", Some("sig"));
+        let two = collect(&second, &kept, "t", &never).expect("the second collect");
+        assert!(two.new_signatures.is_empty());
+        let names: Vec<_> = inputs(&kept).expect("the kept inputs");
+        assert_eq!(names, [kept.join(guard::name_of(b"aaaa"))]);
+        // A smaller one does replace it.
+        save(&second, b"cc", Some("sig"));
+        collect(&second, &kept, "t", &never).expect("the third collect");
+        assert_eq!(
+            inputs(&kept).expect("the kept inputs"),
+            [kept.join(guard::name_of(b"cc"))]
+        );
+    }
 }
