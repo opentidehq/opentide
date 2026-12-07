@@ -177,9 +177,14 @@ fn secrets(u: &mut Unstructured<'_>) -> Result<()> {
     let out = mask_secrets(&body, &refs, mask);
 
     // A secret longer than the mask cannot be formed again from what is left:
-    // none of them is in the output (an empty secret is none).
+    // none of them is in the output (an empty secret is none). The exception
+    // is a secret made of the mask's own bytes (`**` under the mask `*`): the
+    // masks written next to one another spell it, so no text can hide it.
+    // `mask_secrets` promises nothing then (`scrub`'s `made_of_mask`, proved in
+    // `opentide_core::mask`), so this check asks nothing of it either (#2997).
     let live: Vec<&&str> = refs.iter().filter(|s| !s.is_empty()).collect();
-    if refs.iter().all(|s| s.len() > mask.len()) {
+    let spelled_by_mask = |secret: &str| secret.bytes().all(|b| mask.as_bytes().contains(&b));
+    if refs.iter().all(|s| s.len() > mask.len()) && !live.iter().any(|s| spelled_by_mask(s)) {
         for secret in &live {
             assert!(
                 !out.contains(**secret),
