@@ -3319,8 +3319,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Session, Sighting, glob_path,
-        path_key, root_key,
+        Arc, CatalogSightings, DiskObjects, HashMap, Ordering, Root, Session, Sighting,
+        VISIBILITY_CONFIGURATION, glob_path, path_key, root_key,
     };
 
     #[test]
@@ -3624,5 +3624,27 @@ mod tests {
         assert_eq!(path_key("É:/x"), "É:/x");
         assert_eq!(path_key("😀:/x"), "😀:/x");
         assert_eq!(path_key("/é"), "/é");
+    }
+
+    #[test]
+    fn a_visibility_file_that_changed_on_disk_is_seen_once() {
+        let base =
+            std::env::temp_dir().join(format!("opentide-lsp-visibility-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = Root::new(base.clone());
+        // The first ask only records what is there: nothing to compare with.
+        assert!(!root.visibility_changed_on_disk());
+        assert!(!root.visibility_changed_on_disk());
+        let file = base.join(VISIBILITY_CONFIGURATION);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[datasets]\n").unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file appeared");
+        assert!(!root.visibility_changed_on_disk(), "and is the same now");
+        std::fs::write(&file, "[datasets]\n# edited\n").unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file changed");
+        assert!(!root.visibility_changed_on_disk());
+        std::fs::remove_file(&file).unwrap();
+        assert!(root.visibility_changed_on_disk(), "the file went");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
