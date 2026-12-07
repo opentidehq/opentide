@@ -25,9 +25,12 @@ use crate::attack;
 use crate::deploy::{self, Write, strings};
 use crate::json::{Json, Object};
 use crate::kql;
-use crate::rule::{CompileError, Rule, canonical_uuid};
+use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
+#[cfg(verus_keep_ghost)]
+use opentide_core::ids::{canonical_of, lemma_canonical_idempotent};
+use vstd::prelude::*;
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Microsoft Defender";
@@ -476,18 +479,20 @@ pub fn rule_id(rule: &Rule) -> String {
 /// run's `api_request`) takes its id from here. An id that already starts
 /// with the prefix names the same rule, so it is returned as the same id.
 pub fn rule_id_of(uuid: &str) -> String {
-    format!("{RULE_ID_PREFIX}{}", bare_uuid(uuid))
+    let bare = bare_part(uuid);
+    let tail = uuid_tail(bare).unwrap_or_else(|| bare.to_ascii_lowercase());
+    format!("{RULE_ID_PREFIX}{tail}")
 }
 
-/// The lowercase canonical uuid `id` names, with or without
-/// [`RULE_ID_PREFIX`] (any case).
-fn bare_uuid(id: &str) -> String {
+/// `id` trimmed, without [`RULE_ID_PREFIX`] (any case) when it starts with
+/// it. shortcut: not proved (`str::trim`, `eq_ignore_ascii_case`); held by
+/// the tests, the part a round trip relies on is [`uuid_tail`]'s.
+fn bare_part(id: &str) -> &str {
     let trimmed = id.trim();
-    let bare = trimmed
+    trimmed
         .split_at_checked(RULE_ID_PREFIX.len())
         .filter(|(head, _)| head.eq_ignore_ascii_case(RULE_ID_PREFIX))
-        .map_or(trimmed, |(_, rest)| rest);
-    canonical_uuid(bare).to_ascii_lowercase()
+        .map_or(trimmed, |(_, rest)| rest)
 }
 
 /// The `metadata.uuid` a Defender rule id names: the lowercase canonical
@@ -496,9 +501,61 @@ fn bare_uuid(id: &str) -> String {
 /// [`rule_id_of`] gives that uuid, as deploy addresses no other; `None` for
 /// any other id (`OPENTIDE-<UUID>`, a braced uuid, a bare uuid).
 pub fn uuid_of_rule_id(id: &str) -> Option<String> {
-    let rest = id.strip_prefix(RULE_ID_PREFIX)?;
-    opentide_core::ids::canonical(rest).filter(|canonical| rule_id_of(canonical) == id)
+    uuid_after_prefix(id.strip_prefix(RULE_ID_PREFIX)?)
 }
+
+verus! {
+
+/// The canonical form of the uuid `bare` spells, the tail of its rule id
+/// ([`rule_id_of`]); `None` when `bare` is no uuid. Proved, on
+/// [`opentide_core::ids::canonical`]'s contract (#2941): the tail is
+/// `canonical_of(bare)`, and it is its own canonical form, so
+/// [`uuid_after_prefix`] reads it back as it is: `uuid_of_rule_id(rule_id_of(u))`
+/// is `u`'s canonical form for every uuid `u` the id's prefix does not hide,
+/// and `rule_id_of` of that id is the id again.
+pub fn uuid_tail(bare: &str) -> (r: Option<String>)
+    ensures
+        r is Some == canonical_of(bare@) is Some,
+        r is Some ==> r->Some_0@ == canonical_of(bare@)->Some_0,
+        r is Some ==> canonical_of(r->Some_0@) == Some(r->Some_0@),
+{
+    let tail = opentide_core::ids::canonical(bare);
+    proof {
+        if tail is Some {
+            lemma_canonical_idempotent(bare@);
+        }
+    }
+    tail
+}
+
+/// The uuid a rule id names after its prefix: `rest` itself, exactly when it
+/// is a uuid in its canonical form (lower case, `8-4-4-4-12`), the only tail
+/// [`rule_id_of`] writes; `None` for any other (#1886: an upper-case,
+/// braced or bare spelling names no rule deploy addressed).
+pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
+    ensures
+        r is Some == (canonical_of(rest@) == Some(rest@)),
+        r is Some ==> r->Some_0@ == rest@,
+{
+    if opentide_core::ids::is_canonical(rest) {
+        opentide_core::ids::canonical(rest)
+    } else {
+        None
+    }
+}
+
+/// The round trip, as one statement: the tail of a uuid's rule id is read
+/// back by [`uuid_after_prefix`] as that tail, the uuid's canonical form.
+pub proof fn lemma_rule_id_round_trip(bare: Seq<char>)
+    requires
+        canonical_of(bare) is Some,
+    ensures
+        canonical_of(canonical_of(bare)->Some_0) == Some(canonical_of(bare)->Some_0),
+{
+    lemma_canonical_idempotent(bare);
+}
+
+} // verus!
 
 /// The create body: `id` first, then `body`, which is [`create_shape`]'s: a
 /// create has nothing to reset, so it leaves unset keys out (#1891).
@@ -549,6 +606,7 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Vec<Write>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rule::canonical_uuid;
 
     /// `tactics` files a sub-technique under the parent `technique::parent`
     /// reads, exactly as `split_once('.')` did (#2656).
@@ -683,6 +741,40 @@ mod tests {
                 "{id}"
             );
             assert_eq!(uuid_of_rule_id(id), None, "{id}");
+        }
+    }
+
+    /// #2941: `rule_id_of` is idempotent for every text, and the id of a
+    /// uuid, in any spelling `canonical` reads, names that uuid's canonical
+    /// form; the id of a text that is no uuid names none.
+    #[test]
+    fn a_rule_id_is_its_own_rule_id_and_names_its_uuid() {
+        let canonical = "2594bf5e-0000-4000-8000-000000000001";
+        for uuid in [
+            canonical,
+            "2594BF5E-0000-4000-8000-000000000001",
+            "{2594bf5e-0000-4000-8000-000000000001}",
+            "urn:uuid:2594bf5e-0000-4000-8000-000000000001",
+            "2594bf5e000040008000000000000001",
+            " 2594bf5e-0000-4000-8000-000000000001\n",
+            "opentide-2594bf5e-0000-4000-8000-000000000001",
+            "OpenTide-{2594BF5E-0000-4000-8000-000000000001}",
+        ] {
+            let id = rule_id_of(uuid);
+            assert_eq!(rule_id_of(&id), id, "{uuid}");
+            assert_eq!(uuid_of_rule_id(&id).as_deref(), Some(canonical), "{uuid}");
+        }
+        for text in [
+            "",
+            "7506",
+            "not a uuid",
+            " Opentide-X ",
+            "opentide-opentide-a",
+            "é",
+        ] {
+            let id = rule_id_of(text);
+            assert_eq!(rule_id_of(&id), id, "{text:?}");
+            assert_eq!(uuid_of_rule_id(&id), None, "{text:?}");
         }
     }
 }
