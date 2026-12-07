@@ -1,12 +1,12 @@
 //! Kibana KQL's lexer: logos, with the words and quoted strings scanned by
 //! a loop.
 
-use crate::scan::{quote_end, word_end};
+use crate::scan::{Memo, quote_scan, word_scan};
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::rowan;
-use opentide_parse::{Grammar, Input, Lexeme, set_kind};
+use opentide_parse::{Grammar, Input, Lexeme, lexeme_bounds, set_kind};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiled_rekinded, lexeme_span, tiled};
 use vstd::prelude::*;
@@ -45,18 +45,6 @@ enum Token {
     LBrace,
     #[token("}")]
     RBrace,
-}
-
-/// What the quote scan remembers of the text it read (`scan::memo_ok`): as
-/// counts of bytes left to the end, where a failed scan started and where it
-/// stopped. A scan from a quote inside that range fails without reading, so an
-/// unclosed quote is read once, never from each later one (#2711).
-#[derive(Clone, Copy, Debug, Default)]
-struct Memo {
-    from: usize,
-    stop: usize,
-    /// The bytes the quote scans read, in all (the tests hold them to the proved bound).
-    reads: usize,
 }
 
 /// The length of the word unit at the start of `rest` (one character, or
@@ -106,29 +94,25 @@ fn word_unit(rest: &str) -> usize {
 
 /// A word is a run of units. Scanned by a loop: a repeated regex group
 /// makes logos recurse once per unit and overflows the stack on a long run
-/// of escapes (`\:` x 3000). The scan is `scan::word_end`, proved to read at
+/// of escapes (`\:` x 3000). The scan is `scan::word_scan`, proved to read at
 /// most two bytes for each one it takes, and six more where it stops.
 fn word(lex: &mut logos::Lexer<'_, Token>) {
     // The first unit is already matched; take the longest run after it.
     let m = lex.span().end;
-    let (end, _) = word_end(lex.source(), m);
+    let end = word_scan(lex.source(), m, &mut lex.extras);
     lex.bump(end - m);
 }
 
 /// The rest of a quoted string after its `"`: any character but `"` and
 /// `\\`, or `\\` and one character but a newline, then `"`. Unclosed, the
 /// `"` alone is an error. Scanned by a loop for the reason of [`word`]: the
-/// proved `scan::quote_end`, which reads an unclosed string's body once.
+/// toolkit's quote scanner under Kibana's rule (`scan::quote_scan`), which
+/// reads an unclosed string's body once.
 fn quoted(lex: &mut logos::Lexer<'_, Token>) -> bool {
-    let m = lex.span().end;
-    let scanned = quote_end(lex.source(), m, lex.extras.from, lex.extras.stop);
-    debug_assert!(scanned.read <= lex.source().len());
-    lex.extras.reads += scanned.read;
-    lex.extras.from = scanned.from;
-    lex.extras.stop = scanned.stop;
-    match scanned.end {
+    let start = lex.span().start;
+    match quote_scan(lex.source(), start, &mut lex.extras) {
         Some(end) => {
-            lex.bump(end - m);
+            lex.bump(end - lex.span().end);
             true
         }
         None => false,
@@ -223,6 +207,60 @@ pub(crate) fn lex(source: &str, mask: bool) -> (r: Vec<Lexeme>)
 /// The parser's input: `source`'s lexemes ([`lex`]), which tile it.
 pub(crate) fn input(source: &str, mask: bool, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source, mask), grammar)
+}
+
+/// Lexeme `k` of `lexemes` is a quote the lexer left unclosed: a `"` alone.
+/// The lexer's `"` token is the quote scan's (`scan::quote_scan`): a string
+/// it closes is `"…"`, two bytes at least, and one it does not close is logos's
+/// error over the `"` alone (trusted, docs/internal/proofs.md).
+pub open spec fn unclosed_at(lexemes: Seq<Lexeme>, b: Seq<u8>, k: int) -> bool {
+    let (start, end) = lexeme_span(lexemes[k]);
+    &&& 0 <= k < lexemes.len()
+    &&& 0 <= start < b.len()
+    &&& end == start + 1
+    &&& b[start] == 0x22u8
+}
+
+/// Where the first quote the lexer left unclosed starts, among `lexemes` of
+/// `source`: `Some(i)` exactly when lexeme `k` is one (`unclosed_at`), starts
+/// at `i`, and no lexeme before it is one. It reads the lexer's lexemes, where
+/// the check re-scanned the text, so it cannot disagree with the lexer (#2910).
+pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> (r: Option<usize>)
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        r is None ==> forall|k: int| !#[trigger] unclosed_at(lexemes@, source.spec_bytes(), k),
+        r matches Some(i) ==> exists|k: int|
+            #[trigger] unclosed_at(lexemes@, source.spec_bytes(), k) && lexeme_span(lexemes@[k]).0
+                == i && forall|j: int| 0 <= j < k ==> !unclosed_at(lexemes@, source.spec_bytes(), j),
+{
+    let b = source.as_bytes();
+    let mut k = 0;
+    while k < lexemes.len()
+        invariant
+            b@ == source.spec_bytes(),
+            tiled(lexemes@, b@),
+            0 <= k <= lexemes@.len(),
+            forall|j: int| 0 <= j < k ==> !#[trigger] unclosed_at(lexemes@, b@, j),
+        decreases lexemes@.len() - k,
+    {
+        let (start, end) = lexeme_bounds(&lexemes[k]);
+        if start < b.len() && end == start + 1 && b[start] == b'"' {
+            proof {
+                assert(unclosed_at(lexemes@, b@, k as int));
+            }
+            return Some(start);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Where the first quote the lexer leaves unclosed in `source` starts
+/// ([`first_unclosed`] over [`lex`]'s lexemes).
+pub(crate) fn unclosed_quote(source: &str) -> Option<usize> {
+    let lexemes = lex(source, false);
+    first_unclosed(source, &lexemes)
 }
 
 } // verus!
@@ -335,14 +373,56 @@ mod tests {
     fn the_memo_answers_as_the_scan_without_it_does() {
         let alphabet = ["\"", "\\", "\n", "a", "é"];
         for text in small_strings(&alphabet, 7) {
-            // A lexer that scans from each quote in turn, with one memo.
-            let (mut from, mut stop) = (0, 0);
-            for m in (1..=text.len()).filter(|m| text.as_bytes()[m - 1] == b'"') {
-                let scanned = crate::scan::quote_end(&text, m, from, stop);
-                (from, stop) = (scanned.from, scanned.stop);
-                assert_eq!(scanned.end, quote_end_plain(&text, m), "{text:?} from {m}");
+            // A lexer that scans from each quote it reaches, with one memo,
+            // going on after each string it closes.
+            let mut memo = Memo::default();
+            let mut last = 0;
+            for start in (0..text.len()).filter(|i| text.as_bytes()[*i] == b'"') {
+                if start < last {
+                    continue;
+                }
+                let end = quote_scan(&text, start, &mut memo);
+                assert_eq!(
+                    end,
+                    quote_end_plain(&text, start + 1),
+                    "{text:?} from {start}"
+                );
+                last = end.unwrap_or(start + 1);
             }
         }
+    }
+
+    /// The scan the check ran before it read the lexer's lexemes: the offset
+    /// of an opening `"` with no closing quote.
+    fn unclosed_quote_as_before(source: &str) -> Option<usize> {
+        let bytes = source.as_bytes();
+        let mut open: Option<usize> = None;
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
+                b'\\' => i += 1,
+                b'"' => open = if open.is_some() { None } else { Some(i) },
+                _ => {}
+            }
+            i += 1;
+        }
+        open
+    }
+
+    #[test]
+    fn the_unclosed_quote_is_the_one_the_old_scan_found() {
+        let alphabet = ["\"", "\\", "\n", "a", "é", " ", ":", "\\\""];
+        for text in small_strings(&alphabet, 6) {
+            assert_eq!(
+                unclosed_quote(&text),
+                unclosed_quote_as_before(&text),
+                "{text:?}"
+            );
+        }
+        assert_eq!(unclosed_quote("a:\"x\\\ny\""), Some(2));
+        assert_eq!(unclosed_quote("a:\"x\" b:\"y"), Some(8));
+        assert_eq!(unclosed_quote("a:\"x\\\"\""), None);
     }
 
     /// The quote scans' reads over a whole lex of `source`: at most one per byte.
@@ -350,9 +430,9 @@ mod tests {
         let mut lexer = Token::lexer(source);
         while lexer.next().is_some() {}
         assert!(
-            lexer.extras.reads <= source.len(),
+            lexer.extras.quote.spans() <= source.len(),
             "{} reads of {source:?}",
-            lexer.extras.reads
+            lexer.extras.quote.spans()
         );
     }
 
@@ -361,13 +441,13 @@ mod tests {
         let mut lexer = Token::lexer("\"abc\"");
         while lexer.next().is_some() {}
         assert!(
-            lexer.extras.reads > 0,
+            lexer.extras.quote.spans() > 0,
             "a quoted string is read, not skipped"
         );
         // The reads add up over the quotes of one text.
         let mut twice = Token::lexer("\"abc\" \"abc\"");
         while twice.next().is_some() {}
-        assert!(twice.extras.reads > lexer.extras.reads);
+        assert!(twice.extras.quote.spans() > lexer.extras.quote.spans());
     }
 
     #[test]

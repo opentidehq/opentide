@@ -978,7 +978,7 @@ mod tests {
         ("opentide-core", &[("opentide-spec", None), ("vstd", None)]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.
         ("opentide-dataset", &[("vstd", None)]),
-        ("opentide-parse", &[]),
+        ("opentide-parse", &[("opentide-spec", None), ("vstd", None)]),
         ("opentide-highlight", &[("opentide-core", None)]),
         ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
         (
