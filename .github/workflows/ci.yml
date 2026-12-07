@@ -2104,6 +2104,9 @@ jobs:
       - name: Fuzz the shard
         env:
           SHARD: ${{ matrix.shard }}
+          # The built xtask runs each `fuzz` command: `cargo xtask` would compile it again (about
+          # 200 s a command, #2978).
+          OPENTIDE_XTASK: ${{ github.workspace }}/target/debug/xtask
         run: |
           start=$(date +%s)
           python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-pr-plan --shard "${SHARD}" --carried fuzz-carried || status=$?

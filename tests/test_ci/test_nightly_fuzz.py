@@ -1030,3 +1030,21 @@ def test_a_plan_without_the_key_minimises_as_the_nightly_does(tmp_path: Path) ->
     call = FakeCall({})
     assert nf.shard(shard_args(tmp_path), call) == 0
     assert ("cmin", "kql") in call.calls and ("cmin", "tide") in call.calls
+
+
+def test_a_built_xtask_replaces_cargo_xtask_when_the_variable_names_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2978: `cargo xtask` compiled xtask again before every command of the PR tier's shard."""
+    monkeypatch.delenv(nf.XTASK_BINARY_VAR, raising=False)
+    assert nf.xtask("run", "kql") == ["cargo", "xtask", "fuzz", "run", "kql"]
+    monkeypatch.setenv(nf.XTASK_BINARY_VAR, "/w/target/debug/xtask")
+    assert nf.xtask("run", "kql") == ["/w/target/debug/xtask", "fuzz", "run", "kql"]
+    monkeypatch.setenv(nf.XTASK_BINARY_VAR, "")
+    assert nf.xtask("cmin") == ["cargo", "xtask", "fuzz", "cmin"], "an empty value is unset"
+    monkeypatch.setenv(nf.XTASK_BINARY_VAR, "/w/xtask")
+    for name in ("run", "cmin", "triage"):
+        assert nf.shard_commands(SHARD, "kql", Path("/work"), None)[name][:2] == [
+            "/w/xtask",
+            "fuzz",
+        ]

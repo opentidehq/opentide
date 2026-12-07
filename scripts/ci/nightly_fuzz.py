@@ -401,7 +401,15 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
 # --- A shard -------------------------------------------------------------------
 
 
+#: A built xtask to run in place of `cargo xtask`, which compiles xtask first (about 200 s on a
+#: runner, every command): the PR tier restores the binary and sets this (#2978).
+XTASK_BINARY_VAR = "OPENTIDE_XTASK"
+
+
 def xtask(*argv: str) -> list[str]:
+    binary = os.environ.get(XTASK_BINARY_VAR)
+    if binary:
+        return [binary, "fuzz", *argv]
     return ["cargo", "xtask", "fuzz", *argv]
 
 
