@@ -233,7 +233,7 @@ impl Redaction {
 
 /// The string values under secret keys of the JSON text *json*, each in every
 /// spelling the body may hold it in: as this body escapes it (its raw text
-/// between the quotes: PHP's `\/`, Python's `\u00e9`, #3116), as serde_json
+/// between the quotes: `\/` for `/`, `\u00e9` for `é`, #3116), as serde_json
 /// escapes it, and decoded, for an echo that writes it plainly.
 ///
 /// shortcut: a key repeated in one object keeps only its last value (as
@@ -334,7 +334,7 @@ mod tests {
     }
 
     /// #3116: a secret value is masked as the body spells it, whatever escapes
-    /// its writer chose (PHP's `\/`, Python's `ensure_ascii` `\u00e9`, any
+    /// its writer chose (`\/` for a `/`, `\u00e9` for an ASCII-only writer's `é`, any
     /// `\uXXXX` of an ASCII character), and as it decodes where the body
     /// echoes it plainly elsewhere.
     #[test]
