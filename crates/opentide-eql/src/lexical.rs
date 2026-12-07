@@ -40,14 +40,19 @@ pub fn prepare(source: &str) -> Prepared {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'"' if bytes[i..].starts_with(b"\"\"\"") => match raw_string_end(source, i) {
-                Some(end) => i = end,
-                None => break,
-            },
-            b'"' | b'\'' => match quoted_end(bytes, i + 1, bytes[i]) {
-                Some(end) => i = end,
-                None => break,
-            },
+            b'"' | b'\'' => {
+                // A `"""` string that does not close on its line is read as
+                // the lexer reads it: a `"` string from its first quote.
+                if bytes[i..].starts_with(b"\"\"\"")
+                    && let Some(end) = raw_string_end(source, i)
+                {
+                    i = end;
+                    continue;
+                }
+                // Unclosed, the quote is an error token and the lexer reads on
+                // after it.
+                i = quoted_end(bytes, i + 1, bytes[i]).unwrap_or(i + 1);
+            }
             b'?' if matches!(bytes.get(i + 1), Some(b'"' | b'\'')) => {
                 match quoted_end(bytes, i + 2, bytes[i + 1]) {
                     Some(end) => i = end,
@@ -122,17 +127,17 @@ fn raw_string_end(source: &str, start: usize) -> Option<usize> {
     Some(end)
 }
 
-/// End of a single-line quoted string whose body starts at `from`.
+/// End of a single-line quoted string whose body starts at `from`: the
+/// lexer's own scan and rule (`opentide_parse::quoted_body` under
+/// `lexer::DOUBLE` or `lexer::SINGLE`, #2914), so a backslash takes no line
+/// feed here either.
 fn quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
-    let mut j = from;
-    loop {
-        match *bytes.get(j)? {
-            b'\\' => j += 2,
-            b'\r' | b'\n' => return None,
-            b if b == quote => return Some(j + 1),
-            _ => j += 1,
-        }
-    }
+    let rule = if quote == b'"' {
+        crate::lexer::DOUBLE
+    } else {
+        crate::lexer::SINGLE
+    };
+    opentide_parse::quoted_body(bytes, from, rule, &mut Ghost::assume_new()).ok()
 }
 
 /// [`crate::lexer::es_comment_end`] with a whole source's fuel: the tests' reading of one
@@ -149,6 +154,27 @@ mod tests {
     fn end(src: &str) -> Option<&str> {
         let start = src.find("/*")?;
         es_comment_end(src.as_bytes(), start).map(|e| src.get(start..e).unwrap())
+    }
+
+    /// The comment scan reads strings as the lexer does (#2914): a backslash
+    /// takes no line feed, so `"a\<LF>` is no string and the comment after it
+    /// is one; and an unclosed string is an error the lexer reads on after, so
+    /// a comment past it is read too.
+    #[test]
+    fn strings_end_where_the_lexer_ends_them() {
+        let nested = |src: &str| {
+            prepare(src)
+                .comments
+                .iter()
+                .filter(|c| matches!(c, CommentFinding::Nested(_)))
+                .count()
+        };
+        assert_eq!(nested("\"a\\\n/* x /* y */ z */\""), 1);
+        assert_eq!(nested("'a\\\n/* x /* y */ z */'"), 1);
+        assert_eq!(nested("\"a /* x /* y */ z */"), 1);
+        // A string the lexer closes still hides what it holds.
+        assert_eq!(nested("\"a\\\"/* x /* y */ z */\""), 0);
+        assert_eq!(nested("\"a\\\r/* x /* y */ z */\""), 0);
     }
 
     /// Cases checked against the generated `EqlBaseLexer` (ANTLR 4.13).
