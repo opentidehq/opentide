@@ -280,4 +280,75 @@ mod tests {
             exercise(query, &found.diagnostics, &found.tokens);
         }
     }
+
+    /// The offsets hover is asked at, exactly: the ends of the text and of each token, sorted,
+    /// once each (#3067: a function that returned none left hover unexercised).
+    #[test]
+    fn hover_is_asked_at_the_ends_of_the_text_and_of_each_token() {
+        let tokens = |query: &str| opentide_kuery::analyze(query, |_| false).tokens;
+        assert_eq!(
+            hover_offsets("a and b", &tokens("a and b")),
+            [0, 1, 2, 5, 6, 7]
+        );
+        // The text's end is not a token's: `a )` ends in a token, `a ) ` after it.
+        assert_eq!(hover_offsets("a )", &tokens("a )")), [0, 1, 2, 3]);
+        assert_eq!(hover_offsets("a ) ", &tokens("a ) ")), [0, 1, 2, 3, 4]);
+        assert_eq!(hover_offsets("", &[]), [0]);
+        // Only the first 32 tokens are used, so a long query costs a bounded number of hovers.
+        let long = "a:1 and ".repeat(40);
+        let offsets = hover_offsets(&long, &tokens(&long));
+        assert!(offsets.len() <= 2 + 2 * 32, "{}", offsets.len());
+        assert!(offsets.len() > 32, "{}", offsets.len());
+        assert!(
+            offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "{offsets:?}"
+        );
+    }
+
+    /// What `exercise` fails with, or `None` when it passes.
+    fn failure(
+        text: &str,
+        diagnostics: &[Diagnostic],
+        tokens: &[HighlightToken],
+    ) -> Option<String> {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exercise(text, diagnostics, tokens);
+        }));
+        caught.err().map(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|m| (*m).to_owned()))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Each check of `exercise` fails on an analysis that breaks it, one case each, and the
+    /// real analysis of the same text passes (#3067: replacing `exercise` with nothing passed).
+    #[test]
+    fn each_check_fails_on_an_analysis_that_breaks_it() {
+        let analysis = |query: &str| opentide_kuery::analyze(query, |_| false);
+        let good = analysis("a )");
+        assert_eq!(failure("a )", &good.diagnostics, &good.tokens), None);
+
+        // No tokens for a text with letters.
+        let message = failure("a )", &good.diagnostics, &[]).expect("tokens");
+        assert!(message.starts_with("[kuery_tokens]"), "{message}");
+        // A text the parse rejects, with no syntax diagnostic.
+        let message = failure("a )", &[], &good.tokens).expect("syntax");
+        assert!(message.starts_with("[kuery_syntax]"), "{message}");
+        // A syntax diagnostic for a text that parses.
+        let fine = analysis("a:1");
+        let mut broken = good.diagnostics.clone();
+        broken.truncate(1);
+        let message = failure("a:1", &broken, &fine.tokens).expect("syntax the other way");
+        assert!(message.starts_with("[kuery_syntax]"), "{message}");
+        // An expected set with `:` and no range operator.
+        let mut lopsided = good.diagnostics.clone();
+        for d in &mut lopsided {
+            d.message = d.message.replace(", a range operator", "");
+        }
+        let message = failure("a )", &lopsided, &good.tokens).expect("expected");
+        assert!(message.starts_with("[kuery_expected]"), "{message}");
+    }
 }
