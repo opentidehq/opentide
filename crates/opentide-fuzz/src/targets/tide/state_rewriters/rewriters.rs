@@ -759,7 +759,17 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) {
     let alone = exclusions
         .iter()
         .all(|e| oracles::syntax_errors(LanguageId::Kql, &format!("T\n{}", e.query)).is_empty());
-    if alone && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
+    // A tail is written after the base on a line of its own, so it reads as
+    // the base's stage only where the base ends in a query with no `;` of its
+    // own: not a blank or comment-only base, one that ends in a `let`, or one
+    // that ends in a `;` (#3020: `let E = "";` and a lone `;` is an empty
+    // statement). The same reading `kql_with_limit` goes by.
+    let tails = exclusions
+        .iter()
+        .any(|e| e.tenant.as_deref().is_none_or(|t| t == tenant));
+    let ending = opentide_kql::ending(base);
+    let stageable = !tails || (ending.tabular && ending.semicolon.is_none());
+    if alone && stageable && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
         oracles::reparses(LanguageId::Kql, &out);
     }
 }
@@ -778,6 +788,27 @@ mod tests {
     fn a_telemetry_query_is_written_again_as_it_reads() {
         telemetry("processes name='a b' user=\"x'y\"");
         telemetry("DNS  q=1");
+    }
+
+    /// #3020: a tail written after a base that no stage can follow (blank, a
+    /// comment, a `let`, a `;`) is not a stage, so the whole need not parse:
+    /// `let E = "";` and a lone `;` is `expected a name`. The product writes
+    /// what it is given; the check took every base that parses for one a stage
+    /// follows.
+    #[test]
+    fn a_tail_after_a_base_no_stage_can_follow_is_not_read_as_a_stage() {
+        for (base, tail) in [
+            ("", ";"),
+            ("", "| take 1"),
+            ("// c", "| take 1"),
+            ("let x = 1", "| take 1"),
+            ("T;", "| take 1"),
+        ] {
+            let text = format!("{base}\0{tail}\0E\0");
+            compile_text(&text);
+        }
+        // A base a stage follows is still held to it.
+        compile_text("T\0| take 1\0E\0v");
     }
 
     /// #3021: a CQL `//` comment ends at a `\r` as at a `\n`, so the `|` after
