@@ -233,7 +233,16 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     # WebAssembly builds (WASI and browser) and the analysis's instruction
     # counts, which it is built into.
     # Its own proofs run too (`verify`: xtask/verus.toml lists it).
-    assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native", "verify"}
+    assert on(outputs) == {
+        "rust",
+        "lint",
+        "wasm",
+        "throughput",
+        "python",
+        "native",
+        "verify",
+        "wiring",
+    }
     assert outputs["filter"].count("package(=") == len(ABOVE_PARSE)
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
@@ -500,27 +509,27 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
     ("path", "checks"),
     [
         ("src/opentide/data/vocabulary/mitre/attack.vocab.toml", {"vocab"}),
-        ("bindings/python/src/sdk.rs", {"stubs"}),
-        ("crates/opentide/src/lib.rs", {"stubs"}),
+        ("bindings/python/src/sdk.rs", {"stubs", "wiring"}),
+        ("crates/opentide/src/lib.rs", {"stubs", "wiring"}),
         ("src/opentide/_native/models.pyi", {"stubs"}),
-        ("xtask/src/stubs.rs", {"stubs"}),
+        ("xtask/src/stubs.rs", {"stubs", "wiring"}),
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
-        ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify"}),
-        ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify"}),
+        ("xtask/src/vocab/sync.rs", {"vocab", "wiring"}),
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify", "wiring"}),
+        ("xtask/src/spec_fields.rs", {"fields", "wiring"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs", "verify", "wiring"}),
         # A crate's manifest is also the website guard's: the site lists every
         # crate a release publishes from them.
         ("crates/opentide-schema/Cargo.toml", {"stubs", "website", "verify"}),
-        ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
+        ("crates/opentide-schema-derive/src/lib.rs", {"stubs", "wiring"}),
         # Not their inputs: another crate (one no proof covers), another xtask
         # command.
-        ("crates/opentide-cli/src/lib.rs", set()),
+        ("crates/opentide-cli/src/lib.rs", {"wiring"}),
         # A verified crate, below opentide-connectors (verified) too: the
         # proofs, none of `build`'s checks.
-        ("crates/opentide-kql/src/lib.rs", {"verify"}),
-        ("xtask/src/codegen.rs", set()),
+        ("crates/opentide-kql/src/lib.rs", {"verify", "wiring"}),
+        ("xtask/src/codegen.rs", {"wiring"}),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
         ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
@@ -530,17 +539,17 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ),
         # The fuzzing engine's smoke test (`fuzz-smoke`, #2761): the engine, the command
         # that builds and runs it, and the toolchain. A crate's `build` checks stay quiet.
-        ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz"}),
+        ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz", "wiring"}),
         ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
-        ("xtask/src/fuzz/wrapper.rs", {"fuzz"}),
+        ("xtask/src/fuzz/wrapper.rs", {"fuzz", "wiring"}),
         # `magic` and `kql` are the smoke test's fixtures (the harness crate, #2760).
-        ("crates/opentide-fuzz/src/targets/builtin.rs", {"fuzz"}),
+        ("crates/opentide-fuzz/src/targets/builtin.rs", {"fuzz", "wiring"}),
         ("crates/opentide-fuzz/seeds/magic/zeros", {"fuzz"}),
         (
             "rust-toolchain.toml",
             {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
         ),
-        ("xtask/src/bench/mod.rs", set()),
+        ("xtask/src/bench/mod.rs", {"wiring"}),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),
         ("xtask/fuzz.toml", {"wiring"}),
@@ -773,3 +782,23 @@ def test_a_budgets_only_change_runs_the_throughput_gate_and_the_wiring_test_alon
 )
 def test_the_facade_job_runs_when_what_it_re_exports_can_change(path: str, facade: bool) -> None:
     assert plan(path)["facade"] == str(facade).lower()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # A crate xtask does not depend on: xtask's tests are not in its reverse closure, yet
+        # `unsafe_listing` reads its source (#3074).
+        "crates/opentide-fuzz-engine/src/engine.rs",
+        "crates/opentide-wasm/src/lib.rs",
+        "bindings/node/src/lib.rs",
+        "publishing/opentide/src/lib.rs",
+    ],
+)
+def test_any_rust_change_runs_the_whole_tree_source_checks(path: str) -> None:
+    assert plan(path)["wiring"] == "true"
+
+
+@pytest.mark.parametrize("path", ["docs/usage/configuration.md", "crates/opentide-kql/README.md"])
+def test_a_change_with_no_rust_in_it_does_not(path: str) -> None:
+    assert plan(path)["wiring"] == "false"

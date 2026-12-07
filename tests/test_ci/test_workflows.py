@@ -791,3 +791,22 @@ def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from
     assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
     assert "${{" not in step["run"]
     assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
+
+
+def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() -> None:
+    """#3074: `unsafe_listing` reads the source of every crate, but a pull request tests only the
+    changed crates and their reverse dependencies, and xtask is not one of an engine crate's. A
+    new `unsafe` without its row in docs/internal/unsafe.md passed the gate and turned
+    development red. Every xtask test that walks the tree's `.rs` files runs in the `wiring` job,
+    which any `.rs` change starts (scripts/ci/changes.py)."""
+    walkers = sorted(
+        path.stem
+        for path in (ROOT / "xtask" / "tests").glob("*.rs")
+        if 'ext == "rs"' in path.read_text(encoding="utf-8")
+    )
+    assert "unsafe_listing" in walkers, "the test that bit (#3074) is found by this scan"
+    steps = load(CI)["jobs"]["wiring"]["steps"]
+    command = " ".join(s["run"] for s in steps if "cargo nextest run" in s.get("run", ""))
+    assert "-p xtask" in command
+    for name in walkers:
+        assert f"--test {name}" in command, f"xtask/tests/{name}.rs reads every crate's Rust"
