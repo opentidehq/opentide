@@ -351,9 +351,11 @@ proof fn lemma_fails_record(b: Seq<u8>, rule: QuoteRule, start: int, f: int)
 
 /// The memo of one rule's scans over one text: every scan from a delimiter in
 /// `lo..hi` fails, `hi` being where a failed scan stopped. It counts the bytes
-/// its scans read (`reads`), where the reading has got to (`front`, a ghost)
-/// and where the last scan's token ended (`last`, a ghost). A lexer keeps one
-/// per rule in its `extras`, fresh for each text.
+/// its scans read after their opening delimiter (`reads`: the bodies, and a
+/// closing delimiter or the byte a failed scan stopped at), where the reading
+/// has got to (`front`, a ghost) and where the last scan's token ended
+/// (`last`, a ghost). A lexer keeps one per rule in its `extras`, fresh for
+/// each text.
 #[derive(Clone, Copy)]
 pub struct Skip {
     lo: usize,
@@ -494,7 +496,7 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
                 encode_utf8_valid_utf8(text@);
                 lemma_ascii_char(b@, end as int - 1);
             }
-            memo.reads += end - start;
+            memo.reads += end - (start + 1);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
             Some(end)
@@ -508,7 +510,7 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             } else {
                 len
             };
-            memo.reads += read - start;
+            memo.reads += read - (start + 1);
             memo.front = Ghost(read as int);
             memo.last = Ghost(start as int + 1);
             memo.lo = start;
