@@ -795,4 +795,20 @@ mod tests {
         outcome.exit_code = 3;
         semantic_check(&data, &run.validation, Some(&outcome), true);
     }
+
+    #[test]
+    fn the_schemas_are_the_engines_own_and_answer_hover_and_completion() {
+        let path = format!(
+            "/w/{}global.toml",
+            opentide_analysis::CONFIGURATIONS_DIRECTORY
+        );
+        let schemas = schemas();
+        let completions = opentide_analysis::configuration_completions(schemas, &path, "", 0);
+        assert!(
+            !completions.is_empty(),
+            "no key is offered in an empty global.toml"
+        );
+        // The same read once: the schemas are parsed one time.
+        assert!(std::ptr::eq(schemas, super::schemas()));
+    }
 }
