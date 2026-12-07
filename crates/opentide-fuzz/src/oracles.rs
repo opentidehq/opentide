@@ -1038,16 +1038,21 @@ mod tests {
         );
     }
 
+    /// The bytes `from..to` of `text`, which cut no character.
+    fn part(text: &str, from: usize, to: usize) -> String {
+        text.get(from..to).unwrap().to_owned()
+    }
+
     #[test]
     fn around_shows_forty_bytes_each_side_of_the_offset() {
         let text: String = ('a'..='z').cycle().take(200).collect();
         // Mid-text: 40 before and 40 after the offset, 80 in all.
-        assert_eq!(around(&text, 100), text[60..140]);
+        assert_eq!(around(&text, 100), part(&text, 60, 140));
         // Near the start and the end the window is cut by the text.
-        assert_eq!(around(&text, 10), text[..50]);
-        assert_eq!(around(&text, 190), text[150..]);
+        assert_eq!(around(&text, 10), part(&text, 0, 50));
+        assert_eq!(around(&text, 190), part(&text, 150, 200));
         // Past the end it is the end; an empty text shows nothing.
-        assert_eq!(around(&text, 5_000), text[160..]);
+        assert_eq!(around(&text, 5_000), part(&text, 160, 200));
         assert_eq!(around("", 0), "");
         // Control characters are escaped: it is one line.
         assert_eq!(around("a\nb", 1), "a\\nb");
@@ -1056,7 +1061,7 @@ mod tests {
         let wide = format!("{}😀{}", "a".repeat(38), "b".repeat(50));
         assert_eq!(around(&wide, 0), format!("{}😀", "a".repeat(38)));
         // An offset inside a character is moved back to its start.
-        assert_eq!(around(&wide, 40), wide[..78]);
+        assert_eq!(around(&wide, 40), part(&wide, 0, 78));
     }
 
     #[test]

@@ -1011,7 +1011,7 @@ mod tests {
         )
         .expect("these pieces compile");
         assert!(
-            out.contains("T") && out.contains("A != 1") && out.contains("C != 3"),
+            out.contains('T') && out.contains("A != 1") && out.contains("C != 3"),
             "{out}"
         );
         assert!(!out.contains("B != 2"), "{out}");
@@ -1060,7 +1060,6 @@ mod tests {
                         LetValue::Long(_) => "long",
                         LetValue::Real(_) => "real",
                         LetValue::String(_) => "string",
-                        _ => "other",
                     });
                 }
             }

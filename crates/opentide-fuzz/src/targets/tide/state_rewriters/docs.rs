@@ -886,6 +886,6 @@ mod tests {
         docs(&mut u).unwrap();
         assert_eq!(u.len(), by_hand.len());
         // And it is not the mode that reads the rest.
-        assert!(u.len() > 0);
+        assert!(!u.is_empty());
     }
 }
