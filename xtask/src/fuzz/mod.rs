@@ -406,6 +406,22 @@ pub fn run_engine(
     out: &Path,
     seed_files: &[PathBuf],
 ) -> Result<Outcome> {
+    run_engine_with(binary, target, seconds, seed, out, seed_files, &[])
+}
+
+/// [`run_engine`] with more arguments for the worker (`--no-cmplog`).
+///
+/// # Errors
+/// When the engine cannot be started or the crash folder cannot be read.
+pub fn run_engine_with(
+    binary: &Path,
+    target: &str,
+    seconds: u64,
+    seed: Option<u64>,
+    out: &Path,
+    seed_files: &[PathBuf],
+    extra: &[&str],
+) -> Result<Outcome> {
     let mut command = Command::new(binary);
     command
         .arg("worker")
@@ -416,6 +432,7 @@ pub fn run_engine(
     if let Some(seed) = seed {
         command.args(["--seed", &seed.to_string()]);
     }
+    command.args(extra);
     command.args(seed_files);
     let status = command.status().context("run the engine")?;
     Ok(Outcome {
