@@ -1765,7 +1765,13 @@ mod tests {
         let (local, shareable) = split_local(&documents.iter().collect::<Vec<_>>(), &block, None);
         let outcomes: Vec<(&str, &str, Option<&str>)> = local
             .iter()
-            .map(|r| (&r.object_uuid[..8], r.action.as_str(), r.reason.as_deref()))
+            .map(|r| {
+                (
+                    r.object_uuid.get(..8).unwrap(),
+                    r.action.as_str(),
+                    r.reason.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             outcomes,
