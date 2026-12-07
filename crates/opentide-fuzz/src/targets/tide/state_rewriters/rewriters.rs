@@ -44,38 +44,58 @@ const MAX_TEXT: usize = 8 * 1024;
 type Rewriter = fn(&str, usize) -> String;
 
 pub(super) fn rewriters(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    rewriters_mode(u).map(|_| ())
+}
+
+/// `rewriters`, saying which check its mode byte (modulo 10) ran and the limit
+/// its limit byte chose.
+fn rewriters_mode(u: &mut Unstructured<'_>) -> arbitrary::Result<(&'static str, usize)> {
     let mode = u.arbitrary::<u8>()? % 10;
     let limit = LIMITS[usize::from(u.arbitrary::<u8>()?) % LIMITS.len()];
-    match mode {
+    let name = match mode {
         0 => {
             limited(text(u), limit, Kind::Kql);
+            "kql"
         }
         1 => {
             limited(text(u), limit, Kind::Cql);
+            "cql"
         }
         2 => {
             limited(text(u), limit, Kind::Esql);
+            "esql"
         }
         3 => {
             limited(text(u), limit, Kind::PowerQuery);
+            "powerquery"
         }
         4 => {
             splunk(text(u));
+            "splunk"
         }
-        5 => mask(text(u)),
+        5 => {
+            mask(text(u));
+            "mask"
+        }
         6 => {
             telemetry(text(u));
+            "telemetry"
         }
         7 => {
             let (query, kind) = pipeline(u)?;
             limited(&query, limit, kind);
+            "pipeline"
         }
-        8 => compile(u)?,
+        8 => {
+            compile(u)?;
+            "compile"
+        }
         _ => {
             compile_text(text(u));
+            "compile_text"
         }
-    }
-    Ok(())
+    };
+    Ok((name, limit))
 }
 
 // ---- The limit rewriters ----
@@ -1076,5 +1096,34 @@ mod tests {
         let mut u = Unstructured::new(&data);
         compile(&mut u).expect("a long input is read");
         assert!(u.len() < data.len());
+    }
+
+    #[test]
+    fn each_mode_and_limit_byte_of_rewriters_names_its_check() {
+        let bytes: Vec<u8> = (0..600u32)
+            .map(|at| u8::try_from((at * 7 + 3) % 128).unwrap_or(1).max(32))
+            .collect();
+        let ten = [
+            "kql",
+            "cql",
+            "esql",
+            "powerquery",
+            "splunk",
+            "mask",
+            "telemetry",
+            "pipeline",
+            "compile",
+            "compile_text",
+        ];
+        for mode in 0..30u8 {
+            let data = [&[mode, 0][..], &bytes].concat();
+            let (name, _) = rewriters_mode(&mut Unstructured::new(&data)).expect("read");
+            assert_eq!(name, ten[usize::from(mode) % 10], "mode byte {mode}");
+        }
+        for byte in 0..15u8 {
+            let data = [&[0, byte][..], &bytes].concat();
+            let (_, limit) = rewriters_mode(&mut Unstructured::new(&data)).expect("read");
+            assert_eq!(limit, LIMITS[usize::from(byte) % 5], "limit byte {byte}");
+        }
     }
 }
