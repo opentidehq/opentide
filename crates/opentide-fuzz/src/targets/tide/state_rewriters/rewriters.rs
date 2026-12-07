@@ -1152,4 +1152,12 @@ mod tests {
         assert_eq!(Kind::Kql.trimmed("T ; ;"), "T ");
         assert_eq!(Kind::Esql.trimmed(" T; "), "T;");
     }
+
+    /// A block comment ends at its `*/`, and the steps go on after it: a
+    /// pipe inside it is none, one after it is.
+    #[test]
+    fn a_cql_block_comment_is_skipped_to_its_end() {
+        assert_eq!(cql_steps("a /* b | c */ | d"), ["a  ", " d"]);
+        assert_eq!(cql_steps("a /* | */ b | c"), ["a  b ", " c"]);
+    }
 }
