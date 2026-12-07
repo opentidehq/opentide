@@ -326,7 +326,11 @@ impl Server {
         // right after it) are written after that, so wait for them before the
         // server returns and the process can end (#2974).
         if let Err(error) = written.finish().await {
-            tracing::debug!(%error, "the MCP session's last frames were not written");
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                tracing::warn!(%error, "the MCP session ended with frames unwritten");
+            } else {
+                tracing::debug!(%error, "the MCP session's last frames were not written");
+            }
         }
         served
     }

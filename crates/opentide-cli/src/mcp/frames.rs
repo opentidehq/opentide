@@ -38,6 +38,7 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -65,7 +66,11 @@ enum Message {
 }
 
 /// The task that writes the frames to `inner`, in the order they were sent.
-fn spawn_writer<W>(mut inner: W, mut frames: Receiver<Message>) -> JoinHandle<io::Result<()>>
+fn spawn_writer<W>(
+    mut inner: W,
+    mut frames: Receiver<Message>,
+    pending: Arc<AtomicUsize>,
+) -> JoinHandle<io::Result<()>>
 where
     W: AsyncWrite + Send + Unpin + 'static,
 {
@@ -73,6 +78,7 @@ where
         while let Some(Message::Frame(frame)) = frames.recv().await {
             inner.write_all(&frame).await?;
             inner.flush().await?;
+            pending.fetch_sub(1, Ordering::SeqCst);
         }
         inner.shutdown().await
     })
@@ -89,22 +95,30 @@ where
     W: AsyncWrite + Send + Unpin + 'static,
 {
     let (sender, receiver) = channel(QUEUE);
-    let task: Task = Arc::new(Mutex::new(Some(spawn_writer(inner, receiver))));
+    let pending = Arc::new(AtomicUsize::new(0));
+    let task: Task = Arc::new(Mutex::new(Some(spawn_writer(
+        inner,
+        receiver,
+        Arc::clone(&pending),
+    ))));
     (
         Frames {
             sender: PollSender::new(sender.clone()),
+            pending: Arc::clone(&pending),
             partial: Vec::new(),
             task: Arc::clone(&task),
             closed: false,
         },
-        Refuse::new(input, PollSender::new(sender)),
-        Drain { task },
+        Refuse::new(input, PollSender::new(sender), Arc::clone(&pending)),
+        Drain { task, pending },
     )
 }
 
 /// Waits until every frame given to [`Frames`] and [`Refuse`] has been written.
 pub struct Drain {
     task: Task,
+    /// Frames queued and not yet written.
+    pending: Arc<AtomicUsize>,
 }
 
 /// How long [`Drain::finish`] waits for a client that does not read: as long as
@@ -140,9 +154,10 @@ impl Drain {
             Ok(outcome) => outcome.unwrap_or_else(|error| Err(io::Error::other(error))),
             Err(_elapsed) => {
                 task.abort();
+                let unwritten = self.pending.load(Ordering::SeqCst);
                 Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "the client did not read the last frames",
+                    format!("the client did not read the last frames: {unwritten} not written"),
                 ))
             }
         }
@@ -152,6 +167,7 @@ impl Drain {
 /// The writer of the frames: an error with no id gets a null one.
 pub struct Frames {
     sender: PollSender<Message>,
+    pending: Arc<AtomicUsize>,
     /// Bytes of a line that is not complete yet.
     partial: Vec<u8>,
     task: Task,
@@ -199,6 +215,7 @@ impl AsyncWrite for Frames {
         let line = std::mem::take(&mut this.partial);
         let mut frame = fixed(&line);
         frame.push(b'\n');
+        this.pending.fetch_add(1, Ordering::SeqCst);
         this.sender
             .send_item(Message::Frame(frame))
             .map_err(broken)?;
@@ -221,6 +238,7 @@ impl AsyncWrite for Frames {
                     Poll::Pending => return Poll::Pending,
                     Poll::Ready(Ok(())) => {
                         let line = std::mem::take(&mut this.partial);
+                        this.pending.fetch_add(1, Ordering::SeqCst);
                         let _gone = this.sender.send_item(Message::Frame(fixed(&line)));
                     }
                     Poll::Ready(Err(_)) => this.partial.clear(),
@@ -277,6 +295,7 @@ fn refused_id(line: &[u8]) -> Option<Value> {
 pub struct Refuse<R> {
     inner: R,
     replies: PollSender<Message>,
+    pending: Arc<AtomicUsize>,
     /// What was read and not yet looked at, from `at` on.
     chunk: Vec<u8>,
     at: usize,
@@ -293,10 +312,11 @@ pub struct Refuse<R> {
 }
 
 impl<R> Refuse<R> {
-    fn new(inner: R, replies: PollSender<Message>) -> Self {
+    fn new(inner: R, replies: PollSender<Message>, pending: Arc<AtomicUsize>) -> Self {
         Self {
             inner,
             replies,
+            pending,
             chunk: Vec::new(),
             at: 0,
             partial: Vec::new(),
@@ -326,6 +346,7 @@ impl<R> Refuse<R> {
                 .unwrap_or_default();
                 frame.push(b'\n');
                 // A stream that is gone has no one to answer.
+                self.pending.fetch_add(1, Ordering::SeqCst);
                 let _gone = self.replies.send_item(Message::Frame(frame));
                 self.partial.clear();
             }
@@ -470,7 +491,10 @@ mod tests {
             .unwrap();
         drop((frames, input));
         let outcome = drain.finish_within(Duration::from_millis(100)).await;
-        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // The one frame the task was stuck on is counted as not written.
+        assert!(error.to_string().ends_with("1 not written"), "{error}");
     }
 
     #[tokio::test]
