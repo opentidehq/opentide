@@ -90,15 +90,17 @@ fn docs_mode(u: &mut Unstructured<'_>) -> arbitrary::Result<&'static str> {
 // ---- markdown::to_text ----
 
 /// `to_text` under each way of reading links and lines. Joined lines are
-/// one line a block.
-fn to_text(source: &str, options: u8) {
+/// one line a block. Returns how many joined-line checks ran.
+fn to_text(source: &str, options: u8) -> usize {
     if source.len() > MAX_TEXT {
-        return;
+        return 0;
     }
+    let mut checked = 0;
     for links in [Links::Text, Links::TextAndUrl] {
         for lines in [Lines::Keep, Lines::Join] {
             let out = markdown::to_text(source, markdown::Options { links, lines });
             if lines == Lines::Join && options & 1 == 0 {
+                checked += 1;
                 assert!(
                     !out.replace("\n\n", "").contains('\n'),
                     "joined lines: a block of {out:?} has a line break, from {source:?}"
@@ -106,6 +108,7 @@ fn to_text(source: &str, options: u8) {
             }
         }
     }
+    checked
 }
 
 // ---- tokens_to_html ----
@@ -127,12 +130,18 @@ const LANGUAGES: &[LanguageId] = &[
     LanguageId::TideYaml,
 ];
 
-/// The engine's tokens of `source`, as HTML.
-fn engine_html(source: &str, pick: u8) {
+/// The language a `pick` byte names.
+fn language_of(pick: u8) -> LanguageId {
+    LANGUAGES[usize::from(pick) % LANGUAGES.len()]
+}
+
+/// The engine's tokens of `source`, as HTML. Returns whether it ran (a source over the
+/// limit is left).
+fn engine_html(source: &str, pick: u8) -> bool {
     if source.len() > MAX_TEXT {
-        return;
+        return false;
     }
-    let language = LANGUAGES[usize::from(pick) % LANGUAGES.len()];
+    let language = language_of(pick);
     let path = "/w/fuzz.query";
     let host = MemoryWorkspace {
         files: vec![(path.to_owned(), source.to_owned())],
@@ -146,6 +155,7 @@ fn engine_html(source: &str, pick: u8) {
         },
     );
     is_the_source(source, &tokens_to_html(source, &response.tokens));
+    true
 }
 
 /// Tokens cut from `source` anywhere on its characters, in any order and
@@ -275,10 +285,10 @@ fn is_markup(event: &Event<'_>) -> bool {
     )
 }
 
-/// The page helpers on `text`.
-fn helpers(text: &str) {
+/// The page helpers on `text`. Returns whether they ran (a text over the limit is left).
+fn helpers(text: &str) -> bool {
     if text.len() > MAX_TEXT {
-        return;
+        return false;
     }
     // A name written as Markdown is text: no link, no image, no HTML.
     let name = markdown_text(text);
@@ -289,20 +299,8 @@ fn helpers(text: &str) {
     for cell in [table_cell(text), table_cell(&name)] {
         let page = format!("| a |\n|---|\n| {cell} |\n");
         // The body's rows and their cells: the header is the page's own.
-        let (mut rows, mut cells, mut in_row) = (0, 0, false);
-        for event in events(&page) {
-            match event {
-                Event::Start(Tag::TableRow) => {
-                    rows += 1;
-                    in_row = true;
-                }
-                Event::End(TagEnd::TableRow) => in_row = false,
-                Event::Start(Tag::TableCell) if in_row => cells += 1,
-                _ => {}
-            }
-        }
         assert_eq!(
-            (rows, cells),
+            body_rows_and_cells(&page),
             (1, 1),
             "{cell:?} (of {text:?}) is not one cell of one row"
         );
@@ -316,6 +314,24 @@ fn helpers(text: &str) {
             panic!("{problem}");
         }
     }
+    true
+}
+
+/// The body rows of `page`'s tables and the cells in them (the header is the page's own).
+fn body_rows_and_cells(page: &str) -> (usize, usize) {
+    let (mut rows, mut cells, mut in_row) = (0, 0, false);
+    for event in events(page) {
+        match event {
+            Event::Start(Tag::TableRow) => {
+                rows += 1;
+                in_row = true;
+            }
+            Event::End(TagEnd::TableRow) => in_row = false,
+            Event::Start(Tag::TableCell) if in_row => cells += 1,
+            _ => {}
+        }
+    }
+    (rows, cells)
 }
 
 /// What is wrong with `span` as the code span of `text`, if anything: it is
@@ -901,6 +917,157 @@ mod tests {
     #[test]
     fn a_helper_text_with_markup_is_text() {
         helpers("[a](b) <b>x</b> | y `z`");
+    }
+
+    // part A
+    #[test]
+    fn to_text_checks_joined_lines_only_for_even_options_and_short_sources() {
+        let source = "a\nb\n\nc";
+        assert_eq!(to_text(source, 0), 2);
+        assert_eq!(to_text(source, 2), 2);
+        assert_eq!(to_text(source, 1), 0);
+        assert_eq!(to_text(source, 3), 0);
+        assert_eq!(to_text(&"a".repeat(MAX_TEXT), 0), 2);
+        assert_eq!(to_text(&"a".repeat(MAX_TEXT - 1), 0), 2);
+        assert_eq!(to_text(&"a".repeat(MAX_TEXT + 1), 0), 0);
+    }
+
+    #[test]
+    fn engine_html_runs_within_the_limit_and_a_pick_names_a_language() {
+        assert!(engine_html("a", 0));
+        assert!(engine_html(&"a".repeat(MAX_TEXT - 1), 0));
+        assert!(engine_html(&"a".repeat(MAX_TEXT), 0));
+        assert!(!engine_html(&"a".repeat(MAX_TEXT + 1), 0));
+        assert_eq!(language_of(0), LanguageId::Kql);
+        assert_eq!(language_of(12), LanguageId::TideYaml);
+        assert_eq!(language_of(13), LanguageId::Kql);
+        assert_eq!(language_of(14), LanguageId::Spl);
+    }
+
+    #[test]
+    fn helpers_run_within_the_limit() {
+        assert!(helpers("a"));
+        assert!(helpers(&"a".repeat(MAX_TEXT - 1)));
+        assert!(helpers(&"a".repeat(MAX_TEXT)));
+        assert!(!helpers(&"a".repeat(MAX_TEXT + 1)));
+    }
+
+    #[test]
+    #[should_panic(expected = "no <pre>")]
+    fn a_page_without_a_pre_is_not_the_source() {
+        is_the_source("a", "<p>a</p>");
+    }
+
+    #[test]
+    #[should_panic(expected = "does not end in </pre>")]
+    fn a_page_that_does_not_end_in_pre_is_not_the_source() {
+        is_the_source("a", "</style><pre>a");
+    }
+
+    #[test]
+    #[should_panic(expected = "unescaped")]
+    fn an_unescaped_angle_is_not_the_source() {
+        is_the_source("a", "</style><pre>a<b</pre>");
+    }
+
+    #[test]
+    #[should_panic(expected = "left open")]
+    fn a_span_left_open_is_not_the_source() {
+        is_the_source("a", "</style><pre><span class=\"k\">a</pre>");
+    }
+
+    #[test]
+    #[should_panic(expected = "not the source")]
+    fn other_text_is_not_the_source() {
+        is_the_source("a", "</style><pre>b</pre>");
+    }
+
+    #[test]
+    fn a_page_of_spans_is_the_source() {
+        is_the_source(
+            "a<b&c>",
+            "x</style><pre><span class=\"k-1\">a</span>&lt;b&amp;c&gt;</pre>",
+        );
+    }
+
+    #[test]
+    fn containers_are_cut_from_a_page_and_the_rest_is_kept() {
+        assert_eq!(without_containers("a\n::: mermaid\nx\n:::\nb\n"), "a\nb\n");
+        assert_eq!(
+            without_containers("a\r\n::: mermaid\r\nx\r\n:::\r\nb"),
+            "a\r\nb"
+        );
+        // Not inside: `:::` is text, and another opening is text only while inside.
+        assert_eq!(without_containers(":::\nb\n"), ":::\nb\n");
+        assert_eq!(
+            without_containers("::: mermaid\n::: mermaid\n:::\nb\n"),
+            "b\n"
+        );
+        // Inside: every line goes, a line that only starts like the end too.
+        assert_eq!(without_containers("::: mermaid\nx\n:::: \ny\n"), "");
+        assert_eq!(without_containers("::: mermaidx\n"), "::: mermaidx\n");
+        assert_eq!(without_containers(""), "");
+    }
+
+    #[test]
+    fn events_read_tables_strikethrough_and_front_matter() {
+        let has = |md: &str, f: fn(&Event<'_>) -> bool| events(md).iter().any(f);
+        assert!(has("| a |\n|---|\n| b |\n", |e| matches!(
+            e,
+            Event::Start(Tag::Table(_))
+        )));
+        assert!(has("~~a~~\n", |e| matches!(
+            e,
+            Event::Start(Tag::Strikethrough)
+        )));
+        assert!(has("---\na: b\n---\nc\n", |e| matches!(
+            e,
+            Event::Start(Tag::MetadataBlock(_))
+        )));
+    }
+
+    #[test]
+    fn links_images_and_html_are_markup_and_text_is_not() {
+        let markup = |md: &str| events(md).iter().any(is_markup);
+        assert!(markup("[a](b)"));
+        assert!(markup("![a](b)"));
+        assert!(markup("<b>x</b>"));
+        assert!(markup("a <i>x</i>"));
+        assert!(markup("<div>\nx\n</div>\n"));
+        assert!(!markup("plain *text* `code`"));
+    }
+
+    #[test]
+    fn body_rows_and_cells_count_the_body_of_a_table_only() {
+        assert_eq!(body_rows_and_cells("| a |\n|---|\n| b |\n"), (1, 1));
+        assert_eq!(
+            body_rows_and_cells("| a | c |\n|---|---|\n| b | d |\n| e | f |\n"),
+            (2, 4)
+        );
+        assert_eq!(body_rows_and_cells("plain"), (0, 0));
+        // A second table with a header and no body adds neither a row nor a cell.
+        assert_eq!(
+            body_rows_and_cells("| a |\n|---|\n| b |\n\n| x |\n|---|\n"),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn a_code_span_problem_is_told() {
+        assert_eq!(code_span_problem("`a`", "a"), None);
+        assert!(code_span_problem("a", "a").is_some_and(|why| why.contains("not one code span")));
+        assert!(
+            code_span_problem("`a` `b`", "x").is_some_and(|why| why.contains("not one code span"))
+        );
+        // One code span, and also a link: markup alone.
+        assert!(
+            code_span_problem("`a` [x](y)", "x").is_some_and(|why| why.contains("reads as markup"))
+        );
+        // One code span, and also a code block: a block alone.
+        assert!(
+            code_span_problem("```\nx\n```\n\n`a`", "x")
+                .is_some_and(|why| why.contains("reads as markup"))
+        );
     }
 
     #[test]
