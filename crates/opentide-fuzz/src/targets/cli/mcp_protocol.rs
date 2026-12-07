@@ -965,4 +965,58 @@ not json
         assert!(framing(&mut u).is_ok());
         assert_eq!(u.len(), 0);
     }
+
+    fn written_of(lines: &[&str]) -> Written {
+        let written = Written::default();
+        if let Ok(mut held) = written.lines.lock() {
+            held.extend(lines.iter().map(|l| (*l).to_owned()));
+        }
+        written
+    }
+
+    #[test]
+    fn an_error_that_names_no_request_is_headless_and_nothing_else_is() {
+        let written = written_of(&[
+            HEADLESS,
+            r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"x","error":{"code":-32600}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
+            "not json",
+        ]);
+        assert_eq!(written.headless(), 2);
+        assert_eq!(written_of(&[]).headless(), 0);
+    }
+
+    #[test]
+    fn a_wait_ends_on_the_responses_it_expects_or_on_an_error_it_may_forgive() {
+        let run = |lines: &[&str], id: Value, expected, base, forgivable| {
+            let written = std::sync::Arc::new(written_of(lines));
+            opentide_connectors::runtime::block_on(async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(300),
+                    wait_for(&written, &id, expected, base, forgivable),
+                )
+                .await
+            })
+            .ok()
+            .and_then(Result::ok)
+        };
+        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        // The answers are there: no forgiveness used.
+        assert_eq!(run(&[answer], json!(1), 1, 0, false), Some(false));
+        assert_eq!(run(&[answer], json!(1), 1, 0, true), Some(false));
+        // An error naming nothing, after the base, is forgiven when it may be.
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 0, true), Some(true));
+        // Not past the base: it is no news, and the wait goes on (and times out).
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 1, true), None);
+        // When it may not be forgiven the wait goes on too.
+        assert_eq!(run(&[HEADLESS], json!(1), 1, 0, false), None);
+        // Two answers are waited for when two are expected.
+        assert_eq!(run(&[answer], json!(1), 2, 0, false), None);
+        assert_eq!(run(&[answer, answer], json!(1), 2, 0, false), Some(false));
+        // Another id's answer is none of ours.
+        assert_eq!(run(&[answer], json!(2), 1, 0, false), None);
+    }
 }
