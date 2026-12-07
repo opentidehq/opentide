@@ -428,6 +428,10 @@ fn limited(query: &str, limit: usize, kind: Kind) -> bool {
 
 /// Which of the checks of [`limited`] ran on a query it took.
 #[derive(Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag for each check, which a test reads by name"
+)]
 struct Ran {
     /// The engine's text, or a dialect's with no engine here, is one the
     /// checks may hold the rewriter to.
