@@ -846,4 +846,8 @@ def test_the_pr_tiers_shard_runs_the_built_xtask() -> None:
     """#2978: the shard's `cargo xtask fuzz run` recompiled xtask (about 200 s) after the build
     step had it: the step names the binary the build left in `target/debug/`."""
     step = next(s for s in ci_jobs()["fuzz-pr"]["steps"] if s.get("name") == "Fuzz the shard")
-    assert step["env"]["OPENTIDE_XTASK"] == "${{ github.workspace }}/target/debug/xtask"
+    from tests.test_ci.test_nightly_fuzz import nf
+
+    # The script reads the variable the workflow sets: the names must be the same string.
+    assert nf.XTASK_BINARY_VAR == "OPENTIDE_XTASK"
+    assert step["env"][nf.XTASK_BINARY_VAR] == "${{ github.workspace }}/target/debug/xtask"
