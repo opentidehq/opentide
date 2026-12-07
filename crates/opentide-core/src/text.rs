@@ -828,6 +828,9 @@ fn find_value<'v>(values: &[(&str, &'v str)], name: &str) -> (r: Option<&'v str>
 /// its value, in one pass: a value is never read as a placeholder, and a
 /// placeholder `values` does not name is kept as it is.
 #[must_use]
+// Its own solver: the escape table's slice of pairs (`escape::Escapes`) in the
+// same crate took this loop past its resource limit in a shared one.
+#[verifier::spinoff_prover]
 pub fn fill(template: &str, values: &[(&str, &str)]) -> (out: String)
     ensures
         out@ == fill_spec(template@, values@),
