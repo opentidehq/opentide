@@ -296,12 +296,11 @@ pub fn known() -> Vec<Known> {
     let path = crate_dir().join("known.toml");
     // A unit test gives its thread a file of its own: the real one may have no rows.
     #[cfg(test)]
-    let text = TEST_KNOWN.with_borrow(Clone::clone);
-    #[cfg(not(test))]
-    let text: Option<String> = None;
-    let text = text.unwrap_or_else(|| {
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-    });
+    if let Some(text) = TEST_KNOWN.with_borrow(Clone::clone) {
+        return parse_known(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    }
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     parse_known(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
