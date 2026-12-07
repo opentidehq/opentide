@@ -647,7 +647,7 @@ mod tests {
             Json::Array(vec![Json::str("x"), Json::str("a b"), Json::Int(3)]),
         )]);
         let all = yaml_spellings(&value);
-        assert!(all.iter().any(|text| text.contains("[")), "{all:?}");
+        assert!(all.iter().any(|text| text.contains('[')), "{all:?}");
         assert!(all.iter().any(|text| text.contains("\n  - ")), "{all:?}");
         // A word with a space is quoted inside the brackets.
         for text in all.iter().filter(|text| text.contains('[')) {
