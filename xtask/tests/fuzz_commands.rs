@@ -48,6 +48,7 @@ impl Fake {
                  build)\n\
                    echo \"$CARGO_TARGET_DIR\" > '{here}/target-dir'\n\
                    env | grep '^OPENTIDE_FUZZ_WRAPPER=' > '{here}/wrapper-env'\n\
+                   env | grep '^RUSTC_W\\|^RUSTC_WRAPPER=\\|^OPENTIDE_FUZZ_CACHE=' | sort > '{here}/build-env'\n\
                    [ -e '{here}/build-fails' ] && exit 1\n\
                    [ -e '{here}/no-binary' ] && exit 0\n\
                    mkdir -p \"$CARGO_TARGET_DIR/{TRIPLE}/fuzz\"\n\
@@ -452,4 +453,51 @@ fn an_empty_cache_variable_runs_the_compiler_itself() {
     let call = ["--crate-name", "opentide_spl"];
     let out = wrapped(&fake, &[("OPENTIDE_FUZZ_CACHE", "")], &call);
     assert!(out.starts_with("--crate-name opentide_spl"), "{out}");
+}
+
+#[test]
+fn a_compiler_cache_in_rustc_wrapper_is_run_by_xtask_and_an_empty_one_is_no_cache() {
+    let fake = Fake::new("cache");
+    assert_eq!(fake.code(&["build"]), Some(0));
+    let plain = fake.log("build-env");
+    assert!(plain.contains("RUSTC_WORKSPACE_WRAPPER="), "{plain}");
+    assert!(!plain.contains("OPENTIDE_FUZZ_CACHE"), "{plain}");
+    let mut empty = fake.command(&["build"]);
+    assert_eq!(
+        empty.env("RUSTC_WRAPPER", "").status().unwrap().code(),
+        Some(0)
+    );
+    let empty = fake.log("build-env");
+    assert!(empty.contains("RUSTC_WORKSPACE_WRAPPER="), "{empty}");
+    assert!(!empty.contains("OPENTIDE_FUZZ_CACHE"), "{empty}");
+    let mut cached = fake.command(&["build"]);
+    assert_eq!(
+        cached
+            .env("RUSTC_WRAPPER", "sccache")
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    let cached = fake.log("build-env");
+    assert!(cached.contains("OPENTIDE_FUZZ_CACHE=sccache"), "{cached}");
+    assert!(!cached.contains("RUSTC_WORKSPACE_WRAPPER="), "{cached}");
+}
+
+#[test]
+fn replay_and_cmin_default_to_the_runs_folder_under_the_target_directory() {
+    let fake = Fake::new("default-out");
+    let out = fake.dir.join("root/target/fuzz-out");
+    std::fs::create_dir_all(&out).unwrap();
+    assert_eq!(fake.code(&["replay", "kql"]), Some(0));
+    let env = fake.log("replay-env");
+    assert!(
+        env.contains(&format!("OPENTIDE_FUZZ_CORPUS={}", out.display())),
+        "{env}"
+    );
+    assert_eq!(fake.code(&["cmin", "kql"]), Some(0));
+    assert_eq!(
+        fake.log("engine.log").trim(),
+        format!("cmin kql --dir {}/kql/corpus", out.display())
+    );
 }

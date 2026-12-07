@@ -659,12 +659,16 @@ mod tests {
         std::fs::write(out.path().join("crashes/b"), b"x")?;
         std::fs::write(out.path().join("crashes/a"), b"x")?;
         std::fs::write(out.path().join("crashes/.hidden"), b"x")?;
+        // Only `<name>.json` beside `<name>` is a signature; other extensions are inputs.
+        std::fs::write(out.path().join("crashes/a.json"), b"{}")?;
+        std::fs::write(out.path().join("crashes/b.txt"), b"x")?;
+        std::fs::write(out.path().join("crashes/lone.json"), b"{}")?;
         std::fs::create_dir(out.path().join("crashes/dir"))?;
         let names: Vec<_> = crashes(out.path())?
             .iter()
             .filter_map(|path| path.file_name()?.to_str().map(str::to_string))
             .collect();
-        assert_eq!(names, ["a", "b"]);
+        assert_eq!(names, ["a", "b", "b.txt", "lone.json"]);
         Ok(())
     }
 
