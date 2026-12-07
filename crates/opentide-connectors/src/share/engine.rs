@@ -631,8 +631,11 @@ fn split_local<'d>(
             ));
             continue;
         }
-        if let Some(tlp) = document.meta("tlp").and_then(Json::as_str)
-            && TLP_ORDER.contains(&tlp)
+        let tlp = document
+            .meta("tlp")
+            .and_then(Json::as_str)
+            .filter(|tlp| TLP_ORDER.contains(tlp));
+        if let Some(tlp) = tlp
             && !allowed(&block.max_tlp).contains(&tlp)
         {
             local.push(Record::skipped(uuid, block, "skipped_tlp", "max_tlp"));
@@ -647,6 +650,20 @@ fn split_local<'d>(
                 "validation_error",
                 Kind::Other,
                 vec![message],
+            ));
+            continue;
+        }
+        // Fail closed (#2942): a TLP the gate cannot place under `max_tlp`
+        // (absent, not text, or not one of `TLP_ORDER`'s names) is refused
+        // whether or not a validator ran, with the reason the event's build
+        // gives it.
+        if tlp.is_none() {
+            local.push(Record::failed(
+                uuid,
+                block,
+                "unmapped_tlp",
+                Kind::Other,
+                Vec::new(),
             ));
             continue;
         }
@@ -1712,6 +1729,56 @@ mod tests {
         assert!(calls.contains(&"publish 100".to_owned()), "{calls:?}");
         let written = std::fs::read_to_string(super::super::ledger::path(dir.path())).unwrap();
         assert!(written.contains("\"published\":true"), "{written}");
+    }
+
+    /// #2942: without a validator (the status and preview paths, an SDK or
+    /// MCP caller), a TLP the gate cannot place under `max_tlp` (not one of
+    /// the five names, in another case, absent or not text) is refused, never
+    /// passed on as shareable; a known one above the ceiling is still skipped.
+    #[test]
+    fn a_tlp_outside_the_known_list_fails_closed_without_a_validator() {
+        let mut block = block("t");
+        block.max_tlp = "green".into();
+        let mut texts = vec![
+            rule("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "RED"),
+            rule("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Amber"),
+            rule("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "3"),
+            rule("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "red"),
+            rule("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "green"),
+        ];
+        texts.push(
+            texts[4]
+                .replace("  tlp: green\n", "")
+                .replace("eeeeeeee", "ffffffff"),
+        );
+        let pairs: Vec<(&str, &str)> = texts.iter().map(|text| ("r.yaml", text.as_str())).collect();
+        let documents = documents_for_test(&pairs);
+        // `opentide share status` passes no validator: it reported the `RED`
+        // object as one the push would create.
+        let (_dir, ledger) = ledger();
+        let records = status(&[&documents[0]], std::slice::from_ref(&block), &ledger);
+        let reported: Vec<(&str, Option<&str>)> = records
+            .iter()
+            .map(|r| (r.action.as_str(), r.reason.as_deref()))
+            .collect();
+        assert_eq!(reported, [("failed", Some("unmapped_tlp"))]);
+        let (local, shareable) = split_local(&documents.iter().collect::<Vec<_>>(), &block, None);
+        let outcomes: Vec<(&str, &str, Option<&str>)> = local
+            .iter()
+            .map(|r| (&r.object_uuid[..8], r.action.as_str(), r.reason.as_deref()))
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("aaaaaaaa", "failed", Some("unmapped_tlp")),
+                ("bbbbbbbb", "failed", Some("unmapped_tlp")),
+                ("cccccccc", "failed", Some("unmapped_tlp")),
+                ("dddddddd", "skipped_tlp", Some("max_tlp")),
+                ("ffffffff", "failed", Some("unmapped_tlp")),
+            ]
+        );
+        let shared: Vec<_> = shareable.iter().filter_map(|d| d.uuid()).collect();
+        assert_eq!(shared, ["eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"]);
     }
 
     #[test]
