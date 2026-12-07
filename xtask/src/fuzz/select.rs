@@ -23,7 +23,7 @@ use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -424,9 +424,11 @@ pub fn saved_target(path: &str) -> Option<&str> {
 fn is_harness(path: &str) -> bool {
     HARNESS
         .iter()
-        .any(|pattern| match pattern.strip_suffix('*') {
-            Some(prefix) if pattern.ends_with("/*") => path.starts_with(prefix),
-            _ => path == *pattern,
+        .any(|pattern| match pattern.strip_suffix("/*") {
+            Some(dir) => path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/')),
+            None => path == *pattern,
         })
 }
 
@@ -793,7 +795,7 @@ pub fn run(args: &SelectArgs) -> Result<u8> {
         .iter()
         .map(|s| json!({ "shard": s.name, "timeout": s.timeout }))
         .collect();
-    write_outputs(&[
+    let values = [
         (
             "any",
             if shards.is_empty() { "false" } else { "true" }.to_string(),
@@ -804,41 +806,58 @@ pub fn run(args: &SelectArgs) -> Result<u8> {
         ),
         ("instrument", selection.instrument.clone()),
         ("instrument-key", instrument_key(&selection.instrument)),
-    ])?;
-    summarise(&summary(&selection))?;
+    ];
+    let mut stdout = std::io::stdout();
+    let github_output = std::env::var_os("GITHUB_OUTPUT");
+    write_outputs(
+        github_output.as_deref().map(Path::new),
+        &values,
+        &mut stdout,
+    )?;
+    let github_summary = std::env::var_os("GITHUB_STEP_SUMMARY");
+    summarise(
+        github_summary.as_deref().map(Path::new),
+        &summary(&selection),
+        &mut stdout,
+    )?;
     Ok(0)
 }
 
-/// Appends `text` to the file the variable names, when it is set.
-fn append_to_env_file(var: &str, text: &str) -> Result<bool> {
-    let Some(path) = std::env::var_os(var) else {
-        return Ok(false);
-    };
+/// Appends `text` to the file at `path`, creating it.
+fn append_to(path: &Path, text: &str) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
-        .open(&path)
-        .with_context(|| format!("open {}", Path::new(&path).display()))?;
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
     file.write_all(text.as_bytes())?;
-    Ok(true)
+    Ok(())
 }
 
-/// The step's outputs: `GITHUB_OUTPUT`, or standard output outside CI.
-fn write_outputs(values: &[(&str, String)]) -> Result<()> {
+/// The step's outputs as `key=value` lines: appended to the file `GITHUB_OUTPUT` names (`path`),
+/// or written to `stdout` outside CI.
+fn write_outputs(
+    path: Option<&Path>,
+    values: &[(&str, String)],
+    stdout: &mut impl Write,
+) -> Result<()> {
     let mut text = String::new();
     for (key, value) in values {
         text.push_str(&format!("{key}={value}\n"));
     }
-    if !append_to_env_file("GITHUB_OUTPUT", &text)? {
-        print!("{text}");
+    match path {
+        Some(path) => append_to(path, &text),
+        None => Ok(stdout.write_all(text.as_bytes())?),
     }
-    Ok(())
 }
 
-/// The step summary: standard output, and `GITHUB_STEP_SUMMARY` when set.
-fn summarise(text: &str) -> Result<()> {
-    print!("{text}");
-    append_to_env_file("GITHUB_STEP_SUMMARY", text)?;
+/// The step summary: written to `stdout`, and appended to the file `GITHUB_STEP_SUMMARY` names
+/// (`path`) when set.
+fn summarise(path: Option<&Path>, text: &str, stdout: &mut impl Write) -> Result<()> {
+    stdout.write_all(text.as_bytes())?;
+    if let Some(path) = path {
+        append_to(path, text)?;
+    }
     Ok(())
 }
 
@@ -1701,5 +1720,166 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
             );
             assert!(instrument.contains(&"opentide-highlight"), "{lang}");
         }
+    }
+
+    // --- The command and its outputs ---
+
+    #[test]
+    fn the_outputs_go_to_the_file_in_ci_and_to_stdout_outside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("output");
+        std::fs::write(&file, "earlier=1\n").unwrap();
+        let values = [("any", "true".to_string()), ("instrument", String::new())];
+        let mut stdout = Vec::new();
+        write_outputs(Some(&file), &values, &mut stdout).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "earlier=1\nany=true\ninstrument=\n"
+        );
+        assert!(stdout.is_empty());
+        write_outputs(None, &values, &mut stdout).unwrap();
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            "any=true\ninstrument=\n"
+        );
+        assert!(
+            write_outputs(
+                Some(&dir.path().join("no/such/dir/f")),
+                &values,
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_summary_goes_to_stdout_and_to_the_summary_file_when_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("summary.md");
+        let mut stdout = Vec::new();
+        summarise(Some(&file), "### a\n", &mut stdout).unwrap();
+        summarise(Some(&file), "### b\n", &mut stdout).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "### a\n### b\n");
+        assert_eq!(String::from_utf8(stdout).unwrap(), "### a\n### b\n");
+        let mut only = Vec::new();
+        summarise(None, "### c\n", &mut only).unwrap();
+        assert_eq!(only, b"### c\n");
+        assert!(
+            summarise(
+                Some(&dir.path().join("no/such/dir/f")),
+                "x",
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+    }
+
+    fn fixture_files(dir: &Path) -> (PathBuf, PathBuf) {
+        let config = dir.join("fuzz.toml");
+        std::fs::write(&config, FUZZ_TOML).unwrap();
+        let meta = dir.join("meta.json");
+        std::fs::write(&meta, metadata().to_string()).unwrap();
+        (config, meta)
+    }
+
+    fn args(dir: &Path, paths: &[&str], dry_run: bool, out: Option<PathBuf>) -> SelectArgs {
+        let (config, meta) = fixture_files(dir);
+        SelectArgs {
+            base: String::new(),
+            head: "HEAD".into(),
+            paths: Some(paths.iter().map(ToString::to_string).collect()),
+            config: Some(config),
+            metadata: Some(meta),
+            dry_run,
+            out,
+        }
+    }
+
+    #[test]
+    fn a_dry_run_writes_nothing_and_exits_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("plan");
+        let selecting = args(
+            dir.path(),
+            &["crates/opentide-kql/src/a.rs:7"],
+            true,
+            Some(out.clone()),
+        );
+        assert_eq!(run(&selecting).unwrap(), 0);
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_run_writes_the_plan_the_shards_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("plan");
+        let selecting = args(
+            dir.path(),
+            &["crates/opentide-kql/src/a.rs:7"],
+            false,
+            Some(out.clone()),
+        );
+        assert_eq!(run(&selecting).unwrap(), 0);
+        let shards: Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("shards.json")).unwrap())
+                .unwrap();
+        assert_eq!(shards[0]["targets"], json!(["kql"]));
+        assert_eq!(shards[1]["targets"], json!(["cli"]));
+        let selection: Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("selection.json")).unwrap())
+                .unwrap();
+        assert_eq!(selection["mode"], "targets");
+        assert_eq!(selection["shards"], shards);
+    }
+
+    #[test]
+    fn a_config_or_metadata_that_cannot_be_read_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut selecting = args(dir.path(), &["docs/a.md"], true, None);
+        selecting.config = Some(dir.path().join("missing.toml"));
+        assert!(run(&selecting).is_err());
+        let mut selecting = args(dir.path(), &["docs/a.md"], true, None);
+        selecting.metadata = Some(dir.path().join("missing.json"));
+        assert!(run(&selecting).is_err());
+    }
+
+    #[test]
+    fn the_command_is_dispatched_by_fuzz_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = crate::fuzz::Cmd::Select(args(dir.path(), &["docs/a.md"], true, None));
+        assert_eq!(super::super::run(&ok).unwrap(), 0);
+        let mut bad = args(dir.path(), &["docs/a.md"], true, None);
+        bad.config = Some(dir.path().join("missing.toml"));
+        assert!(super::super::run(&crate::fuzz::Cmd::Select(bad)).is_err());
+    }
+
+    #[test]
+    fn saved_inputs_add_their_changed_lines_to_the_target() {
+        let out = pick(&[
+            "crates/opentide-fuzz/seeds/kql/a:5",
+            "crates/opentide-fuzz/seeds/kql/b:6",
+        ]);
+        assert_eq!(out.lines["kql"], 11);
+    }
+
+    #[test]
+    fn a_diff_git_refuses_runs_every_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        assert_eq!(
+            changed_lines(dir.path(), "no-such-rev", "HEAD"),
+            vec![("Cargo.lock".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_file_named_like_a_catalog_directory_has_no_directory_to_read() {
+        assert_eq!(data_readers("data/catalogs/kql"), Readers::Unknown);
+        assert_eq!(data_readers("data/catalogs"), Readers::Unknown);
     }
 }
