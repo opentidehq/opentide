@@ -2878,4 +2878,72 @@ mod tests {
         assert_eq!(found, fresh, "an edit between two attempts");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A workspace of two rules, each with findings of its own (a name that is not its
+    /// file's), opened as the server opens one.
+    fn two_rule_workspace(name: &str) -> (Workspace, PathBuf, PathBuf, PathBuf) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let (first, second) = (
+            root.join("objects/rules/rule-1.0.yaml"),
+            root.join("objects/rules/rule-2.0.yaml"),
+        );
+        std::fs::write(&first, &text).unwrap();
+        std::fs::write(
+            &second,
+            text.replace("8003-000000000001", "8003-000000000002")
+                .replace("name: Sentinel KQL Rule", "name: Second Rule"),
+        )
+        .unwrap();
+        let fs: Arc<dyn FileSystem> = Arc::new(opentide_workspace::OsFs);
+        let workspace = Workspace::open(fs, open_options(&root)).expect("a workspace");
+        // The server's files are as the workspace resolves them.
+        let resolve = |file: &Path| workspace.fs().resolve(file);
+        let (first, second) = (resolve(&first), resolve(&second));
+        (workspace, root, first, second)
+    }
+
+    #[test]
+    fn a_root_is_opened_at_itself_whatever_is_above_it() {
+        let root = Path::new("/work/tree/inner");
+        let options = open_options(root);
+        assert_eq!(options.roots.repo.as_deref(), Some(root));
+        assert_eq!(options.roots.cwd, root);
+    }
+
+    #[test]
+    fn a_narrowed_run_reports_the_files_it_was_asked_about_and_no_others() {
+        let (workspace, root, first, second) = two_rule_workspace("narrowed");
+        let keys = |found: HashMap<PathBuf, Vec<Diagnostic>>| {
+            let mut keys: Vec<PathBuf> = found
+                .into_iter()
+                .filter(|(_, findings)| !findings.is_empty())
+                .map(|(file, _)| file)
+                .collect();
+            keys.sort();
+            keys
+        };
+        let both = [first.clone(), second.clone()];
+        assert_eq!(
+            keys(validate_changed(&workspace, &both)),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(
+            keys(validate_files(&workspace, &both)),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(
+            keys(validate_changed(&workspace, &[first.clone()])),
+            [first.clone()]
+        );
+        assert_eq!(
+            keys(validate_files(&workspace, &[second.clone()])),
+            [second]
+        );
+        assert!(validate_changed(&workspace, &[]).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

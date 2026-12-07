@@ -1201,4 +1201,19 @@ mod tests {
         );
         assert!(matches!(rule_id("x1"), Err(SentinelOneError::BadId(_))));
     }
+
+    #[test]
+    fn a_tenant_is_reached_with_the_connectors_retries_and_the_default_timeout() {
+        let settings = http_settings();
+        assert_eq!(settings.retry, crate::retry::RetryPolicy::standard());
+        assert_ne!(settings.retry, crate::retry::RetryPolicy::none());
+        let default = HttpSettings::default();
+        assert_eq!(
+            settings,
+            HttpSettings {
+                retry: crate::retry::RetryPolicy::standard(),
+                ..default
+            }
+        );
+    }
 }
