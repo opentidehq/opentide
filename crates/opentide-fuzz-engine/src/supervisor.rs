@@ -398,6 +398,12 @@ fn merge(options: &Options, cores: &mut [Core]) -> Result<usize> {
     Ok(names(&merged).len())
 }
 
+/// Whether the run is on a plateau of `plateau` now, `quiet` being how long no core has made a
+/// corpus entry. It stops the run, once: `false` when something else has stopped it already.
+fn plateau_reached(quiet: Duration, plateau: Duration, stop: &AtomicBool) -> bool {
+    quiet >= plateau && !stop.swap(true, Ordering::AcqRel)
+}
+
 /// Runs the engine on the target for the time given, on `options.cores` cores.
 ///
 /// # Errors
@@ -460,7 +466,7 @@ pub fn run(options: &Options) -> Result<Report> {
                     }
                 }
             }
-            if last_new.elapsed() >= plateau && !shared.stop.swap(true, Ordering::AcqRel) {
+            if plateau_reached(last_new.elapsed(), plateau, &shared.stop) {
                 plateaued = true;
             }
         }
@@ -994,6 +1000,8 @@ mod tests {
         };
         write(0, "later", 200);
         write(1, "later", 100);
+        write(0, "later-still", 300);
+        write(1, "later-still", 100);
         write(0, "tie", 100);
         write(1, "tie", 100);
         write(0, "earlier", 100);
@@ -1001,12 +1009,13 @@ mod tests {
         write(1, "alone", 5);
         let mut cores = vec![Core::default(), Core::default()];
         let merged = merge(&options, &mut cores).expect("the merge");
-        assert_eq!(merged, 4);
-        assert_eq!(cores[0].corpus, 3);
-        assert_eq!(cores[1].corpus, 4);
-        // `earlier` and `tie` are the first core's; `later` and `alone` the second's.
+        assert_eq!(merged, 5);
+        assert_eq!(cores[0].corpus, 4);
+        assert_eq!(cores[1].corpus, 5);
+        // `earlier` and `tie` are the first core's; `later`, `later-still` and `alone` the
+        // second's: the counts differ, so a swapped credit shows.
         assert_eq!(cores[0].found, 2, "{cores:?}");
-        assert_eq!(cores[1].found, 2, "{cores:?}");
+        assert_eq!(cores[1].found, 3, "{cores:?}");
         assert!(options.out.join("corpus/alone").is_file());
     }
 
@@ -1066,6 +1075,57 @@ mod tests {
         );
         assert_eq!(lines[5], "fuzz: crash: sig");
         assert_eq!(lines.len(), 6);
+    }
+
+    #[test]
+    fn a_plateau_stops_the_run_once_and_only_when_it_is_long_enough() {
+        let stop = AtomicBool::new(false);
+        let plateau = Duration::from_secs(10);
+        assert!(!plateau_reached(Duration::from_secs(9), plateau, &stop));
+        assert!(!stop.load(Ordering::Acquire), "too soon to stop it");
+        assert!(plateau_reached(plateau, plateau, &stop));
+        assert!(stop.load(Ordering::Acquire));
+        // Stopped already, by this or by anything else: not a plateau of this call's.
+        assert!(!plateau_reached(Duration::from_secs(99), plateau, &stop));
+        let other = AtomicBool::new(true);
+        assert!(!plateau_reached(Duration::from_secs(99), plateau, &other));
+    }
+
+    #[test]
+    fn the_crashes_a_worker_saved_are_kept_in_the_run() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let bytes = b"\x07boom";
+        let name = crate::guard::name_of(bytes);
+        let sidecar = serde_json::to_string(&Failure::new(
+            crate::guard::Kind::Panic,
+            "boom",
+            Some("crates/a/src/b.rs:1:2"),
+            None,
+            "plant-bytes",
+            bytes,
+        ))
+        .expect("serialises");
+        let script = recording(&format!(
+            "mkdir -p \"$out/crashes\"\n\
+             printf '\\007boom' > \"$out/crashes/{name}\"\n\
+             echo '{sidecar}' > \"$out/crashes/{name}.json\"\n\
+             exit 0"
+        ));
+        let options = stand_in(dir.path(), &script, 30);
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.signatures, ["crates/a/src/b.rs:1:2: boom"]);
+        assert!(options.out.join("crashes").join(&name).is_file());
+        assert!(
+            options
+                .out
+                .join("crashes")
+                .join(format!("{name}.json"))
+                .is_file()
+        );
+        assert!(
+            !options.out.join("cores/0/crashes").join(&name).exists(),
+            "the worker's folder is emptied"
+        );
     }
 
     #[test]
