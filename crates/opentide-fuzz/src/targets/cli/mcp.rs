@@ -638,4 +638,51 @@ mod tests {
             assert!(u.len() < bytes.len() - 1, "{first}: nothing was read");
         }
     }
+
+    #[test]
+    fn a_string_is_one_of_the_tables_or_text_of_the_inputs_own() {
+        let (mut table, mut own) = (0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = string(&mut Unstructured::new(&bytes)).expect("a string");
+            if STRINGS.contains(&drawn.as_str()) {
+                table += 1;
+            } else {
+                own += 1;
+                assert!(drawn != "xyzzy", "{drawn}");
+            }
+        }
+        assert!(table > 400 && own > 20, "{table} from the table, {own} own");
+    }
+
+    fn depth_of(value: &Value) -> usize {
+        match value {
+            Value::Array(items) => 1 + items.iter().map(depth_of).max().unwrap_or(0),
+            Value::Object(map) => 1 + map.values().map(depth_of).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_value_nests_at_most_a_few_levels_and_arguments_name_the_tools_keys() {
+        let mut deepest = 0;
+        let (mut with_keys, mut keys_seen) = (0, std::collections::BTreeSet::new());
+        for seed in 0..800 {
+            let bytes = bytes_of(seed);
+            let drawn = value(&mut Unstructured::new(&bytes), 0).expect("a value");
+            deepest = deepest.max(depth_of(&drawn));
+            // Below the top a value is a scalar: one level of nesting.
+            assert!(depth_of(&drawn) <= 1, "{drawn}");
+            let map = arguments(&mut Unstructured::new(&bytes), 0).expect("arguments");
+            with_keys += usize::from(!map.is_empty());
+            assert!(map.len() <= 4);
+            for key in map.keys() {
+                assert!(KEYS.contains(&key.as_str()), "{key}");
+                keys_seen.insert(key.clone());
+            }
+        }
+        assert_eq!(deepest, 1);
+        assert!(with_keys > 400, "{with_keys} of 800 have arguments");
+        assert!(keys_seen.len() > 15, "{keys_seen:?}");
+    }
 }
