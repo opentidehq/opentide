@@ -2624,7 +2624,7 @@ mod tests {
         }
         assert!(total > 600, "{total} files");
         assert!(
-            absent * 5 > total * 1 && absent * 5 < total * 2,
+            absent * 5 > total && absent * 5 < total * 2,
             "{absent} of {total} absent"
         );
     }
