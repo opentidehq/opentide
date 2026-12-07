@@ -229,6 +229,17 @@ fn is_vanished_file(error: &libafl::Error) -> bool {
     matches!(error, libafl::Error::OsError(io, _, _) if io.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// Whether the loop writes `stats.json` now, `since` being the time since it last did (`None`:
+/// it has not).
+fn stats_due(since: Option<Duration>) -> bool {
+    since.is_none_or(|elapsed| elapsed >= STATS_EVERY)
+}
+
+/// Whether the run takes in other cores' entries.
+fn is_syncing(options: &Options) -> bool {
+    !options.sync.is_empty()
+}
+
 /// How many vanished files in a row the loop goes on after.
 const MOST_VANISHED: u32 = 50;
 
@@ -565,7 +576,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             .max_execs
             .is_none_or(|most| executed(&state, &skipped) < most)
     {
-        if written.is_none_or(|at| at.elapsed() >= STATS_EVERY) {
+        if stats_due(written.map(|at| at.elapsed())) {
             write_stats(
                 &options.out,
                 &state,
@@ -582,7 +593,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
             Ok(_) => vanished = 0,
             // The sync stage lists another core's corpus while that core writes into it: a
             // file it listed is renamed before it is read. The stage goes on at its next turn.
-            Err(error) => match tolerate(&error, !options.sync.is_empty(), vanished) {
+            Err(error) => match tolerate(&error, is_syncing(options), vanished) {
                 Some(count) => vanished = count,
                 None => return Err(lib(error)),
             },
@@ -1227,5 +1238,84 @@ mod tests {
             assert_eq!(map.len(), length);
             assert_eq!(map.as_ptr() as usize, start);
         }
+    }
+
+    #[test]
+    fn the_stats_are_written_first_and_then_every_quarter_second() {
+        assert!(stats_due(None));
+        assert!(!stats_due(Some(Duration::ZERO)));
+        assert!(!stats_due(Some(STATS_EVERY - Duration::from_millis(1))));
+        assert!(stats_due(Some(STATS_EVERY)));
+        assert!(stats_due(Some(STATS_EVERY + Duration::from_millis(1))));
+    }
+
+    #[test]
+    fn a_run_syncs_only_when_it_has_peers() {
+        let mut options = Options::new(bump, Duration::from_secs(1), PathBuf::from("o"));
+        assert!(!is_syncing(&options));
+        options.sync = vec![PathBuf::from("peer")];
+        assert!(is_syncing(&options));
+    }
+
+    #[test]
+    fn a_history_is_cut_to_the_pieces_kept_where_each_lies() {
+        let history: Vec<u8> = (0..12).collect();
+        let pieces = [(0, 4), (4, 4), (8, 4)];
+        assert_eq!(project(&history, &pieces, &pieces), history);
+        assert_eq!(
+            project(&history, &pieces, &[(4, 4), (8, 4)]),
+            [4, 5, 6, 7, 8, 9, 10, 11]
+        );
+        assert_eq!(project(&history, &pieces, &[(8, 4)]), [8, 9, 10, 11]);
+        assert_eq!(
+            project(&history, &pieces, &[(0, 4), (8, 4)]),
+            [0, 1, 2, 3, 8, 9, 10, 11]
+        );
+        assert!(project(&history, &pieces, &[]).is_empty());
+        // A history shorter than the pieces is cut where it ends.
+        assert_eq!(project(&history[..6], &pieces, &[(4, 4)]), [4, 5]);
+    }
+
+    #[test]
+    fn the_fuzzing_figures_leave_out_what_loading_the_corpus_ran() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        for number in 0..12u8 {
+            std::fs::write(seeds.join(format!("seed{number}")), [number, 7, 7]).expect("a seed");
+        }
+        let mut options = Options::new(counts_runs, Duration::from_secs(5), out.path().join("a"));
+        options.seed = Some(13);
+        options.seeds = vec![seeds];
+        guard::install(guard::Config {
+            target: options.name.clone(),
+            sink: guard::Sink::Beside(options.out.join("crashes")),
+            rss_limit_mb: options.rss_limit_mb,
+            timeout: EXEC_TIMEOUT,
+        })
+        .expect("the monitor starts");
+        let began = Instant::now();
+        let pieces = chunks(&regions(), options.chunk);
+        let plan = Plan {
+            observed: &pieces,
+            until: Some(began + Duration::from_secs(5)),
+            hard: began + options.duration,
+            max_execs: Some(400),
+            with_seeds: true,
+            before: 0,
+            began,
+            fuzz_before: (0, Duration::ZERO),
+            carry: None,
+        };
+        let done = round(&options, &plan).expect("the round runs");
+        let report = &done.report;
+        assert!(report.executions >= 400, "{report:?}");
+        assert_eq!(report.loop_executions + 12, report.executions, "{report:?}");
+        let stats = read_stats(&options.out).expect("stats.json was written");
+        assert_eq!(stats.executions, report.executions, "{stats:?}");
+        assert_eq!(stats.fuzz_executions, report.loop_executions, "{stats:?}");
     }
 }
