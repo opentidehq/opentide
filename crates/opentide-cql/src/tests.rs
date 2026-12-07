@@ -772,3 +772,14 @@ fn ending_of_a_query_with_a_syntax_error_is_read_from_what_the_parse_recovered()
     assert!(!ending("x | foo(").limited);
     assert!(!ending("x | \"unterminated").limited);
 }
+
+/// A `//` that follows a word character with no space is part of the word (a
+/// pattern may hold slashes: `%//H`), not a comment, so a pipe after it is
+/// the query's own (#2982).
+#[test]
+fn ending_reads_slashes_inside_a_word_as_the_word() {
+    assert!(ending("%//H|").trailing_pipe);
+    assert!(ending("x///H|").trailing_pipe);
+    assert!(!ending("% //H|").trailing_pipe);
+    assert!(!ending("x=1 //H|").trailing_pipe);
+}
