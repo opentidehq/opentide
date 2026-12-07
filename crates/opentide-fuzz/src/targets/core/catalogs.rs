@@ -1302,4 +1302,106 @@ mod tests {
         drop(Installed::take());
         assert!(!catalog_is_workspace());
     }
+
+    #[test]
+    fn a_drawn_fields_file_mostly_has_rows_and_a_version_and_a_row_misses_or_mistypes_a_key() {
+        let (mut files, mut as_text, mut versioned, mut rows) = (0, 0, 0, 0);
+        let (mut no_title, mut int_title, mut text_title, mut negative_min) = (0, 0, 0, 0);
+        for seed in 0..1200 {
+            let bytes = bytes_of(seed);
+            let drawn = fields_text(&mut Unstructured::new(&bytes)).expect("a file");
+            files += 1;
+            let Ok(Json::Object(file)) = Json::parse(&drawn) else {
+                as_text += 1;
+                continue;
+            };
+            versioned += usize::from(file.member("opentide").is_some());
+            let Some(Json::Array(list)) = file.member("fields") else {
+                continue;
+            };
+            for row in list {
+                let Json::Object(row) = row else { continue };
+                rows += 1;
+                match row.member("title") {
+                    None => no_title += 1,
+                    Some(Json::Int(_)) => int_title += 1,
+                    Some(_) => text_title += 1,
+                }
+                negative_min += usize::from(matches!(row.member("min_items"), Some(Json::Int(-1))));
+            }
+        }
+        assert!(
+            as_text > 100 && as_text < files / 2,
+            "{as_text} of {files} are text"
+        );
+        let objects = files - as_text;
+        assert!(
+            versioned > objects / 2 && versioned < objects,
+            "{versioned} of {objects}"
+        );
+        assert!(rows > 300, "{rows}");
+        assert!(
+            no_title > 0 && int_title > 0 && text_title > no_title,
+            "{no_title} {int_title} {text_title}"
+        );
+        assert!(negative_min > 0, "no row had a wrong min_items");
+    }
+
+    #[test]
+    fn a_drawn_visibility_file_is_mostly_a_declaration_of_sources() {
+        let (mut declared, mut own, mut empty) = (0, 0, 0);
+        for seed in 0..600 {
+            let bytes = bytes_of(seed);
+            let drawn = visibility_text(&mut Unstructured::new(&bytes)).expect("a file");
+            if drawn.starts_with("logsources = []") || drawn.contains("[[logsources]]") {
+                declared += 1;
+            } else if drawn.is_empty() {
+                empty += 1;
+            } else {
+                own += 1;
+            }
+        }
+        assert!(declared > 200, "{declared} declare sources");
+        assert!(own > 50 && own < declared, "{own} are the input's own text");
+        let _ = empty;
+    }
+
+    #[test]
+    fn the_fixed_texts_a_catalog_bears_on_are_analysed_and_a_catalog_changes_the_answer() {
+        let _guard = crate::global::hold("catalogs");
+        let _held = Installed::take();
+        let bundled = fixed_answer();
+        assert_eq!(bundled, fixed_answer(), "the same texts, the same answer");
+        // A workspace that declares a table the KQL text does not use.
+        let file = visibility_file(&[Source {
+            system: "sentinel".to_owned(),
+            name: Some("Declared_CL".to_owned()),
+            description: None,
+            columns: Vec::new(),
+        }]);
+        install_catalog(&Catalog {
+            fields: None,
+            visibility: Some(file),
+        })
+        .expect("a catalog installs");
+        let declared = fixed_answer();
+        assert!(!declared.is_empty(), "an undeclared table is not reported");
+        assert_ne!(declared, bundled);
+    }
+
+    #[test]
+    fn the_fields_and_installed_facets_read_their_draws_and_leave_the_bundled_catalogs() {
+        let _guard = crate::global::hold("catalogs");
+        for seed in 0..6 {
+            let bytes = bytes_of(seed);
+            let mut u = Unstructured::new(&bytes);
+            assert!(fields(&mut u).is_ok());
+            assert!(u.len() < bytes.len(), "fields read nothing");
+            assert!(!catalog_is_workspace());
+            let mut u = Unstructured::new(&bytes);
+            assert!(installed(&mut u).is_ok());
+            assert!(u.len() < bytes.len() - 1, "installed read nothing");
+            assert!(!catalog_is_workspace());
+        }
+    }
 }
