@@ -370,6 +370,12 @@ mod tests {
             assert_eq!(by(6), "aBCDEF1234567890");
             let independent = by(0);
             assert!((8..=24).contains(&independent.len()), "{independent}");
+            assert_ne!(independent, by(6), "independent of the first");
+            assert!(
+                !first
+                    .to_ascii_lowercase()
+                    .contains(&independent.to_ascii_lowercase())
+            );
         }
     }
 
