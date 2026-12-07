@@ -1243,3 +1243,89 @@ impl File<'_, '_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yara_unescaped_len_reads_each_escape_as_one_byte() {
+        assert_eq!(unescaped_len("abc"), 3);
+        assert_eq!(unescaped_len("\\x41"), 1);
+        assert_eq!(unescaped_len("a\\x41b"), 3);
+        assert_eq!(unescaped_len("\\\""), 1);
+        assert_eq!(unescaped_len("\\n"), 1);
+        assert_eq!(unescaped_len("\u{e9}"), 2);
+        assert_eq!(unescaped_len("\\xa"), 1 + 0);
+    }
+
+    #[test]
+    fn yara_catalog_overloads_never_take_a_bool_or_an_optional_argument() {
+        let mut functions = 0;
+        for (name, module) in modules() {
+            for (path, overloads) in &module.functions {
+                assert!(!overloads.is_empty(), "{name}.{path}");
+                for (args, _) in overloads {
+                    functions += 1;
+                    assert!(
+                        !args.contains('?') && !args.contains('b'),
+                        "{name}.{path}({args})"
+                    );
+                }
+            }
+        }
+        assert!(functions > 20, "overloads read: {functions}");
+    }
+
+    #[test]
+    fn yara_string_operators_read_string_members_of_an_array() {
+        let integers: Vec<(String, String)> = modules()
+            .iter()
+            .flat_map(|(name, module)| {
+                module.arrays.iter().flat_map(move |(path, fields)| {
+                    fields
+                        .iter()
+                        .filter(|(_, kind)| *kind != opentide_yara::catalog::Kind::String)
+                        .map(move |(field, _)| (format!("{name}.{path}"), field.clone()))
+                })
+            })
+            .collect();
+        let strings = modules()
+            .iter()
+            .flat_map(|(name, module)| {
+                module.arrays.iter().flat_map(move |(path, fields)| {
+                    fields
+                        .iter()
+                        .filter(|(_, kind)| *kind == opentide_yara::catalog::Kind::String)
+                        .map(move |(field, _)| format!("{name}.{path}[{{}}].{field}"))
+                })
+            })
+            .collect::<Vec<_>>();
+        assert!(!integers.is_empty() && !strings.is_empty());
+        let all = crate::generate::query::constructs::texts(6_000, |u| rule(u, None));
+        let mut read = 0;
+        for text in &all {
+            for line in text.lines() {
+                for operator in [" contains ", " icontains ", " startswith ", " endswith "] {
+                    let Some((left, _)) = line.split_once(operator) else {
+                        continue;
+                    };
+                    for (array, field) in &integers {
+                        assert!(
+                            !left.trim_end().ends_with(&format!("].{field}"))
+                                || !left.contains(array.as_str()),
+                            "an integer member {array}[].{field} read as a string: {line}"
+                        );
+                    }
+                    if strings.iter().any(|s| {
+                        let (head, tail) = s.split_once("[{}]").unwrap_or((s, ""));
+                        left.contains(head) && left.trim_end().ends_with(tail)
+                    }) {
+                        read += 1;
+                    }
+                }
+            }
+        }
+        assert!(read > 0, "a string member of an array read as a string");
+    }
+}

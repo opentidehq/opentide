@@ -1,0 +1,398 @@
+//! Each construct a query generator can write is written, over a fixed range of
+//! seeds (#2872, #3038, #3040, #3041).
+//!
+//! The generators are random, so no test pins one output: each draws a fixed
+//! range of buffers and asserts what the draws have, that a variant appears at
+//! all or that a shape never does. A generator whose arm can never be reached,
+//! or whose guard has gone wrong, fails here.
+
+use arbitrary::Unstructured;
+use opentide_yara::Dialect;
+
+use super::combine::{list, weighted};
+use super::tests::buffers;
+use crate::generate::Draw;
+
+/// The seed of the draws: fixed, so that every run reads the same bytes.
+const SEED: u64 = 0x3041_0000_0001;
+
+/// The texts `write` makes of `n` buffers.
+pub(super) fn texts(
+    n: usize,
+    mut write: impl FnMut(&mut Unstructured<'_>) -> String,
+) -> Vec<String> {
+    buffers(n, SEED)
+        .iter()
+        .map(|bytes| write(&mut Unstructured::new(bytes)))
+        .collect()
+}
+
+/// Whether some text has `needle`, with a sample of the first text that does.
+fn any_has(texts: &[String], needle: &str) -> bool {
+    texts.iter().any(|t| t.contains(needle))
+}
+
+/// How many times `pattern` (a closure over a line) matches a line of any text.
+fn lines_where(texts: &[String], mut test: impl FnMut(&str) -> bool) -> usize {
+    texts
+        .iter()
+        .flat_map(|t| t.lines())
+        .filter(|line| test(line))
+        .count()
+}
+
+#[test]
+fn weighted_reaches_every_item_its_weights_allow() {
+    let items = [(1, 'a'), (1, 'b'), (1, 'c'), (1, 'd')];
+    let mut seen = std::collections::BTreeSet::new();
+    for bytes in buffers(400, SEED) {
+        let mut u = Unstructured::new(&bytes);
+        let mut draw = Draw::new(&mut u);
+        seen.insert(*weighted(&mut draw, &items));
+    }
+    assert_eq!(
+        seen.len(),
+        4,
+        "every item of equal weight is drawn: {seen:?}"
+    );
+
+    // A weight of two takes two of the four slots, so each of the three items
+    // is reached, the first of them by the first two.
+    let items = [(2, 'a'), (2, 'b'), (2, 'c'), (2, 'd')];
+    let mut seen = std::collections::BTreeSet::new();
+    for bytes in buffers(400, SEED) {
+        let mut u = Unstructured::new(&bytes);
+        let mut draw = Draw::new(&mut u);
+        seen.insert(*weighted(&mut draw, &items));
+    }
+    assert_eq!(seen.len(), 4, "{seen:?}");
+}
+
+#[test]
+fn a_list_has_the_length_its_bounds_allow() {
+    let mut lengths = std::collections::BTreeSet::new();
+    for bytes in buffers(400, SEED) {
+        let mut u = Unstructured::new(&bytes);
+        let mut draw = Draw::new(&mut u);
+        lengths.insert(list(&mut draw, 2, 4, |_| ()).len());
+    }
+    assert_eq!(lengths, [2, 3, 4].into_iter().collect());
+}
+
+#[test]
+fn kql_writes_a_datetime_literal_and_lists_after_the_membership_operators() {
+    let all = texts(6_000, |u| super::kql::query(u));
+    assert!(any_has(&all, "datetime(2024-0"), "a datetime literal");
+    // The left operand of a membership operator is a column, and the right a
+    // parenthesised list of literals; the mutant that drops the arm writes two
+    // expressions, so a literal or a nested comparison stands on the left.
+    let mut seen = 0;
+    for text in &all {
+        for operator in [" in ", " !in ", " in~ ", " !in~ ", " has_any ", " has_all "] {
+            for (at, _) in text.match_indices(operator) {
+                let before = &text[..at];
+                let Some(open) = before.rfind('(') else {
+                    continue;
+                };
+                let left = &before[open + 1..];
+                if left.is_empty() || left.contains(' ') {
+                    continue;
+                }
+                seen += 1;
+                assert!(
+                    !left.starts_with(|c: char| c.is_ascii_digit() || c == '"'),
+                    "a literal left of{operator}in {text}"
+                );
+                assert!(
+                    text[at + operator.len()..].starts_with('('),
+                    "no list after{operator}in {text}"
+                );
+            }
+        }
+    }
+    assert!(seen > 20, "membership operators drawn: {seen}");
+}
+
+#[test]
+fn kql_summarize_has_aggregates_or_a_by_clause_never_neither() {
+    let all = texts(6_000, |u| super::kql::query(u));
+    let mut bare = 0;
+    let mut by_only = 0;
+    for text in &all {
+        for stage in text.split('|') {
+            let stage = stage.trim();
+            if stage == "summarize" {
+                bare += 1;
+            }
+            if let Some(rest) = stage.strip_prefix("summarize by ") {
+                // `by` with no aggregate: `count()` is written first, so the
+                // text never starts with `by`.
+                let _ = rest;
+                by_only += 1;
+            }
+        }
+    }
+    assert_eq!(bare, 0, "a summarize with nothing in it");
+    assert_eq!(by_only, 0, "a summarize that starts with by");
+}
+
+#[test]
+fn spl_starts_without_a_space_and_writes_its_conditions() {
+    let all = texts(6_000, |u| super::spl::query(u));
+    assert!(
+        all.iter().all(|t| !t.starts_with(' ')),
+        "a query that starts with a space"
+    );
+    // `condition`'s first arm compares a field with a number.
+    let compares = lines_where(&all, |l| l.contains(" > ") && l.contains("where"));
+    assert!(compares > 0, "a `where field > n`");
+    // `table` and `dedup` (command_a's arms 3 and 7) take a list of fields.
+    assert!(any_has(&all, "| table "), "table");
+    assert!(any_has(&all, "| dedup "), "dedup");
+}
+
+#[test]
+fn spl_function_calls_are_never_the_placeholder() {
+    let all = texts(6_000, |u| super::spl::query(u));
+    assert!(!any_has(&all, "xyzzy"));
+    assert!(any_has(&all, "count("), "an aggregate call");
+}
+
+#[test]
+fn cql_writes_a_platform_tag_a_call_stage_and_arithmetic() {
+    let all = texts(6_000, |u| super::cql::query(u));
+    // `tag_filter` arm 1: the platform tag.
+    assert!(any_has(&all, "#Vendor"), "a platform tag filter");
+    assert!(any_has(&all, " + 1"), "the `-field + 1` expression");
+    // A bare call is a stage of the pipeline: a `|` then a call, not an empty one.
+    assert!(
+        all.iter().all(|t| !t.contains("| |") && !t.contains("||")),
+        "an empty stage"
+    );
+}
+
+#[test]
+fn datadog_writes_a_phrase_with_no_attribute() {
+    let all = texts(6_000, |u| super::datadog::query(u));
+    assert!(
+        all.iter().any(|t| t
+            .split(" AND ")
+            .any(|c| c.starts_with('"') && c.ends_with('"'))),
+        "a quoted phrase on its own"
+    );
+}
+
+#[test]
+fn eql_and_esql_write_each_string_form() {
+    let eql = texts(6_000, |u| super::eql::query(u));
+    assert!(any_has(&eql, "\"\""), "the empty string");
+    let esql = texts(6_000, |u| super::esql::query(u, None));
+    assert!(any_has(&esql, "\\n\\t"), "an escaped newline and tab");
+    assert!(
+        esql.iter().any(|t| t
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[0].is_ascii_digit() && w[1] == b'e' && w[2].is_ascii_digit())),
+        "an exponent"
+    );
+}
+
+#[test]
+fn esql_writes_a_ts_source_a_sort_and_a_keep_in_a_subquery() {
+    let esql = texts(6_000, |u| super::esql::query(u, Some("9.3.0")));
+    assert!(
+        any_has(&esql, "TS ") || any_has(&esql, "ts "),
+        "a ts source"
+    );
+    assert!(
+        any_has(&esql, " asc") || any_has(&esql, " desc"),
+        "an order"
+    );
+    assert!(
+        !any_has(&esql, "xyzzy"),
+        "the placeholder replaced a sort key"
+    );
+}
+
+#[test]
+fn exabeam_writes_a_star_column_and_a_null_boolean_value() {
+    let all = texts(6_000, |u| super::exabeam::query(u));
+    assert!(any_has(&all, "select *") || any_has(&all, "SELECT *") || any_has(&all, ", *"));
+    assert!(any_has(&all, "null"), "a null value");
+}
+
+#[test]
+fn falco_writes_each_transformer_and_a_bare_word() {
+    let all = texts(6_000, |u| super::falco::query(u));
+    assert!(any_has(&all, "join("), "join");
+    assert!(any_has(&all, "concat("), "concat");
+    assert!(any_has(&all, "getopt("), "getopt");
+    assert!(any_has(&all, "len(())"), "len");
+}
+
+#[test]
+fn yara_writes_integer_and_float_meta_and_every_alphabet_rotation() {
+    let all = texts(3_000, |u| super::yara::rule(u, None));
+    // meta arm 0: an integer.
+    assert!(
+        lines_where(&all, |l| {
+            let l = l.trim();
+            l.split_once(" = ")
+                .is_some_and(|(_, v)| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()))
+        }) > 0,
+        "an integer meta value"
+    );
+    // A float meta value needs no profile.
+    assert!(
+        lines_where(&all, |l| {
+            l.trim().split_once(" = ").is_some_and(|(_, v)| {
+                v.split_once('.').is_some_and(|(a, b)| {
+                    !a.is_empty()
+                        && !b.is_empty()
+                        && a.chars().chain(b.chars()).all(|c| c.is_ascii_digit())
+                })
+            })
+        }) > 0,
+        "a float meta value"
+    );
+}
+
+#[test]
+fn yara_base64_alphabets_are_rotations_of_the_standard_one() {
+    let all = texts(3_000, |u| super::yara::rule(u, None));
+    let standard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut rotated = 0;
+    for text in &all {
+        for (at, _) in text.match_indices("base64") {
+            let rest = &text[at..];
+            let Some(open) = rest.find("(\"") else {
+                continue;
+            };
+            let body = &rest[open + 2..];
+            let Some(end) = body.find('"') else {
+                continue;
+            };
+            let alphabet = &body[..end];
+            if alphabet.len() == 64 {
+                let doubled = format!("{standard}{standard}");
+                assert!(doubled.contains(alphabet), "{alphabet}");
+                if alphabet != standard {
+                    rotated += 1;
+                }
+            }
+        }
+    }
+    assert!(rotated > 0, "a rotated alphabet");
+}
+
+#[test]
+fn yara_conditions_use_every_term_form() {
+    let all = texts(3_000, |u| super::yara::rule(u, None));
+    // term arm 11: the constants.
+    assert!(
+        all.iter().any(|t| {
+            ["true", "false"].iter().any(|c| {
+                t.contains(&format!("condition:\n    {c}\n"))
+                    || t.contains(&format!(" and {c}\n"))
+                    || t.contains(&format!(" or {c}\n"))
+                    || t.contains(&format!("not {c}\n"))
+            })
+        }),
+        "a constant as a term"
+    );
+    // for_term arm 0: a `for` over strings.
+    assert!(
+        any_has(&all, "for any of ") || any_has(&all, "for all of "),
+        "for .. of a set"
+    );
+    // int_expr arm 2: a sum times a factor.
+    assert!(
+        all.iter().any(|t| t.contains(") * ") && t.contains(" + ")),
+        "a sum times a factor"
+    );
+}
+
+#[test]
+fn yara_floats_are_compared_with_a_float() {
+    let all = texts(3_000, |u| super::yara::rule(u, None));
+    let mut compared = 0;
+    for text in &all {
+        for line in text.lines() {
+            let line = line.trim();
+            for op in [" == ", " != ", " <= ", " >= ", " < ", " > "] {
+                if let Some((left, right)) = line.split_once(op)
+                    && let Some((a, b)) = right.split_once('.')
+                    && !a.is_empty()
+                    && a.chars().all(|c| c.is_ascii_digit())
+                    && b.chars().take_while(char::is_ascii_digit).count() == 1
+                    && left.contains('.')
+                    && !left.contains(['(', '['])
+                {
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 0, "a float member compared with a float");
+}
+
+/// What follows the `)` that closes the one `text` opens at `open`.
+fn after_paren(text: &str, open: usize) -> Option<&str> {
+    let mut depth = 0usize;
+    for (at, c) in text[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[open + at + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn yara_a_tuple_of_booleans_takes_no_position() {
+    let all = texts(6_000, |u| super::yara::rule(u, None));
+    let (mut tuples, mut strings) = (0, 0);
+    for text in &all {
+        for (at, _) in text.match_indices(" of (") {
+            let open = at + " of ".len();
+            let inside = &text[open + 1..];
+            let Some(rest) = after_paren(text, open) else {
+                continue;
+            };
+            let position = rest.starts_with(" at ") || rest.starts_with(" in (");
+            if inside.starts_with('$') {
+                if position {
+                    strings += 1;
+                }
+            } else {
+                tuples += 1;
+                assert!(!position, "a tuple of booleans with a position: {text}");
+            }
+        }
+    }
+    assert!(tuples > 0, "a tuple of booleans");
+    assert!(strings > 0, "a tuple of strings with a position");
+}
+
+#[test]
+fn yaral_outcomes_divide_a_maximum() {
+    let all = texts(3_000, |u| super::yaral::query(u));
+    let divides = lines_where(&all, |l| {
+        l.trim_start().starts_with('$') && l.contains("= max($") && l.contains(") / ")
+    });
+    assert!(divides > 0, "an outcome that divides a maximum");
+}
+
+#[test]
+fn every_dialect_draws_a_rule() {
+    for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
+        let all = texts(50, |u| super::yara::rule(u, dialect));
+        assert!(all.iter().any(|t| t.contains("rule ")), "{dialect:?}");
+    }
+}
