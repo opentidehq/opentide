@@ -112,7 +112,9 @@ verus! {
 // without a memo finds (`first_close`) whatever its memo holds, and leaves the
 // memo true; and every scan a callback makes is paid for
 // (`opentide_spec::paid`): it reads at most `work_k` bytes for each byte of
-// its token, and bytes past the memo's front it never reads again. logos is
+// its token, and otherwise only what moves a memo's front (a quote scan starts
+// at most one byte before its memo's front and reads at most two bytes more
+// than it moves it, the kernel's `paid(2, ..)`). logos is
 // modelled at the edge: the callbacks above hand the kernels the text, the
 // token's start and the lexer's `extras`, and bump by what they return. The
 // delimiters are ASCII, which never occurs inside a longer character, so a
@@ -297,8 +299,9 @@ impl Memo {
 /// The quoted string whose opening `d` is at `start`, through the memo: the
 /// kernel's [`quote_end`] under `d`'s rule, so the end after its closing
 /// quote, or none when it is unclosed (logos then cuts the quote alone,
-/// `start + 1`). Sound (`first_close`) and paid for: the kernel reads only
-/// bytes past its memo's front, which then moves over them.
+/// `start + 1`). Sound (`first_close`) and paid for: the kernel's scan reads
+/// at most two bytes more than it moves its memo's front, against the one-byte
+/// token from `start` at least.
 pub fn quote_scan(text: &str, start: usize, d: u8, memo: &mut Memo) -> (r: Option<usize>)
     requires
         start < text.spec_bytes().len(),
@@ -365,11 +368,13 @@ fn count_reads(n: usize) {
 }
 
 /// Adds to this thread's count, in tests, the bytes a quote memo spanned
-/// between two of its counts (`opentide_parse::Skip::spans`, which only grows).
-fn count_spans(before: usize, after: usize) {
-    if before <= after {
-        count_reads(after - before);
-    }
+/// between two of its counts (`opentide_parse::Skip::spans`, which only grows:
+/// `quote_end` ensures it).
+fn count_spans(before: usize, after: usize)
+    requires
+        before <= after,
+{
+    count_reads(after - before);
 }
 
 /// A letter.
