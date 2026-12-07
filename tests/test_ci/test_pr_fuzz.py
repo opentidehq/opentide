@@ -61,8 +61,8 @@ def write_triage(folder: Path, crashes: list[Any]) -> None:
 
 
 class Args:
-    def __init__(self, triage: Path, known: Path) -> None:
-        self.triage, self.known = triage, known
+    def __init__(self, triage: Path, known: Path, baseline: Path | None = None) -> None:
+        self.triage, self.known, self.baseline = triage, known, baseline
 
 
 def test_classify_exits_one_for_a_new_crash_and_reads_the_open_issues(
@@ -185,7 +185,7 @@ def test_the_corpus_run_is_read_from_the_base_branch_and_empty_when_unreadable(
     monkeypatch.setenv("BASE_BRANCH", "main")
     seen: list[tuple[str, str]] = []
 
-    def corpus(run_gh: Any, repo: str, branch: str) -> str:
+    def corpus(run_gh: Any, repo: str, branch: str, artifact: str) -> str:
         seen.append((repo, branch))
         return "123"
 
@@ -193,7 +193,7 @@ def test_the_corpus_run_is_read_from_the_base_branch_and_empty_when_unreadable(
     assert pf.nightly_corpus_run() == "123"
     assert seen == [("o/r", "main")]
 
-    def broken(run_gh: Any, repo: str, branch: str) -> str:
+    def broken(run_gh: Any, repo: str, branch: str, artifact: str) -> str:
         raise subprocess.CalledProcessError(1, "gh")
 
     monkeypatch.setattr(pf.nightly, "corpus_run", broken)
@@ -205,6 +205,204 @@ def test_the_corpus_run_command_sets_the_step_output(
 ) -> None:
     out = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    monkeypatch.setattr(pf, "nightly_corpus_run", lambda: "77")
+    monkeypatch.setattr(pf, "nightly_corpus_run", lambda artifact="corpus": f"{artifact}-77")
     assert pf.main(["corpus-run"]) == 0
-    assert out.read_text(encoding="utf-8") == "corpus-run=77\n"
+    assert (
+        out.read_text(encoding="utf-8")
+        == f"corpus-run=corpus-77\nengine-run={pf.ENGINE_ARTIFACT}-77\n"
+    )
+
+
+# --- A crash the base branch's engine has too (#2976) --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("returncode", "signature", "verdict"),
+    [
+        (0, False, pf.PASSES),  # the input passes
+        (2, False, pf.UNUSABLE),  # unknown target, unreadable input: nothing was run
+        (55, False, pf.CRASHES),  # a panic's exit status, no signature file
+        (134, False, pf.CRASHES),  # an abort
+        (-11, False, pf.CRASHES),  # a signal
+        (1, False, pf.CRASHES),
+        (55, True, pf.CRASHES),
+        (2, True, pf.CRASHES),  # a signature is a failure whatever the status
+    ],
+)
+def test_a_probe_run_is_read_as_crashes_passes_or_unusable(
+    returncode: int, signature: bool, verdict: str
+) -> None:
+    assert pf.replay_verdict(returncode, signature) == verdict
+
+
+def test_a_crash_the_base_engine_has_is_inherited_one_it_lacks_is_introduced() -> None:
+    both, mine, broken = crash("kql", "a", "s1"), crash("spl", "b", "s2"), crash("core", "c", "s3")
+    verdicts = {
+        both.target: (pf.CRASHES, "panic: a"),
+        mine.target: (pf.PASSES, "the input passes"),
+        broken.target: (pf.UNUSABLE, "unknown target core"),
+    }
+    introduced, inherited, unchecked = pf.split_by_baseline(
+        [both, mine, broken], lambda c: verdicts[c.target]
+    )
+    assert introduced == [mine, broken], "nothing is excused without a proof"
+    assert inherited == [(both, "panic: a")]
+    assert unchecked == [(broken, "unknown target core")]
+
+
+def test_no_new_crash_replays_nothing() -> None:
+    def replay(_: Any) -> tuple[str, str]:
+        raise AssertionError("nothing to replay")
+
+    assert pf.split_by_baseline([], replay) == ([], [], [])
+
+
+def fake_engine(tmp_path: Path, body: str) -> Path:
+    """A stand-in for the engine: `probe <target> <input> --sidecar <file>` runs `body`."""
+    binary = tmp_path / "engine"
+    binary.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    binary.chmod(0o755)
+    return binary
+
+
+def with_input(tmp_path: Path, c: Any) -> Any:
+    c.minimised.parent.mkdir(parents=True, exist_ok=True)
+    c.minimised.write_bytes(b"x")
+    return c
+
+
+def an_input(tmp_path: Path) -> Any:
+    c = pf.nightly.Crash("s", "panic", "kql", "m", None, True, tmp_path / "in")
+    return with_input(tmp_path, c)
+
+
+def test_replaying_runs_the_engine_with_the_target_the_input_and_a_sidecar(
+    tmp_path: Path,
+) -> None:
+    seen = tmp_path / "args"
+    engine = fake_engine(tmp_path, f'echo "$@" > {seen}\nexit 0\n')
+    assert pf.replay_on_baseline(engine, an_input(tmp_path)) == (pf.PASSES, "the input passes")
+    words = seen.read_text(encoding="utf-8").split()
+    assert words[:3] == ["probe", "kql", str(tmp_path / "in")] and words[3] == "--sidecar"
+
+
+def test_replaying_reads_the_signature_the_engine_wrote(tmp_path: Path) -> None:
+    engine = fake_engine(
+        tmp_path,
+        'printf \'{"kind":"panic","message":"index out of bounds"}\' > "$5"\nexit 55\n',
+    )
+    assert pf.replay_on_baseline(engine, an_input(tmp_path)) == (
+        pf.CRASHES,
+        "panic: index out of bounds",
+    )
+
+
+def test_replaying_a_status_with_no_signature_is_a_crash_with_the_status(tmp_path: Path) -> None:
+    engine = fake_engine(tmp_path, "exit 134\n")
+    assert pf.replay_on_baseline(engine, an_input(tmp_path)) == (pf.CRASHES, "exit status 134")
+
+
+def test_replaying_an_engine_that_cannot_run_the_input_is_unusable(tmp_path: Path) -> None:
+    engine = fake_engine(tmp_path, 'echo "unknown target kql" >&2\nexit 2\n')
+    c = an_input(tmp_path)
+    assert pf.replay_on_baseline(engine, c) == (pf.UNUSABLE, "unknown target kql")
+    # A missing input and a missing engine prove nothing either.
+    gone = pf.nightly.Crash("s", "panic", "kql", "m", None, True, tmp_path / "absent")
+    assert pf.replay_on_baseline(engine, gone) == (pf.UNUSABLE, "no input at absent")
+    verdict, why = pf.replay_on_baseline(tmp_path / "no-engine", c)
+    assert verdict == pf.UNUSABLE and why.startswith("the engine did not start")
+
+
+def test_a_replay_that_never_ends_is_a_crash_of_the_base_engine(tmp_path: Path) -> None:
+    engine = fake_engine(tmp_path, "sleep 30\n")
+    assert pf.replay_on_baseline(engine, an_input(tmp_path), seconds=0.2) == (
+        pf.CRASHES,
+        "no end after 0.2 s",
+    )
+
+
+def classify_with_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: Path | None, summary: Path
+) -> int:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    bad = pf.nightly.Crash("sig-p", "panic", "kql", "oob", "a.rs:1:1", True, Path("p"))
+    triage = tmp_path / "triage"
+    if not triage.exists():
+        write_triage(triage, [bad])
+    (triage / "kql").mkdir(exist_ok=True)
+    (triage / "kql" / "p").write_bytes(b"x")
+    return pf.classify_command(
+        Args(triage, ROOT / "crates/opentide-fuzz/known.toml", engine), lambda *a, **k: ""
+    )
+
+
+def test_classify_does_not_fail_on_a_crash_the_base_engine_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "summary.md"
+    engine = fake_engine(tmp_path, 'printf \'{"kind":"panic","message":"oob"}\' > "$5"\nexit 55\n')
+    assert classify_with_engine(tmp_path, monkeypatch, engine, summary) == 0
+    assert "the base branch's engine crashes on this input too" in capsys.readouterr().out
+    text = summary.read_text(encoding="utf-8")
+    assert "0 new, 0 known, 1 already on the base branch" in text and "reported, not failed" in text
+
+
+def test_classify_fails_on_a_crash_the_base_engine_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine = fake_engine(tmp_path, "exit 0\n")
+    assert classify_with_engine(tmp_path, monkeypatch, engine, tmp_path / "s.md") == 1
+    assert "::error::fuzz target kql crashed" in capsys.readouterr().out
+
+
+def test_classify_fails_with_no_engine_to_replay_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert classify_with_engine(tmp_path, monkeypatch, None, tmp_path / "s.md") == 1
+    assert "no nightly engine" in capsys.readouterr().out
+    # An engine named but not downloaded (an expired artifact) is the same.
+    assert classify_with_engine(tmp_path, monkeypatch, tmp_path / "missing", tmp_path / "s.md") == 1
+
+
+def test_classify_names_a_replay_that_could_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    engine = fake_engine(tmp_path, 'echo "unknown target kql" >&2\nexit 2\n')
+    assert classify_with_engine(tmp_path, monkeypatch, engine, summary) == 1
+    assert "not replayed on the base branch's engine (`kql`): unknown target kql" in (
+        summary.read_text(encoding="utf-8")
+    )
+
+
+def test_a_timeout_is_never_replayed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    slow = pf.nightly.Crash("sig-t", "timeout", "spl", "slow", None, True, Path("t"))
+    write_triage(tmp_path / "triage", [slow])
+    marker = tmp_path / "ran"
+    engine = fake_engine(tmp_path, f"touch {marker}\n")
+    code = pf.classify_command(
+        Args(tmp_path / "triage", ROOT / "crates/opentide-fuzz/known.toml", engine),
+        lambda *a, **k: "",
+    )
+    assert code == 0 and not marker.exists()
+
+
+def test_the_selection_names_the_run_of_the_nightly_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+
+    def corpus_run(_gh: Any, _repo: str, branch: str, artifact: str = "fuzz-corpus") -> str:
+        asked.append(f"{branch}:{artifact}")
+        return {"fuzz-corpus": "11", "fuzz-engine": "12"}[artifact]
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GH_TOKEN", "t")
+    monkeypatch.setenv("BASE_BRANCH", "development")
+    monkeypatch.setattr(pf.nightly, "corpus_run", corpus_run)
+    assert pf.nightly_corpus_run() == "11"
+    assert pf.nightly_corpus_run(pf.ENGINE_ARTIFACT) == "12"
+    assert asked == ["development:fuzz-corpus", "development:fuzz-engine"]
