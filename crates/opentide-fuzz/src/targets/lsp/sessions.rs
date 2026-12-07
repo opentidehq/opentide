@@ -296,6 +296,14 @@ fn bounded_string(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     Ok(text)
 }
 
+/// At most 24 bytes of `text`, cut on a character (`String::truncate` panics
+/// inside one).
+fn short_snippet(mut text: String) -> String {
+    let end = text.floor_char_boundary(24);
+    text.truncate(end);
+    text
+}
+
 impl Op {
     fn draw(u: &mut Unstructured<'_>) -> arbitrary::Result<Self> {
         let file = u.int_in_range(0..=FILES.len() - 1)?;
@@ -309,12 +317,7 @@ impl Op {
                 let snippet = if u.arbitrary::<bool>()? {
                     SNIPPETS[u.int_in_range(0..=SNIPPETS.len() - 1)?].to_string()
                 } else {
-                    let mut text = bounded_string(u)?;
-                    text.truncate(24.min(text.len()));
-                    while !text.is_char_boundary(text.len()) {
-                        text.pop();
-                    }
-                    text
+                    short_snippet(bounded_string(u)?)
                 };
                 Self::Edit {
                     file,
@@ -2398,5 +2401,55 @@ mod tests {
         );
         assert_eq!(class_of(&difference_of(&["a"], &["b", "c"], false)), "a");
         assert_eq!(class_of(&difference_of(&[], &[], true)), "kept_vs_fresh");
+    }
+    /// A snippet is at most 24 bytes, cut on a character, whatever the text.
+    #[test]
+    fn a_snippet_is_cut_to_24_bytes_on_a_character() {
+        assert_eq!(short_snippet("abc".to_string()), "abc");
+        assert_eq!(short_snippet(String::new()), "");
+        assert_eq!(short_snippet("a".repeat(40)), "a".repeat(24));
+        // Byte 24 is inside a two-byte character: it is dropped, not cut.
+        let odd = format!("a{}", "é".repeat(20));
+        assert_eq!(short_snippet(odd), format!("a{}", "é".repeat(11)));
+        let even = "é".repeat(20);
+        assert_eq!(short_snippet(even), "é".repeat(12));
+    }
+
+    /// The range of an edit is the drawn one, taken modulo the text and snapped,
+    /// and each edit is the next version.
+    #[test]
+    fn an_edit_takes_its_range_modulo_the_text_and_bumps_the_version() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        // 7 % 7 = 0 and 9 % 7 = 2 over six bytes.
+        let model = model_after("abcdef", vec![open(), edit(7, 9, "X", 0)]);
+        assert_eq!(open_text(&model), "Xcdef");
+        assert_eq!(model.open[&0].1, 2);
+        let model = model_after(
+            "abcdef",
+            vec![open(), edit(0, 1, "X", 0), edit(0, 1, "Y", 0)],
+        );
+        assert_eq!(open_text(&model), "Ybcdef");
+        assert_eq!(model.open[&0].1, 3);
+        let sent = model.sent.last().expect("a message");
+        assert_eq!(sent.message["params"]["textDocument"]["version"], 3);
+    }
+
+    /// The end column of kind 7 is five past its line's width, and the edit
+    /// replaces to the end of that line.
+    #[test]
+    fn an_edit_of_shape_7_ends_past_its_line_and_replaces_to_its_end() {
+        let open = || Op::Open {
+            file: 0,
+            text: String::new(),
+        };
+        let model = model_after("ab\ncde\nf", vec![open(), edit(4, 4, "X", 7)]);
+        assert_eq!(open_text(&model), "ab\ncX\nf");
+        let sent = model.sent.last().expect("a message");
+        let range = &sent.message["params"]["contentChanges"][0]["range"];
+        assert_eq!(range["end"], json!({ "line": 1, "character": 8 }));
+        assert_eq!(range["start"], json!({ "line": 1, "character": 1 }));
     }
 }
