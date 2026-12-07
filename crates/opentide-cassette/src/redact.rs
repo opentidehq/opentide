@@ -101,8 +101,9 @@ impl Redaction {
             .into_iter()
             .filter(|secret| secret.len() >= 3)
             .collect();
-        // Longest first: a secret that contains another is replaced whole.
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        // Sorted for `dedup` only: the kernel masks secrets that contain or
+        // overlap one another whole, whatever their order.
+        secrets.sort();
         secrets.dedup();
         Self { secrets }
     }
