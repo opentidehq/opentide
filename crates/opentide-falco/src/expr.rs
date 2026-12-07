@@ -4,6 +4,12 @@
 //! `as_string`, its refusal, and the operators, modifiers and transformers
 //! its parser knows.
 
+use opentide_core::escape::{self, Escapes};
+#[cfg(verus_keep_ghost)]
+use opentide_core::escape::{
+    code_of, lemma_code_of_at, lemma_code_of_none, lemma_read_written, no_bare, read, well_formed,
+    written,
+};
 use std::fmt::Write as _;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -259,26 +265,126 @@ fn hex_value(b: u8) -> (r: Option<u8>)
     }
 }
 
-/// What `escape_str` writes for `c`: a backslash escape for a backspace, a
-/// form feed, a line end, a tab, a backslash and a `"`; `c` itself otherwise.
-pub open spec fn escaped_char(c: char) -> Seq<char> {
+/// libsinsp's escapes (`filter/escaping.cpp`): a backslash and one
+/// character for a backspace, a form feed, a line end, a tab, a backslash and
+/// a `"`. The table `escape_str` writes by (#2921).
+pub open spec fn falco_named() -> Seq<(char, char)> {
+    seq![('\u{8}', 'b'), ('\u{c}', 'f'), ('\n', 'n'), ('\r', 'r'), ('\t', 't'), ('\\', '\\'), ('"', '"')]
+}
+
+/// The entries of `falco_escapes`.
+const FALCO_NAMED: [(char, char); 7] = [('\u{8}', 'b'), ('\u{c}', 'f'), ('\n', 'n'), ('\r', 'r'), ('\t', 't'), ('\\', '\\'), ('"', '"')];
+
+/// Falco's escape table.
+///
+/// Proved: the table is `falco_named` after `\\`, and well formed.
+pub fn falco_escapes() -> (t: Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
+{
+    let t = Escapes { escape: '\\', named: &FALCO_NAMED };
+    proof {
+        assert(t.named@ =~= falco_named());
+        lemma_falco_code('\\');
+    }
+    t
+}
+
+/// The code of `c`'s escape, as libsinsp writes it.
+pub open spec fn falco_code(c: char) -> Option<char> {
     if c == '\u{8}' {
-        seq!['\\', 'b']
+        Some('b')
     } else if c == '\u{c}' {
-        seq!['\\', 'f']
+        Some('f')
     } else if c == '\n' {
-        seq!['\\', 'n']
+        Some('n')
     } else if c == '\r' {
-        seq!['\\', 'r']
+        Some('r')
     } else if c == '\t' {
-        seq!['\\', 't']
+        Some('t')
     } else if c == '\\' {
-        seq!['\\', '\\']
+        Some('\\')
     } else if c == '"' {
-        seq!['\\', '"']
+        Some('"')
+    } else {
+        None
+    }
+}
+
+/// The table's code of `c` is libsinsp's, and the table's characters and
+/// codes differ.
+proof fn lemma_falco_code(c: char)
+    ensures
+        code_of(falco_named(), c) == falco_code(c),
+        forall|a: int, b: int|
+            #![trigger falco_named()[a], falco_named()[b]]
+            0 <= a < b < falco_named().len() ==> falco_named()[a].0 != falco_named()[b].0
+                && falco_named()[a].1 != falco_named()[b].1,
+{
+    let n = falco_named();
+    assert(n.len() == 7);
+    if c == '\u{8}' {
+        lemma_code_of_at(n, 0);
+    } else if c == '\u{c}' {
+        lemma_code_of_at(n, 1);
+    } else if c == '\n' {
+        lemma_code_of_at(n, 2);
+    } else if c == '\r' {
+        lemma_code_of_at(n, 3);
+    } else if c == '\t' {
+        lemma_code_of_at(n, 4);
+    } else if c == '\\' {
+        lemma_code_of_at(n, 5);
+    } else if c == '"' {
+        lemma_code_of_at(n, 6);
+    } else {
+        assert forall|i: int| 0 <= i < n.len() implies (#[trigger] n[i]).0 != c by {
+            if i == 0 {
+            } else if i == 1 {
+            } else if i == 2 {
+            } else if i == 3 {
+            } else if i == 4 {
+            } else if i == 5 {
+            } else if i == 6 {
+            }
+        }
+        lemma_code_of_none(n, c);
+    }
+}
+
+/// What `escape_str` writes for `c`: the table's escape, or `c` itself.
+pub open spec fn escaped_char(c: char) -> Seq<char> {
+    if falco_code(c) is Some {
+        seq!['\\', falco_code(c)->Some_0]
     } else {
         seq![c]
     }
+}
+
+/// `escape_str`'s escaped text is the table's: what `escape::write` writes
+/// for `s` under `falco_escapes`. So the kernel's theorems hold of it: the
+/// table's canonical decoder reads it back as `s`, and nothing it escapes is
+/// left bare.
+pub proof fn lemma_falco_written(t: Escapes, s: Seq<char>)
+    requires
+        t.escape == '\\',
+        t.named@ == falco_named(),
+        well_formed(t),
+    ensures
+        escaped_text(s) == written(t, s),
+        read(t, escaped_text(s)) == Some(s),
+        no_bare(t, escaped_text(s)),
+    decreases s.len(),
+{
+    reveal_with_fuel(written, 2);
+    if s.len() > 0 {
+        lemma_falco_code(s[0]);
+        assert(s.drop_first() =~= s.skip(1));
+        lemma_falco_written(t, s.drop_first());
+    }
+    lemma_read_written(t, s);
 }
 
 /// Whether `escape_str` quotes a string that holds `c`.
@@ -348,6 +454,7 @@ pub fn escape_str(s: &str) -> (r: String)
     ensures
         r@ == escape_spec(s@),
 {
+    let table = falco_escapes();
     let mut res = String::new();
     let mut escape = false;
     let mut it = s.chars();
@@ -360,6 +467,8 @@ pub fn escape_str(s: &str) -> (r: String)
             it.remaining() == all.subrange(k, all.len() as int),
             res@ == escaped_text(all.take(k)),
             escape == quoted(all.take(k)),
+            table.escape == '\\',
+            table.named@ == falco_named(),
         ensures
             res@ == escaped_text(all),
             escape == quoted(all),
@@ -388,25 +497,18 @@ pub fn escape_str(s: &str) -> (r: String)
                 assert(all.take(k)[i] == all.take(k + 1)[i]);
             }
         }
-        let two = match c {
-            '\u{8}' => 'b',
-            '\u{c}' => 'f',
-            '\n' => 'n',
-            '\r' => 'r',
-            '\t' => 't',
-            '\\' => '\\',
-            '"' => '"',
-            ' ' | '=' | '\'' | '\0' => {
-                res.push(c);
+        proof {
+            lemma_falco_code(c);
+        }
+        let Some(two) = escape::code(&table, c) else {
+            res.push(c);
+            if c == ' ' || c == '=' || c == '\'' || c == '\0' {
                 escape = true;
-                proof { k = k + 1; }
-                continue;
-            },
-            _ => {
-                res.push(c);
-                proof { k = k + 1; }
-                continue;
-            },
+            }
+            proof {
+                k = k + 1;
+            }
+            continue;
         };
         res.push('\\');
         res.push(two);

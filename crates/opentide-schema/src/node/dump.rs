@@ -3,6 +3,11 @@
 //! quoted, so [`super::load`] reads back the same value.
 
 use crate::std_specs::string_with_capacity;
+use opentide_core::escape::{self, Escapes};
+#[cfg(verus_keep_ghost)]
+use opentide_core::escape::{
+    code_of, lemma_code_of_at, lemma_code_of_none, lemma_code_reads_back, named_by, well_formed,
+};
 use serde::Serialize;
 use vstd::prelude::*;
 
@@ -172,34 +177,8 @@ pub open spec fn yaml_read(text: Seq<char>) -> Option<(Seq<u32>, nat)>
 
 /// What the writer puts for `c`.
 pub open spec fn yaml_escape(c: char) -> Seq<char> {
-    if c == '"' {
-        seq!['\\', '"']
-    } else if c == '\\' {
-        seq!['\\', '\\']
-    } else if c == '\0' {
-        seq!['\\', '0']
-    } else if c == '\u{7}' {
-        seq!['\\', 'a']
-    } else if c == '\u{8}' {
-        seq!['\\', 'b']
-    } else if c == '\t' {
-        seq!['\\', 't']
-    } else if c == '\n' {
-        seq!['\\', 'n']
-    } else if c == '\u{b}' {
-        seq!['\\', 'v']
-    } else if c == '\u{c}' {
-        seq!['\\', 'f']
-    } else if c == '\r' {
-        seq!['\\', 'r']
-    } else if c == '\u{1b}' {
-        seq!['\\', 'e']
-    } else if c == '\u{85}' {
-        seq!['\\', 'N']
-    } else if c == '\u{2028}' {
-        seq!['\\', 'L']
-    } else if c == '\u{2029}' {
-        seq!['\\', 'P']
+    if yaml_code(c) is Some {
+        seq!['\\', yaml_code(c)->Some_0]
     } else if c <= '\u{1f}' || ('\u{7f}' <= c <= '\u{9f}') {
         seq![
             '\\',
@@ -230,6 +209,160 @@ pub open spec fn yaml_body(text: Seq<char>) -> Seq<char>
     } else {
         yaml_escape(text[0]) + yaml_body(text.skip(1))
     }
+}
+
+/// YAML's named escapes, the ones the writer uses: a backslash and one
+/// character (YAML 1.2, 5.7). The table `escape::code` reads for
+/// [`double_quoted`] (#2921); the `\\x` and `\\u` escapes are computed from
+/// the character, so they are YAML's own and not the table's.
+pub open spec fn yaml_named() -> Seq<(char, char)> {
+    seq![('"', '"'), ('\\', '\\'), ('\0', '0'), ('\u{7}', 'a'), ('\u{8}', 'b'), ('\t', 't'), ('\n', 'n'), ('\u{b}', 'v'), ('\u{c}', 'f'), ('\r', 'r'), ('\u{1b}', 'e'), ('\u{85}', 'N'), ('\u{2028}', 'L'), ('\u{2029}', 'P')]
+}
+
+/// The entries of `yaml_escapes`.
+const YAML_NAMED: [(char, char); 14] = [('"', '"'), ('\\', '\\'), ('\0', '0'), ('\u{7}', 'a'), ('\u{8}', 'b'), ('\t', 't'), ('\n', 'n'), ('\u{b}', 'v'), ('\u{c}', 'f'), ('\r', 'r'), ('\u{1b}', 'e'), ('\u{85}', 'N'), ('\u{2028}', 'L'), ('\u{2029}', 'P')];
+
+/// YAML's escape table: a backslash, then one of [`YAML_NAMED`]'s codes.
+///
+/// Proved: the table is `yaml_named` after `\\`, and well formed.
+pub fn yaml_escapes() -> (t: Escapes)
+    ensures
+        t.escape == '\\',
+        t.named@ == yaml_named(),
+        well_formed(t),
+{
+    let t = Escapes { escape: '\\', named: &YAML_NAMED };
+    proof {
+        assert(t.named@ =~= yaml_named());
+        lemma_yaml_code('\\');
+    }
+    t
+}
+
+/// The code the writer's specification gives `c`'s escape, when it is a
+/// named one.
+pub open spec fn yaml_code(c: char) -> Option<char> {
+    if c == '"' {
+        Some('"')
+    } else if c == '\\' {
+        Some('\\')
+    } else if c == '\0' {
+        Some('0')
+    } else if c == '\u{7}' {
+        Some('a')
+    } else if c == '\u{8}' {
+        Some('b')
+    } else if c == '\t' {
+        Some('t')
+    } else if c == '\n' {
+        Some('n')
+    } else if c == '\u{b}' {
+        Some('v')
+    } else if c == '\u{c}' {
+        Some('f')
+    } else if c == '\r' {
+        Some('r')
+    } else if c == '\u{1b}' {
+        Some('e')
+    } else if c == '\u{85}' {
+        Some('N')
+    } else if c == '\u{2028}' {
+        Some('L')
+    } else if c == '\u{2029}' {
+        Some('P')
+    } else {
+        None
+    }
+}
+
+/// The table's code of `c` is the one the writer's specification names.
+proof fn lemma_yaml_code(c: char)
+    ensures
+        code_of(yaml_named(), c) == yaml_code(c),
+        forall|a: int, b: int|
+            #![trigger yaml_named()[a], yaml_named()[b]]
+            0 <= a < b < yaml_named().len() ==> yaml_named()[a].0 != yaml_named()[b].0
+                && yaml_named()[a].1 != yaml_named()[b].1,
+{
+    let n = yaml_named();
+    assert(n.len() == 14);
+        if c == '"' {
+            lemma_code_of_at(n, 0);
+        } else if c == '\\' {
+            lemma_code_of_at(n, 1);
+        } else if c == '\0' {
+            lemma_code_of_at(n, 2);
+        } else if c == '\u{7}' {
+            lemma_code_of_at(n, 3);
+        } else if c == '\u{8}' {
+            lemma_code_of_at(n, 4);
+        } else if c == '\t' {
+            lemma_code_of_at(n, 5);
+        } else if c == '\n' {
+            lemma_code_of_at(n, 6);
+        } else if c == '\u{b}' {
+            lemma_code_of_at(n, 7);
+        } else if c == '\u{c}' {
+            lemma_code_of_at(n, 8);
+        } else if c == '\r' {
+            lemma_code_of_at(n, 9);
+        } else if c == '\u{1b}' {
+            lemma_code_of_at(n, 10);
+        } else if c == '\u{85}' {
+            lemma_code_of_at(n, 11);
+        } else if c == '\u{2028}' {
+            lemma_code_of_at(n, 12);
+        } else if c == '\u{2029}' {
+            lemma_code_of_at(n, 13);
+        } else {
+            assert forall|i: int| 0 <= i < n.len() implies (#[trigger] n[i]).0 != c by {
+                if i == 0 {
+                } else if i == 1 {
+                } else if i == 2 {
+                } else if i == 3 {
+                } else if i == 4 {
+                } else if i == 5 {
+                } else if i == 6 {
+                } else if i == 7 {
+                } else if i == 8 {
+                } else if i == 9 {
+                } else if i == 10 {
+                } else if i == 11 {
+                } else if i == 12 {
+                } else if i == 13 {
+                }
+            }
+            lemma_code_of_none(n, c);
+        }
+}
+
+/// YAML's reader agrees with the writer's codes: what YAML reads for
+/// `\\k` (`short_escape`) is the character `k` is the code of. This, with
+/// `lemma_yaml_code` (the codes are the table's), is the agreement a language
+/// proves for its table (`opentide_core::escape`); the read proof of every
+/// named escape rests on it.
+pub proof fn lemma_yaml_code_agrees(c: char)
+    ensures
+        yaml_code(c) matches Some(k) ==> short_escape(k) == Some(c as u32),
+{
+}
+
+/// YAML's reader agrees with the table on every code: the character the
+/// table's code `k` names is what YAML reads for `\\k` (`short_escape`).
+/// With `escape::lemma_code_reads_back`, every named escape the writer puts
+/// reads back as its character.
+pub proof fn lemma_yaml_named_agrees(t: Escapes, c: char)
+    requires
+        t.escape == '\\',
+        t.named@ == yaml_named(),
+        well_formed(t),
+        code_of(t.named@, c) is Some,
+    ensures
+        short_escape(code_of(t.named@, c)->Some_0) == Some(c as u32),
+        named_by(t.named@, code_of(t.named@, c)->Some_0) == Some(c),
+{
+    lemma_yaml_code(c);
+    lemma_code_reads_back(t, c);
 }
 
 /// A character YAML 1.2 prints as it is (`c-printable`, 5.1).
@@ -355,6 +488,7 @@ proof fn lemma_yaml_read_escape(c: char, after: Seq<char>, rest: Seq<u32>, used:
         assert(t[0] == '\\');
         assert(t[1] == e[1]);
         assert(t.skip(2) =~= after);
+        lemma_yaml_code_agrees(c);
         assert(short_escape(e[1]) == Some(c as u32));
     } else if e.len() == 4 {
         assert(t[0] == '\\');
@@ -385,6 +519,9 @@ proof fn lemma_yaml_read_escape(c: char, after: Seq<char>, rest: Seq<u32>, used:
 
 /// The body is read back as the text, and ends where the closing quote is,
 /// whatever follows it.
+// Its own solver: the escape table's lemmas in the module took it past the
+// resource limit in a shared one.
+#[verifier::spinoff_prover]
 proof fn lemma_yaml_read_body(text: Seq<char>, rest: Seq<char>)
     ensures
         yaml_read(yaml_body(text) + seq!['"'] + rest) == Some(
@@ -480,53 +617,20 @@ fn hex(d: u32) -> (r: char)
     clippy::semicolon_if_nothing_returned,
     reason = "Verus reads the comparisons as written, and expands the proof block to a statement"
 )]
-fn push_escape(out: &mut String, ch: char)
+fn push_escape(table: &Escapes, out: &mut String, ch: char)
+    requires
+        table.escape == '\\',
+        table.named@ == yaml_named(),
     ensures
         final(out)@ == old(out)@ + yaml_escape(ch),
 {
     let ghost start = out@;
-    if ch == '"' {
+    proof {
+        lemma_yaml_code(ch);
+    }
+    if let Some(k) = escape::code(table, ch) {
         out.push('\\');
-        out.push('"');
-    } else if ch == '\\' {
-        out.push('\\');
-        out.push('\\');
-    } else if ch == '\0' {
-        out.push('\\');
-        out.push('0');
-    } else if ch == '\u{7}' {
-        out.push('\\');
-        out.push('a');
-    } else if ch == '\u{8}' {
-        out.push('\\');
-        out.push('b');
-    } else if ch == '\t' {
-        out.push('\\');
-        out.push('t');
-    } else if ch == '\n' {
-        out.push('\\');
-        out.push('n');
-    } else if ch == '\u{b}' {
-        out.push('\\');
-        out.push('v');
-    } else if ch == '\u{c}' {
-        out.push('\\');
-        out.push('f');
-    } else if ch == '\r' {
-        out.push('\\');
-        out.push('r');
-    } else if ch == '\u{1b}' {
-        out.push('\\');
-        out.push('e');
-    } else if ch == '\u{85}' {
-        out.push('\\');
-        out.push('N');
-    } else if ch == '\u{2028}' {
-        out.push('\\');
-        out.push('L');
-    } else if ch == '\u{2029}' {
-        out.push('\\');
-        out.push('P');
+        out.push(k);
     } else if ch <= '\u{1f}' || ('\u{7f}' <= ch && ch <= '\u{9f}') {
         let v = ch as u32;
         out.push('\\');
@@ -563,6 +667,7 @@ pub fn double_quoted(text: &str) -> (r: String)
         yaml_read(r@.skip(1)) == Some((points(text@), (r@.len() - 1) as nat)),
         forall|i: int| 0 <= i < r@.len() ==> printable(#[trigger] r@[i]),
 {
+    let table = yaml_escapes();
     let mut out = string_with_capacity(text.len().saturating_add(2));
     out.push('"');
     let ghost mut read: Seq<char> = Seq::empty();
@@ -570,6 +675,8 @@ pub fn double_quoted(text: &str) -> (r: String)
         invariant
             read == iter.history(),
             out@ == seq!['"'] + yaml_body(read),
+            table.escape == '\\',
+            table.named@ == yaml_named(),
     {
         proof {
             lemma_yaml_body_push(read, ch);
@@ -577,7 +684,7 @@ pub fn double_quoted(text: &str) -> (r: String)
                 + yaml_escape(ch));
             read = read.push(ch);
         }
-        push_escape(&mut out, ch);
+        push_escape(&table, &mut out, ch);
     }
     out.push('"');
     proof {

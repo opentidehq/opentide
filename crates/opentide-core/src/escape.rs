@@ -152,7 +152,7 @@ pub open spec fn no_bare(t: Escapes, r: Seq<char>) -> bool
 
 /// `code_of` finds the entry at an index that has `c`, and nothing before it
 /// does.
-proof fn lemma_code_of_index(named: Seq<(char, char)>, c: char)
+pub proof fn lemma_code_of_index(named: Seq<(char, char)>, c: char)
     ensures
         code_of(named, c) is Some ==> exists|i: int|
             0 <= i < named.len() && (#[trigger] named[i]).0 == c && code_of(named, c) == Some(named[i].1),
@@ -208,7 +208,7 @@ proof fn lemma_named_by_index(named: Seq<(char, char)>, i: int)
 }
 
 /// In a well-formed table, the code of `c` reads back as `c`.
-proof fn lemma_code_reads_back(t: Escapes, c: char)
+pub proof fn lemma_code_reads_back(t: Escapes, c: char)
     requires
         well_formed(t),
         code_of(t.named@, c) is Some,
@@ -221,6 +221,50 @@ proof fn lemma_code_reads_back(t: Escapes, c: char)
             t.named@[i].1,
         );
     lemma_named_by_index(t.named@, i);
+}
+
+/// In a table whose characters differ, the entry at `i` is what `code_of`
+/// finds for its character. A language uses it to state its table's codes
+/// one entry at a time.
+pub proof fn lemma_code_of_at(named: Seq<(char, char)>, i: int)
+    requires
+        0 <= i < named.len(),
+        forall|a: int, b: int|
+            #![trigger named[a], named[b]]
+            0 <= a < b < named.len() ==> named[a].0 != named[b].0,
+    ensures
+        code_of(named, named[i].0) == Some(named[i].1),
+    decreases named.len(),
+{
+    if i > 0 {
+        assert(named[0].0 != named[i].0);
+        let rest = named.skip(1);
+        assert(rest[i - 1] == named[i]);
+        assert forall|a: int, b: int|
+            #![trigger rest[a], rest[b]]
+            0 <= a < b < rest.len() implies rest[a].0 != rest[b].0 by {
+            assert(rest[a] == named[a + 1]);
+            assert(rest[b] == named[b + 1]);
+        }
+        lemma_code_of_at(rest, i - 1);
+    }
+}
+
+/// `code_of` of a character no entry has is `None`.
+pub proof fn lemma_code_of_none(named: Seq<(char, char)>, c: char)
+    requires
+        forall|i: int| 0 <= i < named.len() ==> (#[trigger] named[i]).0 != c,
+    ensures
+        code_of(named, c) is None,
+    decreases named.len(),
+{
+    if named.len() > 0 {
+        let rest = named.skip(1);
+        assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).0 != c by {
+            assert(rest[i] == named[i + 1]);
+        }
+        lemma_code_of_none(rest, c);
+    }
 }
 
 /// One character more: its escape follows what was written so far.
@@ -316,7 +360,7 @@ pub fn code(table: &Escapes, ch: char) -> (r: Option<char>)
 
 /// `s` escaped by `t`, appended to `out`.
 ///
-/// Proved: `out` gains exactly `written``(t, s)`, which `read` gives back
+/// Proved: `out` gains exactly `written(t, s)`, which `read` gives back
 /// as `s` and in which nothing is bare (`lemma_read_written`).
 pub fn write_into(t: &Escapes, s: &str, out: &mut String)
     requires
