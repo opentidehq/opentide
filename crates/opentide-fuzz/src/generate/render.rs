@@ -515,7 +515,9 @@ mod tests {
 
     /// Every way `write` spells its input over 400 seeds, plus the two
     /// extremes: no bytes (every choice its first option) and all ones.
-    fn spellings(write: impl Fn(&mut Draw<'_, '_>) -> String) -> std::collections::BTreeSet<String> {
+    fn spellings(
+        write: impl Fn(&mut Draw<'_, '_>) -> String,
+    ) -> std::collections::BTreeSet<String> {
         let mut out: std::collections::BTreeSet<String> = (0..400)
             .map(|seed| with_draw(&seeded(seed), &write))
             .collect();
@@ -595,7 +597,10 @@ mod tests {
         assert_eq!(key_spellings("12"), set(&["12", "\"12\""]));
         assert_eq!(key_spellings("7"), set(&["7", "\"7\""]));
         assert_eq!(key_spellings("0"), set(&["0", "\"0\""]));
-        assert_eq!(key_spellings("123456789"), set(&["123456789", "\"123456789\""]));
+        assert_eq!(
+            key_spellings("123456789"),
+            set(&["123456789", "\"123456789\""])
+        );
         assert_eq!(key_spellings("1234567890"), set(&["\"1234567890\""]));
         assert_eq!(key_spellings("007"), set(&["\"007\""]));
         assert_eq!(key_spellings(""), set(&["\"\""]));
@@ -609,13 +614,28 @@ mod tests {
         assert_eq!(key_spellings("a:b"), set(&["\"a:b\""]));
         // Byte 2: the coin says no, the chance says yes. A word key follows
         // the chance, a number key the coin.
-        assert_eq!(with_draw(&[2; 16], |d| Yaml { draw: d, out: String::new() }.key("abc")), "abc");
         assert_eq!(
-            with_draw(&[2; 16], |d| Yaml { draw: d, out: String::new() }.key("12")),
+            with_draw(&[2; 16], |d| Yaml {
+                draw: d,
+                out: String::new()
+            }
+            .key("abc")),
+            "abc"
+        );
+        assert_eq!(
+            with_draw(&[2; 16], |d| Yaml {
+                draw: d,
+                out: String::new()
+            }
+            .key("12")),
             "\"12\""
         );
         assert_eq!(
-            with_draw(&[0xff; 16], |d| Yaml { draw: d, out: String::new() }.key("12")),
+            with_draw(&[0xff; 16], |d| Yaml {
+                draw: d,
+                out: String::new()
+            }
+            .key("12")),
             "12"
         );
     }
@@ -627,7 +647,7 @@ mod tests {
             Json::Array(vec![Json::str("x"), Json::str("a b"), Json::Int(3)]),
         )]);
         let all = yaml_spellings(&value);
-        assert!(all.iter().any(|text| text.contains("[")), "{all:?}");
+        assert!(all.iter().any(|text| text.contains('[')), "{all:?}");
         assert!(all.iter().any(|text| text.contains("\n  - ")), "{all:?}");
         // A word with a space is quoted inside the brackets.
         for text in all.iter().filter(|text| text.contains('[')) {
@@ -652,10 +672,16 @@ mod tests {
     #[test]
     fn an_empty_mapping_in_a_list_or_at_the_root_is_written_as_braces() {
         assert_eq!(
-            with_draw(&[], |d| yaml(d, &Json::Array(vec![Json::object::<String>([])]))),
+            with_draw(&[], |d| yaml(
+                d,
+                &Json::Array(vec![Json::object::<String>([])])
+            )),
             "- {}\n"
         );
-        assert_eq!(with_draw(&[], |d| yaml(d, &Json::object::<String>([]))), "{}\n");
+        assert_eq!(
+            with_draw(&[], |d| yaml(d, &Json::object::<String>([]))),
+            "{}\n"
+        );
         assert_eq!(
             with_draw(&[], |d| yaml(d, &Json::Array(vec![Json::Array(vec![])]))),
             "- []\n"
@@ -664,7 +690,10 @@ mod tests {
 
     #[test]
     fn a_list_of_mappings_keeps_the_dash_and_the_next_keys_aligned() {
-        let value = Json::Array(vec![Json::object([("a", Json::Int(1)), ("b", Json::Int(2))])]);
+        let value = Json::Array(vec![Json::object([
+            ("a", Json::Int(1)),
+            ("b", Json::Int(2)),
+        ])]);
         assert_eq!(
             with_draw(&[], |d| yaml(d, &value)),
             "- \"a\": 1\n  \"b\": 2\n"
@@ -705,10 +734,7 @@ mod tests {
 
     #[test]
     fn toml_writes_tables_and_arrays_of_tables_and_inlines_the_rest() {
-        let tables = Json::object([(
-            "t",
-            Json::Array(vec![Json::object([("a", Json::Int(1))])]),
-        )]);
+        let tables = Json::object([("t", Json::Array(vec![Json::object([("a", Json::Int(1))])]))]);
         assert_eq!(toml(&tables), "[[t]]\na = 1\n");
         let mixed = Json::object([(
             "m",
@@ -729,8 +755,18 @@ mod tests {
             assert!(literal_safe(yes), "{yes:?}");
         }
         for no in [
-            "", "a", "\n", "a\n\n", "\nb\n", " a\n", "\ta\n", "a\tb\n", "a\u{2028}b\n",
-            "a\u{feff}b\n", "a\u{1}b\n", "a\rb\n",
+            "",
+            "a",
+            "\n",
+            "a\n\n",
+            "\nb\n",
+            " a\n",
+            "\ta\n",
+            "a\tb\n",
+            "a\u{2028}b\n",
+            "a\u{feff}b\n",
+            "a\u{1}b\n",
+            "a\rb\n",
         ] {
             assert!(!literal_safe(no), "{no:?}");
         }
@@ -743,7 +779,11 @@ mod tests {
         let without = string_spellings("one\ntwo");
         assert!(without.contains("|-\n  one\n  two"), "{without:?}");
         // A text no block holds is never one.
-        assert!(string_spellings("one\n\ntwo\n\n").iter().all(|s| !s.starts_with('|')));
+        assert!(
+            string_spellings("one\n\ntwo\n\n")
+                .iter()
+                .all(|s| !s.starts_with('|'))
+        );
     }
 
     #[test]
@@ -771,12 +811,19 @@ mod tests {
             Json::object([("k", Json::object([("l", ints())]))]),
             Json::object([("k", Json::object([("l", Json::object::<String>([]))]))]),
             Json::object([("k", Json::object([("l", Json::Array(vec![]))]))]),
-            Json::object([("k", Json::Array(vec![Json::object([("l", ints()), ("m", a())])]))]),
+            Json::object([(
+                "k",
+                Json::Array(vec![Json::object([("l", ints()), ("m", a())])]),
+            )]),
             Json::Array(vec![Json::object([
                 ("l", ints()),
                 ("m", Json::object([("n", ints())])),
             ])]),
-            Json::Array(vec![Json::object::<String>([]), ints(), Json::Array(vec![])]),
+            Json::Array(vec![
+                Json::object::<String>([]),
+                ints(),
+                Json::Array(vec![]),
+            ]),
         ]
     }
 

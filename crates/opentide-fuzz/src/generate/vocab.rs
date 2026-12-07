@@ -122,3 +122,44 @@ pub fn document(draw: &mut Draw<'_, '_>) -> Document {
         fault,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arbitrary::Unstructured;
+
+    fn version_text_for(first: u8) -> String {
+        let mut data = vec![first];
+        data.extend([9; 40]);
+        let mut u = Unstructured::new(&data);
+        version_text(&mut Draw::new(&mut u))
+    }
+
+    #[test]
+    fn version_text_is_a_number_a_version_or_one_of_the_near_misses() {
+        // Every fill byte is 9: a digit range reaches its top, a wide one
+        // lands somewhere inside.
+        let want = [
+            "9",
+            "9.9",
+            "",
+            " 9.9",
+            "9.9.9",
+            "9.",
+            "-9.9",
+            "4294967299.9",
+        ];
+        for (arm, want) in want.into_iter().enumerate() {
+            let text = version_text_for(u8::try_from(arm).unwrap());
+            if arm == 2 {
+                let (major, minor) = text.split_once('.').expect("a dot");
+                assert!(major.parse::<u64>().expect("a number") > 99, "{text}");
+                assert_eq!(minor, "9");
+            } else {
+                assert_eq!(text, want, "arm {arm}");
+            }
+        }
+        let mut u = Unstructured::new(&[]);
+        assert_eq!(version_text(&mut Draw::new(&mut u)), "0");
+    }
+}
