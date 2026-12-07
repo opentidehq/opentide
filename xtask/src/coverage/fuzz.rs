@@ -797,21 +797,30 @@ fn replay_filter(target: Option<&str>) -> Option<String> {
     target.map(|name| format!("test(={name}_saved) | test(={name}_random)"))
 }
 
-/// The replay, instrumented, over `target` alone or, `None`, over every target.
-fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
-    let envs = replay_envs(args, target);
-    let filter = replay_filter(target);
-    let mut command = vec![
+/// The arguments of `cargo llvm-cov` for one replay: the whole replay binary, or
+/// only the tests `filter` keeps.
+fn replay_args(filter: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = [
         "nextest",
         "--no-report",
         "--package",
         HARNESS,
         "--test",
         "replay",
-    ];
-    if let Some(filter) = &filter {
-        command.extend(["-E", filter]);
+    ]
+    .map(str::to_owned)
+    .into();
+    if let Some(filter) = filter {
+        args.extend(["-E".to_owned(), filter.to_owned()]);
     }
+    args
+}
+
+/// The replay, instrumented, over `target` alone or, `None`, over every target.
+fn replay(root: &Path, args: &MeasureArgs, target: Option<&str>) -> Result<()> {
+    let envs = replay_envs(args, target);
+    let command = replay_args(replay_filter(target).as_deref());
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
     llvm_cov(root, &envs, &command)
 }
 
@@ -1226,6 +1235,25 @@ end_of_record
         );
         // Every target: the whole binary, as before.
         assert_eq!(replay_filter(None), None);
+    }
+
+    #[test]
+    fn the_filter_goes_to_nextest_after_the_binary_and_only_when_given() {
+        let whole = replay_args(None);
+        assert_eq!(
+            whole,
+            [
+                "nextest",
+                "--no-report",
+                "--package",
+                "opentide-fuzz",
+                "--test",
+                "replay"
+            ]
+        );
+        let one = replay_args(Some("test(=kql_saved)"));
+        assert_eq!(one[..6], whole[..]);
+        assert_eq!(one[6..], ["-E", "test(=kql_saved)"]);
     }
 
     #[test]
