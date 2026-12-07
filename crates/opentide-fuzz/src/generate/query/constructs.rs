@@ -290,6 +290,9 @@ fn falco_writes_each_transformer_and_a_bare_word() {
     assert!(words.len() > 20, "words: {}", words.len());
     assert!(
         all.iter().any(|t| t.match_indices(" = ").any(|(at, _)| {
+            if t[..at].ends_with("evt.type") {
+                return false;
+            }
             let rest = &t[at + 3..];
             let token: String = rest
                 .chars()
@@ -375,6 +378,17 @@ fn yara_conditions_use_every_term_form() {
     assert!(
         any_has(&all, " : ( # > 1 )") || any_has(&all, " : ( @ < 1000 )"),
         "for .. of a set"
+    );
+    // for_term's range arm: `(1..n)`, where the fallback of a loop with no
+    // string to count is `(1..3)` and never another bound.
+    assert!(
+        all.iter()
+            .any(|t| t.match_indices(" in (1..").any(|(at, _)| {
+                let n = &t[at + " in (1..".len()..];
+                n.starts_with(|c: char| matches!(c, '1' | '2' | '4'..='9'))
+                    && n[1..].starts_with(')')
+            })),
+        "a loop over a range"
     );
     // int_expr arm 2: a parenthesised sum on the right of `uint32(0) <op>`
     // (`offset` writes the same sum, but never after a comparison).
