@@ -10,7 +10,7 @@ description: "crates/opentide-fuzz-engine replaces cargo-fuzz and libFuzzer with
 | Status | Accepted; implemented ([#2761](https://github.com/opentidehq/opentide/issues/2761)) |
 | Date | 2026-12-05 |
 | Decision | [#2759](https://github.com/opentidehq/opentide/issues/2759) (the epic), [#2761](https://github.com/opentidehq/opentide/issues/2761) |
-| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores, signatures, dictionaries and minimisation (implemented); [#2786](https://github.com/opentidehq/opentide/issues/2786) removes the one advisory exception |
+| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores, signatures, dictionaries and minimisation (implemented); the one advisory exception is accepted risk with a tripwire ([`supply-chain.md`](../supply-chain.md), closed [#2786](https://github.com/opentidehq/opentide/issues/2786)) |
 
 ## Context
 
@@ -102,9 +102,12 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
    with no new `skip`: the tree adds no second version of a crate we ship. One advisory fails:
    RUSTSEC-2025-0141, `bincode` 2.0.1 (its team ceased development), through `libafl`. The
    engine is a tool (`publish = false`, in no wheel, package or binary), `libafl` serialises its
-   own state with it, and the exception in `deny.toml` carries its reason and its follow-up,
-   [#2786](https://github.com/opentidehq/opentide/issues/2786): drop it when `libafl` moves off
-   `bincode`.
+   own state with it, and the exception in `deny.toml` is accepted risk under the policy in
+   [`supply-chain.md`](../supply-chain.md) (an unmaintained advisory reached only through a tool
+   that ships in no artifact): its reason names the path and the upstream issue,
+   [LibAFL#3273](https://github.com/AFLplusplus/LibAFL/issues/3273), and no issue of ours tracks
+   it. CI's `-D advisory-not-detected` removes it: the check fails when a `libafl` release without
+   `bincode` is locked.
 
 ## Consequences
 
@@ -273,7 +276,7 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   instrumented: 771,211 counters in one region):
   - **Tree.** `cargo tree -p libafl -p libafl_bolts -e normal,build --target all` lists no `cc`,
     `cmake` or `bindgen`; libafl adds 64 crates, and `cargo deny check` (0.20.2) passes with one
-    exception, RUSTSEC-2025-0141 (#2786). Engine, libafl, hooks and `magic` build with
+    exception, RUSTSEC-2025-0141 (accepted risk, supply-chain.md). Engine, libafl, hooks and `magic` build with
     `CC=/bin/false CXX=/bin/false AR=/bin/false` in 38.7 s. `kql` cannot: `zstd-sys` is a host
     build-dependency of `opentide-dataset` (absent from `cargo tree -e normal`), and `ring` is
     in the normal tree through the connectors: both are code under test building its own,
