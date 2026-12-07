@@ -441,7 +441,8 @@ here, as the workspace has no `mutants` dependency). The working loop is the
 
 The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
 asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most
-200 mutants a crate, drawn by the ISO week, in shards packed as the nightly's) and judges each by
+30 mutants a crate, drawn by the ISO week, `--shuffle`d, in shards packed as the nightly's, after a
+canary mutant the replay must catch) and judges each by
 `cargo nextest run -p opentide-fuzz --test replay` over the saved inputs and the nightly's corpus. A
 survivor is code the replay reaches without noticing a change, or does not reach. The report lists them
 and files one issue per crate with new survivors, labelled `fuzz-mutants` (the keys of the nightly's

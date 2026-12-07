@@ -5,7 +5,8 @@ name: Engine fuzz weekly
 # committing a corpus or a result: they are artifacts of this run.
 #
 # 1. The mutation score of the replay. cargo-mutants mutates a sample of each parser
-#    crate's functions (at most 200 mutants a crate, drawn by the ISO week) and judges
+#    crate's functions (30 mutants a crate: a mutant takes about 180 s, so 30 fill a shard's
+#    100-minute box; drawn by the ISO week, and run `--shuffle`d as the nightly's are) and judges
 #    each one by the replay alone, `cargo nextest run -p opentide-fuzz --test replay`
 #    over the saved inputs and the corpus (`OPENTIDE_FUZZ_CORPUS`). The sample is packed
 #    into shards as the nightly's mutants are (scripts/ci/nightly_mutants.py), each
@@ -33,9 +34,9 @@ on:
   workflow_dispatch:
     inputs:
       per-crate:
-        description: "Mutants sampled from each parser crate"
+        description: "Mutants sampled from each parser crate (30 at about 180 s fit a 100-minute box)"
         type: string
-        default: "200"
+        default: "30"
       crates:
         description: "Parser crates to mutate, comma-separated (empty: all)"
         type: string
@@ -75,7 +76,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_BRANCH: ${{ inputs.corpus-branch || github.ref_name }}
-      PER_CRATE: ${{ inputs.per-crate || '200' }}
+      PER_CRATE: ${{ inputs.per-crate || '30' }}
       CRATES: ${{ inputs.crates }}
       # `cargo mutants --list` reads the manifests only: the runner's stable cargo.
       RUSTUP_TOOLCHAIN: stable
@@ -167,6 +168,19 @@ jobs:
       - name: Baseline, the replay on the unmutated tree
         timeout-minutes: 40
         run: cargo nextest run --package opentide-fuzz --locked --profile mutants --test replay -E "${REPLAY_FILTER}"
+      # The canary: one mutant the replay is known to catch (a replaced return in Kibana
+      # KQL's entry point, which the saved corpus reaches). If it survives, the replay is
+      # no judge in this run, and the shard fails before it spends its box.
+      - name: Canary, a mutant the replay must catch
+        run: |
+          python3 scripts/ci/weekly_fuzz.py canary-args > "${RUNNER_TEMP}/canary.txt"
+          mapfile -t canary < "${RUNNER_TEMP}/canary.txt"
+          status=0
+          cargo mutants --in-place "${canary[@]}" --baseline skip --timeout-multiplier 3 \
+            --caught --unviable --cargo-test-arg=--profile=mutants \
+            --output replay-canary -- --test replay -E "${REPLAY_FILTER}" || status=$?
+          case "${status}" in 0 | 2 | 3) ;; *) echo "::error::the canary: cargo mutants exited ${status}"; exit 1 ;; esac
+          python3 scripts/ci/weekly_fuzz.py canary-check --out replay-canary
       # 0: all caught; 2: some missed; 3: some timed out; 124 and 137: the time box
       # ended it. Anything else (a build failure, a usage error) fails the shard.
       - name: The shard's mutants, time-boxed
@@ -177,7 +191,7 @@ jobs:
             > "${RUNNER_TEMP}/replay-scope.txt"
           mapfile -t scope < "${RUNNER_TEMP}/replay-scope.txt"
           timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
-            cargo mutants --in-place "${scope[@]}" --baseline skip --timeout-multiplier 3 \
+            cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout-multiplier 3 \
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output replay-shard -- --test replay -E "${REPLAY_FILTER}" || status=$?
           echo "${status}" > replay-shard/status
@@ -359,3 +373,50 @@ jobs:
           path: oracle-reports
       - name: The vendor oracles' disagreements
         run: python3 scripts/ci/weekly_fuzz.py summary --reports oracle-reports
+
+  # One issue per oracle and signature of a disagreement, deduped by key (label
+  # `fuzz-differential`, state=all: a closed one is never filed again), at most three a run.
+  # The workflow does not fail on a disagreement: the summary and a `::warning::` each list it.
+  differential-report:
+    name: Differential issues
+    needs: [differential, oracles]
+    if: always() && needs.differential.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two reports at once would both read the known keys before either files.
+    concurrency:
+      group: differential-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per new signature of a disagreement
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oracle-feed-reports-*
+          path: oracle-reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-oracle-feed
+          path: fuzz-oracle-feed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-differential
+          path: release-differential
+      - name: Open the issues
+        run: |
+          mkdir -p oracle-reports
+          args=()
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            args+=(--file-issues)
+          else
+            args+=(--known)
+          fi
+          python3 scripts/ci/weekly_fuzz.py differential-report --reports oracle-reports \
+            --feed fuzz-oracle-feed --release-report release-differential/release-differential.json \
+            --queries release-differential/fuzz-feed/queries.jsonl "${args[@]}"

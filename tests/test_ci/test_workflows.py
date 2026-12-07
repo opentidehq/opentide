@@ -40,6 +40,7 @@ WRITES = {
     ("nightly.yml", "fuzz"): {"issues"},
     ("engine-fuzz.yml", "report"): {"issues"},
     ("engine-fuzz-weekly.yml", "replay-report"): {"issues"},
+    ("engine-fuzz-weekly.yml", "differential-report"): {"issues"},
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
@@ -382,11 +383,15 @@ def test_the_nightly_is_one_workflow() -> None:
     assert nightly | {"gate"} <= set(jobs["nightly-report"]["needs"])
 
 
+def order_of(job: dict[Any, Any], name: str) -> int:
+    return [s.get("name", "") for s in job["steps"]].index(name)
+
+
 def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one_job() -> None:
     """The replay's mutants and the differentials cost runner-hours: on a schedule or by hand,
     never on a pull request or a push. The mutants are sharded by the plan and time-boxed like
     the nightly's; the replay is the one judge, with its own baseline (cargo-mutants' would
-    run the mutated crate's tests); only the report writes; the last release is the pinned
+    run the mutated crate's tests); only the two report jobs write; the last release is the pinned
     one and the vendor oracles are oracle.yml's, fed the week's entries."""
     path = WORKFLOWS / "engine-fuzz-weekly.yml"
     workflow = load(path)
@@ -394,18 +399,22 @@ def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one
     jobs = workflow["jobs"]
     assert {
         j for j, job in jobs.items() if (job.get("permissions") or {}).get("issues") == "write"
-    } == {"replay-report"}
+    } == {"replay-report", "differential-report"}
     assert jobs["plan"]["permissions"] == {"contents": "read", "actions": "read"}
     assert jobs["differential"]["permissions"] == {"contents": "read", "actions": "read"}
     shards = jobs["replay"]
     assert shards["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.shards) }}"
     assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["max-parallel"] <= 12
     script = next(
-        str(s["run"]) for s in shards["steps"] if "cargo mutants" in str(s.get("run", ""))
+        str(s["run"]) for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed"
     )
     assert 'timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m"' in script
     assert "weekly_fuzz.py mutants-args --plan replay-plan" in script and '"${scope[@]}"' in script
     assert "--baseline skip" in script and "-- --test replay -E" in script
+    assert "--shuffle" in script
+    canary = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Canary"))
+    assert "canary-check" in canary["run"] and "canary-args" in canary["run"]
+    assert order_of(shards, canary["name"]) < order_of(shards, "The shard's mutants, time-boxed")
     assert "--cargo-test-arg=--profile=mutants" in script
     baseline = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Baseline"))
     assert "--package opentide-fuzz" in baseline["run"] and "--test replay" in baseline["run"]

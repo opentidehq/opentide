@@ -918,3 +918,206 @@ def test_the_summary_lists_each_oracles_disagreements(tmp_path: Path) -> None:
     assert "| kql | Kusto.Language | 7 | 1 |" in text and "| yara | YARA-X 1.23.0 | 7 | 0 |" in text
     assert "| `a.kql` | accepts | rejects (x) |" in text
     assert "No oracle reported" in "\n".join(wf.vendor_rows(tmp_path / "none"))
+
+
+# --- The canary, the cap, the broken binary, the annotations -----------------------
+
+
+def test_the_canary_is_one_mutant_judged_by_the_replay() -> None:
+    argv = wf.canary_arguments()
+    assert argv[:4] == ["--package", "opentide-kuery", "--test-package", "opentide-fuzz"]
+    assert argv[argv.index("-f") + 1] == "crates/opentide-kuery/src/lib.rs"
+    pattern = argv[argv.index("--re") + 1]
+    assert re.search(pattern, 'crates/opentide-kuery/src/lib.rs:21:5: replace cut -> &str with ""')
+    assert not re.search(
+        pattern, 'crates/opentide-kuery/src/lib.rs:21:5: replace cut -> &str with "xyzzy"'
+    )
+
+
+def canary_out(tmp_path: Path, **outcomes: list[str]) -> argparse.Namespace:
+    out = tmp_path / "canary" / "mutants.out"
+    out.mkdir(parents=True)
+    for outcome, names in outcomes.items():
+        (out / f"{outcome}.txt").write_text("".join(f"{n}\n" for n in names))
+    return argparse.Namespace(out=tmp_path / "canary")
+
+
+def test_a_caught_canary_passes_and_a_surviving_or_untested_one_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert wf.canary_check(canary_out(tmp_path / "a", caught=["m"])) == 0
+    assert wf.canary_check(canary_out(tmp_path / "b", caught=["m"], missed=["n"])) == 1
+    assert "survived: n" in capsys.readouterr().out
+    assert wf.canary_check(canary_out(tmp_path / "c", unviable=["m"])) == 1
+    assert "no judge" in capsys.readouterr().out
+    assert wf.canary_check(argparse.Namespace(out=tmp_path / "none")) == 1
+
+
+def test_a_run_has_at_most_three_new_issues_and_the_rest_fold_into_the_last() -> None:
+    assert wf.MAX_ISSUES == 3
+    groups = [nm.Group(title="", reference=f"c{i}", mutants=[object()] * (9 - i)) for i in range(7)]
+    folded = wf.fold_groups(groups, wf.MAX_ISSUES)
+    assert [g.reference for g in folded] == ["c0", "c1", "5 more crates"]
+
+
+def test_every_query_unreadable_from_one_binary_is_a_failure_not_zero_disagreements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    class Broken(FakeBinaries):
+        def __call__(self, argv: Sequence[str], cwd: Path | None = None, timeout: float = 0) -> Any:
+            if "release" in argv[0] and "validate" in argv:
+                return subprocess.CompletedProcess(argv, 127, "not a binary", "")
+            return super().__call__(argv, cwd, timeout)
+
+    monkeypatch.setattr(wf, "_call", Broken())
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text("".join(json.dumps(r) + "\n" for r in rows_for("T | take 1", "T | wher")))
+    args = argparse.Namespace(queries=queries, old=Path("release/opentide"), new=Path("target/x"),
+                              tag="v1.2.0", out=tmp_path / "o.json", limit=0, jobs=1)  # fmt: skip
+    assert wf.compare_command(args) == 1
+    assert "the last release answered every one of the 2 queries" in capsys.readouterr().out
+    # One unreadable answer among readable ones is a difference, not a broken run.
+    result = wf.Comparison(total=2, unreadable_old=1)
+    assert result.broken == ""
+    assert wf.Comparison(total=2, unreadable_new=2).broken == "the current binary"
+    assert wf.Comparison().broken == ""
+
+
+def test_a_disagreement_is_a_warning_annotation_with_its_data_escaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert wf.annotate("warning", "a: b, c", "x\ny%") == "::warning title=a%3A b%2C c::x%0Ay%25"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(wf, "_call", FakeBinaries())
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text("".join(json.dumps(r) + "\n" for r in rows_for("T | where x")))
+    args = argparse.Namespace(queries=queries, old=Path("release/opentide"), new=Path("target/x"),
+                              tag="v1.2.0", out=tmp_path / "o.json", limit=0, jobs=1)  # fmt: skip
+    assert wf.compare_command(args) == 0
+    assert capsys.readouterr().out.count("::warning title=Differential against v1.2.0") == 1
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "oracle-feed-kql.json").write_text(json.dumps({
+        "language": "kql", "reference": "Kusto.Language", "queries": 3,
+        "disagreements": [
+            {"id": "a.kql", "ours": "rejects (kql_parse_error: m)", "theirs": "accepts"}
+        ],
+    }))  # fmt: skip
+    assert wf.summary_command(argparse.Namespace(reports=reports)) == 0
+    assert (
+        "::warning title=kql against Kusto.Language::a.kql: ours rejects" in capsys.readouterr().out
+    )
+
+
+def test_a_stale_pin_is_a_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    fake, _ = release_gh(b"binary", latest="v1.3.0")
+    wf.fetch_release(
+        argparse.Namespace(out=tmp_path / "bin", pin=pin_file(tmp_path, b"binary")), run_gh=fake
+    )
+    assert (
+        "::notice::The last release pin is v1.2.0, the latest release is v1.3.0"
+        in capsys.readouterr().out
+    )
+
+
+# --- Issues for the differentials' findings ----------------------------------------
+
+
+def differential_inputs(tmp_path: Path) -> argparse.Namespace:
+    reports, feed = tmp_path / "reports", tmp_path / "feed"
+    (reports / "kql").mkdir(parents=True)
+    (feed / "kql").mkdir(parents=True)
+    (feed / "kql" / "a.kql").write_text(".create table X (a:string) | take 100")
+    (feed / "kql" / "b.kql").write_text(".drop table X")
+    (reports / "kql" / "oracle-feed-kql.json").write_text(json.dumps({
+        "language": "kql", "reference": "Kusto.Language", "queries": 9,
+        "disagreements": [
+            {"id": "a.kql", "ours": "rejects (kql_parse_error: unexpected)", "theirs": "accepts"},
+            {"id": "b.kql", "ours": "rejects (kql_parse_error: other words)", "theirs": "accepts"},
+        ],
+    }))  # fmt: skip
+    release = tmp_path / "diff.json"
+    release.write_text(json.dumps({"tag": "v1.2.0", "disagreements": [
+        {"id": "r" * 64, "target": "kql", "kind": "acceptance", "added": ["error:kql_parse_error"],
+         "removed": [], "old": "accepts", "new": "rejects"},
+    ]}))  # fmt: skip
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text(json.dumps({"id": "r" * 64, "text": "T | where x"}) + "\n")
+    return argparse.Namespace(reports=reports, feed=feed, release_report=release, queries=queries,
+                              file_issues=True, known=False)  # fmt: skip
+
+
+def test_findings_are_grouped_by_oracle_and_signature_not_by_the_querys_words(
+    tmp_path: Path,
+) -> None:
+    args = differential_inputs(tmp_path)
+    found = wf.findings_of(args.reports, args.feed, args.release_report, args.queries)
+    assert [(f.signature, len(f.entries)) for f in found] == [
+        ("kql|rejects (kql_parse_error|accepts", 2),
+        ("release|kql|acceptance|+error:kql_parse_error|-", 1),
+    ]
+    assert found[0].minimal[3] == ".drop table X"
+    assert found[1].entries[0][3] == "T | where x"
+    assert found[0].key != found[1].key and len(found[0].key) == 16
+
+
+def test_one_issue_per_new_signature_deduped_by_key_under_its_own_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    args = differential_inputs(tmp_path)
+    gh = FakeGh()
+    assert wf.differential_report(args, run_gh=gh) == 0
+    assert len(gh.filed) == 2
+    for issue in gh.filed:
+        assert issue["labels"] == ["area:fuzzing", "fuzz-differential"]
+        assert re.search(r"<!-- fuzz-differential-keys: [0-9a-f]{16} -->\n$", issue["body"])
+    vendor = next(i for i in gh.filed if "Kusto.Language" in i["title"])
+    assert ".drop table X" in vendor["body"] and "2 entries" in vendor["body"]
+    assert all("labels=fuzz-differential" in q and "state=all" in q for q in gh.queried)
+    keys = [re.search(r"keys: ([0-9a-f]+) ", i["body"]).group(1) for i in gh.filed]
+    again = FakeGh([f"<!-- fuzz-differential-keys: {k} -->" for k in keys])
+    wf.differential_report(args, run_gh=again)
+    assert again.filed == []
+
+
+def test_differential_issues_are_capped_and_the_rest_fold_into_the_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "oracle-feed-kql.json").write_text(json.dumps({
+        "language": "kql", "reference": "Kusto.Language", "queries": 9,
+        "disagreements": [
+            {"id": f"{i}.kql", "ours": f"rejects (code_{i}: m)", "theirs": "accepts"}
+            for i in range(6)
+        ],
+    }))  # fmt: skip
+    args = argparse.Namespace(reports=reports, feed=None, release_report=None, queries=None,
+                              file_issues=True, known=False)  # fmt: skip
+    gh = FakeGh()
+    wf.differential_report(args, run_gh=gh)
+    assert len(gh.filed) == 3
+    assert "4 more signatures" in gh.filed[-1]["title"]
+    assert len(re.search(r"keys: ([0-9a-f ]+) -->", gh.filed[-1]["body"]).group(1).split()) == 4
+
+
+def test_off_development_the_differential_report_files_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    args = differential_inputs(tmp_path)
+    args.file_issues, args.known = False, True
+    gh = FakeGh()
+    wf.differential_report(args, run_gh=gh)
+    assert gh.filed == [] and "not filed" in (tmp_path / "summary.md").read_text()

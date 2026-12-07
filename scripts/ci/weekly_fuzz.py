@@ -98,8 +98,12 @@ PARSER_CRATES = (
 )
 #: The package whose tests judge each mutant: the replay of the saved inputs.
 TEST_PACKAGE = "opentide-fuzz"
-#: Mutants drawn from each crate.
-PER_CRATE = 200
+#: Mutants drawn from each crate: a crate's sample must fit a shard's 100-minute box
+#: (nightly.yml's MUTANTS_MINUTES), the build and baseline before it included. A mutant took
+#: about 180 s in the first run's log (60 to 330 s of build, 120 s of replay), so 30 mutants
+#: are 90 minutes and a bigger sample is a box the time ends. `--shuffle` makes what a box
+#: reaches a sample, as the nightly's: not the alphabetically first files every week.
+PER_CRATE = 30
 #: Seconds a mutant of the replay takes (the crate and the harness rebuild, then the replay;
 #: the first run's log: 60 to 330 of build and 120 of test): the plan's estimate.
 REPLAY_SECONDS = 180.0
@@ -109,8 +113,9 @@ LABEL = "fuzz-mutants"
 KEY_MARKER = re.compile(r"<!-- fuzz-mutants-keys: ([0-9a-f ]+) -->")
 #: Every issue also carries the fuzzing epic's label.
 LABELS = ("area:fuzzing", LABEL)
-#: The most issues one week files; the rest fold into one.
-MAX_ISSUES = 10
+#: The most new issues one run files, of each report, until the score is baselined; the rest
+#: fold into the last one.
+MAX_ISSUES = 3
 #: The epic every issue names.
 EPIC = "#2759"
 SHARDS_FILE = "shards.json"
@@ -468,6 +473,48 @@ def ensure_epic_label(run_gh: Run, repo: str) -> None:
     nf.ensure_labels(run_gh, repo)
 
 
+# --- The canary ----------------------------------------------------------------
+
+#: A mutant the replay is known to catch, which each shard runs before its sample: the
+#: first `cut` of Kibana KQL's parser entry point, replaced by "" (the saved corpus's
+#: `kuery` inputs reach it). If it survives, the replay is no judge in this run.
+CANARY_PACKAGE = "opentide-kuery"
+CANARY_FILE = "crates/opentide-kuery/src/lib.rs"
+CANARY_FILTER = rust_regex('replace cut -> &str with ""')[1:-1]
+
+
+def canary_arguments() -> list[str]:
+    """cargo-mutants' arguments for the canary: its one mutant, judged as the sample is."""
+    return ["--package", CANARY_PACKAGE, "--test-package", TEST_PACKAGE, "-f", CANARY_FILE,
+            "--re", CANARY_FILTER]  # fmt: skip
+
+
+def canary_args_command(_: argparse.Namespace) -> int:
+    sys.stdout.write("".join(f"{a}\n" for a in canary_arguments()))
+    return 0
+
+
+def canary_check(args: argparse.Namespace) -> int:
+    """Fails unless the canary's mutant was tested and caught."""
+    out = args.out / "mutants.out"
+
+    def lines(name: str) -> list[str]:
+        path = out / f"{name}.txt"
+        return (
+            [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+            if path.is_file()
+            else []
+        )
+
+    caught, missed = lines("caught") + lines("timeout"), lines("missed")
+    if missed or not caught:
+        what = f"survived: {missed[0]}" if missed else "was not tested (the filter matched nothing)"
+        sys.stdout.write(f"::error::The canary mutant {what}: the replay is no judge in this run\n")
+        return 1
+    sys.stdout.write(f"The canary was caught: {caught[0]}\n")
+    return 0
+
+
 # --- The corpora the week reads ------------------------------------------------
 
 #: How long before the current corpus the previous one is taken: a week's entries are
@@ -671,6 +718,10 @@ def fetch_release(args: argparse.Namespace, run_gh: Run = gh) -> int:
         latest = run_gh("api", f"repos/{repo}/releases/latest", "--jq", ".tag_name").strip()
     note = f"Last release pinned: {pin.tag} (`{pin.asset}`, SHA-256 `{pin.sha256[:16]}…` verified)."
     if latest and latest != pin.tag:
+        sys.stdout.write(
+            f"::notice::The last release pin is {pin.tag}, the latest release is {latest}: "
+            "update scripts/ci/last_release.toml\n"
+        )
         note += (
             f"\n\n> The latest release is {latest}: update `scripts/ci/last_release.toml` "
             "(tag, asset, sha256 from the release's SHA256SUMS)."
@@ -827,6 +878,10 @@ def check_query(
     return Outcome.read(done.returncode, done.stdout)
 
 
+#: `Outcome.failure` of an answer that is no `--json` document.
+UNREADABLE = ("not json", "not an object")
+
+
 @dataclass
 class Comparison:
     """A run's result: the queries compared and where the two versions differ."""
@@ -834,6 +889,21 @@ class Comparison:
     total: int = 0
     by_target: dict[str, int] = field(default_factory=dict)
     differences: list[Difference] = field(default_factory=list)
+    #: Queries each binary answered with something that is not `--json`'s document.
+    unreadable_old: int = 0
+    unreadable_new: int = 0
+
+    @property
+    def broken(self) -> str:
+        """Which binary answered every query with no JSON ('' when neither did): the run
+        compared nothing, and agreement would be silence."""
+        if not self.total:
+            return ""
+        if self.unreadable_old == self.total:
+            return "the last release"
+        if self.unreadable_new == self.total:
+            return "the current binary"
+        return ""
 
     @property
     def disagreements(self) -> list[Difference]:
@@ -865,10 +935,22 @@ def compare_all(
             result.total += 1
             target = str(row["target"])
             result.by_target[target] = result.by_target.get(target, 0) + 1
+            result.unreadable_old += before.failure in UNREADABLE
+            result.unreadable_new += after.failure in UNREADABLE
             found = compare_outcomes(row, before, after, old_catalog, new_catalog)
             if found is not None:
                 result.differences.append(found)
     return result
+
+
+def annotate(level: str, title: str, message: str) -> str:
+    """A workflow command (`::warning title=...::...`) with its data escaped."""
+
+    def escape(text: str, properties: bool = False) -> str:
+        text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        return text.replace(":", "%3A").replace(",", "%2C") if properties else text
+
+    return f"::{level} title={escape(title, True)}::{escape(message)}"
 
 
 def describe(outcome: Outcome) -> str:
@@ -930,6 +1012,18 @@ def compare_command(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     summarise(render_comparison(result, args.tag))
+    for d in result.disagreements:
+        sys.stdout.write(
+            annotate("warning", f"Differential against {args.tag}: {d.target}",
+                     f"{d.id[:12]}: last release {describe(d.old)}; current {describe(d.new)}")
+            + "\n"
+        )  # fmt: skip
+    if result.broken:
+        sys.stdout.write(
+            f"::error::{result.broken} answered every one of the {result.total} queries with "
+            "something that is not JSON: nothing was compared\n"
+        )
+        return 1
     return 0
 
 
@@ -946,6 +1040,14 @@ def difference_json(d: Difference) -> dict[str, Any]:
 
 
 # --- The vendor feed's reports and the one summary -----------------------------
+
+
+def read_reports(folder: Path) -> list[dict[str, Any]]:
+    """The oracles' feed reports under `folder`, by file name."""
+    return [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(folder.glob("**/oracle-feed-*.json"))
+    ]
 
 
 def vendor_rows(folder: Path) -> list[str]:
@@ -985,6 +1087,159 @@ def vendor_rows(folder: Path) -> list[str]:
 
 def summary_command(args: argparse.Namespace) -> int:
     lines = vendor_rows(args.reports) if args.reports else []
+    summarise("\n".join(lines) + "\n")
+    for report in read_reports(args.reports) if args.reports else []:
+        for row in report["disagreements"]:
+            sys.stdout.write(
+                annotate("warning", f"{report['language']} against {report['reference']}",
+                         f"{row['id']}: ours {row['ours']}; {report['reference']} {row['theirs']}")
+                + "\n"
+            )  # fmt: skip
+    return 0
+
+
+# --- Issues for the differentials' findings ------------------------------------
+
+#: The label of those issues, and the hidden marker of their keys (a key is the hash of a
+#: finding's signature, so a signature is filed once, open or closed).
+DIFF_LABEL = "fuzz-differential"
+DIFF_MARKER = re.compile(r"<!-- fuzz-differential-keys: ([0-9a-f ]+) -->")
+DIFF_LABELS = ("area:fuzzing", DIFF_LABEL)
+
+
+@dataclass
+class Finding:
+    """The entries of one reference that disagree with the engine the same way."""
+
+    reference: str
+    signature: str
+    #: (entry id, what the engine said, what the reference said, the query).
+    entries: list[tuple[str, str, str, str]] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return hashlib.sha256(self.signature.encode()).hexdigest()[:16]
+
+    @property
+    def minimal(self) -> tuple[str, str, str, str]:
+        """The shortest query: the smallest reproduction."""
+        return min(self.entries, key=lambda e: (len(e[3]), e[0]))
+
+
+def vendor_signature(language: str, ours: str, theirs: str) -> str:
+    """A vendor disagreement's signature: the language, the engine's verdict and codes (not
+    the message, which names the query's own words) and the reference's verdict."""
+    return f"{language}|{ours.split(':')[0].strip()}|{theirs.split()[0] if theirs.split() else ''}"
+
+
+def release_signature(row: Mapping[str, Any]) -> str:
+    return (f"release|{row['target']}|{row['kind']}|+{','.join(sorted(row['added']))}"
+            f"|-{','.join(sorted(row['removed']))}")  # fmt: skip
+
+
+def findings_of(
+    reports: Path | None, feed: Path | None, release: Path | None, queries: Path | None
+) -> list[Finding]:
+    """The disagreements of the oracles' reports and of the release comparison, by signature."""
+    found: dict[str, Finding] = {}
+    for report in read_reports(reports) if reports and reports.is_dir() else []:
+        language = report["language"]
+        for row in report["disagreements"]:
+            path = (feed / language / row["id"]) if feed else None
+            text = (
+                path.read_text(encoding="utf-8", errors="replace")
+                if path and path.is_file()
+                else ""
+            )
+            signature = vendor_signature(language, row["ours"], row["theirs"])
+            finding = found.setdefault(signature, Finding(report["reference"], signature))
+            finding.entries.append((row["id"], row["ours"], row["theirs"], text))
+    if release and release.is_file():
+        document = json.loads(release.read_text(encoding="utf-8"))
+        texts: dict[str, str] = {}
+        if queries and queries.is_file():
+            for line in queries.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    texts[str(row["id"])] = str(row["text"])
+        for row in document.get("disagreements", []):
+            signature = release_signature(row)
+            finding = found.setdefault(
+                signature, Finding(f"the last release {document['tag']}", signature)
+            )
+            finding.entries.append((row["id"], row["new"], row["old"], texts.get(row["id"], "")))
+    return sorted(found.values(), key=lambda f: (-len(f.entries), f.signature))
+
+
+def render_finding(
+    finding: Finding, run_url: str, extra: Sequence[Finding] = ()
+) -> tuple[str, str]:
+    """The title and body of the issue for a finding (and the signatures folded into it)."""
+    everything = [finding, *extra]
+    entry_id, ours, theirs, text = finding.minimal
+    count = len(finding.entries)
+    kind = "the current binary and" if finding.signature.startswith("release") else "the engine and"
+    if extra:
+        title = f"Fuzz differential: {len(everything)} more signatures"
+    else:
+        title = f"Fuzz differential: {kind} {finding.reference} disagree ({finding.signature})"
+    lines = [
+        f"The weekly fuzz differentials ([run]({run_url}), part of {EPIC}) found entries of the "
+        f"nightly's corpus on which {kind} {finding.reference} disagree, with the signature "
+        f"`{finding.signature}` ({count} entr{'y' if count == 1 else 'ies'}).",
+        "",
+        f"The shortest, `{entry_id}`:",
+        "",
+        nm._fenced(text.strip() or "(the query is not in the run's artifacts)", ""),
+        "",
+        f"- the current side: {nm._code_span(ours)}",
+        f"- {finding.reference}: {nm._code_span(theirs)}",
+        "",
+        "Either the engine is wrong, or the difference is one to list "
+        "(`crates/testdata/oracles/exceptions.toml` for a vendor, the release's own change for "
+        "the last release). The run's artifacts hold every entry.",
+    ]
+    if extra:
+        lines += [
+            "",
+            "Also in this run:",
+            *[f"- `{f.signature}` ({len(f.entries)})" for f in extra],
+        ]
+    keys = " ".join(f.key for f in everything)
+    return title, "\n".join(lines) + f"\n\n<!-- fuzz-differential-keys: {keys} -->\n"
+
+
+def differential_report(args: argparse.Namespace, run_gh: Run = gh) -> int:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
+    findings = findings_of(args.reports, args.feed, args.release_report, args.queries)
+    known = (
+        nm.known_keys(run_gh, repo, DIFF_LABEL, DIFF_MARKER)
+        if args.file_issues or args.known
+        else set()
+    )
+    new = [f for f in findings if f.key not in known]
+    lines = [
+        f"### Differential issues: {len(findings)} signature(s), "
+        f"{len(findings) - len(new)} already reported, {len(new)} new\n"
+    ]
+    issues = [(f, []) for f in new[:MAX_ISSUES]]
+    if len(new) > MAX_ISSUES:
+        # The ones past the cap fold into the last issue.
+        folded = new[MAX_ISSUES - 1 :]
+        issues = [*issues[: MAX_ISSUES - 1], (folded[0], folded[1:])]
+    if issues and args.file_issues:
+        nm.ensure_label(
+            run_gh, repo, DIFF_LABEL, "Disagreements the weekly fuzz differentials found"
+        )
+        ensure_epic_label(run_gh, repo)
+    for finding, extra in issues:
+        title, body = render_finding(finding, run_url, extra)
+        if args.file_issues:
+            lines.append(f"- [{title}]({nm.file_issue(run_gh, repo, title, body, DIFF_LABELS)})")
+        else:
+            lines.append(f"- {title} (not filed: `--file-issues` is off)")
     summarise("\n".join(lines) + "\n")
     return 0
 
@@ -1035,6 +1290,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--out", type=Path, default=Path("release-differential.json"))
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--jobs", type=int, default=4)
+    p = commands.add_parser("canary-args", help="the canary mutant's arguments, one a line")
+    p = commands.add_parser("canary-check", help="fail unless the canary was caught")
+    p.add_argument("--out", type=Path, default=Path("replay-canary"))
+    p = commands.add_parser("differential-report", help="an issue per signature of a finding")
+    p.add_argument("--reports", type=Path, help="the oracles' feed reports")
+    p.add_argument("--feed", type=Path, help="the vendor feed (the queries)")
+    p.add_argument("--release-report", type=Path, help="release-differential.json")
+    p.add_argument("--queries", type=Path, help="queries.jsonl")
+    p.add_argument("--file-issues", action="store_true")
+    p.add_argument("--known", action="store_true", help="read the known keys anyway")
     p = commands.add_parser("summary", help="the vendor feed's reports, in the summary")
     p.add_argument("--reports", type=Path)
     args = parser.parse_args(argv)
@@ -1046,6 +1311,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "new-entries": new_entries,
         "release": fetch_release,
         "compare": compare_command,
+        "canary-args": canary_args_command,
+        "canary-check": canary_check,
+        "differential-report": differential_report,
         "summary": summary_command,
     }
     return handlers[args.command](args)
