@@ -33,20 +33,6 @@ pub fn language(target: &str) -> Option<LanguageId> {
 /// comparison words and the literals a query is made of.
 fn extra(language: LanguageId) -> &'static [&'static str] {
     match language {
-        LanguageId::Kql => &[
-            "and",
-            "or",
-            "not",
-            "has",
-            "contains",
-            "startswith",
-            "endswith",
-            "in",
-            "!in",
-            "between",
-            "=~",
-            "!~",
-        ],
         LanguageId::Spl => &[
             "AND",
             "OR",
@@ -324,6 +310,87 @@ mod tests {
             let dictionary = tokens(target);
             for word in [&b"&a0 "[..], b"*a0", b"*a0, "] {
                 assert!(dictionary.iter().any(|token| token == word), "{target}");
+            }
+        }
+    }
+
+    /// The words of `extra` that neither the highlight table nor the catalog of the language lists.
+    fn only_in_extra(language: LanguageId) -> Vec<&'static str> {
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        if let Some(table) = opentide_highlight::keywords(language) {
+            listed.extend(table.iter().map(|(token, _)| *token));
+        }
+        listed.extend(opentide_highlight::function_names(language).iter().copied());
+        extra(language)
+            .iter()
+            .copied()
+            .filter(|word| !listed.contains(word))
+            .collect()
+    }
+
+    #[test]
+    fn the_words_only_the_extras_know_are_in_the_dictionary_of_their_language() {
+        let pinned: &[(LanguageId, &[&str])] = &[
+            (LanguageId::Spl, &["index=", "earliest=", "latest="]),
+            (LanguageId::Esql, &["is null", "is not null"]),
+            (LanguageId::Eql, &["true", "false", "null"]),
+            (
+                LanguageId::Yara,
+                &[
+                    "true",
+                    "false",
+                    "filesize",
+                    "entrypoint",
+                    "uint8",
+                    "uint32",
+                    "all of them",
+                ],
+            ),
+            (
+                LanguageId::Yaral,
+                &["true", "false", "$e", "$e.metadata.event_type"],
+            ),
+        ];
+        for (language, words) in pinned {
+            // The tables do not list them: only `extra` can put them in.
+            assert_eq!(&only_in_extra(*language), words, "{language:?}");
+            let tokens = language_tokens(*language);
+            for word in *words {
+                assert!(
+                    tokens.iter().any(|token| token == word.as_bytes()),
+                    "{language:?}: `{word}` is not in the dictionary"
+                );
+            }
+        }
+        // KQL has no extras: its highlight table lists every word its lexer reads as one.
+        let kql = language_tokens(LanguageId::Kql);
+        for word in [
+            "and",
+            "or",
+            "not",
+            "has",
+            "contains",
+            "startswith",
+            "endswith",
+            "in",
+            "!in",
+            "between",
+            "=~",
+            "!~",
+        ] {
+            assert!(
+                kql.iter().any(|token| token == word.as_bytes()),
+                "kql: `{word}`"
+            );
+        }
+        // Every word `extra` adds is in, whatever the tables hold.
+        for language in LanguageId::QUERY_LANGUAGES {
+            let tokens = language_tokens(*language);
+            for word in extra(*language) {
+                assert!(
+                    tokens.iter().any(|token| token == word.as_bytes()),
+                    "{language:?}: `{word}` is not in the dictionary"
+                );
             }
         }
     }
