@@ -493,4 +493,41 @@ mod tests {
             (Some((vec![(15, 16)], false)), 17)
         );
     }
+
+    #[test]
+    fn negation_follows_groups_and_the_not_keyword() {
+        assert_eq!(
+            scanned("NOT (sourcetype=a OR sourcetype=b) sourcetype=c"),
+            ["c"]
+        );
+        assert_eq!(scanned("NOT (x=1) sourcetype=b"), ["b"]);
+        assert_eq!(scanned("(sourcetype=a) sourcetype=b"), ["a", "b"]);
+        assert_eq!(scanned("NOT sourcetype=a sourcetype=b"), ["b"]);
+        // `NOT` at the end of the text, with nothing after it, reads nothing past it.
+        assert_eq!(scanned("sourcetype=a NOT"), ["a"]);
+        assert_eq!(scanned("not"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_term_that_starts_with_punctuation_is_skipped_whole() {
+        assert_eq!(scanned("=x sourcetype=a"), ["a"]);
+        assert_eq!(scanned("a -b sourcetype=a"), ["a"]);
+        assert_eq!(scanned("-\"x sourcetype=bad\" sourcetype=good"), ["good"]);
+    }
+
+    #[test]
+    fn term_values_edges() {
+        let tv = |s: &str| term_values(s, 10, s.len());
+        assert_eq!(tv("sourcetype!= a"), (Some((vec![], true)), 14));
+        assert_eq!(tv("sourcetype!x"), (None, 12));
+        assert_eq!(tv("sourcetype:abc"), (None, 14));
+        assert_eq!(tv("sourcetype IN(a)"), (Some((vec![(14, 15)], false)), 16));
+        assert_eq!(
+            tv("sourcetype IN ((a))"),
+            (Some((vec![(16, 17)], false)), 18)
+        );
+        for s in ["sourcetype", "sourcetype ", "sourcetype  \n"] {
+            assert_eq!(tv(s), (None, 10), "{s:?}");
+        }
+    }
 }

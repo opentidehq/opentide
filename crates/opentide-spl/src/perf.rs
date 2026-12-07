@@ -867,4 +867,62 @@ mod tests {
         assert!(quote_closes(b"'ab'", 0, 4, &mut [None; 2]));
         assert!(!quote_closes(b"'ab\"", 0, 4, &mut [None; 2]));
     }
+
+    #[test]
+    fn search_terms_splits_words_phrases_macros_and_subsearches() {
+        use TermKind::{Macro, Quoted, Word};
+        let cases: &[(&str, usize, &[(&str, TermKind)])] = &[
+            ("a  b", 4, &[("a", Word), ("b", Word)]),
+            ("[x y] z", 7, &[("z", Word)]),
+            ("[x y", 4, &[]),
+            ("x [a \"b c\" d", 12, &[("x", Word)]),
+            ("[a [b] c", 8, &[]),
+            ("[a [b] c] d", 11, &[("d", Word)]),
+            ("[a b] c [d e] f", 15, &[("c", Word), ("f", Word)]),
+            ("[a \"x]\" b] c", 12, &[("c", Word)]),
+            ("[a ' b", 6, &[]),
+            ("[a `m` b] c", 11, &[("c", Word)]),
+            ("] x", 3, &[("x", Word)]),
+            ("(a,b|c)", 7, &[("a", Word), ("b", Word), ("c", Word)]),
+            ("\"abc def", 8, &[("\"abc", Word), ("def", Word)]),
+            ("x'y z", 5, &[("x", Word), ("'y", Word), ("z", Word)]),
+            ("f=\"a b", 6, &[("f=", Word), ("\"a", Word), ("b", Word)]),
+            ("f=\"a\" b", 7, &[("f=\"a\"", Word), ("b", Word)]),
+            ("f=\"a b\"", 5, &[("f=", Word), ("\"a", Word)]),
+            ("a\"b c\"", 6, &[("a", Word), ("\"b c\"", Quoted)]),
+            ("\"a\" \"b\"", 7, &[("\"a\"", Quoted), ("\"b\"", Quoted)]),
+            ("\"a b\" c", 4, &[("\"a", Word), ("b", Word)]),
+            ("`m` x", 5, &[("`m`", Macro), ("x", Word)]),
+            ("a `m` b", 7, &[("a", Word), ("`m`", Macro), ("b", Word)]),
+            ("`m", 2, &[("m", Word)]),
+            ("abcdef", 3, &[("abc", Word)]),
+            ("x [a] y", 5, &[("x", Word)]),
+        ];
+        for (src, end, want) in cases {
+            let got: Vec<_> = search_terms(src, 0, *end)
+                .into_iter()
+                .map(|t| (&src[t.start..t.end], t.kind))
+                .collect();
+            assert_eq!(&got, want, "{src:?} up to {end}");
+        }
+    }
+
+    #[test]
+    fn quote_closes_remembers_the_first_unclosed_quote_of_each_kind() {
+        // An unclosed quote is remembered under its own kind.
+        let mut seen = [None; 2];
+        assert!(!quote_closes(b"\"ab", 0, 3, &mut seen));
+        assert_eq!(seen, [Some(0), None]);
+        let mut seen = [None; 2];
+        assert!(!quote_closes(b"'ab", 0, 3, &mut seen));
+        assert_eq!(seen, [None, Some(0)]);
+        // A quote after a remembered one of its kind has no close; the other kind is not affected.
+        let text = b"\"a \"b\" 'c'";
+        assert!(!quote_closes(text, 3, text.len(), &mut [Some(0), None]));
+        assert!(quote_closes(text, 7, text.len(), &mut [Some(0), None]));
+        // A quote at the remembered position itself is scanned again.
+        assert!(quote_closes(text, 3, text.len(), &mut [Some(3), None]));
+        assert!(!quote_closes(text, 3, text.len(), &mut [Some(2), None]));
+        assert!(quote_closes(text, 3, text.len(), &mut [Some(4), None]));
+    }
 }

@@ -1166,4 +1166,24 @@ mod tests {
         assert_eq!(toks("` stray a.b", "by"), ["a.b"]);
         assert_eq!(toks("[ a.b ] c.d", "by"), ["c.d"]);
     }
+
+    #[test]
+    fn field_tokens_skip_quoted_text_and_comparisons() {
+        fn toks<'a>(s: &'a str, w: &str) -> Vec<&'a str> {
+            field_tokens(s, 0, s.len(), w)
+                .into_iter()
+                .map(|(a, b)| &s[a..b])
+                .collect()
+        }
+        assert_eq!(toks("\"x a.b\" c.d", "by"), ["c.d"]);
+        assert_eq!(toks("'x a.b' c.d", "by"), ["c.d"]);
+        assert_eq!(toks("x-a.b c.d", "by"), ["c.d"]);
+        assert_eq!(toks("x.y == 1", "eval"), ["x.y"]);
+        assert!(toks("x.y=1", "eval").is_empty());
+        assert!(toks("x.y = 1", "fieldformat").is_empty());
+        // A token at the start of a later part of the text is judged by that part's start.
+        let s = "ab c.d";
+        let got = field_tokens(s, 3, s.len(), "by");
+        assert_eq!(got, [(3, 6)]);
+    }
 }
