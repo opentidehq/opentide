@@ -133,6 +133,12 @@ proof fn lemma_decimal_nonnegative(s: Seq<u8>)
 /// `text` read as a decimal id ([`decimal_id`]): `None` for a sign (`+42`,
 /// `-5`, which `str::parse::<i64>` takes), a blank, any other byte, an empty
 /// text or a value past `i64::MAX` (#2940, the trap of #2592).
+#[expect(
+    clippy::len_zero,
+    clippy::manual_range_contains,
+    clippy::cast_lossless,
+    reason = "Verus reasons about `len`, comparisons and `as`, not `is_empty`, `RangeInclusive::contains` or `From`"
+)]
 pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
     ensures
         r is Some <==> decimal_id(text@),
@@ -1024,6 +1030,11 @@ mod tests {
     /// either records the tenant's id or fails): kept here so that #2939,
     /// which drops the string, changes them knowingly.
     #[test]
+    #[expect(
+        clippy::type_complexity,
+        clippy::too_many_lines,
+        reason = "a table test: its rows, each of six columns"
+    )]
     fn what_each_connector_meant_is_what_the_state_does() {
         #[derive(Clone, Copy)]
         enum Meant {
@@ -1045,30 +1056,127 @@ mod tests {
         let text = |id: &str| StateChange::Record(RemoteId::Text(id.into()));
         let rows: [(Keeps, Meant, Operation, Option<&str>, &str, StateChange); 13] = [
             // Reached: a create records the tenant's id.
-            (gone, Meant::Record("r1"), Operation::Create, None, "", text("r1")),
-            (sysdig, Meant::Record("17"), Operation::Create, None, "", StateChange::Record(RemoteId::Int(17))),
+            (
+                gone,
+                Meant::Record("r1"),
+                Operation::Create,
+                None,
+                "",
+                text("r1"),
+            ),
+            (
+                sysdig,
+                Meant::Record("17"),
+                Operation::Create,
+                None,
+                "",
+                StateChange::Record(RemoteId::Int(17)),
+            ),
             // An update keeps the stored id, or records the id of a rule
             // created again.
-            (gone, Meant::Keep, Operation::Update, Some("r1"), "r1", StateChange::Keep),
-            (gone, Meant::Record("r2"), Operation::Update, Some("r1"), "r1", text("r2")),
-            (sysdig, Meant::Keep, Operation::Update, Some("17"), "17", StateChange::Keep),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                Meant::Record("r2"),
+                Operation::Update,
+                Some("r1"),
+                "r1",
+                text("r2"),
+            ),
+            (
+                sysdig,
+                Meant::Keep,
+                Operation::Update,
+                Some("17"),
+                "17",
+                StateChange::Keep,
+            ),
             // A disable keeps, or forgets a rule the tenant lost.
-            (gone, Meant::Keep, Operation::Disable, Some("r1"), "r1", StateChange::Keep),
-            (gone, Meant::Forget, Operation::Disable, Some("r1"), "r1", StateChange::Forget),
-            (sysdig, Meant::Forget, Operation::Disable, Some("17"), "17", StateChange::Forget),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Keep,
+            ),
+            (
+                gone,
+                Meant::Forget,
+                Operation::Disable,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                sysdig,
+                Meant::Forget,
+                Operation::Disable,
+                Some("17"),
+                "17",
+                StateChange::Forget,
+            ),
             // A delete forgets, whatever was said.
-            (gone, Meant::Forget, Operation::Delete, Some("r1"), "r1", StateChange::Forget),
-            (gone, Meant::Keep, Operation::Delete, Some("r1"), "r1", StateChange::Forget),
+            (
+                gone,
+                Meant::Forget,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Delete,
+                Some("r1"),
+                "r1",
+                StateChange::Forget,
+            ),
             // Not reached: a `Forget` or `Keep` on a create reads as `NoId`,
             // and on Graylog a `Keep` on a create records the uuid as the
             // definition id.
-            (gone, Meant::Forget, Operation::Create, None, "", StateChange::NoId),
-            (gone, Meant::Keep, Operation::Create, None, "", StateChange::NoId),
-            (keeps(PlatformId::Graylog), Meant::Keep, Operation::Create, None, uuid, text(uuid)),
+            (
+                gone,
+                Meant::Forget,
+                Operation::Create,
+                None,
+                "",
+                StateChange::NoId,
+            ),
+            (
+                gone,
+                Meant::Keep,
+                Operation::Create,
+                None,
+                "",
+                StateChange::NoId,
+            ),
+            (
+                keeps(PlatformId::Graylog),
+                Meant::Keep,
+                Operation::Create,
+                None,
+                uuid,
+                text(uuid),
+            ),
         ];
-        for (at, (keeps, meant, operation, stored, rule_id, expected)) in rows.into_iter().enumerate() {
+        for (at, (keeps, meant, operation, stored, rule_id, expected)) in
+            rows.into_iter().enumerate()
+        {
             let outcome = DeployOutcome::new(encoded(meant, rule_id), operation);
-            assert_eq!(StateChange::of(&outcome, &plan(stored, keeps)), expected, "row {at}");
+            assert_eq!(
+                StateChange::of(&outcome, &plan(stored, keeps)),
+                expected,
+                "row {at}"
+            );
         }
     }
 }
