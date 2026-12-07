@@ -280,4 +280,228 @@ mod tests {
         assert_eq!(skip_hidden_at(text, 2, text.len()), Some(5));
         assert_eq!(skip_hidden_at("`x`", 0, 3), Some(3));
     }
+
+    /// Installs `spans` as the table of `text` for the closure, whatever the text really holds, so
+    /// that an answer from the table can be told from the scan's.
+    fn with_fake_table<R>(text: &str, spans: Vec<Span>, f: impl FnOnce() -> R) -> R {
+        let table = Table {
+            at: text.as_ptr() as usize,
+            len: text.len(),
+            spans,
+        };
+        let before = SPANS.with(|s| s.replace(Some(table)));
+        let out = f();
+        SPANS.with(|s| *s.borrow_mut() = before);
+        out
+    }
+
+    fn span(start: usize, end: usize, kind: Kind) -> Span {
+        Span { start, end, kind }
+    }
+
+    #[test]
+    fn a_span_starting_at_the_start_answers_with_its_own_end() {
+        // Real text: a macro at 0..3 and a comment at 4..; the table says otherwise.
+        let text = "`a` ```c``` \"q\" `b`";
+        let n = text.len();
+        let fake = vec![
+            span(0, 2, Kind::Macro),
+            span(4, 6, Kind::Comment),
+            span(12, 14, Kind::Quote),
+        ];
+        with_fake_table(text, fake, || {
+            assert_eq!(skip_hidden_at(text, 0, n), Some(2));
+            assert_eq!(macro_end_at(text, 0, n), Some(2));
+            assert_eq!(comment_end_at(text, 4, n), Some(6));
+            assert_eq!(quote_end_at(text, 12, n), 14);
+            // A span of another kind is no answer for the other lookups (the table is trusted).
+            assert_eq!(comment_end_at(text, 0, n), None);
+            assert_eq!(macro_end_at(text, 4, n), None);
+            assert_eq!(quote_end_at(text, 0, n), skip_end_quoted(text, 0, n));
+        });
+    }
+
+    fn skip_end_quoted(text: &str, i: usize, end: usize) -> usize {
+        end_quoted(text.as_bytes(), i, end)
+    }
+
+    #[test]
+    fn a_span_reaching_past_the_bound_is_scanned_not_looked_up() {
+        let text = "`a` ```c``` x";
+        let fake = vec![span(0, 3, Kind::Macro), span(4, 11, Kind::Comment)];
+        with_fake_table(text, fake, || {
+            // bound 2 cuts the macro at 0..3: the scan answers (no closing backtick before 2).
+            assert_eq!(skip_hidden_at(text, 0, 2), skip_hidden(text, 0, 2));
+            assert_eq!(macro_end_at(text, 0, 2), macro_end(text.as_bytes(), 0, 2));
+            assert_eq!(comment_end_at(text, 4, 8), skip_comment(text, 4, 8));
+            // The bound equal to the span's end is within it.
+            assert_eq!(skip_hidden_at(text, 0, 3), Some(3));
+            assert_eq!(macro_end_at(text, 0, 3), Some(3));
+            assert_eq!(comment_end_at(text, 4, 11), Some(11));
+        });
+    }
+
+    #[test]
+    fn a_start_outside_every_span_opens_nothing() {
+        let text = "`a` ```c``` \"q\"";
+        let n = text.len();
+        // The table holds no span: nothing opens, though the text has three.
+        with_fake_table(text, Vec::new(), || {
+            assert_eq!(skip_hidden_at(text, 0, n), None);
+            assert_eq!(macro_end_at(text, 0, n), None);
+            assert_eq!(comment_end_at(text, 4, n), None);
+            assert_eq!(skip_hidden_at(text, 12, n), None);
+        });
+        // The table ends at 3: the position 3 (a backtick) is past the span, not inside it.
+        with_fake_table(text, vec![span(0, 3, Kind::Macro)], || {
+            assert_eq!(skip_hidden_at(text, 4, n), None);
+            assert_eq!(comment_end_at(text, 4, n), None);
+            assert_eq!(macro_end_at(text, 4, n), None);
+        });
+    }
+
+    #[test]
+    fn a_start_where_a_span_ends_is_outside_it() {
+        let text = "`a``b`";
+        with_fake_table(text, vec![span(0, 3, Kind::Macro)], || {
+            assert_eq!(skip_hidden_at(text, 3, 6), None);
+            assert_eq!(macro_end_at(text, 3, 6), None);
+        });
+    }
+
+    #[test]
+    fn a_start_inside_a_span_is_scanned() {
+        let text = "``` `m` ``` \"q\"";
+        let n = text.len();
+        // The table has one span over the whole comment; the macro inside it is found by the scan.
+        with_fake_table(text, vec![span(0, 11, Kind::Comment)], || {
+            assert_eq!(skip_hidden_at(text, 4, n), skip_hidden(text, 4, n));
+            assert_eq!(macro_end_at(text, 4, n), macro_end(text.as_bytes(), 4, n));
+            assert_eq!(skip_hidden_at(text, 4, n), Some(7));
+            assert_eq!(macro_end_at(text, 4, n), Some(7));
+        });
+    }
+
+    #[test]
+    fn the_table_is_read_only_for_its_own_text() {
+        let text = "`a` `b`";
+        let n = text.len();
+        let fake = vec![span(0, 2, Kind::Macro)];
+        with_fake_table(text, fake, || {
+            assert_eq!(skip_hidden_at(text, 0, n), Some(2));
+            // A text of the same length at another address.
+            let other = String::from(text);
+            assert_eq!(skip_hidden_at(&other, 0, n), Some(3));
+            // The same address, a shorter text.
+            assert_eq!(
+                skip_hidden_at(text.get(..6).unwrap_or_default(), 0, 6),
+                Some(3)
+            );
+        });
+    }
+
+    #[test]
+    fn a_quote_span_ending_inside_the_bound_is_looked_up() {
+        let text = "\"ab\" cd";
+        with_fake_table(text, vec![span(0, 2, Kind::Quote)], || {
+            assert_eq!(quote_end_at(text, 0, 8), 2);
+            // A quote at the bound is not looked up, nor one past it.
+            assert_eq!(quote_end_at(text, 0, 0), end_quoted(text.as_bytes(), 0, 0));
+        });
+        // No real span ends before it starts, but the table's answer at the bound itself must not
+        // be read: a start at the bound is outside the text it scans.
+        with_fake_table(text, vec![span(3, 1, Kind::Quote)], || {
+            assert_eq!(quote_end_at(text, 3, 3), end_quoted(text.as_bytes(), 3, 3));
+        });
+        with_fake_table(text, vec![span(4, 5, Kind::Quote)], || {
+            assert_eq!(quote_end_at(text, 4, 3), end_quoted(text.as_bytes(), 4, 3));
+        });
+    }
+
+    fn spare_buffer() -> (usize, *const Span) {
+        SPARE.with(|s| {
+            let s = s.borrow();
+            (s.capacity(), s.as_ptr())
+        })
+    }
+
+    #[test]
+    fn a_dropped_scope_puts_the_table_before_it_back() {
+        let outer = "`a`";
+        let inner = "`b` `c`";
+        assert!(SPANS.with(|s| s.borrow().is_none()));
+        let first = scope(outer);
+        assert!(matches!(lookup(outer, 0), Some(Found::Start(_))));
+        {
+            let _second = scope(inner);
+            assert!(matches!(lookup(inner, 4), Some(Found::Start(_))));
+            assert!(lookup(outer, 0).is_none());
+        }
+        assert!(matches!(lookup(outer, 0), Some(Found::Start(_))));
+        assert!(lookup(inner, 4).is_none());
+        drop(first);
+        assert!(SPANS.with(|s| s.borrow().is_none()));
+    }
+
+    #[test]
+    fn a_dropped_scope_leaves_its_buffer_for_the_next_analysis() {
+        SPARE.with(|s| *s.borrow_mut() = Vec::new());
+        let text = "\"a\" \"b\" \"c\"";
+        let table_ptr;
+        {
+            let _scope = scope(text);
+            table_ptr = SPANS.with(|s| s.borrow().as_ref().map(|t| t.spans.as_ptr()));
+        }
+        let (capacity, ptr) = spare_buffer();
+        assert!(capacity >= 3, "{capacity}");
+        assert_eq!(Some(ptr), table_ptr);
+        // The next scope fills that buffer.
+        let _next = scope(text);
+        assert_eq!(
+            SPANS.with(|s| s.borrow().as_ref().map(|t| t.spans.as_ptr())),
+            table_ptr
+        );
+    }
+
+    #[test]
+    fn a_buffer_past_the_limit_is_given_back() {
+        SPARE.with(|s| *s.borrow_mut() = Vec::new());
+        let text = "'a'".repeat(KEPT + 1);
+        {
+            let _scope = scope(&text);
+        }
+        assert_eq!(spare_buffer().0, 0);
+        let text = "'a'".repeat(KEPT);
+        {
+            let _scope = scope(&text);
+        }
+        assert!(spare_buffer().0 >= KEPT);
+    }
+
+    #[test]
+    fn a_smaller_buffer_does_not_replace_a_larger_or_equal_one() {
+        // Two scopes at once, each with its own buffer of capacity 4.
+        SPARE.with(|s| *s.borrow_mut() = Vec::with_capacity(4));
+        let text = "\"a\"";
+        let first = scope(text);
+        let second = scope(text);
+        let second_ptr = SPANS.with(|s| s.borrow().as_ref().map(|t| t.spans.as_ptr()));
+        drop(second);
+        let kept = spare_buffer();
+        assert_eq!(Some(kept.1), second_ptr);
+        assert_eq!(kept.0, 4);
+        // Dropping the first (also capacity 4, a different buffer) keeps the one in the spare.
+        drop(first);
+        assert_eq!(Some(spare_buffer().1), second_ptr);
+        // A larger buffer replaces a smaller one.
+        SPARE.with(|s| *s.borrow_mut() = Vec::new());
+        let big = "\"a\" \"b\" \"c\" \"d\" \"e\"";
+        let small = "\"a\"";
+        let outer = scope(big);
+        let inner = scope(small);
+        drop(inner);
+        let small_cap = spare_buffer().0;
+        drop(outer);
+        assert!(spare_buffer().0 > small_cap);
+    }
 }

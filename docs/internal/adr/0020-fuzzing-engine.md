@@ -10,7 +10,7 @@ description: "crates/opentide-fuzz-engine replaces cargo-fuzz and libFuzzer with
 | Status | Accepted; implemented ([#2761](https://github.com/opentidehq/opentide/issues/2761)) |
 | Date | 2026-12-05 |
 | Decision | [#2759](https://github.com/opentidehq/opentide/issues/2759) (the epic), [#2761](https://github.com/opentidehq/opentide/issues/2761) |
-| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores, signatures, dictionaries and minimisation (implemented); [#2786](https://github.com/opentidehq/opentide/issues/2786) removes the one advisory exception |
+| Issues | [#2759](https://github.com/opentidehq/opentide/issues/2759); the harness it runs, [#2760](https://github.com/opentidehq/opentide/issues/2760); [#2762](https://github.com/opentidehq/opentide/issues/2762) adds restarts, several cores, signatures, dictionaries and minimisation (implemented); the one advisory exception is accepted risk with a tripwire ([`supply-chain.md`](../supply-chain.md), closed [#2786](https://github.com/opentidehq/opentide/issues/2786)) |
 
 ## Context
 
@@ -102,9 +102,12 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
    with no new `skip`: the tree adds no second version of a crate we ship. One advisory fails:
    RUSTSEC-2025-0141, `bincode` 2.0.1 (its team ceased development), through `libafl`. The
    engine is a tool (`publish = false`, in no wheel, package or binary), `libafl` serialises its
-   own state with it, and the exception in `deny.toml` carries its reason and its follow-up,
-   [#2786](https://github.com/opentidehq/opentide/issues/2786): drop it when `libafl` moves off
-   `bincode`.
+   own state with it, and the exception in `deny.toml` is accepted risk under the policy in
+   [`supply-chain.md`](../supply-chain.md) (an unmaintained advisory reached only through a tool
+   that ships in no artifact): its reason names the path and the upstream issue,
+   [LibAFL#3273](https://github.com/AFLplusplus/LibAFL/issues/3273), and no issue of ours tracks
+   it. CI's `-D advisory-not-detected` removes it: the check fails when a `libafl` release without
+   `bincode` is locked.
 
 ## Consequences
 
@@ -118,8 +121,18 @@ that `cargo xtask fuzz` builds and runs. AddressSanitizer is dropped.**
   the first, and one that breaks instrumentation or the loop fails both.
 - CmpLog is not complete: a comparison against a constant the input is too short to hold is logged
   but cannot be solved by replacement alone (an input that is exactly the first constant has no
-  bytes for the second), so a seed can fail where its neighbours succeed. `smoke`'s seed is one
-  that solves `magic`; the figure for the others is in the evidence.
+  bytes for the second), so a seed can fail where its neighbours succeed, and `smoke` tries four
+  fixed seeds (15 s each, the budget it had) and passes when one solves it. What it is for still
+  fails it: `cargo xtask fuzz smoke --no-cmplog` runs the engine without comparison tracing, and
+  no seed solves `magic` then.
+- Whether `magic` was solved also depended on the instrumented binary's layout, which any change
+  to the crate moves (#3059: seed 1 solved it in 0.2 s on one commit and not in 60 s on the next).
+  The cause was not CmpLog, which logged the right comparison on every layout, but the pruning
+  below: the round that fuzzes did not observe the piece of counters holding the branch the
+  solving input takes, unless the seed touched code in the same piece, so that input showed no new
+  edge and was dropped (`--no-prune` solved it at once). The linker's placement decided it. A
+  pruned round now reads the counters it does not observe after each input and keeps one that hit
+  one.
 - One engine process stops at its first crash: LibAFL's in-process handler saves the input to
   `<out>/crashes` and ends the process (status 134 on a panic, 55 on a signal). `cargo xtask
   fuzz run` is a supervisor over such processes (the next section).
@@ -204,9 +217,12 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   counters observed (the review of #2796 measured 0.67 ns each, and `kql` carries the counters of
   every target). A worker therefore runs in rounds: a scan round loads the corpus over every counter,
   cut into pieces of 256; the round that fuzzes observes only the pieces some input touched;
-  after 100,000 inputs the next scan looks at every counter again, so code that became reachable is
-  not ignored for good. The corpus is on disk, so each round loads it again. Measurements are in the
-  pull request.
+  after 100,000 inputs the next scan looks at every counter again. That scan only runs the corpus,
+  so it cannot find code that only an input outside the corpus reaches; the round therefore reads
+  the counters it does not observe after each input (one OR over them, a few microseconds, against
+  0.67 ns each to observe them), and an input that hit one is written to the corpus and ends the
+  round, so that the scan after it observes that piece (#3059). The corpus is on disk, so each
+  round loads it again. Measurements are in the pull request.
 - **The comparison log is bounded per site** (#2811; `--cmp-per-site`, 4). LLVM's hooks name no call
   site, so a site is stood in for by what repeats at one: the constant of a constant comparison
   (a `switch` logs every case at every call; a hot `x == CONST` logs one constant with a new `x`
@@ -269,7 +285,7 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   instrumented: 771,211 counters in one region):
   - **Tree.** `cargo tree -p libafl -p libafl_bolts -e normal,build --target all` lists no `cc`,
     `cmake` or `bindgen`; libafl adds 64 crates, and `cargo deny check` (0.20.2) passes with one
-    exception, RUSTSEC-2025-0141 (#2786). Engine, libafl, hooks and `magic` build with
+    exception, RUSTSEC-2025-0141 (accepted risk, supply-chain.md). Engine, libafl, hooks and `magic` build with
     `CC=/bin/false CXX=/bin/false AR=/bin/false` in 38.7 s. `kql` cannot: `zstd-sys` is a host
     build-dependency of `opentide-dataset` (absent from `cargo tree -e normal`), and `ring` is
     in the normal tree through the connectors: both are code under test building its own,

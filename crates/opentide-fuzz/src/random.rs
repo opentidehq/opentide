@@ -135,15 +135,17 @@ pub fn run(target: &Target) {
 /// # Panics
 /// When the target does.
 pub fn run_mode(target: &Target, mode: Mode, budget: Duration) {
-    run_mode_within(target, mode, budget, INPUT_DEADLINE);
+    let _ = run_mode_within(target, mode, budget, INPUT_DEADLINE);
 }
 
 /// Runs `target` in `mode`, for `budget`, each input under `deadline`: one that is still running
 /// when it passes ends the process, after saying which input it was (`Watchdog`).
 ///
+/// Returns how many inputs the target was run on (the count its log line reports).
+///
 /// # Panics
 /// When the target does.
-pub fn run_mode_within(target: &Target, mode: Mode, budget: Duration, deadline: Duration) {
+pub fn run_mode_within(target: &Target, mode: Mode, budget: Duration, deadline: Duration) -> u64 {
     // Random inputs run tolerantly: a fault class `known.toml` lists does not
     // stop a run that is looking for others (`known::Scope`).
     let _scope = crate::known::Scope::enter(target.name, false);
@@ -200,6 +202,7 @@ pub fn run_mode_within(target: &Target, mode: Mode, budget: Duration, deadline: 
     }
     // The classes `known.toml` listed that hid a failure in this run.
     crate::known::report(target.name);
+    ran.get()
 }
 
 /// The base of a search's seeds: the clock and the process, so two runs differ.
@@ -458,5 +461,101 @@ mod tests {
             Mode::Reproduce(0x1_0000_0200),
             Duration::ZERO,
         );
+    }
+
+    #[test]
+    fn the_base_seed_is_fnv_1a_of_the_name() {
+        // FNV-1a's published values: the empty input is the offset basis.
+        assert_eq!(base_seed(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(base_seed("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(base_seed("kql"), 0x3df2_3719_367d_f5b7);
+    }
+
+    #[test]
+    fn the_sequence_has_these_seeds() {
+        // splitmix64 over the base and the index, in arbtest's layout. Every
+        // xor, shift and or of the mixer changes some of these.
+        let base = base_seed("kql");
+        let seeds: Vec<u64> = [0, 1, 2, 3, 7, 20]
+            .into_iter()
+            .map(|index| seed_at(base, index))
+            .collect();
+        assert_eq!(
+            seeds,
+            [
+                0x44aa_1bee_0000_0020,
+                0x224e_e06f_0000_0020,
+                0x3efd_835f_0000_0020,
+                0x9eef_a3ba_0000_0028,
+                0x37f9_7f76_0000_0032,
+                0xa270_f9ec_0000_0078,
+            ]
+        );
+        assert_eq!(seed_at(0, 0), 0xe220_a839_0000_0020);
+        assert_eq!(seed_at(0xdead_beef, 5), 0xab20_3e50_0000_0028);
+    }
+
+    #[test]
+    fn distinct_seeds_make_distinct_streams() {
+        // The high half seeds the bytes; two indexes of one base, and one index
+        // of two bases, never share it.
+        let base = base_seed("kql");
+        let randoms: std::collections::BTreeSet<u64> =
+            (0..500).map(|index| seed_at(base, index) >> 32).collect();
+        assert_eq!(randoms.len(), 500);
+        assert_ne!(seed_at(1, 0) >> 32, seed_at(2, 0) >> 32);
+    }
+
+    #[test]
+    fn a_run_counts_the_inputs_it_ran() {
+        let probe = target(counting);
+        let within = |mode, budget| run_mode_within(&probe, mode, budget, Duration::from_secs(30));
+        assert_eq!(within(Mode::Skip, Duration::from_secs(1)), 0);
+        assert_eq!(within(Mode::Reproduce(0x1_0000_0020), Duration::ZERO), 1);
+        assert_eq!(within(Mode::Fixed(9), Duration::ZERO), FIXED_INPUTS);
+        // A search goes on until its budget is spent: many inputs, not one.
+        assert!(within(Mode::Search, Duration::from_millis(50)) > 1);
+    }
+
+    fn first_byte(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        SEEN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(u.arbitrary::<u64>().unwrap_or(0));
+        Ok(())
+    }
+    static SEEN: Mutex<std::collections::BTreeSet<u64>> =
+        Mutex::new(std::collections::BTreeSet::new());
+
+    #[test]
+    fn a_search_runs_a_different_input_each_time() {
+        let probe = Target {
+            name: "probe-distinct",
+            format: 1,
+            run: first_byte,
+        };
+        let ran = run_mode_within(
+            &probe,
+            Mode::Search,
+            Duration::from_millis(100),
+            Duration::from_secs(30),
+        );
+        let seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner).len();
+        assert!(ran > 3, "{ran}");
+        assert!(seen > 3, "{seen} distinct inputs in {ran} runs");
+    }
+
+    #[test]
+    fn run_runs_the_target_as_the_environment_says() {
+        // `run` reads the process's environment: a skip (a zero budget) is the
+        // only plan that runs nothing.
+        let probe = target(counting);
+        let (mode, _) = plan(probe.name, &|name| std::env::var(name).ok());
+        let before = COUNT.load(std::sync::atomic::Ordering::SeqCst);
+        run(&probe);
+        let after = COUNT.load(std::sync::atomic::Ordering::SeqCst);
+        // Other tests share the counter under `cargo test`: it only grows.
+        if mode != Mode::Skip {
+            assert!(after > before, "run did not call the target");
+        }
     }
 }

@@ -357,6 +357,20 @@ mod tests {
     }
 
     #[test]
+    fn the_quote_scans_count_the_bytes_they_read() {
+        let mut lexer = Token::lexer("\"abc\"");
+        while lexer.next().is_some() {}
+        assert!(
+            lexer.extras.reads > 0,
+            "a quoted string is read, not skipped"
+        );
+        // The reads add up over the quotes of one text.
+        let mut twice = Token::lexer("\"abc\" \"abc\"");
+        while twice.next().is_some() {}
+        assert!(twice.extras.reads > lexer.extras.reads);
+    }
+
+    #[test]
     fn the_quote_scans_read_each_byte_once_in_all() {
         let alphabet = ["\"", "\\", "\n", "a", "é", " ", "\\\""];
         for text in small_strings(&alphabet, 7) {

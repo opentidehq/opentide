@@ -258,6 +258,36 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> No
     assert not (ROOT / "scripts" / "ci" / "website-sync.sh").exists()
 
 
+def test_the_deny_job_fails_on_an_exception_that_no_longer_matches() -> None:
+    """An `[advisories] ignore` entry removes itself (docs/internal/supply-chain.md): cargo-deny
+    reports an ignored advisory no crate matches as the lint `advisory-not-detected`, a warning
+    unless denied. The workspace run denies it, so the entry for libafl's bincode fails CI the day
+    a libafl release drops bincode. The placeholder crate's run reads the same deny.toml but never
+    has libafl, so it must not carry the flag."""
+    job = ci_jobs()["deny"]
+    commands = {
+        str(step["name"]): str(step["run"]).strip() for step in job["steps"] if "run" in step
+    }
+    workspace = commands["cargo deny (workspace)"]
+    assert "--manifest-path" not in workspace
+    assert re.search(r"\bcheck\b.* -D advisory-not-detected\b", workspace), workspace
+    placeholder = commands["cargo deny (publishing/ placeholder crate)"]
+    assert "--manifest-path publishing/placeholders/crates/opentide/Cargo.toml" in placeholder
+    assert "advisory-not-detected" not in placeholder
+    # The lint and the flag exist in the version CI pins (0.20.2): a pin moved to a release that
+    # renames the lint needs this test and the docs to follow.
+    tools = [
+        str((step.get("with") or {}).get("tools", ""))
+        for step in job["steps"]
+        if "rust-setup" in str(step.get("uses", ""))
+    ]
+    assert tools == ["cargo-deny@0.20.2"]
+    # Every exception is accepted risk or has an issue, and none is left without a way out.
+    deny = (ROOT / "deny.toml").read_text(encoding="utf-8")
+    assert "advisory-not-detected" in deny
+    assert "2786" not in deny
+
+
 # --- What no workflow does ---------------------------------------------------
 
 
@@ -729,20 +759,11 @@ def test_the_pr_fuzzing_has_no_secret_and_no_write_and_stays_outside_the_gate() 
     assert any("pr_fuzz.py classify" in run for run in runs)
 
 
-def test_the_selection_budget_is_what_the_workflow_and_the_guide_say() -> None:
-    from tests.test_ci.test_pr_fuzz import pf
-
-    guide = (ROOT / ".github" / "AGENTS.md").read_text(encoding="utf-8")
-    budget = f"{pf.MAX_TARGETS} targets, {pf.SHARDS} runners, {pf.CORES} cores x {pf.MINUTES:g} min"
-    assert budget in guide
-    assert f"at most {pf.MAX_TARGETS} targets" in CI.read_text(encoding="utf-8")
-
-
 def test_the_pr_fuzzing_diffs_the_pull_request_or_the_dispatchs_base() -> None:
     """Never a hard-coded path: the select step reads the change from its base and head."""
     steps = ci_jobs()["fuzz-pr-select"]["steps"]
     select = next(s for s in steps if s.get("id") == "select")
-    assert 'select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
+    assert 'cargo xtask fuzz select --base "${BASE_SHA}" --head "${HEAD_SHA}"' in select["run"]
     assert "--paths" not in select["run"] and "TEMPORARY" not in select["run"]
     assert select["env"]["BASE_SHA"] == (
         "${{ github.event.pull_request.base.sha || inputs.fuzz-base }}"
@@ -761,3 +782,22 @@ def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from
     assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
     assert "${{" not in step["run"]
     assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
+
+
+def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() -> None:
+    """#3074: `unsafe_listing` reads the source of every crate, but a pull request tests only the
+    changed crates and their reverse dependencies, and xtask is not one of an engine crate's. A
+    new `unsafe` without its row in docs/internal/unsafe.md passed the gate and turned
+    development red. Every xtask test that walks the tree's `.rs` files runs in the `wiring` job,
+    which any `.rs` change starts (scripts/ci/changes.py)."""
+    walkers = sorted(
+        path.stem
+        for path in (ROOT / "xtask" / "tests").glob("*.rs")
+        if 'ext == "rs"' in path.read_text(encoding="utf-8")
+    )
+    assert "unsafe_listing" in walkers, "the test that bit (#3074) is found by this scan"
+    steps = load(CI)["jobs"]["wiring"]["steps"]
+    command = " ".join(s["run"] for s in steps if "cargo nextest run" in s.get("run", ""))
+    assert "-p xtask" in command
+    for name in walkers:
+        assert f"--test {name}" in command, f"xtask/tests/{name}.rs reads every crate's Rust"

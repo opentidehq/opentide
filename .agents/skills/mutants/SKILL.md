@@ -252,13 +252,56 @@ you mark killed must now be `caught`. Put the run's counts in the PR body, as #1
 
 ## 6. Before review: how strong are this change's tests?
 
-Optional, but cheap for a small change. Run cargo-mutants on your own diff before you ask for
-review, and kill what survives, so the nightly files nothing:
+**Required for a pull request that adds or changes Rust logic** (a function with a branch, a
+comparison, arithmetic or a `match`), test tooling included: `opentide-fuzz`, `opentide-fuzz-engine`
+and `xtask` are held to the same bar. Not needed for a change proven behaviour-preserving with
+`scripts/ast_equivalence.py` (a rename, a move), a doc or comment change, or a change to tests only
+(code under `#[test]` or `#[cfg(test)]` is never mutated). Run cargo-mutants on your own diff before you ask for review, and kill what
+survives, so the nightly files nothing:
 
 ```bash
-git diff origin/development... > /tmp/change.diff
+git diff origin/development... -- '*.rs' > /tmp/change.diff
+# once per crate the change touches
 cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate>
 ```
+
+Every `missed` either gets a test or a written verdict (section 5's table), and the PR body has
+the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. A run that is too slow
+for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
+change adds or changes, and the body says so. If even that runs past about an hour, stop, give the
+functions you covered, and leave the rest to the nightly.
+
+### Write the tests to kill mutants in the first place
+
+One night (#2872: 638 survivors, 2026-12-06, run 47592237533) shows what tests written without this in mind miss.
+Mostly in the fuzz harness, written fast, with tests that ran the code but did not check it:
+
+| Share | Mutant | The test that was missing |
+|---|---|---|
+| 34% | A whole body replaced by a value (`()`, `Ok(())`, `None`, `0`, `String::new()`, `"xyzzy"`, `vec![]`) | Any assertion on the function's exact result. The function ran under a smoke test, or not at all |
+| 21% | A `match` arm deleted | One input per arm, checked against what the wildcard arm would have returned |
+| 22% | `&&`↔`\|\|`, `==`↔`!=`, a guard set to `true`/`false`, `!` deleted | Inputs where exactly one side of the condition holds, both ways |
+| 7% | `<`↔`<=`, `>`↔`>=`, `<`→`==` | The boundary value itself, and one on each side |
+| 14% | `+`→`-`/`*`, `-`→`+`/`/`, shifts and bit operators | Operands that are not 0 or 1, and an asserted offset, length or exact number |
+
+So, while writing the code, for each function you add or change:
+
+1. **Assert what it returns, exactly.** `assert_eq!(f(x), expected)` on a value no default could
+   produce. A test that only checks "did not panic", `is_ok()`, `is_some()` or `!is_empty()` misses
+   most of them: it tells `None` apart, not `Some(0)` from `Some(3)`.
+2. **One case per branch.** Every `match` arm, `if` and guard gets an input that only it takes;
+   name the test for that case.
+3. **Pin each condition and boundary.** For `a && b`: (true, false) and (false, true). For
+   `i < n`: `i == n - 1` and `i == n`.
+4. **Use telling numbers.** Offsets and lengths of 2 or more, multi-byte text where positions are
+   bytes, and zero where an underflow would panic.
+5. **An oracle or a checker must be seen to fail.** Fuzz targets, oracles, validators and
+   lints: a test with a known-bad input that asserts it is **reported**, beside the known-good
+   one. An oracle whose `check` can become `Ok(())` unnoticed finds nothing.
+6. **Generators.** With a fixed seed, assert properties over a range of seeds (each variant
+   appears, the output parses, escaping holds), not one golden output.
+7. **Test in the package that holds the code.** A test in another crate never runs against its
+   mutants (section 2).
 
 ## Anti-patterns
 

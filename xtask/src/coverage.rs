@@ -1031,4 +1031,65 @@ item = "UC-9.9"
             "{text}"
         );
     }
+    #[test]
+    fn a_gate_of_exactly_one_hundred_percent_is_in_range() {
+        let members = [member("schema", "/w/crates/schema")];
+        let text = |default: u8, gate: u8| {
+            format!("default_lines = {default}\n[[gate]]\ncrate = \"schema\"\nlines = {gate}\n")
+        };
+        assert!(check_policy(&policy(&text(100, 100)), &members).is_empty());
+        let over = check_policy(&policy(&text(101, 101)), &members);
+        assert_eq!(over.len(), 2, "{over:?}");
+        assert!(
+            over.iter()
+                .all(|e| matches!(e, PolicyError::OutOfRange { lines: 101, .. }))
+        );
+    }
+
+    #[test]
+    fn a_gate_equal_to_the_default_is_not_below_it() {
+        let members = [member("schema", "/w/crates/schema")];
+        let at = "default_lines = 80\n[[gate]]\ncrate = \"schema\"\nlines = 80\n";
+        assert!(check_policy(&policy(at), &members).is_empty());
+        let below = "default_lines = 80\n[[gate]]\ncrate = \"schema\"\nlines = 79\n";
+        assert!(matches!(
+            check_policy(&policy(below), &members).as_slice(),
+            [PolicyError::BelowDefault {
+                lines: 79,
+                default: 80,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_fuzz_ratchet_and_floors_of_one_hundred_are_in_range() {
+        let members = [member("core", "/w/crates/core")];
+        let text = |ratchet: u8, floor: u8| {
+            format!(
+                "default_lines = 80\n[fuzz]\nratchet = {ratchet}\n[fuzz.floor]\ncore = {floor}\n"
+            )
+        };
+        assert!(check_policy(&policy(&text(100, 100)), &members).is_empty());
+        let over = check_policy(&policy(&text(101, 101)), &members);
+        assert_eq!(over.len(), 2, "{over:?}");
+        assert!(
+            over.iter()
+                .all(|e| matches!(e, PolicyError::FuzzOutOfRange { points: 101, .. }))
+        );
+    }
+
+    #[test]
+    fn a_crate_with_no_lines_never_meets_its_gate() {
+        let row = |count, covered| Row {
+            krate: "k".to_owned(),
+            gate: 0,
+            status: Status::Measured { count, covered },
+        };
+        assert!(
+            !row(0, 0).passed(),
+            "nothing measured is no pass, even at a gate of 0"
+        );
+        assert!(row(1, 0).passed(), "a gate of 0 holds any measured crate");
+    }
 }

@@ -647,4 +647,71 @@ mod tests {
         assert_eq!(info["engine"], crate::VERSION);
         assert_eq!(info["catalog"], "models");
     }
+
+    /// A folder of YAML as the walk meets it: files, a byte-order mark, a file that is
+    /// not UTF-8, a folder, links to a file, to a folder and to nothing, and a pipe.
+    #[cfg(unix)]
+    fn yaml_tree(name: &str) -> PathBuf {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("opentide-lsp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("a.yaml"), "k: 1\n").unwrap();
+        std::fs::write(base.join("b.yml"), "\u{feff}k: 2\n").unwrap();
+        std::fs::write(base.join("c.txt"), "k: 3\n").unwrap();
+        std::fs::write(base.join("bad.yaml"), [0xff, 0xfe, b'\n']).unwrap();
+        std::fs::write(base.join("sub/d.yaml"), "k: 4\n").unwrap();
+        symlink(base.join("a.yaml"), base.join("link.yaml")).unwrap();
+        symlink(base.join("sub"), base.join("dirlink")).unwrap();
+        symlink(base.join("missing.yaml"), base.join("dangling.yaml")).unwrap();
+        symlink(base.join("missing.txt"), base.join("dangling.txt")).unwrap();
+        // A pipe is neither a file nor a folder; the tool may be missing.
+        let _ = std::process::Command::new("mkfifo")
+            .arg(base.join("pipe.yaml"))
+            .status();
+        base
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn yaml_files_reads_every_yaml_file_and_link_to_one_in_name_order() {
+        let base = yaml_tree("yaml-files");
+        let shown = |name: &str| base.join(name).display().to_string();
+        assert_eq!(
+            yaml_files(&base),
+            vec![
+                (shown("a.yaml"), "k: 1\n".to_string()),
+                (shown("b.yml"), "k: 2\n".to_string()),
+                (shown("link.yaml"), "k: 1\n".to_string()),
+                (shown("sub/d.yaml"), "k: 4\n".to_string()),
+            ]
+        );
+        assert!(yaml_files(&base.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_workspace_walk_finds_the_same_files_and_the_links_to_nothing() {
+        let base = yaml_tree("yaml-files-in");
+        let shown = |name: &str| base.join(name).display().to_string();
+        let walk = yaml_files_in(&opentide_workspace::OsFs, &base);
+        let found: Vec<(String, String, bool)> = walk
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.text.clone(), f.symlink))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (shown("a.yaml"), "k: 1\n".to_string(), false),
+                (shown("b.yml"), "k: 2\n".to_string(), false),
+                (shown("link.yaml"), "k: 1\n".to_string(), true),
+                (shown("sub/d.yaml"), "k: 4\n".to_string(), false),
+            ]
+        );
+        // Only a YAML link to no file is waited for: not `dangling.txt`, not the pipe.
+        assert_eq!(walk.dangling, vec![shown("dangling.yaml")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

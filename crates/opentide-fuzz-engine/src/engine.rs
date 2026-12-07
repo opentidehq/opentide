@@ -24,7 +24,7 @@ use libafl::feedback_or_fast;
 use libafl::feedbacks::{CrashFeedback, MapFeedbackMetadata, MaxMapFeedback, TimeoutFeedback};
 use libafl::fuzzer::{Fuzzer, HasScheduler, StdFuzzer};
 use libafl::generators::RandBytesGenerator;
-use libafl::inputs::{BytesInput, HasTargetBytes};
+use libafl::inputs::{BytesInput, HasTargetBytes, Input};
 use libafl::monitors::SimpleMonitor;
 use libafl::mutators::{
     HavocScheduledMutator, I2SRandReplace, Tokens, havoc_mutations::havoc_mutations,
@@ -40,7 +40,7 @@ use libafl_bolts::tuples::{Merge, tuple_list};
 use libafl_bolts::{ToSlice, current_nanos, nonzero};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// A target: a plain function over the fuzzer's bytes.
@@ -80,6 +80,8 @@ pub struct Options {
     pub recheck_execs: u64,
     /// The entries one comparison site may put in the comparison log (0: no bound).
     pub cmp_per_site: u8,
+    /// Whether comparisons are logged for CmpLog's input-to-state replacement (on by default).
+    pub cmplog: bool,
 }
 
 /// The pieces counters are pruned in, unless told otherwise.
@@ -106,6 +108,7 @@ impl Options {
             chunk: DEFAULT_CHUNK,
             recheck_execs: DEFAULT_RECHECK_EXECS,
             cmp_per_site: hooks::DEFAULT_PER_SITE,
+            cmplog: true,
         }
     }
 }
@@ -187,6 +190,62 @@ fn chunks(regions: &[(usize, usize)], size: usize) -> Vec<(usize, usize)> {
         }
     }
     pieces
+}
+
+/// The counters of `regions` that no piece of `observed` covers, as `(address, length)` runs.
+fn gaps(regions: &[(usize, usize)], observed: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut covered = observed.to_vec();
+    covered.sort_unstable();
+    let mut out = Vec::new();
+    for &(start, length) in regions {
+        let end = start + length;
+        let mut at = start;
+        for &(from, len) in covered
+            .iter()
+            .filter(|&&(from, len)| from < end && from + len > start)
+        {
+            if from > at {
+                out.push((at, from - at));
+            }
+            at = at.max(from + len);
+        }
+        if at < end {
+            out.push((at, end - at));
+        }
+    }
+    out
+}
+
+/// Whether the target hit any counter of `pieces`, which no observer reads, since they were last
+/// cleared; the ones it hit are cleared. One OR over each run: far cheaper than observing the
+/// counters, which resets, classifies and compares each one.
+fn take_hits(pieces: &[(usize, usize)]) -> bool {
+    let mut hit = false;
+    for &(start, length) in pieces {
+        #[expect(
+            unsafe_code,
+            reason = "the counters are registered as addresses by the hooks"
+        )]
+        // SAFETY: each run lies in a counter array that an instrumented module (or the `STAND_IN`
+        // static) owns for the whole process; the observer's maps cover the pieces this run is
+        // not part of (`gaps`), and the target has returned, so nothing else reads or writes it.
+        let counters = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, length) };
+        if counters.iter().fold(0u8, |any, &counter| any | counter) != 0 {
+            counters.fill(0);
+            hit = true;
+        }
+    }
+    hit
+}
+
+/// Writes `input` into the corpus folder under the name LibAFL gives it, so that the scan which
+/// loads the folder next finds it, and keeping it there writes no second file.
+fn keep_in_corpus(dir: &Path, input: &BytesInput) {
+    let name = input.generate_name(None);
+    let partial = dir.join(format!("{name}.partial"));
+    if std::fs::write(&partial, input.target_bytes().to_slice()).is_ok() {
+        let _ = std::fs::rename(&partial, dir.join(name));
+    }
 }
 
 /// The pieces of `pieces` that some input touched: those with a non-zero counter in the
@@ -442,6 +501,14 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     // Inputs the harness let go by after the deadline: they are not executions.
     let skipped = AtomicU64::new(0);
     let hard = plan.hard;
+    // The counters this round does not observe, and whether an input has hit one. A pruned round
+    // observes only the pieces the corpus touched: an input that reaches code outside them would
+    // show no new edge, and the entry would be lost for good (`magic` is solved on a layout where
+    // its branch shares a piece with code the seed touched, and never on one where it does not).
+    // The input is kept and the round ends, so that the scan after it loads it over every counter.
+    let unobserved = gaps(&regions(), plan.observed);
+    let reached = AtomicBool::new(false);
+    let corpus_dir = options.out.join("corpus");
     let mut harness = |input: &BytesInput| {
         // One clock read (tens of nanoseconds) for each input, so that a target taking 100 ms
         // overruns by one input, not by the stages' batch of them.
@@ -455,6 +522,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         guard::enter(bytes);
         let _ = run(&mut Unstructured::new(bytes));
         guard::leave();
+        if !unobserved.is_empty() && take_hits(&unobserved) {
+            keep_in_corpus(&corpus_dir, input);
+            reached.store(true, Ordering::Relaxed);
+        }
         ExitKind::Ok
     };
 
@@ -551,6 +622,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
     while plan.until.is_some_and(|until| Instant::now() < until)
+        && !reached.load(Ordering::Relaxed)
         && plan
             .max_execs
             .is_none_or(|most| executed(&state, &skipped) < most)
@@ -636,6 +708,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     })
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
+    hooks::set_cmplog(options.cmplog);
     for dir in [
         options.out.clone(),
         options.out.join("corpus"),
@@ -858,6 +931,63 @@ mod tests {
         options.out = out.path().join("b");
         let whole = fuzz(&options).expect("the loop runs");
         assert_eq!(whole.observed, 256, "{whole:?}");
+    }
+
+    #[test]
+    fn the_counters_no_piece_covers_are_the_gaps() {
+        assert_eq!(
+            gaps(&[(100, 10)], &[(102, 3), (106, 2)]),
+            [(100, 2), (105, 1), (108, 2)]
+        );
+        assert_eq!(gaps(&[(100, 10), (200, 4)], &[(100, 10)]), [(200, 4)]);
+        assert_eq!(gaps(&[(100, 10)], &[]), [(100, 10)]);
+        assert!(gaps(&[(100, 10)], &[(100, 10)]).is_empty());
+        assert!(gaps(&[], &[(100, 10)]).is_empty());
+    }
+
+    #[test]
+    fn a_hit_on_an_unobserved_counter_is_taken_once() {
+        static LOCAL: [AtomicU8; 8] = [const { AtomicU8::new(0) }; 8];
+        let runs = [(LOCAL.as_ptr() as usize, 8)];
+        assert!(!take_hits(&runs));
+        LOCAL[5].store(3, Relaxed);
+        assert!(take_hits(&runs));
+        assert_eq!(LOCAL[5].load(Relaxed), 0, "the hit is cleared");
+        assert!(!take_hits(&runs), "and counted once");
+    }
+
+    /// Counter 0 always; counter 200, a piece no seed touches, for an input that starts with 7.
+    fn late(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        STAND_IN[0].fetch_add(1, Relaxed);
+        if input.peek_bytes(1).is_some_and(|first| first == [7]) {
+            STAND_IN[200].fetch_add(1, Relaxed);
+        }
+        Ok(())
+    }
+
+    /// #3059: a pruned round observes only the pieces the corpus touched, so an input that
+    /// reached a counter outside them showed no new edge and was lost: `magic` was solved or not
+    /// by where the linker put its branch. Such an input is kept, and the next scan observes
+    /// its piece.
+    #[test]
+    fn an_input_that_reaches_a_pruned_piece_is_kept_and_its_piece_observed() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let seeds = out.path().join("seeds");
+        std::fs::create_dir_all(&seeds).expect("a seeds folder");
+        std::fs::write(seeds.join("zeros"), [0, 0, 0]).expect("a seed");
+        let mut options = Options::new(late, Duration::from_secs(3), out.path().join("run"));
+        options.seed = Some(4);
+        options.chunk = 16;
+        options.seeds = vec![seeds];
+        let report = fuzz(&options).expect("the loop runs");
+        assert_eq!(
+            report.observed, 32,
+            "the piece of counter 200 joined that of counter 0: {report:?}"
+        );
+        assert!(report.end_edges >= 2, "{report:?}");
     }
 
     /// Takes 100 ms for an input, as `kql` does under instrumentation.

@@ -354,6 +354,9 @@ file) and builds in `CARGO_TARGET_DIR`; `--cap-lints false` keeps the build's ow
 reuse a warm build; without them, cargo-mutants copies the tree and builds the workspace from
 scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F <regex>` narrow it.
 
+The `--in-diff` run is required before review for a pull request that adds or changes Rust logic,
+with its counts in the PR body ([`mutants`](../../.agents/skills/mutants/SKILL.md) section 6).
+
 ### Every night
 
 The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
